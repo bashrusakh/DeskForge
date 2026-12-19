@@ -2009,6 +2009,63 @@
   "BuilderNewBuildHelp": {
     "One": "Настройте параметры сборки и при необходимости сохраните или загрузите пресет."
   },
+  "BuilderTabClient": {
+    "One": "Клиент"
+  },
+  "BuilderSectionTarget": {
+    "One": "Цель сборки"
+  },
+  "BuilderSectionLinks": {
+    "One": "Ссылки клиента"
+  },
+  "BuilderSectionEndpoints": {
+    "One": "Адреса сервера"
+  },
+  "BuilderSectionApproval": {
+    "One": "Подтверждение подключений"
+  },
+  "BuilderSectionConnectionPolicy": {
+    "One": "Поведение подключений"
+  },
+  "BuilderSectionTransferDirection": {
+    "One": "Односторонняя передача"
+  },
+  "BuilderTransferDirectionHint": {
+    "One": "Односторонние ограничения действуют, когда соответствующее разрешение на передачу включено."
+  },
+  "BuilderSectionAccessRestrictions": {
+    "One": "Ограничения доступа клиента"
+  },
+  "BuilderSectionAppearance": {
+    "One": "Оформление"
+  },
+  "BuilderSectionMainWindow": {
+    "One": "Главное окно"
+  },
+  "BuilderSectionAdvanced": {
+    "One": "Дополнительно"
+  },
+  "BuilderSectionImages": {
+    "One": "Изображения"
+  },
+  "BuilderSettingsAccessHint": {
+    "One": "Скрывает страницы внутри настроек клиента. Видимость диспетчера подключений настраивается в разделе «Безопасность»."
+  },
+  "BuilderUnsavedChanges": {
+    "One": "Несохранённые изменения"
+  },
+  "BuilderNoPreset": {
+    "One": "Пресет не выбран"
+  },
+  "BuilderBuildActions": {
+    "One": "Действия сборки"
+  },
+  "BuilderPlatformUnavailableShort": {
+    "One": "Платформа недоступна для production-сборок"
+  },
+  "BuilderVersionsReady": {
+    "One": "Версии доступны"
+  },
   "BuilderSelectPreset": {
     "One": "Выберите пресет"
   },

@@ -12,7 +12,7 @@
           <g-header></g-header>
         </el-header>
 
-        <el-main class="app-main" :class="{ 'app-main--dashboard': route.name === 'DashboardHome' }">
+        <el-main class="app-main" :class="{ 'app-main--dashboard': route.name === 'DashboardHome', 'app-main--no-scroll': route.name === 'CustomClientBuilds' }">
           <admin-mfa-warning />
           <router-view v-slot="{ Component }">
             <transition mode="out-in" name="el-fade-in-linear">
@@ -104,6 +104,11 @@
 
 // Element Plus el-main otherwise creates a separate overflow ancestor.
 .app-main--dashboard {
+  overflow: visible;
+}
+
+// The custom client builder's sticky action bar must not be clipped by el-main.
+.app-main--no-scroll {
   overflow: visible;
 }
 

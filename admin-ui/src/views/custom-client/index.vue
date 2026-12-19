@@ -5,772 +5,791 @@
         :subtitle="T('BuilderPageHelp')"
         pulse="warning"
     />
-    <page-section class="mb-20" :title="T('NewBuild')" :subtitle="T('BuilderNewBuildHelp')">
-      <el-form ref="formRef" :model="form" :rules="rules" :validate-on-rule-change="false" label-width="180px" v-loading="submitting">
-        <el-row :gutter="20" class="mb-10">
-          <el-col :xs="24" :lg="12">
-            <el-form-item :label="T('LoadPreset')" label-width="120px" class="preset-form-item">
-              <el-alert v-if="presetsError" :title="T('BuilderPresetsLoadFailed')" type="warning" :closable="false" />
-              <el-button v-if="presetsError" @click="loadPresets">{{ T('Retry') }}</el-button>
-              <div class="preset-controls">
-                <el-select ref="presetSelectRef" v-model="presetChoice" :disabled="submitting || savingPreset || switchingPreset" class="preset-select" :placeholder="T('BuilderSelectPreset')" clearable @change="onPresetSelect">
-                <el-option v-for="p in presets" :key="p.id" :label="p.name + ' (' + p.platform + ')'" :value="p.id">
-                  <span style="float:left">{{ p.name }} <el-tag size="small" effect="plain" style="margin-left:6px">{{ p.platform }}</el-tag></span>
-                </el-option>
-                </el-select>
-                <div class="preset-actions">
-                  <div class="preset-action-group preset-action-group--save">
-                    <el-button type="primary" plain size="small" :loading="savingPreset" :disabled="submitting || switchingPreset" @click="saveCurrentAsPreset">{{ T('SaveAsPreset') }}</el-button>
+    <page-section class="mb-20 new-build" :title="T('NewBuild')" :subtitle="T('BuilderNewBuildHelp')">
+      <el-form ref="formRef" :model="form" :rules="rules" :validate-on-rule-change="false" label-position="top" v-loading="submitting">
+        <div ref="actionBarRef" class="builder-action-bar" role="region" :aria-label="T('BuilderBuildActions')">
+          <div class="builder-action-bar__context">
+            <span class="builder-action-bar__preset" :title="selectedPreset?.name || T('BuilderNoPreset')">{{ selectedPreset?.name || T('BuilderNoPreset') }}</span>
+            <span v-if="dirty" class="builder-action-bar__dirty">
+              <span class="builder-action-bar__dirty-dot" aria-hidden="true"></span>{{ T('BuilderUnsavedChanges') }}
+            </span>
+          </div>
+          <div class="builder-action-bar__status">
+            <span id="custom-client-version-status" class="version-status" role="status" aria-live="polite" aria-atomic="true">
+              <span v-if="versionsState === 'loading'" class="version-hint version-hint--loading">{{ T('VersionListLoading') }}</span>
+              <span v-else-if="versionsState === 'empty'" class="version-hint version-hint--empty">{{ T('VersionListEmpty') }}</span>
+              <span v-else-if="versionsState === 'error'" class="version-hint version-hint--error">{{ versionsError || T('VersionListError') }}</span>
+              <span v-else-if="versionsState === 'ready'" class="version-hint version-hint--ready">{{ T('BuilderVersionsReady') }}</span>
+            </span>
+            <span v-if="form.platform && !productionPlatformReady" id="custom-client-platform-status" class="version-hint version-hint--error" role="status">
+              {{ T('BuilderPlatformUnavailableShort') }}
+            </span>
+            <el-button v-if="['error', 'empty'].includes(versionsState)" @click="loadVersions">{{ T('Retry') }}</el-button>
+          </div>
+          <div class="builder-action-bar__actions">
+            <el-button :disabled="submitting || savingPreset || switchingPreset" @click="requestResetForm">{{ T('Reset') }}</el-button>
+            <el-button type="primary" @click="submitBuild" :loading="submitting" :disabled="!versionsReady || (!!form.platform && !productionPlatformReady) || submitting || savingPreset || switchingPreset">{{ T('StartBuild') }}</el-button>
+          </div>
+        </div>
+        <el-form-item :label="T('LoadPreset')" class="preset-form-item">
+          <el-alert v-if="presetsError" :title="T('BuilderPresetsLoadFailed')" type="warning" :closable="false" />
+          <el-button v-if="presetsError" @click="loadPresets">{{ T('Retry') }}</el-button>
+          <div class="preset-controls">
+            <el-select ref="presetSelectRef" v-model="presetChoice" :disabled="submitting || savingPreset || switchingPreset" class="preset-select" :placeholder="T('BuilderSelectPreset')" clearable @change="onPresetSelect">
+              <el-option v-for="p in presets" :key="p.id" :label="p.name + ' (' + p.platform + ')'" :value="p.id">
+                <span style="float:left">{{ p.name }} <el-tag size="small" effect="plain" style="margin-left:6px">{{ p.platform }}</el-tag></span>
+              </el-option>
+            </el-select>
+            <div class="preset-actions">
+              <div class="preset-action-group preset-action-group--save">
+                <el-button type="primary" plain size="small" :loading="savingPreset" :disabled="submitting || switchingPreset" @click="saveCurrentAsPreset">{{ T('SaveAsPreset') }}</el-button>
+              </div>
+              <div v-if="selectedPreset" class="preset-action-group preset-action-group--danger">
+                <el-button type="danger" plain size="small" :aria-label="`${T('Delete')}: ${selectedPreset.name}`" :disabled="submitting || savingPreset || switchingPreset" @click="deletePreset(selectedPreset)">{{ T('Delete') }}</el-button>
+              </div>
+            </div>
+          </div>
+        </el-form-item>
+
+        <app-tabs v-model="activeTab" :label="T('NewBuild')">
+          <el-tab-pane name="client" :label="tabLabel('client')" :lazy="false">
+            <form-section>
+              <template #header>
+                <h2 class="builder-section-title">{{ T('BuilderSectionTarget') }}</h2>
+              </template>
+              <div class="builder-fields">
+                <el-form-item :label="T('Platform')" :for="fieldInputId('platform')" prop="platform" :error="serverFieldError('platform') || undefined">
+                  <!--
+                    Windows x64 and Linux x64 are validated end-to-end (GitHub Actions run
+                    evidence). Android remains unavailable pending validation. 32-bit Windows
+                    and macOS are not supported.
+                  -->
+                  <el-tooltip :content="requiredMessage('platform')" :disabled="!isFieldInvalid('platform')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+                    <el-select
+                      v-model="form.platform"
+                      style="width:100%"
+                      :id="fieldInputId('platform')"
+                      :aria-required="isRequiredField('platform')"
+                      :aria-invalid="isFieldInvalid('platform')"
+                      :aria-describedby="isFieldInvalid('platform') ? fieldErrorId('platform') : undefined"
+                      :validate-event="false"
+                      @change="onPlatformChange"
+                    >
+                      <el-option :label="T('PlatformWindows')" value="windows" />
+                      <el-option :label="T('PlatformLinux')" value="linux" />
+                      <el-option :label="T('PlatformAndroidUnavailable')" value="android" disabled />
+                    </el-select>
+                  </el-tooltip>
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('platform')" aria-live="polite">{{ error }}</span>
+                  </template>
+                  <!-- The sticky bar carries the single live platform announcement; this full message is static so it is not announced twice, and it stays readable when the bar's short form is not. -->
+                  <div v-if="form.platform && !productionPlatformReady" class="version-hint version-hint--error">
+                    {{ T('ProductionPlatformUnavailable') }}
                   </div>
-                  <div v-if="selectedPreset" class="preset-action-group preset-action-group--danger">
-                    <el-button type="danger" plain size="small" :aria-label="`${T('Delete')}: ${selectedPreset.name}`" :disabled="submitting || savingPreset || switchingPreset" @click="deletePreset(selectedPreset)">{{ T('Delete') }}</el-button>
+                </el-form-item>
+                <el-form-item :label="T('Version')" :for="fieldInputId('version')" prop="version" :error="serverFieldError('version') || undefined">
+                  <el-tooltip :content="requiredMessage('version')" :disabled="!isFieldInvalid('version')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+                    <el-select
+                      v-model="form.version"
+                      style="width:100%"
+                      :aria-busy="versionsState === 'loading'"
+                      :id="fieldInputId('version')"
+                      :aria-required="isRequiredField('version')"
+                      :aria-invalid="isFieldInvalid('version')"
+                      :aria-describedby="isFieldInvalid('version') ? fieldErrorId('version') : undefined"
+                      :validate-event="false"
+                      @change="clearFieldError('version')"
+                    >
+                      <template v-if="versionsState === 'loading'" #prefix>
+                        <el-icon class="is-loading" aria-hidden="true"><Loading /></el-icon>
+                      </template>
+                      <el-option v-for="v in versions" :key="v.version" :label="v.version" :value="v.version" />
+                    </el-select>
+                  </el-tooltip>
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('version')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+                <el-form-item :label="T('AppName')" :for="fieldInputId('app_name')" prop="app_name" :error="serverFieldError('app_name') || undefined">
+                  <el-tooltip :content="requiredMessage('app_name')" :disabled="!isFieldInvalid('app_name')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+                    <el-input
+                      v-model="form.app_name"
+                      :id="fieldInputId('app_name')"
+                      :aria-required="isRequiredField('app_name')"
+                      :aria-invalid="isFieldInvalid('app_name')"
+                      :aria-describedby="isFieldInvalid('app_name') ? fieldErrorId('app_name') : undefined"
+                      :validate-event="false"
+                      @input="clearFieldError('app_name')"
+                    />
+                  </el-tooltip>
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('app_name')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+              </div>
+            </form-section>
+            <form-section>
+              <template #header>
+                <h2 class="builder-section-title">{{ T('BuilderSectionLinks') }}</h2>
+              </template>
+              <div class="builder-fields">
+                <el-form-item :label="T('CompanyName')" :for="fieldInputId('company_name')" prop="company_name" :error="serverFieldError('company_name') || undefined">
+                  <el-input
+                    v-model="form.company_name"
+                    :id="fieldInputId('company_name')"
+                    :aria-invalid="isFieldInvalid('company_name')"
+                    :aria-describedby="isFieldInvalid('company_name') ? fieldErrorId('company_name') : undefined"
+                    :validate-event="false"
+                    @input="clearFieldError('company_name')"
+                  />
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('company_name')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+                <el-form-item :label="T('CustomUrl')" :for="fieldInputId('download_url')" prop="download_url" :error="serverFieldError('download_url') || undefined">
+                  <el-input
+                    v-model="form.download_url"
+                    :placeholder="T('BuilderDownloadUrlPlaceholder')"
+                    :id="fieldInputId('download_url')"
+                    :aria-invalid="isFieldInvalid('download_url')"
+                    :aria-describedby="isFieldInvalid('download_url') ? fieldErrorId('download_url') : undefined"
+                    :validate-event="false"
+                    @input="clearFieldError('download_url')"
+                  />
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('download_url')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+                <el-form-item :label="T('WebsiteUrl')" :for="fieldInputId('website_url')" prop="website_url" :error="serverFieldError('website_url') || undefined">
+                  <el-input
+                    v-model="form.website_url"
+                    placeholder="https://example.com"
+                    clearable
+                    :id="fieldInputId('website_url')"
+                    :aria-required="isRequiredField('website_url')"
+                    :aria-invalid="isFieldInvalid('website_url')"
+                    :aria-describedby="isFieldInvalid('website_url') ? fieldErrorId('website_url') : undefined"
+                    :validate-event="false"
+                    @input="clearFieldError('website_url')"
+                  >
+                    <template #append>
+                      <el-tooltip :content="T('WebsiteUrlHint')" placement="top" :trigger="['hover', 'focus']">
+                        <button type="button" class="endpoint-hint-trigger" :aria-label="T('WebsiteUrlHint')">
+                          <el-icon aria-hidden="true"><InfoFilled /></el-icon>
+                        </button>
+                      </el-tooltip>
+                    </template>
+                  </el-input>
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('website_url')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+                <el-form-item :label="T('PrivacyPolicy')" :for="fieldInputId('privacy_policy_url')" prop="privacy_policy_url" :error="serverFieldError('privacy_policy_url') || undefined">
+                  <el-input
+                    v-model="form.privacy_policy_url"
+                    placeholder="https://example.com/privacy"
+                    clearable
+                    :id="fieldInputId('privacy_policy_url')"
+                    :aria-required="isRequiredField('privacy_policy_url')"
+                    :aria-invalid="isFieldInvalid('privacy_policy_url')"
+                    :aria-describedby="isFieldInvalid('privacy_policy_url') ? fieldErrorId('privacy_policy_url') : undefined"
+                    :validate-event="false"
+                    @input="clearFieldError('privacy_policy_url')"
+                  >
+                    <template #append>
+                      <el-tooltip :content="T('PrivacyPolicyHint')" placement="top" :trigger="['hover', 'focus']">
+                        <button type="button" class="endpoint-hint-trigger" :aria-label="T('PrivacyPolicyHint')">
+                          <el-icon aria-hidden="true"><InfoFilled /></el-icon>
+                        </button>
+                      </el-tooltip>
+                    </template>
+                  </el-input>
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('privacy_policy_url')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+              </div>
+            </form-section>
+          </el-tab-pane>
+
+          <el-tab-pane name="connection" :label="tabLabel('connection')" :lazy="false">
+            <form-section>
+              <template #header>
+                <h2 class="builder-section-title">{{ T('BuilderSectionEndpoints') }}</h2>
+              </template>
+              <div class="builder-fields">
+                <el-form-item :label="T('Host')" :for="fieldInputId('server_ip')" prop="server_ip" :error="serverFieldError('server_ip') || undefined">
+                  <el-tooltip :content="requiredMessage('server_ip')" :disabled="!isFieldInvalid('server_ip')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+                    <el-input
+                      v-model="form.server_ip"
+                      :placeholder="T('HostEndpointPlaceholder')"
+                      :id="fieldInputId('server_ip')"
+                      :aria-required="isRequiredField('server_ip')"
+                      :aria-invalid="isFieldInvalid('server_ip')"
+                      :aria-describedby="isFieldInvalid('server_ip') ? fieldErrorId('server_ip') : undefined"
+                      :validate-event="false"
+                      @input="clearFieldError('server_ip')"
+                    >
+                      <template #append>
+                        <el-tooltip :content="T('HostEndpointHint')" placement="top" :trigger="['hover', 'focus']">
+                          <button type="button" class="endpoint-hint-trigger" :aria-label="T('HostEndpointHint')">
+                            <el-icon aria-hidden="true"><InfoFilled /></el-icon>
+                          </button>
+                        </el-tooltip>
+                        <el-tooltip :content="T('CustomClientLocalIpHint')" placement="top" :trigger="['hover', 'focus']">
+                          <button
+                            type="button"
+                            class="endpoint-hint-trigger endpoint-hint-trigger--action"
+                            :aria-label="T('CustomClientLocalIpHint')"
+                            @click="openLocalAddressPicker('server_ip')"
+                          >
+                            <el-icon aria-hidden="true"><Location /></el-icon>
+                          </button>
+                        </el-tooltip>
+                      </template>
+                    </el-input>
+                  </el-tooltip>
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('server_ip')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+                <el-form-item :label="T('Key')" :for="fieldInputId('key')" prop="key" :error="serverFieldError('key') || undefined">
+                  <el-tooltip :content="requiredMessage('key')" :disabled="!isFieldInvalid('key')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+                    <el-input
+                      v-model="form.key"
+                      :placeholder="T('ConfigPublicKey')"
+                      :id="fieldInputId('key')"
+                      :aria-required="isRequiredField('key')"
+                      :aria-invalid="isFieldInvalid('key')"
+                      :aria-describedby="isFieldInvalid('key') ? fieldErrorId('key') : undefined"
+                      :validate-event="false"
+                      @input="clearFieldError('key')"
+                    >
+                      <template #append>
+                        <el-tooltip :content="T('CustomClientUseServerKey')" placement="top" :trigger="['hover', 'focus']">
+                          <button
+                            v-if="serverConfigDefaults.key"
+                            type="button"
+                            class="endpoint-hint-trigger endpoint-hint-trigger--action"
+                            :aria-label="T('CustomClientUseServerKey')"
+                            @click="useServerKey"
+                          >
+                            <el-icon aria-hidden="true"><Key /></el-icon>
+                          </button>
+                        </el-tooltip>
+                      </template>
+                    </el-input>
+                  </el-tooltip>
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('key')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+                <el-form-item :label="T('ApiServer')" :for="fieldInputId('api_server')" prop="api_server" :error="serverFieldError('api_server') || undefined">
+                  <el-tooltip :content="requiredMessage('api_server')" :disabled="!isFieldInvalid('api_server')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+                    <el-input
+                      v-model="form.api_server"
+                      placeholder="https://your-server:21114"
+                      :id="fieldInputId('api_server')"
+                      :aria-required="isRequiredField('api_server')"
+                      :aria-invalid="isFieldInvalid('api_server')"
+                      :aria-describedby="isFieldInvalid('api_server') ? fieldErrorId('api_server') : undefined"
+                      :validate-event="false"
+                      @input="clearFieldError('api_server')"
+                    >
+                      <template #append>
+                        <el-tooltip :content="T('CustomClientLocalIpHint')" placement="top" :trigger="['hover', 'focus']">
+                          <button
+                            type="button"
+                            class="endpoint-hint-trigger endpoint-hint-trigger--action"
+                            :aria-label="T('CustomClientLocalIpHint')"
+                            @click="openLocalAddressPicker('api_server')"
+                          >
+                            <el-icon aria-hidden="true"><Location /></el-icon>
+                          </button>
+                        </el-tooltip>
+                      </template>
+                    </el-input>
+                  </el-tooltip>
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('api_server')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+                <el-form-item :label="T('RelayServer')" :for="fieldInputId('relay_server')" prop="relay_server" :error="serverFieldError('relay_server') || undefined">
+                  <el-tooltip :content="requiredMessage('relay_server')" :disabled="!isFieldInvalid('relay_server')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+                    <el-input
+                      v-model="form.relay_server"
+                      :placeholder="T('RelayEndpointPlaceholder')"
+                      :id="fieldInputId('relay_server')"
+                      :aria-required="isRequiredField('relay_server')"
+                      :aria-invalid="isFieldInvalid('relay_server')"
+                      :aria-describedby="isFieldInvalid('relay_server') ? fieldErrorId('relay_server') : undefined"
+                      :validate-event="false"
+                      @input="clearFieldError('relay_server')"
+                    >
+                      <template #append>
+                        <el-tooltip :content="T('RelayEndpointHint')" placement="top" :trigger="['hover', 'focus']">
+                          <button type="button" class="endpoint-hint-trigger" :aria-label="T('RelayEndpointHint')">
+                            <el-icon aria-hidden="true"><InfoFilled /></el-icon>
+                          </button>
+                        </el-tooltip>
+                        <el-tooltip :content="T('CustomClientLocalIpHint')" placement="top" :trigger="['hover', 'focus']">
+                          <button
+                            type="button"
+                            class="endpoint-hint-trigger endpoint-hint-trigger--action"
+                            :aria-label="T('CustomClientLocalIpHint')"
+                            @click="openLocalAddressPicker('relay_server')"
+                          >
+                            <el-icon aria-hidden="true"><Location /></el-icon>
+                          </button>
+                        </el-tooltip>
+                      </template>
+                    </el-input>
+                  </el-tooltip>
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('relay_server')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+              </div>
+            </form-section>
+          </el-tab-pane>
+
+          <el-tab-pane name="security" :label="tabLabel('security')" :lazy="false">
+            <form-section>
+              <template #header>
+                <h2 class="builder-section-title">{{ T('BuilderSectionApproval') }}</h2>
+              </template>
+              <div class="builder-fields">
+                <el-form-item :label="T('PasswordApproveMode')" :for="fieldInputId('pass_approve_mode')" prop="pass_approve_mode" :error="serverFieldError('pass_approve_mode') || undefined">
+                  <el-select
+                    v-model="form.pass_approve_mode"
+                    style="width:100%"
+                    :id="fieldInputId('pass_approve_mode')"
+                    :aria-required="isRequiredField('pass_approve_mode')"
+                    :aria-invalid="isFieldInvalid('pass_approve_mode')"
+                    :aria-describedby="isFieldInvalid('pass_approve_mode') ? fieldErrorId('pass_approve_mode') : undefined"
+                    :validate-event="false"
+                    @change="onApproveModeChange"
+                  >
+                    <el-option :label="T('Password')" value="password" />
+                    <el-option :label="T('Click')" value="click" />
+                    <el-option :label="T('PasswordAndClick')" value="password-click" />
+                  </el-select>
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('pass_approve_mode')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+                <el-form-item class="builder-field--full" :label="T('PermanentPassword')" :for="fieldInputId('permanent_password')" prop="permanent_password" :error="serverFieldError('permanent_password') || undefined">
+                  <el-tooltip :content="requiredMessage('permanent_password')" :disabled="!isFieldInvalid('permanent_password')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+                    <el-input
+                      v-model="form.permanent_password"
+                      :type="showPermanentPassword ? 'text' : 'password'"
+                      :id="fieldInputId('permanent_password')"
+                      :aria-required="isRequiredField('permanent_password')"
+                      :aria-invalid="isFieldInvalid('permanent_password')"
+                      :aria-describedby="isFieldInvalid('permanent_password') ? fieldErrorId('permanent_password') : undefined"
+                      :validate-event="false"
+                      @input="clearFieldError('permanent_password')"
+                    >
+                      <template #append>
+                        <button
+                          type="button"
+                          class="secret-toggle"
+                          :aria-label="T(showPermanentPassword ? 'HidePassword' : 'ShowPassword')"
+                          :aria-pressed="showPermanentPassword"
+                          @click="showPermanentPassword = !showPermanentPassword"
+                        >
+                          {{ T(showPermanentPassword ? 'HidePassword' : 'ShowPassword') }}
+                        </button>
+                      </template>
+                    </el-input>
+                  </el-tooltip>
+                  <el-button
+                    v-if="selectedPreset?.has_permanent_password === true"
+                    type="warning"
+                    link
+                    size="small"
+                    class="clear-saved-password"
+                    @click="clearSavedPresetPassword"
+                  >
+                    {{ T('ClearSavedPassword') }}
+                  </el-button>
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('permanent_password')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+                <el-form-item :label="T('Direction')" :for="fieldInputId('direction')">
+                  <div class="builder-control-with-hint">
+                    <el-select v-model="form.direction" :id="fieldInputId('direction')">
+                      <el-option :label="T('IncomingOnly')" value="incoming" />
+                      <el-option :label="T('OutgoingOnly')" value="outgoing" />
+                      <el-option :label="T('Bidirectional')" value="both" />
+                    </el-select>
+                    <info-hint :label="T('Direction')">{{ T('DirectionHint') }}</info-hint>
                   </div>
+                </el-form-item>
+              </div>
+            </form-section>
+            <form-section>
+              <template #header>
+                <h2 class="builder-section-title">{{ T('BuilderSectionConnectionPolicy') }}</h2>
+              </template>
+              <div class="builder-fields">
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('DenyLan') }}</span>
+                  <el-switch :aria-label="T('DenyLan')" :active-value="true" :inactive-value="false" v-model="form.deny_lan" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('EnableDirectIP') }}</span>
+                  <el-switch :aria-label="T('EnableDirectIP')" :active-value="true" :inactive-value="false" v-model="form.enable_direct_ip" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('AutoClose') }}</span>
+                  <el-switch :aria-label="T('AutoClose')" :active-value="true" :inactive-value="false" v-model="form.auto_close" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">
+                    {{ T('HideConnectionManagement') }}
+                    <info-hint :label="T('HideConnectionManagement')">{{ T('HideConnectionManagementHint') }}</info-hint>
+                  </span>
+                  <el-switch :aria-label="T('HideConnectionManagement')" :active-value="true" :inactive-value="false" v-model="form.hide_cm" @change="onHideConnectionManagementChange" />
                 </div>
               </div>
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-divider content-position="left">{{ T('Platform') }}</el-divider>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('Platform')" prop="platform" :error="serverFieldError('platform') || undefined">
-              <!--
-                Windows x64 and Linux x64 are validated end-to-end (GitHub Actions run
-                evidence). Android remains unavailable pending validation. 32-bit Windows
-                and macOS are not supported.
-              -->
-              <el-tooltip :content="requiredMessage('platform')" :disabled="!isFieldInvalid('platform')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
-                <el-select
-                  v-model="form.platform"
-                  style="width:100%"
-                  :id="fieldInputId('platform')"
-                  :aria-required="isRequiredField('platform')"
-                  :aria-invalid="isFieldInvalid('platform')"
-                  :aria-describedby="isFieldInvalid('platform') ? fieldErrorId('platform') : undefined"
-                  :validate-event="false"
-                  @change="onPlatformChange"
-                >
-                  <el-option :label="T('PlatformWindows')" value="windows" />
-                  <el-option :label="T('PlatformLinux')" value="linux" />
-                  <el-option :label="T('PlatformAndroidUnavailable')" value="android" disabled />
-                </el-select>
-              </el-tooltip>
-              <template #error="{ error }">
-                <span :id="fieldErrorId('platform')" aria-live="polite">{{ error }}</span>
+            </form-section>
+            <form-section>
+              <template #header>
+                <h2 class="builder-section-title">{{ T('Permissions') }}</h2>
               </template>
-              <div v-if="form.platform && !productionPlatformReady" class="version-hint version-hint--error" role="alert">
-                {{ T('ProductionPlatformUnavailable') }}
+              <div class="builder-fields">
+                <el-form-item :label="T('PermissionType')" :for="fieldInputId('permissions_type')">
+                  <el-select v-model="form.permissions_type" :id="fieldInputId('permissions_type')" style="width:100%">
+                    <el-option :label="T('Custom')" value="custom" />
+                    <el-option :label="T('FullAccess')" value="full" />
+                    <el-option :label="T('ScreenShare')" value="view" />
+                  </el-select>
+                </el-form-item>
               </div>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('Version')" prop="version" :error="serverFieldError('version') || undefined">
-              <el-tooltip :content="requiredMessage('version')" :disabled="!isFieldInvalid('version')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
-                <el-select
-                  v-model="form.version"
-                  style="width:100%"
-                  :aria-busy="versionsState === 'loading'"
-                  :id="fieldInputId('version')"
-                  :aria-required="isRequiredField('version')"
-                  :aria-invalid="isFieldInvalid('version')"
-                  :aria-describedby="isFieldInvalid('version') ? fieldErrorId('version') : undefined"
-                  :validate-event="false"
-                  @change="clearFieldError('version')"
-                >
-                  <template v-if="versionsState === 'loading'" #prefix>
-                    <el-icon class="is-loading" aria-hidden="true"><Loading /></el-icon>
-                  </template>
-                  <el-option v-for="v in versions" :key="v.version" :label="v.version" :value="v.version" />
-                </el-select>
-              </el-tooltip>
-              <template #error="{ error }">
-                <span :id="fieldErrorId('version')" aria-live="polite">{{ error }}</span>
+              <div v-if="form.permissions_type === 'custom'" class="builder-fields">
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('Keyboard') }}</span>
+                  <el-switch :aria-label="T('Keyboard')" :active-value="true" :inactive-value="false" v-model="form.enable_keyboard" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('Clipboard') }}</span>
+                  <el-switch :aria-label="T('Clipboard')" :active-value="true" :inactive-value="false" v-model="form.enable_clipboard" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('FileTransfer') }}</span>
+                  <el-switch :aria-label="T('FileTransfer')" :active-value="true" :inactive-value="false" v-model="form.enable_file_transfer" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('Audio') }}</span>
+                  <el-switch :aria-label="T('Audio')" :active-value="true" :inactive-value="false" v-model="form.enable_audio" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('TCPTunneling') }}</span>
+                  <el-switch :aria-label="T('TCPTunneling')" :active-value="true" :inactive-value="false" v-model="form.enable_tcp" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('RemoteRestart') }}</span>
+                  <el-switch :aria-label="T('RemoteRestart')" :active-value="true" :inactive-value="false" v-model="form.enable_remote_restart" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('Recording') }}</span>
+                  <el-switch :aria-label="T('Recording')" :active-value="true" :inactive-value="false" v-model="form.enable_recording" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BlockingInput') }}</span>
+                  <el-switch :aria-label="T('BlockingInput')" :active-value="true" :inactive-value="false" v-model="form.enable_blocking_input" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('RemoteModification') }}</span>
+                  <el-switch :aria-label="T('RemoteModification')" :active-value="true" :inactive-value="false" v-model="form.enable_remote_modi" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('Printer') }}</span>
+                  <el-switch :aria-label="T('Printer')" :active-value="true" :inactive-value="false" v-model="form.enable_printer" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('Camera') }}</span>
+                  <el-switch :aria-label="T('Camera')" :active-value="true" :inactive-value="false" v-model="form.enable_camera" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('Terminal') }}</span>
+                  <el-switch :aria-label="T('Terminal')" :active-value="true" :inactive-value="false" v-model="form.enable_terminal" />
+                </div>
+              </div>
+            </form-section>
+            <form-section>
+              <template #header>
+                <div>
+                  <h3 class="builder-subgroup-title">{{ T('BuilderSectionTransferDirection') }}</h3>
+                  <p class="builder-subgroup-hint">{{ T('BuilderTransferDirectionHint') }}</p>
+                </div>
               </template>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('AppName')" prop="app_name" :error="serverFieldError('app_name') || undefined">
-              <el-tooltip :content="requiredMessage('app_name')" :disabled="!isFieldInvalid('app_name')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
-                <el-input
-                  v-model="form.app_name"
-                  :id="fieldInputId('app_name')"
-                  :aria-required="isRequiredField('app_name')"
-                  :aria-invalid="isFieldInvalid('app_name')"
-                  :aria-describedby="isFieldInvalid('app_name') ? fieldErrorId('app_name') : undefined"
-                  :validate-event="false"
-                  @input="clearFieldError('app_name')"
-                />
-              </el-tooltip>
-              <template #error="{ error }">
-                <span :id="fieldErrorId('app_name')" aria-live="polite">{{ error }}</span>
+              <div class="builder-fields">
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">
+                    {{ T('BuilderOneWayClipboardRedirection') }}
+                    <info-hint :label="T('BuilderOneWayClipboardRedirection')">{{ T('BuilderOneWayClipboardRedirectionHint') }}</info-hint>
+                  </span>
+                  <el-switch :aria-label="T('BuilderOneWayClipboardRedirection')" :active-value="true" :inactive-value="false" v-model="form.one_way_clipboard_redirection" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">
+                    {{ T('BuilderOneWayFileTransfer') }}
+                    <info-hint :label="T('BuilderOneWayFileTransfer')">{{ T('BuilderOneWayFileTransferHint') }}</info-hint>
+                  </span>
+                  <el-switch :aria-label="T('BuilderOneWayFileTransfer')" :active-value="true" :inactive-value="false" v-model="form.one_way_file_transfer" />
+                </div>
+              </div>
+            </form-section>
+            <form-section>
+              <template #header>
+                <h2 class="builder-section-title">{{ T('BuilderSectionAccessRestrictions') }}</h2>
               </template>
-            </el-form-item>
-          </el-col>
-        </el-row>
+              <div class="builder-fields">
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">
+                    {{ T('BuilderAllowLogonScreenPassword') }}
+                    <info-hint :label="T('BuilderAllowLogonScreenPassword')">{{ T('BuilderAllowLogonScreenPasswordHint') }}</info-hint>
+                  </span>
+                  <el-switch :aria-label="T('BuilderAllowLogonScreenPassword')" :active-value="true" :inactive-value="false" v-model="form.allow_logon_screen_password" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">
+                    {{ T('BuilderDisableChangeId') }}
+                    <info-hint :label="T('BuilderDisableChangeId')">{{ T('BuilderDisableChangeIdHint') }}</info-hint>
+                  </span>
+                  <el-switch :aria-label="T('BuilderDisableChangeId')" :active-value="true" :inactive-value="false" v-model="form.disable_change_id" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">
+                    {{ T('BuilderDisableChangePermanentPassword') }}
+                    <info-hint :label="T('BuilderDisableChangePermanentPassword')">{{ T('BuilderDisableChangePermanentPasswordHint') }}</info-hint>
+                  </span>
+                  <el-switch :aria-label="T('BuilderDisableChangePermanentPassword')" :active-value="true" :inactive-value="false" v-model="form.disable_change_permanent_password" />
+                </div>
+              </div>
+            </form-section>
+          </el-tab-pane>
 
-        <el-divider content-position="left">{{ T('CustomServer') }}</el-divider>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('Host')" prop="server_ip" :error="serverFieldError('server_ip') || undefined">
-              <el-tooltip :content="requiredMessage('server_ip')" :disabled="!isFieldInvalid('server_ip')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
-                <el-input
-                  v-model="form.server_ip"
-                  :placeholder="T('HostEndpointPlaceholder')"
-                  :id="fieldInputId('server_ip')"
-                  :aria-required="isRequiredField('server_ip')"
-                  :aria-invalid="isFieldInvalid('server_ip')"
-                  :aria-describedby="isFieldInvalid('server_ip') ? fieldErrorId('server_ip') : undefined"
-                  :validate-event="false"
-                  @input="clearFieldError('server_ip')"
-                >
-                  <template #append>
-                    <el-tooltip :content="T('HostEndpointHint')" placement="top" :trigger="['hover', 'focus']">
-                      <button type="button" class="endpoint-hint-trigger" :aria-label="T('HostEndpointHint')">
-                        <el-icon aria-hidden="true"><InfoFilled /></el-icon>
-                      </button>
-                    </el-tooltip>
-                    <el-tooltip :content="T('CustomClientLocalIpHint')" placement="top" :trigger="['hover', 'focus']">
-                      <button
-                        type="button"
-                        class="endpoint-hint-trigger endpoint-hint-trigger--action"
-                        :aria-label="T('CustomClientLocalIpHint')"
-                        @click="openLocalAddressPicker('server_ip')"
-                      >
-                        <el-icon aria-hidden="true"><Location /></el-icon>
-                      </button>
-                    </el-tooltip>
-                  </template>
-                </el-input>
-              </el-tooltip>
-              <template #error="{ error }">
-                <span :id="fieldErrorId('server_ip')" aria-live="polite">{{ error }}</span>
+          <el-tab-pane name="interface" :label="tabLabel('interface')" :lazy="false">
+            <form-section>
+              <template #header>
+                <h2 class="builder-section-title">{{ T('BuilderSectionAppearance') }}</h2>
               </template>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('Key')" prop="key" :error="serverFieldError('key') || undefined">
-              <el-tooltip :content="requiredMessage('key')" :disabled="!isFieldInvalid('key')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
-                <el-input
-                  v-model="form.key"
-                  :placeholder="T('ConfigPublicKey')"
-                  :id="fieldInputId('key')"
-                  :aria-required="isRequiredField('key')"
-                  :aria-invalid="isFieldInvalid('key')"
-                  :aria-describedby="isFieldInvalid('key') ? fieldErrorId('key') : undefined"
-                  :validate-event="false"
-                  @input="clearFieldError('key')"
-                >
-                  <template #append>
-                    <el-tooltip :content="T('CustomClientUseServerKey')" placement="top" :trigger="['hover', 'focus']">
-                      <button
-                        v-if="serverConfigDefaults.key"
-                        type="button"
-                        class="endpoint-hint-trigger endpoint-hint-trigger--action"
-                        :aria-label="T('CustomClientUseServerKey')"
-                        @click="useServerKey"
-                      >
-                        <el-icon aria-hidden="true"><Key /></el-icon>
-                      </button>
-                    </el-tooltip>
-                  </template>
-                </el-input>
-              </el-tooltip>
-              <template #error="{ error }">
-                <span :id="fieldErrorId('key')" aria-live="polite">{{ error }}</span>
+              <div class="builder-fields">
+                <el-form-item :label="T('Theme')" :for="fieldInputId('theme')">
+                  <el-select v-model="form.theme" :id="fieldInputId('theme')" style="width:100%">
+                    <el-option :label="T('Light')" value="light" />
+                    <el-option :label="T('Dark')" value="dark" />
+                    <el-option :label="T('FollowSystem')" value="system" />
+                  </el-select>
+                </el-form-item>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('RemoveWallpaper') }}</span>
+                  <el-switch :aria-label="T('RemoveWallpaper')" :active-value="true" :inactive-value="false" v-model="form.remove_wallpaper" />
+                </div>
+              </div>
+            </form-section>
+            <form-section>
+              <template #header>
+                <h2 class="builder-section-title">{{ T('BuilderSectionMainWindow') }}</h2>
               </template>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('ApiServer')" prop="api_server" :error="serverFieldError('api_server') || undefined">
-              <el-tooltip :content="requiredMessage('api_server')" :disabled="!isFieldInvalid('api_server')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
-                <el-input
-                  v-model="form.api_server"
-                  placeholder="https://your-server:21114"
-                  :id="fieldInputId('api_server')"
-                  :aria-required="isRequiredField('api_server')"
-                  :aria-invalid="isFieldInvalid('api_server')"
-                  :aria-describedby="isFieldInvalid('api_server') ? fieldErrorId('api_server') : undefined"
-                  :validate-event="false"
-                  @input="clearFieldError('api_server')"
-                >
-                  <template #append>
-                    <el-tooltip :content="T('CustomClientLocalIpHint')" placement="top" :trigger="['hover', 'focus']">
-                      <button
-                        type="button"
-                        class="endpoint-hint-trigger endpoint-hint-trigger--action"
-                        :aria-label="T('CustomClientLocalIpHint')"
-                        @click="openLocalAddressPicker('api_server')"
-                      >
-                        <el-icon aria-hidden="true"><Location /></el-icon>
-                      </button>
-                    </el-tooltip>
-                  </template>
-                </el-input>
-              </el-tooltip>
-              <template #error="{ error }">
-                <span :id="fieldErrorId('api_server')" aria-live="polite">{{ error }}</span>
+              <div class="builder-fields">
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BuilderHidePoweredBy') }}</span>
+                  <el-switch :aria-label="T('BuilderHidePoweredBy')" :active-value="true" :inactive-value="false" v-model="form.hide_powered_by" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BuilderHideHelpCards') }}</span>
+                  <el-switch :aria-label="T('BuilderHideHelpCards')" :active-value="true" :inactive-value="false" v-model="form.hide_help_cards" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BuilderHideUsernameOnCard') }}</span>
+                  <el-switch :aria-label="T('BuilderHideUsernameOnCard')" :active-value="true" :inactive-value="false" v-model="form.hide_username_on_card" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">
+                    {{ T('BuilderMainWindowAlwaysOnTop') }}
+                    <info-hint :label="T('BuilderMainWindowAlwaysOnTop')">{{ T('BuilderMainWindowAlwaysOnTopHint') }}</info-hint>
+                  </span>
+                  <el-switch :aria-label="T('BuilderMainWindowAlwaysOnTop')" :active-value="true" :inactive-value="false" v-model="form.main_window_always_on_top" />
+                </div>
+              </div>
+            </form-section>
+            <form-section>
+              <template #header>
+                <div class="builder-section-heading">
+                  <h2 class="builder-section-title">{{ T('BuilderGroupSettingsAccess') }}</h2>
+                  <info-hint :label="T('BuilderGroupSettingsAccess')">{{ T('BuilderSettingsAccessHint') }}</info-hint>
+                </div>
               </template>
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('RelayServer')" prop="relay_server" :error="serverFieldError('relay_server') || undefined">
-              <el-tooltip :content="requiredMessage('relay_server')" :disabled="!isFieldInvalid('relay_server')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
-                <el-input
-                  v-model="form.relay_server"
-                  :placeholder="T('RelayEndpointPlaceholder')"
-                  :id="fieldInputId('relay_server')"
-                  :aria-required="isRequiredField('relay_server')"
-                  :aria-invalid="isFieldInvalid('relay_server')"
-                  :aria-describedby="isFieldInvalid('relay_server') ? fieldErrorId('relay_server') : undefined"
-                  :validate-event="false"
-                  @input="clearFieldError('relay_server')"
-                >
-                  <template #append>
-                    <el-tooltip :content="T('RelayEndpointHint')" placement="top" :trigger="['hover', 'focus']">
-                      <button type="button" class="endpoint-hint-trigger" :aria-label="T('RelayEndpointHint')">
-                        <el-icon aria-hidden="true"><InfoFilled /></el-icon>
-                      </button>
-                    </el-tooltip>
-                    <el-tooltip :content="T('CustomClientLocalIpHint')" placement="top" :trigger="['hover', 'focus']">
-                      <button
-                        type="button"
-                        class="endpoint-hint-trigger endpoint-hint-trigger--action"
-                        :aria-label="T('CustomClientLocalIpHint')"
-                        @click="openLocalAddressPicker('relay_server')"
-                      >
-                        <el-icon aria-hidden="true"><Location /></el-icon>
-                      </button>
-                    </el-tooltip>
-                  </template>
-                </el-input>
-              </el-tooltip>
-              <template #error="{ error }">
-                <span :id="fieldErrorId('relay_server')" aria-live="polite">{{ error }}</span>
+              <div class="builder-fields">
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BuilderHideAccountPasswordLogin') }}</span>
+                  <el-switch :aria-label="T('BuilderHideAccountPasswordLogin')" :active-value="true" :inactive-value="false" v-model="form.hide_account_password_login" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BuilderHideGeneralSettings') }}</span>
+                  <el-switch :aria-label="T('BuilderHideGeneralSettings')" :active-value="true" :inactive-value="false" v-model="form.hide_general_settings" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BuilderHideSecuritySettings') }}</span>
+                  <el-switch :aria-label="T('BuilderHideSecuritySettings')" :active-value="true" :inactive-value="false" v-model="form.hide_security_settings" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BuilderHideNetworkSettings') }}</span>
+                  <el-switch :aria-label="T('BuilderHideNetworkSettings')" :active-value="true" :inactive-value="false" v-model="form.hide_network_settings" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BuilderHideServerSettings') }}</span>
+                  <el-switch :aria-label="T('BuilderHideServerSettings')" :active-value="true" :inactive-value="false" v-model="form.hide_server_settings" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BuilderHideProxySettings') }}</span>
+                  <el-switch :aria-label="T('BuilderHideProxySettings')" :active-value="true" :inactive-value="false" v-model="form.hide_proxy_settings" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BuilderHideRemotePrinterSettings') }}</span>
+                  <el-switch :aria-label="T('BuilderHideRemotePrinterSettings')" :active-value="true" :inactive-value="false" v-model="form.hide_remote_printer_settings" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">{{ T('BuilderHideWebsocketSettings') }}</span>
+                  <el-switch :aria-label="T('BuilderHideWebsocketSettings')" :active-value="true" :inactive-value="false" v-model="form.hide_websocket_settings" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">
+                    {{ T('BuilderHideStopService') }}
+                    <info-hint :label="T('BuilderHideStopService')">{{ T('BuilderHideStopServiceHint') }}</info-hint>
+                  </span>
+                  <el-switch :aria-label="T('BuilderHideStopService')" :active-value="true" :inactive-value="false" v-model="form.hide_stop_service" />
+                </div>
+              </div>
+            </form-section>
+            <form-section>
+              <template #header>
+                <h2 class="builder-section-title">{{ T('BuilderSectionAdvanced') }}</h2>
               </template>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('CompanyName')" prop="company_name" :error="serverFieldError('company_name') || undefined">
-              <el-input
-                v-model="form.company_name"
-                :id="fieldInputId('company_name')"
-                :aria-invalid="isFieldInvalid('company_name')"
-                :aria-describedby="isFieldInvalid('company_name') ? fieldErrorId('company_name') : undefined"
-                :validate-event="false"
-                @input="clearFieldError('company_name')"
-              />
-              <template #error="{ error }">
-                <span :id="fieldErrorId('company_name')" aria-live="polite">{{ error }}</span>
-              </template>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('CustomUrl')" prop="download_url" :error="serverFieldError('download_url') || undefined">
-              <el-input
-                v-model="form.download_url"
-                :placeholder="T('BuilderDownloadUrlPlaceholder')"
-                :id="fieldInputId('download_url')"
-                :aria-invalid="isFieldInvalid('download_url')"
-                :aria-describedby="isFieldInvalid('download_url') ? fieldErrorId('download_url') : undefined"
-                :validate-event="false"
-                @input="clearFieldError('download_url')"
-              />
-              <template #error="{ error }">
-                <span :id="fieldErrorId('download_url')" aria-live="polite">{{ error }}</span>
-              </template>
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('WebsiteUrl')" prop="website_url" :error="serverFieldError('website_url') || undefined">
-              <el-input
-                v-model="form.website_url"
-                placeholder="https://example.com"
-                clearable
-                :id="fieldInputId('website_url')"
-                :aria-required="isRequiredField('website_url')"
-                :aria-invalid="isFieldInvalid('website_url')"
-                :aria-describedby="isFieldInvalid('website_url') ? fieldErrorId('website_url') : undefined"
-                :validate-event="false"
-                @input="clearFieldError('website_url')"
-              >
-                <template #append>
-                  <el-tooltip :content="T('WebsiteUrlHint')" placement="top">
-                    <button type="button" class="endpoint-hint-trigger" :aria-label="T('WebsiteUrlHint')">
-                      <el-icon aria-hidden="true"><InfoFilled /></el-icon>
-                    </button>
-                  </el-tooltip>
-                </template>
-              </el-input>
-              <template #error="{ error }">
-                <span :id="fieldErrorId('website_url')" aria-live="polite">{{ error }}</span>
-              </template>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('PrivacyPolicy')" prop="privacy_policy_url" :error="serverFieldError('privacy_policy_url') || undefined">
-              <el-input
-                v-model="form.privacy_policy_url"
-                placeholder="https://example.com/privacy"
-                clearable
-                :id="fieldInputId('privacy_policy_url')"
-                :aria-required="isRequiredField('privacy_policy_url')"
-                :aria-invalid="isFieldInvalid('privacy_policy_url')"
-                :aria-describedby="isFieldInvalid('privacy_policy_url') ? fieldErrorId('privacy_policy_url') : undefined"
-                :validate-event="false"
-                @input="clearFieldError('privacy_policy_url')"
-              >
-                <template #append>
-                  <el-tooltip :content="T('PrivacyPolicyHint')" placement="top">
-                    <button type="button" class="endpoint-hint-trigger" :aria-label="T('PrivacyPolicyHint')">
-                      <el-icon aria-hidden="true"><InfoFilled /></el-icon>
-                    </button>
-                  </el-tooltip>
-                </template>
-              </el-input>
-              <template #error="{ error }">
-                <span :id="fieldErrorId('privacy_policy_url')" aria-live="polite">{{ error }}</span>
-              </template>
-            </el-form-item>
-          </el-col>
-        </el-row>
+              <div class="builder-fields">
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">
+                    {{ T('CycleMonitor') }}
+                    <info-hint :label="T('CycleMonitor')">{{ T('BuilderCycleMonitorHint') }}</info-hint>
+                  </span>
+                  <el-switch :aria-label="T('CycleMonitor')" :active-value="true" :inactive-value="false" v-model="form.cycle_monitor" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">
+                    {{ T('XOffline') }}
+                    <info-hint :label="T('XOffline')">{{ T('BuilderXOfflineHint') }}</info-hint>
+                  </span>
+                  <el-switch :aria-label="T('XOffline')" :active-value="true" :inactive-value="false" v-model="form.x_offline" />
+                </div>
+                <div class="builder-setting-row">
+                  <span class="builder-setting-row__label">
+                    {{ T('RemoveNewVersionNotif') }}
+                    <info-hint :label="T('RemoveNewVersionNotif')">{{ T('BuilderUpdateNotificationHint') }}</info-hint>
+                  </span>
+                  <el-switch :aria-label="T('RemoveNewVersionNotif')" :active-value="true" :inactive-value="false" v-model="form.remove_new_version_notif" />
+                </div>
+                <el-form-item :label="T('AndroidAppId')" :for="fieldInputId('android_app_id')">
+                  <div class="builder-control-with-hint">
+                    <el-input v-model="form.android_app_id" :id="fieldInputId('android_app_id')" placeholder="com.carriez.flutter_hbb" />
+                    <info-hint :label="T('AndroidAppId')">{{ T('BuilderAndroidAppIdHint') }}</info-hint>
+                  </div>
+                </el-form-item>
+              </div>
+            </form-section>
+          </el-tab-pane>
 
-        <el-divider content-position="left">{{ T('Security') }}</el-divider>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('PasswordApproveMode')" prop="pass_approve_mode" :error="serverFieldError('pass_approve_mode') || undefined">
-              <el-select
-                v-model="form.pass_approve_mode"
-                style="width:100%"
-                :id="fieldInputId('pass_approve_mode')"
-                :aria-required="isRequiredField('pass_approve_mode')"
-                :aria-invalid="isFieldInvalid('pass_approve_mode')"
-                :aria-describedby="isFieldInvalid('pass_approve_mode') ? fieldErrorId('pass_approve_mode') : undefined"
-                :validate-event="false"
-                @change="onApproveModeChange"
-              >
-                <el-option :label="T('Password')" value="password" />
-                <el-option :label="T('Click')" value="click" />
-                <el-option :label="T('PasswordAndClick')" value="password-click" />
-              </el-select>
-              <template #error="{ error }">
-                <span :id="fieldErrorId('pass_approve_mode')" aria-live="polite">{{ error }}</span>
+          <el-tab-pane name="branding" :label="tabLabel('branding')" :lazy="false">
+            <form-section>
+              <template #header>
+                <h2 class="builder-section-title">{{ T('BuilderSectionImages') }}</h2>
               </template>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('PermanentPassword')" prop="permanent_password" :error="serverFieldError('permanent_password') || undefined">
-              <el-tooltip :content="requiredMessage('permanent_password')" :disabled="!isFieldInvalid('permanent_password')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
-                <el-input
-                  v-model="form.permanent_password"
-                  :type="showPermanentPassword ? 'text' : 'password'"
-                  :id="fieldInputId('permanent_password')"
-                  :aria-required="isRequiredField('permanent_password')"
-                  :aria-invalid="isFieldInvalid('permanent_password')"
-                  :aria-describedby="isFieldInvalid('permanent_password') ? fieldErrorId('permanent_password') : undefined"
-                  :validate-event="false"
-                  @input="clearFieldError('permanent_password')"
-                >
-                  <template #append>
-                    <button
-                      type="button"
-                      class="secret-toggle"
-                      :aria-label="T(showPermanentPassword ? 'HidePassword' : 'ShowPassword')"
-                      :aria-pressed="showPermanentPassword"
-                      @click="showPermanentPassword = !showPermanentPassword"
-                    >
-                      {{ T(showPermanentPassword ? 'HidePassword' : 'ShowPassword') }}
-                    </button>
-                  </template>
-                </el-input>
-              </el-tooltip>
-              <el-button
-                v-if="selectedPreset?.has_permanent_password === true"
+              <p class="branding-mechanics-note">{{ T('BrandingImagesMechanicsNote') }}</p>
+              <el-alert
+                v-if="publicApiServerMissing"
                 type="warning"
-                link
-                size="small"
-                class="clear-saved-password"
-                @click="clearSavedPresetPassword"
+                :closable="false"
+                :title="T('BrandingPublicOriginMissingTitle')"
+                class="branding-public-origin-alert"
               >
-                {{ T('ClearSavedPassword') }}
-              </el-button>
-              <template #error="{ error }">
-                <span :id="fieldErrorId('permanent_password')" aria-live="polite">{{ error }}</span>
-              </template>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('DirectionHint')" placement="top">
-                  <span>{{ T('Direction') }}</span>
-                </el-tooltip>
-              </template>
-              <el-select v-model="form.direction" style="width:100%">
-                <el-option :label="T('IncomingOnly')" value="incoming" />
-                <el-option :label="T('OutgoingOnly')" value="outgoing" />
-                <el-option :label="T('Bidirectional')" value="both" />
-              </el-select>
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item :label="T('DenyLan')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.deny_lan" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item :label="T('EnableDirectIP')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.enable_direct_ip" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item :label="T('AutoClose')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.auto_close" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('HideConnectionManagementHint')" placement="top">
-                  <span>{{ T('HideConnectionManagement') }}</span>
-                </el-tooltip>
-              </template>
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_cm" @change="onHideConnectionManagementChange" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <el-divider content-position="left">{{ T('Theme') }}</el-divider>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('Theme')">
-              <el-select v-model="form.theme" style="width:100%">
-                <el-option :label="T('Light')" value="light" />
-                <el-option :label="T('Dark')" value="dark" />
-                <el-option :label="T('FollowSystem')" value="system" />
-              </el-select>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('RemoveWallpaper')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.remove_wallpaper" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <el-divider content-position="left">{{ T('Permissions') }}</el-divider>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('PermissionType')">
-              <el-select v-model="form.permissions_type" style="width:100%">
-                <el-option :label="T('Custom')" value="custom" />
-                <el-option :label="T('FullAccess')" value="full" />
-                <el-option :label="T('ScreenShare')" value="view" />
-              </el-select>
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-row :gutter="20" v-if="form.permissions_type === 'custom'">
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Keyboard')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_keyboard" /></el-form-item></el-col>
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Clipboard')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_clipboard" /></el-form-item></el-col>
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('FileTransfer')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_file_transfer" /></el-form-item></el-col>
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Audio')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_audio" /></el-form-item></el-col>
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('TCPTunneling')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_tcp" /></el-form-item></el-col>
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('RemoteRestart')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_remote_restart" /></el-form-item></el-col>
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Recording')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_recording" /></el-form-item></el-col>
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('BlockingInput')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_blocking_input" /></el-form-item></el-col>
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('RemoteModification')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_remote_modi" /></el-form-item></el-col>
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Printer')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_printer" /></el-form-item></el-col>
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Camera')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_camera" /></el-form-item></el-col>
-          <el-col :xs="24" :sm="12" :lg="6"><el-form-item :label="T('Terminal')"><el-switch :active-value="true" :inactive-value="false" v-model="form.enable_terminal" /></el-form-item></el-col>
-        </el-row>
-
-        <el-divider content-position="left">{{ T('BuilderGroupInterface') }}</el-divider>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item :label="T('BuilderHidePoweredBy')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_powered_by" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item :label="T('BuilderHideHelpCards')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_help_cards" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item :label="T('BuilderHideUsernameOnCard')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_username_on_card" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('BuilderMainWindowAlwaysOnTopHint')" placement="top">
-                  <span>{{ T('BuilderMainWindowAlwaysOnTop') }}</span>
-                </el-tooltip>
-              </template>
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.main_window_always_on_top" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <el-divider content-position="left">{{ T('BuilderGroupSettingsAccess') }}</el-divider>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('BuilderHideAccountPasswordLogin')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_account_password_login" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('BuilderHideGeneralSettings')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_general_settings" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('BuilderHideSecuritySettings')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_security_settings" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('BuilderHideNetworkSettings')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_network_settings" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('BuilderHideServerSettings')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_server_settings" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('BuilderHideProxySettings')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_proxy_settings" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('BuilderHideRemotePrinterSettings')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_remote_printer_settings" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('BuilderHideWebsocketSettings')">
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_websocket_settings" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('BuilderHideStopServiceHint')" placement="top">
-                  <span>{{ T('BuilderHideStopService') }}</span>
-                </el-tooltip>
-              </template>
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.hide_stop_service" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <el-divider content-position="left">{{ T('BuilderGroupSessionData') }}</el-divider>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('BuilderOneWayClipboardRedirectionHint')" placement="top">
-                  <span>{{ T('BuilderOneWayClipboardRedirection') }}</span>
-                </el-tooltip>
-              </template>
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.one_way_clipboard_redirection" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('BuilderOneWayFileTransferHint')" placement="top">
-                  <span>{{ T('BuilderOneWayFileTransfer') }}</span>
-                </el-tooltip>
-              </template>
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.one_way_file_transfer" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <el-divider content-position="left">{{ T('BuilderGroupAccessControl') }}</el-divider>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('BuilderAllowLogonScreenPasswordHint')" placement="top">
-                  <span>{{ T('BuilderAllowLogonScreenPassword') }}</span>
-                </el-tooltip>
-              </template>
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.allow_logon_screen_password" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('BuilderDisableChangeIdHint')" placement="top">
-                  <span>{{ T('BuilderDisableChangeId') }}</span>
-                </el-tooltip>
-              </template>
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.disable_change_id" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('BuilderDisableChangePermanentPasswordHint')" placement="top">
-                  <span>{{ T('BuilderDisableChangePermanentPassword') }}</span>
-                </el-tooltip>
-              </template>
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.disable_change_permanent_password" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <el-divider content-position="left">{{ T('Branding') }}</el-divider>
-        <p class="branding-mechanics-note">{{ T('BrandingImagesMechanicsNote') }}</p>
-        <el-alert
-          v-if="publicApiServerMissing"
-          type="warning"
-          :closable="false"
-          :title="T('BrandingPublicOriginMissingTitle')"
-          class="branding-public-origin-alert"
-        >
-          {{ T('BrandingPublicOriginMissing') }}
-        </el-alert>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('AppIcon')" prop="app_icon_url" :error="serverFieldError('app_icon_url') || undefined">
-              <image-attach-field
-                v-model="form.app_icon_url"
-                :input-id="fieldInputId('app_icon_url')"
-                :required="isRequiredField('app_icon_url')"
-                :invalid="isFieldInvalid('app_icon_url')"
-                :described-by="isFieldInvalid('app_icon_url') ? fieldErrorId('app_icon_url') : undefined"
-                :upload-request="(opts) => uploadImage(opts, 'app_icon_url')"
-                :file-button-label="T('ImageAttachFileButton')"
-                :link-placeholder="T('ImageAttachLinkPlaceholder')"
-                :clear-label="T('ImageAttachClear')"
-                :preview-empty-label="T('ImageAttachPreviewEmpty')"
-                :unavailable-label="T('ImageUnavailable')"
-                :unavailable-details="T('ImageUnavailableDetails')"
-                :range-hint="T('ImageRangeIcon')"
-                :note-text="T('ImageFieldNoteIcon')"
-                @input="clearFieldError('app_icon_url')"
-              />
-              <template #error="{ error }">
-                <span :id="fieldErrorId('app_icon_url')" aria-live="polite">{{ error }}</span>
-              </template>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('AppLogo')" prop="app_logo_url" :error="serverFieldError('app_logo_url') || undefined">
-              <image-attach-field
-                v-model="form.app_logo_url"
-                :input-id="fieldInputId('app_logo_url')"
-                :required="isRequiredField('app_logo_url')"
-                :invalid="isFieldInvalid('app_logo_url')"
-                :described-by="isFieldInvalid('app_logo_url') ? fieldErrorId('app_logo_url') : undefined"
-                :upload-request="(opts) => uploadImage(opts, 'app_logo_url')"
-                :file-button-label="T('ImageAttachFileButton')"
-                :link-placeholder="T('ImageAttachLinkPlaceholder')"
-                :clear-label="T('ImageAttachClear')"
-                :preview-empty-label="T('ImageAttachPreviewEmpty')"
-                :unavailable-label="T('ImageUnavailable')"
-                :unavailable-details="T('ImageUnavailableDetails')"
-                :range-hint="T('ImageRangeLogo')"
-                :note-text="T('ImageFieldNoteLogo')"
-                @input="clearFieldError('app_logo_url')"
-              />
-              <template #error="{ error }">
-                <span :id="fieldErrorId('app_logo_url')" aria-live="polite">{{ error }}</span>
-              </template>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-form-item :label="T('PrivacyScreen')" prop="privacy_screen_url" :error="serverFieldError('privacy_screen_url') || undefined">
-              <image-attach-field
-                v-model="form.privacy_screen_url"
-                :input-id="fieldInputId('privacy_screen_url')"
-                :required="isRequiredField('privacy_screen_url')"
-                :invalid="isFieldInvalid('privacy_screen_url')"
-                :described-by="isFieldInvalid('privacy_screen_url') ? fieldErrorId('privacy_screen_url') : undefined"
-                :upload-request="(opts) => uploadImage(opts, 'privacy_screen_url')"
-                :file-button-label="T('ImageAttachFileButton')"
-                :link-placeholder="T('ImageAttachLinkPlaceholder')"
-                :clear-label="T('ImageAttachClear')"
-                :preview-empty-label="T('ImageAttachPreviewEmpty')"
-                :unavailable-label="T('ImageUnavailable')"
-                :unavailable-details="T('ImageUnavailableDetails')"
-                :range-hint="T('ImageRangeScreen')"
-                :note-text="T('ImageFieldNoteScreen')"
-                @input="clearFieldError('privacy_screen_url')"
-              />
-              <template #error="{ error }">
-                <span :id="fieldErrorId('privacy_screen_url')" aria-live="polite">{{ error }}</span>
-              </template>
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <el-divider content-position="left">{{ T('Other') }}</el-divider>
-        <el-row :gutter="20">
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('BuilderCycleMonitorHint')" placement="top">
-                  <span>{{ T('CycleMonitor') }}</span>
-                </el-tooltip>
-              </template>
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.cycle_monitor" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('BuilderXOfflineHint')" placement="top">
-                  <span>{{ T('XOffline') }}</span>
-                </el-tooltip>
-              </template>
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.x_offline" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('BuilderUpdateNotificationHint')" placement="top">
-                  <span>{{ T('RemoveNewVersionNotif') }}</span>
-                </el-tooltip>
-              </template>
-              <el-switch :active-value="true" :inactive-value="false" v-model="form.remove_new_version_notif" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="6">
-            <el-form-item>
-              <template #label>
-                <el-tooltip :content="T('BuilderAndroidAppIdHint')" placement="top">
-                  <span>{{ T('AndroidAppId') }}</span>
-                </el-tooltip>
-              </template>
-              <el-input v-model="form.android_app_id" placeholder="com.carriez.flutter_hbb" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <el-form-item>
-          <el-button type="primary" @click="submitBuild" :loading="submitting" :disabled="!versionsReady || (!!form.platform && !productionPlatformReady) || submitting || savingPreset || switchingPreset">{{ T('StartBuild') }}</el-button>
-          <el-button :disabled="submitting || savingPreset || switchingPreset" @click="requestResetForm">{{ T('Reset') }}</el-button>
-          <span class="version-status" role="status" aria-live="polite" aria-atomic="true">
-            <span v-if="versionsState === 'loading'" class="version-hint version-hint--loading">{{ T('VersionListLoading') }}</span>
-            <span v-else-if="versionsState === 'empty'" class="version-hint version-hint--empty">{{ T('VersionListEmpty') }}</span>
-            <span v-else-if="versionsState === 'error'" class="version-hint version-hint--error">{{ versionsError || T('VersionListError') }}</span>
-          </span>
-          <el-button v-if="['error', 'empty'].includes(versionsState)" @click="loadVersions">{{ T('Retry') }}</el-button>
-        </el-form-item>
+                {{ T('BrandingPublicOriginMissing') }}
+              </el-alert>
+              <div class="builder-fields">
+                <el-form-item class="builder-field--full builder-field--image" :label="T('AppIcon')" :for="fieldInputId('app_icon_url')" prop="app_icon_url" :error="serverFieldError('app_icon_url') || undefined">
+                  <image-attach-field
+                    v-model="form.app_icon_url"
+                    :input-id="fieldInputId('app_icon_url')"
+                    :required="isRequiredField('app_icon_url')"
+                    :invalid="isFieldInvalid('app_icon_url')"
+                    :described-by="isFieldInvalid('app_icon_url') ? fieldErrorId('app_icon_url') : undefined"
+                    :upload-request="(opts) => uploadImage(opts, 'app_icon_url')"
+                    :file-button-label="T('ImageAttachFileButton')"
+                    :link-placeholder="T('ImageAttachLinkPlaceholder')"
+                    :clear-label="T('ImageAttachClear')"
+                    :preview-empty-label="T('ImageAttachPreviewEmpty')"
+                    :unavailable-label="T('ImageUnavailable')"
+                    :unavailable-details="T('ImageUnavailableDetails')"
+                    :range-hint="T('ImageRangeIcon')"
+                    :note-text="T('ImageFieldNoteIcon')"
+                    @input="clearFieldError('app_icon_url')"
+                  />
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('app_icon_url')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+                <el-form-item class="builder-field--full builder-field--image" :label="T('AppLogo')" :for="fieldInputId('app_logo_url')" prop="app_logo_url" :error="serverFieldError('app_logo_url') || undefined">
+                  <image-attach-field
+                    v-model="form.app_logo_url"
+                    :input-id="fieldInputId('app_logo_url')"
+                    :required="isRequiredField('app_logo_url')"
+                    :invalid="isFieldInvalid('app_logo_url')"
+                    :described-by="isFieldInvalid('app_logo_url') ? fieldErrorId('app_logo_url') : undefined"
+                    :upload-request="(opts) => uploadImage(opts, 'app_logo_url')"
+                    :file-button-label="T('ImageAttachFileButton')"
+                    :link-placeholder="T('ImageAttachLinkPlaceholder')"
+                    :clear-label="T('ImageAttachClear')"
+                    :preview-empty-label="T('ImageAttachPreviewEmpty')"
+                    :unavailable-label="T('ImageUnavailable')"
+                    :unavailable-details="T('ImageUnavailableDetails')"
+                    :range-hint="T('ImageRangeLogo')"
+                    :note-text="T('ImageFieldNoteLogo')"
+                    @input="clearFieldError('app_logo_url')"
+                  />
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('app_logo_url')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+                <el-form-item class="builder-field--full builder-field--image" :label="T('PrivacyScreen')" :for="fieldInputId('privacy_screen_url')" prop="privacy_screen_url" :error="serverFieldError('privacy_screen_url') || undefined">
+                  <image-attach-field
+                    v-model="form.privacy_screen_url"
+                    :input-id="fieldInputId('privacy_screen_url')"
+                    :required="isRequiredField('privacy_screen_url')"
+                    :invalid="isFieldInvalid('privacy_screen_url')"
+                    :described-by="isFieldInvalid('privacy_screen_url') ? fieldErrorId('privacy_screen_url') : undefined"
+                    :upload-request="(opts) => uploadImage(opts, 'privacy_screen_url')"
+                    :file-button-label="T('ImageAttachFileButton')"
+                    :link-placeholder="T('ImageAttachLinkPlaceholder')"
+                    :clear-label="T('ImageAttachClear')"
+                    :preview-empty-label="T('ImageAttachPreviewEmpty')"
+                    :unavailable-label="T('ImageUnavailable')"
+                    :unavailable-details="T('ImageUnavailableDetails')"
+                    :range-hint="T('ImageRangeScreen')"
+                    :note-text="T('ImageFieldNoteScreen')"
+                    @input="clearFieldError('privacy_screen_url')"
+                  />
+                  <template #error="{ error }">
+                    <span :id="fieldErrorId('privacy_screen_url')" aria-live="polite">{{ error }}</span>
+                  </template>
+                </el-form-item>
+              </div>
+            </form-section>
+          </el-tab-pane>
+        </app-tabs>
       </el-form>
     </page-section>
 
@@ -836,7 +855,7 @@
     <el-dialog
       v-model="localAddressPicker.visible"
       :title="T('CustomClientLocalIpTitle')"
-      width="560px"
+      width="min(560px, calc(100vw - 32px))"
       append-to-body
       :close-on-click-modal="false"
       @close="closeLocalAddressPicker"
@@ -878,6 +897,7 @@ import { defineComponent, ref, reactive, computed, nextTick, onMounted, onUnmoun
 import { onBeforeRouteLeave } from 'vue-router'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from './builderDraft.mjs'
+import { BUILDER_TABS, FIELD_TAB } from './builderTabs.mjs'
 import { list, create, remove, download, getVersions } from '@/api/custom_client'
 import { list as listPresets, create as createPreset, remove as removePreset } from '@/api/custom_preset'
 import { all as fetchConfig, serverAddresses as fetchServerAddresses } from '@/api/config'
@@ -892,6 +912,9 @@ import PageSection from '@/components/ui/PageSection.vue'
 import DataTable from '@/components/ui/DataTable.vue'
 import RowActions from '@/components/ui/RowActions.vue'
 import ImageAttachField from '@/components/ui/ImageAttachField.vue'
+import AppTabs from '@/components/ui/AppTabs.vue'
+import FormSection from '@/components/ui/FormSection.vue'
+import InfoHint from '@/components/ui/InfoHint.vue'
 
 // Версии загружаются с API (GET /admin/custom_build/versions) при монтировании.
 // Список формируется из GitHub-релизов форка с тегами offline-assets-*.
@@ -911,9 +934,11 @@ const extractApiError = (error, fallbackKey) => {
 
 export default defineComponent({
   name: 'CustomClientBuilds',
-  components: { PageHeader, PageSection, DataTable, RowActions, ImageAttachField, InfoFilled, Key, Loading, Location },
+  components: { PageHeader, PageSection, DataTable, RowActions, ImageAttachField, AppTabs, FormSection, InfoHint, InfoFilled, Key, Loading, Location },
   setup () {
     const formRef = ref(null)
+    const actionBarRef = ref(null)
+    const activeTab = ref('client')
     const showPermanentPassword = ref(false)
     const FORM_DEFAULTS = {
       platform: '',
@@ -1461,9 +1486,19 @@ export default defineComponent({
       formRef.value?.clearValidate?.()
       syncFieldAria()
     }
+    // Reveal the tab that owns the field before focusing: every pane stays
+    // rendered (:lazy="false"), but a control in a hidden pane cannot take
+    // focus. Covers server data.fields, upload errors and the hide_cm /
+    // approve-mode incompatibility, which all route through this helper.
     const focusFirstInvalid = async (fields) => {
-      const firstInvalidField = serverErrorFieldNames.find((field) => fields?.[field])
+      // Follow the canonical visual order (tab order, then position within the
+      // tab) instead of the server field list's arbitrary order, so the first
+      // focused error is the first one the user would see.
+      const firstInvalidField = Object.keys(FIELD_TAB)
+        .find((field) => serverErrorFieldNames.includes(field) && fields?.[field])
       if (!firstInvalidField) return
+      const owningTab = FIELD_TAB[firstInvalidField]
+      if (owningTab) activeTab.value = owningTab
       await nextTick()
       const field = formRef.value?.fields?.find((entry) => entry.prop === firstInvalidField)
       const control = document.getElementById(fieldInputId(firstInvalidField))
@@ -1549,6 +1584,17 @@ export default defineComponent({
       invalidFields.value = {}
       serverFieldErrors.value = {}
       formRef.value?.clearValidate?.()
+    }
+
+    // Tab labels append the number of fields the current errors point at so a
+    // tab that is not open still shows it holds something to fix. Errors are
+    // cleared per field as they are fixed, so the count follows automatically.
+    const invalidTabCount = (name) =>
+      Object.keys(invalidFields.value).filter((field) => FIELD_TAB[field] === name).length
+    const tabLabel = (name) => {
+      const base = T(BUILDER_TABS.find((tab) => tab.name === name)?.labelKey || name)
+      const count = invalidTabCount(name)
+      return count ? `${base} (${count})` : base
     }
 
     const builds = ref([])
@@ -1665,9 +1711,11 @@ export default defineComponent({
         if (generation !== null && lifecycleGuard.isCurrent('builds', generation) && !hasActiveBuilds()) stopPolling()
       }, POLL_MS)
     }
+    let actionBarResizeObserver = null
     onUnmounted(() => {
       lifecycleGuard.mounted = false
       stopPolling()
+      actionBarResizeObserver?.disconnect()
     })
 
     const presets = ref([])
@@ -2081,6 +2129,25 @@ export default defineComponent({
       await versionsPromise
     })
 
+    // The sticky action bar overlaps fields scrolled into view, so its measured
+    // height feeds the field scroll margins. Runs after mount (refs exist) and
+    // follows wrapping/label changes; the 72px default covers the first frame.
+    onMounted(() => {
+      const formEl = formRef.value?.$el
+      const barEl = actionBarRef.value
+      if (!formEl || !barEl) return
+      const applyBarHeight = (height) => {
+        if (height > 0) formEl.style.setProperty('--builder-action-bar-height', `${Math.ceil(height)}px`)
+      }
+      applyBarHeight(barEl.getBoundingClientRect().height || 72)
+      if (typeof ResizeObserver === 'undefined') return
+      actionBarResizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0]
+        applyBarHeight(entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect?.height)
+      })
+      actionBarResizeObserver.observe(barEl)
+    })
+
     const changeBuildSort = ({ prop, order }) => {
       if (prop !== 'created_at' || !['ascending', 'descending'].includes(order)) return
       const next = order === 'ascending' ? 'asc' : 'desc'
@@ -2098,7 +2165,7 @@ export default defineComponent({
 
 
     return {
-      form, formRef, rules, builds, buildHistoryStatus, loading, submitting, downloadingBuildId, versionsState, versionsReady, productionPlatformReady,
+      form, formRef, actionBarRef, activeTab, tabLabel, dirty, rules, builds, buildHistoryStatus, loading, submitting, downloadingBuildId, versionsState, versionsReady, productionPlatformReady,
       page, pageSize, total, versions, changeBuildSort,
       versionsError, loadVersions, loadBuilds, loadPresets, buildHistoryError, presetsError, savingPreset,
       publicApiServerMissing,
@@ -2117,12 +2184,204 @@ export default defineComponent({
 </script>
 
 <style scoped lang="scss">
-.custom-client :deep(.el-form-item) {
-  scroll-margin-top: 96px;
+.custom-client {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+}
+
+// The sticky action bar must be able to leave the card's clipping context.
+.custom-client :deep(.new-build),
+.custom-client :deep(.new-build .el-card__body) {
+  overflow: visible;
+}
+
+// Keep field items and every focusable inside the form clear of the sticky
+// header and action bar when scrolled into view (focus, Tab, scrollToField).
+// The bar height is measured live, so a wrapped bar at 400% zoom stays correct.
+.custom-client :deep(.new-build :is(input, select, textarea, button, a[href], [tabindex], [role='combobox'], [role='switch'], [role='tab'])),
+.custom-client :deep(.el-form-item),
+.builder-setting-row {
+  scroll-margin-top: calc(var(--app-header-height, 64px) + var(--builder-action-bar-height, 72px) + 16px);
 }
 
 .mb-20 {
   margin-bottom: 20px;
+}
+
+// Intrinsic responsive field grid; replaces the former el-row/el-col layout.
+// min() keeps a single usable column on narrow viewports.
+.builder-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 0 20px;
+
+  :deep(.el-input),
+  :deep(.el-select) {
+    max-width: 520px;
+  }
+}
+
+// A field that owns a whole row: long inputs and the branding image editors.
+.builder-field--full {
+  grid-column: 1 / -1;
+}
+
+// Full-width rows are not re-capped by the generic 520px control limit, so the
+// branding image fields can use their 760px row.
+.builder-field--full :deep(.el-input),
+.builder-field--full :deep(.el-select) {
+  max-width: 100%;
+}
+
+// Branding image editors read as one-up rows with a bounded width.
+.builder-field--image {
+  max-width: 760px;
+}
+
+// Sticky build action bar: stays at the top of the New Build card while the
+// form scrolls, and stops at the card boundary. The opaque surface keeps
+// fields from showing through; its measured height feeds scroll-margin-top.
+.builder-action-bar {
+  position: sticky;
+  top: var(--app-header-height, 64px);
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 72px;
+  margin-bottom: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.builder-action-bar__context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+}
+
+.builder-action-bar__preset {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.builder-action-bar__dirty {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  // Semantic warning ink, not --color-warning: the raw warning tone fails
+  // WCAG 1.4.3 at this text size on the bar surface in both themes.
+  color: var(--semantic-warning-ink);
+  font-size: var(--font-size-secondary);
+  white-space: nowrap;
+}
+
+.builder-action-bar__dirty-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  // Decorative (aria-hidden), so the warning tone may stay.
+  background: var(--color-warning);
+}
+
+.builder-action-bar__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+  min-height: 32px;
+}
+
+.builder-action-bar__status .version-hint {
+  margin-left: 0;
+}
+
+.builder-action-bar__actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+// Label stays on the form item; contextual help sits beside the control so it
+// never becomes part of the control's accessible name (the label element).
+.builder-control-with-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.builder-control-with-hint :deep(.el-input),
+.builder-control-with-hint :deep(.el-select) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+// Validation text participates in flow so a wrapped (ru) message pushes the
+// next row down instead of overlapping it.
+.custom-client :deep(.el-form-item__error) {
+  position: static;
+}
+
+// Label-left / control-right setting rows; the fixed label column is gone.
+.builder-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: var(--control-size-default);
+  margin-bottom: 16px;
+}
+
+.builder-setting-row__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+}
+
+.builder-section-title {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.builder-section-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+// The one-way transfer sub-group is the only h3 level inside a tab.
+.builder-subgroup-title {
+  margin: 0 0 var(--space-1);
+  color: var(--color-text);
+  font-size: var(--font-size-body);
+  font-weight: 600;
+}
+
+.builder-subgroup-hint {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-secondary);
 }
 
 .version-hint {
@@ -2133,6 +2392,7 @@ export default defineComponent({
 
   &--loading { color: var(--color-primary); }
   &--empty   { color: var(--color-text); }
+  &--ready   { color: var(--color-muted); }
   &--error   { color: var(--color-danger); }
 }
 
@@ -2365,29 +2625,6 @@ export default defineComponent({
 }
 
 @media (max-width: 900px) {
-  .custom-client :deep(.el-row) {
-    margin-right: 0 !important;
-    margin-left: 0 !important;
-  }
-
-  .custom-client :deep(.el-col) {
-    max-width: 100%;
-    flex: 0 0 100%;
-    padding-right: 0;
-    padding-left: 0;
-  }
-
-  .custom-client :deep(.el-form-item__label) {
-    width: 100% !important;
-    text-align: left;
-  }
-
-  .custom-client :deep(.el-form-item__content) {
-    width: 100%;
-    margin-left: 0 !important;
-    min-width: 0;
-  }
-
   .preset-controls {
     align-items: stretch;
     flex-direction: column;

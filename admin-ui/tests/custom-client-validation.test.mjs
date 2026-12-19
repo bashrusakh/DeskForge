@@ -19,11 +19,21 @@ import { reactive, ref, computed, nextTick, watch } from 'vue'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import axios from 'axios'
 import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from '../src/views/custom-client/builderDraft.mjs'
+import { BUILDER_TABS, FIELD_TAB } from '../src/views/custom-client/builderTabs.mjs'
 
 const sfc = readFileSync(new URL('../src/views/custom-client/index.vue', import.meta.url), 'utf8')
 const between = (start, end) => {
   assert.ok(sfc.includes(start) && sfc.includes(end), `missing SFC boundary: ${start}`)
   return sfc.slice(sfc.indexOf(start), sfc.indexOf(end, sfc.indexOf(start)))
+}
+// Locate an el-form-item by its prop and slice through its closing tag, so the
+// fragment assertions do not depend on the item's indentation or nesting.
+const formItemFragment = (prop) => {
+  const opening = sfc.match(new RegExp(`<el-form-item\\b[^>]*\\bprop="${prop}"`))
+  assert.ok(opening, `missing el-form-item for ${prop}`)
+  const closing = sfc.indexOf('</el-form-item>', opening.index)
+  assert.ok(closing > opening.index, `missing closing tag for ${prop}`)
+  return sfc.slice(opening.index, closing)
 }
 // The submitted field set (PRESET_FIELDS + record fields) and the blank form are
 // defined in the SFC. Extract them from the source of truth rather than
@@ -42,6 +52,44 @@ const sfcObjectLiteral = (name) => {
 const PRESET_FIELDS = sfcArrayLiteral('PRESET_FIELDS')
 const FORM_DEFAULTS = sfcObjectLiteral('FORM_DEFAULTS')
 const formState = (platform = 'linux') => ({ ...FORM_DEFAULTS, platform })
+
+test('builder tab guardrails cover every form field exactly once', () => {
+  const tabNames = BUILDER_TABS.map(tab => tab.name)
+  assert.equal(new Set(tabNames).size, tabNames.length, 'tab names must be unique')
+  // FIELD_TAB covers FORM_DEFAULTS exactly: no missing field, no unknown field.
+  assert.deepEqual(Object.keys(FIELD_TAB).sort(), Object.keys(FORM_DEFAULTS).sort())
+  // Each field belongs to exactly one declared tab.
+  for (const [field, tab] of Object.entries(FIELD_TAB)) {
+    assert.ok(tabNames.includes(tab), `${field} maps to unknown tab ${tab}`)
+  }
+})
+
+test('the template tab panes match the declared builder tabs', () => {
+  const panes = [...sfc.matchAll(/<el-tab-pane\b[^>]*\bname="([^"]+)"/g)].map(match => match[1])
+  assert.deepEqual(panes, BUILDER_TABS.map(tab => tab.name))
+})
+
+test('every form field renders exactly once inside its declared tab', () => {
+  const template = sfc.slice(0, sfc.lastIndexOf('</template>'))
+  const start = template.indexOf('<app-tabs')
+  const end = template.indexOf('</app-tabs>')
+  assert.ok(start >= 0 && end > start, 'the builder form must render app-tabs')
+  const tabs = template.slice(start, end)
+  const panes = {}
+  for (const tab of BUILDER_TABS) {
+    const open = tabs.indexOf(`<el-tab-pane name="${tab.name}"`)
+    assert.ok(open >= 0, `missing pane ${tab.name}`)
+    panes[tab.name] = tabs.slice(open, tabs.indexOf('</el-tab-pane>', open))
+  }
+  for (const field of Object.keys(FORM_DEFAULTS)) {
+    assert.equal([...tabs.matchAll(new RegExp(`v-model="form\\.${field}"`, 'g'))].length, 1,
+                 `${field} must render exactly once inside the tabs`)
+    // Page-wide: a duplicate render outside the tabs region must fail too.
+    assert.equal([...template.matchAll(new RegExp(`v-model="form\\.${field}"`, 'g'))].length, 1,
+                 `${field} must render exactly once in the whole template`)
+    assert.match(panes[FIELD_TAB[field]], new RegExp(`v-model="form\\.${field}"`), `${field} must render in ${FIELD_TAB[field]}`)
+  }
+})
 
 function versionsFixture() {
   let resolveVersions, rejectVersions
@@ -65,7 +113,7 @@ function versionsFixture() {
 }
 
 test('Version has a loading-only native prefix without replacing its value or disabling selection', () => {
-  const field = between('            <el-form-item :label="T(\'Version\')"', '\n            </el-form-item>')
+  const field = formItemFragment('version')
   assert.match(field, /<template v-if="versionsState === 'loading'" #prefix>/)
   assert.match(field, /<el-icon class="is-loading" aria-hidden="true"><Loading \/><\/el-icon>/)
   assert.match(field, /v-model="form.version"/)
@@ -127,6 +175,7 @@ function fixture(platform = 'linux') {
   const context = {
     reactive, ref, computed, nextTick, watch, atob, btoa, URL, T: value => value,
     form: reactive(formState(platform)), formRef: ref(null),
+    activeTab: ref('client'), FIELD_TAB,
     serverConfigDefaults: reactive({ key: '' }),
     selectedPresetId: ref(null),
     document: { getElementById: () => null },
@@ -174,6 +223,7 @@ function presetSaveFixture() {
     PRESET_FIELDS,
     form: reactive(formState()),
     formRef: ref(null),
+    activeTab: ref('client'), FIELD_TAB,
     serverConfigDefaults: reactive({ key: '' }),
     document: { getElementById: () => null },
     axios,
@@ -382,6 +432,7 @@ function successFixture(platform = 'linux') {
   const context = {
     reactive, ref, computed, nextTick, watch, atob, btoa, URL, T: value => value,
     form: reactive(formState(platform)), formRef: ref(null),
+    activeTab: ref('client'), FIELD_TAB,
     serverConfigDefaults: reactive({ key: '' }),
     document: { getElementById: () => null },
     axios, console: { error: () => {}, warn: () => {} },
@@ -1014,7 +1065,7 @@ test('company_name server error renders inline with its own localized message', 
   // validateCompanyName, exposed via structuredFieldNames). Like the URL
   // branding fields, the form must render it on the field itself, not only via
   // the generic interceptor toast.
-  const item = between("            <el-form-item :label=\"T('CompanyName')\"", '\n            </el-form-item>')
+  const item = formItemFragment('company_name')
   assert.match(item, /prop="company_name"/)
   assert.match(item, /:error="serverFieldError\('company_name'\) \|\| undefined"/)
   assert.match(item, /:id="fieldInputId\('company_name'\)"/)
