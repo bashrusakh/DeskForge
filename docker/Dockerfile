@@ -140,7 +140,7 @@ RUN test "$(bun --version)" = "$(cat /tmp/.bun-version)"
 FROM js-toolchain AS admin-ui-builder
 WORKDIR /build/admin-ui
 COPY admin-ui/package.json admin-ui/bun.lock ./
-RUN bun install --frozen-lockfile
+RUN bun install --frozen-lockfile --ignore-scripts
 COPY admin-ui/.env.development admin-ui/.env.production admin-ui/index.html admin-ui/jsconfig.json admin-ui/vite.config.js ./
 COPY admin-ui/src ./src
 COPY admin-ui/public ./public
@@ -159,7 +159,7 @@ RUN bun run build
 FROM js-toolchain AS web-client-ui-builder
 WORKDIR /build/web-client-ui
 COPY web-client-ui/package.json web-client-ui/bun.lock ./
-RUN bun install --frozen-lockfile
+RUN bun install --frozen-lockfile --ignore-scripts
 # vite.config.ts aliases @core to <repo>/api/resources/web/js/src. Mirror the
 # checkout layout there so the shared sources resolve their own dependencies
 # from api/resources/web/js/node_modules instead of duplicating them here.

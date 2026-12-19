@@ -15,6 +15,7 @@ optional dependencies already provide):
     python3 ts_proto.py
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -45,6 +46,10 @@ def main():
     bun = shutil.which("bun")
     if not bun:
         sys.exit("error: bun not found on PATH; install Bun from https://bun.sh")
+    expected = json.loads((SCRIPT_DIR / "node_modules" / "@bufbuild" / "buf" / "package.json").read_text(encoding="utf-8"))["version"]
+    actual = subprocess.run([bun, str(BUF), "--version"], capture_output=True, text=True, check=True).stdout.strip()
+    if actual != expected:
+        sys.exit(f"error: buf version mismatch: package.json has {expected}, {BUF} reports {actual}")
 
     if STAGING_DIR.exists():
         shutil.rmtree(STAGING_DIR)

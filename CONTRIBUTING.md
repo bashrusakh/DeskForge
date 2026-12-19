@@ -44,10 +44,14 @@ Prerequisites: Docker (`docker/Dockerfile`, root `compose.yaml`), Rust (`server/
 Go (`api/go.mod`) and Bun (`.bun-version`) for JavaScript packages. Bun is the JavaScript
 package manager and runtime for build and test scripts; Node.js is not required. Bun installs
 dependencies and blocks untrusted lifecycle scripts by default. Add a package to
-`trustedDependencies` only after reviewing its script. GitHub-hosted runners still execute
-JavaScript-based Actions on their bundled Node.js runtime, and the pinned Renovate config
-validator runs as a Node-based container; both are external tool infrastructure outside project
-control. Working directories: repository root for Compose, `server/`, `api/`, and `admin-ui/`.
+`trustedDependencies` only after reviewing its script. Project installs pass `--ignore-scripts`;
+native binaries come from the lockfiles' optional platform packages. External tool infrastructure
+still runs on Node.js and cannot be removed from this repository: GitHub-hosted runners execute
+JavaScript-based Actions on their bundled Node.js, the reusable workflows this repository calls
+(`bashrusakh/.github`: compliance, triage, merge-readiness) run Node-based tooling, the pinned
+Renovate config validator is a Node-based container, and Playwright, used by the browser acceptance
+tests, bundles its own Node.js driver. Working directories: repository root for Compose, `server/`,
+`api/`, and `admin-ui/`.
 
 ## Dev Commands
 
