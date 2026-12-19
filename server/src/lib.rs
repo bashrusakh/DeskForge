@@ -4,6 +4,7 @@ mod api_policy;
 pub mod command_line;
 pub mod common;
 mod database;
+mod key_exchange;
 mod peer;
 mod startup;
 mod version {

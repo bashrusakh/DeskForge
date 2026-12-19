@@ -2,7 +2,7 @@
 # Multi-stage build: Rust server + Go API + Web Admin + s6-overlay
 
 # Stage 1: Cache Rust dependencies separately from both local crates.
-FROM rust:1.100.1-bookworm@sha256:348bbd81d9ca743b08e1093f830fb4c0460cedbf34e99689bb8f68872a33efd8 AS rust-chef
+FROM rust:1.100.1-bookworm@sha256:06c6f058ead65e977c85a8efe6896e543d0785db44c185831733b58ec74084cd AS rust-chef
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends musl-tools perl && rm -rf /var/lib/apt/lists/*
 ENV AR_aarch64_unknown_linux_musl=ar
@@ -132,7 +132,7 @@ COPY --from=go-cache-collect /export/ /
 
 # Shared Bun build toolchain for the JavaScript packages. Node.js is not
 # installed: Bun runs the package scripts and the Vite/Swagger builds.
-FROM oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa AS js-toolchain
+FROM oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 AS js-toolchain
 COPY .bun-version /tmp/.bun-version
 RUN test "$(bun --version)" = "$(cat /tmp/.bun-version)"
 
@@ -173,7 +173,7 @@ COPY api/resources/web/js/src /build/api/resources/web/js/src
 RUN bun run build
 
 # Stage 4: Install s6-overlay from official GitHub release (no upstream dependency)
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS s6-stage
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS s6-stage
 
 ARG S6_OVERLAY_VERSION=3.2.3.0
 # s6-overlay arch differs from Docker TARGETARCH naming (x86_64 vs amd64)
@@ -211,7 +211,7 @@ RUN case "${TARGETARCH}" in \
 SHELL ["/bin/sh", "-c"]
 
 # Stage 5: Final image
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 ARG BUILDARCH
 
