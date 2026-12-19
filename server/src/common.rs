@@ -122,6 +122,7 @@ fn resolve_arg(name: &str, default: String, lookup: impl Fn(&str) -> Option<Stri
         "RENDEZVOUS-SERVERS" => Some("RENDEZVOUS_SERVERS"),
         "SOFTWARE-URL" => Some("SOFTWARE_URL"),
         "MAX-MESSAGE-KB" => Some("MAX_MESSAGE_KB"),
+        "REQUIRE-KX-V1" => Some("REQUIRE_KX_V1"),
         _ => None,
     };
     lookup(&canonical)
@@ -144,6 +145,7 @@ mod arg_env_tests {
             ),
             ("software-url", "SOFTWARE-URL", "SOFTWARE_URL"),
             ("max-message-kb", "MAX-MESSAGE-KB", "MAX_MESSAGE_KB"),
+            ("require-kx-v1", "REQUIRE-KX-V1", "REQUIRE_KX_V1"),
         ] {
             let from_alias = resolve_arg(name, "default".into(), |key| {
                 (key == alias).then(|| "alias".into())

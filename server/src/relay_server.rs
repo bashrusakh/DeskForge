@@ -2604,6 +2604,7 @@ mod tests {
 
     #[tokio::test]
     async fn managed_snapshot_replaces_legacy_lists_and_syncs_files() {
+        let _serial = RELAY_SERIAL.lock().await;
         let dir = temp_dir("managed");
         let blacklist_file = dir.join("blacklist.txt");
         let blocklist_file = dir.join("blocklist.txt");
@@ -2664,6 +2665,7 @@ mod tests {
 
     #[tokio::test]
     async fn standalone_mode_loads_legacy_lists() {
+        let _serial = RELAY_SERIAL.lock().await;
         let dir = temp_dir("standalone");
         let blacklist_file = dir.join("blacklist.txt");
         let blocklist_file = dir.join("blocklist.txt");
@@ -3315,6 +3317,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_grant_command_stores_a_grant_and_answers_ok_or_error() {
+        let _serial = RELAY_SERIAL.lock().await;
         let uuid = "test-command-uuid";
         let line = format!("relay-grant {uuid} 0123456789abcdef0123456789abcdef 42");
         assert_eq!(check_cmd(line.as_bytes(), limiter()).await, "OK");
@@ -3406,6 +3409,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_repeated_push_does_not_extend_the_grant_and_a_cross_target_push_is_refused() {
+        let _serial = RELAY_SERIAL.lock().await;
         let uuid = "test-push-once-uuid";
         assert_eq!(grant(uuid, GUID, 7).await, "OK");
         let expires = GRANTS.lock().await.entries.get(uuid).unwrap().expires;
@@ -4174,6 +4178,7 @@ mod tests {
     /// reservations, so the caps bound how many can be open at once.
     #[tokio::test]
     async fn ws_upgrade_is_bounded_by_admission_before_the_handshake() {
+        let _serial = RELAY_SERIAL.lock().await;
         let admission = Arc::new(Admission::new(AdmissionLimits {
             max_connections: 1,
             max_pending_pairs: 1,
@@ -4254,6 +4259,7 @@ mod tests {
     /// of the socket it arrived on: released first, acquired second.
     #[tokio::test]
     async fn trusted_forwarded_ip_moves_the_ws_reservation() {
+        let _serial = RELAY_SERIAL.lock().await;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
         let admission = Arc::new(Admission::new(test_limits(10)));
@@ -4301,6 +4307,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn first_message_timeout_releases_admission() {
+        let _serial = RELAY_SERIAL.lock().await;
         let admission = Arc::new(Admission::new(test_limits(10)));
         let leg = new_leg();
         let connection = reserve(&admission, addr(42_011).ip());
@@ -4319,6 +4326,7 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_first_message_releases_admission() {
+        let _serial = RELAY_SERIAL.lock().await;
         let admission = Arc::new(Admission::new(test_limits(10)));
         let leg = new_leg();
         leg.request
@@ -4339,6 +4347,7 @@ mod tests {
 
     #[tokio::test]
     async fn licence_key_mismatch_releases_admission() {
+        let _serial = RELAY_SERIAL.lock().await;
         let admission = Arc::new(Admission::new(test_limits(10)));
         let leg = new_leg();
         leg.request
@@ -4522,6 +4531,7 @@ mod tests {
 
     #[tokio::test]
     async fn metrics_is_one_json_line_with_the_documented_aggregate_fields() {
+        let _serial = RELAY_SERIAL.lock().await;
         crate::common::init_start_time();
         let value = metrics().await;
         let object = value.as_object().expect("metrics must be a JSON object");
@@ -4663,6 +4673,7 @@ mod tests {
 
     #[tokio::test]
     async fn metrics_command_parses_through_the_admin_cli() {
+        let _serial = RELAY_SERIAL.lock().await;
         crate::common::init_start_time();
         let help = check_cmd(b"h", limiter()).await;
         assert!(help.contains("metrics"), "help must list metrics: {help}");
@@ -4674,6 +4685,7 @@ mod tests {
     }
     #[tokio::test]
     async fn relay_finishes_accepted_write_after_reverse_eof() {
+        let _serial = RELAY_SERIAL.lock().await;
         use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
 
         let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
@@ -4734,6 +4746,7 @@ mod tests {
 
     #[tokio::test]
     async fn relay_finishes_shared_reservation_after_reverse_eof() {
+        let _serial = RELAY_SERIAL.lock().await;
         use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
 
         let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
@@ -4783,6 +4796,7 @@ mod tests {
 
     #[tokio::test]
     async fn relay_cancel_during_limiter_wait_refunds_debit() {
+        let _serial = RELAY_SERIAL.lock().await;
         let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
         let (client, source) = tokio::io::duplex(1024);
         let (destination, _receiver) = tokio::io::duplex(1024);
@@ -4828,6 +4842,7 @@ mod tests {
 
     #[tokio::test]
     async fn relay_cancel_after_send_commit_does_not_refund() {
+        let _serial = RELAY_SERIAL.lock().await;
         let addr: SocketAddr = "192.0.2.1:12345".parse().unwrap();
         let (client, source) = tokio::io::duplex(1024);
         let (destination, mut receiver) = tokio::io::duplex(32);
@@ -4864,6 +4879,7 @@ mod tests {
 
     #[tokio::test]
     async fn limiter_refund_shortens_only_new_waits() {
+        let _serial = RELAY_SERIAL.lock().await;
         // 4000 units/s with the default 100 ms refill: the first 1600-bit
         // debit waits about 0.4 s.
         let limiter = Limiter::new(4000.);
@@ -4907,6 +4923,7 @@ mod tests {
 
     #[tokio::test]
     async fn limiter_refund_is_exactly_once() {
+        let _serial = RELAY_SERIAL.lock().await;
         // 4000 units/s: capacity is 400 units, so one 400-unit refund fits in
         // the bucket while a second one would remain visible as surplus.
         let limiter = Limiter::new(4000.);
@@ -4934,6 +4951,7 @@ mod tests {
 
     #[tokio::test]
     async fn limiter_reservation_refunds_every_debit() {
+        let _serial = RELAY_SERIAL.lock().await;
         // The restricted and normal branches share one guard, so a dropped
         // reservation must refund both of its entries.
         let fast = Limiter::new(1024. * 1024. * 1024.);
@@ -5080,6 +5098,7 @@ mod tests {
 
     #[tokio::test]
     async fn mixed_tcp_split_preserves_read_ahead_and_pending_output() {
+        let _serial = RELAY_SERIAL.lock().await;
         use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -5131,6 +5150,7 @@ mod tests {
 
     #[tokio::test]
     async fn relay_raw_sink_writes_original_bytes_and_propagates_errors() {
+        let _serial = RELAY_SERIAL.lock().await;
         use std::{
             io,
             task::{Context, Poll},
@@ -5234,6 +5254,7 @@ mod tests {
 
     #[tokio::test]
     async fn relay_raw_transition_keeps_read_ahead_and_pending_output() {
+        let _serial = RELAY_SERIAL.lock().await;
         use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
 
         let addr = "192.0.2.1:12345".parse().unwrap();

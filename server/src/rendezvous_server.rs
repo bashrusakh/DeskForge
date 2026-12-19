@@ -49,6 +49,7 @@ use libsodium_rs::{
 };
 
 use crate::jwt;
+use crate::key_exchange;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -81,6 +82,23 @@ fn parse_max_message_kb(value: &str) -> ResultType<usize> {
     }
 }
 
+fn parse_require_kx_v1(value: &str) -> ResultType<bool> {
+    match value.trim().to_ascii_uppercase().as_str() {
+        "" | "Y" => Ok(true),
+        "N" => Ok(false),
+        other => bail!("REQUIRE_KX_V1 must be Y/N, got {other:?}"),
+    }
+}
+
+/// Refuse the gated v1 mode without a usable ID server signing key: HBBS
+/// cannot sign a v1 offer with an empty key or a public key alone.
+fn check_require_kx_v1_key(require_kx_v1: bool, key: &str, has_sk: bool) -> ResultType<()> {
+    if require_kx_v1 && (key.is_empty() || !has_sk) {
+        bail!("REQUIRE_KX_V1=Y requires the ID server key with its private signing key");
+    }
+    Ok(())
+}
+
 fn control_codec(max_message: usize) -> BytesCodec {
     let mut codec = BytesCodec::new();
     codec.set_max_packet_length(max_message);
@@ -110,6 +128,15 @@ enum Sink {
     // Ws(WsSink),
     Wss(SafeWsSink),
     Tss(SafeTcpStreamSink),
+}
+
+/// Per-connection key-exchange state, owned by the control listener task.
+#[derive(Default)]
+struct KxState {
+    /// The pending v1 offer; a reply is accepted only as the next frame.
+    offer: Option<key_exchange::Offer>,
+    /// A v1 exchange already secured this connection: at most one.
+    v1_secured: bool,
 }
 
 impl Sink {
@@ -781,6 +808,7 @@ struct Inner {
     mask: Option<Ipv4Network>,
     local_ip: String,
     sk: Option<sign::SecretKey>,
+    require_kx_v1: bool,
     secure_tcp_pk_b: PublicKey,
     secure_tcp_sk_b: SecretKey,
 }
@@ -824,11 +852,16 @@ impl RendezvousServer {
             DEFAULT_MAX_MESSAGE_KB.to_string(),
         ))?;
         log::info!("MAX_MESSAGE_KB={}", max_message >> 10);
+        // Fail before creating any state or listener on an invalid value.
+        let require_kx_v1 = parse_require_kx_v1(&get_arg("require-kx-v1"))?;
+        log::info!("REQUIRE_KX_V1={}", if require_kx_v1 { "Y" } else { "N" });
         let (configured_relay_servers, startup_relay_servers) = resolve_startup_relay_servers(
             &get_arg("relay-servers"),
             startup_commands.as_deref().unwrap_or(&[]),
         )?;
         let (key, sk) = Self::get_server_sk(key)?;
+        // Fail before opening any listener when the gate cannot be honored.
+        check_require_kx_v1_key(require_kx_v1, &key, sk.is_some())?;
         let nat_port = port - 1;
         let ws_port = port + 2;
         let pm = PeerMap::new().await?;
@@ -871,6 +904,7 @@ impl RendezvousServer {
                 version,
                 software_url,
                 sk,
+                require_kx_v1,
                 mask,
                 local_ip,
                 secure_tcp_pk_b,
@@ -1205,12 +1239,21 @@ impl RendezvousServer {
         &mut self,
         bytes: &[u8],
         sink: &mut Option<Sink>,
+        kx: &mut KxState,
         addr: SocketAddr,
         key: &str,
         ws: bool,
     ) -> bool {
         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(bytes) {
             // log::debug!("Received TCP message from {}: {:?}", addr, msg_in);
+            // A v1 offer is bound to the next parsed frame: anything else
+            // drops it permanently.
+            if !matches!(
+                &msg_in.union,
+                Some(rendezvous_message::Union::KeyExchange(_))
+            ) {
+                kx.offer = None;
+            }
             match msg_in.union {
                 Some(rendezvous_message::Union::RegisterPeer(rp)) => {
                     // B registered
@@ -1473,6 +1516,52 @@ impl RendezvousServer {
                     }
                 }
                 Some(rendezvous_message::Union::KeyExchange(ex)) => {
+                    if let Some(offer) = kx.offer.take() {
+                        match key_exchange::complete(&offer, &ex) {
+                            Ok(enc) => {
+                                if let Some(sink) = sink.as_mut() {
+                                    match sink {
+                                        Sink::Wss(s) => s.encrypt = Some(enc),
+                                        Sink::Tss(s) => s.encrypt = Some(enc),
+                                    }
+                                }
+                                kx.v1_secured = true;
+                                log::debug!("KeyExchange v1 completed from {addr}");
+                                return true;
+                            }
+                            Err(err) => {
+                                log::error!(
+                                    "Handshake failed from {addr}: advertised v{}, picked v{}: {err}",
+                                    offer.advertised,
+                                    ex.version
+                                );
+                                if ex.version == 0 {
+                                    log::error!(
+                                        "Handshake failed from {addr}: the client sent legacy key exchange v0 and must be upgraded to a v1-capable client"
+                                    );
+                                }
+                                return false;
+                            }
+                        }
+                    }
+                    if kx.v1_secured {
+                        log::error!(
+                            "Handshake failed from {addr}: a second key exchange is not allowed"
+                        );
+                        return false;
+                    }
+                    if self.inner.require_kx_v1 {
+                        let transport = if ws { " over WebSocket" } else { "" };
+                        log::error!(
+                            "Handshake failed from {addr}: no version-1 offer is pending{transport}"
+                        );
+                        if ws {
+                            log::error!(
+                                "Handshake failed from {addr}: WebSocket connections use TLS instead of key exchange"
+                            );
+                        }
+                        return false;
+                    }
                     log::trace!("KeyExchange {:?} <- bytes: {:?}", addr, bin2hex(&bytes));
                     if ex.keys.len() != 2 {
                         log::error!("Handshake failed: invalid phase 2 key exchange message");
@@ -3003,11 +3092,17 @@ impl RendezvousServer {
                 sink: a,
                 encrypt: None,
             }));
+            // WebSocket clients rely on TLS: no key exchange is offered here,
+            // but the gate still refuses any attempt they send.
+            let mut kx = KxState::default();
             loop {
                 match timeout(30_000, b.next()).await {
                     Ok(Some(Ok(msg))) => {
                         if let tungstenite::Message::Binary(bytes) = msg {
-                            if !self.handle_tcp(&bytes, &mut sink, addr, key, ws).await {
+                            if !self
+                                .handle_tcp(&bytes, &mut sink, &mut kx, addr, key, ws)
+                                .await
+                            {
                                 break;
                             }
                         }
@@ -3029,9 +3124,14 @@ impl RendezvousServer {
                 sink: a,
                 encrypt: None,
             }));
+            let mut kx = KxState::default();
             // Avoid key exchange if answering on nat helper port
             if !key.is_empty() {
-                self.key_exchange_phase1(addr, &mut sink).await?;
+                if self.inner.require_kx_v1 {
+                    kx.offer = self.key_exchange_phase1_v1(addr, &mut sink).await?;
+                } else {
+                    self.key_exchange_phase1(addr, &mut sink).await?;
+                }
             }
             loop {
                 match timeout(30_000, b.next()).await {
@@ -3045,7 +3145,10 @@ impl RendezvousServer {
                                 }
                             }
                         }
-                        if !self.handle_tcp(&bytes, &mut sink, addr, key, ws).await {
+                        if !self
+                            .handle_tcp(&bytes, &mut sink, &mut kx, addr, key, ws)
+                            .await
+                        {
                             break;
                         }
                     }
@@ -3188,6 +3291,37 @@ impl RendezvousServer {
             None => {}
         }
         Ok(())
+    }
+
+    /// Offer key exchange v1 on a freshly accepted control connection.
+    ///
+    /// Returns the offer state to keep for the client's reply, or `None` when
+    /// no private signing key can sign it (startup already refuses the gated
+    /// mode without one).
+    async fn key_exchange_phase1_v1(
+        &mut self,
+        addr: SocketAddr,
+        sink: &mut Option<Sink>,
+    ) -> ResultType<Option<key_exchange::Offer>> {
+        log::debug!(
+            "KeyExchange phase 1 (v1): send our marked pk and signed params for this tcp connection"
+        );
+        let Some(sk) = self.inner.sk.as_ref() else {
+            log::warn!(
+                "KeyExchange v1: no private signing key available, cannot offer v1 to {addr}"
+            );
+            return Ok(None);
+        };
+        let (exchange, offer) = key_exchange::offer(sk)?;
+        let mut msg_out = RendezvousMessage::new();
+        msg_out.set_key_exchange(exchange);
+        log::trace!(
+            "KeyExchange {:?} -> bytes: {:?}",
+            addr,
+            bin2hex(&msg_out.write_to_bytes()?)
+        );
+        Self::send_to_sink(sink, msg_out).await;
+        Ok(Some(offer))
     }
 }
 
@@ -3595,6 +3729,7 @@ mod tests {
                     software_url: String::new(),
                     mask: None,
                     local_ip: String::new(),
+                    require_kx_v1: false,
                     sk: Some(sk),
                     secure_tcp_pk_b,
                     secure_tcp_sk_b,
@@ -3627,6 +3762,7 @@ mod tests {
             software_url: String::new(),
             mask: Some(mask.parse().unwrap()),
             local_ip: local_ip.to_owned(),
+            require_kx_v1: false,
             sk: None,
             secure_tcp_pk_b,
             secure_tcp_sk_b,
@@ -4079,7 +4215,11 @@ mod tests {
             ..Default::default()
         });
         let bytes = msg.write_to_bytes().unwrap();
-        assert!(server.handle_tcp(&bytes, sink, addr, "", false).await);
+        assert!(
+            server
+                .handle_tcp(&bytes, sink, &mut KxState::default(), addr, "", false)
+                .await
+        );
         matches!(rx.try_recv(), Ok(Data::Msg(..)))
     }
 
@@ -4146,7 +4286,11 @@ mod tests {
             ..Default::default()
         });
         let bytes = msg.write_to_bytes().unwrap();
-        assert!(server.handle_tcp(&bytes, sink, controller, "", false).await);
+        assert!(
+            server
+                .handle_tcp(&bytes, sink, &mut KxState::default(), controller, "", false)
+                .await
+        );
     }
 
     /// Send a PunchHoleSent for `id` to `controller` and return the response
@@ -5135,7 +5279,14 @@ mod tests {
         let bytes = msg.write_to_bytes().unwrap();
         assert!(
             ts.server
-                .handle_tcp(&bytes, &mut sink, client, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut sink,
+                    &mut KxState::default(),
+                    client,
+                    "",
+                    false
+                )
                 .await
         );
         let response = next_tcp_message(&mut controller_end).await.unwrap();
@@ -5244,7 +5395,14 @@ mod tests {
             .unwrap();
         assert!(
             !ts.server
-                .handle_tcp(&bytes, &mut None, target, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
                 .await
         );
         assert!(next_tcp_message(&mut controller_end).await.is_none());
@@ -5267,7 +5425,14 @@ mod tests {
             .unwrap();
         assert!(
             !ts.server
-                .handle_tcp(&bytes, &mut None, target, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
                 .await
         );
         assert!(next_tcp_message(&mut controller_end).await.is_none());
@@ -5279,7 +5444,14 @@ mod tests {
             .unwrap();
         assert!(
             !ts.server
-                .handle_tcp(&bytes, &mut None, target, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
                 .await
         );
         let response = next_tcp_message(&mut controller_end).await.unwrap();
@@ -5296,7 +5468,14 @@ mod tests {
             .unwrap();
         assert!(
             !ts.server
-                .handle_tcp(&bytes, &mut None, target, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
                 .await
         );
         assert!(next_tcp_message(&mut controller_end).await.is_none());
@@ -5343,7 +5522,14 @@ mod tests {
                 .unwrap();
             assert!(
                 !ts.server
-                    .handle_tcp(&bytes, &mut None, sender, "", false)
+                    .handle_tcp(
+                        &bytes,
+                        &mut None,
+                        &mut KxState::default(),
+                        sender,
+                        "",
+                        false
+                    )
                     .await,
                 "{id} {uuid} {sender}"
             );
@@ -5359,7 +5545,14 @@ mod tests {
             .unwrap();
         assert!(
             !ts.server
-                .handle_tcp(&bytes, &mut None, target, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
                 .await
         );
         assert!(next_tcp_message(&mut controller_end).await.is_none());
@@ -5374,7 +5567,14 @@ mod tests {
         let bytes = msg.write_to_bytes().unwrap();
         assert!(
             !ts.server
-                .handle_tcp(&bytes, &mut None, target, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
                 .await
         );
         let response = next_tcp_message(&mut controller_end).await.unwrap();
@@ -5407,7 +5607,14 @@ mod tests {
         let bytes = msg.write_to_bytes().unwrap();
         assert!(
             !ts.server
-                .handle_tcp(&bytes, &mut None, target, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
                 .await
         );
         let response = next_tcp_message(&mut controller_end).await.unwrap();
@@ -5621,7 +5828,14 @@ mod tests {
         let bytes = msg.write_to_bytes().unwrap();
         assert!(
             ts.server
-                .handle_tcp(&bytes, &mut None, controller, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    controller,
+                    "",
+                    false
+                )
                 .await
         );
         let Ok(Data::Msg(forwarded, _)) = ts.rx.try_recv() else {
@@ -5838,7 +6052,14 @@ mod tests {
         let bytes = msg.write_to_bytes().unwrap();
         assert!(
             ts.server
-                .handle_tcp(&bytes, &mut None, controller, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    controller,
+                    "",
+                    false
+                )
                 .await
         );
         let Ok(Data::Msg(forwarded, _)) = ts.rx.try_recv() else {
@@ -5891,7 +6112,14 @@ mod tests {
         let bytes = msg.write_to_bytes().unwrap();
         assert!(
             ts.server
-                .handle_tcp(&bytes, &mut None, controller, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    controller,
+                    "",
+                    false
+                )
                 .await
         );
         let Ok(Data::Msg(forwarded, _)) = ts.rx.try_recv() else {
@@ -6153,7 +6381,14 @@ mod tests {
             .unwrap();
         assert!(
             !ts.server
-                .handle_tcp(&bytes, &mut None, target, "", false)
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
                 .await
         );
         assert!(next_tcp_message(&mut controller_end).await.is_none());
@@ -6813,5 +7048,45 @@ mod tests {
             matches!(err, tungstenite::Error::Capacity(_)),
             "unexpected error: {err}"
         );
+    }
+    #[test]
+    fn require_kx_v1_parses_strictly() {
+        for value in ["", "Y", "y", " Y "] {
+            assert!(
+                parse_require_kx_v1(value).unwrap(),
+                "accepted {value:?} as on"
+            );
+        }
+        for value in ["N", "n", " N "] {
+            assert!(
+                !parse_require_kx_v1(value).unwrap(),
+                "accepted {value:?} as off"
+            );
+        }
+        for invalid in ["maybe", "2", "true"] {
+            let err = parse_require_kx_v1(invalid).unwrap_err().to_string();
+            assert!(
+                err.contains("REQUIRE_KX_V1") && err.contains("Y/N"),
+                "unclear error for {invalid:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn require_kx_v1_needs_a_usable_signing_key() {
+        // Off: the key state stays irrelevant, as before.
+        assert!(check_require_kx_v1_key(false, "", false).is_ok());
+        assert!(check_require_kx_v1_key(false, "key", true).is_ok());
+        // On: only a non-empty key with its private signing part is usable.
+        assert!(check_require_kx_v1_key(true, "key", true).is_ok());
+        for (key, has_sk) in [("", true), ("key", false), ("", false)] {
+            let err = check_require_kx_v1_key(true, key, has_sk)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("REQUIRE_KX_V1") && err.contains("private signing key"),
+                "unclear error: {err}"
+            );
+        }
     }
 }

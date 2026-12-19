@@ -25,7 +25,7 @@ fn main() -> ResultType<()> {
     Ok(())
 }
 
-fn args() -> [Arg; 10] {
+fn args() -> [Arg; 11] {
     [
         Arg::new("config")
             .short('c')
@@ -75,6 +75,10 @@ fn args() -> [Arg; 10] {
             .long("must-login")
             .value_name("Y|N")
             .help("Only allow the client with login"),
+        Arg::new("require-kx-v1")
+            .long("require-kx-v1")
+            .value_name("Y|N")
+            .help("Refuse legacy key-exchange v0 and require clients that support v1"),
     ]
 }
 
@@ -108,6 +112,7 @@ mod tests {
                 "-k",
                 "-",
                 "--must-login=Y",
+                "--require-kx-v1=Y",
             ])
             .unwrap();
         for (name, value) in [
@@ -121,6 +126,7 @@ mod tests {
             ("mask", "192.168.0.0/16"),
             ("key", "-"),
             ("must-login", "Y"),
+            ("require-kx-v1", "Y"),
         ] {
             assert_eq!(
                 matches.get_one::<String>(name).map(String::as_str),

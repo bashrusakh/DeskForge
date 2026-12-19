@@ -494,6 +494,18 @@ jobs:
               throw "Missing generated Swagger UI asset: $asset"
             }
           }
+      - name: Check protobuf generation on Windows
+        shell: pwsh
+        run: |
+          cd api/resources/web/js
+          bun install --frozen-lockfile --ignore-scripts
+          python ts_proto.py
+          git diff --exit-code src/message.ts src/rendezvous.ts
+      - name: Build API on Windows
+        working-directory: api
+        shell: cmd
+        timeout-minutes: 10
+        run: build.bat
 
   rust:
     timeout-minutes: 45

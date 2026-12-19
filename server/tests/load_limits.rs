@@ -354,6 +354,10 @@ impl Server {
         if role == Role::Rendezvous {
             // Do not run hbbs's internal self-test loop.
             command.env("TEST_HBBS", "no");
+            // The harness speaks plain framed protobuf, which key exchange v1
+            // would wrap; it also runs without a signing key, which v1
+            // requires at startup.
+            command.env("REQUIRE_KX_V1", "N");
         }
         for (name, value) in envs {
             command.env(name, value);
