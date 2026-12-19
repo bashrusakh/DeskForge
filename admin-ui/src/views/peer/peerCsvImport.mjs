@@ -15,22 +15,23 @@ export function preparePeerImport(rows) {
       skipped.push({ record, reason: 'missing-id' })
       continue
     }
-    // Preserve existing optional group conversion and accepted ID characters.
+    // group_id stays accepted for legacy exports; /peer/import ignores it.
     payload.group_id = parseInt(payload.group_id) || 0
     valid.push({ record, payload })
   }
   return { empty: false, missing, total, valid, skipped }
 }
 
-export async function importPeerRows(rows, create) {
-  const succeeded = [], unconfirmed = []
-  // Bound concurrent API writes rather than launching an entire large file.
-  for (let offset = 0; offset < rows.length; offset += 8) {
-    const batch = rows.slice(offset, offset + 8)
-    const results = await Promise.all(batch.map(async row => {
-      try { return (await create(row.payload))?.code === 0 } catch { return false }
-    }))
-    batch.forEach((row, i) => (results[i] ? succeeded : unconfirmed).push(row))
+// importPeerRows sends one bounded /peer/import request and returns the API's
+// per-row results. A request-level failure is reported as such: no row is
+// treated as imported without an "updated" result.
+export async function importPeerRows(rows, importPeers) {
+  if (!rows.length) return { results: [], requestFailed: false }
+  try {
+    const res = await importPeers({ rows: rows.map(row => row.payload) })
+    if (res?.code !== 0 || !Array.isArray(res.data)) return { results: [], requestFailed: true }
+    return { results: res.data, requestFailed: false }
+  } catch {
+    return { results: [], requestFailed: true }
   }
-  return { succeeded, unconfirmed }
 }

@@ -1,6 +1,8 @@
 ﻿package admin
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
@@ -23,6 +25,8 @@ type Audit struct {
 // @Param page_size query int false "Number of audit connection records per page"
 // @Param peer_id query int false "Peer ID filter for audit connections"
 // @Param from_peer query int false "Source peer ID filter for audit connections"
+// @Param guid query string false "Exact registration GUID filter for audit connections"
+// @Param source query string false "Exact reporter source filter (client) for audit connections"
 // @Param created_from query string false "Inclusive creation time (RFC3339)"
 // @Param created_to query string false "Exclusive creation time (RFC3339)"
 // @Param sort_by query string false "Sort field: created_at, close_time"
@@ -54,6 +58,14 @@ func (a *Audit) ConnList(c *gin.Context) {
 		}
 		if query.FromPeer != "" {
 			tx.Where("from_peer like ?", "%"+query.FromPeer+"%")
+		}
+		if query.Guid != "" {
+			// Stored registration GUIDs are canonical lower-case hex; match
+			// that form so a differently cased filter still selects the row.
+			tx.Where("registration_guid = ?", strings.ToLower(query.Guid))
+		}
+		if query.Source != "" {
+			tx.Where("source = ?", query.Source)
 		}
 		tx.Clauses(order)
 	})
@@ -141,6 +153,8 @@ func (a *Audit) BatchConnDelete(c *gin.Context) {
 // @Param page_size query int false "Number of audit file records per page"
 // @Param peer_id query int false "Peer ID filter for audit file records"
 // @Param from_peer query int false "Source peer ID filter for audit file records"
+// @Param guid query string false "Exact registration GUID filter for audit file records"
+// @Param source query string false "Exact reporter source filter (client) for audit file records"
 // @Param created_from query string false "Inclusive creation time (RFC3339)"
 // @Param created_to query string false "Exclusive creation time (RFC3339)"
 // @Param sort_by query string false "Sort field: created_at"
@@ -172,6 +186,14 @@ func (a *Audit) FileList(c *gin.Context) {
 		}
 		if query.FromPeer != "" {
 			tx.Where("from_peer like ?", "%"+query.FromPeer+"%")
+		}
+		if query.Guid != "" {
+			// Stored registration GUIDs are canonical lower-case hex; match
+			// that form so a differently cased filter still selects the row.
+			tx.Where("registration_guid = ?", strings.ToLower(query.Guid))
+		}
+		if query.Source != "" {
+			tx.Where("source = ?", query.Source)
 		}
 		tx.Clauses(order)
 	})

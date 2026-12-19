@@ -7,7 +7,8 @@ create table if not exists peer (
     user blob,
     status tinyint,
     note varchar(300),
-    info text not null
+    info text not null,
+    last_seen integer not null default 0
 ) without rowid;
 create unique index if not exists index_peer_id on peer (id);
 create index if not exists index_peer_user on peer (user);

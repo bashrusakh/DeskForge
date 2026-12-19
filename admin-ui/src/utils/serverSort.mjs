@@ -49,10 +49,12 @@ export function createLatestListLoader(query, state, fetchList, normalize = rows
       displayedQuery = queryKey
     } catch {
       if (current !== generation) return
-      displayedQuery = null
+      // A failed load keeps the last accepted snapshot for this query and
+      // marks it unknown/stale through error; it never rewrites the count as
+      // a fabricated zero. Rows for a changed query were already cleared when
+      // that load started, and a later retry of the same query may keep these
+      // rows while it reloads.
       state.error = true
-      state.list = []
-      state.total = 0
     } finally {
       if (current === generation) {
         state.loading = false

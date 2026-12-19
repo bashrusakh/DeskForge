@@ -34,6 +34,9 @@
           <el-button size="small" :icon="Refresh" :loading="statsSnapshot.loading" :disabled="statsSnapshot.loading"
                      :aria-label="T('Refresh') + ' — ' + T('DashboardOverview')" @click="loadStats">{{ T('Refresh') }}</el-button>
           <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: statsSnapshot.receivedAt || '—' }) }}</span>
+          <span class="dashboard-snapshot-time">
+            {{ presenceSnapshotAt ? T('DashboardPresenceSnapshotAt', { time: presenceSnapshotAt }) : T('DashboardPresenceSnapshotUnavailable') }}
+          </span>
         </div>
       </div>
       <div v-if="statsSnapshot.error" role="alert" class="dashboard-load-state">
@@ -41,13 +44,13 @@
       </div>
       <div v-else-if="statsSnapshot.loading" role="status" :class="statsSnapshot.receivedAt ? 'visually-hidden' : 'dashboard-load-state'">{{ T('DashboardLoading') }}</div>
       <div class="kpi-grid">
-        <div class="kpi-tile" :title="T('DashboardIdInventoryHelp')">
-          <strong class="kpi-value">{{ stats.online_ids ?? '—' }} / {{ stats.registered_ids ?? '—' }}</strong>
-          <span class="kpi-label">{{ T('HBBSOnlineIDs') }} / {{ T('HBBSRegisteredIDs') }}</span>
-        </div>
-        <div class="kpi-tile" :title="T('DashboardApiInventoryHelp')">
+        <div class="kpi-tile">
           <strong class="kpi-value">{{ stats.online_peers ?? '—' }} / {{ stats.total_peers ?? '—' }}</strong>
-          <span class="kpi-label">{{ T('APIOnlineDevices') }} / {{ T('APIDevices') }}</span>
+          <span class="kpi-label">{{ T('DeviceOnline') }} / {{ T('DashboardTotalDevices') }}</span>
+        </div>
+        <div class="kpi-tile">
+          <strong class="kpi-value">{{ stats.offline_peers ?? '—' }} / {{ stats.unknown_peers ?? '—' }}</strong>
+          <span class="kpi-label">{{ T('DeviceOffline') }} / {{ T('DashboardUnknown') }}</span>
         </div>
         <div class="kpi-tile">
           <strong class="kpi-value">{{ stats.total_users ?? '—' }}</strong>
@@ -111,6 +114,7 @@ import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
 import { connectByClient } from '@/utils/peer'
 import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
+import { peerInstant } from '@/utils/peerPresence.mjs'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
 import RelayActivity from '@/components/dashboard/RelayActivity.vue'
 import { useServerHealth } from '@/components/dashboard/useServerHealth'
@@ -129,6 +133,7 @@ export default defineComponent({
     const statsSnapshot = reactive({ data: {}, loading: false, error: false, receivedAt: null })
     const logsSnapshot = reactive({ data: [], loading: false, error: false, receivedAt: null })
     const stats = computed(() => statsSnapshot.data)
+    const presenceSnapshotAt = computed(() => peerInstant(stats.value.snapshot_at))
     const recentLogs = computed(() => logsSnapshot.data)
     const quickId = ref('')
     const webClientEnabled = computed(() => Number(appStore.setting.appConfig.web_client) === 1)
@@ -160,6 +165,7 @@ export default defineComponent({
       Refresh,
       health, refreshHealth,
       stats,
+      presenceSnapshotAt,
       recentLogs,
       accountLabel, loginMethod, loginClient,
       statsSnapshot, logsSnapshot, loadStats, loadLogs,

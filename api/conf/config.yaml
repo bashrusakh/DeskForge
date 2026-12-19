@@ -11,6 +11,12 @@ app:
   disable-pwd-login: false #
   require-admin-mfa: false # true forces administrator enrollment before login
   download-key-ttl: 168h # custom-build download capability URL lifetime; <=0 => 7d default
+  # Pre-login report budgets per client IP (token bucket refilled each minute).
+  # Separate classes keep one flood from starving the others. An explicit value
+  # must be positive (0 or negative stops startup); unset selects the default.
+  heartbeat-rate-per-minute: 1200 # POST /api/heartbeat
+  report-rate-per-minute: 300 # POST /api/sysinfo, /api/audit/conn, /api/audit/file
+  switch-grant-rate-per-minute: 60 # POST /api/switch-grant (HBBS lookup before signature check)
 
 admin:
   title: "DeskForge Admin"
@@ -18,7 +24,7 @@ admin:
   hello: ""
   # ID Server and Relay Server ports
   id-server-port: 21116  # ID Server port (for server cmd)
-  relay-server-port: 21117 # Relay server port (for server cmd)
+  relay-server-port: 21117 # Local relay command/WS port; HBBR_PORT overrides it when set
 gin:
   api-addr: "0.0.0.0:21114"
   mode: "release" # release, debug, or test

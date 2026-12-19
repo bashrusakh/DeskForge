@@ -770,7 +770,8 @@ test('the dashboard load failure does not log the raw axios error', async () => 
 
 test('dashboard history failure is independent and does not log secrets', async () => {
   const ctx = dashboardFixture(async () => ({ code: 0, data: {
-    online_ids: null, registered_ids: null, online_peers: 0, total_peers: 0,
+    snapshot_at: 0, presence_window_seconds: 30, total_peers: 0,
+    online_peers: 0, offline_peers: 0, unknown_peers: 0,
     total_users: 0, total_groups: 0, recent_logins: 0, total_logins: 0,
   } }), async () => { throw axiosErrorWithSecrets() })
   await Promise.all([ctx.api.loadStats(), ctx.api.loadLogs()])

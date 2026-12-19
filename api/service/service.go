@@ -14,10 +14,12 @@ type Service struct {
 	*AddressBookService
 	*TagService
 	*PeerService
+	*AccessService
 	*GroupService
 	*OauthService
 	*LoginLogService
 	*AuditService
+	*ServerAuditService
 	*ShareRecordService
 	*ServerCmdService
 	*LdapService
@@ -25,6 +27,8 @@ type Service struct {
 	*CustomBuildService
 	*CustomPresetService
 	*GithubBuildConfigService
+	*DeviceTokenService
+	*DeviceDeploymentService
 }
 
 var Config *config.Config

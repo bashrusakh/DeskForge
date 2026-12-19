@@ -341,6 +341,12 @@
   "Alias": {
     "One": "Псевдоним"
   },
+  "Note": {
+    "One": "Заметка"
+  },
+  "PeerNoteHelp": {
+    "One": "Заметка администратора: сохраняется только из этого диалога и никогда не перезаписывается обновлениями клиента."
+  },
   "Hash": {
     "One": "Хэш"
   },
@@ -1049,8 +1055,7 @@
   },
   "AccountPasswordLength": {
     "One": "От 4 до 32 символов, не более 72 байт в UTF-8."
-  }
-,
+  },
   "AccountRole": {
     "One": "Роль"
   },
@@ -1059,19 +1064,16 @@
   },
   "AccountSelfProtection": {
     "One": "Нельзя заблокировать, лишить прав администратора или удалить собственную учётную запись."
-  }
-,
+  },
   "AccountWithoutLocalPassword": {
     "One": "Создать без локального пароля (SSO)"
   },
   "AccountWithoutLocalPasswordHelp": {
     "One": "Используйте только для входа через внешний провайдер идентификации."
-  }
-,
+  },
   "AccountSetPassword": {
     "One": "Установить пароль"
-  }
-,
+  },
   "AccountIdentity": {
     "One": "Учётная запись"
   },
@@ -1128,8 +1130,7 @@
   },
   "AccountBlockConfirm": {
     "One": "Заблокировать учётную запись «{username}» и запретить вход?"
-  }
-,
+  },
   "UsersAndGroups": {
     "One": "Пользователи и группы"
   },
@@ -1186,8 +1187,7 @@
   },
   "AccountInfo": {
     "One": "Учётная запись"
-  }
-,
+  },
   "UnsavedChanges": {
     "One": "Отменить несохранённые изменения?"
   },
@@ -1302,8 +1302,12 @@
   "AddressBookHashHelp": {
     "One": "Необязательный готовый хеш, а не открытый пароль. Пустое поле сохраняет его для того же устройства, владельца и книги."
   },
-  "AddressBookSharedPasswordHelp": { "One": "Необязательный пароль устройства. Пустое поле сохраняет его для того же устройства, владельца и книги." },
-  "AddressBookCredentialScopeChanged": { "One": "При смене устройства, владельца или книги сохранённые данные доступа будут удалены, если не указать новые." },
+  "AddressBookSharedPasswordHelp": {
+    "One": "Необязательный пароль устройства. Пустое поле сохраняет его для того же устройства, владельца и книги."
+  },
+  "AddressBookCredentialScopeChanged": {
+    "One": "При смене устройства, владельца или книги сохранённые данные доступа будут удалены, если не указать новые."
+  },
   "RevokeSession": {
     "One": "Отозвать сеанс"
   },
@@ -1586,6 +1590,9 @@
   "RecordCount": {
     "One": "Записей: {count}"
   },
+  "RecordCountUnknown": {
+    "One": "Количество недоступно"
+  },
   "ConnectionHistory": {
     "One": "История подключений"
   },
@@ -1713,10 +1720,10 @@
     "One": "Состояние устройств, владельцы и подключение."
   },
   "DeviceSnapshotAt": {
-    "One": "Снимок активности (UTC): {time}"
+    "One": "Снимок присутствия (UTC): {time}"
   },
   "DeviceSnapshotStale": {
-    "One": "Данные устарели или недоступны; обновите для проверки статуса."
+    "One": "Снимок старше окна присутствия сервера; статус устройств может быть устаревшим."
   },
   "DeviceOnline": {
     "One": "В сети"
@@ -1765,6 +1772,18 @@
   },
   "MyDevicesHelp": {
     "One": "Просмотр своих устройств и подключение к ним."
+  },
+  "RevokeSessions": {
+    "One": "Отозвать сеансы"
+  },
+  "RevokeSelectedSessions": {
+    "One": "Отозвать выбранные сеансы"
+  },
+  "RevokeDeviceSessionsConfirm": {
+    "One": "Отозвать ваши сеансы для этого устройства? Само устройство не будет удалено."
+  },
+  "RevokeDeviceSessionsBatchConfirm": {
+    "One": "Отозвать ваши сеансы для выбранных устройств? Сами устройства не будут удалены."
   },
   "MySharedSessionsHelp": {
     "One": "Просмотр и отзыв своих ссылок общего доступа."
@@ -2009,63 +2028,6 @@
   "BuilderNewBuildHelp": {
     "One": "Настройте параметры сборки и при необходимости сохраните или загрузите пресет."
   },
-  "BuilderTabClient": {
-    "One": "Клиент"
-  },
-  "BuilderSectionTarget": {
-    "One": "Цель сборки"
-  },
-  "BuilderSectionLinks": {
-    "One": "Ссылки клиента"
-  },
-  "BuilderSectionEndpoints": {
-    "One": "Адреса сервера"
-  },
-  "BuilderSectionApproval": {
-    "One": "Подтверждение подключений"
-  },
-  "BuilderSectionConnectionPolicy": {
-    "One": "Поведение подключений"
-  },
-  "BuilderSectionTransferDirection": {
-    "One": "Односторонняя передача"
-  },
-  "BuilderTransferDirectionHint": {
-    "One": "Односторонние ограничения действуют, когда соответствующее разрешение на передачу включено."
-  },
-  "BuilderSectionAccessRestrictions": {
-    "One": "Ограничения доступа клиента"
-  },
-  "BuilderSectionAppearance": {
-    "One": "Оформление"
-  },
-  "BuilderSectionMainWindow": {
-    "One": "Главное окно"
-  },
-  "BuilderSectionAdvanced": {
-    "One": "Дополнительно"
-  },
-  "BuilderSectionImages": {
-    "One": "Изображения"
-  },
-  "BuilderSettingsAccessHint": {
-    "One": "Скрывает страницы внутри настроек клиента. Видимость диспетчера подключений настраивается в разделе «Безопасность»."
-  },
-  "BuilderUnsavedChanges": {
-    "One": "Несохранённые изменения"
-  },
-  "BuilderNoPreset": {
-    "One": "Пресет не выбран"
-  },
-  "BuilderBuildActions": {
-    "One": "Действия сборки"
-  },
-  "BuilderPlatformUnavailableShort": {
-    "One": "Платформа недоступна для production-сборок"
-  },
-  "BuilderVersionsReady": {
-    "One": "Версии доступны"
-  },
   "BuilderSelectPreset": {
     "One": "Выберите пресет"
   },
@@ -2086,93 +2048,6 @@
   },
   "BuilderDownloadFailed": {
     "One": "Не удалось скачать файл"
-  },
-  "BuilderGroupInterface": {
-    "One": "Интерфейс"
-  },
-  "BuilderGroupSettingsAccess": {
-    "One": "Доступ к настройкам"
-  },
-  "BuilderGroupSessionData": {
-    "One": "Данные сеанса"
-  },
-  "BuilderGroupAccessControl": {
-    "One": "Управление доступом"
-  },
-  "BuilderHidePoweredBy": {
-    "One": "Скрыть «Powered by RustDesk»"
-  },
-  "BuilderHideHelpCards": {
-    "One": "Скрыть карточки помощи"
-  },
-  "BuilderHideUsernameOnCard": {
-    "One": "Скрыть имя пользователя на карточках устройств"
-  },
-  "BuilderMainWindowAlwaysOnTop": {
-    "One": "Главное окно поверх других"
-  },
-  "BuilderMainWindowAlwaysOnTopHint": {
-    "One": "Не даёт главному окну уходить под другие окна."
-  },
-  "BuilderHideAccountPasswordLogin": {
-    "One": "Скрыть вход по паролю аккаунта"
-  },
-  "BuilderHideGeneralSettings": {
-    "One": "Скрыть настройки «Общие»"
-  },
-  "BuilderHideSecuritySettings": {
-    "One": "Скрыть настройки «Безопасность»"
-  },
-  "BuilderHideNetworkSettings": {
-    "One": "Скрыть настройки «Сеть»"
-  },
-  "BuilderHideServerSettings": {
-    "One": "Скрыть настройки «Сервер»"
-  },
-  "BuilderHideProxySettings": {
-    "One": "Скрыть настройки «Прокси»"
-  },
-  "BuilderHideRemotePrinterSettings": {
-    "One": "Скрыть настройки «Удалённый принтер»"
-  },
-  "BuilderHideWebsocketSettings": {
-    "One": "Скрыть настройки «WebSocket»"
-  },
-  "BuilderHideStopService": {
-    "One": "Скрыть остановку службы"
-  },
-  "BuilderHideStopServiceHint": {
-    "One": "Скрывает действие «Остановить службу»."
-  },
-  "BuilderOneWayClipboardRedirection": {
-    "One": "Односторонний буфер обмена"
-  },
-  "BuilderOneWayClipboardRedirectionHint": {
-    "One": "Ограничивает синхронизацию буфера обмена одним направлением."
-  },
-  "BuilderOneWayFileTransfer": {
-    "One": "Односторонняя передача файлов"
-  },
-  "BuilderOneWayFileTransferHint": {
-    "One": "Ограничивает передачу файлов одним направлением."
-  },
-  "BuilderAllowLogonScreenPassword": {
-    "One": "Разрешить пароль на экране входа"
-  },
-  "BuilderAllowLogonScreenPasswordHint": {
-    "One": "Разрешает подключения с экрана входа в систему или блокировки."
-  },
-  "BuilderDisableChangeId": {
-    "One": "Запретить изменение ID"
-  },
-  "BuilderDisableChangeIdHint": {
-    "One": "Запрещает менять ID устройства."
-  },
-  "BuilderDisableChangePermanentPassword": {
-    "One": "Запретить смену постоянного пароля"
-  },
-  "BuilderDisableChangePermanentPasswordHint": {
-    "One": "Запрещает менять постоянный пароль."
   },
   "GithubBuildPageTitle": {
     "One": "Интеграция сборок с GitHub"
@@ -2639,146 +2514,1000 @@
   "MyLoginLog": {
     "One": "История моих входов"
   },
-  "ProductSettingsHelp": { "One": "Управление функциями сервера. Параметры развёртывания остаются на хосте." },
-  "ProductPublicKeyHelp": { "One": "Используйте этот ключ при настройке клиентов RustDesk." },
-  "ProductGeneral": { "One": "Общие" },
-  "ProductGeneralHelp": { "One": "Оформление панели и доступные функции." },
-  "ProductTitleHelp": { "One": "Название, отображаемое в панели управления." },
-  "ProductWebClientHelp": { "One": "Разрешить удалённое управление через браузер." },
-  "ProductConnection": { "One": "Подключение клиентов" },
-  "ProductConnectionHelp": { "One": "Адреса подключения и режим работы веб-клиента. Список relay — в управлении ID-сервером." },
-  "ProductIdEndpoint": { "One": "Адрес ID-сервера" },
-  "ProductIdHelp": { "One": "Хост или хост:порт для клиентов." },
-  "ProductRelayEndpoint": { "One": "Адрес relay для клиентов" },
-  "ProductRelayHelp": { "One": "Адрес, передаваемый API. Список relay управляется в отдельном разделе." },
-  "ProductApiEndpoint": { "One": "Адрес API" },
-  "ProductApiHelp": { "One": "HTTP(S)-адрес сервиса учётных записей." },
-  "ProductWebsocketMode": { "One": "Режим подключения браузера" },
-  "ProductGatewayHelp": { "One": "Использовать адрес панели и её HTTP/HTTPS-транспорт для WebSocket." },
-  "ProductDirectWebsocket": { "One": "Прямой адрес WebSocket" },
-  "ProductDirectWebsocketHelp": { "One": "Для прямого режима нужны отдельно доступные WS/WSS endpoints." },
-  "ProductTrustedProxies": { "One": "Доверенные reverse proxy" },
-  "ProductTrustedProxiesHelp": { "One": "IP или CIDR прокси через запятую. Пустое значение запрещает доверие forwarded-заголовкам IP." },
-  "ProductSecurity": { "One": "Безопасность учётных записей" },
-  "ProductSecurityHelp": { "One": "Регистрация, аутентификация администраторов и защита входа." },
-  "ProductRegistration": { "One": "Разрешить самостоятельную регистрацию" },
-  "ProductRegistrationHelp": { "One": "Разрешить пользователям создавать учётные записи самостоятельно." },
-  "ProductAdminMFA": { "One": "Обязательная 2FA администраторов" },
-  "ProductAdminMFAHelp": { "One": "Администраторы должны настроить второй фактор. Требуются HTTPS и ключ шифрования." },
-  "ProductCaptcha": { "One": "Порог CAPTCHA" },
-  "ProductCaptchaHelp": { "One": "Число неудачных попыток до CAPTCHA; −1 отключает, 0 требует всегда." },
-  "ProductBan": { "One": "Порог блокировки входа" },
-  "ProductBanHelp": { "One": "Число неудачных попыток до блокировки IP; 0 отключает блокировку." },
-  "ProductSessionMinutes": { "One": "Время жизни сессии (минуты)" },
-  "ProductSessionHelp": { "One": "Время жизни новых или обновляемых API-сессий." },
-  "ProductIntegrations": { "One": "Внешние сервисы" },
-  "ProductIntegrationsHelp": { "One": "Исходящие подключения OAuth/OIDC." },
-  "ProductOutgoingProxy": { "One": "Использовать исходящий прокси" },
-  "ProductOutgoingProxyHelp": { "One": "Направлять подключения OAuth/OIDC через прокси." },
-  "ProductProxyAddress": { "One": "Адрес прокси" },
-  "ProductProxyAddressHelp": { "One": "HTTP(S) или SOCKS5 URL без учётных данных. Прокси с авторизацией задаётся при развёртывании." },
-  "ProductBuilder": { "One": "Конструктор клиентов" },
-  "ProductBuilderHelp": { "One": "Публичные адреса для предварительного заполнения настроек собираемых клиентов." },
-  "ProductPublicId": { "One": "Публичный ID-сервер" },
-  "ProductPublicRelay": { "One": "Публичный relay-сервер" },
-  "ProductPublicApi": { "One": "Публичный API-сервер" },
-  "ProductOptionalAddress": { "One": "Пустое значение использует основной адрес." },
-  "ProductPublicApiHelp": { "One": "Публичный HTTP(S)-адрес для сборки и загрузки ресурсов GitHub runner." },
-  "ProductSourceOverride": { "One": "Сохранено в настройках сервера" },
-  "ProductSourceEnv": { "One": "Задано при развёртывании" },
-  "ProductSourceDefault": { "One": "Значение конфигурации по умолчанию" },
-  "ProductSourceLocked": { "One": "Управляется развёртыванием" },
-  "ProductRedacted": { "One": "Значение развёртывания (скрыто)" },
-  "ProductChanges": { "One": "Применение настроек" },
-  "ProductChangesHelp": { "One": "Сохраните изменённые параметры, затем примените их вместе." },
-  "ProductPending": { "One": "Сохранённые изменения требуют перезапуска API." },
-  "ProductNoPending": { "One": "Нет сохранённых изменений, ожидающих применения." },
-  "ProductPendingField": { "One": "Ожидает применения" },
-  "ProductApply": { "One": "Применить и перезапустить API" },
-  "ProductApplyConfirm": { "One": "API кратковременно отключится. ID и relay продолжат работать; браузерные сеансы могут прерваться. Продолжить?" },
-  "ProductExternalRestart": { "One": "Для применения перезапустите API средствами развёртывания." },
-  "ProductUnsaved": { "One": "Сохраните или отмените несохранённые поля перед применением." },
-  "ProductDiscardDrafts": { "One": "Отменить несохранённые изменения" },
-  "ProductDiscardConfirm": { "One": "Отменить несохранённые изменения? Сохранённые настройки останутся." },
-  "ProductResetConfirm": { "One": "Удалить переопределение и использовать значение развёртывания после перезапуска?" },
-  "ProductSaved": { "One": "Сохранено. Примените изменения, когда будете готовы." },
-  "ProductSaveFailed": { "One": "Не удалось сохранить или обновить состояние. Обновите страницу для проверки." },
-  "ProductApplyFailed": { "One": "Не удалось запросить перезапуск API. Проверьте конфигурацию и повторный вход." },
-  "ProductApplied": { "One": "API перезапущен, сохранённые настройки действуют." },
-  "ProductApplyIncomplete": { "One": "API перезапущен, но часть настроек ещё ожидает применения. Проверьте их." },
-  "ProductApplyUnknown": { "One": "Не удалось подтвердить новую конфигурацию. Переподключитесь и обновите данные." },
-  "ProductReauth": { "One": "Для изменения и применения настроек необходим повторный полный вход." },
-  "ProductSignInAgain": { "One": "Войти заново" },
-  "ProductDiagnostics": { "One": "Состояние подключения" },
-  "ProductDiagnosticsHelp": { "One": "Текущее развёртывание и транспорт браузера, отдельно от ожидающих изменений." },
-  "ProductHttpsMode": { "One": "Конфигурация HTTPS" },
-  "ProductStandalone": { "One": "Встроенный HTTPS / ACME" },
-  "ProductExternalMode": { "One": "Внешний TLS или HTTP" },
-  "ProductConfiguredDomain": { "One": "Домен standalone" },
-  "ProductBrowserTransport": { "One": "Транспорт браузера" },
-  "ProductGateway": { "One": "Единый шлюз" },
-  "ProductDirect": { "One": "Прямой WebSocket" },
-  "ProductDiagnosticsLimit": { "One": "Standalone-проверка показывает DNS из контейнера и локальный TLS, а не доступность извне. Сертификат внешнего прокси управляется вне DeskForge." },
-  "ProductCheckGateway": { "One": "Проверить WebSocket gateway" },
-  "ProductGatewayReachable": { "One": "Оба WebSocket-соединения из браузера установлены." },
-  "ProductGatewayUnreachable": { "One": "Не удалось установить хотя бы одно WebSocket-соединение." },
-  "ProductCurrentValue": { "One": "Действующее значение: {value}" },
-  "ProductEnabled": { "One": "Включено" },
-  "ProductDisabled": { "One": "Выключено" },
-  "ProductCheckTLS": { "One": "Проверить DNS и сертификат" },
-  "ProductCheckFailed": { "One": "Не удалось выполнить проверку подключения." },
-  "ProductDNSStatus": { "One": "DNS из контейнера" },
-  "ProductDNSResolved": { "One": "Разрешается" },
-  "ProductDNSUnavailable": { "One": "Не разрешается или недоступен" },
-  "ProductCertificateStatus": { "One": "Сертификат локального HTTPS" },
-  "ProductCertificateVerified": { "One": "Проверен для настроенного домена" },
-  "ProductCertificateUnavailable": { "One": "Не удалось проверить сертификат" },
-  "ProductCertificateExpiry": { "One": "Действует до: {value}" },
-  "ProductLDAP": { "One": "Каталог LDAP" },
-  "ProductLDAPHelp": { "One": "Настройте подключение и группы. Включайте только после настройки LDAPS с проверкой сертификата. Параметры хоста остаются резервными." },
-  "ProductLDAPEnable": { "One": "Включить LDAP" },
-  "ProductLDAPEnableHelp": { "One": "Использовать аутентификацию каталога. Локальные учётные записи с паролем сохраняют свою идентичность." },
-  "ProductLDAPURL": { "One": "Адрес каталога" },
-  "ProductLDAPURLHelp": { "One": "ldaps://hostname:636; CA и проверка сертификата задаются на хосте." },
-  "ProductLDAPBase": { "One": "Базовый DN" },
-  "ProductLDAPBaseHelp": { "One": "База поиска каталога, например dc=example,dc=org." },
-  "ProductLDAPBind": { "One": "Учётная запись bind" },
-  "ProductLDAPBindHelp": { "One": "DN или UPN сервисной учётной записи. Пусто для анонимного bind, если он поддерживается." },
-  "ProductLDAPPassword": { "One": "Пароль bind" },
-  "ProductLDAPPasswordHelp": { "One": "Хранится зашифрованным и не возвращается. Пустое поле оставляет текущий пароль." },
-  "ProductLDAPUserBase": { "One": "DN поиска пользователей" },
-  "ProductLDAPUserBaseHelp": { "One": "Пустое значение использует базовый DN каталога." },
-  "ProductLDAPAllow": { "One": "DN разрешённой группы" },
-  "ProductLDAPAllowHelp": { "One": "Ограничить вход участниками группы; администраторы исключены из ограничения." },
-  "ProductLDAPAdmin": { "One": "DN группы администраторов" },
-  "ProductLDAPAdminHelp": { "One": "Участники получают роль администратора при сопоставлении. Пусто отключает назначение роли через LDAP." },
-  "ProductLDAPSync": { "One": "Синхронизировать существующих пользователей LDAP" },
-  "ProductLDAPSyncHelp": { "One": "Обновлять данные и роль сопоставленной учётной записи при входе." },
-  "ProductLDAPMapping": { "One": "Атрибуты пользователей LDAP" },
-  "ProductLDAPMappingHelp": { "One": "Схема каталога и фильтр поиска пользователей." },
-  "ProductLDAPFilter": { "One": "Фильтр поиска пользователей" },
-  "ProductLDAPFilterHelp": { "One": "LDAP-фильтр, например (objectClass=person)." },
-  "ProductLDAPUsername": { "One": "Атрибут имени пользователя" },
-  "ProductLDAPEmail": { "One": "Атрибут email" },
-  "ProductLDAPFirstName": { "One": "Атрибут имени" },
-  "ProductLDAPLastName": { "One": "Атрибут фамилии" },
-  "ProductLDAPAttributeHelp": { "One": "Имя атрибута каталога; пусто использует встроенное сопоставление." },
-  "ProductLDAPEnabledAttr": { "One": "Атрибут состояния учётной записи" },
-  "ProductLDAPEnabledAttrHelp": { "One": "Для Active Directory используйте userAccountControl." },
-  "ProductLDAPEnabledValue": { "One": "Значение активной учётной записи" },
-  "ProductLDAPEnabledValueHelp": { "One": "Ожидаемое значение атрибута; для AD любое непустое значение включает проверку флага учётной записи." },
-  "ProductSecretConfigured": { "One": "Пароль настроен" },
-  "ProductSecretNotConfigured": { "One": "Пароль не настроен" },
-  "ProductSecretReplacement": { "One": "Введите новый пароль" },
-  "ProductSecretClear": { "One": "Очистить пароль" },
-  "ProductSecretClearConfirm": { "One": "Сохранить явно пустой пароль? Это не сброс к значению развёртывания." },
-  "ProductBuilderRelayHelp": {"One":"Пустое значение использует единственный настроенный relay. Для нескольких relay укажите публичный адрес для собираемых клиентов."},
-  "CommandRelayConfigLocked": {"One":"Список relay управляется конфигурацией standalone."},
-  "CommandRelayConfigUnavailable": {"One":"Настроенный список недоступен. Редактирование отключено, чтобы не заменить его списком после проверки доступности."},
-  "CommandRelayConfigUnconfirmed": {"One":"Команда отправлена, но действующая конфигурация не подтверждена. Обновите список перед повтором."},
-  "ServerVersion": { "One": "Версия" },
-  "ServerVersionBeta": { "One": "Бета" },
-  "ServerVersionLoading": { "One": "Загрузка…" },
-  "ServerVersionUnknown": { "One": "Неизвестно" },
-  "ServerVersionUnavailable": { "One": "Недоступно" }
+  "ProductSettingsHelp": {
+    "One": "Управление функциями сервера. Параметры развёртывания остаются на хосте."
+  },
+  "ProductPublicKeyHelp": {
+    "One": "Используйте этот ключ при настройке клиентов RustDesk."
+  },
+  "ProductGeneral": {
+    "One": "Общие"
+  },
+  "ProductGeneralHelp": {
+    "One": "Оформление панели и доступные функции."
+  },
+  "ProductTitleHelp": {
+    "One": "Название, отображаемое в панели управления."
+  },
+  "ProductWebClientHelp": {
+    "One": "Разрешить удалённое управление через браузер."
+  },
+  "ProductConnection": {
+    "One": "Подключение клиентов"
+  },
+  "ProductConnectionHelp": {
+    "One": "Адреса подключения и режим работы веб-клиента. Список relay — в управлении ID-сервером."
+  },
+  "ProductIdEndpoint": {
+    "One": "Адрес ID-сервера"
+  },
+  "ProductIdHelp": {
+    "One": "Хост или хост:порт для клиентов."
+  },
+  "ProductRelayEndpoint": {
+    "One": "Адрес relay для клиентов"
+  },
+  "ProductRelayHelp": {
+    "One": "Адрес, передаваемый API. Список relay управляется в отдельном разделе."
+  },
+  "ProductApiEndpoint": {
+    "One": "Адрес API"
+  },
+  "ProductApiHelp": {
+    "One": "HTTP(S)-адрес сервиса учётных записей."
+  },
+  "ProductWebsocketMode": {
+    "One": "Режим подключения браузера"
+  },
+  "ProductGatewayHelp": {
+    "One": "Использовать адрес панели и её HTTP/HTTPS-транспорт для WebSocket."
+  },
+  "ProductDirectWebsocket": {
+    "One": "Прямой адрес WebSocket"
+  },
+  "ProductDirectWebsocketHelp": {
+    "One": "Для прямого режима нужны отдельно доступные WS/WSS endpoints."
+  },
+  "ProductTrustedProxies": {
+    "One": "Доверенные reverse proxy"
+  },
+  "ProductTrustedProxiesHelp": {
+    "One": "IP или CIDR прокси через запятую. Пустое значение запрещает доверие forwarded-заголовкам IP."
+  },
+  "ProductSecurity": {
+    "One": "Безопасность учётных записей"
+  },
+  "ProductSecurityHelp": {
+    "One": "Регистрация, аутентификация администраторов и защита входа."
+  },
+  "ProductRegistration": {
+    "One": "Разрешить самостоятельную регистрацию"
+  },
+  "ProductRegistrationHelp": {
+    "One": "Разрешить пользователям создавать учётные записи самостоятельно."
+  },
+  "ProductAdminMFA": {
+    "One": "Обязательная 2FA администраторов"
+  },
+  "ProductAdminMFAHelp": {
+    "One": "Администраторы должны настроить второй фактор. Требуются HTTPS и ключ шифрования."
+  },
+  "ProductCaptcha": {
+    "One": "Порог CAPTCHA"
+  },
+  "ProductCaptchaHelp": {
+    "One": "Число неудачных попыток до CAPTCHA; −1 отключает, 0 требует всегда."
+  },
+  "ProductBan": {
+    "One": "Порог блокировки входа"
+  },
+  "ProductBanHelp": {
+    "One": "Число неудачных попыток до блокировки IP; 0 отключает блокировку."
+  },
+  "ProductSessionMinutes": {
+    "One": "Время жизни сессии (минуты)"
+  },
+  "ProductSessionHelp": {
+    "One": "Время жизни новых или обновляемых API-сессий."
+  },
+  "ProductIntegrations": {
+    "One": "Внешние сервисы"
+  },
+  "ProductIntegrationsHelp": {
+    "One": "Исходящие подключения OAuth/OIDC."
+  },
+  "ProductOutgoingProxy": {
+    "One": "Использовать исходящий прокси"
+  },
+  "ProductOutgoingProxyHelp": {
+    "One": "Направлять подключения OAuth/OIDC через прокси."
+  },
+  "ProductProxyAddress": {
+    "One": "Адрес прокси"
+  },
+  "ProductProxyAddressHelp": {
+    "One": "HTTP(S) или SOCKS5 URL без учётных данных. Прокси с авторизацией задаётся при развёртывании."
+  },
+  "ProductBuilder": {
+    "One": "Конструктор клиентов"
+  },
+  "ProductBuilderHelp": {
+    "One": "Публичные адреса для предварительного заполнения настроек собираемых клиентов."
+  },
+  "ProductPublicId": {
+    "One": "Публичный ID-сервер"
+  },
+  "ProductPublicRelay": {
+    "One": "Публичный relay-сервер"
+  },
+  "ProductPublicApi": {
+    "One": "Публичный API-сервер"
+  },
+  "ProductOptionalAddress": {
+    "One": "Пустое значение использует основной адрес."
+  },
+  "ProductPublicApiHelp": {
+    "One": "Публичный HTTP(S)-адрес для сборки и загрузки ресурсов GitHub runner."
+  },
+  "ProductSourceOverride": {
+    "One": "Сохранено в настройках сервера"
+  },
+  "ProductSourceEnv": {
+    "One": "Задано при развёртывании"
+  },
+  "ProductSourceDefault": {
+    "One": "Значение конфигурации по умолчанию"
+  },
+  "ProductSourceLocked": {
+    "One": "Управляется развёртыванием"
+  },
+  "ProductRedacted": {
+    "One": "Значение развёртывания (скрыто)"
+  },
+  "ProductChanges": {
+    "One": "Применение настроек"
+  },
+  "ProductChangesHelp": {
+    "One": "Сохраните изменённые параметры, затем примените их вместе."
+  },
+  "ProductPending": {
+    "One": "Сохранённые изменения требуют перезапуска API."
+  },
+  "ProductNoPending": {
+    "One": "Нет сохранённых изменений, ожидающих применения."
+  },
+  "ProductPendingField": {
+    "One": "Ожидает применения"
+  },
+  "ProductApply": {
+    "One": "Применить и перезапустить API"
+  },
+  "ProductApplyConfirm": {
+    "One": "API кратковременно отключится. ID и relay продолжат работать; браузерные сеансы могут прерваться. Продолжить?"
+  },
+  "ProductExternalRestart": {
+    "One": "Для применения перезапустите API средствами развёртывания."
+  },
+  "ProductUnsaved": {
+    "One": "Сохраните или отмените несохранённые поля перед применением."
+  },
+  "ProductDiscardDrafts": {
+    "One": "Отменить несохранённые изменения"
+  },
+  "ProductDiscardConfirm": {
+    "One": "Отменить несохранённые изменения? Сохранённые настройки останутся."
+  },
+  "ProductResetConfirm": {
+    "One": "Удалить переопределение и использовать значение развёртывания после перезапуска?"
+  },
+  "ProductSaved": {
+    "One": "Сохранено. Примените изменения, когда будете готовы."
+  },
+  "ProductSaveFailed": {
+    "One": "Не удалось сохранить или обновить состояние. Обновите страницу для проверки."
+  },
+  "ProductApplyFailed": {
+    "One": "Не удалось запросить перезапуск API. Проверьте конфигурацию и повторный вход."
+  },
+  "ProductApplied": {
+    "One": "API перезапущен, сохранённые настройки действуют."
+  },
+  "ProductApplyIncomplete": {
+    "One": "API перезапущен, но часть настроек ещё ожидает применения. Проверьте их."
+  },
+  "ProductApplyUnknown": {
+    "One": "Не удалось подтвердить новую конфигурацию. Переподключитесь и обновите данные."
+  },
+  "ProductReauth": {
+    "One": "Для изменения и применения настроек необходим повторный полный вход."
+  },
+  "ProductSignInAgain": {
+    "One": "Войти заново"
+  },
+  "ProductDiagnostics": {
+    "One": "Состояние подключения"
+  },
+  "ProductDiagnosticsHelp": {
+    "One": "Текущее развёртывание и транспорт браузера, отдельно от ожидающих изменений."
+  },
+  "ProductHttpsMode": {
+    "One": "Конфигурация HTTPS"
+  },
+  "ProductStandalone": {
+    "One": "Встроенный HTTPS / ACME"
+  },
+  "ProductExternalMode": {
+    "One": "Внешний TLS или HTTP"
+  },
+  "ProductConfiguredDomain": {
+    "One": "Домен standalone"
+  },
+  "ProductBrowserTransport": {
+    "One": "Транспорт браузера"
+  },
+  "ProductGateway": {
+    "One": "Единый шлюз"
+  },
+  "ProductDirect": {
+    "One": "Прямой WebSocket"
+  },
+  "ProductDiagnosticsLimit": {
+    "One": "Standalone-проверка показывает DNS из контейнера и локальный TLS, а не доступность извне. Сертификат внешнего прокси управляется вне DeskForge."
+  },
+  "ProductCheckGateway": {
+    "One": "Проверить WebSocket gateway"
+  },
+  "ProductGatewayReachable": {
+    "One": "Оба WebSocket-соединения из браузера установлены."
+  },
+  "ProductGatewayUnreachable": {
+    "One": "Не удалось установить хотя бы одно WebSocket-соединение."
+  },
+  "ProductCurrentValue": {
+    "One": "Действующее значение: {value}"
+  },
+  "ProductEnabled": {
+    "One": "Включено"
+  },
+  "ProductDisabled": {
+    "One": "Выключено"
+  },
+  "ProductCheckTLS": {
+    "One": "Проверить DNS и сертификат"
+  },
+  "ProductCheckFailed": {
+    "One": "Не удалось выполнить проверку подключения."
+  },
+  "ProductDNSStatus": {
+    "One": "DNS из контейнера"
+  },
+  "ProductDNSResolved": {
+    "One": "Разрешается"
+  },
+  "ProductDNSUnavailable": {
+    "One": "Не разрешается или недоступен"
+  },
+  "ProductCertificateStatus": {
+    "One": "Сертификат локального HTTPS"
+  },
+  "ProductCertificateVerified": {
+    "One": "Проверен для настроенного домена"
+  },
+  "ProductCertificateUnavailable": {
+    "One": "Не удалось проверить сертификат"
+  },
+  "ProductCertificateExpiry": {
+    "One": "Действует до: {value}"
+  },
+  "ProductLDAP": {
+    "One": "Каталог LDAP"
+  },
+  "ProductLDAPHelp": {
+    "One": "Настройте подключение и группы. Включайте только после настройки LDAPS с проверкой сертификата. Параметры хоста остаются резервными."
+  },
+  "ProductLDAPEnable": {
+    "One": "Включить LDAP"
+  },
+  "ProductLDAPEnableHelp": {
+    "One": "Использовать аутентификацию каталога. Локальные учётные записи с паролем сохраняют свою идентичность."
+  },
+  "ProductLDAPURL": {
+    "One": "Адрес каталога"
+  },
+  "ProductLDAPURLHelp": {
+    "One": "ldaps://hostname:636; CA и проверка сертификата задаются на хосте."
+  },
+  "ProductLDAPBase": {
+    "One": "Базовый DN"
+  },
+  "ProductLDAPBaseHelp": {
+    "One": "База поиска каталога, например dc=example,dc=org."
+  },
+  "ProductLDAPBind": {
+    "One": "Учётная запись bind"
+  },
+  "ProductLDAPBindHelp": {
+    "One": "DN или UPN сервисной учётной записи. Пусто для анонимного bind, если он поддерживается."
+  },
+  "ProductLDAPPassword": {
+    "One": "Пароль bind"
+  },
+  "ProductLDAPPasswordHelp": {
+    "One": "Хранится зашифрованным и не возвращается. Пустое поле оставляет текущий пароль."
+  },
+  "ProductLDAPUserBase": {
+    "One": "DN поиска пользователей"
+  },
+  "ProductLDAPUserBaseHelp": {
+    "One": "Пустое значение использует базовый DN каталога."
+  },
+  "ProductLDAPAllow": {
+    "One": "DN разрешённой группы"
+  },
+  "ProductLDAPAllowHelp": {
+    "One": "Ограничить вход участниками группы; администраторы исключены из ограничения."
+  },
+  "ProductLDAPAdmin": {
+    "One": "DN группы администраторов"
+  },
+  "ProductLDAPAdminHelp": {
+    "One": "Участники получают роль администратора при сопоставлении. Пусто отключает назначение роли через LDAP."
+  },
+  "ProductLDAPSync": {
+    "One": "Синхронизировать существующих пользователей LDAP"
+  },
+  "ProductLDAPSyncHelp": {
+    "One": "Обновлять данные и роль сопоставленной учётной записи при входе."
+  },
+  "ProductLDAPMapping": {
+    "One": "Атрибуты пользователей LDAP"
+  },
+  "ProductLDAPMappingHelp": {
+    "One": "Схема каталога и фильтр поиска пользователей."
+  },
+  "ProductLDAPFilter": {
+    "One": "Фильтр поиска пользователей"
+  },
+  "ProductLDAPFilterHelp": {
+    "One": "LDAP-фильтр, например (objectClass=person)."
+  },
+  "ProductLDAPUsername": {
+    "One": "Атрибут имени пользователя"
+  },
+  "ProductLDAPEmail": {
+    "One": "Атрибут email"
+  },
+  "ProductLDAPFirstName": {
+    "One": "Атрибут имени"
+  },
+  "ProductLDAPLastName": {
+    "One": "Атрибут фамилии"
+  },
+  "ProductLDAPAttributeHelp": {
+    "One": "Имя атрибута каталога; пусто использует встроенное сопоставление."
+  },
+  "ProductLDAPEnabledAttr": {
+    "One": "Атрибут состояния учётной записи"
+  },
+  "ProductLDAPEnabledAttrHelp": {
+    "One": "Для Active Directory используйте userAccountControl."
+  },
+  "ProductLDAPEnabledValue": {
+    "One": "Значение активной учётной записи"
+  },
+  "ProductLDAPEnabledValueHelp": {
+    "One": "Ожидаемое значение атрибута; для AD любое непустое значение включает проверку флага учётной записи."
+  },
+  "ProductSecretConfigured": {
+    "One": "Пароль настроен"
+  },
+  "ProductSecretNotConfigured": {
+    "One": "Пароль не настроен"
+  },
+  "ProductSecretReplacement": {
+    "One": "Введите новый пароль"
+  },
+  "ProductSecretClear": {
+    "One": "Очистить пароль"
+  },
+  "ProductSecretClearConfirm": {
+    "One": "Сохранить явно пустой пароль? Это не сброс к значению развёртывания."
+  },
+  "ProductBuilderRelayHelp": {
+    "One": "Пустое значение использует единственный настроенный relay. Для нескольких relay укажите публичный адрес для собираемых клиентов."
+  },
+  "CommandRelayConfigLocked": {
+    "One": "Список relay управляется конфигурацией standalone."
+  },
+  "CommandRelayConfigUnavailable": {
+    "One": "Настроенный список недоступен. Редактирование отключено, чтобы не заменить его списком после проверки доступности."
+  },
+  "CommandRelayConfigUnconfirmed": {
+    "One": "Команда отправлена, но действующая конфигурация не подтверждена. Обновите список перед повтором."
+  },
+  "DashboardPresence": {
+    "One": "Присутствие устройств"
+  },
+  "DashboardPresenceHelp": {
+    "One": "По последнему снимку регистраций HBBS. «В сети», «не в сети» и «неизвестно» — разные состояния."
+  },
+  "DashboardTotalDevices": {
+    "One": "Всего устройств"
+  },
+  "DashboardPresenceSnapshotAt": {
+    "One": "Снимок присутствия (UTC): {time}"
+  },
+  "DashboardPresenceSnapshotUnavailable": {
+    "One": "Снимок присутствия недоступен"
+  },
+  "DeviceHbbsSeen": {
+    "One": "Последняя активность в HBBS"
+  },
+  "DeviceHttpActivity": {
+    "One": "Активность по HTTP"
+  },
+  "DeviceInventoryUpdated": {
+    "One": "Обновление инвентаря"
+  },
+  "DeviceRegistrationState": {
+    "One": "Состояние регистрации"
+  },
+  "DeviceGuid": {
+    "One": "GUID"
+  },
+  "DeviceQuarantineReason": {
+    "One": "Причина карантина"
+  },
+  "DeviceIdentityReadOnly": {
+    "One": "ID устройства и UUID регистрируются клиентом и не редактируются здесь."
+  },
+  "PeerMatchStateUnreconciled": {
+    "One": "Не сопоставлено"
+  },
+  "PeerMatchStateMatched": {
+    "One": "Сопоставлено"
+  },
+  "PeerMatchStateQuarantined": {
+    "One": "Карантин"
+  },
+  "PeerMatchStateRegistrationGone": {
+    "One": "Регистрация исчезла"
+  },
+  "DeviceStatus": {
+    "One": "Статус устройства"
+  },
+  "PeerStatusEnabled": {
+    "One": "Включено"
+  },
+  "PeerStatusDisabled": {
+    "One": "Отключено"
+  },
+  "PeerStatusUnknownHint": {
+    "One": "HBBS не подтвердил статус устройства."
+  },
+  "PeerStatusConfirmedAt": {
+    "One": "Подтверждено: {time}"
+  },
+  "EnableDevice": {
+    "One": "Включить устройство"
+  },
+  "DisableDevice": {
+    "One": "Отключить устройство"
+  },
+  "PeerEnableConfirm": {
+    "One": "Включить устройство {id}? Текущий статус: {current}."
+  },
+  "PeerDisableConfirm": {
+    "One": "Отключить устройство {id}? Текущий статус: {current}."
+  },
+  "PeerEnabled": {
+    "One": "Устройство включено."
+  },
+  "PeerDisabled": {
+    "One": "Устройство отключено."
+  },
+  "Assign": {
+    "One": "Назначить"
+  },
+  "PeerAssignTitle": {
+    "One": "Назначение устройства"
+  },
+  "PeerAssignState": {
+    "One": "Состояние назначения"
+  },
+  "PeerAssignmentNone": {
+    "One": "Нет"
+  },
+  "PeerAssignmentUnverified": {
+    "One": "Не проверено"
+  },
+  "PeerAssignmentVerified": {
+    "One": "Проверено"
+  },
+  "PeerAssignmentStateHint": {
+    "One": "«Не проверено» — унаследованный владелец, а не разрешение. Указание владельца подтверждает назначение, очистка удаляет его."
+  },
+  "PeerAssignUser": {
+    "One": "Владелец"
+  },
+  "PeerAssignUnassignUser": {
+    "One": "Снять назначение (очистить владельца)"
+  },
+  "PeerAssignGroup": {
+    "One": "Группа устройств"
+  },
+  "PeerAssignClearGroup": {
+    "One": "Очистить группу"
+  },
+  "PeerAssignNoChanges": {
+    "One": "Перед сохранением измените владельца или группу устройств."
+  },
+  "PeerDeleteConfirm": {
+    "One": "Удалить регистрацию устройства {id}? Регистрация в HBBS завершится, назначение пользователя и группы будет очищено. История и метаданные сохранятся; активные сеансы принудительно не закрываются."
+  },
+  "PeerDeleteDone": {
+    "One": "Регистрация устройства удалена. Строка сохранена как история."
+  },
+  "PeerDeleteAlreadyGone": {
+    "One": "Регистрация уже отсутствовала; строка уже была согласована."
+  },
+  "PeerDeleteAlreadyAbsent": {
+    "One": "В HBBS регистрации уже не было; строка согласована."
+  },
+  "PeerDeleteUnknown": {
+    "One": "Удаление не подтверждено; строка оставлена без изменений."
+  },
+  "PeerDeleteNotFound": {
+    "One": "Строка устройства не найдена."
+  },
+  "PeerBatchDeleteConfirm": {
+    "One": "Удалить регистрации выбранных устройств ({count})? Для каждого: регистрация в HBBS завершится, назначение пользователя и группы будет очищено. История и метаданные сохранятся; активные сеансы принудительно не закрываются."
+  },
+  "PeerBatchDeleteResult": {
+    "One": "Результат пакетного удаления"
+  },
+  "PeerBatchDeleteSummary": {
+    "One": "Удалено: {deleted}; неизвестно: {unknown}; не найдено: {notFound}."
+  },
+  "PeerBatchDeletePartial": {
+    "One": "Часть регистраций не удалена. Перед повтором проверьте каждую строку."
+  },
+  "PeerBatchDeleteAllDeleted": {
+    "One": "Удалено регистраций устройств: {count}. Их строки сохранены как история."
+  },
+  "PeerBatchDeleteUnknownResult": {
+    "One": "Сервер не сообщил построчные результаты удаления. Перед повтором обновите список."
+  },
+  "PeerImportGroupIgnored": {
+    "One": "Столбец group_id принимается для старых экспортов, но игнорируется; группы устройств меняются через «Назначить»."
+  },
+  "PeerImportResultTitle": {
+    "One": "Результат импорта CSV"
+  },
+  "PeerImportResultSummary": {
+    "One": "Строк: {total}; обновлено: {updated}; не найдено: {notFound}; недопустимо: {invalid}; ошибок: {error}."
+  },
+  "PeerImportErrorsHelp": {
+    "One": "Строки, которые не были импортированы:"
+  },
+  "PeerImportRequestFailed": {
+    "One": "Запрос импорта не выполнен; построчный результат не получен. Перед повтором проверьте список устройств."
+  },
+  "Index": {
+    "One": "Индекс"
+  },
+  "Reason": {
+    "One": "Причина"
+  },
+  "AccessControl": {
+    "One": "Управление доступом"
+  },
+  "AccessControlHelp": {
+    "One": "Политика для устройств без владельца, правила групп пользователей, гранты групп устройств и отчёт перед включением."
+  },
+  "AccessPolicy": {
+    "One": "Политика доступа"
+  },
+  "AccessPolicyHelp": {
+    "One": "Применяется к устройствам без подтверждённого владельца или группы устройств."
+  },
+  "AccessPolicyUnset": {
+    "One": "Не настроено (доступ закрыт)"
+  },
+  "AccessPolicyModeRequired": {
+    "One": "Выберите режим для устройств без владельца."
+  },
+  "AccessPolicyUnconfiguredWarning": {
+    "One": "Сохранённый режим отсутствует или неизвестен. Устройства без владельца отклоняются, пока администратор не задаст режим."
+  },
+  "UnassignedMode": {
+    "One": "Устройства без владельца"
+  },
+  "UnassignedModeHelp": {
+    "One": "«Все» разрешает всем, включая анонимных клиентов. «Вошедшие» требуют аутентифицированный аккаунт. «Только администраторы» требуют администратора."
+  },
+  "UnassignedModeAny": {
+    "One": "Все (включая анонимных)"
+  },
+  "UnassignedModeLoggedIn": {
+    "One": "Любой вошедший аккаунт"
+  },
+  "UnassignedModeAdminOnly": {
+    "One": "Только администраторы"
+  },
+  "RequireDeployment": {
+    "One": "Требовать развёртывание для новых регистраций"
+  },
+  "RequireDeploymentHelp": {
+    "One": "Ограничивает только новые регистрации. Существующие продолжают работать."
+  },
+  "SwitchBypass": {
+    "One": "Обход через switch"
+  },
+  "SwitchBypassReadOnly": {
+    "One": "Только чтение. Если включено на сервере, действующий switch-грант может обойти чисто разрешительные отказы."
+  },
+  "AccessPolicySaved": {
+    "One": "Сохранено"
+  },
+  "AccessPolicyNotApplied": {
+    "One": "Не применено: сервер сообщает другие значения"
+  },
+  "AccessPolicySaveFailed": {
+    "One": "Не сохранено"
+  },
+  "AccessUserGroupRules": {
+    "One": "Правила групп пользователей"
+  },
+  "AccessUserGroupRulesHelp": {
+    "One": "Направленные правила: участники группы «из» могут подключаться к устройствам участника группы «в». Одинаковые группы задают правило внутри группы."
+  },
+  "FromGroup": {
+    "One": "Из группы"
+  },
+  "ToGroup": {
+    "One": "В группу"
+  },
+  "AccessAddRule": {
+    "One": "Добавить правило"
+  },
+  "AccessRuleSelectGroups": {
+    "One": "Выберите обе группы."
+  },
+  "AccessDeleteRuleConfirm": {
+    "One": "Удалить правило {from} → {to}?"
+  },
+  "AccessDeviceGroupGrants": {
+    "One": "Гранты групп устройств"
+  },
+  "AccessDeviceGroupGrantsHelp": {
+    "One": "Грант даёт пользователю или группе пользователей доступ ко всем устройствам выбранной группы устройств. Гранты только добавляют доступ."
+  },
+  "GranteeType": {
+    "One": "Тип получателя"
+  },
+  "Grantee": {
+    "One": "Получатель"
+  },
+  "AccessAddGrant": {
+    "One": "Добавить грант"
+  },
+  "AccessGrantSelect": {
+    "One": "Выберите группу устройств, тип получателя и получателя."
+  },
+  "AccessDeleteGrantConfirm": {
+    "One": "Удалить грант для {grantee} на {group}?"
+  },
+  "AccessReport": {
+    "One": "Отчёт перед включением"
+  },
+  "AccessReportHelp": {
+    "One": "Неподтверждённые назначения не являются разрешениями. Проверьте каждое устройство через диалог назначения перед включением."
+  },
+  "AccessReportUnavailable": {
+    "One": "HBBS MUST_LOGIN недоступен; отчёт невозможно показать."
+  },
+  "AccessReportFailed": {
+    "One": "Не удалось загрузить отчёт."
+  },
+  "MustLogin": {
+    "One": "HBBS MUST_LOGIN"
+  },
+  "MustLoginOn": {
+    "One": "Включено (Y)"
+  },
+  "MustLoginOff": {
+    "One": "Выключено (N)"
+  },
+  "AccessModeStored": {
+    "One": "Сохранённый режим"
+  },
+  "AccessModeWouldBe": {
+    "One": "Режим при инициализации"
+  },
+  "AccessCountTotal": {
+    "One": "Устройства"
+  },
+  "AssignedVerified": {
+    "One": "Назначено и подтверждено"
+  },
+  "AssignedUnverified": {
+    "One": "Назначено без подтверждения"
+  },
+  "GroupAssigned": {
+    "One": "Назначена группа устройств"
+  },
+  "AccessCountUnassigned": {
+    "One": "Без владельца"
+  },
+  "HbbsDisabled": {
+    "One": "Отключено в HBBS"
+  },
+  "AccessUnverifiedList": {
+    "One": "Устройства с неподтверждённым назначением"
+  },
+  "AccessUnverifiedBefore": {
+    "One": "До ACL"
+  },
+  "AccessUnverifiedAfter": {
+    "One": "После ACL"
+  },
+  "AccessNoUnverified": {
+    "One": "Нет устройств с неподтверждённым назначением."
+  },
+  "DeviceId": {
+    "One": "ID устройства"
+  },
+  "UserId": {
+    "One": "ID пользователя"
+  },
+  "Guid": {
+    "One": "GUID"
+  },
+  "DeviceTokens": {
+    "One": "Токены устройств"
+  },
+  "DeviceTokensHelp": {
+    "One": "API-учётные данные для конечных точек управления устройствами. Секрет показывается один раз при создании и никогда не попадает в список."
+  },
+  "DeviceTokenCreate": {
+    "One": "Создать токен"
+  },
+  "DeviceTokenName": {
+    "One": "Имя токена"
+  },
+  "DeviceTokenScopes": {
+    "One": "Области доступа"
+  },
+  "DeviceTokenCreatedBy": {
+    "One": "Создал"
+  },
+  "DeviceTokenExpiresAt": {
+    "One": "Истекает"
+  },
+  "DeviceTokenLastUsed": {
+    "One": "Последнее использование"
+  },
+  "DeviceTokenActive": {
+    "One": "Активен"
+  },
+  "DeviceTokenExpired": {
+    "One": "Истёк"
+  },
+  "DeviceTokenRevoked": {
+    "One": "Отозван"
+  },
+  "DeviceTokenNever": {
+    "One": "Никогда"
+  },
+  "DeviceTokenScopeDevicesRead": {
+    "One": "Чтение устройств"
+  },
+  "DeviceTokenScopeDevicesWrite": {
+    "One": "Запись устройств"
+  },
+  "DeviceTokenExpiry": {
+    "One": "Срок действия (необязательно)"
+  },
+  "DeviceTokenExpiryHelp": {
+    "One": "Оставьте пустым для токена без срока действия."
+  },
+  "DeviceTokenSecretTitle": {
+    "One": "Новый токен устройства"
+  },
+  "DeviceTokenSecretWarning": {
+    "One": "Скопируйте секрет сейчас. Он показывается только один раз и не может быть восстановлен."
+  },
+  "DeviceTokenSecretHelp": {
+    "One": "Используйте его как API-учётные данные устройства. На сервере хранится только хеш."
+  },
+  "DeviceTokenCreated": {
+    "One": "Токен создан"
+  },
+  "DeviceTokenRevoke": {
+    "One": "Отозвать токен"
+  },
+  "DeviceTokenRevokedSuccess": {
+    "One": "Токен отозван"
+  },
+  "DeviceTokenRevokeConfirm": {
+    "One": "Отозвать {name}? Устройства с этим токеном сразу потеряют доступ."
+  },
+  "DeviceTokenNameRequired": {
+    "One": "Введите имя токена."
+  },
+  "DeviceTokenScopesRequired": {
+    "One": "Выберите хотя бы одну область доступа."
+  },
+  "DeviceTokenScopeUnknown": {
+    "One": "Неизвестная область доступа."
+  },
+  "DeviceTokenExpiryPast": {
+    "One": "Срок действия должен быть в будущем."
+  },
+  "DeviceTokenScopeUnknownRaw": {
+    "One": "Неизвестная область: {scope}"
+  },
+  "DeviceToken": {
+    "One": "Токены устройств"
+  },
+  "BuilderTabClient": {
+    "One": "Клиент"
+  },
+  "BuilderSectionTarget": {
+    "One": "Цель сборки"
+  },
+  "BuilderSectionLinks": {
+    "One": "Ссылки клиента"
+  },
+  "BuilderSectionEndpoints": {
+    "One": "Адреса сервера"
+  },
+  "BuilderSectionApproval": {
+    "One": "Подтверждение подключений"
+  },
+  "BuilderSectionConnectionPolicy": {
+    "One": "Поведение подключений"
+  },
+  "BuilderSectionTransferDirection": {
+    "One": "Односторонняя передача"
+  },
+  "BuilderTransferDirectionHint": {
+    "One": "Односторонние ограничения действуют, когда соответствующее разрешение на передачу включено."
+  },
+  "BuilderSectionAccessRestrictions": {
+    "One": "Ограничения доступа клиента"
+  },
+  "BuilderSectionAppearance": {
+    "One": "Оформление"
+  },
+  "BuilderSectionMainWindow": {
+    "One": "Главное окно"
+  },
+  "BuilderSectionAdvanced": {
+    "One": "Дополнительно"
+  },
+  "BuilderSectionImages": {
+    "One": "Изображения"
+  },
+  "BuilderSettingsAccessHint": {
+    "One": "Скрывает страницы внутри настроек клиента. Видимость диспетчера подключений настраивается в разделе «Безопасность»."
+  },
+  "BuilderUnsavedChanges": {
+    "One": "Несохранённые изменения"
+  },
+  "BuilderNoPreset": {
+    "One": "Пресет не выбран"
+  },
+  "BuilderBuildActions": {
+    "One": "Действия сборки"
+  },
+  "BuilderPlatformUnavailableShort": {
+    "One": "Платформа недоступна для production-сборок"
+  },
+  "BuilderVersionsReady": {
+    "One": "Версии доступны"
+  },
+  "BuilderGroupInterface": {
+    "One": "Интерфейс"
+  },
+  "BuilderGroupSettingsAccess": {
+    "One": "Доступ к настройкам"
+  },
+  "BuilderGroupSessionData": {
+    "One": "Данные сеанса"
+  },
+  "BuilderGroupAccessControl": {
+    "One": "Управление доступом"
+  },
+  "BuilderHidePoweredBy": {
+    "One": "Скрыть «Powered by RustDesk»"
+  },
+  "BuilderHideHelpCards": {
+    "One": "Скрыть карточки помощи"
+  },
+  "BuilderHideUsernameOnCard": {
+    "One": "Скрыть имя пользователя на карточках устройств"
+  },
+  "BuilderMainWindowAlwaysOnTop": {
+    "One": "Главное окно поверх других"
+  },
+  "BuilderMainWindowAlwaysOnTopHint": {
+    "One": "Не даёт главному окну уходить под другие окна."
+  },
+  "BuilderHideAccountPasswordLogin": {
+    "One": "Скрыть вход по паролю аккаунта"
+  },
+  "BuilderHideGeneralSettings": {
+    "One": "Скрыть настройки «Общие»"
+  },
+  "BuilderHideSecuritySettings": {
+    "One": "Скрыть настройки «Безопасность»"
+  },
+  "BuilderHideNetworkSettings": {
+    "One": "Скрыть настройки «Сеть»"
+  },
+  "BuilderHideServerSettings": {
+    "One": "Скрыть настройки «Сервер»"
+  },
+  "BuilderHideProxySettings": {
+    "One": "Скрыть настройки «Прокси»"
+  },
+  "BuilderHideRemotePrinterSettings": {
+    "One": "Скрыть настройки «Удалённый принтер»"
+  },
+  "BuilderHideWebsocketSettings": {
+    "One": "Скрыть настройки «WebSocket»"
+  },
+  "BuilderHideStopService": {
+    "One": "Скрыть остановку службы"
+  },
+  "BuilderHideStopServiceHint": {
+    "One": "Скрывает действие «Остановить службу»."
+  },
+  "BuilderOneWayClipboardRedirection": {
+    "One": "Односторонний буфер обмена"
+  },
+  "BuilderOneWayClipboardRedirectionHint": {
+    "One": "Ограничивает синхронизацию буфера обмена одним направлением."
+  },
+  "BuilderOneWayFileTransfer": {
+    "One": "Односторонняя передача файлов"
+  },
+  "BuilderOneWayFileTransferHint": {
+    "One": "Ограничивает передачу файлов одним направлением."
+  },
+  "BuilderAllowLogonScreenPassword": {
+    "One": "Разрешить пароль на экране входа"
+  },
+  "BuilderAllowLogonScreenPasswordHint": {
+    "One": "Разрешает подключения с экрана входа в систему или блокировки."
+  },
+  "BuilderDisableChangeId": {
+    "One": "Запретить изменение ID"
+  },
+  "BuilderDisableChangeIdHint": {
+    "One": "Запрещает менять ID устройства."
+  },
+  "BuilderDisableChangePermanentPassword": {
+    "One": "Запретить смену постоянного пароля"
+  },
+  "BuilderDisableChangePermanentPasswordHint": {
+    "One": "Запрещает менять постоянный пароль."
+  },
+  "ServerVersion": {
+    "One": "Версия"
+  },
+  "ServerVersionBeta": {
+    "One": "Бета"
+  },
+  "ServerVersionLoading": {
+    "One": "Загрузка…"
+  },
+  "ServerVersionUnknown": {
+    "One": "Неизвестно"
+  },
+  "ServerVersionUnavailable": {
+    "One": "Недоступно"
+  }
 }

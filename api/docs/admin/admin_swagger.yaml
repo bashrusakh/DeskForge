@@ -1,5 +1,25 @@
 basePath: /api
 definitions:
+  admin.AccessIdForm:
+    properties:
+      id:
+        type: integer
+    required:
+    - id
+    type: object
+  admin.AccessPolicyForm:
+    properties:
+      require_deployment:
+        type: boolean
+      unassigned:
+        enum:
+        - any
+        - logged_in
+        - admin_only
+        type: string
+    required:
+    - unassigned
+    type: object
   admin.AddressBookForm:
     properties:
       alias:
@@ -196,6 +216,46 @@ definitions:
     required:
     - name
     type: object
+  admin.DeviceGroupGrantForm:
+    properties:
+      device_group_id:
+        type: integer
+      grantee_id:
+        type: integer
+      grantee_type:
+        enum:
+        - user
+        - group
+        type: string
+    required:
+    - device_group_id
+    - grantee_id
+    - grantee_type
+    type: object
+  admin.DeviceTokenCreateForm:
+    properties:
+      expires_at:
+        minimum: 0
+        type: integer
+      name:
+        maxLength: 128
+        type: string
+      scopes:
+        items:
+          type: string
+        minItems: 1
+        type: array
+    required:
+    - name
+    - scopes
+    type: object
+  admin.DeviceTokenRevokeForm:
+    properties:
+      id:
+        type: integer
+    required:
+    - id
+    type: object
   admin.GithubBuildConfigForm:
     properties:
       payload_key:
@@ -382,6 +442,15 @@ definitions:
     - client_id
     - oauth_type
     type: object
+  admin.PeerAssignForm:
+    properties:
+      group_id:
+        type: integer
+      row_id:
+        type: integer
+      user_id:
+        type: integer
+    type: object
   admin.PeerBatchDeleteForm:
     properties:
       row_ids:
@@ -416,6 +485,42 @@ definitions:
       version:
         type: string
     type: object
+  admin.PeerImportForm:
+    properties:
+      rows:
+        items:
+          $ref: '#/definitions/admin.PeerImportRow'
+        type: array
+    type: object
+  admin.PeerImportRow:
+    properties:
+      alias:
+        type: string
+      cpu:
+        type: string
+      group_id:
+        description: |-
+          GroupId is accepted for legacy CSV payloads and ignored: device-group
+          assignment goes through the audited /peer/assign endpoint.
+        type: integer
+      hostname:
+        type: string
+      id:
+        type: string
+      memory:
+        type: string
+      os:
+        type: string
+      username:
+        type: string
+      uuid:
+        description: |-
+          Uuid is accepted for legacy CSV payloads and ignored: the HBBS
+          registration identity is authoritative.
+        type: string
+      version:
+        type: string
+    type: object
   admin.PeerShareRecordBatchDeleteForm:
     properties:
       ids:
@@ -424,6 +529,42 @@ definitions:
         type: array
     required:
     - ids
+    type: object
+  admin.PeerStatusForm:
+    properties:
+      row_id:
+        type: integer
+      status:
+        type: integer
+    type: object
+  admin.PeerUpdateForm:
+    properties:
+      alias:
+        description: |-
+          Alias is bounded by its 255-byte identifier column and Note by the
+          512-byte note column: an overlong value is rejected, never truncated.
+        maxLength: 255
+        type: string
+      cpu:
+        type: string
+      hostname:
+        type: string
+      memory:
+        type: string
+      note:
+        description: |-
+          Note is administrator-owned metadata. The pointer distinguishes an
+          omitted field (keep) from an explicit empty string (clear).
+        maxLength: 512
+        type: string
+      os:
+        type: string
+      row_id:
+        type: integer
+      username:
+        type: string
+      version:
+        type: string
     type: object
   admin.RegisterForm:
     properties:
@@ -455,6 +596,20 @@ definitions:
         type: string
       target:
         type: string
+    type: object
+  admin.ServerAuditId:
+    properties:
+      id:
+        type: integer
+    type: object
+  admin.ServerAuditLogIds:
+    properties:
+      ids:
+        items:
+          type: integer
+        type: array
+    required:
+    - ids
     type: object
   admin.ShareByWebClientForm:
     properties:
@@ -557,6 +712,16 @@ definitions:
     - group_id
     - status
     - username
+    type: object
+  admin.UserGroupRuleForm:
+    properties:
+      from_group_id:
+        type: integer
+      to_group_id:
+        type: integer
+    required:
+    - from_group_id
+    - to_group_id
     type: object
   admin.UserOauthItem:
     properties:
@@ -752,6 +917,11 @@ definitions:
         type: string
       close_time:
         type: integer
+      conn_audit_ref:
+        description: |-
+          ConnAuditRef is the client reference tying a file event to a connection
+          event, empty when absent.
+        type: string
       conn_id:
         type: integer
       created_at:
@@ -760,13 +930,30 @@ definitions:
         type: string
       from_peer:
         type: string
+      guid:
+        description: |-
+          RegistrationGuid is the HBBS registration GUID this client report was
+          correlated with at write time, canonical 32-character lower-case hex.
+          It is NULL for rows created before schema 290 and is never backfilled;
+          close/update matching ignores NULL rows so no GUID is attributed
+          retroactively. size:32 keeps the index bound explicit for MySQL.
+        type: string
       id:
         type: integer
       ip:
         type: string
+      nonce:
+        description: Nonce is the client idempotency value, empty when the client
+          sent none.
+        type: string
       peer_id:
         type: string
       session_id:
+        type: string
+      source:
+        description: |-
+          Source records who reported the row. AuditSourceClient is a client
+          claim, not a server observation.
         type: string
       type:
         type: integer
@@ -794,6 +981,11 @@ definitions:
         type: string
       close_time:
         type: integer
+      conn_audit_ref:
+        description: |-
+          ConnAuditRef is the client reference tying a file event to a connection
+          event, empty when absent.
+        type: string
       conn_id:
         type: integer
       created_at:
@@ -804,13 +996,30 @@ definitions:
         type: string
       from_peer:
         type: string
+      guid:
+        description: |-
+          RegistrationGuid is the HBBS registration GUID this client report was
+          correlated with at write time, canonical 32-character lower-case hex.
+          It is NULL for rows created before schema 290 and is never backfilled;
+          close/update matching ignores NULL rows so no GUID is attributed
+          retroactively. size:32 keeps the index bound explicit for MySQL.
+        type: string
       id:
         type: integer
       ip:
         type: string
+      nonce:
+        description: Nonce is the client idempotency value, empty when the client
+          sent none.
+        type: string
       peer_id:
         type: string
       session_id:
+        type: string
+      source:
+        description: |-
+          Source records who reported the row. AuditSourceClient is a client
+          claim, not a server observation.
         type: string
       type:
         type: integer
@@ -821,11 +1030,28 @@ definitions:
     type: object
   model.AuditFile:
     properties:
+      conn_audit_ref:
+        description: |-
+          ConnAuditRef is the client reference tying this file event to a
+          connection event, empty when absent.
+        type: string
+      conn_id:
+        description: |-
+          ConnId is the client connection id the stock client also sends with a
+          file event, 0 when the client sent none. It only disambiguates the
+          dedup key; it is not a foreign key to an audit_conns row.
+        type: integer
       created_at:
         type: string
       from_name:
         type: string
       from_peer:
+        type: string
+      guid:
+        description: |-
+          RegistrationGuid is the HBBS registration GUID this client report was
+          correlated with at write time, canonical 32-character lower-case hex.
+          It is NULL for rows created before schema 290 and is never backfilled.
         type: string
       id:
         type: integer
@@ -835,11 +1061,20 @@ definitions:
         type: string
       is_file:
         type: boolean
+      nonce:
+        description: Nonce is the client idempotency value, empty when the client
+          sent none.
+        type: string
       num:
         type: integer
       path:
         type: string
       peer_id:
+        type: string
+      source:
+        description: |-
+          Source records who reported the row. AuditSourceClient is a client
+          claim, not a server observation.
         type: string
       type:
         type: integer
@@ -982,6 +1217,47 @@ definitions:
       total:
         type: integer
     type: object
+  model.DeviceApiTokenCreated:
+    properties:
+      secret:
+        type: string
+      token:
+        $ref: '#/definitions/model.DeviceApiTokenSafe'
+    type: object
+  model.DeviceApiTokenSafe:
+    properties:
+      created_at:
+        type: string
+      created_by_user_id:
+        type: integer
+      expires_at:
+        type: integer
+      id:
+        type: integer
+      last_used_at:
+        type: integer
+      name:
+        type: string
+      revoked_at:
+        type: integer
+      scopes:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  model.DeviceApiTokenSafeList:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/model.DeviceApiTokenSafe'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+    type: object
   model.DeviceGroup:
     properties:
       created_at:
@@ -992,6 +1268,34 @@ definitions:
         type: string
       updated_at:
         type: string
+    type: object
+  model.DeviceGroupGrant:
+    properties:
+      created_at:
+        type: string
+      device_group_id:
+        type: integer
+      grantee_id:
+        type: integer
+      grantee_type:
+        $ref: '#/definitions/model.GranteeType'
+      id:
+        type: integer
+      updated_at:
+        type: string
+    type: object
+  model.DeviceGroupGrantList:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/model.DeviceGroupGrant'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
     type: object
   model.GithubBuildConfigSafe:
     properties:
@@ -1016,6 +1320,14 @@ definitions:
       workflow_ref_trust_status:
         type: string
     type: object
+  model.GranteeType:
+    enum:
+    - user
+    - group
+    type: string
+    x-enum-varnames:
+    - GranteeTypeUser
+    - GranteeTypeGroup
   model.Group:
     properties:
       created_at:
@@ -1127,24 +1439,102 @@ definitions:
   model.Peer:
     properties:
       alias:
+        description: |-
+          Alias is the administrator display name. It is administrator-owned
+          metadata and is never written by client telemetry (sysinfo, heartbeat,
+          audit) or by the HBBS projection.
         type: string
+      assignment_state:
+        description: |-
+          AssignmentState is the assignment classification: none (no assigned
+          user), unverified (legacy login-derived owner, not a permission), or
+          verified (administrable; set only by an explicit authoritative
+          action). See the PeerAssignmentState values.
+        type: integer
       cpu:
         type: string
       created_at:
         type: string
       group_id:
         type: integer
+      guid:
+        description: |-
+          Guid is the derived HBBS registration GUID in canonical 32-character
+          lower-case hex. It stays NULL until the projection reconciles the row.
+          A pointer keeps NULL distinct from an empty string: SQLite, PostgreSQL
+          and MySQL all allow multiple NULLs under a unique index but not multiple
+          empty strings.
+        type: string
+      hbbs_online:
+        description: |-
+          HbbsOnline is the registration's online state in the last complete
+          HBBS registration snapshot. Combined with PresenceSnapshot.SyncedAt it
+          is the device presence (see PeerPresenceAt), never API HTTP activity.
+        type: boolean
+      hbbs_status:
+        description: |-
+          HbbsStatus is the registration's enabled/disabled status from the last
+          confirmed HBBS answer: 0 enabled, 1 disabled, NULL unknown. It is the
+          HBBS status marker (never API HTTP activity) and uses the same 0/1
+          values as the loopback peer command boundary. It is not a permission by
+          itself. A client must treat the status as unknown when this value is
+          NULL or HbbsStatusAt is 0 (see HbbsStatusKnown).
+        type: integer
+      hbbs_status_at:
+        description: |-
+          HbbsStatusAt is the unix second when HbbsStatus was last confirmed: the
+          snapshot instant when the sync confirmed the registration status, or
+          the read-back instant of the admin status endpoint. 0 means never
+          confirmed; HbbsStatus is then NULL as well.
+        type: integer
       hostname:
         type: string
       id:
         type: string
+      last_hbbs_seen:
+        description: |-
+          LastHbbsSeen is the HBBS registration last_seen (unix seconds): when
+          HBBS last accepted a registration from the device, 0 when unknown or
+          gone. It is a derived diagnostic, not the freshness source.
+        type: integer
       last_online_ip:
         type: string
       last_online_time:
         type: integer
+      last_sysinfo_at:
+        type: integer
+      match_state:
+        description: |-
+          MatchState records the projection's reconciliation result for this row:
+          unreconciled, matched, quarantined, or registration_gone. See the
+          PeerMatchState values.
+        type: integer
       memory:
         type: string
+      note:
+        description: |-
+          Note is free-form administrator metadata about the device, owned by the
+          administrator update contract only. Client telemetry and CSV import
+          never write it.
+        type: string
       os:
+        type: string
+      presence:
+        description: |-
+          Presence is the computed presence state of this row at the list
+          snapshot. It is not persisted; see the PeerPresence* values.
+        type: string
+      presence_snapshot_at:
+        description: |-
+          PresenceSnapshotAt is the singleton HBBS snapshot time used to compute
+          Presence. It is not persisted and is set by single-row responses (the
+          admin detail endpoint); list responses report the snapshot once at the
+          list level instead.
+        type: integer
+      quarantine_reason:
+        description: |-
+          QuarantineReason is a short machine-readable reason when MatchState is
+          PeerMatchStateQuarantined, and empty otherwise.
         type: string
       row_id:
         type: integer
@@ -1174,6 +1564,60 @@ definitions:
       presence_window_seconds:
         type: integer
       snapshot_at:
+        type: integer
+      total:
+        type: integer
+    type: object
+  model.ServerAudit:
+    properties:
+      action:
+        description: Action is the server operation, for example peer_delete.
+        type: string
+      context:
+        description: Context is a bounded key=value summary built only from typed
+          values.
+        type: string
+      created_at:
+        description: |-
+          CreatedAt and UpdatedAt are declared here instead of embedding
+          TimeModel so created_at carries an index: the default list order and
+          the time-range filters use it.
+        type: string
+      id:
+        type: integer
+      object_guid:
+        description: |-
+          ObjectGuid is the device registration GUID when the object is a device,
+          canonical 32-character lower-case hex. NULL when the object is not a
+          device or its GUID was unknown at event time.
+        type: string
+      object_id:
+        description: |-
+          ObjectId identifies the object at event time: a device id, account id
+          or requested row number.
+        type: string
+      operator_name:
+        description: OperatorName is the acting account's username snapshot at event
+          time.
+        type: string
+      operator_user_id:
+        description: OperatorUserId is the acting account id, 0 for a system action.
+        type: integer
+      result:
+        description: Result is one of the ServerAuditResult values.
+        type: string
+      updated_at:
+        type: string
+    type: object
+  model.ServerAuditList:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/model.ServerAudit'
+        type: array
+      page:
+        type: integer
+      page_size:
         type: integer
       total:
         type: integer
@@ -1343,6 +1787,32 @@ definitions:
       username:
         type: string
     type: object
+  model.UserGroupRule:
+    properties:
+      created_at:
+        type: string
+      from_group_id:
+        type: integer
+      id:
+        type: integer
+      to_group_id:
+        type: integer
+      updated_at:
+        type: string
+    type: object
+  model.UserGroupRuleList:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/model.UserGroupRule'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+    type: object
   model.UserList:
     properties:
       list:
@@ -1433,6 +1903,86 @@ definitions:
     required:
     - password
     - username
+    type: object
+  service.AccessPolicyView:
+    properties:
+      configured:
+        description: |-
+          Configured is false while Unassigned is empty or unknown, which the
+          evaluator treats as fail-closed.
+        type: boolean
+      require_deployment:
+        description: |-
+          RequireDeployment gates only new registrations on a consumed device
+          deployment; enabling it does not cancel existing registrations.
+        type: boolean
+      switch_bypass:
+        description: 'SwitchBypass is read-only here: it stays disabled by decision.'
+        type: boolean
+      unassigned:
+        description: Unassigned is the stored mode, empty when the row is absent.
+        type: string
+    type: object
+  service.AccessReport:
+    properties:
+      configured:
+        description: Configured is whether Unassigned is the stored valid mode.
+        type: boolean
+      counts:
+        $ref: '#/definitions/service.AccessReportCounts'
+      must_login:
+        description: 'MustLogin is the actual HBBS MUST_LOGIN switch: true is Y.'
+        type: boolean
+      unassigned:
+        description: |-
+          Unassigned is the stored mode, or the mode initialization would write
+          when no valid mode is stored.
+        type: string
+      unverified:
+        $ref: '#/definitions/service.AccessUnverifiedDeviceList'
+    type: object
+  service.AccessReportCounts:
+    properties:
+      assigned_unverified:
+        type: integer
+      assigned_verified:
+        type: integer
+      group_assigned:
+        type: integer
+      hbbs_disabled:
+        type: integer
+      total:
+        type: integer
+      unassigned:
+        type: integer
+    type: object
+  service.AccessUnverifiedDevice:
+    properties:
+      after:
+        type: string
+      before:
+        type: string
+      guid:
+        type: string
+      id:
+        type: string
+      row_id:
+        type: integer
+      user_id:
+        type: integer
+    type: object
+  service.AccessUnverifiedDeviceList:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/service.AccessUnverifiedDevice'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
     type: object
   service.BuildHandoffAsset:
     properties:
@@ -1568,6 +2118,28 @@ definitions:
       secret:
         type: string
     type: object
+  service.PeerAssignResult:
+    properties:
+      assignment_state:
+        type: integer
+      group_id:
+        type: integer
+      row_id:
+        type: integer
+      user_id:
+        type: integer
+    type: object
+  service.PeerImportResult:
+    properties:
+      id:
+        type: string
+      index:
+        type: integer
+      reason:
+        type: string
+      result:
+        type: string
+    type: object
   service.WorkflowTagOption:
     properties:
       label:
@@ -1580,6 +2152,347 @@ info:
   title: API
   version: "1.0"
 paths:
+  /admin/access/device_group_grant/create:
+    post:
+      consumes:
+      - application/json
+      description: Creates a grant of one device group to a user or a group after
+        checking both objects exist and the triple is unique.
+      parameters:
+      - description: Grant payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.DeviceGroupGrantForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.DeviceGroupGrant'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Create a device group grant
+      tags:
+      - Access
+  /admin/access/device_group_grant/delete:
+    post:
+      consumes:
+      - application/json
+      description: Deletes one grant and records an audit entry.
+      parameters:
+      - description: Grant id
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.AccessIdForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Delete a device group grant
+      tags:
+      - Access
+  /admin/access/device_group_grant/list:
+    get:
+      consumes:
+      - application/json
+      description: One page of grants, optionally filtered by device_group_id, grantee_type
+        or grantee_id.
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Rows per page (max 100)
+        in: query
+        name: page_size
+        type: integer
+      - description: Device group ID
+        in: query
+        name: device_group_id
+        type: integer
+      - description: 'Grantee type: user or group'
+        in: query
+        name: grantee_type
+        type: string
+      - description: Grantee user or group ID
+        in: query
+        name: grantee_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.DeviceGroupGrantList'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: List device group grants
+      tags:
+      - Access
+  /admin/access/policy:
+    get:
+      consumes:
+      - application/json
+      description: Returns the singleton unassigned-device mode, the read-only switch
+        bypass flag, the new-registration deployment gate and whether the stored mode
+        is valid.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.AccessPolicyView'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Get the access policy
+      tags:
+      - Access
+    post:
+      consumes:
+      - application/json
+      description: Updates AccessPolicy.Unassigned after validating any, logged_in
+        or admin_only, and RequireDeployment when the optional boolean is present.
+        RequireDeployment gates only new registrations; enabling it does not cancel
+        existing ones. switch_bypass stays read-only.
+      parameters:
+      - description: Access policy payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.AccessPolicyForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Update the access policy
+      tags:
+      - Access
+  /admin/access/policy/reset:
+    post:
+      consumes:
+      - application/json
+      description: 'Re-derives AccessPolicy.Unassigned from the CURRENT HBBS MUST_LOGIN
+        value (Y -> logged_in, N -> any) and audits the change like POST /policy.
+        Startup initialization stays one-way; this is the explicit reset-to-inheritance
+        path. MUST_LOGIN remains HBBS''s outer anonymous gate: the unassigned policy
+        applies after it and can only be stricter. HBBS unreachable is 503.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.AccessPolicyView'
+              type: object
+        "503":
+          description: HBBS MUST_LOGIN is unavailable
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Reset the unassigned mode from HBBS MUST_LOGIN
+      tags:
+      - Access
+  /admin/access/report:
+    get:
+      consumes:
+      - application/json
+      description: Reports the actual HBBS MUST_LOGIN value, the current or would-be
+        unassigned mode, matched-device counts and a bounded list of assigned-unverified
+        devices with their before/after access consequence. HBBS unreachable is 503.
+      parameters:
+      - description: Unverified list page
+        in: query
+        name: page
+        type: integer
+      - description: Unverified list page size (max 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.AccessReport'
+              type: object
+        "503":
+          description: HBBS MUST_LOGIN is unavailable
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Pre-activation access report
+      tags:
+      - Access
+  /admin/access/user_group_rule/create:
+    post:
+      consumes:
+      - application/json
+      description: Creates a directional group-to-group rule after checking both groups
+        exist and the pair is unique. A self pair is the intra-group rule.
+      parameters:
+      - description: Rule payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.UserGroupRuleForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.UserGroupRule'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Create a user group rule
+      tags:
+      - Access
+  /admin/access/user_group_rule/delete:
+    post:
+      consumes:
+      - application/json
+      description: Deletes one directional rule and records an audit entry.
+      parameters:
+      - description: Rule id
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.AccessIdForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Delete a user group rule
+      tags:
+      - Access
+  /admin/access/user_group_rule/list:
+    get:
+      consumes:
+      - application/json
+      description: One page of directional rules, optionally filtered by from_group_id
+        or to_group_id.
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Rows per page (max 100)
+        in: query
+        name: page_size
+        type: integer
+      - description: Source group ID
+        in: query
+        name: from_group_id
+        type: integer
+      - description: Target group ID
+        in: query
+        name: to_group_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.UserGroupRuleList'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: List user group rules
+      tags:
+      - Access
   /admin/address_book/batchCreate:
     post:
       consumes:
@@ -2167,6 +3080,14 @@ paths:
         in: query
         name: from_peer
         type: integer
+      - description: Exact registration GUID filter for audit connections
+        in: query
+        name: guid
+        type: string
+      - description: Exact reporter source filter (client) for audit connections
+        in: query
+        name: source
+        type: string
       - description: Inclusive creation time (RFC3339)
         in: query
         name: created_from
@@ -2276,6 +3197,14 @@ paths:
         in: query
         name: from_peer
         type: integer
+      - description: Exact registration GUID filter for audit file records
+        in: query
+        name: guid
+        type: string
+      - description: Exact reporter source filter (client) for audit file records
+        in: query
+        name: source
+        type: string
       - description: Inclusive creation time (RFC3339)
         in: query
         name: created_from
@@ -3224,6 +4153,107 @@ paths:
       - token: []
       tags:
       - ""
+  /admin/device_token/create:
+    post:
+      consumes:
+      - application/json
+      description: Creates one token with canonical scopes and an optional future
+        Unix expiry (a passed or exactly-now expiry is rejected). The response contains
+        the plaintext secret exactly once; only its SHA-256 hash is stored. The creation
+        is audited.
+      parameters:
+      - description: Device token payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.DeviceTokenCreateForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.DeviceApiTokenCreated'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Create a device API token
+      tags:
+      - DeviceToken
+  /admin/device_token/list:
+    get:
+      consumes:
+      - application/json
+      description: One page of token metadata, newest first. The stored hash and the
+        secret are never returned.
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Rows per page (max 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.DeviceApiTokenSafeList'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: List device API tokens
+      tags:
+      - DeviceToken
+  /admin/device_token/revoke:
+    post:
+      consumes:
+      - application/json
+      description: Marks one token revoked and audits the change. Revoking an already
+        revoked token is an idempotent success.
+      parameters:
+      - description: Token id
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.DeviceTokenRevokeForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Revoke a device API token
+      tags:
+      - DeviceToken
   /admin/file/upload:
     post:
       consumes:
@@ -4428,7 +5458,7 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: Personal peer ID batch deletion payload
+      - description: Personal device session revocation payload
         in: body
         name: body
         required: true
@@ -4454,7 +5484,7 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: Personal peer deletion form payload
+      - description: Personal device session revocation payload
         in: body
         name: body
         required: true
@@ -4492,7 +5522,7 @@ paths:
         in: query
         name: time_ago
         type: integer
-      - description: 'Heartbeat status: online, offline, unknown'
+      - description: 'HBBS presence state: online, offline, unknown'
         in: query
         name: presence
         type: string
@@ -5126,6 +6156,37 @@ paths:
       summary: Complete admin OIDC authorization
       tags:
       - Oauth
+  /admin/peer/assign:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Peer assignment form payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.PeerAssignForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.PeerAssignResult'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      tags:
+      - ""
   /admin/peer/batchDelete:
     post:
       consumes:
@@ -5156,6 +6217,10 @@ paths:
     post:
       consumes:
       - application/json
+      description: 'Deprecated: update-only alias of /admin/peer/import for one existing
+        HBBS registration. Never creates an HBBS registration or device identity (the
+        derived projection of a known registration may be created); row_id, uuid and
+        group_id are ignored and empty form fields clear their column.'
       parameters:
       - description: Peer form payload
         in: body
@@ -5173,7 +6238,7 @@ paths:
             - $ref: '#/definitions/response.Response'
             - properties:
                 data:
-                  $ref: '#/definitions/model.Peer'
+                  $ref: '#/definitions/service.PeerImportResult'
               type: object
         "500":
           description: Internal Server Error
@@ -5239,6 +6304,44 @@ paths:
       - token: []
       tags:
       - ""
+  /admin/peer/import:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Peer import payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.PeerImportForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/service.PeerImportResult'
+                  type: array
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+        "503":
+          description: HBBS registration lookup is unavailable or the read deadline
+            expired
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      tags:
+      - ""
   /admin/peer/list:
     get:
       consumes:
@@ -5256,7 +6359,7 @@ paths:
         in: query
         name: time_ago
         type: integer
-      - description: 'Heartbeat status: online, offline, unknown'
+      - description: 'HBBS presence state: online, offline, unknown'
         in: query
         name: presence
         type: string
@@ -5275,6 +6378,16 @@ paths:
       - description: Device group ID; 0 means ungrouped
         in: query
         name: group_id
+        type: integer
+      - description: 'Projection match state: 0 unreconciled, 1 matched, 2 quarantined,
+          3 registration_gone (HBBS no longer has the registration)'
+        in: query
+        name: match_state
+        type: integer
+      - description: 'Assignment state: 0 none, 1 unverified legacy assignment (not
+          a permission), 2 verified'
+        in: query
+        name: assignment_state
         type: integer
       - description: 'uuids '
         in: query
@@ -5341,6 +6454,32 @@ paths:
       summary: Get peer version data
       tags:
       - Peer
+  /admin/peer/status:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Peer status form payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.PeerStatusForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      tags:
+      - ""
   /admin/peer/update:
     post:
       consumes:
@@ -5351,7 +6490,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/admin.PeerForm'
+          $ref: '#/definitions/admin.PeerUpdateForm'
       produces:
       - application/json
       responses:
@@ -5547,6 +6686,135 @@ paths:
       summary: Send a server command
       tags:
       - Rustdesk
+  /admin/server_audit/batchDelete:
+    post:
+      consumes:
+      - application/json
+      description: Permanently removes the given audit rows; unknown ids are ignored.
+        Deletion is the retention mechanism. The deletion itself is not audited.
+      parameters:
+      - description: Server audit row ids to delete
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.ServerAuditLogIds'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Delete server-observed audit events
+      tags:
+      - ServerAudit
+  /admin/server_audit/delete:
+    post:
+      consumes:
+      - application/json
+      description: 'Permanently removes one audit row. Deletion is the retention mechanism:
+        audit history is kept until an administrator deletes it. The deletion itself
+        is not audited.'
+      parameters:
+      - description: Server audit row to delete
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.ServerAuditId'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Delete one server-observed audit event
+      tags:
+      - ServerAudit
+  /admin/server_audit/list:
+    get:
+      consumes:
+      - application/json
+      description: Admin-only history of actions a trusted server process performed,
+        with the operator snapshot, object identity at event time, observed result
+        and bounded context. Deleting rows is the only retention mechanism; there
+        is no personal list or export.
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Rows per page
+        in: query
+        name: page_size
+        type: integer
+      - description: Exact operator account id; 0 selects system actions
+        in: query
+        name: operator_user_id
+        type: integer
+      - description: Exact action, for example peer_delete
+        in: query
+        name: action
+        type: string
+      - description: Exact object registration GUID
+        in: query
+        name: object_guid
+        type: string
+      - description: Object id substring
+        in: query
+        name: object_id
+        type: string
+      - description: 'Exact result: success, failure, unknown, partial'
+        in: query
+        name: result
+        type: string
+      - description: Inclusive creation time (RFC3339)
+        in: query
+        name: created_from
+        type: string
+      - description: Exclusive creation time (RFC3339)
+        in: query
+        name: created_to
+        type: string
+      - description: 'created_at sort direction: asc, desc (default desc)'
+        in: query
+        name: sort_order
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.ServerAuditList'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: List server-observed audit events
+      tags:
+      - ServerAudit
   /admin/share_record/batchDelete:
     post:
       consumes:

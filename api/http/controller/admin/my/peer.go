@@ -1,28 +1,28 @@
-﻿package my
+package my
 
 import (
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	"gorm.io/gorm"
-	"time"
 )
 
 type Peer struct {
 }
 
-// List 
-// @Tags 
-// @Summary 
-// @Description 
+// List
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number for the personal peer list"
 // @Param page_size query int false "Number of personal peers per page"
 // @Param time_ago query int false "Last-online time offset filter"
-// @Param presence query string false "Heartbeat status: online, offline, unknown"
+// @Param presence query string false "HBBS presence state: online, offline, unknown"
 // @Param id query string false "ID"
 // @Param hostname query string false "Hostname filter"
 // @Param uuids query string false "uuids "
@@ -48,16 +48,24 @@ func (ct *Peer) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	snapshot := time.Now().Unix()
+	snapshot, err := model.PresenceSyncedAt(global.DB)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
+	now := model.PeerPresenceNow()
 	res, err := service.AllService.PeerService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
-		query.ApplyPresence(tx, snapshot)
+		// This legacy personal list is a catalog surface: quarantined or
+		// unreconciled rows with a retained user_id are not devices.
+		tx.Scopes(model.PeerCatalogScope())
+		query.ApplyPresence(tx, snapshot, now)
 		tx.Where("user_id = ?", u.Id)
 		if query.TimeAgo > 0 {
-			lt := snapshot - int64(query.TimeAgo)
+			lt := now - int64(query.TimeAgo)
 			tx.Where("last_online_time < ?", lt)
 		}
 		if query.TimeAgo < 0 {
-			lt := snapshot + int64(query.TimeAgo)
+			lt := now + int64(query.TimeAgo)
 			tx.Where("last_online_time > ?", lt)
 		}
 		if query.Id != "" {
@@ -75,18 +83,23 @@ func (ct *Peer) List(c *gin.Context) {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
+	for _, peer := range res.Peers {
+		peer.Presence = model.PeerPresenceAt(*peer, snapshot, now)
+	}
 	res.SnapshotAt = snapshot
 	res.PresenceWindowSeconds = model.PeerPresenceWindowSeconds
 	response.Success(c, res)
 }
 
-// Delete
+// Delete revokes the caller's own sessions for one device row. It never
+// deletes the device or touches another user's sessions. A row that no longer
+// exists is an error (the audit records not_found), never a success.
 // @Tags
 // @Summary
 // @Description
 // @Accept  json
 // @Produce  json
-// @Param body body admin.PeerForm true "Personal peer deletion form payload"
+// @Param body body admin.PeerForm true "Personal device session revocation payload"
 // @Success 200 {object} response.Response
 // @Failure 500 {object} response.Response
 // @Router /admin/my/peer/delete [post]
@@ -106,21 +119,23 @@ func (ct *Peer) Delete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))
 		return
 	}
-	err := service.AllService.PeerService.DeleteWithOwner(f.RowId, u.Id)
+	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessions(f.RowId, u)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
-	response.Success(c, nil)
+	response.Success(c, gin.H{"revoked": revoked})
 }
 
-// BatchDelete
+// BatchDelete revokes the caller's own sessions for every requested device
+// row and aggregates the count. A requested row that no longer exists fails
+// the whole batch and rolls back the other revocations.
 // @Tags
 // @Summary
 // @Description
 // @Accept  json
 // @Produce  json
-// @Param body body admin.PeerBatchDeleteForm true "Personal peer ID batch deletion payload"
+// @Param body body admin.PeerBatchDeleteForm true "Personal device session revocation payload"
 // @Success 200 {object} response.Response
 // @Failure 500 {object} response.Response
 // @Router /admin/my/peer/batchDelete [post]
@@ -140,10 +155,10 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))
 		return
 	}
-	err := service.AllService.PeerService.BatchDeleteByOwner(f.RowIds, u.Id)
+	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessionsBatch(f.RowIds, u)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
-	response.Success(c, nil)
+	response.Success(c, gin.H{"revoked": revoked})
 }
