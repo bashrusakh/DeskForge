@@ -1036,8 +1036,7 @@
   },
   "AccountPasswordLength": {
     "One": "请输入 4–32 个字符，UTF-8 编码不超过 72 字节。"
-  }
-,
+  },
   "AccountRole": {
     "One": "角色"
   },
@@ -1046,19 +1045,16 @@
   },
   "AccountSelfProtection": {
     "One": "不能禁用、降级或删除自己的账户。"
-  }
-,
+  },
   "AccountWithoutLocalPassword": {
     "One": "创建无本地密码的账户（SSO）"
   },
   "AccountWithoutLocalPasswordHelp": {
     "One": "仅在账户通过外部身份提供商登录时使用。"
-  }
-,
+  },
   "AccountSetPassword": {
     "One": "设置密码"
-  }
-,
+  },
   "AccountIdentity": {
     "One": "账户信息"
   },
@@ -1115,8 +1111,7 @@
   },
   "AccountBlockConfirm": {
     "One": "禁用账户“{username}”并阻止其登录？"
-  }
-,
+  },
   "UsersAndGroups": {
     "One": "用户和组"
   },
@@ -1173,8 +1168,7 @@
   },
   "AccountInfo": {
     "One": "账户信息"
-  }
-,
+  },
   "UnsavedChanges": {
     "One": "放弃未保存的更改？"
   },
@@ -1289,8 +1283,12 @@
   "AddressBookHashHelp": {
     "One": "可选的预计算哈希，不是明文密码。同一设备、所有者和地址簿留空时保留原值。"
   },
-  "AddressBookSharedPasswordHelp": { "One": "可选设备密码。同一设备、所有者和地址簿留空时保留原值。" },
-  "AddressBookCredentialScopeChanged": { "One": "更改设备、所有者或地址簿会清除已保存的凭据，除非输入新凭据。" },
+  "AddressBookSharedPasswordHelp": {
+    "One": "可选设备密码。同一设备、所有者和地址簿留空时保留原值。"
+  },
+  "AddressBookCredentialScopeChanged": {
+    "One": "更改设备、所有者或地址簿会清除已保存的凭据，除非输入新凭据。"
+  },
   "RevokeSession": {
     "One": "撤销会话"
   },
@@ -1682,7 +1680,7 @@
     "One": "设备状态、所有者和连接操作."
   },
   "DeviceSnapshotAt": {
-    "One": "心跳快照（UTC）：{time}"
+    "One": "在线状态快照（UTC）：{time}"
   },
   "DeviceSnapshotStale": {
     "One": "数据已过时或不可用；请刷新以查看当前状态。"
@@ -1734,6 +1732,18 @@
   },
   "MyDevicesHelp": {
     "One": "查看并连接自己的设备."
+  },
+  "RevokeSessions": {
+    "One": "撤销会话"
+  },
+  "RevokeSelectedSessions": {
+    "One": "撤销所选会话"
+  },
+  "RevokeDeviceSessionsConfirm": {
+    "One": "撤销您在该设备上的会话？设备本身不会被删除。"
+  },
+  "RevokeDeviceSessionsBatchConfirm": {
+    "One": "撤销您在所选设备上的会话？设备本身不会被删除。"
   },
   "MySharedSessionsHelp": {
     "One": "查看和撤销自己的网页客户端共享链接."
@@ -2413,6 +2423,669 @@
   "ABBatchUnknownResult": {
     "One": "服务器未返回批量操作结果。重试前请刷新地址簿。"
   },
+  "License": {
+    "One": "许可证"
+  },
+  "LicensePageHelp": {
+    "One": "商业模式需显式启用。激活配置为关闭时，本安装保留全部功能。离线许可证是经服务器配置的公钥验证的签名文件。"
+  },
+  "LicenseStatusTitle": {
+    "One": "许可证状态"
+  },
+  "LicenseStatusHelp": {
+    "One": "根据已存储的许可证、激活配置和系统时钟计算。存储状态只是快照，实际状态会重新计算。"
+  },
+  "LicenseProfile": {
+    "One": "激活配置"
+  },
+  "LicenseProfileOff": {
+    "One": "关闭（无限制）"
+  },
+  "LicenseProfileSelfHosted": {
+    "One": "自托管"
+  },
+  "LicenseProfileCloud": {
+    "One": "云账户"
+  },
+  "LicenseProfileUnknown": {
+    "One": "未知"
+  },
+  "LicenseState": {
+    "One": "状态"
+  },
+  "LicenseStateNotActivated": {
+    "One": "未激活"
+  },
+  "LicenseStateValid": {
+    "One": "有效"
+  },
+  "LicenseStateGrace": {
+    "One": "宽限期"
+  },
+  "LicenseStateExpired": {
+    "One": "已过期"
+  },
+  "LicenseStateInvalid": {
+    "One": "无效"
+  },
+  "LicenseStateRevoked": {
+    "One": "已撤销"
+  },
+  "LicenseStateClockRollback": {
+    "One": "检测到时钟回拨"
+  },
+  "LicenseStateUnknown": {
+    "One": "未知"
+  },
+  "LicenseStateReasonNoLicense": {
+    "One": "未应用许可证。"
+  },
+  "LicenseStateReasonValid": {
+    "One": "许可证有效。"
+  },
+  "LicenseStateReasonGrace": {
+    "One": "处于到期后的宽限期。"
+  },
+  "LicenseStateReasonExpired": {
+    "One": "许可证已过期。"
+  },
+  "LicenseStateReasonRevoked": {
+    "One": "许可证已吊销。"
+  },
+  "LicenseStateReasonClockRollback": {
+    "One": "系统时钟被回拨。"
+  },
+  "LicenseStateReasonScopeMismatch": {
+    "One": "许可证范围与激活配置不匹配。"
+  },
+  "LicenseStateReasonInvalidClaims": {
+    "One": "许可证声明无效。"
+  },
+  "LicenseStateReasonNotYetValid": {
+    "One": "许可证尚未生效。"
+  },
+  "LicenseStateReasonUnknownProfile": {
+    "One": "激活配置未知。"
+  },
+  "LicenseStateReasonInvalidQuotas": {
+    "One": "存储的许可证配额无法读取，许可证被视为无效。"
+  },
+  "LicenseSource": {
+    "One": "来源"
+  },
+  "LicenseSourceOfflineFile": {
+    "One": "离线许可证文件"
+  },
+  "LicenseSourceCloud": {
+    "One": "云账户"
+  },
+  "LicenseFeatures": {
+    "One": "已授权功能"
+  },
+  "LicenseNoFeatures": {
+    "One": "未授权任何商业功能。"
+  },
+  "LicenseQuotas": {
+    "One": "配额"
+  },
+  "LicenseQuotasUnset": {
+    "One": "未设置配额（无限制）。"
+  },
+  "LicenseRelayCaps": {
+    "One": "生效的中继限制"
+  },
+  "LicenseRelayFreeCaps": {
+    "One": "Free：{channels} 个通道，每对 {bandwidth} Mb/s"
+  },
+  "LicenseRelayProCaps": {
+    "One": "Pro：每对 {bandwidth} Mb/s"
+  },
+  "LicenseNoCap": {
+    "One": "无限制"
+  },
+  "LicenseExpiresAt": {
+    "One": "到期时间"
+  },
+  "LicenseIssuedAt": {
+    "One": "签发时间"
+  },
+  "LicenseNotBefore": {
+    "One": "生效时间"
+  },
+  "LicenseGraceUntil": {
+    "One": "宽限至"
+  },
+  "LicenseDaysLeft": {
+    "One": "剩余 {count} 天"
+  },
+  "LicenseGracePeriod": {
+    "One": "{days} 天宽限期"
+  },
+  "LicenseScope": {
+    "One": "范围"
+  },
+  "LicenseId": {
+    "One": "许可证 ID"
+  },
+  "LicensePolicyVersion": {
+    "One": "策略版本"
+  },
+  "LicenseArtifactHash": {
+    "One": "已应用文件哈希（SHA-256）"
+  },
+  "LicenseImportedAt": {
+    "One": "导入时间"
+  },
+  "LicenseLastSeenAt": {
+    "One": "时钟水位"
+  },
+  "LicenseServerTime": {
+    "One": "服务器时间"
+  },
+  "LicensePublicKeys": {
+    "One": "验证密钥"
+  },
+  "LicensePublicKeysConfigured": {
+    "One": "已配置 {count} 个"
+  },
+  "LicenseOffNotice": {
+    "One": "商业模式已关闭：不限制任何功能或配额。"
+  },
+  "LicenseImportTitle": {
+    "One": "导入许可证"
+  },
+  "LicenseImportHelp": {
+    "One": "选择或粘贴已签名的离线许可证文件。文件及其签名在验证后即被丢弃，仅保存载荷字段及其哈希。"
+  },
+  "LicenseChooseFile": {
+    "One": "选择文件"
+  },
+  "LicenseArtifactPlaceholder": {
+    "One": "在此粘贴许可证 JSON"
+  },
+  "LicenseImportAction": {
+    "One": "导入"
+  },
+  "LicenseImported": {
+    "One": "许可证已导入。"
+  },
+  "LicenseFileTooLarge": {
+    "One": "许可证文件超过 64 KiB 限制。"
+  },
+  "LicenseFileReadFailed": {
+    "One": "无法读取许可证文件。"
+  },
+  "LicenseProfileTitle": {
+    "One": "激活"
+  },
+  "LicenseProfileHelp": {
+    "One": "选择是否启用商业授权。关闭时保持当前无限制行为；离开关闭状态需要确认。"
+  },
+  "LicenseProfileConfirm": {
+    "One": "激活“{profile}”配置并开始执行已导入的许可证？"
+  },
+  "LicenseProfileSaved": {
+    "One": "激活配置已保存。"
+  },
+  "LicenseConfirmTitle": {
+    "One": "确认操作"
+  },
+  "LicenseRevokeTitle": {
+    "One": "撤销许可证"
+  },
+  "LicenseRevokeHelp": {
+    "One": "撤销会保留许可证记录作为凭据，并在导入新许可证前降级为免费版。"
+  },
+  "LicenseRevokeAction": {
+    "One": "撤销许可证"
+  },
+  "LicenseRevokeConfirm": {
+    "One": "撤销已应用的许可证？在导入新许可证前，商业功能将停止。"
+  },
+  "LicenseRevoked": {
+    "One": "许可证已撤销。"
+  },
+  "LicenseOperationFailed": {
+    "One": "许可证操作失败。"
+  },
+  "LicenseWarningExpiring": {
+    "One": "许可证将在 {count} 天后到期。"
+  },
+  "LicenseWarningGrace": {
+    "One": "许可证已到期；宽限期还剩 {count} 天。"
+  },
+  "LicenseWarningExpired": {
+    "One": "许可证已过期。"
+  },
+  "LicenseWarningRevoked": {
+    "One": "许可证已被撤销。"
+  },
+  "LicenseWarningClockRollback": {
+    "One": "系统时钟被回拨；在恢复前商业功能已禁用。"
+  },
+  "LicenseWarningInvalid": {
+    "One": "许可证无效。"
+  },
+  "LicenseWarningQuotasInvalid": {
+    "One": "存储的许可证配额无法读取，许可证被视为无效。"
+  },
+  "LicenseWarningNotActivated": {
+    "One": "商业模式已启用，但尚未导入许可证。"
+  },
+  "LicenseWarningProfileUnknown": {
+    "One": "存储的激活配置未知；商业功能已禁用。"
+  },
+  "LicenseWarningSSOLoginEntry": {
+    "One": "密码登录已禁用：即使许可证不包含 sso 功能，SSO 登录入口仍然可用。仅 SSO 管理功能受限。"
+  },
+  "LicenseFeatureSSO": {
+    "One": "SSO"
+  },
+  "LicenseFeatureLDAP": {
+    "One": "LDAP"
+  },
+  "LicenseFeatureAudit": {
+    "One": "审计日志"
+  },
+  "LicenseFeatureWebClient": {
+    "One": "Web 客户端"
+  },
+  "LicenseFeatureCustomClientBuilder": {
+    "One": "自定义客户端构建"
+  },
+  "LicenseFeatureAddressBook": {
+    "One": "地址簿"
+  },
+  "LicenseFeatureDeviceGroups": {
+    "One": "设备分组"
+  },
+  "LicenseFeatureAPITokens": {
+    "One": "API 令牌"
+  },
+  "LicenseFeatureMultiUser": {
+    "One": "多用户"
+  },
+  "LicenseFeatureConcurrentRelayLimit": {
+    "One": "并发中继上限"
+  },
+  "LicenseFeatureRelayBandwidthLimit": {
+    "One": "中继带宽上限"
+  },
+  "LicenseQuotaUsers": {
+    "One": "用户"
+  },
+  "LicenseQuotaManagedDevices": {
+    "One": "受管设备"
+  },
+  "LicenseQuotaRelayChannels": {
+    "One": "中继通道"
+  },
+  "LicenseQuotaAddressBookEntries": {
+    "One": "地址簿条目"
+  },
+  "LicenseQuotaAssignments": {
+    "One": "分配"
+  },
+  "LicenseArtifactLabel": {
+    "One": "许可证文件"
+  },
+  "LicenseDeniedFeatures": {
+    "One": "未包含"
+  },
+  "LicenseNoDeniedFeatures": {
+    "One": "没有排除任何已知功能。"
+  },
+  "LicenseQuotaUsage": {
+    "One": "已使用 {used} / {limit}"
+  },
+  "LicenseOverQuotaTitle": {
+    "One": "超出配额"
+  },
+  "LicenseOverQuotaHelp": {
+    "One": "现有数据会保留并可继续管理；仅阻止超出限制的新操作。"
+  },
+  "LicenseOverQuotaEntry": {
+    "One": "{name}: 已使用 {used} / {limit}"
+  },
+  "LicenseImportConfirmTitle": {
+    "One": "导入此许可证？"
+  },
+  "LicenseImportConfirmExpired": {
+    "One": "此许可证已过期（{time}）。现在不会启用商业功能。"
+  },
+  "LicenseImportConfirmNotYetValid": {
+    "One": "此许可证尚未生效（开始于 {time}）。现在不会启用商业功能。"
+  },
+  "LicenseImportConfirmScope": {
+    "One": "此许可证的适用范围是 \"{scope}\"，但当前配置是 \"{profile}\"。服务器将拒绝它。"
+  },
+  "LicenseImportConfirmContinue": {
+    "One": "仍然导入"
+  },
+  "LicenseResetClockTitle": {
+    "One": "时钟标记"
+  },
+  "LicenseResetClockHelp": {
+    "One": "时钟超前错误后，保存的标记可能阻止有效许可证。重置只会降低标记；许可证保留。"
+  },
+  "LicenseResetClockAction": {
+    "One": "重置时钟标记"
+  },
+  "LicenseResetClockConfirm": {
+    "One": "将保存的时钟标记降低到当前时间？请仅在修正系统时钟后执行。"
+  },
+  "LicenseResetClockDone": {
+    "One": "时钟标记已重置。"
+  },
+  "DashboardPresence": {
+    "One": "设备在线状态"
+  },
+  "DashboardPresenceHelp": {
+    "One": "来自最新的 HBBS 注册快照。在线、离线和未知是不同状态。"
+  },
+  "DashboardTotalDevices": {
+    "One": "设备总数"
+  },
+  "DashboardPresenceSnapshotAt": {
+    "One": "在线状态快照（UTC）：{time}"
+  },
+  "DashboardPresenceSnapshotUnavailable": {
+    "One": "在线状态快照不可用"
+  },
+  "DeviceHbbsSeen": {
+    "One": "HBBS 最后可见"
+  },
+  "DeviceHttpActivity": {
+    "One": "HTTP 活动"
+  },
+  "DeviceInventoryUpdated": {
+    "One": "清单更新"
+  },
+  "DeviceRegistrationState": {
+    "One": "注册状态"
+  },
+  "DeviceGuid": {
+    "One": "GUID"
+  },
+  "DeviceQuarantineReason": {
+    "One": "隔离原因"
+  },
+  "DeviceIdentityReadOnly": {
+    "One": "设备 ID 和 UUID 由客户端注册，不能在此编辑。"
+  },
+  "PeerMatchStateUnreconciled": {
+    "One": "未核对"
+  },
+  "PeerMatchStateMatched": {
+    "One": "已匹配"
+  },
+  "PeerMatchStateQuarantined": {
+    "One": "已隔离"
+  },
+  "PeerMatchStateRegistrationGone": {
+    "One": "注册已消失"
+  },
+  "DeviceStatus": {
+    "One": "设备状态"
+  },
+  "PeerStatusEnabled": {
+    "One": "已启用"
+  },
+  "PeerStatusDisabled": {
+    "One": "已禁用"
+  },
+  "PeerStatusUnknownHint": {
+    "One": "HBBS 尚未确认此设备的状态。"
+  },
+  "PeerStatusConfirmedAt": {
+    "One": "确认时间：{time}"
+  },
+  "EnableDevice": {
+    "One": "启用设备"
+  },
+  "DisableDevice": {
+    "One": "禁用设备"
+  },
+  "PeerEnableConfirm": {
+    "One": "启用设备 {id}？当前状态：{current}。"
+  },
+  "PeerDisableConfirm": {
+    "One": "禁用设备 {id}？当前状态：{current}。"
+  },
+  "PeerEnabled": {
+    "One": "设备已启用。"
+  },
+  "PeerDisabled": {
+    "One": "设备已禁用。"
+  },
+  "Assign": {
+    "One": "分配"
+  },
+  "PeerAssignTitle": {
+    "One": "分配设备"
+  },
+  "PeerAssignState": {
+    "One": "分配状态"
+  },
+  "PeerAssignmentNone": {
+    "One": "无"
+  },
+  "PeerAssignmentUnverified": {
+    "One": "未验证"
+  },
+  "PeerAssignmentVerified": {
+    "One": "已验证"
+  },
+  "PeerAssignmentStateHint": {
+    "One": "“未验证”是遗留的所有者，不是权限。指定所有者会验证分配，清除则移除分配。"
+  },
+  "PeerAssignUser": {
+    "One": "所有者"
+  },
+  "PeerAssignUnassignUser": {
+    "One": "取消分配（清除所有者）"
+  },
+  "PeerAssignGroup": {
+    "One": "设备分组"
+  },
+  "PeerAssignClearGroup": {
+    "One": "清除分组"
+  },
+  "PeerAssignNoChanges": {
+    "One": "保存前请更改所有者或设备分组。"
+  },
+  "PeerDeleteConfirm": {
+    "One": "删除设备 {id} 的注册？其 HBBS 注册将结束，用户和分组分配将被清除。历史记录和元数据会保留；已连接的会话不会被强制关闭。"
+  },
+  "PeerDeleteDone": {
+    "One": "设备注册已删除。该行作为历史记录保留。"
+  },
+  "PeerDeleteAlreadyGone": {
+    "One": "注册已不存在；该行此前已完成协调。"
+  },
+  "PeerDeleteAlreadyAbsent": {
+    "One": "HBBS 中已无该注册；该行已完成协调。"
+  },
+  "PeerDeleteUnknown": {
+    "One": "删除未获确认；该行保持不变。"
+  },
+  "PeerDeleteNotFound": {
+    "One": "未找到设备行。"
+  },
+  "PeerBatchDeleteConfirm": {
+    "One": "删除所选设备（{count} 个）的注册？每个设备：HBBS 注册结束，用户和分组分配被清除。历史记录和元数据保留；已连接的会话不会被强制关闭。"
+  },
+  "PeerBatchDeleteResult": {
+    "One": "批量删除结果"
+  },
+  "PeerBatchDeleteSummary": {
+    "One": "已删除：{deleted}；未知：{unknown}；未找到：{notFound}。"
+  },
+  "PeerBatchDeletePartial": {
+    "One": "部分注册未删除。重试前请检查每一行。"
+  },
+  "PeerBatchDeleteAllDeleted": {
+    "One": "已删除 {count} 个设备注册。对应行作为历史记录保留。"
+  },
+  "PeerBatchDeleteUnknownResult": {
+    "One": "服务器未报告逐行删除结果。重试前请刷新列表。"
+  },
+  "PeerImportGroupIgnored": {
+    "One": "group_id 列仅为兼容旧导出而接受并会被忽略；请使用“分配”更改设备分组。"
+  },
+  "PeerImportResultTitle": {
+    "One": "CSV 导入结果"
+  },
+  "PeerImportResultSummary": {
+    "One": "行数：{total}；已更新：{updated}；未找到：{notFound}；无效：{invalid}；错误：{error}。"
+  },
+  "PeerImportErrorsHelp": {
+    "One": "未导入的行："
+  },
+  "PeerImportRequestFailed": {
+    "One": "导入请求失败；未获得逐行结果。重试前请检查设备列表。"
+  },
+  "Index": {
+    "One": "序号"
+  },
+  "Reason": {
+    "One": "原因"
+  },
+  "Metrics": {
+    "One": "指标"
+  },
+  "MetricsPageHelp": {
+    "One": "API 防护计数器与 ID/中继服务器自身指标的即时快照。服务器未上报的值会被省略，绝不显示为零。"
+  },
+  "MetricsAutoRefresh": {
+    "One": "每 {seconds} 秒自动刷新"
+  },
+  "MetricsPaused": {
+    "One": "自动刷新已暂停"
+  },
+  "MetricsPause": {
+    "One": "暂停"
+  },
+  "MetricsResume": {
+    "One": "继续"
+  },
+  "MetricsUpdatedAt": {
+    "One": "更新于 {time}"
+  },
+  "MetricsAPITitle": {
+    "One": "API 防护"
+  },
+  "MetricsAPIHelp": {
+    "One": "API 的限流与请求体大小限制计数器，以及服务器提供时的数据库连接池状态。"
+  },
+  "MetricsRateLimitDenials": {
+    "One": "限流拒绝"
+  },
+  "MetricsClass": {
+    "One": "类别"
+  },
+  "MetricsScope": {
+    "One": "范围"
+  },
+  "MetricsCount": {
+    "One": "次数"
+  },
+  "MetricsNoDenials": {
+    "One": "暂无限流拒绝记录。"
+  },
+  "MetricsBodyLimitRejections": {
+    "One": "请求体超限拒绝"
+  },
+  "MetricsBannedSources": {
+    "One": "被封禁来源"
+  },
+  "MetricsDatabasePool": {
+    "One": "数据库连接池"
+  },
+  "MetricsUptime": {
+    "One": "运行时间"
+  },
+  "MetricsPort": {
+    "One": "端口"
+  },
+  "MetricsIDServer": {
+    "One": "ID 服务器"
+  },
+  "MetricsRelayServer": {
+    "One": "中继服务器"
+  },
+  "MetricsServerHelp": {
+    "One": "来自服务器 metrics 命令。不可用表示未知，而不是零。"
+  },
+  "MetricsServerUnavailable": {
+    "One": "指标不可用"
+  },
+  "MetricsServerError": {
+    "One": "服务器未返回可读的指标文档。"
+  },
+  "MetricsNoMetrics": {
+    "One": "服务器未上报任何指标。"
+  },
+  "MetricsGroupAdmission": {
+    "One": "准入与丢弃"
+  },
+  "MetricsGroupCapacity": {
+    "One": "容量与连接"
+  },
+  "MetricsGroupBandwidth": {
+    "One": "带宽与公平分配"
+  },
+  "MetricsGroupAccounting": {
+    "One": "统计"
+  },
+  "MetricsGroupOther": {
+    "One": "其他"
+  },
+  "MetricsTrue": {
+    "One": "是"
+  },
+  "MetricsFalse": {
+    "One": "否"
+  },
+  "MetricsDurationDay": {
+    "One": "{count}天"
+  },
+  "MetricsDurationHour": {
+    "One": "{count}小时"
+  },
+  "MetricsDurationMinute": {
+    "One": "{count}分"
+  },
+  "MetricsDurationSecond": {
+    "One": "{count}秒"
+  },
+  "MetricsDBMaxOpen": {
+    "One": "最大打开连接数"
+  },
+  "MetricsDBOpen": {
+    "One": "已打开连接"
+  },
+  "MetricsDBInUse": {
+    "One": "使用中"
+  },
+  "MetricsDBIdle": {
+    "One": "空闲"
+  },
+  "MetricsDBWaitCount": {
+    "One": "等待次数"
+  },
+  "MetricsDBWaitDuration": {
+    "One": "等待时长（毫秒）"
+  },
+  "MetricsDBMaxIdleClosed": {
+    "One": "因空闲上限关闭"
+  },
+  "MetricsDBMaxIdleTimeClosed": {
+    "One": "因空闲时长关闭"
+  },
+  "MetricsDBMaxLifetimeClosed": {
+    "One": "因生命周期关闭"
+  },
   "ServerCommands": {
     "One": "服务端命令"
   },
@@ -2599,146 +3272,439 @@
   "MyLoginLog": {
     "One": "我的登录记录"
   },
-  "ProductSettingsHelp": { "One": "管理服务器功能。部署设置仍由主机控制。" },
-  "ProductPublicKeyHelp": { "One": "配置 RustDesk 客户端时使用此公钥。" },
-  "ProductGeneral": { "One": "常规" },
-  "ProductGeneralHelp": { "One": "管理界面和可用功能。" },
-  "ProductTitleHelp": { "One": "管理面板显示的名称。" },
-  "ProductWebClientHelp": { "One": "允许通过浏览器进行远程控制。" },
-  "ProductConnection": { "One": "客户端连接" },
-  "ProductConnectionHelp": { "One": "客户端地址和浏览器连接模式。中继列表在 ID 服务器控制中管理。" },
-  "ProductIdEndpoint": { "One": "ID 服务器地址" },
-  "ProductIdHelp": { "One": "客户端使用的主机或主机:端口。" },
-  "ProductRelayEndpoint": { "One": "客户端中继地址" },
-  "ProductRelayHelp": { "One": "API 提供的中继地址；原生中继列表在中继控制中管理。" },
-  "ProductApiEndpoint": { "One": "API 地址" },
-  "ProductApiHelp": { "One": "客户端访问账户服务的 HTTP(S) URL。" },
-  "ProductWebsocketMode": { "One": "浏览器连接模式" },
-  "ProductGatewayHelp": { "One": "通过当前站点的 HTTP/HTTPS 传输使用 WebSocket。" },
-  "ProductDirectWebsocket": { "One": "直接 WebSocket 地址" },
-  "ProductDirectWebsocketHelp": { "One": "直接模式需要单独对外开放的 WS/WSS 端点。" },
-  "ProductTrustedProxies": { "One": "受信任的反向代理" },
-  "ProductTrustedProxiesHelp": { "One": "逗号分隔的代理 IP 或 CIDR；留空时不信任转发的 IP 标头。" },
-  "ProductSecurity": { "One": "账户安全" },
-  "ProductSecurityHelp": { "One": "注册、管理员身份验证及登录保护。" },
-  "ProductRegistration": { "One": "允许自助注册" },
-  "ProductRegistrationHelp": { "One": "允许用户自行创建账户。" },
-  "ProductAdminMFA": { "One": "强制管理员双重验证" },
-  "ProductAdminMFAHelp": { "One": "管理员须注册第二因素；请确保已配置 HTTPS 和加密密钥。" },
-  "ProductCaptcha": { "One": "验证码阈值" },
-  "ProductCaptchaHelp": { "One": "失败次数达到阈值时启用验证码；-1 禁用，0 始终要求。" },
-  "ProductBan": { "One": "登录封禁阈值" },
-  "ProductBanHelp": { "One": "触发 IP 封禁的失败次数；0 禁用。" },
-  "ProductSessionMinutes": { "One": "会话有效期（分钟）" },
-  "ProductSessionHelp": { "One": "新建或刷新的 API 会话有效期。" },
-  "ProductIntegrations": { "One": "外部服务" },
-  "ProductIntegrationsHelp": { "One": "OAuth/OIDC 集成使用的出站连接。" },
-  "ProductOutgoingProxy": { "One": "使用出站代理" },
-  "ProductOutgoingProxyHelp": { "One": "通过所配置的代理访问 OAuth/OIDC。" },
-  "ProductProxyAddress": { "One": "代理地址" },
-  "ProductProxyAddressHelp": { "One": "不含凭据的 HTTP(S) 或 SOCKS5 URL；带认证的代理由部署配置。" },
-  "ProductBuilder": { "One": "客户端构建器" },
-  "ProductBuilderHelp": { "One": "用于预填生成客户端配置的可选公开端点。" },
-  "ProductPublicId": { "One": "公开 ID 服务器" },
-  "ProductPublicRelay": { "One": "公开中继服务器" },
-  "ProductPublicApi": { "One": "公开 API 服务器" },
-  "ProductOptionalAddress": { "One": "留空以使用运行中的地址。" },
-  "ProductPublicApiHelp": { "One": "客户端构建及 runner 下载品牌资源使用的公开 HTTP(S) 地址。" },
-  "ProductSourceOverride": { "One": "已在服务器设置中保存" },
-  "ProductSourceEnv": { "One": "部署时设置" },
-  "ProductSourceDefault": { "One": "配置默认值" },
-  "ProductSourceLocked": { "One": "由部署管理" },
-  "ProductRedacted": { "One": "部署管理的值（已隐藏）" },
-  "ProductChanges": { "One": "应用设置" },
-  "ProductChangesHelp": { "One": "先保存各项更改，再统一应用。" },
-  "ProductPending": { "One": "已保存的更改需要重启 API。" },
-  "ProductNoPending": { "One": "没有等待重启的更改。" },
-  "ProductPendingField": { "One": "等待重启" },
-  "ProductApply": { "One": "应用并重启 API" },
-  "ProductApplyConfirm": { "One": "API 将短暂断开。ID 和中继服务继续运行，浏览器远程会话可能断开。继续？" },
-  "ProductExternalRestart": { "One": "请通过部署管理器重启 API 以应用更改。" },
-  "ProductUnsaved": { "One": "应用前请保存或放弃未保存的字段。" },
-  "ProductDiscardDrafts": { "One": "放弃未保存的编辑" },
-  "ProductDiscardConfirm": { "One": "放弃未保存的编辑？已保存的设置将保留。" },
-  "ProductResetConfirm": { "One": "删除此覆盖值并在重启后使用部署配置？" },
-  "ProductSaved": { "One": "已保存。准备好后应用更改。" },
-  "ProductSaveFailed": { "One": "无法保存或刷新设置。请刷新以检查已保存的值。" },
-  "ProductApplyFailed": { "One": "无法请求重启 API。请检查配置及最近登录状态。" },
-  "ProductApplied": { "One": "API 已重启，已保存设置生效。" },
-  "ProductApplyIncomplete": { "One": "API 已重启，但仍有设置待应用。请检查。" },
-  "ProductApplyUnknown": { "One": "无法确认新 API 配置。请重新连接并刷新验证。" },
-  "ProductReauth": { "One": "更改或应用服务器设置需要最近一次完整登录。" },
-  "ProductSignInAgain": { "One": "重新登录" },
-  "ProductDiagnostics": { "One": "连接状态" },
-  "ProductDiagnosticsHelp": { "One": "当前部署和浏览器传输状态，与待应用设置分开。" },
-  "ProductHttpsMode": { "One": "HTTPS 配置" },
-  "ProductStandalone": { "One": "内置 HTTPS / ACME" },
-  "ProductExternalMode": { "One": "外部 TLS 或 HTTP" },
-  "ProductConfiguredDomain": { "One": "已配置的独立域名" },
-  "ProductBrowserTransport": { "One": "浏览器传输" },
-  "ProductGateway": { "One": "同源网关" },
-  "ProductDirect": { "One": "直接 WebSocket" },
-  "ProductDiagnosticsLimit": { "One": "独立部署检查容器 DNS 和本地 TLS，不代表外部可达性。外部代理证书由 DeskForge 之外管理。" },
-  "ProductCheckGateway": { "One": "检查 WebSocket 网关" },
-  "ProductGatewayReachable": { "One": "两个浏览器 WebSocket 握手均成功。" },
-  "ProductGatewayUnreachable": { "One": "至少一个 WebSocket 握手失败。" },
-  "ProductCurrentValue": { "One": "当前值：{value}" },
-  "ProductEnabled": { "One": "已启用" },
-  "ProductDisabled": { "One": "已禁用" },
-  "ProductCheckTLS": { "One": "检查 DNS 和证书" },
-  "ProductCheckFailed": { "One": "无法完成连接检查。" },
-  "ProductDNSStatus": { "One": "服务器 DNS" },
-  "ProductDNSResolved": { "One": "已解析" },
-  "ProductDNSUnavailable": { "One": "未解析或不可用" },
-  "ProductCertificateStatus": { "One": "本地 HTTPS 证书" },
-  "ProductCertificateVerified": { "One": "已验证配置的域名" },
-  "ProductCertificateUnavailable": { "One": "无法验证证书" },
-  "ProductCertificateExpiry": { "One": "到期时间：{value}" },
-  "ProductLDAP": { "One": "LDAP 目录" },
-  "ProductLDAPHelp": { "One": "配置目录访问和组策略。配置经过验证的 LDAPS 后再启用。主机设置作为后备。" },
-  "ProductLDAPEnable": { "One": "启用 LDAP" },
-  "ProductLDAPEnableHelp": { "One": "使用目录身份验证。本地密码账户保留独立身份。" },
-  "ProductLDAPURL": { "One": "目录 URL" },
-  "ProductLDAPURLHelp": { "One": "ldaps://hostname:636；CA 和证书验证由主机管理。" },
-  "ProductLDAPBase": { "One": "基础 DN" },
-  "ProductLDAPBaseHelp": { "One": "目录搜索基础，例如 dc=example,dc=org。" },
-  "ProductLDAPBind": { "One": "绑定身份" },
-  "ProductLDAPBindHelp": { "One": "服务账户 DN 或 UPN。支持匿名绑定时可留空。" },
-  "ProductLDAPPassword": { "One": "绑定密码" },
-  "ProductLDAPPasswordHelp": { "One": "加密存储且从不返回。留空保留当前密码。" },
-  "ProductLDAPUserBase": { "One": "用户搜索基础 DN" },
-  "ProductLDAPUserBaseHelp": { "One": "留空使用目录基础 DN。" },
-  "ProductLDAPAllow": { "One": "允许的组 DN" },
-  "ProductLDAPAllowHelp": { "One": "仅允许组成员登录；管理员不受此限制。" },
-  "ProductLDAPAdmin": { "One": "管理员组 DN" },
-  "ProductLDAPAdminHelp": { "One": "映射时组成员获得管理员角色；留空禁用 LDAP 管理员分配。" },
-  "ProductLDAPSync": { "One": "同步现有目录用户" },
-  "ProductLDAPSyncHelp": { "One": "登录时更新映射账户信息和角色。" },
-  "ProductLDAPMapping": { "One": "LDAP 用户属性" },
-  "ProductLDAPMappingHelp": { "One": "目录架构和用户搜索筛选器。" },
-  "ProductLDAPFilter": { "One": "用户搜索筛选器" },
-  "ProductLDAPFilterHelp": { "One": "LDAP 筛选器，例如 (objectClass=person)。" },
-  "ProductLDAPUsername": { "One": "用户名属性" },
-  "ProductLDAPEmail": { "One": "电子邮件属性" },
-  "ProductLDAPFirstName": { "One": "名字属性" },
-  "ProductLDAPLastName": { "One": "姓氏属性" },
-  "ProductLDAPAttributeHelp": { "One": "目录属性名称；留空使用内置映射。" },
-  "ProductLDAPEnabledAttr": { "One": "账户状态属性" },
-  "ProductLDAPEnabledAttrHelp": { "One": "Active Directory 使用 userAccountControl。" },
-  "ProductLDAPEnabledValue": { "One": "启用账户值" },
-  "ProductLDAPEnabledValueHelp": { "One": "预期属性值；AD 中任意非空值启用账户标志检查。" },
-  "ProductSecretConfigured": { "One": "已配置密码" },
-  "ProductSecretNotConfigured": { "One": "未配置密码" },
-  "ProductSecretReplacement": { "One": "输入新密码" },
-  "ProductSecretClear": { "One": "清除密码" },
-  "ProductSecretClearConfirm": { "One": "保存明确的空密码？这不是恢复部署值。" },
-  "ProductBuilderRelayHelp": {"One":"留空使用唯一配置的中继。多个中继时请指定生成客户端的公开端点。"},
-  "CommandRelayConfigLocked": {"One":"中继列表由独立部署配置管理。"},
-  "CommandRelayConfigUnavailable": {"One":"无法读取配置列表。为避免将其替换为健康检查后的列表，已禁用编辑。"},
-  "CommandRelayConfigUnconfirmed": {"One":"命令已发送，但无法确认当前配置。请刷新后再试。"},
-  "ServerVersion": { "One": "版本" },
-  "ServerVersionBeta": { "One": "测试版" },
-  "ServerVersionLoading": { "One": "加载中…" },
-  "ServerVersionUnknown": { "One": "未知" },
-  "ServerVersionUnavailable": { "One": "不可用" }
+  "ProductSettingsHelp": {
+    "One": "管理服务器功能。部署设置仍由主机控制。"
+  },
+  "ProductPublicKeyHelp": {
+    "One": "配置 RustDesk 客户端时使用此公钥。"
+  },
+  "ProductGeneral": {
+    "One": "常规"
+  },
+  "ProductGeneralHelp": {
+    "One": "管理界面和可用功能。"
+  },
+  "ProductTitleHelp": {
+    "One": "管理面板显示的名称。"
+  },
+  "ProductWebClientHelp": {
+    "One": "允许通过浏览器进行远程控制。"
+  },
+  "ProductConnection": {
+    "One": "客户端连接"
+  },
+  "ProductConnectionHelp": {
+    "One": "客户端地址和浏览器连接模式。中继列表在 ID 服务器控制中管理。"
+  },
+  "ProductIdEndpoint": {
+    "One": "ID 服务器地址"
+  },
+  "ProductIdHelp": {
+    "One": "客户端使用的主机或主机:端口。"
+  },
+  "ProductRelayEndpoint": {
+    "One": "客户端中继地址"
+  },
+  "ProductRelayHelp": {
+    "One": "API 提供的中继地址；原生中继列表在中继控制中管理。"
+  },
+  "ProductApiEndpoint": {
+    "One": "API 地址"
+  },
+  "ProductApiHelp": {
+    "One": "客户端访问账户服务的 HTTP(S) URL。"
+  },
+  "ProductWebsocketMode": {
+    "One": "浏览器连接模式"
+  },
+  "ProductGatewayHelp": {
+    "One": "通过当前站点的 HTTP/HTTPS 传输使用 WebSocket。"
+  },
+  "ProductDirectWebsocket": {
+    "One": "直接 WebSocket 地址"
+  },
+  "ProductDirectWebsocketHelp": {
+    "One": "直接模式需要单独对外开放的 WS/WSS 端点。"
+  },
+  "ProductTrustedProxies": {
+    "One": "受信任的反向代理"
+  },
+  "ProductTrustedProxiesHelp": {
+    "One": "逗号分隔的代理 IP 或 CIDR；留空时不信任转发的 IP 标头。"
+  },
+  "ProductSecurity": {
+    "One": "账户安全"
+  },
+  "ProductSecurityHelp": {
+    "One": "注册、管理员身份验证及登录保护。"
+  },
+  "ProductRegistration": {
+    "One": "允许自助注册"
+  },
+  "ProductRegistrationHelp": {
+    "One": "允许用户自行创建账户。"
+  },
+  "ProductAdminMFA": {
+    "One": "强制管理员双重验证"
+  },
+  "ProductAdminMFAHelp": {
+    "One": "管理员须注册第二因素；请确保已配置 HTTPS 和加密密钥。"
+  },
+  "ProductCaptcha": {
+    "One": "验证码阈值"
+  },
+  "ProductCaptchaHelp": {
+    "One": "失败次数达到阈值时启用验证码；-1 禁用，0 始终要求。"
+  },
+  "ProductBan": {
+    "One": "登录封禁阈值"
+  },
+  "ProductBanHelp": {
+    "One": "触发 IP 封禁的失败次数；0 禁用。"
+  },
+  "ProductSessionMinutes": {
+    "One": "会话有效期（分钟）"
+  },
+  "ProductSessionHelp": {
+    "One": "新建或刷新的 API 会话有效期。"
+  },
+  "ProductIntegrations": {
+    "One": "外部服务"
+  },
+  "ProductIntegrationsHelp": {
+    "One": "OAuth/OIDC 集成使用的出站连接。"
+  },
+  "ProductOutgoingProxy": {
+    "One": "使用出站代理"
+  },
+  "ProductOutgoingProxyHelp": {
+    "One": "通过所配置的代理访问 OAuth/OIDC。"
+  },
+  "ProductProxyAddress": {
+    "One": "代理地址"
+  },
+  "ProductProxyAddressHelp": {
+    "One": "不含凭据的 HTTP(S) 或 SOCKS5 URL；带认证的代理由部署配置。"
+  },
+  "ProductBuilder": {
+    "One": "客户端构建器"
+  },
+  "ProductBuilderHelp": {
+    "One": "用于预填生成客户端配置的可选公开端点。"
+  },
+  "ProductPublicId": {
+    "One": "公开 ID 服务器"
+  },
+  "ProductPublicRelay": {
+    "One": "公开中继服务器"
+  },
+  "ProductPublicApi": {
+    "One": "公开 API 服务器"
+  },
+  "ProductOptionalAddress": {
+    "One": "留空以使用运行中的地址。"
+  },
+  "ProductPublicApiHelp": {
+    "One": "客户端构建及 runner 下载品牌资源使用的公开 HTTP(S) 地址。"
+  },
+  "ProductSourceOverride": {
+    "One": "已在服务器设置中保存"
+  },
+  "ProductSourceEnv": {
+    "One": "部署时设置"
+  },
+  "ProductSourceConfig": {
+    "One": "在配置文件中设置"
+  },
+  "ProductSourceDefault": {
+    "One": "配置默认值"
+  },
+  "ProductSourceLocked": {
+    "One": "由部署管理"
+  },
+  "ProductRedacted": {
+    "One": "部署管理的值（已隐藏）"
+  },
+  "ProductChanges": {
+    "One": "应用设置"
+  },
+  "ProductChangesHelp": {
+    "One": "先保存各项更改，再统一应用。"
+  },
+  "ProductPending": {
+    "One": "已保存的更改需要重启 API。"
+  },
+  "ProductNoPending": {
+    "One": "没有等待重启的更改。"
+  },
+  "ProductPendingField": {
+    "One": "等待重启"
+  },
+  "ProductApply": {
+    "One": "应用并重启 API"
+  },
+  "ProductApplyConfirm": {
+    "One": "API 将短暂断开。ID 和中继服务继续运行，浏览器远程会话可能断开。继续？"
+  },
+  "ProductExternalRestart": {
+    "One": "请通过部署管理器重启 API 以应用更改。"
+  },
+  "ProductUnsaved": {
+    "One": "应用前请保存或放弃未保存的字段。"
+  },
+  "ProductDiscardDrafts": {
+    "One": "放弃未保存的编辑"
+  },
+  "ProductDiscardConfirm": {
+    "One": "放弃未保存的编辑？已保存的设置将保留。"
+  },
+  "ProductResetConfirm": {
+    "One": "删除此覆盖值并在重启后使用部署配置？"
+  },
+  "ProductSaved": {
+    "One": "已保存。准备好后应用更改。"
+  },
+  "ProductSaveFailed": {
+    "One": "无法保存或刷新设置。请刷新以检查已保存的值。"
+  },
+  "ProductApplyFailed": {
+    "One": "无法请求重启 API。请检查配置及最近登录状态。"
+  },
+  "ProductApplied": {
+    "One": "API 已重启，已保存设置生效。"
+  },
+  "ProductApplyIncomplete": {
+    "One": "API 已重启，但仍有设置待应用。请检查。"
+  },
+  "ProductApplyUnknown": {
+    "One": "无法确认新 API 配置。请重新连接并刷新验证。"
+  },
+  "ProductReauth": {
+    "One": "更改或应用服务器设置需要最近一次完整登录。"
+  },
+  "ProductSignInAgain": {
+    "One": "重新登录"
+  },
+  "ProductDiagnostics": {
+    "One": "连接状态"
+  },
+  "ProductDiagnosticsHelp": {
+    "One": "当前部署和浏览器传输状态，与待应用设置分开。"
+  },
+  "ProductHttpsMode": {
+    "One": "HTTPS 配置"
+  },
+  "ProductStandalone": {
+    "One": "内置 HTTPS / ACME"
+  },
+  "ProductExternalMode": {
+    "One": "外部 TLS 或 HTTP"
+  },
+  "ProductConfiguredDomain": {
+    "One": "已配置的独立域名"
+  },
+  "ProductBrowserTransport": {
+    "One": "浏览器传输"
+  },
+  "ProductGateway": {
+    "One": "同源网关"
+  },
+  "ProductDirect": {
+    "One": "直接 WebSocket"
+  },
+  "ProductDiagnosticsLimit": {
+    "One": "独立部署检查容器 DNS 和本地 TLS，不代表外部可达性。外部代理证书由 DeskForge 之外管理。"
+  },
+  "ProductCheckGateway": {
+    "One": "检查 WebSocket 网关"
+  },
+  "ProductGatewayReachable": {
+    "One": "两个浏览器 WebSocket 握手均成功。"
+  },
+  "ProductGatewayUnreachable": {
+    "One": "至少一个 WebSocket 握手失败。"
+  },
+  "ProductCurrentValue": {
+    "One": "当前值：{value}"
+  },
+  "ProductEnabled": {
+    "One": "已启用"
+  },
+  "ProductDisabled": {
+    "One": "已禁用"
+  },
+  "ProductCheckTLS": {
+    "One": "检查 DNS 和证书"
+  },
+  "ProductCheckFailed": {
+    "One": "无法完成连接检查。"
+  },
+  "ProductDNSStatus": {
+    "One": "服务器 DNS"
+  },
+  "ProductDNSResolved": {
+    "One": "已解析"
+  },
+  "ProductDNSUnavailable": {
+    "One": "未解析或不可用"
+  },
+  "ProductCertificateStatus": {
+    "One": "本地 HTTPS 证书"
+  },
+  "ProductCertificateVerified": {
+    "One": "已验证配置的域名"
+  },
+  "ProductCertificateUnavailable": {
+    "One": "无法验证证书"
+  },
+  "ProductCertificateExpiry": {
+    "One": "到期时间：{value}"
+  },
+  "ProductLDAP": {
+    "One": "LDAP 目录"
+  },
+  "ProductLDAPHelp": {
+    "One": "配置目录访问和组策略。配置经过验证的 LDAPS 后再启用。主机设置作为后备。"
+  },
+  "ProductLDAPEnable": {
+    "One": "启用 LDAP"
+  },
+  "ProductLDAPEnableHelp": {
+    "One": "使用目录身份验证。本地密码账户保留独立身份。"
+  },
+  "ProductLDAPURL": {
+    "One": "目录 URL"
+  },
+  "ProductLDAPURLHelp": {
+    "One": "ldaps://hostname:636；CA 和证书验证由主机管理。"
+  },
+  "ProductLDAPBase": {
+    "One": "基础 DN"
+  },
+  "ProductLDAPBaseHelp": {
+    "One": "目录搜索基础，例如 dc=example,dc=org。"
+  },
+  "ProductLDAPBind": {
+    "One": "绑定身份"
+  },
+  "ProductLDAPBindHelp": {
+    "One": "服务账户 DN 或 UPN。支持匿名绑定时可留空。"
+  },
+  "ProductLDAPPassword": {
+    "One": "绑定密码"
+  },
+  "ProductLDAPPasswordHelp": {
+    "One": "加密存储且从不返回。留空保留当前密码。"
+  },
+  "ProductLDAPUserBase": {
+    "One": "用户搜索基础 DN"
+  },
+  "ProductLDAPUserBaseHelp": {
+    "One": "留空使用目录基础 DN。"
+  },
+  "ProductLDAPAllow": {
+    "One": "允许的组 DN"
+  },
+  "ProductLDAPAllowHelp": {
+    "One": "仅允许组成员登录；管理员不受此限制。"
+  },
+  "ProductLDAPAdmin": {
+    "One": "管理员组 DN"
+  },
+  "ProductLDAPAdminHelp": {
+    "One": "映射时组成员获得管理员角色；留空禁用 LDAP 管理员分配。"
+  },
+  "ProductLDAPSync": {
+    "One": "同步现有目录用户"
+  },
+  "ProductLDAPSyncHelp": {
+    "One": "登录时更新映射账户信息和角色。"
+  },
+  "ProductLDAPMapping": {
+    "One": "LDAP 用户属性"
+  },
+  "ProductLDAPMappingHelp": {
+    "One": "目录架构和用户搜索筛选器。"
+  },
+  "ProductLDAPFilter": {
+    "One": "用户搜索筛选器"
+  },
+  "ProductLDAPFilterHelp": {
+    "One": "LDAP 筛选器，例如 (objectClass=person)。"
+  },
+  "ProductLDAPUsername": {
+    "One": "用户名属性"
+  },
+  "ProductLDAPEmail": {
+    "One": "电子邮件属性"
+  },
+  "ProductLDAPFirstName": {
+    "One": "名字属性"
+  },
+  "ProductLDAPLastName": {
+    "One": "姓氏属性"
+  },
+  "ProductLDAPAttributeHelp": {
+    "One": "目录属性名称；留空使用内置映射。"
+  },
+  "ProductLDAPEnabledAttr": {
+    "One": "账户状态属性"
+  },
+  "ProductLDAPEnabledAttrHelp": {
+    "One": "Active Directory 使用 userAccountControl。"
+  },
+  "ProductLDAPEnabledValue": {
+    "One": "启用账户值"
+  },
+  "ProductLDAPEnabledValueHelp": {
+    "One": "预期属性值；AD 中任意非空值启用账户标志检查。"
+  },
+  "ProductSecretConfigured": {
+    "One": "已配置密码"
+  },
+  "ProductSecretNotConfigured": {
+    "One": "未配置密码"
+  },
+  "ProductSecretReplacement": {
+    "One": "输入新密码"
+  },
+  "ProductSecretClear": {
+    "One": "清除密码"
+  },
+  "ProductSecretClearConfirm": {
+    "One": "保存明确的空密码？这不是恢复部署值。"
+  },
+  "ProductBuilderRelayHelp": {
+    "One": "留空使用唯一配置的中继。多个中继时请指定生成客户端的公开端点。"
+  },
+  "CommandRelayConfigLocked": {
+    "One": "中继列表由独立部署配置管理。"
+  },
+  "CommandRelayConfigUnavailable": {
+    "One": "无法读取配置列表。为避免将其替换为健康检查后的列表，已禁用编辑。"
+  },
+  "CommandRelayConfigUnconfirmed": {
+    "One": "命令已发送，但无法确认当前配置。请刷新后再试。"
+  },
+  "ServerLicense": {
+    "One": "许可证"
+  },
+  "ServerMetrics": {
+    "One": "指标"
+  },
+  "ServerVersion": {
+    "One": "版本"
+  },
+  "ServerVersionBeta": {
+    "One": "测试版"
+  },
+  "ServerVersionLoading": {
+    "One": "加载中…"
+  },
+  "ServerVersionUnknown": {
+    "One": "未知"
+  },
+  "ServerVersionUnavailable": {
+    "One": "不可用"
+  }
 }

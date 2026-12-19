@@ -168,7 +168,7 @@ func verifyFactor(tx *gorm.DB, u *model.User, code string, now time.Time) (bool,
 			failures = 21
 		}
 		if failures%5 == 0 {
-			delays := [...]time.Duration{5*time.Minute, 15*time.Minute, time.Hour, 6*time.Hour, 24*time.Hour}
+			delays := [...]time.Duration{5 * time.Minute, 15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour}
 			changes["mfa_blocked_until"] = now.Add(delays[failures/5-1]).Unix()
 		}
 		changes["mfa_failures"] = failures
@@ -200,12 +200,6 @@ func (us *UserService) issueSession(tx *gorm.DB, u *model.User, log *model.Login
 		return nil, err
 	}
 	return ut, nil
-}
-
-func bindLoginPeer(log *model.LoginLog) {
-	if log.Uuid != "" {
-		AllService.PeerService.UuidBindUserId(log.DeviceId, log.Uuid, log.UserId)
-	}
 }
 
 func loginDescription(value string) string {
@@ -241,7 +235,7 @@ func (us *UserService) BeginAdminLogin(authenticated *model.User, log *model.Log
 
 func (us *UserService) beginLogin(authenticated *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64, sourceSessionID uint, allowEnrollment bool) (*model.UserToken, string, error) {
 	// Bound descriptive metadata to the MySQL string-column limit without
-	// truncating identity fields used for device binding.
+	// truncating the identity fields recorded on the login log.
 	log.Client = loginDescription(log.Client)
 	log.Platform = loginDescription(log.Platform)
 	var token *model.UserToken
@@ -293,9 +287,6 @@ func (us *UserService) beginLogin(authenticated *model.User, log *model.LoginLog
 	if err != nil {
 		return nil, "", err
 	}
-	if token != nil {
-		bindLoginPeer(log)
-	}
 	return token, challenge, nil
 }
 
@@ -332,7 +323,7 @@ func (us *UserService) finishLogin(challenge, code string, clock func() time.Tim
 				return ErrMFAExpired
 			}
 		}
-		if Config.App.DisablePwdLogin && pending.Type == model.LoginLogTypeAccount {
+		if Config.LocalPasswordLoginDisabled() && pending.Type == model.LoginLogTypeAccount {
 			return ErrMFA
 		}
 		valid, err := verifyFactor(tx, user, code, now)
@@ -355,7 +346,6 @@ func (us *UserService) finishLogin(challenge, code string, clock func() time.Tim
 	if token == nil {
 		return nil, nil, ErrMFAInvalidCode
 	}
-	bindLoginPeer(&log)
 	return user, token, nil
 }
 
@@ -463,7 +453,7 @@ func (us *UserService) checkRequiredMFAChallenge(tx *gorm.DB, u *model.User, cha
 	}
 	if pending.ExpiresAt <= time.Now().Unix() || pending.Fingerprint != mfaFingerprint(u) ||
 		pending.InheritedAuthenticatedAt != nil || pending.SourceSessionID != 0 ||
-		(Config.App.DisablePwdLogin && pending.Type == model.LoginLogTypeAccount) {
+		(Config.LocalPasswordLoginDisabled() && pending.Type == model.LoginLogTypeAccount) {
 		return ErrMFASetup
 	}
 	return nil

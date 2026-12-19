@@ -4,11 +4,15 @@ definitions:
     properties:
       action:
         type: string
+      conn_audit_ref:
+        type: string
       conn_id:
         type: integer
       id:
         type: string
       ip:
+        type: string
+      nonce:
         type: string
       peer:
         items:
@@ -23,12 +27,18 @@ definitions:
     type: object
   api.AuditFileForm:
     properties:
+      conn_audit_ref:
+        type: string
+      conn_id:
+        type: integer
       id:
         type: string
       info:
         type: string
       is_file:
         type: boolean
+      nonce:
+        type: string
       path:
         type: string
       peer_id:
@@ -64,10 +74,12 @@ definitions:
         description: Required for second-factor completion; opaque first-factor challenge
         type: string
       tfaCode:
-        description: Required for second-factor completion; authenticator or recovery code
+        description: Required for second-factor completion; authenticator or recovery
+          code
         type: string
       type:
-        description: account (or omitted) for password login; email_code or tfa_code for second-factor completion
+        description: account (or omitted) for password login; email_code or tfa_code
+          for second-factor completion
         type: string
       username:
         description: Required for password login only
@@ -293,7 +305,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
+      description: Returns total, data and licensed_devices after the requested book
+        read ACL. Personal entries may include the original hash; shared entries may
+        include the original password. Credential authentication failure returns HTTP
+        500 without partial data.
       parameters:
       - description: Current page number for address book peers
         in: query
@@ -530,6 +545,15 @@ paths:
     post:
       consumes:
       - application/json
+      description: 'Client-reported connection audit. The report is correlated with
+        the HBBS registration for id/uuid; nonce and conn_audit_ref are optional printable
+        ASCII references of at most 128 bytes. A stored event and an already-recorded
+        duplicate return an empty 200 body. An unknown registration or an unreachable
+        HBBS returns 503 for retry; a mismatched UUID or malformed claim/reference
+        is 400. A nonce makes a "new" event idempotent; close/update affect only the
+        single open row matching the resolved GUID, conn_id and payload UUID (preferring
+        a payload session id when it identifies exactly one row): no match is 404,
+        an ambiguous match is 409, a store failure is 500.'
       parameters:
       - description: Audit connection form payload
         in: body
@@ -544,16 +568,38 @@ paths:
           description: OK
           schema:
             type: string
+        "400":
+          description: Bad Request
+          schema:
+            type: string
+        "404":
+          description: Not Found
+          schema:
+            type: string
+        "409":
+          description: Conflict
+          schema:
+            type: string
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/response.Response'
+            type: string
+        "503":
+          description: Service Unavailable
+          schema:
+            type: string
       tags:
       - ""
   /audit/file:
     post:
       consumes:
       - application/json
+      description: 'Client-reported file audit. Correlation, reference bounds, deduplication
+        and response mapping follow /audit/conn: the row is stored under the resolved
+        registration GUID with a client source marker and the client conn_id (part
+        of the dedup key when non-zero). A stored event and an already-recorded duplicate
+        return an empty 200 body; an unknown registration or unreachable HBBS returns
+        503; a mismatched UUID, malformed claim/reference or negative conn_id is 400.'
       parameters:
       - description: Audit file form payload
         in: body
@@ -568,10 +614,18 @@ paths:
           description: OK
           schema:
             type: string
+        "400":
+          description: Bad Request
+          schema:
+            type: string
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/response.Response'
+            type: string
+        "503":
+          description: Service Unavailable
+          schema:
+            type: string
       tags:
       - ""
   /currentUser:
@@ -635,11 +689,16 @@ paths:
     post:
       consumes:
       - application/json
+      description: The request body is limited to 64 KiB.
       produces:
       - application/json
       responses:
         "200":
           description: OK
+        "413":
+          description: Request Entity Too Large
+          schema:
+            type: string
         "500":
           description: Internal Server Error
           schema:
@@ -650,7 +709,11 @@ paths:
     post:
       consumes:
       - application/json
-      description: Password login requires username and password (type account or omitted). Second-factor completion uses type email_code or tfa_code, secret and tfaCode; username and password are not required. The first factor can return email_check with tfa_type tfa_check and an opaque secret instead of a session.
+      description: Password login requires username and password (type account or
+        omitted). Second-factor completion uses type email_code or tfa_code, secret
+        and tfaCode; username and password are not required. The first factor can
+        return email_check with tfa_type tfa_check and an opaque secret instead of
+        a session.
       parameters:
       - description: Password credentials or second-factor challenge and code
         in: body
@@ -661,16 +724,16 @@ paths:
       produces:
       - application/json
       responses:
-        '200':
+        "200":
           description: OK
           schema:
             $ref: '#/definitions/api.LoginRes'
-        '500':
+        "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/response.ErrorResponse'
       tags:
-      - ''
+      - ""
   /login-options:
     get:
       consumes:
@@ -861,7 +924,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Exchanges a valid share token for server settings and the original peer.tmppwd (legacy base64 hash) or peer.device_password (raw device password) after expiry and peer checks. Rejected tokens or credential authentication failures return a nonzero response code without credentials.
+      description: Exchanges a valid share token for server settings and the original
+        peer.tmppwd (legacy base64 hash) or peer.device_password (raw device password)
+        after expiry and peer checks. Rejected tokens or credential authentication
+        failures return a nonzero response code without credentials.
       produces:
       - application/json
       responses:
@@ -880,6 +946,10 @@ paths:
     post:
       consumes:
       - application/json
+      description: 'Inventory fields are bounded in bytes: hostname, username and
+        os at most 255, cpu and memory at most 128, version at most 64. Over-cap values
+        and NUL/control characters are rejected, never truncated. The request body
+        is limited to 64 KiB.'
       parameters:
       - description: Peer request form payload
         in: body
@@ -894,10 +964,27 @@ paths:
           description: SYSINFO_UPDATED,ID_NOT_FOUND
           schema:
             type: string
+        "400":
+          description: ErrorResponse when the JSON body cannot be bound; empty body
+            when the device claim or inventory is invalid
+          schema:
+            $ref: '#/definitions/response.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            type: string
+        "413":
+          description: Request Entity Too Large
+          schema:
+            type: string
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/response.ErrorResponse'
+            type: string
+        "503":
+          description: Service Unavailable
+          schema:
+            type: string
       tags:
       - System
   /sysinfo_ver:

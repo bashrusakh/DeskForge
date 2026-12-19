@@ -32,4 +32,5 @@ var (
 	Lock         lock.Locker
 	Localizer    func(lang string) *i18n.Localizer
 	LoginLimiter *utils.LoginLimiter
+	RateLimiter  *utils.RateLimiter
 )

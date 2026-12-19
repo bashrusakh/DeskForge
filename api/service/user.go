@@ -45,12 +45,22 @@ func (us *UserService) InfoByEmail(email string) *model.User {
 // InfoByUsernamePassword
 func (us *UserService) InfoByUsernamePassword(username, password string) *model.User {
 	if Config.Ldap.Enable {
+		// LDAP is an authentication entry, never a tariff feature: the login
+		// always attempts it when the directory is enabled. Only LDAP
+		// configuration is commercial, and that is file/env only.
 		u, err := AllService.LdapService.Authenticate(username, password)
 		if err == nil {
 			return u
 		}
-		Logger.Error(fmt.Sprintf("LDAP authentication failed, %v", err))
-		Logger.Warn("Fallback to local database")
+		Logger.Error("LDAP authentication failed", "error", err)
+		if !Config.App.DisablePwdLogin {
+			Logger.Warn("Fallback to local database")
+		}
+	}
+	// With password login disabled the LDAP entry above is the only accepted
+	// password path: never fall back to a local account password.
+	if Config.App.DisablePwdLogin {
+		return &model.User{}
 	}
 	u := &model.User{}
 	DB.Where("username = ?", username).First(u)
@@ -164,8 +174,7 @@ func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB)) *model
 // ListChecked distinguishes database errors from an empty directory.
 func (us *UserService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.UserList, error) {
 	res := &model.UserList{Users: []*model.User{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.User{})
 	if where != nil {
 		where(tx)
@@ -219,45 +228,75 @@ func (us *UserService) Create(u *model.User) error {
 			return err
 		}
 	}
-	res := DB.Create(u).Error
-	return res
+	// Quota applies only to the creation of a new account; login, updates
+	// and deletion of existing accounts are never blocked.
+	return license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
+		return DB.Create(u).Error
+	})
 }
 
-// GetUuidByToken tokenuseruuid
-func (us *UserService) GetUuidByToken(u *model.User, token string) string {
-	ut := &model.UserToken{}
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).First(ut).Error
-	if err != nil {
-		return ""
-	}
-	return ut.DeviceUuid
-}
-
-// Logout  -> token, uuid
+// Logout revokes only the presented token of this user. It never touches a
+// peer row: device ownership is not derived from a session.
 func (us *UserService) Logout(u *model.User, token string) error {
-	uuid := us.GetUuidByToken(u, token)
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
-	if err != nil {
-		return err
-	}
-	if uuid != "" {
-		AllService.PeerService.UuidUnbindUserId(uuid, u.Id)
-	}
-	return nil
+	return DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
 }
 
-// Delete oauth
-func (us *UserService) Delete(u *model.User) error {
+// Delete removes an account and its dependent rows and records one
+// server-observed audit entry with the number of cleared device assignments.
+// The audit write shares the deletion transaction, so a failed audit write
+// rolls the whole deletion back and the entry never reports an uncommitted
+// outcome. A transaction error alone does not prove the rollback, so the
+// post-rollback entry is a verified failure or an unknown outcome.
+func (us *UserService) Delete(u *model.User, operator *model.User) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid account")
 	}
-	if err := DB.Transaction(func(tx *gorm.DB) error {
+	var clearedAssignments int64
+	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		current, counts, err := us.lockAccountMutation(tx, u.Id)
 		if err != nil {
 			return err
 		}
 		if err := us.checkAdminTransition(current, counts, false, current.Status); err != nil {
 			return err
+		}
+		// A verified assignment is authoritative: never clear it silently.
+		// Reassignment is a later administrative stage, so an account with a
+		// verified assignment stays undeletable until then.
+		var verifiedAssignments int64
+		if err := tx.Model(&model.Peer{}).
+			Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
+			Count(&verifiedAssignments).Error; err != nil {
+			return err
+		}
+		if verifiedAssignments == 0 {
+			// Clear only the owner, and never a verified assignment: the count
+			// above is a snapshot, so an unconditional update could clear a
+			// verified assignment created concurrently. Assignment state is
+			// preserved for cleared rows: an unverified legacy row stays
+			// unverified (fail-closed) and a none row stays none.
+			res := tx.Model(&model.Peer{}).
+				Where("user_id = ? AND assignment_state <> ?", current.Id, model.PeerAssignmentStateVerified).
+				Update("user_id", 0)
+			if res.Error != nil {
+				return res.Error
+			}
+			clearedAssignments = res.RowsAffected
+			// Re-check with a locking read: it is a current read on every
+			// supported engine, unlike a plain count that on MySQL's
+			// repeatable-read snapshot could miss a concurrently committed
+			// assignment. If a verified assignment appeared after the count,
+			// fail closed and roll back the whole deletion.
+			var remaining []model.Peer
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
+				Find(&remaining).Error; err != nil {
+				return err
+			}
+			verifiedAssignments = int64(len(remaining))
+		}
+		if verifiedAssignments > 0 {
+			return fmt.Errorf("account still has %d verified device assignment(s); reassign the device(s) before deleting the account", verifiedAssignments)
 		}
 		if err := tx.Delete(current).Error; err != nil {
 			return err
@@ -274,15 +313,32 @@ func (us *UserService) Delete(u *model.User) error {
 		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollection{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error
-	}); err != nil {
-		return err
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
+			return err
+		}
+		var context ServerAuditContext
+		context.Count("cleared_assignments", clearedAssignments)
+		return recordServerAudit(tx, ServerAuditEntry{
+			Operator: operator,
+			Action:   model.ServerAuditActionUserDelete,
+			ObjectId: strconv.FormatUint(uint64(current.Id), 10),
+			Result:   model.ServerAuditResultSuccess,
+			Context:  context,
+		})
+	})
+	if outcome.txErr == nil {
+		return nil
 	}
-	// Preserve existing best-effort peer unlink after a successful commit.
-	if err := AllService.PeerService.EraseUserId(u.Id); err != nil {
-		Logger.Warn("User deleted successfully, but failed to unlink peer.")
-	}
-	return nil
+	entry := serverAuditFailedEntry(
+		ServerAuditEntry{
+			Operator: operator,
+			Action:   model.ServerAuditActionUserDelete,
+			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
+		},
+		outcome, serverAuditFailureReason(outcome.closureErr), accountRollbackVerified(u.Id),
+	)
+	recordServerAuditBestEffort(entry)
+	return outcome.txErr
 }
 
 // Update
@@ -553,30 +609,30 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		}
 	}
 
-	tx := DB.Begin()
-	ut = &model.UserThird{}
-	ut.FromOauthUser(0, oauthUser, oauthType, op)
-	// The initial username should be formatted
-	username := us.formatUsername(oauthUser.Username)
-	usernameUnique := us.GenerateUsernameByOauth(username)
-	user := &model.User{
-		Username: usernameUnique,
-		GroupId:  AllService.GroupService.DefaultGroupId(),
-	}
-	oauthUser.ToUser(user, false)
-	if tx.Error != nil {
-		return tx.Error, nil
-	}
-	if err := tx.Create(user).Error; err != nil || user.Id == 0 {
-		tx.Rollback()
-		return errors.New("OauthRegisterFailed"), nil
-	}
-	ut.UserId = user.Id
-	if err := tx.Create(ut).Error; err != nil {
-		tx.Rollback()
-		return err, nil
-	}
-	if err := tx.Commit().Error; err != nil {
+	// A new SSO account is subject to the users quota; an existing account
+	// above still signs in normally. The check and the insert share the quota
+	// lock so two concurrent first logins cannot both pass it.
+	var user *model.User
+	err = license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
+		ut = &model.UserThird{}
+		ut.FromOauthUser(0, oauthUser, oauthType, op)
+		// The initial username should be formatted
+		username := us.formatUsername(oauthUser.Username)
+		usernameUnique := us.GenerateUsernameByOauth(username)
+		user = &model.User{
+			Username: usernameUnique,
+			GroupId:  AllService.GroupService.DefaultGroupId(),
+		}
+		oauthUser.ToUser(user, false)
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Create(user).Error; err != nil || user.Id == 0 {
+				return errors.New("OauthRegisterFailed")
+			}
+			ut.UserId = user.Id
+			return tx.Create(ut).Error
+		})
+	})
+	if err != nil {
 		return err, nil
 	}
 	return nil, user
@@ -628,8 +684,7 @@ func (us *UserService) Register(username string, email string, password string, 
 // TokenListChecked reports database failures without exposing token secrets.
 func (us *UserService) TokenListChecked(page uint, size uint, f func(tx *gorm.DB)) (*model.UserTokenList, error) {
 	res := &model.UserTokenList{UserTokens: []model.UserToken{}}
-	res.Page = int64(page)
-	res.PageSize = int64(size)
+	res.SetRequest(page, size)
 	tx := DB.Model(&model.UserToken{})
 	if f != nil {
 		f(tx)

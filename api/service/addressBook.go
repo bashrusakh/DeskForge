@@ -49,7 +49,7 @@ func (s *AddressBookService) ListByUserIds(userIds []uint, page, pageSize uint) 
 	return
 }
 
-// AddAddressBook
+// AddAddressBook inserts one entry through the quota-enforcing Create.
 func (s *AddressBookService) AddAddressBook(ab *model.AddressBook) error {
 	return s.Create(ab)
 }
@@ -62,8 +62,7 @@ func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) 
 // ListChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookList, error) {
 	res := &model.AddressBookList{AddressBooks: []*model.AddressBook{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.AddressBook{})
 	if where != nil {
 		where(tx)
@@ -87,18 +86,20 @@ func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 	return a
 }
 
-// Create
+// Create inserts one address-book entry under the address_book_entries quota.
 func (s *AddressBookService) Create(u *model.AddressBook) error {
-	stored, err := encryptedAddressBook(u)
-	if err != nil {
-		return err
-	}
-	if err := DB.Create(stored).Error; err != nil {
-		return errors.New("failed to create address book entry")
-	}
-	u.RowId = stored.RowId
-	u.TimeModel = stored.TimeModel
-	return nil
+	return license().WithQuotas([]string{model.LicenseQuotaAddressBookEntries}, func() error {
+		stored, err := encryptedAddressBook(u)
+		if err != nil {
+			return err
+		}
+		if err := DB.Create(stored).Error; err != nil {
+			return errors.New("failed to create address book entry")
+		}
+		u.RowId = stored.RowId
+		u.TimeModel = stored.TimeModel
+		return nil
+	})
 }
 
 // encryptedAddressBook copies the write input; only ciphertext reaches GORM.
@@ -255,8 +256,7 @@ func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *
 // ListCollectionChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListCollectionChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookCollectionList, error) {
 	res := &model.AddressBookCollectionList{AddressBookCollection: []*model.AddressBookCollection{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.AddressBookCollection{})
 	if where != nil {
 		where(tx)
@@ -374,8 +374,7 @@ func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) erro
 
 func (s *AddressBookService) ListRulesChecked(page, size uint, f func(tx *gorm.DB)) (*model.AddressBookCollectionRuleList, error) {
 	res := &model.AddressBookCollectionRuleList{AddressBookCollectionRule: []*model.AddressBookCollectionRule{}}
-	res.Page = int64(page)
-	res.PageSize = int64(size)
+	res.SetRequest(page, size)
 	tx := DB.Model(&model.AddressBookCollectionRule{})
 	if f != nil {
 		f(tx)

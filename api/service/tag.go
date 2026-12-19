@@ -47,8 +47,7 @@ func (s *TagService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.T
 // ListChecked distinguishes database errors from an empty directory.
 func (s *TagService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.TagList, error) {
 	res := &model.TagList{Tags: []*model.Tag{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.Tag{})
 	if where != nil {
 		where(tx)

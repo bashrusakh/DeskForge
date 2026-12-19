@@ -111,6 +111,10 @@ func (sr *ShareRecord) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	if err := admin.CheckBatchIDs(len(f.Ids)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	if len(f.Ids) == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return

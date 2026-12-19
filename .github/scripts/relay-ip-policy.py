@@ -17,6 +17,10 @@ from websockets.exceptions import ConnectionClosed
 HOST = os.environ["RELAY_TEST_HOST"]
 HOST6 = os.environ["RELAY_TEST_HOST6"]
 PORT = 32117
+# Audit context of the relay grants the pairing helper pushes: a valid 32-hex
+# peer GUID and a numeric subject id.
+GRANT_GUID = "0123456789abcdef" * 2
+GRANT_SUBJECT = 1
 
 
 def frame(data):
@@ -26,9 +30,9 @@ def frame(data):
 
 
 def relay_request():
-    peer_id = str(uuid.uuid4()).encode()
-    inner = bytes([0x12, len(peer_id)]) + peer_id
-    return bytes([0x92, 0x01, len(inner)]) + inner
+    relay_uuid = str(uuid.uuid4())
+    inner = bytes([0x12, len(relay_uuid)]) + relay_uuid.encode()
+    return relay_uuid, bytes([0x92, 0x01, len(inner)]) + inner
 
 
 class Peer:
@@ -115,7 +119,12 @@ async def open_peer(kind, host, headers=None):
 async def pair(kind, host, headers=None):
     peers = [await open_peer(kind, host, headers), await open_peer(kind, host, headers)]
     try:
-        request = relay_request()
+        # This branch admits relay legs only with a live HBBS-issued grant for
+        # the requested uuid, so push one through the loopback control port
+        # before the two legs arrive.
+        relay_uuid, request = relay_request()
+        grant = await command(f"relay-grant {relay_uuid} {GRANT_GUID} {GRANT_SUBJECT}")
+        assert grant == "OK", grant
         await peers[0].send(request)
         await peers[1].send(request)
         probe = b"ip-policy-pair"
@@ -148,8 +157,9 @@ async def assert_blocklist(kind, host, headers, add_ip, query_ip, remove_ip):
 
         blocked = await open_peer(kind, host, headers)
         try:
+            _, request = relay_request()
             with contextlib.suppress(ConnectionError, OSError, ConnectionClosed):
-                await blocked.send(relay_request())
+                await blocked.send(request)
             await blocked.wait_closed()
         finally:
             await blocked.close()
@@ -210,7 +220,17 @@ async def assert_active_blacklist(kind, host, headers, add_ip, query_ip, remove_
 @contextlib.asynccontextmanager
 async def server(binary):
     with tempfile.TemporaryDirectory() as tmp, open(os.path.join(tmp, "log"), "w+") as log:
-        env = dict(os.environ, RUST_LOG="warn", SINGLE_BANDWIDTH="8", TOTAL_BANDWIDTH="10000", LIMIT_SPEED="2", KEY="")
+        # The netns test hosts stand in for the reverse proxy: this branch only
+        # honors forwarded client-IP headers from configured trusted proxies.
+        env = dict(
+            os.environ,
+            RUST_LOG="warn",
+            SINGLE_BANDWIDTH="8",
+            TOTAL_BANDWIDTH="10000",
+            LIMIT_SPEED="2",
+            RELAY_TRUSTED_PROXIES=f"{HOST},{HOST6}",
+            KEY="",
+        )
         env.pop("DESKFORGE_NATIVE_STATE_FILE", None)
         proc = subprocess.Popen([binary, "-p", str(PORT), "-k", ""], cwd=tmp, env=env, stdout=log, stderr=log)
         try:

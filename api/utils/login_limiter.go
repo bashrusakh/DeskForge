@@ -17,7 +17,7 @@ type CaptchaProvider interface {
 	Generate() (id string, content string, answer string, err error)
 	//Validate(ip, code string) bool
 	Expiration() time.Duration           // ,  AttemptsWindow
-	Draw(content string) (string, error) // 
+	Draw(content string) (string, error) //
 }
 
 type CaptchaMeta struct {
@@ -76,7 +76,7 @@ func (ll *LoginLimiter) RegisterProvider(p CaptchaProvider) {
 	ll.provider = p
 }
 
-// isDisabled 
+// isDisabled
 func (ll *LoginLimiter) isDisabled() bool {
 	return ll.policy.CaptchaThreshold < 0 && ll.policy.BanThreshold == 0
 }
@@ -172,7 +172,7 @@ func (ll *LoginLimiter) RemoveAttempts(ip string) {
 	}
 }
 
-// CheckSecurityStatus 
+// CheckSecurityStatus
 func (ll *LoginLimiter) CheckSecurityStatus(ip string) (banned bool, captchaRequired bool) {
 	if ll.isDisabled() {
 		return
@@ -189,6 +189,24 @@ func (ll *LoginLimiter) CheckSecurityStatus(ip string) (banned bool, captchaRequ
 	captchaRequired = len(ll.attempts[ip]) >= ll.policy.CaptchaThreshold
 
 	return
+}
+
+// BannedCount reports how many source addresses are currently banned,
+// dropping expired records first. It exposes a count only, never the banned
+// addresses.
+func (ll *LoginLimiter) BannedCount() int {
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+	ll.pruneBans(time.Now())
+	return len(ll.bannedIPs)
+}
+
+func (ll *LoginLimiter) pruneBans(now time.Time) {
+	for ip, record := range ll.bannedIPs {
+		if now.After(record.ExpiresAt) {
+			delete(ll.bannedIPs, ip)
+		}
+	}
 }
 
 func (ll *LoginLimiter) cleanupRoutine() {
@@ -255,11 +273,7 @@ func (ll *LoginLimiter) cleanupExpired() {
 
 	now := time.Now()
 
-	for ip, record := range ll.bannedIPs {
-		if now.After(record.ExpiresAt) {
-			delete(ll.bannedIPs, ip)
-		}
-	}
+	ll.pruneBans(now)
 
 	for ip := range ll.attempts {
 		ll.pruneAttempts(ip, now.Add(-ll.policy.AttemptsWindow))

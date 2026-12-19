@@ -167,12 +167,12 @@ const docTemplateapi = `{
         },
         "/ab/peers": {
             "post": {
-                "description": "Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.",
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
+                "description": "Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.",
                 "consumes": [
                     "application/json"
                 ],
@@ -556,6 +556,7 @@ const docTemplateapi = `{
         },
         "/audit/conn": {
             "post": {
+                "description": "Client-reported connection audit. The report is correlated with the HBBS registration for id/uuid; nonce and conn_audit_ref are optional printable ASCII references of at most 128 bytes. A stored event and an already-recorded duplicate return an empty 200 body. An unknown registration or an unreachable HBBS returns 503 for retry; a mismatched UUID or malformed claim/reference is 400. A nonce makes a \"new\" event idempotent; close/update affect only the single open row matching the resolved GUID, conn_id and payload UUID (preferring a payload session id when it identifies exactly one row): no match is 404, an ambiguous match is 409, a store failure is 500.",
                 "consumes": [
                     "application/json"
                 ],
@@ -583,10 +584,34 @@ const docTemplateapi = `{
                             "type": "string"
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/response.Response"
+                            "type": "string"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -594,6 +619,7 @@ const docTemplateapi = `{
         },
         "/audit/file": {
             "post": {
+                "description": "Client-reported file audit. Correlation, reference bounds, deduplication and response mapping follow /audit/conn: the row is stored under the resolved registration GUID with a client source marker and the client conn_id (part of the dedup key when non-zero). A stored event and an already-recorded duplicate return an empty 200 body; an unknown registration or unreachable HBBS returns 503; a mismatched UUID, malformed claim/reference or negative conn_id is 400.",
                 "consumes": [
                     "application/json"
                 ],
@@ -621,10 +647,22 @@ const docTemplateapi = `{
                             "type": "string"
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/response.Response"
+                            "type": "string"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -724,6 +762,7 @@ const docTemplateapi = `{
         },
         "/heartbeat": {
             "post": {
+                "description": "The request body is limited to 64 KiB.",
                 "consumes": [
                     "application/json"
                 ],
@@ -736,6 +775,12 @@ const docTemplateapi = `{
                 "responses": {
                     "200": {
                         "description": "OK"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "type": "string"
+                        }
                     },
                     "500": {
                         "description": "Internal Server Error",
@@ -1100,6 +1145,7 @@ const docTemplateapi = `{
         },
         "/sysinfo": {
             "post": {
+                "description": "Inventory fields are bounded in bytes: hostname, username and os at most 255, cpu and memory at most 128, version at most 64. Over-cap values and NUL/control characters are rejected, never truncated. The request body is limited to 64 KiB.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1127,10 +1173,34 @@ const docTemplateapi = `{
                             "type": "string"
                         }
                     },
+                    "400": {
+                        "description": "ErrorResponse when the JSON body cannot be bound; empty body when the device claim or inventory is invalid",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/response.ErrorResponse"
+                            "type": "string"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -1271,6 +1341,9 @@ const docTemplateapi = `{
                 "action": {
                     "type": "string"
                 },
+                "conn_audit_ref": {
+                    "type": "string"
+                },
                 "conn_id": {
                     "type": "integer"
                 },
@@ -1278,6 +1351,9 @@ const docTemplateapi = `{
                     "type": "string"
                 },
                 "ip": {
+                    "type": "string"
+                },
+                "nonce": {
                     "type": "string"
                 },
                 "peer": {
@@ -1300,6 +1376,12 @@ const docTemplateapi = `{
         "api.AuditFileForm": {
             "type": "object",
             "properties": {
+                "conn_audit_ref": {
+                    "type": "string"
+                },
+                "conn_id": {
+                    "type": "integer"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -1308,6 +1390,9 @@ const docTemplateapi = `{
                 },
                 "is_file": {
                     "type": "boolean"
+                },
+                "nonce": {
+                    "type": "string"
                 },
                 "path": {
                     "type": "string"

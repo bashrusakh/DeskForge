@@ -1,4 +1,11 @@
+use crate::api_policy::{
+    AdmissionRoute, RegistrationPolicy, RelayClass, RelayCommercial, TcpRegistrationPolicy,
+};
+use crate::command_line::{
+    parse_id_command_bytes, IdCommand, IpBlockerCommand, IpChangesCommand, PeerGetCommand,
+};
 use crate::common::*;
+use crate::database::{PeerLifecycleOutcome, PeerRecord};
 use crate::peer::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hbb_common::{
@@ -34,7 +41,7 @@ use hbb_common::{
     udp::FramedSocket,
     AddrMangle, ResultType,
 };
-use ipnetwork::Ipv4Network;
+use ipnetwork::{IpNetwork, Ipv4Network};
 use libsodium_rs::{
     crypto_box::{self as box_, PublicKey, SecretKey},
     crypto_sign as sign,
@@ -47,7 +54,7 @@ use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-    sync::Arc,
+    sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock},
     time::Instant,
 };
 use tokio_tungstenite::tungstenite;
@@ -59,6 +66,9 @@ enum Data {
     RelayServers(Arc<RelayServers>, RelayServers),
 }
 
+/// Freshness window of an in-memory registration. The API derives device
+/// presence from the same window: keep `PeerPresenceWindowSeconds` in
+/// `api/model/peer.go` equal to it.
 const REG_TIMEOUT: i32 = 30_000;
 // Match the upstream HBBS default and ceiling. The limit covers wire payload,
 // including encryption overhead, not the TCP or WebSocket frame header.
@@ -93,14 +103,6 @@ fn control_codec(max_message: usize) -> BytesCodec {
     let mut codec = BytesCodec::new();
     codec.set_max_packet_length(max_message);
     codec
-}
-
-fn control_websocket_config(max_message: usize) -> tungstenite::protocol::WebSocketConfig {
-    tungstenite::protocol::WebSocketConfig::default()
-        .max_message_size(Some(max_message))
-        .max_frame_size(Some(max_message.min(16 << 20)))
-        .read_buffer_size(8 * 1024)
-        .write_buffer_size(8 * 1024)
 }
 
 // Upper bound on UDP RegisterPk registrations in flight at once. Registrations
@@ -147,29 +149,634 @@ impl Sink {
                     if let Some(key) = s.encrypt.as_mut() {
                         bytes = key.enc(&bytes);
                     }
-                    allow_err!(
-                        s.sink
-                            .send(tungstenite::Message::Binary(bytes.into()))
-                            .await
+                    match timeout(
+                        SEND_TIMEOUT_MS,
+                        s.sink.send(tungstenite::Message::Binary(bytes.into())),
                     )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => log::warn!("Failed to send to websocket peer: {}", err),
+                        Err(_) => log::warn!(
+                            "Timed out after {}ms sending to websocket peer",
+                            SEND_TIMEOUT_MS
+                        ),
+                    }
                 }
                 Sink::Tss(s) => {
                     if let Some(key) = s.encrypt.as_mut() {
                         bytes = key.enc(&bytes);
                     }
-                    allow_err!(s.sink.send(Bytes::from(bytes)).await)
+                    match timeout(SEND_TIMEOUT_MS, s.sink.send(Bytes::from(bytes))).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => log::warn!("Failed to send to tcp peer: {}", err),
+                        Err(_) => {
+                            log::warn!("Timed out after {}ms sending to tcp peer", SEND_TIMEOUT_MS)
+                        }
+                    }
                 }
             }
         }
     }
 }
-type Sender = mpsc::UnboundedSender<Data>;
-type Receiver = mpsc::UnboundedReceiver<Data>;
+type Sender = mpsc::Sender<Data>;
+type Receiver = mpsc::Receiver<Data>;
 static ROTATION_RELAY_SERVER: AtomicUsize = AtomicUsize::new(0);
 type RelayServers = Vec<String>;
 const CHECK_RELAY_TIMEOUT: u64 = 3_000;
+
+/// One relay chosen for an attempt together with the node identity used to
+/// split a commercial channel cap: the entry's unique index in the configured
+/// relay list and that list's length.
+struct RelaySelection {
+    server: String,
+    index: usize,
+    nodes: usize,
+}
+
+impl RelaySelection {
+    /// This node's share of one scope's channel cap, or `None` when the node
+    /// cannot be attributed to the configured list (for example a LAN address
+    /// absent from it, or no relay configured at all). A share of zero means
+    /// this node owns no capacity for the scope.
+    fn channel_share(&self, channels: u32) -> Option<u32> {
+        if self.nodes == 0 || self.index >= self.nodes {
+            return None;
+        }
+        Some(relay_channel_share(channels, self.index, self.nodes))
+    }
+}
+
+/// Unique index of the one entry matching `predicate`, or `None` when no entry
+/// matches or several do (an ambiguous entry has no provable identity).
+fn unique_index(entries: &[String], predicate: impl Fn(&str) -> bool) -> Option<usize> {
+    let mut matches = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| predicate(entry))
+        .map(|(index, _)| index);
+    match (matches.next(), matches.next()) {
+        (Some(index), None) => Some(index),
+        _ => None,
+    }
+}
+
+/// Split one scope's channel cap across the configured relay nodes:
+/// `channels / nodes` for every node plus one extra for the first
+/// `channels % nodes` nodes, so the shares sum to exactly `channels`. One node
+/// keeps the full cap. The share is conservative: HBBR caps one scope at the
+/// share it was granted, and no node can admit pairs another node's share
+/// would have covered.
+fn relay_channel_share(channels: u32, index: usize, nodes: usize) -> u32 {
+    if nodes <= 1 {
+        return channels;
+    }
+    let nodes = u32::try_from(nodes).unwrap_or(u32::MAX);
+    let share = channels / nodes;
+    if (index as u32) < channels % nodes {
+        share + 1
+    } else {
+        share
+    }
+}
+
+/// Apply one node's share of the channel cap to an admission context. Returns
+/// false when a channel cap is present but cannot be expressed on this node
+/// (an unattributable node, or a zero share the grant grammar cannot carry):
+/// the caller must refuse the attempt instead of granting an uncapped relay.
+fn apply_channel_share(
+    commercial: &mut Option<RelayCommercial>,
+    selection: &RelaySelection,
+) -> bool {
+    let Some(context) = commercial.as_mut() else {
+        return true;
+    };
+    let Some(channels) = context.channels else {
+        return true;
+    };
+    match selection.channel_share(channels) {
+        Some(share) if share > 0 => {
+            context.channels = Some(share);
+            true
+        }
+        _ => false,
+    }
+}
+
+// Admission defaults. These are protective infrastructure bounds, not
+// licensing quotas; they are independent of any commercial entitlement.
+const DEFAULT_MAX_CONNECTIONS: usize = 2048;
+// hbbs connections are long-lived per device and whole NAT organizations
+// share one source address, so the per-IP bound stays generous.
+const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 512;
+// Rendezvous control messages are small (a few KB at most, e.g. a punch
+// request carrying a login token); bulk session data never passes through
+// hbbs, so 1 MiB is far above anything a client legitimately sends.
+
+// The consumer loop and every connection task feed this queue. Each entry is
+// one small protobuf control message plus its destination address, so the
+// bound caps the queue at roughly a few MiB no matter how many peers connect.
+const DATA_CHANNEL_CAPACITY: usize = 1024;
+// Concurrent database-backed punch-hole lookups. Without a cap, every
+// datagram for an id not in memory spawns a task.
+const MAX_CONCURRENT_PUNCH_TASKS: usize = 256;
+// hbbs only sends small control messages. A peer that stops reading must not
+// pin a connection task forever: 30 s matches the existing read timeout and is
+// far beyond what a healthy client needs for a control message.
+const SEND_TIMEOUT_MS: u64 = 30_000;
+
+lazy_static::lazy_static! {
+    static ref ADMISSION: Arc<Admission> = Arc::new(Admission::new(AdmissionLimits::default()));
+    /// TCP peers whose forwarded client-IP headers are trusted. Loopback by
+    /// default so an existing local reverse proxy keeps working.
+    static ref HBBS_TRUSTED_PROXIES: StdRwLock<Vec<IpNetwork>> =
+        StdRwLock::new(default_trusted_proxies());
+    static ref PUNCH_GATE: PunchGate = PunchGate::new(MAX_CONCURRENT_PUNCH_TASKS);
+}
+
+static DATA_DROPS: DropCounter = DropCounter::new("rendezvous control message (queue full)");
+static PUNCH_DROPS: DropCounter = DropCounter::new("punch-hole lookup (task cap)");
+static ADMISSION_REJECTIONS: DropCounter = DropCounter::new("admission rejection");
+static INVALID_REGISTRATIONS: DropCounter = DropCounter::new("invalid registration");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AdmissionLimits {
+    max_connections: usize,
+    max_connections_per_ip: usize,
+}
+
+impl Default for AdmissionLimits {
+    fn default() -> Self {
+        Self {
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            max_connections_per_ip: DEFAULT_MAX_CONNECTIONS_PER_IP,
+        }
+    }
+}
+
+#[derive(Default)]
+struct AdmissionState {
+    limits: AdmissionLimits,
+    connections: usize,
+    per_ip: HashMap<IpAddr, usize>,
+}
+
+/// Bounded rendezvous admission state. Counters are guarded by a short-lived
+/// standard mutex; guards release them from `Drop`, so every exit path
+/// (registration, timeout, socket error, task abort) returns the capacity.
+struct Admission {
+    state: StdMutex<AdmissionState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AdmissionSnapshot {
+    connections: usize,
+    per_ip: Vec<(IpAddr, usize)>,
+    limits: AdmissionLimits,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Connection,
+    Ip(IpAddr),
+}
+
+/// Idempotent capacity reservation. `release` may be called explicitly and is
+/// also called from `Drop`; the second release is a no-op.
+struct AdmissionGuard {
+    admission: Arc<Admission>,
+    slot: Slot,
+    released: bool,
+}
+
+impl AdmissionGuard {
+    fn new(admission: Arc<Admission>, slot: Slot) -> Self {
+        Self {
+            admission,
+            slot,
+            released: false,
+        }
+    }
+
+    fn release(&mut self) {
+        if self.released {
+            return;
+        }
+        self.released = true;
+        let mut state = lock_admission(&self.admission.state);
+        match self.slot {
+            Slot::Connection => state.connections = state.connections.saturating_sub(1),
+            Slot::Ip(ip) => {
+                if let std::collections::hash_map::Entry::Occupied(mut entry) =
+                    state.per_ip.entry(ip)
+                {
+                    let count = entry.get_mut();
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        entry.remove();
+                    }
+                }
+            }
+        }
+    }
+
+    fn ip(&self) -> Option<IpAddr> {
+        match self.slot {
+            Slot::Ip(ip) => Some(ip),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for AdmissionGuard {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+fn lock_admission(state: &StdMutex<AdmissionState>) -> std::sync::MutexGuard<'_, AdmissionState> {
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl Admission {
+    fn new(limits: AdmissionLimits) -> Self {
+        Self {
+            state: StdMutex::new(AdmissionState {
+                limits,
+                ..Default::default()
+            }),
+        }
+    }
+
+    fn set_limits(&self, limits: AdmissionLimits) {
+        lock_admission(&self.state).limits = limits;
+    }
+
+    fn try_connection(self: &Arc<Self>) -> Result<AdmissionGuard, &'static str> {
+        let mut state = lock_admission(&self.state);
+        if state.connections >= state.limits.max_connections {
+            return Err("connection cap");
+        }
+        state.connections += 1;
+        Ok(AdmissionGuard::new(self.clone(), Slot::Connection))
+    }
+
+    fn try_ip(self: &Arc<Self>, ip: IpAddr) -> Result<AdmissionGuard, &'static str> {
+        let mut state = lock_admission(&self.state);
+        if state.per_ip.get(&ip).copied().unwrap_or(0) >= state.limits.max_connections_per_ip {
+            return Err("per-ip connection cap");
+        }
+        *state.per_ip.entry(ip).or_insert(0) += 1;
+        Ok(AdmissionGuard::new(self.clone(), Slot::Ip(ip)))
+    }
+
+    fn snapshot(&self) -> AdmissionSnapshot {
+        let state = lock_admission(&self.state);
+        let mut per_ip: Vec<(IpAddr, usize)> = state
+            .per_ip
+            .iter()
+            .map(|(ip, count)| (*ip, *count))
+            .collect();
+        per_ip.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        AdmissionSnapshot {
+            connections: state.connections,
+            per_ip,
+            limits: state.limits,
+        }
+    }
+}
+
+fn admission() -> Arc<Admission> {
+    ADMISSION.clone()
+}
+
+/// Log an admission rejection at a bounded rate: only the first and every
+/// `DROP_LOG_EVERY`th one, so a connection flood cannot flood the log.
+fn log_admission_rejection(reason: &str, addr: SocketAddr, kind: &str) {
+    ADMISSION_REJECTIONS.record_with(|total| {
+        format!(
+            "admission rejected: {} from {} ({}), {} so far",
+            reason, addr, kind, total
+        )
+    });
+}
+
+/// The connection and per-IP reservations of one accepted socket. They are
+/// moved (never cloned) into the connection task, so each connection is
+/// counted exactly once for exactly as long as its task lives.
+struct ConnectionAdmission {
+    _connection: AdmissionGuard,
+    _ip: AdmissionGuard,
+}
+
+/// Move a per-IP reservation to the client identity resolved by a trusted
+/// proxy. The socket-IP reservation is released before the resolved one is
+/// acquired, so a transfer never transiently counts the connection twice. A
+/// failed acquire drops the old reservation and the caller must reject.
+fn transfer_ip_reservation(
+    admission: &Arc<Admission>,
+    guard: AdmissionGuard,
+    ip: IpAddr,
+) -> Result<AdmissionGuard, &'static str> {
+    if guard.ip() == Some(ip) {
+        return Ok(guard);
+    }
+    drop(guard);
+    admission.try_ip(ip)
+}
+
+/// Caps how many punch-hole lookup tasks run at once. Permits are acquired
+/// without awaiting, because this is used from the consumer loop that owns
+/// the UDP socket.
+struct PunchGate {
+    permits: Arc<Semaphore>,
+}
+
+impl PunchGate {
+    fn new(max: usize) -> Self {
+        Self {
+            permits: Arc::new(Semaphore::new(max)),
+        }
+    }
+
+    fn try_enter(&self) -> Option<OwnedSemaphorePermit> {
+        self.permits.clone().try_acquire_owned().ok()
+    }
+
+    /// Free permits, exported by the `metrics` admin command.
+    fn available(&self) -> usize {
+        self.permits.available_permits()
+    }
+}
+
+/// Resolve a forwarded client IP only when the TCP peer is a configured
+/// trusted proxy. Remote peers always keep their real socket address.
+fn forwarded_client_ip(peer_ip: IpAddr, headers: &tungstenite::http::HeaderMap) -> Option<IpAddr> {
+    let trusted = HBBS_TRUSTED_PROXIES
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    crate::common::forwarded_client_ip(peer_ip, headers, trusted.as_slice())
+}
+
+/// Accept a WebSocket upgrade within `timeout_ms`, bounding a peer message and
+/// frame to `max_message_bytes`. Returns `None` when the peer did not complete
+/// the HTTP upgrade in time: the stream is dropped, the connection closes, and
+/// the caller's admission reservations release through their RAII guards.
+async fn accept_ws_upgrade<C>(
+    stream: TcpStream,
+    callback: C,
+    timeout_ms: u64,
+    addr: SocketAddr,
+    max_message_bytes: usize,
+) -> ResultType<Option<tokio_tungstenite::WebSocketStream<TcpStream>>>
+where
+    C: tungstenite::handshake::server::Callback + Unpin,
+{
+    // Both bounds, not just the message one: `max_frame_size` refuses an
+    // oversized frame on its header, before any of it is buffered, while
+    // `max_message_size` bounds reassembly across a fragmented message.
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(max_message_bytes))
+        .max_frame_size(Some(max_message_bytes));
+    match timeout(
+        timeout_ms,
+        tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)),
+    )
+    .await
+    {
+        Ok(Ok(ws_stream)) => Ok(Some(ws_stream)),
+        Ok(Err(err)) => Err(err.into()),
+        Err(_) => {
+            log::warn!(
+                "WebSocket upgrade from {} timed out after {}ms",
+                addr,
+                timeout_ms
+            );
+            Ok(None)
+        }
+    }
+}
+
+/// Drop the `ws_map` entry belonging to one WebSocket connection. Entries are
+/// keyed by the connection's address, and only a WebSocket connection owns one:
+/// a TCP connection ending at the same address must not remove a live entry.
+async fn remove_ws_entry<T>(
+    map: &Mutex<HashMap<SocketAddr, T>>,
+    addr: SocketAddr,
+    ws: bool,
+) -> bool {
+    if !ws {
+        return false;
+    }
+    map.lock().await.remove(&try_into_v4(addr)).is_some()
+}
+
+fn hbbs_env_usize(name: &str, default: usize) -> usize {
+    crate::common::positive_usize_or_default(name, env_with_dash_alias(name), default)
+}
+
+/// Read the hbbs protection settings once at startup. Defaults are
+/// protective starting values, not commercial quotas.
+fn configure_limits() {
+    let limits = AdmissionLimits {
+        max_connections: hbbs_env_usize("HBBS_MAX_CONNECTIONS", DEFAULT_MAX_CONNECTIONS),
+        max_connections_per_ip: hbbs_env_usize(
+            "HBBS_MAX_CONNECTIONS_PER_IP",
+            DEFAULT_MAX_CONNECTIONS_PER_IP,
+        ),
+    };
+    log::info!(
+        "hbbs admission limits: connections={}, per-ip={}",
+        limits.max_connections,
+        limits.max_connections_per_ip
+    );
+    admission().set_limits(limits);
+    let trusted_proxies = match env_with_dash_alias("HBBS_TRUSTED_PROXIES") {
+        Some(raw) => parse_trusted_proxies("HBBS_TRUSTED_PROXIES", &raw),
+        None => default_trusted_proxies(),
+    };
+    log::info!(
+        "HBBS_TRUSTED_PROXIES: [{}]",
+        trusted_proxies
+            .iter()
+            .map(|network| network.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    *HBBS_TRUSTED_PROXIES
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = trusted_proxies;
+    let max_tracked_ips = hbbs_env_usize("HBBS_MAX_TRACKED_IPS", DEFAULT_MAX_TRACKED_IPS);
+    log::info!("HBBS_MAX_TRACKED_IPS: {}", max_tracked_ips);
+    set_max_tracked_ips(max_tracked_ips);
+}
 static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
 static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
+
+/// How long one authorized connection attempt stays matchable. A punch,
+/// local or relay reply follows its request within a round trip; 30 seconds
+/// covers client retries without keeping stale authorizations.
+const ATTEMPT_TTL: Duration = Duration::from_secs(30);
+
+/// Upper bound of recorded attempts. Each entry is a few small fields; the
+/// cap keeps an unauthenticated flood of requests from growing the map
+/// without limit. Expired entries are purged on every insert and lookup, and
+/// at the cap the entry closest to expiry is evicted.
+const MAX_ATTEMPTS: usize = 1024;
+
+/// Bound for delivering one relay grant to the relay command port: connect,
+/// write and the `OK` read together.
+const GRANT_PUSH_TIMEOUT_MS: u64 = 500;
+
+/// Longest accepted relay command answer. `OK` and `ERROR` are far shorter.
+const MAX_GRANT_ANSWER_BYTES: usize = 16;
+
+/// Why one relay grant could not be delivered. Typed so the caller fails
+/// closed for every cause and tests can discriminate them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GrantPushError {
+    /// The uuid cannot be represented by the command grammar.
+    InvalidUuid,
+    /// The target GUID is not 16 bytes.
+    InvalidTargetGuid,
+    /// No relay server was configured for this session.
+    NoRelayServer,
+    /// The relay entry has an explicit but unusable port.
+    InvalidRelayAddress,
+    /// The local command port refused, timed out or reset.
+    Unreachable,
+    /// The command port answered something other than `OK`.
+    Rejected,
+}
+
+/// One authorized connection attempt: who asked (controller address), which
+/// target registration answered (id, GUID and registration address), the
+/// route that authorized it, the relay session uuid and relay server for a
+/// relay request, and when the authorization ends.
+#[derive(Clone, Debug)]
+struct Attempt {
+    controller: SocketAddr,
+    target_id: String,
+    target_guid: Vec<u8>,
+    /// Target registration address when the attempt was authorized. A relay
+    /// reply arrives on a separate connection, so its source port differs;
+    /// only the IP is comparable.
+    target_addr: SocketAddr,
+    route: AdmissionRoute,
+    relay_uuid: String,
+    relay_server: String,
+    expires: Instant,
+}
+
+/// Bounded authorizations for the replies that disclose an address or a
+/// relay. A reply is forwarded only for a live attempt recorded when its
+/// request was allowed, so a peer cannot make HBBS answer a controller that
+/// never asked for it.
+#[derive(Default)]
+struct AdmissionAttempts {
+    entries: HashMap<u64, Attempt>,
+    next_key: u64,
+}
+
+impl AdmissionAttempts {
+    fn purge(&mut self, now: Instant) {
+        self.entries.retain(|_, attempt| attempt.expires > now);
+    }
+
+    fn record(&mut self, attempt: Attempt, now: Instant) {
+        self.purge(now);
+        if self.entries.len() >= MAX_ATTEMPTS {
+            if let Some(key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, attempt)| attempt.expires)
+                .map(|(key, _)| *key)
+            {
+                self.entries.remove(&key);
+            }
+        }
+        self.next_key = self.next_key.wrapping_add(1);
+        self.entries.insert(self.next_key, attempt);
+    }
+
+    /// A punch/local reply is authorized by a punch attempt for the same
+    /// controller address and target id, and for the current registration of
+    /// that id (a re-registered GUID does not inherit old authorizations). A
+    /// relay attempt never satisfies it.
+    fn punch_matches(
+        &mut self,
+        controller: SocketAddr,
+        target_id: &str,
+        target_guid: &[u8],
+        now: Instant,
+    ) -> bool {
+        self.purge(now);
+        let controller = try_into_v4(controller);
+        self.entries.values().any(|attempt| {
+            matches!(attempt.route, AdmissionRoute::Punch | AdmissionRoute::Local)
+                && try_into_v4(attempt.controller) == controller
+                && attempt.target_id == target_id
+                && (target_guid.is_empty() || attempt.target_guid == target_guid)
+        })
+    }
+
+    /// Authorize one relay reply and consume its attempt. The reply's TCP
+    /// source address is bound to the target registration of the attempt by
+    /// IP: the relay connection has a different source port, so a full
+    /// address compare is impossible, and this IP binding plus the non-empty
+    /// uuid/id agreement below is the guarantee that the reply comes from the
+    /// target that was asked. A non-empty uuid or id in the reply must equal
+    /// the attempt's relay uuid and target id. The claimed controller must be
+    /// the attempt's controller. Returns the matched attempt, which is
+    /// removed so a second reply cannot preempt or replay it.
+    fn take_relay_match(
+        &mut self,
+        sender: SocketAddr,
+        controller: SocketAddr,
+        target_id: &str,
+        relay_uuid: &str,
+        now: Instant,
+    ) -> Option<Attempt> {
+        self.purge(now);
+        let controller = try_into_v4(controller);
+        let sender_ip = try_into_v4(sender).ip();
+        let key = self.entries.iter().find_map(|(key, attempt)| {
+            (attempt.route == AdmissionRoute::Relay
+                && try_into_v4(attempt.controller) == controller
+                && try_into_v4(attempt.target_addr).ip() == sender_ip
+                && (target_id.is_empty() || attempt.target_id == target_id)
+                && (relay_uuid.is_empty() || attempt.relay_uuid == relay_uuid))
+                .then_some(*key)
+        })?;
+        self.entries.remove(&key)
+    }
+}
+
+/// The claimed operator of a presented session token: 0 for no token,
+/// [`Err`] for a token that does not verify against the server's JWT key.
+/// A failed verification never falls back to anonymous.
+fn verified_operator(token: &str) -> Result<u32, ()> {
+    if token.is_empty() {
+        return Ok(0);
+    }
+    jwt::verify_token(token)
+        .map(|claims| claims.user_id())
+        .map_err(|_| ())
+}
+
+/// Punch refusal for an admission deny or an unavailable policy. It carries
+/// only a generic failure text: no socket address, key, relay server, NAT type
+/// or local address is disclosed before an allow.
+fn punch_not_permitted() -> RendezvousMessage {
+    let mut msg_out = RendezvousMessage::new();
+    msg_out.set_punch_hole_response(PunchHoleResponse {
+        other_failure: String::from("Connection not permitted"),
+        ..Default::default()
+    });
+    msg_out
+}
 
 // A saved relay-servers policy overrides the env/CLI baseline; malformed
 // command arguments fail closed instead of silently falling back. Host
@@ -209,6 +816,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct RendezvousServer {
     tcp_punch: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
+    attempts: Arc<Mutex<AdmissionAttempts>>,
     pm: PeerMap,
     tx: Sender,
     relay_servers: Arc<RelayServers>,
@@ -217,6 +825,7 @@ pub struct RendezvousServer {
     rendezvous_servers: Arc<Vec<String>>,
     inner: Arc<Inner>,
     ws_map: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
+    policy: Arc<dyn RegistrationPolicy>,
     // Registration work allowed at once, across UDP, TCP and WS; see
     // handle_register_pk.
     registration_slots: Arc<Semaphore>,
@@ -233,6 +842,7 @@ enum LoopFailure {
 impl RendezvousServer {
     #[tokio::main(flavor = "multi_thread")]
     pub async fn start(port: i32, serial: i32, key: &str, rmem: usize) -> ResultType<()> {
+        init_start_time();
         // Load and validate the managed snapshot before creating state or
         // opening listeners. Saved relay-server policy overrides the env/CLI
         // baseline (-r -> RELAY-SERVERS).
@@ -260,7 +870,8 @@ impl RendezvousServer {
         log::info!("Listening on tcp/udp :{}", port);
         log::info!("Listening on tcp :{}, extra port for NAT test", nat_port);
         log::info!("Listening on websocket :{}", ws_port);
-        let (tx, mut rx) = mpsc::unbounded_channel::<Data>();
+        let mut socket = create_udp_listener(port, rmem).await?;
+        let (tx, mut rx) = mpsc::channel::<Data>(DATA_CHANNEL_CAPACITY);
         let software_url = get_arg("software-url");
         let version = hbb_common::get_version_from_url(&software_url);
         if !version.is_empty() {
@@ -281,6 +892,7 @@ impl RendezvousServer {
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
         let mut rs = Self {
             tcp_punch: Arc::new(Mutex::new(HashMap::new())),
+            attempts: Arc::new(Mutex::new(AdmissionAttempts::default())),
             pm,
             tx: tx.clone(),
             relay_servers: Default::default(),
@@ -299,6 +911,7 @@ impl RendezvousServer {
                 secure_tcp_sk_b,
             }),
             ws_map: Arc::new(Mutex::new(HashMap::new())),
+            policy: Arc::new(TcpRegistrationPolicy::from_env()),
             registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
             max_message,
         };
@@ -336,7 +949,7 @@ impl RendezvousServer {
                 match cmd {
                     "relay-servers" | "rs" => {}
                     "always-use-relay" | "aur" | "must-login" | "ml" => {
-                        rs.check_cmd(&format!("{cmd} {arg}")).await;
+                        rs.check_cmd(format!("{cmd} {arg}").as_bytes()).await;
                     }
                     _ => bail!("invalid ID server startup policy"),
                 }
@@ -359,7 +972,15 @@ impl RendezvousServer {
                 "N"
             }
         );
-        let mut socket = create_udp_listener(port, rmem).await?;
+        configure_limits();
+        // Reclaim expired IP tracking state even when traffic stops.
+        tokio::spawn(async move {
+            let mut timer = interval(Duration::from_secs(IP_TRACKING_SWEEP_SECS));
+            loop {
+                timer.tick().await;
+                sweep_ip_tracking().await;
+            }
+        });
         let mut listener = create_tcp_listener(port).await?;
         let mut listener2 = create_tcp_listener(nat_port).await?;
         let mut listener3 = create_tcp_listener(ws_port).await?;
@@ -558,13 +1179,16 @@ impl RendezvousServer {
                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                     if self.pm.is_in_memory(&ph.id).await {
                         self.handle_udp_punch_hole_request(addr, ph, key).await?;
-                    } else {
+                    } else if let Some(permit) = PUNCH_GATE.try_enter() {
                         // not in memory, fetch from db with spawn in case blocking me
                         let mut me = self.clone();
                         let key = key.to_owned();
                         tokio::spawn(async move {
+                            let _permit = permit;
                             allow_err!(me.handle_udp_punch_hole_request(addr, ph, &key).await);
                         });
+                    } else {
+                        PUNCH_DROPS.record();
                     }
                 }
                 Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
@@ -663,24 +1287,156 @@ impl RendezvousServer {
                 }
                 Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
                     // there maybe several attempt, so sink can be none
-                    if let Some(sink) = sink.take() {
-                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
-                    }
-                    if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
+                    // A presented token is verified before any decision: a bad
+                    // one is refused here, never downgraded to anonymous.
+                    let operator_id = match verified_operator(&rf.token) {
+                        Ok(operator_id) => operator_id,
+                        Err(()) => {
+                            self.refuse_relay(sink, addr).await;
+                            return true;
+                        }
+                    };
+                    let token = if rf.token.is_empty() {
+                        None
+                    } else {
+                        Some(rf.token.as_str())
+                    };
+                    // Silent drop for a target that is not a fresh, enabled
+                    // registration: RequestRelay has no failure field.
+                    if let Some(peer) = self.admitted_peer(&rf.id, true).await {
+                        let guid = peer.read().await.guid.clone();
+                        let peer_addr = peer.read().await.socket_addr;
+                        // One semantic decision for the connection; a deny and
+                        // an unavailable policy are the same refusal. The
+                        // answer's commercial context rides along with the
+                        // grant, never as a second decision.
+                        let admission = self
+                            .policy
+                            .admission(&guid, operator_id, AdmissionRoute::Relay, token)
+                            .await;
+                        let Some(admission) = admission.filter(|answer| answer.is_allowed()) else {
+                            log::debug!("Relay request for {} not permitted", rf.id);
+                            self.refuse_relay(sink, addr).await;
+                            return true;
+                        };
+                        // HBBS, not either peer, chooses the relay server for
+                        // this session: the controller's reply is rewritten to
+                        // it and the target is told the same value. The
+                        // selection also carries the node index and count the
+                        // channel share is partitioned from.
+                        let relay = if self.is_lan(addr) {
+                            self.lan_relay_selection()
+                        } else {
+                            self.select_relay_server(addr.ip(), peer_addr.ip())
+                        };
+                        let relay_server = relay.server.clone();
+                        // HBBR pairs only legs whose uuid it was granted.
+                        // Deliver the grant before forwarding anything, with
+                        // every needed field copied out: no attempt or peer
+                        // lock is held across this exchange. A failure refuses
+                        // the attempt instead of leaving an unpairable relay
+                        // behind. An empty uuid cannot pair at HBBR and is
+                        // forwarded as before, without a grant.
+                        if !rf.uuid.is_empty() {
+                            // Split the scope's channel cap across the
+                            // configured relay nodes: each node enforces only
+                            // its share, so parallel admissions on different
+                            // nodes cannot exceed the global ceiling. A
+                            // context that cannot be attributed to a node, or
+                            // whose share is zero, is refused rather than
+                            // granted without a cap: the grant grammar cannot
+                            // express a zero channel cap.
+                            let mut commercial = admission.commercial.clone();
+                            if !apply_channel_share(&mut commercial, &relay) {
+                                log::warn!(
+                                    "Relay request for {} refused: no share of the channel cap on {} ({} of {} nodes)",
+                                    rf.id,
+                                    relay.server,
+                                    relay.index,
+                                    relay.nodes
+                                );
+                                self.refuse_relay(sink, addr).await;
+                                return true;
+                            }
+                            if Self::push_relay_grant(
+                                &relay_server,
+                                &rf.uuid,
+                                &guid,
+                                operator_id,
+                                commercial.as_ref(),
+                            )
+                            .await
+                            .is_err()
+                            {
+                                log::warn!(
+                                    "Relay request for {} refused: relay grant not delivered",
+                                    rf.id
+                                );
+                                self.refuse_relay(sink, addr).await;
+                                return true;
+                            }
+                        }
+                        if let Some(sink) = sink.take() {
+                            self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
+                        }
+                        // Authorize the target's RelayResponse for this
+                        // controller, relay session and registration.
+                        self.attempts.lock().await.record(
+                            Attempt {
+                                controller: addr,
+                                target_id: rf.id.clone(),
+                                target_guid: guid,
+                                target_addr: peer_addr,
+                                route: AdmissionRoute::Relay,
+                                relay_uuid: rf.uuid.clone(),
+                                relay_server: relay_server.clone(),
+                                expires: Instant::now() + ATTEMPT_TTL,
+                            },
+                            Instant::now(),
+                        );
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
+                        rf.relay_server = relay_server;
                         msg_out.set_request_relay(rf);
-                        let peer_addr = peer.read().await.socket_addr;
-                        self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
+                        self.send_data(Data::Msg(msg_out.into(), peer_addr)).await;
+                    } else {
+                        log::debug!("Drop relay request for unadmitted peer {}", rf.id);
                     }
                     return true;
                 }
                 Some(rendezvous_message::Union::RelayResponse(mut rr)) => {
                     let addr_b = AddrMangle::decode(&rr.socket_addr);
+                    // Only a reply matching an attempt authorized by the
+                    // controller's own request may reach it (and consume its
+                    // sink). The attempt is consumed on a match, so one relay
+                    // reply cannot be replayed.
+                    let id = rr.id().to_owned();
+                    let relay_uuid = rr.uuid.clone();
+                    let Some(attempt) = self.attempts.lock().await.take_relay_match(
+                        addr,
+                        addr_b,
+                        &id,
+                        &relay_uuid,
+                        Instant::now(),
+                    ) else {
+                        log::debug!("Drop relay response without a live authorized attempt");
+                        return false;
+                    };
+                    // The attempt was authorized for one registration; a
+                    // re-registered target does not inherit it.
+                    match self.admitted_peer(&attempt.target_id, false).await {
+                        Some(peer) if peer.read().await.guid == attempt.target_guid => {}
+                        _ => {
+                            log::debug!(
+                                "Drop relay response for a changed registration {}",
+                                attempt.target_id
+                            );
+                            return false;
+                        }
+                    }
                     rr.socket_addr = Default::default();
-                    let id = rr.id();
                     if !id.is_empty() {
-                        match self.get_pk(&rr.version, id.to_owned()).await {
+                        match self.get_pk(&rr.version, id).await {
                             Ok(pk) => rr.set_pk(pk),
                             Err(err) => {
                                 // Answer the initiator instead of closing the
@@ -694,15 +1450,16 @@ impl RendezvousServer {
                             }
                         }
                     }
-                    let mut msg_out = RendezvousMessage::new();
-                    if !rr.relay_server.is_empty() {
-                        if self.is_lan(addr_b) {
-                            // https://github.com/rustdesk/rustdesk-server/issues/24
-                            rr.relay_server = self.inner.local_ip.clone();
-                        } else if rr.relay_server == self.inner.local_ip {
-                            rr.relay_server = self.get_relay_server(addr.ip(), addr_b.ip());
-                        }
+                    // The controller connects to the relay HBBS chose for the
+                    // attempt, never to one the target names.
+                    let relay_server = attempt.relay_server.clone();
+                    if relay_server.is_empty() {
+                        log::debug!("Drop relay response without a relay server");
+                        self.refuse_relay_to(addr_b).await;
+                        return false;
                     }
+                    let mut msg_out = RendezvousMessage::new();
+                    rr.relay_server = relay_server;
                     msg_out.set_relay_response(rr);
                     allow_err!(self.send_to_tcp_sync(msg_out, addr_b).await);
                 }
@@ -851,11 +1608,10 @@ impl RendezvousServer {
         let mut states = BytesMut::zeroed((peers.len() + 7) / 8);
         for (i, peer_id) in peers.iter().enumerate() {
             if let Some(peer) = self.pm.get_in_memory(peer_id).await {
-                let elapsed = peer.read().await.last_reg_time.elapsed().as_millis() as i32;
                 // bytes index from left to right
                 let states_idx = i / 8;
                 let bit_idx = 7 - i % 8;
-                if elapsed < REG_TIMEOUT {
+                if is_online(&*peer.read().await, REG_TIMEOUT as u128) {
                     states[states_idx] |= 0x01 << bit_idx;
                 }
             }
@@ -900,7 +1656,7 @@ impl RendezvousServer {
                 Ok(res) => res,
                 Err(err) => err,
             };
-            Self::send_register_pk_response(&tx, addr, response);
+            Self::send_register_pk_response(&tx, addr, response).await;
         });
         Ok(())
     }
@@ -914,16 +1670,19 @@ impl RendezvousServer {
         msg_out
     }
 
-    fn send_register_pk_response(
+    async fn send_register_pk_response(
         tx: &Sender,
         addr: SocketAddr,
         result: register_pk_response::Result,
     ) {
-        tx.send(Data::Msg(
-            Self::register_pk_response_msg(result).into(),
-            addr,
-        ))
-        .ok();
+        // The response queue is bounded: wait for space instead of dropping
+        // the one answer this registration owes its client.
+        let _ = tx
+            .send(Data::Msg(
+                Self::register_pk_response_msg(result).into(),
+                addr,
+            ))
+            .await;
     }
 
     /// Answer a rejection directly on the UDP socket.
@@ -997,105 +1756,127 @@ impl RendezvousServer {
         addr: SocketAddr,
         ws: bool,
     ) -> Result<register_pk_response::Result, register_pk_response::Result> {
+        validate_register_pk(&rk)?;
+        let ip = addr.ip().to_string();
+        // Explicit ID-change flow (`check_id`): it carries the old id and an
+        // empty pk. old_id == id is not a rename, it is a normal registration.
+        if !rk.old_id.is_empty() && rk.old_id != rk.id {
+            if rk.uuid.is_empty() {
+                return Err(INVALID_ID_FORMAT);
+            }
+            self.check_register_id(&rk.id, &ip, INVALID_ID_FORMAT)
+                .await?;
+            return match self
+                .pm
+                .rename(&rk.old_id, &rk.id, &rk.uuid, self.policy.as_ref())
+                .await
+            {
+                register_pk_response::Result::OK => Ok(register_pk_response::Result::OK),
+                res => Err(res),
+            };
+        }
         if rk.uuid.is_empty() || rk.pk.is_empty() {
             return Err(INVALID_ID_FORMAT);
         }
         let id = rk.id;
-        let ip = addr.ip().to_string();
+        // The IP rate limit already ran in `handle_register_pk`; only the id
+        // length contract is left here (the rename flow above applies the
+        // limiter itself because the wrapper skips empty-pk requests).
         if id.len() < 6 {
             return Err(UUID_MISMATCH);
         }
-        // Registration is one operation per id: serialize it on a per-id guard
-        // held across the identity check, persistence and publication. Different
-        // ids use different guards and stay independent. The guard is not the
-        // peer state lock: that one is only held for short in-memory sections
-        // below, never across the database write.
-        let _registration = self.pm.lock_registration(&id).await;
+        // Keep the entry alive while this registration is in flight: eviction
+        // must never drop a peer that is about to be registered.
+        let _pin = self.pm.pin_registration(&id);
         let peer = match self.pm.get_or(&id).await {
             Ok(peer) => peer,
-            Err(err) => {
-                log::error!("Failed to load peer {} from database: {}", id, err);
-                return Err(SERVER_ERROR);
-            }
+            Err(GetOrError::AtCapacity) => return Err(TOO_FREQUENT),
+            // The id's registration state could not be read: never answer as
+            // if the id were unregistered.
+            Err(GetOrError::Database) => return Err(SERVER_ERROR),
         };
-        // Short in-memory section: identity check and rate limit against the
-        // accepted state. The peer lock is released before any database await.
-        let (changed, ip_changed, prev_socket_addr) = {
-            let mut peer = peer.write().await;
-            let (changed, ip_changed) = if peer.uuid.is_empty() {
+        let (changed, ip_changed) = {
+            let peer = peer.read().await;
+            if peer.uuid.is_empty() {
                 (true, false)
             } else {
-                if peer.uuid == rk.uuid {
-                    if peer.info.ip != ip && peer.pk != rk.pk {
-                        log::warn!(
-                            "Peer {} ip/pk mismatch: {}/{:?} vs {}/{:?}",
-                            id,
-                            ip,
-                            rk.pk,
-                            peer.info.ip,
-                            peer.pk,
-                        );
-                        return Err(UUID_MISMATCH);
-                    }
-                } else {
+                if peer.uuid != rk.uuid {
+                    // Stock behavior, kept even for a managed registration: a
+                    // UUID change (reinstall, clone) is a new registration or
+                    // an explicitly authorized recovery, not continuity of the
+                    // old one. The client rotates its own id into a fresh
+                    // registration, which gets a new GUID; the old GUID row
+                    // keeps its assignment, and no pk or id of the old
+                    // registration is served to the new UUID.
                     log::warn!(
                         "Peer {} uuid mismatch: {:?} vs {:?}",
                         id,
                         rk.uuid,
                         peer.uuid
                     );
+                    drop(peer);
                     return Err(UUID_MISMATCH);
+                    //return Err(send_rk_res(socket, addr, UUID_MISMATCH).await);
                 }
+                // A changed key for the same identity is decided under the
+                // peer write lock in `update_pk`, together with the stock
+                // ip/pk rule. HBBS-local registration mutations are serialized
+                // there, but API-side assignment changes are not
+                // distributed-locked with HBBS: the policy answer is a
+                // snapshot, and the residual window is bounded and
+                // fail-closed.
                 let ip_changed = peer.info.ip != ip;
-                (
-                    peer.uuid != rk.uuid || peer.pk != rk.pk || ip_changed,
-                    ip_changed,
-                )
-            };
-            let mut req_pk = peer.reg_pk;
-            if req_pk.1.elapsed().as_secs() > 6 {
-                req_pk.0 = 0;
-            } else if req_pk.0 > 2 {
-                return Err(TOO_FREQUENT);
+                (peer.pk != rk.pk || ip_changed, ip_changed)
             }
-            req_pk.0 += 1;
-            req_pk.1 = Instant::now();
-            peer.reg_pk = req_pk;
-            (changed, ip_changed, peer.socket_addr)
         };
+        let mut req_pk = peer.read().await.reg_pk;
+        if req_pk.1.elapsed().as_secs() > 6 {
+            req_pk.0 = 0;
+        } else if req_pk.0 > 2 {
+            return Err(TOO_FREQUENT);
+            //return Err(send_rk_res(socket, addr, TOO_FREQUENT).await);
+        }
+        req_pk.0 += 1;
+        req_pk.1 = Instant::now();
+        peer.write().await.reg_pk = req_pk;
         if ip_changed {
-            let mut lock = IP_CHANGES.lock().await;
-            if let Some((tm, ips)) = lock.get_mut(&id) {
-                if tm.elapsed().as_secs() > IP_CHANGE_DUR {
-                    *tm = Instant::now();
-                    ips.clear();
-                    ips.insert(ip.clone(), 1);
-                } else if let Some(v) = ips.get_mut(&ip) {
-                    *v += 1;
-                } else {
-                    ips.insert(ip.clone(), 1);
-                }
-            } else {
-                lock.insert(
-                    id.clone(),
-                    (Instant::now(), HashMap::from([(ip.clone(), 1)])),
-                );
-            }
+            record_ip_change(&id, &ip).await;
         }
         if changed || ws {
             // Update peer info, fix online time not updating during TCP process.
-            // The registration guard keeps the identity decision above valid
-            // until the confirmed state is published.
-            match self
+            // The registration is only published after the database confirms it.
+            let res = self
                 .pm
-                .update_pk(id, &peer, addr, rk.uuid, rk.pk, ip, prev_socket_addr)
-                .await
-            {
-                register_pk_response::Result::OK => Ok(register_pk_response::Result::OK),
-                err => Err(err),
+                .update_pk(id, peer, addr, rk.uuid, rk.pk, ip, self.policy.as_ref())
+                .await;
+            if res != register_pk_response::Result::OK {
+                return Err(res);
             }
+        }
+        Ok(register_pk_response::Result::OK)
+        // let mut msg_out = RendezvousMessage::new();
+        // msg_out.set_register_pk_response(RegisterPkResponse {
+        //     result: register_pk_response::Result::OK.into(),
+        //     ..Default::default()
+        // });
+        // Ok(msg_out)
+    }
+
+    /// Registration id rules shared by normal registration and the rename
+    /// flow: minimum length, then the per-IP request limit. `malformed` is the
+    /// caller's contract for a too-short id (the stock flows differ).
+    async fn check_register_id(
+        &self,
+        id: &str,
+        ip: &str,
+        malformed: register_pk_response::Result,
+    ) -> Result<(), register_pk_response::Result> {
+        if id.len() < 6 {
+            Err(malformed)
+        } else if !self.check_ip_blocker(ip, id).await {
+            Err(TOO_FREQUENT)
         } else {
-            Ok(register_pk_response::Result::OK)
+            Ok(())
         }
     }
 
@@ -1103,6 +1884,12 @@ impl RendezvousServer {
     async fn update_addr(&mut self, id: String, socket_addr: SocketAddr) -> bool {
         let (request_pk, ip_change) = if let Some(old) = self.pm.get_in_memory(&id).await {
             let mut old = old.write().await;
+            // A persisted Disable/Enable must reach the cached registration
+            // within the bound, without a query per registration packet.
+            self.pm.refresh_status_locked(&id, &mut old).await;
+            // A RegisterPeer is evidence the device is alive even when it is
+            // disabled: presence is the registration contact, not admission.
+            self.pm.touch_last_seen(&id, &mut old).await;
             let ip = socket_addr.ip();
             let ip_change = if old.socket_addr.port() != 0 {
                 ip != old.socket_addr.ip()
@@ -1139,6 +1926,24 @@ impl RendezvousServer {
         // socket.send(&msg_out, socket_addr).await
     }
 
+    /// Refresh a cached registration's status within its bound and apply the
+    /// single admission predicate: persisted, fresh, enabled, key material.
+    /// `cached_only` keeps the stock "connected in memory" requirement used
+    /// when forwarding to a target.
+    async fn admitted_peer(&self, id: &str, cached_only: bool) -> Option<LockPeer> {
+        let peer = if cached_only {
+            self.pm.get_in_memory(id).await
+        } else {
+            self.pm.get(id).await
+        }?;
+        self.pm.refresh_status(id, &peer).await;
+        if is_online(&*peer.read().await, REG_TIMEOUT as u128) {
+            Some(peer)
+        } else {
+            None
+        }
+    }
+
     #[inline]
     async fn handle_hole_sent<'a>(
         &mut self,
@@ -1148,6 +1953,23 @@ impl RendezvousServer {
     ) -> ResultType<()> {
         // punch hole sent from B, tell A that B is ready to be connected
         let addr_a = AddrMangle::decode(&phs.socket_addr);
+        let Some(peer) = self.admitted_peer(&phs.id, false).await else {
+            // No stock failure field on this request: drop silently.
+            log::debug!("Drop punch hole sent for unadmitted peer {}", phs.id);
+            return Ok(());
+        };
+        let target_guid = peer.read().await.guid.clone();
+        // Only a reply to the controller's authorized punch/local request is
+        // answered.
+        if !self
+            .attempts
+            .lock()
+            .await
+            .punch_matches(addr_a, &phs.id, &target_guid, Instant::now())
+        {
+            log::debug!("Drop punch hole sent without an authorized attempt");
+            return Ok(());
+        }
         log::debug!(
             "{} punch hole response to {:?} from {:?}",
             if socket.is_none() { "TCP" } else { "UDP" },
@@ -1190,6 +2012,23 @@ impl RendezvousServer {
     ) -> ResultType<()> {
         // relay local addrs of B to A
         let addr_a = AddrMangle::decode(&la.socket_addr);
+        let Some(peer) = self.admitted_peer(&la.id, false).await else {
+            // No stock failure field on this request: drop silently.
+            log::debug!("Drop local addr for unadmitted peer {}", la.id);
+            return Ok(());
+        };
+        let target_guid = peer.read().await.guid.clone();
+        // Only a reply to the controller's authorized punch/local request is
+        // answered.
+        if !self
+            .attempts
+            .lock()
+            .await
+            .punch_matches(addr_a, &la.id, &target_guid, Instant::now())
+        {
+            log::debug!("Drop local addr without an authorized attempt");
+            return Ok(());
+        }
         log::debug!(
             "{} local addrs response to {:?} from {:?}",
             if socket.is_none() { "TCP" } else { "UDP" },
@@ -1246,8 +2085,7 @@ impl RendezvousServer {
                 });
                 return Ok((msg_out, None));
             } else if !jwt::SECRET.is_empty() {
-                let token = ph.token;
-                let token = jwt::verify_token(token.as_str());
+                let token = jwt::verify_token(ph.token.as_str());
                 if token.is_err() {
                     let mut msg_out = RendezvousMessage::new();
                     msg_out.set_punch_hole_response(PunchHoleResponse {
@@ -1259,30 +2097,54 @@ impl RendezvousServer {
                 }
             }
         }
+        // A presented token is verified on every path, not only under
+        // MUST_LOGIN: an invalid or expired token is never downgraded to an
+        // anonymous request.
+        let operator_id = match verified_operator(&ph.token) {
+            Ok(operator_id) => operator_id,
+            Err(()) => {
+                let mut msg_out = RendezvousMessage::new();
+                msg_out.set_punch_hole_response(PunchHoleResponse {
+                    // Prompt to re-login
+                    other_failure: String::from("Token error, please log out and log back in!"),
+                    ..Default::default()
+                });
+                return Ok((msg_out, None));
+            }
+        };
+        let token = if ph.token.is_empty() {
+            None
+        } else {
+            Some(ph.token.as_str())
+        };
         let id = ph.id;
         // punch hole request from A, relay to B,
         // check if in same intranet first,
         // fetch local addrs if in same intranet.
         // because punch hole won't work if in the same intranet,
         // all routers will drop such self-connections.
-        let peer = match self.pm.get(&id).await {
-            Ok(peer) => peer,
-            Err(err) => {
-                log::error!("Failed to load peer {} from database: {}", id, err);
+        if let Some(peer) = self.pm.get(&id).await {
+            // A persisted Disable/Enable must reach this cached registration
+            // within the bound before deciding to punch or relay.
+            self.pm.refresh_status(&id, &peer).await;
+            let (online, disabled, peer_addr, guid) = {
+                let r = peer.read().await;
+                (
+                    is_online(&r, REG_TIMEOUT as u128),
+                    r.is_disabled(),
+                    r.socket_addr,
+                    r.guid.clone(),
+                )
+            };
+            if disabled {
                 let mut msg_out = RendezvousMessage::new();
                 msg_out.set_punch_hole_response(PunchHoleResponse {
-                    other_failure: String::from("Server database error, please retry!"),
+                    other_failure: String::from("Peer is disabled."),
                     ..Default::default()
                 });
                 return Ok((msg_out, None));
             }
-        };
-        if let Some(peer) = peer {
-            let (elapsed, peer_addr) = {
-                let r = peer.read().await;
-                (r.last_reg_time.elapsed().as_millis() as i32, r.socket_addr)
-            };
-            if elapsed >= REG_TIMEOUT {
+            if !online {
                 let mut msg_out = RendezvousMessage::new();
                 msg_out.set_punch_hole_response(PunchHoleResponse {
                     failure: punch_hole_response::Failure::OFFLINE.into(),
@@ -1290,6 +2152,34 @@ impl RendezvousServer {
                 });
                 return Ok((msg_out, None));
             }
+            // One semantic decision for the connection: target registration,
+            // subject (verified session or anonymous), route and token. A deny
+            // and an unavailable policy are the same refusal, and nothing
+            // about the target is disclosed before an allow.
+            if !matches!(
+                self.policy
+                    .admission(&guid, operator_id, AdmissionRoute::Punch, token)
+                    .await,
+                Some(decision) if decision.is_allowed()
+            ) {
+                log::debug!("Punch hole request for {} not permitted", id);
+                return Ok((punch_not_permitted(), None));
+            }
+            // Authorize the target's PunchHoleSent/LocalAddr reply for this
+            // controller.
+            self.attempts.lock().await.record(
+                Attempt {
+                    controller: addr,
+                    target_id: id.clone(),
+                    target_guid: guid,
+                    target_addr: peer_addr,
+                    route: AdmissionRoute::Punch,
+                    relay_uuid: String::new(),
+                    relay_server: String::new(),
+                    expires: Instant::now() + ATTEMPT_TTL,
+                },
+                Instant::now(),
+            );
             let mut msg_out = RendezvousMessage::new();
             let peer_is_lan = self.is_lan(peer_addr);
             let is_lan = self.is_lan(addr);
@@ -1366,6 +2256,24 @@ impl RendezvousServer {
         Ok(())
     }
 
+    /// Deliver a control message to the consumer loop, applying backpressure
+    /// to connection tasks instead of letting the queue grow.
+    async fn send_data(&self, data: Data) {
+        if self.tx.send(data).await.is_err() {
+            log::debug!("rendezvous control queue closed");
+        }
+    }
+
+    /// Non-blocking variant for the consumer loop itself: awaiting on its own
+    /// queue would deadlock when the queue is full.
+    fn try_send_data(&self, data: Data) {
+        match self.tx.try_send(data) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => DATA_DROPS.record(),
+            Err(mpsc::error::TrySendError::Closed(_)) => {}
+        }
+    }
+
     #[inline]
     async fn send_to_tcp(&mut self, msg: RendezvousMessage, addr: SocketAddr) {
         let mut tcp = self.tcp_punch.lock().await.remove(&try_into_v4(addr));
@@ -1392,6 +2300,27 @@ impl RendezvousServer {
         Ok(())
     }
 
+    /// Refuse one relay request on the controller's sink. The response carries
+    /// only a generic reason: no uuid, socket address or key is disclosed
+    /// before an allow.
+    async fn refuse_relay(&mut self, sink: &mut Option<Sink>, addr: SocketAddr) {
+        if let Some(sink) = sink.take() {
+            self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
+        }
+        self.refuse_relay_to(addr).await;
+    }
+
+    /// Refuse one relay reply to the controller with the same generic reason.
+    /// The sink, if any, is consumed by the send.
+    async fn refuse_relay_to(&mut self, addr: SocketAddr) {
+        let mut msg_out = RendezvousMessage::new();
+        msg_out.set_relay_response(RelayResponse {
+            refuse_reason: String::from("Connection not permitted"),
+            ..Default::default()
+        });
+        allow_err!(self.send_to_tcp_sync(msg_out, addr).await);
+    }
+
     #[inline]
     async fn handle_tcp_punch_hole_request(
         &mut self,
@@ -1406,7 +2335,7 @@ impl RendezvousServer {
             if let Some(s) = sink.as_mut() {
                 s.send(&msg).await;
             } else {
-                self.tx.send(Data::Msg(msg.into(), addr))?;
+                self.send_data(Data::Msg(msg.into(), addr)).await;
             }
         } else {
             self.send_to_tcp_sync(msg, addr).await?;
@@ -1422,44 +2351,19 @@ impl RendezvousServer {
         key: &str,
     ) -> ResultType<()> {
         let (msg, to_addr) = self.handle_punch_hole_request(addr, ph, key, false).await?;
-        self.tx.send(Data::Msg(
+        self.try_send_data(Data::Msg(
             msg.into(),
             match to_addr {
                 Some(addr) => addr,
                 None => addr,
             },
-        ))?;
+        ));
         Ok(())
     }
 
     async fn check_ip_blocker(&self, ip: &str, id: &str) -> bool {
         let mut lock = IP_BLOCKER.lock().await;
-        let now = Instant::now();
-        if let Some(old) = lock.get_mut(ip) {
-            let counter = &mut old.0;
-            if counter.1.elapsed().as_secs() > IP_BLOCK_DUR {
-                counter.0 = 0;
-            } else if counter.0 > 30 {
-                return false;
-            }
-            counter.0 += 1;
-            counter.1 = now;
-
-            let counter = &mut old.1;
-            let is_new = counter.0.get(id).is_none();
-            if counter.1.elapsed().as_secs() > DAY_SECONDS {
-                counter.0.clear();
-            } else if counter.0.len() > 300 {
-                return !is_new;
-            }
-            if is_new {
-                counter.0.insert(id.to_owned());
-            }
-            counter.1 = now;
-        } else {
-            lock.insert(ip.to_owned(), ((0, now), (Default::default(), now)));
-        }
-        true
+        ip_blocker_allow(&mut lock, ip, id, Instant::now(), max_tracked_ips())
     }
 
     fn set_relay_servers(&mut self, relay_servers: Vec<String>) {
@@ -1467,31 +2371,193 @@ impl RendezvousServer {
         self.relay_servers = self.relay_servers0.clone();
     }
 
+    fn get_relay_server(&self, pa: IpAddr, pb: IpAddr) -> String {
+        self.select_relay_server(pa, pb).server
+    }
+
     fn parse_relay_servers(&mut self, relay_servers: &str) {
         self.relay_servers_configured = relay_servers.to_owned();
         self.set_relay_servers(get_servers(relay_servers, "relay-servers"));
     }
 
-    fn get_relay_server(&self, _pa: IpAddr, _pb: IpAddr) -> String {
-        if self.relay_servers.is_empty() {
-            return "".to_owned();
-        } else if self.relay_servers.len() == 1 {
-            return self.relay_servers[0].clone();
-        }
-        let i = ROTATION_RELAY_SERVER.fetch_add(1, Ordering::SeqCst) % self.relay_servers.len();
-        self.relay_servers[i].clone()
+    /// Select one reachable relay for an attempt and attribute it to its
+    /// stable node identity.
+    fn select_relay_server(&self, _pa: IpAddr, _pb: IpAddr) -> RelaySelection {
+        let reachable = &self.relay_servers;
+        let server = if reachable.is_empty() {
+            String::new()
+        } else if reachable.len() == 1 {
+            reachable[0].clone()
+        } else {
+            let index = ROTATION_RELAY_SERVER.fetch_add(1, Ordering::SeqCst) % reachable.len();
+            reachable[index].clone()
+        };
+        self.relay_selection(server)
     }
 
-    async fn check_cmd(&self, cmd: &str) -> String {
+    /// Stable node identity of one selected relay: its unique position in the
+    /// configured relay list and that list's length.
+    ///
+    /// The configured list only changes on operator action, so a reachability
+    /// change can only lower utilization, never raise a node's share while
+    /// pairs admitted under a larger share still hold their scope counters.
+    /// An entry absent from the configured list (or ambiguous because of
+    /// duplicates) is unattributable: `index == nodes`, and
+    /// [`RelaySelection::channel_share`] refuses it when a cap is present.
+    fn relay_selection(&self, server: String) -> RelaySelection {
+        let configured = self.relay_servers0.as_slice();
+        RelaySelection {
+            index: unique_index(configured, |entry| entry == server).unwrap_or(configured.len()),
+            server,
+            nodes: configured.len(),
+        }
+    }
+
+    /// The relay a LAN client is told to use: this host's own address. Its
+    /// node identity is resolved from the configured list, so the share
+    /// partition stays exact across reachability changes.
+    ///
+    /// The entry at that index must be the one whose command port receives
+    /// the grant: the grant always dials the local command port derived from
+    /// `local_ip`, so an entry with another port is a different relay. The
+    /// port therefore identifies the entry; when several configured entries
+    /// share it, the host must disambiguate. An address with no such unique
+    /// entry has no provable share ([`RelaySelection::channel_share`] returns
+    /// `None`).
+    fn lan_relay_selection(&self) -> RelaySelection {
+        let server = self.inner.local_ip.clone();
+        let configured = self.relay_servers0.as_slice();
+        let index = match relay_command_port(&server) {
+            Some(port) => unique_index(configured, |entry| {
+                relay_host(entry) == relay_host(&server) && relay_command_port(entry) == Some(port)
+            })
+            .or_else(|| unique_index(configured, |entry| relay_command_port(entry) == Some(port)))
+            .unwrap_or(configured.len()),
+            // No grant destination, no provable node.
+            None => configured.len(),
+        };
+        RelaySelection {
+            server,
+            index,
+            nodes: configured.len(),
+        }
+    }
+
+    /// Deliver one relay grant to the command port of the local HBBR. HBBR
+    /// refuses to pair without it, so every failure means the relay attempt
+    /// must be refused (fail closed).
+    ///
+    /// Admission correlation requires HBBS and HBBR to share a host/loopback
+    /// namespace, as in the shipped single-image deployment. The advertised
+    /// relay hostname is what clients are told and is deliberately not
+    /// resolved or required to be loopback: the grant always dials
+    /// `127.0.0.1` on the chosen entry's port (see [`relay_command_port`]).
+    /// With HBBR on another node the push reaches only the local command port
+    /// (or nothing) and the attempt fails closed; correlating a remote HBBR
+    /// would need a wire/contract change. The command channel is the relay
+    /// listener itself, gated to loopback and already trusting local
+    /// processes; the grant travels in plaintext over that local surface.
+    /// See api/README.md and docs/DEPLOYMENT.md.
+    async fn push_relay_grant(
+        relay_server: &str,
+        uuid: &str,
+        target_guid: &[u8],
+        subject_id: u32,
+        commercial: Option<&RelayCommercial>,
+    ) -> Result<(), GrantPushError> {
+        // Validate before formatting: the uuid comes from a client and must
+        // not inject command tokens.
+        let uuid =
+            crate::command_line::parse_relay_uuid(uuid).map_err(|_| GrantPushError::InvalidUuid)?;
+        if target_guid.len() != 16 {
+            return Err(GrantPushError::InvalidTargetGuid);
+        }
+        if relay_server.trim().is_empty() {
+            log::warn!("relay grant: no relay server configured; refusing the relay attempt");
+            return Err(GrantPushError::NoRelayServer);
+        }
+        let Some(port) = relay_command_port(relay_server) else {
+            log::warn!(
+                "relay grant: relay server {:?} has an unusable port; refusing the relay attempt",
+                relay_server
+            );
+            return Err(GrantPushError::InvalidRelayAddress);
+        };
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        log::debug!(
+            "relay grant: dialing local command port {} for advertised relay {}",
+            addr,
+            relay_server
+        );
+        let mut command = format!(
+            "relay-grant {} {} {}",
+            uuid,
+            bin2hex(target_guid),
+            subject_id
+        );
+        if let Some(commercial) = commercial {
+            match grant_context_fields(commercial) {
+                Some(fields) => {
+                    command.push(' ');
+                    command.push_str(&fields);
+                }
+                // Never refuse a relay the legacy grammar allowed: a context
+                // that cannot be represented is dropped, not turned into a
+                // denial. HBBR then applies no commercial cap.
+                None => log::warn!(
+                    "relay grant: commercial context is not representable; sending the legacy grant"
+                ),
+            }
+        }
+        command.push('\n');
+        let push = async {
+            let mut stream = TcpStream::connect(addr)
+                .await
+                .map_err(|_| GrantPushError::Unreachable)?;
+            stream
+                .write_all(command.as_bytes())
+                .await
+                .map_err(|_| GrantPushError::Unreachable)?;
+            let mut answer = Vec::with_capacity(MAX_GRANT_ANSWER_BYTES);
+            let mut buf = [0u8; MAX_GRANT_ANSWER_BYTES];
+            loop {
+                let n = stream
+                    .read(&mut buf)
+                    .await
+                    .map_err(|_| GrantPushError::Unreachable)?;
+                if n == 0 {
+                    break;
+                }
+                if answer.len() + n > MAX_GRANT_ANSWER_BYTES {
+                    return Err(GrantPushError::Rejected);
+                }
+                answer.extend_from_slice(&buf[..n]);
+            }
+            if answer == b"OK" {
+                Ok(())
+            } else {
+                Err(GrantPushError::Rejected)
+            }
+        };
+        match timeout(GRANT_PUSH_TIMEOUT_MS, push).await {
+            Ok(result) => result,
+            Err(_) => Err(GrantPushError::Unreachable),
+        }
+    }
+
+    async fn check_cmd(&self, cmd: &[u8]) -> String {
         use std::fmt::Write as _;
 
-        let mut res = "".to_owned();
-        let mut fds = cmd.trim().split(' ');
-        match fds.next() {
-            Some("h") => {
+        let Ok(command) = parse_id_command_bytes(cmd) else {
+            return String::new();
+        };
+        let mut res = String::new();
+        match command {
+            IdCommand::Help => {
                 res = format!(
-                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
                     "relay-servers(rs) <separated by ,>",
+                    "relay-config(rsc)",
                     "reload-geo(rg)",
                     "ip-blocker(ib) [<ip>|<number>] [-]",
                     "ip-changes(ic) [<id>|<number>] [-]",
@@ -1499,9 +2565,28 @@ impl RendezvousServer {
                     "test-geo(tg) <ip1> <ip2>",
                     "must-login(ml) [Y|N]",
                     "peer-counts",
+                    "peer-status <guid> <0|1>",
+                    "peer-delete <guid>",
+                    "metrics",
+                    "limits(l)",
                 )
             }
-            Some("relay-config" | "rsc") => {
+            IdCommand::RelayServers(Some(rs)) => {
+                if std::env::var("DESKFORGE_DOMAIN")
+                    .unwrap_or_default()
+                    .is_empty()
+                {
+                    self.send_data(Data::RelayServers0(rs.to_owned())).await;
+                } else {
+                    res = "Relay configuration is managed by standalone deployment".to_owned();
+                }
+            }
+            IdCommand::RelayServers(None) => {
+                for ip in self.relay_servers.iter() {
+                    let _ = writeln!(res, "{ip}");
+                }
+            }
+            IdCommand::RelayConfig => {
                 let servers: Vec<&str> = self
                     .relay_servers_configured
                     .split(',')
@@ -1515,33 +2600,38 @@ impl RendezvousServer {
                 })
                 .to_string();
             }
-            Some("relay-servers" | "rs") => {
-                if let Some(rs) = fds.next() {
-                    if std::env::var("DESKFORGE_DOMAIN")
-                        .unwrap_or_default()
-                        .is_empty()
-                    {
-                        self.tx.send(Data::RelayServers0(rs.to_owned())).ok();
-                    } else {
-                        res = "Relay configuration is managed by standalone deployment".to_owned();
-                    }
-                } else {
-                    for ip in self.relay_servers.iter() {
-                        let _ = writeln!(res, "{ip}");
-                    }
-                }
-            }
-            Some("ip-blocker" | "ib") => {
+            IdCommand::IpBlocker(command) => {
                 let mut lock = IP_BLOCKER.lock().await;
                 lock.retain(|&_, (a, b)| {
                     a.1.elapsed().as_secs() <= IP_BLOCK_DUR
                         || b.1.elapsed().as_secs() <= DAY_SECONDS
                 });
                 res = format!("{}\n", lock.len());
-                let ip = fds.next();
-                let mut start = ip.map(|x| x.parse::<i32>().unwrap_or(-1)).unwrap_or(-1);
-                if start < 0 {
-                    if let Some(ip) = ip {
+                match command {
+                    IpBlockerCommand::List(start) => {
+                        let mut it = lock.iter();
+                        for i in 0..(start + 10) {
+                            let x = it.next();
+                            if x.is_none() {
+                                break;
+                            }
+                            if i < start {
+                                continue;
+                            }
+                            if let Some((ip, (a, b))) = x {
+                                let _ = writeln!(
+                                    res,
+                                    "{}: {}/{}s {}/{}s",
+                                    ip,
+                                    a.0,
+                                    a.1.elapsed().as_secs(),
+                                    b.0.len(),
+                                    b.1.elapsed().as_secs()
+                                );
+                            }
+                        }
+                    }
+                    IpBlockerCommand::Ip(ip, remove) => {
                         if let Some((a, b)) = lock.get(ip) {
                             let _ = writeln!(
                                 res,
@@ -1552,100 +2642,57 @@ impl RendezvousServer {
                                 b.1.elapsed().as_secs()
                             );
                         }
-                        if fds.next() == Some("-") {
+                        if remove {
                             lock.remove(ip);
-                        }
-                    } else {
-                        start = 0;
-                    }
-                }
-                if start >= 0 {
-                    let mut it = lock.iter();
-                    for i in 0..(start + 10) {
-                        let x = it.next();
-                        if x.is_none() {
-                            break;
-                        }
-                        if i < start {
-                            continue;
-                        }
-                        if let Some((ip, (a, b))) = x {
-                            let _ = writeln!(
-                                res,
-                                "{}: {}/{}s {}/{}s",
-                                ip,
-                                a.0,
-                                a.1.elapsed().as_secs(),
-                                b.0.len(),
-                                b.1.elapsed().as_secs()
-                            );
                         }
                     }
                 }
             }
-            Some("ip-changes" | "ic") => {
+            IdCommand::IpChanges(command) => {
                 let mut lock = IP_CHANGES.lock().await;
                 lock.retain(|&_, v| v.0.elapsed().as_secs() < IP_CHANGE_DUR_X2 && v.1.len() > 1);
                 res = format!("{}\n", lock.len());
-                let id = fds.next();
-                let mut start = id.map(|x| x.parse::<i32>().unwrap_or(-1)).unwrap_or(-1);
-                if !(0..=10_000_000).contains(&start) {
-                    if let Some(id) = id {
+                match command {
+                    IpChangesCommand::List(start) => {
+                        let mut it = lock.iter();
+                        for i in 0..(start + 10) {
+                            let x = it.next();
+                            if x.is_none() {
+                                break;
+                            }
+                            if i < start {
+                                continue;
+                            }
+                            if let Some((id, (tm, ips))) = x {
+                                let _ =
+                                    writeln!(res, "{}: {}s {:?}", id, tm.elapsed().as_secs(), ips,);
+                            }
+                        }
+                    }
+                    IpChangesCommand::Peer(id, remove) => {
                         if let Some((tm, ips)) = lock.get(id) {
                             let _ = writeln!(res, "{}s {:?}", tm.elapsed().as_secs(), ips);
                         }
-                        if fds.next() == Some("-") {
+                        if remove {
                             lock.remove(id);
                         }
-                    } else {
-                        start = 0;
-                    }
-                }
-                if start >= 0 {
-                    let mut it = lock.iter();
-                    for i in 0..(start + 10) {
-                        let x = it.next();
-                        if x.is_none() {
-                            break;
-                        }
-                        if i < start {
-                            continue;
-                        }
-                        if let Some((id, (tm, ips))) = x {
-                            let _ = writeln!(res, "{}: {}s {:?}", id, tm.elapsed().as_secs(), ips,);
-                        }
                     }
                 }
             }
-            Some("always-use-relay" | "aur") => {
-                if let Some(rs) = fds.next() {
-                    if rs.to_uppercase() == "Y" {
-                        ALWAYS_USE_RELAY.store(true, Ordering::SeqCst);
-                    } else {
-                        ALWAYS_USE_RELAY.store(false, Ordering::SeqCst);
-                    }
-                } else {
-                    let _ = writeln!(
-                        res,
-                        "ALWAYS_USE_RELAY: {:?}",
-                        ALWAYS_USE_RELAY.load(Ordering::SeqCst)
-                    );
-                }
+            IdCommand::AlwaysUseRelay(Some(value)) => {
+                ALWAYS_USE_RELAY.store(value, Ordering::SeqCst);
             }
-            Some("test-geo" | "tg") => {
-                if let Some(rs) = fds.next() {
-                    if let Ok(a) = rs.parse::<IpAddr>() {
-                        if let Some(rs) = fds.next() {
-                            if let Ok(b) = rs.parse::<IpAddr>() {
-                                res = format!("{:?}", self.get_relay_server(a, b));
-                            }
-                        } else {
-                            res = format!("{:?}", self.get_relay_server(a, a));
-                        }
-                    }
-                }
+            IdCommand::AlwaysUseRelay(None) => {
+                let _ = writeln!(
+                    res,
+                    "ALWAYS_USE_RELAY: {:?}",
+                    ALWAYS_USE_RELAY.load(Ordering::SeqCst)
+                );
             }
-            Some("peer-counts") => {
+            IdCommand::TestGeo(a, b) => {
+                res = format!("{:?}", self.get_relay_server(a, b.unwrap_or(a)));
+            }
+            IdCommand::PeerCounts => {
                 let online = self.pm.online_count(REG_TIMEOUT as u128).await;
                 match self.pm.db.count_peers().await {
                     Ok(registered) => {
@@ -1654,32 +2701,248 @@ impl RendezvousServer {
                     Err(err) => log::error!("peer-counts: {}", err),
                 }
             }
-            Some("must-login" | "ml") => {
-                if let Some(rs) = fds.next() {
-                    if rs.to_uppercase() == "Y" {
-                        MUST_LOGIN.store(true, Ordering::SeqCst);
-                    } else {
-                        MUST_LOGIN.store(false, Ordering::SeqCst);
+            IdCommand::Metrics => {
+                // Aggregate counters only: no peer id, IP or UUID is exported.
+                // Each value is read under a brief lock or a relaxed atomic
+                // load; no lock is held across an await.
+                let snapshot = admission().snapshot();
+                let peers_in_memory = self.pm.in_memory_count().await;
+                let online_peers = self.pm.online_count(REG_TIMEOUT as u128).await;
+                let ip_blocker_entries = IP_BLOCKER.lock().await.len();
+                let ip_changes_entries = IP_CHANGES.lock().await.len();
+                let registered_peers = match self.pm.db.count_peers().await {
+                    Ok(count) => Some(count),
+                    Err(err) => {
+                        // Unknown is omitted, never reported as zero.
+                        log::debug!("metrics: registered peers unavailable: {}", err);
+                        None
                     }
-                } else {
-                    let _ = writeln!(res, "MUST_LOGIN: {:?}", MUST_LOGIN.load(Ordering::SeqCst));
+                };
+                let mut metrics = serde_json::Map::new();
+                metrics.insert("version".into(), crate::version::VERSION.into());
+                if let Some(uptime) = uptime_secs() {
+                    metrics.insert("uptime_secs".into(), uptime.into());
+                }
+                metrics.insert("connections".into(), (snapshot.connections as u64).into());
+                metrics.insert(
+                    "connections_limit".into(),
+                    (snapshot.limits.max_connections as u64).into(),
+                );
+                metrics.insert(
+                    "per_ip_entries".into(),
+                    (snapshot.per_ip.len() as u64).into(),
+                );
+                metrics.insert(
+                    "per_ip_limit".into(),
+                    (snapshot.limits.max_connections_per_ip as u64).into(),
+                );
+                metrics.insert("peers_in_memory".into(), (peers_in_memory as u64).into());
+                metrics.insert(
+                    "peers_in_memory_limit".into(),
+                    (self.pm.max_peers() as u64).into(),
+                );
+                if let Some(registered_peers) = registered_peers {
+                    metrics.insert("registered_peers".into(), registered_peers.into());
+                }
+                metrics.insert("online_peers".into(), (online_peers as u64).into());
+                metrics.insert(
+                    "ip_blocker_entries".into(),
+                    (ip_blocker_entries as u64).into(),
+                );
+                metrics.insert(
+                    "ip_changes_entries".into(),
+                    (ip_changes_entries as u64).into(),
+                );
+                metrics.insert("ip_tracked_limit".into(), (max_tracked_ips() as u64).into());
+                metrics.insert(
+                    "data_queue_capacity".into(),
+                    (self.tx.max_capacity() as u64).into(),
+                );
+                metrics.insert(
+                    "data_queue_drops".into(),
+                    (DATA_DROPS.total() as u64).into(),
+                );
+                metrics.insert(
+                    "punch_tasks_limit".into(),
+                    (MAX_CONCURRENT_PUNCH_TASKS as u64).into(),
+                );
+                metrics.insert(
+                    "punch_tasks_available".into(),
+                    (PUNCH_GATE.available() as u64).into(),
+                );
+                metrics.insert("punch_drops".into(), (PUNCH_DROPS.total() as u64).into());
+                metrics.insert(
+                    "admission_rejections".into(),
+                    (ADMISSION_REJECTIONS.total() as u64).into(),
+                );
+                metrics.insert(
+                    "peer_map_rejections".into(),
+                    (PEER_MAP_REJECTIONS.total() as u64).into(),
+                );
+                metrics.insert(
+                    "registered_peer_rejections".into(),
+                    (REGISTERED_PEER_REJECTIONS.total() as u64).into(),
+                );
+                metrics.insert(
+                    "must_login".into(),
+                    MUST_LOGIN.load(Ordering::SeqCst).into(),
+                );
+                metrics.insert(
+                    "always_use_relay".into(),
+                    ALWAYS_USE_RELAY.load(Ordering::SeqCst).into(),
+                );
+                // Exactly one line: the Go command channel is plain text.
+                res = format!("{}\n", serde_json::Value::Object(metrics));
+            }
+            IdCommand::Limits => {
+                let snapshot = admission().snapshot();
+                let _ = writeln!(
+                    res,
+                    "connections: {}/{}",
+                    snapshot.connections, snapshot.limits.max_connections
+                );
+                let _ = writeln!(
+                    res,
+                    "per-ip limit: {}",
+                    snapshot.limits.max_connections_per_ip
+                );
+                for (ip, count) in snapshot.per_ip.iter().take(20) {
+                    let _ = writeln!(res, "  {}: {}", ip, count);
+                }
+                if snapshot.per_ip.len() > 20 {
+                    let _ = writeln!(res, "  ... {} more", snapshot.per_ip.len() - 20);
                 }
             }
-            _ => {}
+            IdCommand::PeerGet(command) => {
+                res = match command {
+                    PeerGetCommand::Id(id) => self.peer_get_by_id(id).await,
+                    PeerGetCommand::Guid(guid) => self.peer_get_by_guid(&guid).await,
+                }
+            }
+            IdCommand::PeerList(command) => {
+                res = match self.peer_list_page(command.offset, command.limit).await {
+                    Ok(page) => page,
+                    Err(err) => {
+                        log::error!("peer-list: {}", err);
+                        "SERVER_ERROR".to_owned()
+                    }
+                }
+            }
+            IdCommand::PeerStatus { guid, disabled } => {
+                res = self.peer_set_status(&guid, disabled).await;
+            }
+            IdCommand::PeerDelete(guid) => {
+                res = self.peer_delete(&guid).await;
+            }
+            IdCommand::MustLogin(Some(value)) => {
+                MUST_LOGIN.store(value, Ordering::SeqCst);
+            }
+            IdCommand::MustLogin(None) => {
+                let _ = writeln!(res, "MUST_LOGIN: {:?}", MUST_LOGIN.load(Ordering::SeqCst));
+            }
         }
         res
+    }
+
+    async fn peer_get_by_id(&self, id: &str) -> String {
+        self.peer_get(self.pm.db.get_peer_record(id).await).await
+    }
+
+    async fn peer_get_by_guid(&self, guid: &[u8]) -> String {
+        self.peer_get(self.pm.db.get_peer_record_by_guid(guid).await)
+            .await
+    }
+
+    /// Persist a status change and mirror it into the cached registration so
+    /// admission reflects it immediately. `OK` is returned only for a
+    /// confirmed database change.
+    async fn peer_set_status(&self, guid: &[u8], disabled: bool) -> String {
+        let status = if disabled { 1 } else { 0 };
+        match self.pm.db.set_peer_status_by_guid(guid, Some(status)).await {
+            Ok(PeerLifecycleOutcome::Applied) => {
+                self.pm.apply_cached_status(guid, Some(status)).await;
+                "OK".to_owned()
+            }
+            Ok(PeerLifecycleOutcome::NotFound) => "NOT_FOUND".to_owned(),
+            Err(err) => {
+                log::error!("peer-status: {}", err);
+                "SERVER_ERROR".to_owned()
+            }
+        }
+    }
+
+    /// Delete the persisted registration and drop its cached peer. `OK` is
+    /// returned only for a confirmed database change; a later registration
+    /// starts a fresh identity.
+    async fn peer_delete(&self, guid: &[u8]) -> String {
+        match self.pm.db.delete_peer_by_guid(guid).await {
+            Ok(PeerLifecycleOutcome::Applied) => {
+                self.pm.remove_cached_by_guid(guid).await;
+                "OK".to_owned()
+            }
+            Ok(PeerLifecycleOutcome::NotFound) => "NOT_FOUND".to_owned(),
+            Err(err) => {
+                log::error!("peer-delete: {}", err);
+                "SERVER_ERROR".to_owned()
+            }
+        }
+    }
+
+    async fn peer_get(&self, result: ResultType<Option<PeerRecord>>) -> String {
+        match result {
+            Ok(Some(record)) => {
+                let online = self
+                    .pm
+                    .is_peer_online(&record.id, REG_TIMEOUT as u128)
+                    .await;
+                match serde_json::to_string(&peer_registration_json(&record, online)) {
+                    Ok(json) => json,
+                    Err(err) => {
+                        log::error!("peer-get: {}", err);
+                        "SERVER_ERROR".to_owned()
+                    }
+                }
+            }
+            Ok(None) => "NOT_FOUND".to_owned(),
+            Err(err) => {
+                log::error!("peer-get: {}", err);
+                "SERVER_ERROR".to_owned()
+            }
+        }
+    }
+
+    async fn peer_list_page(&self, offset: u32, limit: u32) -> ResultType<String> {
+        let total = self.pm.db.count_peers().await?;
+        let online = self.pm.online_count(REG_TIMEOUT as u128).await;
+        let records = self.pm.db.list_peer_records(offset, limit).await?;
+        let mut items = Vec::with_capacity(records.len());
+        for record in records {
+            let is_online = self
+                .pm
+                .is_peer_online(&record.id, REG_TIMEOUT as u128)
+                .await;
+            items.push(peer_registration_json(&record, is_online));
+        }
+        Ok(serde_json::to_string(&PeerRegistrationPageJson {
+            total,
+            online,
+            offset,
+            limit,
+            items,
+        })?)
     }
 
     async fn handle_listener2(&self, stream: TcpStream, addr: SocketAddr) {
         let mut rs = self.clone();
         let ip = try_into_v4(addr).ip();
         if ip.is_loopback() {
+            // The loopback admin CLI on the NAT port is exempt from admission.
             tokio::spawn(async move {
                 let mut stream = stream;
                 let mut buffer = [0; 1024];
                 if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                     if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
-                        let res = rs.check_cmd(data).await;
+                        let res = rs.check_cmd(data.as_bytes()).await;
                         if let Err(e) = stream.write_all(res.as_bytes()).await {
                             log::warn!("Failed to write ID server command response: {}", e);
                         }
@@ -1688,9 +2951,29 @@ impl RendezvousServer {
             });
             return;
         }
+        let admission = admission();
+        let connection = match admission.try_connection() {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, "nat");
+                return;
+            }
+        };
+        let ip_guard = match admission.try_ip(ip) {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, "nat");
+                return;
+            }
+        };
         let mut stream = FramedStream::from(stream, addr);
         stream.codec_mut().set_max_packet_length(self.max_message);
+        stream.set_send_timeout(SEND_TIMEOUT_MS);
         tokio::spawn(async move {
+            let _admission = ConnectionAdmission {
+                _connection: connection,
+                _ip: ip_guard,
+            };
             let mut stream = stream;
             if let Some(Ok(bytes)) = stream.next_timeout(30_000).await {
                 if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
@@ -1715,10 +2998,39 @@ impl RendezvousServer {
 
     async fn handle_listener(&self, stream: TcpStream, addr: SocketAddr, key: &str, ws: bool) {
         log::debug!("Tcp connection from {:?}, ws: {}", addr, ws);
+        let admission = admission();
+        let kind = if ws { "ws" } else { "tcp" };
+        let connection = match admission.try_connection() {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, kind);
+                return;
+            }
+        };
+        let ip = match admission.try_ip(try_into_v4(addr).ip()) {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, kind);
+                return;
+            }
+        };
         let mut rs = self.clone();
         let key = key.to_owned();
         tokio::spawn(async move {
-            allow_err!(rs.handle_listener_inner(stream, addr, &key, ws).await);
+            allow_err!(
+                rs.handle_listener_inner(
+                    stream,
+                    addr,
+                    &key,
+                    ws,
+                    admission,
+                    ConnectionAdmission {
+                        _connection: connection,
+                        _ip: ip,
+                    },
+                )
+                .await
+            );
         });
     }
 
@@ -1729,28 +3041,52 @@ impl RendezvousServer {
         mut addr: SocketAddr,
         key: &str,
         ws: bool,
+        admission: Arc<Admission>,
+        admission_guards: ConnectionAdmission,
     ) -> ResultType<()> {
         let mut sink;
         if ws {
             use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+            let peer_ip = try_into_v4(addr).ip();
+            // The callback mutably borrows `addr`, so log through a copy.
+            let upgrade_addr = addr;
             let callback = |req: &Request, response: Response| {
-                let headers = req.headers();
-                let real_ip = headers
-                    .get("X-Real-IP")
-                    .or_else(|| headers.get("X-Forwarded-For"))
-                    .and_then(|header_value| header_value.to_str().ok());
-                if let Some(ip) = real_ip.and_then(|ip| ip.parse().ok()) {
+                // Only a configured reverse proxy may speak for the client.
+                if let Some(ip) = forwarded_client_ip(peer_ip, req.headers()) {
                     addr.set_ip(ip);
                 }
                 Ok(response)
             };
-            let ws_stream = crate::common::accept_websocket(
+            let ws_stream = match accept_ws_upgrade(
                 stream,
                 callback,
-                control_websocket_config(self.max_message),
                 crate::common::WS_HANDSHAKE_TIMEOUT_MS,
+                upgrade_addr,
+                self.max_message,
             )
-            .await?;
+            .await?
+            {
+                Some(ws_stream) => ws_stream,
+                None => return Ok(()),
+            };
+            // Hand the per-IP reservation to the identity the proxy resolved,
+            // releasing the socket reservation first so the connection is
+            // never counted twice.
+            let ConnectionAdmission {
+                _connection: connection,
+                _ip: ip,
+            } = admission_guards;
+            let ip = match transfer_ip_reservation(&admission, ip, try_into_v4(addr).ip()) {
+                Ok(guard) => guard,
+                Err(reason) => {
+                    log_admission_rejection(reason, addr, "ws");
+                    return Ok(());
+                }
+            };
+            let _admission = ConnectionAdmission {
+                _connection: connection,
+                _ip: ip,
+            };
             let (a, mut b) = ws_stream.split();
             sink = Some(Sink::Wss(SafeWsSink {
                 sink: a,
@@ -1759,17 +3095,30 @@ impl RendezvousServer {
             // WebSocket clients rely on TLS: no key exchange is offered here,
             // but the gate still refuses any attempt they send.
             let mut kx = KxState::default();
-            while let Ok(Some(Ok(msg))) = timeout(30_000, b.next()).await {
-                if let tungstenite::Message::Binary(bytes) = msg {
-                    if !self
-                        .handle_tcp(&bytes, &mut sink, &mut kx, addr, key, ws)
-                        .await
-                    {
+            loop {
+                match timeout(30_000, b.next()).await {
+                    Ok(Some(Ok(msg))) => {
+                        if let tungstenite::Message::Binary(bytes) = msg {
+                            if !self
+                                .handle_tcp(&bytes, &mut sink, &mut kx, addr, key, ws)
+                                .await
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    // Log a protocol/codec error once per connection: an
+                    // over-cap message must not look like a normal close.
+                    Ok(Some(Err(err))) => {
+                        log::warn!("WebSocket error from {}: {}", addr, err);
                         break;
                     }
+                    Ok(None) => break,
+                    Err(_) => break,
                 }
             }
         } else {
+            let _admission = admission_guards;
             let (a, mut b) = Framed::new(stream, control_codec(self.max_message)).split();
             sink = Some(Sink::Tss(SafeTcpStreamSink {
                 sink: a,
@@ -1784,26 +3133,44 @@ impl RendezvousServer {
                     self.key_exchange_phase1(addr, &mut sink).await?;
                 }
             }
-            while let Ok(Some(Ok(mut bytes))) = timeout(30_000, b.next()).await {
-                // log::debug!("receive tcp data from {:?} {:?}", addr, bytes);
-                if let Some(Sink::Tss(s)) = sink.as_mut() {
-                    if let Some(key) = s.encrypt.as_mut() {
-                        if let Err(err) = key.dec(&mut bytes) {
-                            log::error!("dec tcp data from {:?} err: {:?}", addr, err);
+            loop {
+                match timeout(30_000, b.next()).await {
+                    Ok(Some(Ok(mut bytes))) => {
+                        // log::debug!("receive tcp data from {:?} {:?}", addr, bytes);
+                        if let Some(Sink::Tss(s)) = sink.as_mut() {
+                            if let Some(key) = s.encrypt.as_mut() {
+                                if let Err(err) = key.dec(&mut bytes) {
+                                    log::error!("dec tcp data from {:?} err: {:?}", addr, err);
+                                    break;
+                                }
+                            }
+                        }
+                        if !self
+                            .handle_tcp(&bytes, &mut sink, &mut kx, addr, key, ws)
+                            .await
+                        {
                             break;
                         }
                     }
-                }
-                if !self
-                    .handle_tcp(&bytes, &mut sink, &mut kx, addr, key, ws)
-                    .await
-                {
-                    break;
+                    // Log a codec error once per connection: an over-cap frame
+                    // must not look like a normal close.
+                    Ok(Some(Err(err))) => {
+                        log::warn!("TCP error from {}: {}", addr, err);
+                        break;
+                    }
+                    Ok(None) => break,
+                    Err(_) => break,
                 }
             }
         }
         if sink.is_none() {
             self.tcp_punch.lock().await.remove(&try_into_v4(addr));
+        }
+        // A ws sink parked in ws_map belongs to this connection: drop it when
+        // the connection ends instead of leaking the entry and its socket. Only
+        // a WebSocket connection owns such an entry.
+        if remove_ws_entry(&self.ws_map, addr, ws).await {
+            log::debug!("removed ws_map entry for {:?}", addr);
         }
         log::debug!("Tcp connection from {:?} closed", addr);
         Ok(())
@@ -1822,7 +3189,10 @@ impl RendezvousServer {
         let Some(sk) = self.inner.sk.as_ref().filter(|_| !version.is_empty()) else {
             return Ok(Bytes::new());
         };
-        let Some(peer) = self.pm.get(&id).await? else {
+        // Never sign a key for a registration that is disabled, stale or
+        // missing; the caller decides how to refuse.
+        let Some(peer) = self.admitted_peer(&id, false).await else {
+            log::debug!("No key for unadmitted peer {}", id);
             return Ok(Bytes::new());
         };
         let pk = peer.read().await.pk.clone();
@@ -1955,6 +3325,175 @@ impl RendezvousServer {
     }
 }
 
+/// Host part of one configured relay entry: `[v6]:port`, `host:port` or a
+/// bare host. Used only to attribute a LAN address to a relay node; the port
+/// stays part of the entry's identity.
+fn relay_host(relay_server: &str) -> &str {
+    let relay_server = relay_server.trim();
+    if let Some(rest) = relay_server.strip_prefix('[') {
+        return match rest.split_once(']') {
+            Some((host, _)) => host,
+            None => relay_server,
+        };
+    }
+    match relay_server.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && port.bytes().all(|b| b.is_ascii_digit()) => {
+            host
+        }
+        _ => relay_server,
+    }
+}
+
+/// Command port of the local HBBR for one configured relay entry.
+///
+/// The advertised host is not used for delivery: admission correlation
+/// requires HBBS and HBBR to share the host/loopback namespace, so the push
+/// always dials `127.0.0.1`. The port is the entry's explicit port when it has
+/// one, otherwise the deployment's `HBBR_PORT` (see
+/// [`default_relay_command_port`]) or the default relay port. An explicit but
+/// invalid port makes the entry unusable rather than silently falling back.
+fn relay_command_port(relay_server: &str) -> Option<u16> {
+    let relay_server = relay_server.trim();
+    if relay_server.is_empty() {
+        return None;
+    }
+    let explicit = if let Some(rest) = relay_server.strip_prefix('[') {
+        let (_host, tail) = rest.split_once(']')?;
+        match tail.strip_prefix(':') {
+            Some(port) => Some(port),
+            None if tail.is_empty() => None,
+            None => return None,
+        }
+    } else {
+        match relay_server.rsplit_once(':') {
+            Some((host, port)) if !host.contains(':') => Some(port),
+            // A bare host or a bare IPv6 address has no port.
+            _ => None,
+        }
+    };
+    match explicit {
+        Some(port) => port.parse().ok(),
+        None => Some(default_relay_command_port()),
+    }
+}
+
+/// Render the commercial fields of a relay grant, or `None` when the context
+/// is not representable by the bounded grammar: the caller then sends the
+/// legacy three-field grant instead of refusing the relay. Values are
+/// re-validated here, never trusted from the admission answer alone.
+fn grant_context_fields(commercial: &RelayCommercial) -> Option<String> {
+    use crate::command_line::{
+        parse_relay_cap, parse_relay_scope, MAX_RELAY_BANDWIDTH_KBPS, MAX_RELAY_CHANNELS,
+    };
+    let scope = match &commercial.scope {
+        Some(scope) => parse_relay_scope(scope).ok()?,
+        None => "-",
+    };
+    // Never grant Pro on doubt.
+    if commercial.class == RelayClass::Pro && scope == "-" {
+        return None;
+    }
+    let channels = match commercial.channels {
+        Some(channels) => {
+            parse_relay_cap(&channels.to_string(), MAX_RELAY_CHANNELS).ok()?;
+            channels.to_string()
+        }
+        None => "-".to_owned(),
+    };
+    // The anonymous pool cap is HBBR's own configuration.
+    if scope == "-" && channels != "-" {
+        return None;
+    }
+    let bandwidth = match commercial.bandwidth_kbps {
+        Some(bandwidth) => {
+            parse_relay_cap(&bandwidth.to_string(), MAX_RELAY_BANDWIDTH_KBPS).ok()?;
+            bandwidth.to_string()
+        }
+        None => "-".to_owned(),
+    };
+    Some(format!(
+        "{} {} {} {}",
+        commercial.class.as_str(),
+        scope,
+        channels,
+        bandwidth
+    ))
+}
+
+/// Port of the local HBBR command interface when the relay entry has none:
+/// the deployment's `HBBR_PORT` (the same variable the container entrypoint
+/// passes to hbbr), else the default relay port.
+fn default_relay_command_port() -> u16 {
+    std::env::var("HBBR_PORT")
+        .ok()
+        .and_then(|port| port.parse::<u16>().ok())
+        .filter(|port| *port > 0)
+        .unwrap_or(config::RELAY_PORT as u16)
+}
+
+/// One `peer-get`/`peer-list` registration item. `status`: 0 = enabled,
+/// 1 = disabled. `last_seen` is unix seconds, 0 when unknown.
+#[derive(serde_derive::Serialize)]
+struct PeerRegistrationJson {
+    guid: String,
+    id: String,
+    uuid: String,
+    status: i64,
+    online: bool,
+    created_at: i64,
+    last_seen: i64,
+}
+
+#[derive(serde_derive::Serialize)]
+struct PeerRegistrationPageJson {
+    total: i64,
+    online: usize,
+    offset: u32,
+    limit: u32,
+    items: Vec<PeerRegistrationJson>,
+}
+
+/// Longest peer id echoed in a registration item. Registration itself does
+/// not enforce the command grammar's limit, so cap the field to keep one page
+/// bounded.
+const MAX_RESPONSE_PEER_ID_BYTES: usize = crate::command_line::MAX_PEER_ID_BYTES;
+/// Longest uuid (in bytes) echoed in a registration item.
+const MAX_RESPONSE_UUID_BYTES: usize = 64;
+
+/// Wire status: 0 = enabled, 1 = disabled. HBBS stores an optional marker in
+/// `peer.status`; NULL or zero means enabled, any other value is disabled.
+fn peer_status(status: Option<i64>) -> i64 {
+    if is_status_disabled(status) {
+        1
+    } else {
+        0
+    }
+}
+
+fn peer_registration_json(record: &PeerRecord, online: bool) -> PeerRegistrationJson {
+    let uuid = &record.uuid[..record.uuid.len().min(MAX_RESPONSE_UUID_BYTES)];
+    PeerRegistrationJson {
+        guid: bin2hex(&record.guid),
+        id: truncate_utf8(&record.id, MAX_RESPONSE_PEER_ID_BYTES).to_owned(),
+        uuid: bin2hex(uuid),
+        status: peer_status(record.status),
+        online,
+        created_at: record.created_at,
+        last_seen: record.last_seen,
+    }
+}
+
+fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
 async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     let mut futs = Vec::new();
     let rs = Arc::new(Mutex::new(Vec::new()));
@@ -1978,7 +3517,9 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     log::debug!("check_relay_servers");
     let rs = std::mem::take(&mut *rs.lock().await);
     if !rs.is_empty() {
-        tx.send(Data::RelayServers(rs0, rs)).ok();
+        if let Err(err) = tx.send(Data::RelayServers(rs0, rs)).await {
+            log::debug!("relay server update dropped: {}", err);
+        }
     }
 }
 
@@ -2020,6 +3561,45 @@ async fn test_hbbs(addr: SocketAddr) -> ResultType<()> {
     }
 }
 
+/// Validate the registration fields before anything is stored. The bounds are
+/// protective infrastructure limits, not commercial quotas.
+fn validate_register_pk(rk: &RegisterPk) -> Result<(), register_pk_response::Result> {
+    let invalid = |reason: &str| {
+        INVALID_REGISTRATIONS.record_with(|total| {
+            format!(
+                "invalid registration of {:?}: {}, {} so far",
+                rk.id, reason, total
+            )
+        });
+        Err(INVALID_ID_FORMAT)
+    };
+    let valid_id = |id: &str| {
+        (MIN_ID_BYTES..=MAX_ID_BYTES).contains(&id.len())
+            && id.bytes().all(|byte| byte.is_ascii_graphic())
+    };
+    if !valid_id(&rk.id) {
+        return invalid(&format!(
+            "id must be {}..={} printable ASCII bytes without whitespace",
+            MIN_ID_BYTES, MAX_ID_BYTES
+        ));
+    }
+    if !rk.old_id.is_empty() && !valid_id(&rk.old_id) {
+        return invalid("old_id has the same shape limits as id");
+    }
+    if rk.uuid.is_empty() || rk.uuid.len() > MAX_UUID_BYTES {
+        return invalid(&format!("uuid must be 1..={} bytes", MAX_UUID_BYTES));
+    }
+    if rk.pk.is_empty() {
+        // The explicit id-change flow carries no key; every other
+        // registration must.
+        if rk.old_id.is_empty() || rk.old_id == rk.id {
+            return invalid("pk must be 1..=64 bytes");
+        }
+    } else if rk.pk.len() > MAX_PK_BYTES {
+        return invalid(&format!("pk must be 1..={} bytes", MAX_PK_BYTES));
+    }
+    Ok(())
+}
 async fn create_udp_listener(port: i32, rmem: usize) -> ResultType<FramedSocket> {
     let addr = SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port as _);
     if let Ok(s) = FramedSocket::new_reuse(&addr, true, rmem).await {
@@ -2042,15 +3622,3433 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api_policy::test_support::{AdmissionCall, FakePolicy, GuidPolicy};
     use crate::database::Database;
-    use hbb_common::{
-        futures::{join, poll},
-        tcp::{KxTranscript, KX_PARAMS_DOMAIN, KX_VERSION_LATEST},
-    };
-    use sqlx::Connection as _;
-    use std::task::Poll;
-    use tokio_tungstenite::client_async;
+    use hbb_common::tokio;
+    use once_cell::sync::Lazy;
+    use std::path::PathBuf;
 
+    /// One test at a time in this module: several tests read process-wide
+    /// switches (MUST_LOGIN), so a parallel test could observe another test's
+    /// temporary value.
+    static TEST_SERIAL: Lazy<Arc<Mutex<()>>> = Lazy::new(|| Arc::new(Mutex::new(())));
+
+    #[test]
+    fn peer_status_maps_markers_to_wire_values() {
+        assert_eq!(peer_status(None), 0);
+        assert_eq!(peer_status(Some(0)), 0);
+        assert_eq!(peer_status(Some(1)), 1);
+        assert_eq!(peer_status(Some(2)), 1);
+    }
+
+    #[test]
+    fn peer_registration_json_is_bounded_and_omits_secrets() {
+        let record = PeerRecord {
+            guid: vec![0xab; 16],
+            id: "123456789".to_owned(),
+            uuid: vec![0x01, 0xfe],
+            status: None,
+            created_at: 42,
+            last_seen: 1700000042,
+        };
+        let value = serde_json::to_value(peer_registration_json(&record, true)).unwrap();
+        assert_eq!(value["guid"], "abababababababababababababababab");
+        assert_eq!(value["id"], "123456789");
+        assert_eq!(value["uuid"], "01fe");
+        assert_eq!(value["status"], 0);
+        assert_eq!(value["online"], true);
+        assert_eq!(value["created_at"], 42);
+        assert_eq!(value["last_seen"], 1700000042);
+        for secret in ["pk", "user", "note", "info"] {
+            assert!(value.get(secret).is_none(), "{secret} leaked");
+        }
+
+        let long = PeerRecord {
+            id: "a".repeat(MAX_RESPONSE_PEER_ID_BYTES + 10),
+            uuid: vec![0xff; MAX_RESPONSE_UUID_BYTES + 10],
+            ..Default::default()
+        };
+        let value = serde_json::to_value(peer_registration_json(&long, false)).unwrap();
+        assert_eq!(
+            value["id"].as_str().unwrap().len(),
+            MAX_RESPONSE_PEER_ID_BYTES
+        );
+        assert_eq!(
+            value["uuid"].as_str().unwrap().len(),
+            MAX_RESPONSE_UUID_BYTES * 2
+        );
+        assert_eq!(value["guid"], "");
+        assert_eq!(value["created_at"], 0);
+        assert_eq!(value["last_seen"], 0);
+    }
+
+    struct TestServer {
+        server: RendezvousServer,
+        rx: mpsc::Receiver<Data>,
+        db_path: PathBuf,
+        policy: Arc<FakePolicy>,
+        _serial: hbb_common::tokio::sync::OwnedMutexGuard<()>,
+    }
+
+    impl Drop for TestServer {
+        fn drop(&mut self) {
+            self.server.pm.db.close_for_test();
+            let _ = std::fs::remove_file(&self.db_path);
+        }
+    }
+
+    async fn test_server() -> TestServer {
+        let serial = (*TEST_SERIAL).clone().lock_owned().await;
+        let db_path = std::env::temp_dir().join(format!(
+            "deskforge-rendezvous-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = Database::new(db_path.to_str().unwrap()).await.unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
+        let (_, sk) = sign::KeyPair::generate().unwrap().into_tuple();
+        let policy = Arc::new(FakePolicy::unmanaged());
+        // Existing tests exercise the stock connection paths; admission is
+        // allowed unless a test scripts another answer.
+        policy.set_admission(Some(true));
+        TestServer {
+            db_path,
+            rx,
+            policy: policy.clone(),
+            server: RendezvousServer {
+                tcp_punch: Arc::new(Mutex::new(HashMap::new())),
+                attempts: Arc::new(Mutex::new(AdmissionAttempts::default())),
+                pm: PeerMap::with_database(db),
+                tx,
+                relay_servers: Default::default(),
+                relay_servers0: Default::default(),
+                rendezvous_servers: Default::default(),
+                inner: Arc::new(Inner {
+                    serial: 0,
+                    version: String::new(),
+                    software_url: String::new(),
+                    mask: None,
+                    local_ip: String::new(),
+                    require_kx_v1: false,
+                    sk: Some(sk),
+                    secure_tcp_pk_b,
+                    secure_tcp_sk_b,
+                }),
+                ws_map: Arc::new(Mutex::new(HashMap::new())),
+                policy,
+                registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
+                max_message: DEFAULT_MAX_MESSAGE_KB << 10,
+                relay_servers_configured: String::new(),
+            },
+            _serial: serial,
+        }
+    }
+
+    /// Set the reachable and configured relay lists together, as the
+    /// server's own relay update does. Tests that need a divergence set the
+    /// fields directly.
+    fn set_relay_servers(ts: &mut TestServer, relays: Vec<String>) {
+        ts.server.relay_servers0 = Arc::new(relays.clone());
+        ts.server.relay_servers = Arc::new(relays);
+    }
+
+    /// Put the server behind a LAN mask with its local address. The relay
+    /// paths under test use neither the server key nor the TCP keys.
+    fn set_lan(ts: &mut TestServer, mask: &str, local_ip: &str) {
+        let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
+        ts.server.inner = Arc::new(Inner {
+            serial: 0,
+            version: String::new(),
+            software_url: String::new(),
+            mask: Some(mask.parse().unwrap()),
+            local_ip: local_ip.to_owned(),
+            require_kx_v1: false,
+            sk: None,
+            secure_tcp_pk_b,
+            secure_tcp_sk_b,
+        });
+    }
+
+    fn register_pk_msg(id: &str, old_id: &str, uuid: &Bytes, pk: &Bytes) -> RegisterPk {
+        RegisterPk {
+            id: id.to_owned(),
+            old_id: old_id.to_owned(),
+            uuid: uuid.clone(),
+            pk: pk.clone(),
+            ..Default::default()
+        }
+    }
+
+    async fn register(
+        server: &mut RendezvousServer,
+        addr: SocketAddr,
+        rk: RegisterPk,
+    ) -> register_pk_response::Result {
+        match server.handle_register_pk(rk, addr, false, None).await {
+            Ok(res) | Err(res) => res,
+        }
+    }
+
+    #[tokio::test]
+    async fn register_pk_rename_moves_the_registration() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.10:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-rename");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        let guid = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap()
+            .guid;
+        let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "123456789", &uuid, &Bytes::new())
+            )
+            .await,
+            OK
+        );
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .is_none());
+        let renamed = ts
+            .server
+            .pm
+            .db
+            .get_peer("987654321")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(renamed.guid, guid);
+        assert_eq!(renamed.pk, pk.to_vec());
+        assert!(ts.server.pm.get_in_memory("123456789").await.is_none());
+        assert!(ts
+            .server
+            .pm
+            .get_in_memory("987654321")
+            .await
+            .is_some_and(|p| Arc::ptr_eq(&p, &peer)));
+        assert!(ts.server.pm.get("123456789").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn register_pk_rename_to_a_taken_id_is_rejected() {
+        use register_pk_response::Result::{ID_EXISTS, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.11:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let other = Bytes::from_static(b"uuid-b");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("111111111", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("222222222", "", &other, &pk)
+            )
+            .await,
+            OK
+        );
+        let first = ts
+            .server
+            .pm
+            .db
+            .get_peer("111111111")
+            .await
+            .unwrap()
+            .unwrap();
+        let second = ts
+            .server
+            .pm
+            .db
+            .get_peer("222222222")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("222222222", "111111111", &uuid, &Bytes::new())
+            )
+            .await,
+            ID_EXISTS
+        );
+        assert_eq!(
+            ts.server
+                .pm
+                .db
+                .get_peer("111111111")
+                .await
+                .unwrap()
+                .unwrap()
+                .guid,
+            first.guid
+        );
+        assert_eq!(
+            ts.server
+                .pm
+                .db
+                .get_peer("222222222")
+                .await
+                .unwrap()
+                .unwrap()
+                .guid,
+            second.guid
+        );
+    }
+
+    #[tokio::test]
+    async fn register_pk_rename_checks_the_old_identity() {
+        use register_pk_response::Result::{OK, SERVER_ERROR};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.12:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        // The stock ID-change flow forgets a uuid mismatch by rotating the
+        // identity; a server error retries instead.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg(
+                    "987654321",
+                    "123456789",
+                    &Bytes::from_static(b"wrong"),
+                    &Bytes::new()
+                )
+            )
+            .await,
+            SERVER_ERROR
+        );
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "unknown-id", &uuid, &Bytes::new())
+            )
+            .await,
+            SERVER_ERROR
+        );
+        // A malformed new id is a format error, not an identity mismatch.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("12345", "123456789", &uuid, &Bytes::new())
+            )
+            .await,
+            register_pk_response::Result::INVALID_ID_FORMAT
+        );
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer("987654321")
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(ts.server.pm.db.count_peers().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn register_pk_with_old_id_equal_to_id_registers_normally() {
+        use register_pk_response::Result::{INVALID_ID_FORMAT, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.13:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "123456789", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        // An empty pk with old_id == id is a normal registration, not a rename.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "123456789", &uuid, &Bytes::new())
+            )
+            .await,
+            INVALID_ID_FORMAT
+        );
+    }
+
+    #[tokio::test]
+    async fn register_pk_database_failure_is_reported_and_stays_offline() {
+        let mut ts = test_server().await;
+        ts.server.pm.db.close_for_test();
+        let addr: SocketAddr = "127.0.0.14:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            register_pk_response::Result::SERVER_ERROR
+        );
+        assert!(
+            !ts.server
+                .pm
+                .is_peer_online("123456789", REG_TIMEOUT as u128)
+                .await
+        );
+        // No placeholder is cached for an id whose durable state is unknown.
+        assert!(ts.server.pm.get_in_memory("123456789").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn register_peer_placeholder_is_not_online_and_gets_no_punch() {
+        let mut ts = test_server().await;
+        let placeholder = ts.server.pm.get_or("123456789").await.unwrap();
+        // Even a fresh timestamp cannot make an unregistered placeholder online.
+        placeholder.write().await.last_reg_time = Instant::now();
+
+        let states = ts
+            .server
+            .peers_online_state(vec!["123456789".to_owned()])
+            .await;
+        assert_eq!(states.as_ref(), &[0u8]);
+        assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 0);
+
+        let (msg, to) = ts
+            .server
+            .handle_punch_hole_request(
+                "127.0.0.2:5000".parse().unwrap(),
+                PunchHoleRequest {
+                    id: "123456789".to_owned(),
+                    ..Default::default()
+                },
+                "",
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(to.is_none());
+        let Some(rendezvous_message::Union::PunchHoleResponse(res)) = msg.union else {
+            panic!("unexpected punch response");
+        };
+        assert_eq!(
+            res.failure.enum_value().unwrap(),
+            punch_hole_response::Failure::OFFLINE
+        );
+        assert!(res.socket_addr.is_empty());
+        assert!(ts.policy.admission_calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn disabled_registration_is_not_online_and_gets_no_punch() {
+        let mut ts = test_server().await;
+        ts.server
+            .pm
+            .db
+            .insert_peer("123456789", b"uuid", b"pk", r#"{"ip":"127.0.0.1"}"#)
+            .await
+            .unwrap();
+        ts.server
+            .pm
+            .db
+            .set_peer_status_for_test("123456789", Some(1))
+            .await
+            .unwrap();
+        let peer = ts.server.pm.get("123456789").await.unwrap();
+        peer.write().await.last_reg_time = Instant::now();
+
+        assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 0);
+        let states = ts
+            .server
+            .peers_online_state(vec!["123456789".to_owned()])
+            .await;
+        assert_eq!(states.as_ref(), &[0u8]);
+
+        let (msg, to) = ts
+            .server
+            .handle_punch_hole_request(
+                "127.0.0.2:5000".parse().unwrap(),
+                PunchHoleRequest {
+                    id: "123456789".to_owned(),
+                    ..Default::default()
+                },
+                "",
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(to.is_none());
+        let Some(rendezvous_message::Union::PunchHoleResponse(res)) = msg.union else {
+            panic!("unexpected punch response");
+        };
+        assert!(!res.other_failure.is_empty());
+        assert!(res.socket_addr.is_empty());
+        assert!(ts.policy.admission_calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn fresh_enabled_registration_receives_a_punch() {
+        let mut ts = test_server().await;
+        ts.server
+            .pm
+            .db
+            .insert_peer("123456789", b"uuid", b"pk", r#"{"ip":"127.0.0.1"}"#)
+            .await
+            .unwrap();
+        let peer = ts.server.pm.get("123456789").await.unwrap();
+        {
+            let mut p = peer.write().await;
+            p.last_reg_time = Instant::now();
+            p.socket_addr = "127.0.0.1:1234".parse().unwrap();
+        }
+        assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 1);
+
+        let (msg, to) = ts
+            .server
+            .handle_punch_hole_request(
+                "127.0.0.2:5000".parse().unwrap(),
+                PunchHoleRequest {
+                    id: "123456789".to_owned(),
+                    ..Default::default()
+                },
+                "",
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(to, Some("127.0.0.1:1234".parse().unwrap()));
+        let Some(rendezvous_message::Union::PunchHole(punch)) = msg.union else {
+            panic!("unexpected punch response");
+        };
+        assert_eq!(
+            AddrMangle::decode(&punch.socket_addr),
+            "127.0.0.2:5000".parse().unwrap()
+        );
+    }
+
+    /// Pretend the bounded status interval elapsed for a cached peer.
+    async fn expire_status_check(server: &RendezvousServer, id: &str) {
+        let peer = server.pm.get_in_memory(id).await.unwrap();
+        peer.write().await.status_checked = Instant::now() - STATUS_REFRESH_INTERVAL;
+    }
+
+    /// Send a RequestRelay over TCP and report whether it was forwarded.
+    async fn relay_request(
+        server: &mut RendezvousServer,
+        rx: &mut mpsc::Receiver<Data>,
+        id: &str,
+        addr: SocketAddr,
+    ) -> bool {
+        relay_request_with(server, rx, id, "", addr, &mut None).await
+    }
+
+    /// Send a RequestRelay over TCP with an explicit relay uuid and the
+    /// controller's sink; report whether it was forwarded to the target.
+    async fn relay_request_with(
+        server: &mut RendezvousServer,
+        rx: &mut mpsc::Receiver<Data>,
+        id: &str,
+        uuid: &str,
+        addr: SocketAddr,
+        sink: &mut Option<Sink>,
+    ) -> bool {
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            id: id.to_owned(),
+            uuid: uuid.to_owned(),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            server
+                .handle_tcp(&bytes, sink, &mut KxState::default(), addr, "", false)
+                .await
+        );
+        matches!(rx.try_recv(), Ok(Data::Msg(..)))
+    }
+
+    /// A controller's TCP sink plus the controller end that receives what
+    /// HBBS sends through it.
+    async fn tcp_sink() -> (Sink, Framed<TcpStream, BytesCodec>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (stream, _) = listener.accept().await.unwrap();
+        let (sink, _) = Framed::new(stream, BytesCodec::new()).split();
+        (
+            Sink::Tss(SafeTcpStreamSink {
+                sink,
+                encrypt: None,
+            }),
+            Framed::new(client, BytesCodec::new()),
+        )
+    }
+
+    /// Next message received on the controller end of a TCP sink.
+    async fn next_tcp_message(
+        stream: &mut Framed<TcpStream, BytesCodec>,
+    ) -> Option<RendezvousMessage> {
+        let next = timeout(150, stream.next()).await.ok()?;
+        let bytes = next?.ok()?;
+        RendezvousMessage::parse_from_bytes(&bytes).ok()
+    }
+
+    /// A fake HBBR command port on loopback: accepts connections until the
+    /// test ends, records each command line and answers `answer`.
+    async fn fake_hbbr_command_port(
+        answer: &'static str,
+    ) -> (String, mpsc::UnboundedReceiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; crate::command_line::MAX_LINE_BYTES];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    continue;
+                };
+                let _ = tx.send(String::from_utf8_lossy(&buf[..n]).trim_end().to_owned());
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        (format!("127.0.0.1:{port}"), rx)
+    }
+
+    /// Send one PunchHoleRequest over the TCP path with the controller's sink.
+    async fn tcp_punch_request(
+        server: &mut RendezvousServer,
+        id: &str,
+        controller: SocketAddr,
+        sink: &mut Option<Sink>,
+    ) {
+        let mut msg = RendezvousMessage::new();
+        msg.set_punch_hole_request(PunchHoleRequest {
+            id: id.to_owned(),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            server
+                .handle_tcp(&bytes, sink, &mut KxState::default(), controller, "", false)
+                .await
+        );
+    }
+
+    /// Send a PunchHoleSent for `id` to `controller` and return the response
+    /// datagram, if any. `client_socket` must be bound to `controller`.
+    async fn punch_hole_sent_response(
+        client_socket: &mut FramedSocket,
+        server: &mut RendezvousServer,
+        id: &str,
+        controller: SocketAddr,
+    ) -> Option<RendezvousMessage> {
+        let mut server_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
+        server
+            .handle_hole_sent(
+                PunchHoleSent {
+                    socket_addr: AddrMangle::encode(controller).into(),
+                    id: id.to_owned(),
+                    ..Default::default()
+                },
+                "127.0.0.22:5000".parse().unwrap(),
+                Some(&mut server_socket),
+            )
+            .await
+            .unwrap();
+        client_socket
+            .next_timeout(150)
+            .await
+            .map(|r| RendezvousMessage::parse_from_bytes(&r.unwrap().0).unwrap())
+    }
+
+    /// Send a LocalAddr for `id` to `controller` and return the response
+    /// datagram, if any. `client_socket` must be bound to `controller`.
+    async fn local_addr_response(
+        client_socket: &mut FramedSocket,
+        server: &mut RendezvousServer,
+        id: &str,
+        controller: SocketAddr,
+    ) -> Option<RendezvousMessage> {
+        let mut server_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
+        server
+            .handle_local_addr(
+                LocalAddr {
+                    socket_addr: AddrMangle::encode(controller).into(),
+                    local_addr: AddrMangle::encode(controller).into(),
+                    id: id.to_owned(),
+                    ..Default::default()
+                },
+                "127.0.0.23:5000".parse().unwrap(),
+                Some(&mut server_socket),
+            )
+            .await
+            .unwrap();
+        client_socket
+            .next_timeout(150)
+            .await
+            .map(|r| RendezvousMessage::parse_from_bytes(&r.unwrap().0).unwrap())
+    }
+
+    #[tokio::test]
+    async fn register_peer_refreshes_status_within_the_bound() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.15:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        ts.server
+            .pm
+            .db
+            .set_peer_status_for_test("123456789", Some(1))
+            .await
+            .unwrap();
+        expire_status_check(&ts.server, "123456789").await;
+
+        ts.server.update_addr("123456789".to_owned(), addr).await;
+
+        assert!(ts
+            .server
+            .pm
+            .get_in_memory("123456789")
+            .await
+            .unwrap()
+            .read()
+            .await
+            .is_disabled());
+        assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 0);
+    }
+
+    #[tokio::test]
+    async fn register_peer_touches_last_seen_for_a_disabled_registration() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.16:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        ts.server
+            .pm
+            .db
+            .set_peer_status_for_test("123456789", Some(1))
+            .await
+            .unwrap();
+        ts.server
+            .pm
+            .db
+            .set_peer_last_seen_for_test("123456789", 0)
+            .await
+            .unwrap();
+        let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        {
+            let mut p = peer.write().await;
+            p.status_checked = get_expired_time();
+            p.last_seen_written = get_expired_time();
+        }
+
+        ts.server.update_addr("123456789".to_owned(), addr).await;
+
+        // Presence records contact with a disabled registration; admission
+        // still refuses it.
+        assert!(peer.read().await.is_disabled());
+        assert!(
+            ts.server
+                .pm
+                .db
+                .get_peer_record("123456789")
+                .await
+                .unwrap()
+                .unwrap()
+                .last_seen
+                > 0
+        );
+        assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 0);
+    }
+
+    #[tokio::test]
+    async fn disabled_status_refuses_punch_relay_and_response() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.20:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.21:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+
+        // While enabled, each path acts on the peer, so a later refusal is
+        // discriminating rather than a permanently dead path.
+        let ph = PunchHoleRequest {
+            id: "123456789".to_owned(),
+            ..Default::default()
+        };
+        // The punch reply is sent back to the requester address, so the
+        // requester must own the receiving socket.
+        let mut punch_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
+        let punch_controller = punch_socket.local_addr().unwrap();
+        let (msg, to) = ts
+            .server
+            .handle_punch_hole_request(punch_controller, ph.clone(), "", false)
+            .await
+            .unwrap();
+        assert_eq!(to, Some(addr));
+        assert!(matches!(
+            msg.union,
+            Some(rendezvous_message::Union::PunchHole(_))
+        ));
+        assert!(relay_request(&mut ts.server, &mut ts.rx, "123456789", client).await);
+        assert!(punch_hole_sent_response(
+            &mut punch_socket,
+            &mut ts.server,
+            "123456789",
+            punch_controller
+        )
+        .await
+        .is_some());
+        assert!(local_addr_response(
+            &mut punch_socket,
+            &mut ts.server,
+            "123456789",
+            punch_controller
+        )
+        .await
+        .is_some());
+        assert!(!ts
+            .server
+            .get_pk("1", "123456789".to_owned())
+            .await
+            .unwrap()
+            .is_empty());
+
+        // Disable after the peer is cached and let the bounded window pass.
+        ts.server
+            .pm
+            .db
+            .set_peer_status_for_test("123456789", Some(1))
+            .await
+            .unwrap();
+        tokio::time::sleep(STATUS_REFRESH_INTERVAL + Duration::from_millis(100)).await;
+
+        let (msg, to) = ts
+            .server
+            .handle_punch_hole_request(punch_controller, ph, "", false)
+            .await
+            .unwrap();
+        assert!(to.is_none());
+        let Some(rendezvous_message::Union::PunchHoleResponse(res)) = msg.union else {
+            panic!("unexpected punch response");
+        };
+        assert_eq!(res.other_failure, "Peer is disabled.");
+        assert!(res.socket_addr.is_empty());
+
+        assert!(!relay_request(&mut ts.server, &mut ts.rx, "123456789", client).await);
+        assert!(punch_hole_sent_response(
+            &mut punch_socket,
+            &mut ts.server,
+            "123456789",
+            punch_controller
+        )
+        .await
+        .is_none());
+        assert!(local_addr_response(
+            &mut punch_socket,
+            &mut ts.server,
+            "123456789",
+            punch_controller
+        )
+        .await
+        .is_none());
+        assert!(ts
+            .server
+            .get_pk("1", "123456789".to_owned())
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    /// Send a PunchHoleRequest for id and return the response and target.
+    async fn punch_request(
+        server: &mut RendezvousServer,
+        id: &str,
+        requester: SocketAddr,
+    ) -> (RendezvousMessage, Option<SocketAddr>) {
+        server
+            .handle_punch_hole_request(
+                requester,
+                PunchHoleRequest {
+                    id: id.to_owned(),
+                    ..Default::default()
+                },
+                "",
+                false,
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn peer_status_command_applies_to_the_cached_peer_immediately() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.30:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.31:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        let guid = bin2hex(
+            &ts.server
+                .pm
+                .db
+                .get_peer_record("123456789")
+                .await
+                .unwrap()
+                .unwrap()
+                .guid,
+        );
+        let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+        assert_eq!(to, Some(addr));
+        assert!(matches!(
+            msg.union,
+            Some(rendezvous_message::Union::PunchHole(_))
+        ));
+
+        // The command refreshes the cached marker, so admission refuses the
+        // peer immediately instead of after the bounded status interval.
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-status {guid} 1").as_bytes())
+                .await,
+            "OK"
+        );
+        assert!(ts
+            .server
+            .pm
+            .get_in_memory("123456789")
+            .await
+            .unwrap()
+            .read()
+            .await
+            .is_disabled());
+        let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+        assert!(to.is_none());
+        let Some(rendezvous_message::Union::PunchHoleResponse(res)) = msg.union else {
+            panic!("unexpected punch response");
+        };
+        assert_eq!(res.other_failure, "Peer is disabled.");
+
+        // Enabling restores admission with the same immediacy.
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-status {guid} 0").as_bytes())
+                .await,
+            "OK"
+        );
+        assert!(!ts
+            .server
+            .pm
+            .get_in_memory("123456789")
+            .await
+            .unwrap()
+            .read()
+            .await
+            .is_disabled());
+        let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+        assert_eq!(to, Some(addr));
+        assert!(matches!(
+            msg.union,
+            Some(rendezvous_message::Union::PunchHole(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn peer_delete_command_removes_row_and_cache_and_reregistration_gets_a_new_guid() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.32:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        let old_guid = ts
+            .server
+            .pm
+            .db
+            .get_peer_record("123456789")
+            .await
+            .unwrap()
+            .unwrap()
+            .guid;
+        // Disable first: the fresh registration must not inherit it.
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-status {} 1", bin2hex(&old_guid)).as_bytes())
+                .await,
+            "OK"
+        );
+
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-delete {}", bin2hex(&old_guid)).as_bytes())
+                .await,
+            "OK"
+        );
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer_record_by_guid(&old_guid)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(ts.server.pm.get_in_memory("123456789").await.is_none());
+
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        let row = ts
+            .server
+            .pm
+            .db
+            .get_peer_record("123456789")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(row.guid, old_guid);
+        let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        assert!(!peer.read().await.is_disabled());
+    }
+
+    #[tokio::test]
+    async fn peer_lifecycle_commands_report_not_found_and_errors() {
+        let ts = test_server().await;
+        let unknown = "00".repeat(16);
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-status {unknown} 1").as_bytes())
+                .await,
+            "NOT_FOUND"
+        );
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-delete {unknown}").as_bytes())
+                .await,
+            "NOT_FOUND"
+        );
+        // Malformed lines keep the historical empty response.
+        assert_eq!(ts.server.check_cmd(b"peer-status short 1").await, "");
+        assert_eq!(ts.server.check_cmd(b"peer-delete").await, "");
+
+        ts.server.pm.db.close_for_test();
+        // Database failures use the same SERVER_ERROR token as every other ID
+        // server command (peer-get, peer-list); the Go client parses it.
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-status {unknown} 1").as_bytes())
+                .await,
+            "SERVER_ERROR"
+        );
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-delete {unknown}").as_bytes())
+                .await,
+            "SERVER_ERROR"
+        );
+    }
+
+    #[tokio::test]
+    async fn register_pk_managed_key_change_is_refused_and_keeps_the_key() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.16:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        // The first registration creates the GUID: no policy query.
+        assert_eq!(ts.policy.calls(), 0);
+        ts.policy.set(Some(true));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &Bytes::from_static(b"pk2"))
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(ts.policy.calls(), 1);
+        assert_eq!(
+            ts.server
+                .pm
+                .db
+                .get_peer("123456789")
+                .await
+                .unwrap()
+                .unwrap()
+                .pk,
+            pk.to_vec()
+        );
+        assert_eq!(
+            ts.server
+                .pm
+                .get_in_memory("123456789")
+                .await
+                .unwrap()
+                .read()
+                .await
+                .pk
+                .to_vec(),
+            pk.to_vec()
+        );
+    }
+
+    #[tokio::test]
+    async fn register_pk_identical_key_refresh_does_not_query_the_policy() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.17:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        ts.policy.set(Some(true));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(ts.policy.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn register_pk_unavailable_policy_is_refused() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.18:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        ts.policy.set(None);
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &Bytes::from_static(b"pk2"))
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(
+            ts.server
+                .pm
+                .db
+                .get_peer("123456789")
+                .await
+                .unwrap()
+                .unwrap()
+                .pk,
+            pk.to_vec()
+        );
+    }
+
+    #[tokio::test]
+    async fn register_pk_rename_of_a_managed_registration_is_refused() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.19:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        let guid = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap()
+            .guid;
+        ts.policy.set(Some(true));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "123456789", &uuid, &Bytes::new())
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(ts.policy.calls(), 1);
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .is_some());
+        assert!(ts
+            .server
+            .pm
+            .db
+            .get_peer("987654321")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(ts.server.pm.get_in_memory("123456789").await.is_some());
+        assert!(ts.server.pm.get_in_memory("987654321").await.is_none());
+        assert!(Arc::ptr_eq(
+            &ts.server.pm.get_in_memory("123456789").await.unwrap(),
+            &peer
+        ));
+
+        // Authorized recovery: clearing the assignment through the management
+        // plane lets the device rename normally.
+        ts.policy.set(Some(false));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "123456789", &uuid, &Bytes::new())
+            )
+            .await,
+            OK
+        );
+        assert_eq!(
+            ts.server
+                .pm
+                .db
+                .get_peer("987654321")
+                .await
+                .unwrap()
+                .unwrap()
+                .guid,
+            guid
+        );
+    }
+
+    #[tokio::test]
+    async fn register_pk_managed_ip_and_key_change_is_refused_before_uuid_mismatch() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK};
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.25:5000".parse().unwrap();
+        let moved: SocketAddr = "127.0.0.26:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        ts.policy.set(Some(true));
+        // The stock rule answers UUID_MISMATCH for a changed ip *and* key,
+        // which makes the client rotate its identity. A managed registration
+        // is refused before that.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                moved,
+                register_pk_msg("123456789", "", &uuid, &Bytes::from_static(b"pk2"))
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(ts.policy.calls(), 1);
+        let row = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.pk, pk.to_vec());
+        let cached = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        let cached = cached.read().await;
+        assert_eq!(cached.pk, pk);
+        assert_eq!(cached.info.ip, "127.0.0.25");
+    }
+
+    #[tokio::test]
+    async fn register_pk_managed_uuid_change_keeps_the_assignment_on_the_old_guid() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK, UUID_MISMATCH};
+
+        let mut ts = test_server().await;
+        let policy = Arc::new(GuidPolicy::new());
+        ts.server.policy = policy.clone();
+        let addr: SocketAddr = "127.0.0.24:5000".parse().unwrap();
+        let old_uuid = Bytes::from_static(b"uuid-old");
+        let new_uuid = Bytes::from_static(b"uuid-new");
+        let old_pk = Bytes::from_static(b"pk-old");
+        let new_pk = Bytes::from_static(b"pk-new");
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &old_uuid, &old_pk)
+            )
+            .await,
+            OK
+        );
+        let old_guid = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap()
+            .guid;
+        policy.assign(&old_guid);
+
+        // A UUID change keeps the stock UUID_MISMATCH answer even for a
+        // managed registration: it is a new registration or an explicitly
+        // authorized recovery, not continuity of the old one.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &new_uuid, &new_pk)
+            )
+            .await,
+            UUID_MISMATCH
+        );
+        assert_eq!(policy.calls(), 0);
+        let row = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.guid, old_guid);
+        assert_eq!(row.uuid, old_uuid.to_vec());
+        assert_eq!(row.pk, old_pk.to_vec());
+        // No pk or id of the old registration is served to the new UUID.
+        let cached = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        let cached = cached.read().await;
+        assert_eq!(cached.uuid, old_uuid);
+        assert_eq!(cached.pk, old_pk);
+        drop(cached);
+
+        // The rotated client registers under a fresh id, which gets a fresh
+        // GUID: a new registration starts with no assignment of its own.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "", &new_uuid, &new_pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(policy.calls(), 0);
+        let rotated = ts
+            .server
+            .pm
+            .db
+            .get_peer("987654321")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(rotated.guid, old_guid);
+        assert_eq!(rotated.uuid, new_uuid.to_vec());
+        assert_eq!(rotated.pk, new_pk.to_vec());
+        {
+            let cached = ts.server.pm.get_in_memory("987654321").await.unwrap();
+            let cached = cached.read().await;
+            assert_eq!(cached.uuid, new_uuid);
+            assert_eq!(cached.pk, new_pk);
+        }
+
+        // A later key change on the new GUID is unmanaged ...
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "", &new_uuid, &Bytes::from_static(b"pk-newer"))
+            )
+            .await,
+            OK
+        );
+        assert_eq!(policy.calls(), 2);
+        // ... while the old GUID keeps its assignment.
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &old_uuid, &Bytes::from_static(b"pk-other"))
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        assert_eq!(policy.calls(), 3);
+    }
+
+    /// Register an enabled peer and return its persisted GUID.
+    async fn online_peer(ts: &mut TestServer, id: &str, addr: SocketAddr) -> Vec<u8> {
+        use register_pk_response::Result::OK;
+
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        assert_eq!(
+            register(&mut ts.server, addr, register_pk_msg(id, "", &uuid, &pk)).await,
+            OK
+        );
+        ts.server
+            .pm
+            .db
+            .get_peer_record(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .guid
+    }
+
+    fn punch_response(msg: RendezvousMessage) -> PunchHoleResponse {
+        match msg.union {
+            Some(rendezvous_message::Union::PunchHoleResponse(response)) => response,
+            _ => panic!("unexpected punch response"),
+        }
+    }
+
+    /// Send a PunchHoleRequest carrying `token` for id.
+    async fn punch_request_with_token(
+        server: &mut RendezvousServer,
+        id: &str,
+        requester: SocketAddr,
+        token: &str,
+    ) -> (RendezvousMessage, Option<SocketAddr>) {
+        server
+            .handle_punch_hole_request(
+                requester,
+                PunchHoleRequest {
+                    id: id.to_owned(),
+                    token: token.to_owned(),
+                    ..Default::default()
+                },
+                "",
+                false,
+            )
+            .await
+            .unwrap()
+    }
+
+    /// A RelayResponse from the target for `controller`.
+    fn relay_response_msg(id: &str, uuid: &str, controller: SocketAddr) -> RendezvousMessage {
+        let mut rr = RelayResponse {
+            socket_addr: AddrMangle::encode(controller).into(),
+            uuid: uuid.to_owned(),
+            version: "1".to_owned(),
+            ..Default::default()
+        };
+        if !id.is_empty() {
+            rr.set_id(id.to_owned());
+        }
+        let mut msg = RendezvousMessage::new();
+        msg.set_relay_response(rr);
+        msg
+    }
+
+    #[tokio::test]
+    async fn punch_admission_allows_denies_and_fails_closed_without_disclosure() {
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.30:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.31:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", addr).await;
+
+        // One scripted answer per query: allow, deny, then an unavailable
+        // policy.
+        ts.policy.script_admission(&[Some(true), Some(false), None]);
+        // Allow: today's punch, and the policy saw the anonymous subject.
+        let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+        assert_eq!(to, Some(addr));
+        assert!(matches!(
+            msg.union,
+            Some(rendezvous_message::Union::PunchHole(_))
+        ));
+        assert_eq!(
+            ts.policy.admission_calls(),
+            vec![AdmissionCall {
+                guid: guid.clone(),
+                operator_id: 0,
+                route: AdmissionRoute::Punch,
+                token: None,
+            }]
+        );
+
+        // Deny and unavailable are the same refusal: a generic failure with
+        // no address, key, relay server, NAT type or local address.
+        for _ in 0..2 {
+            let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+            assert!(to.is_none());
+            let response = punch_response(msg);
+            assert_eq!(response.other_failure, "Connection not permitted");
+            assert!(response.socket_addr.is_empty());
+            assert!(response.socket_addr_v6.is_empty());
+            assert!(response.pk.is_empty());
+            assert!(response.relay_server.is_empty());
+            assert!(response.union.is_none());
+            // Nothing was forwarded to the target through the server channel.
+            assert!(ts.rx.try_recv().is_err());
+        }
+        assert_eq!(ts.policy.admission_calls().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn an_invalid_token_is_never_downgraded_to_anonymous() {
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.32:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.33:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", addr).await;
+        ts.policy.set_admission(Some(true));
+
+        let (msg, to) =
+            punch_request_with_token(&mut ts.server, "123456789", client, "not-a-jwt").await;
+        assert!(to.is_none());
+        let response = punch_response(msg);
+        assert_eq!(
+            response.other_failure,
+            "Token error, please log out and log back in!"
+        );
+        assert!(response.socket_addr.is_empty());
+        assert!(ts.policy.admission_calls().is_empty());
+
+        // The relay path refuses too, without asking the policy.
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            id: "123456789".to_owned(),
+            token: "not-a-jwt".to_owned(),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut sink,
+                    &mut KxState::default(),
+                    client,
+                    "",
+                    false
+                )
+                .await
+        );
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.refuse_reason, "Connection not permitted");
+        assert!(rr.uuid.is_empty());
+        assert!(rr.socket_addr.is_empty());
+        assert!(!rr.has_pk());
+        assert!(ts.policy.admission_calls().is_empty());
+        assert!(ts.rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn must_login_without_a_token_keeps_the_existing_response() {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                MUST_LOGIN.store(false, Ordering::SeqCst);
+            }
+        }
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.34:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.35:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", addr).await;
+        MUST_LOGIN.store(true, Ordering::SeqCst);
+        let _restore = Restore;
+
+        let (msg, to) = punch_request(&mut ts.server, "123456789", client).await;
+        assert!(to.is_none());
+        let response = punch_response(msg);
+        assert_eq!(response.other_failure, "Connection failed, please login!");
+        assert!(response.socket_addr.is_empty());
+        assert!(ts.policy.admission_calls().is_empty());
+
+        // A presented token is still refused: with an empty JWT key it cannot
+        // be verified, and a bad one never was. It is never accepted just
+        // because MUST_LOGIN is set.
+        let (msg, to) =
+            punch_request_with_token(&mut ts.server, "123456789", client, "not-a-jwt").await;
+        assert!(to.is_none());
+        let response = punch_response(msg);
+        assert_eq!(
+            response.other_failure,
+            "Token error, please log out and log back in!"
+        );
+        assert!(response.socket_addr.is_empty());
+        assert!(ts.policy.admission_calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn relay_admission_refusal_reaches_the_controller_and_forwards_nothing() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.36:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.37:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+
+        for answer in [Some(false), None] {
+            ts.policy.set_admission(answer);
+            let (sink, mut controller_end) = tcp_sink().await;
+            let mut sink = Some(sink);
+            assert!(
+                !relay_request_with(
+                    &mut ts.server,
+                    &mut ts.rx,
+                    "123456789",
+                    "relay-uuid",
+                    controller,
+                    &mut sink,
+                )
+                .await
+            );
+            let response = next_tcp_message(&mut controller_end).await.unwrap();
+            let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+                panic!("unexpected relay response");
+            };
+            assert_eq!(rr.refuse_reason, "Connection not permitted");
+            assert!(rr.uuid.is_empty());
+            assert!(rr.socket_addr.is_empty());
+            assert!(!rr.has_pk());
+        }
+        let calls = ts.policy.admission_calls();
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|call| call.guid == guid
+            && call.operator_id == 0
+            && call.route == AdmissionRoute::Relay
+            && call.token.is_none()));
+    }
+
+    #[tokio::test]
+    async fn relay_response_requires_a_live_authorized_attempt() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.38:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.39:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        let (relay, _commands) = fake_hbbr_command_port("OK").await;
+        set_relay_servers(&mut ts, vec![relay]);
+
+        // No attempt: dropped, and the controller's sink is kept.
+        let (sink, mut controller_end) = tcp_sink().await;
+        ts.server.tcp_punch.lock().await.insert(controller, sink);
+        let bytes = relay_response_msg("123456789", "relay-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
+                .await
+        );
+        assert!(next_tcp_message(&mut controller_end).await.is_none());
+        assert!(ts.server.tcp_punch.lock().await.contains_key(&controller));
+
+        // A mismatching uuid is dropped even with a live attempt.
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let bytes = relay_response_msg("123456789", "other-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
+                .await
+        );
+        assert!(next_tcp_message(&mut controller_end).await.is_none());
+        assert!(ts.server.tcp_punch.lock().await.contains_key(&controller));
+
+        // A matching response is signed and forwarded.
+        let bytes = relay_response_msg("123456789", "relay-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
+                .await
+        );
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.uuid, "relay-uuid");
+        assert!(!rr.pk().is_empty());
+        assert!(ts.server.tcp_punch.lock().await.is_empty());
+
+        // Consumed: the same response again is dropped.
+        let bytes = relay_response_msg("123456789", "relay-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
+                .await
+        );
+        assert!(next_tcp_message(&mut controller_end).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn relay_response_binds_the_sender_target_session_and_is_forced_and_consumed() {
+        let mut ts = test_server().await;
+        let (relay, _commands) = fake_hbbr_command_port("OK").await;
+        set_relay_servers(&mut ts, vec![relay.clone()]);
+        let target: SocketAddr = "127.0.0.50:5000".parse().unwrap();
+        let other_target: SocketAddr = "127.0.0.51:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.52:5000".parse().unwrap();
+        let spoofed: SocketAddr = "127.0.0.53:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        online_peer(&mut ts, "987654321", other_target).await;
+
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut sink,
+            )
+            .await
+        );
+
+        // A relay reply is bound to the target registration that was asked:
+        // a spoofed sender IP, another target, a wrong session uuid and a
+        // cross-target id are all dropped, and the controller's sink stays.
+        for (id, uuid, sender) in [
+            ("123456789", "relay-uuid", spoofed),
+            ("123456789", "relay-uuid", other_target),
+            ("", "", spoofed),
+            ("123456789", "wrong-uuid", target),
+            ("987654321", "relay-uuid", target),
+        ] {
+            let bytes = relay_response_msg(id, uuid, controller)
+                .write_to_bytes()
+                .unwrap();
+            assert!(
+                !ts.server
+                    .handle_tcp(
+                        &bytes,
+                        &mut None,
+                        &mut KxState::default(),
+                        sender,
+                        "",
+                        false
+                    )
+                    .await,
+                "{id} {uuid} {sender}"
+            );
+            assert!(next_tcp_message(&mut controller_end).await.is_none());
+            assert!(ts.server.tcp_punch.lock().await.contains_key(&controller));
+        }
+
+        // A reply for another controller is dropped even from the target IP,
+        // and that controller's sink is never touched.
+        let other_controller: SocketAddr = "127.0.0.54:5000".parse().unwrap();
+        let bytes = relay_response_msg("123456789", "relay-uuid", other_controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
+                .await
+        );
+        assert!(next_tcp_message(&mut controller_end).await.is_none());
+        assert!(ts.server.tcp_punch.lock().await.contains_key(&controller));
+
+        // Empty id/uuid are accepted from the target IP; the target's relay
+        // server is replaced by the one HBBS stored.
+        let mut msg = relay_response_msg("", "", controller);
+        if let Some(rendezvous_message::Union::RelayResponse(rr)) = msg.union.as_mut() {
+            rr.relay_server = "attacker.example:9999".to_owned();
+        }
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
+                .await
+        );
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.relay_server, relay.as_str());
+        assert!(rr.socket_addr.is_empty());
+        assert!(!ts.server.tcp_punch.lock().await.contains_key(&controller));
+
+        // A second attempt with id/uuid: the pk is signed and the target's
+        // relay server is still replaced.
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid-2",
+                controller,
+                &mut sink,
+            )
+            .await
+        );
+        let mut msg = relay_response_msg("123456789", "relay-uuid-2", controller);
+        if let Some(rendezvous_message::Union::RelayResponse(rr)) = msg.union.as_mut() {
+            rr.relay_server = "attacker.example:9999".to_owned();
+        }
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
+                .await
+        );
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.relay_server, relay.as_str());
+        assert!(!rr.pk().is_empty());
+    }
+
+    #[tokio::test]
+    async fn relay_grant_is_pushed_before_the_request_is_forwarded() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.55:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.56:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        set_relay_servers(&mut ts, vec![relay]);
+
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let command = timeout(1000, commands.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!("relay-grant relay-uuid {} 0", bin2hex(&guid))
+        );
+    }
+
+    #[tokio::test]
+    async fn relay_grant_carries_the_admission_commercial_context() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.66:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.67:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(10),
+            bandwidth_kbps: Some(32768),
+        }));
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        set_relay_servers(&mut ts, vec![relay]);
+
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let command = timeout(1000, commands.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid {} 0 pro license:0123456789abcdef 10 32768",
+                bin2hex(&guid)
+            )
+        );
+    }
+
+    #[test]
+    fn relay_channel_shares_partition_the_cap() {
+        // One node keeps the whole cap.
+        assert_eq!(relay_channel_share(10, 0, 1), 10);
+        // Exact division.
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(8, index, 4))
+                .collect::<Vec<_>>(),
+            vec![2, 2, 2, 2]
+        );
+        // The remainder goes to the first nodes, one each.
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(10, index, 4))
+                .collect::<Vec<_>>(),
+            vec![3, 3, 2, 2]
+        );
+        // Fewer channels than nodes: the last nodes get zero, never negative.
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(3, index, 4))
+                .collect::<Vec<_>>(),
+            vec![1, 1, 1, 0]
+        );
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(1, index, 4))
+                .collect::<Vec<_>>(),
+            vec![1, 0, 0, 0]
+        );
+        // The sum is exactly the cap for every node count and cap.
+        for nodes in 1..=4 {
+            for channels in [1u32, 2, 3, 5, 7, 10, 999, 1_000_000] {
+                let sum: u32 = (0..nodes)
+                    .map(|index| relay_channel_share(channels, index, nodes))
+                    .sum();
+                assert_eq!(sum, channels, "channels {channels}, nodes {nodes}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unattributable_or_zero_share_is_refused() {
+        let commercial = |channels| {
+            Some(RelayCommercial {
+                class: RelayClass::Pro,
+                scope: Some("license:aa".to_owned()),
+                channels,
+                bandwidth_kbps: None,
+            })
+        };
+        let selection = |index, nodes| RelaySelection {
+            server: "relay.example:21117".to_owned(),
+            index,
+            nodes,
+        };
+        // No channel cap: untouched and allowed.
+        let mut context = commercial(None);
+        assert!(apply_channel_share(&mut context, &selection(1, 2)));
+        assert_eq!(context.unwrap().channels, None);
+        // A single node keeps the full cap.
+        let mut context = commercial(Some(10));
+        assert!(apply_channel_share(&mut context, &selection(0, 1)));
+        assert_eq!(context.unwrap().channels, Some(10));
+        // Two nodes: 5 splits 3/2.
+        for (index, share) in [(0, 3), (1, 2)] {
+            let mut context = commercial(Some(5));
+            assert!(apply_channel_share(&mut context, &selection(index, 2)));
+            assert_eq!(context.unwrap().channels, Some(share));
+        }
+        // channels < nodes: the node past the remainder has a zero share,
+        // which the grant grammar cannot express, so the attempt is refused.
+        let mut context = commercial(Some(1));
+        assert!(!apply_channel_share(&mut context, &selection(1, 2)));
+        // An address outside a multi-node list cannot be attributed a share.
+        let mut context = commercial(Some(5));
+        assert!(!apply_channel_share(&mut context, &selection(2, 2)));
+        // No configured relay at all: a cap is never granted in full.
+        let mut context = commercial(Some(5));
+        assert!(!apply_channel_share(&mut context, &selection(0, 0)));
+    }
+
+    #[tokio::test]
+    async fn the_channel_share_does_not_change_with_reachability() {
+        let mut ts = test_server().await;
+        let relays: Vec<String> = (1..=3).map(|i| format!("10.0.0.{i}:21117")).collect();
+        ts.server.relay_servers0 = Arc::new(relays.clone());
+        let addr: SocketAddr = "127.0.0.70:5000".parse().unwrap();
+        // The same configured entry keeps the same share under every
+        // reachable set: a relay recovering can never raise it while pairs
+        // admitted under a larger share are still active.
+        for reachable in [
+            vec![relays[1].clone()],
+            relays.clone(),
+            vec![relays[1].clone(), relays[2].clone()],
+            vec![relays[2].clone(), relays[1].clone()],
+        ] {
+            ts.server.relay_servers = Arc::new(reachable);
+            for _ in 0..4 {
+                let selection = ts.server.select_relay_server(addr.ip(), addr.ip());
+                let index = unique_index(&relays, |entry| entry == selection.server).unwrap();
+                assert_eq!(selection.nodes, relays.len());
+                assert_eq!(
+                    selection.channel_share(10),
+                    Some(relay_channel_share(10, index, relays.len())),
+                    "{} selected",
+                    selection.server
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_share_is_attributed_to_the_configured_entry_that_receives_the_grant() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.71:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.72:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
+        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
+        // Configured order is relay1, relay2; only relay2 is reachable.
+        ts.server.relay_servers0 = Arc::new(vec![relay1.clone(), relay2.clone()]);
+        ts.server.relay_servers = Arc::new(vec![relay2.clone()]);
+
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            id: "123456789".to_owned(),
+            uuid: "relay-uuid".to_owned(),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    controller,
+                    "",
+                    false
+                )
+                .await
+        );
+        let Ok(Data::Msg(forwarded, _)) = ts.rx.try_recv() else {
+            panic!("relay request not forwarded");
+        };
+        let Some(rendezvous_message::Union::RequestRelay(rf)) = forwarded.union else {
+            panic!("unexpected forwarded message");
+        };
+        assert_eq!(rf.relay_server, relay2);
+        // relay2 is configured second: it carries the second share, and the
+        // grant lands on its command port, not relay1's.
+        let command = timeout(1000, commands2.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid {} 0 pro license:0123456789abcdef {} -",
+                bin2hex(&guid),
+                relay_channel_share(5, 1, 2)
+            )
+        );
+        assert!(commands1.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn an_unattributable_capped_attempt_is_refused_without_a_grant() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.73:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.74:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        // A live command port is reachable, but the configured list does not
+        // contain it: no provable share, so nothing is granted.
+        ts.server.relay_servers0 = Arc::new(Vec::new());
+        ts.server.relay_servers = Arc::new(vec![relay]);
+
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        assert!(
+            !relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut sink,
+            )
+            .await
+        );
+        assert!(commands.try_recv().is_err());
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.refuse_reason, "Connection not permitted");
+        assert!(ts.rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_lan_client_gets_the_configured_entry_share_on_its_command_port() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "192.168.1.20:5000".parse().unwrap();
+        let controller: SocketAddr = "192.168.1.30:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
+        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
+        let port1 = relay1.rsplit_once(':').unwrap().1;
+        let port2 = relay2.rsplit_once(':').unwrap().1;
+        // The first configured entry is this host, the second another LAN
+        // relay. Reachability is empty: the LAN share must not depend on it.
+        ts.server.relay_servers0 = Arc::new(vec![
+            format!("192.168.1.5:{port1}"),
+            format!("192.168.1.6:{port2}"),
+        ]);
+        ts.server.relay_servers = Arc::new(Vec::new());
+        set_lan(&mut ts, "192.168.1.0/24", &format!("192.168.1.5:{port1}"));
+
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let command = timeout(1000, commands1.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid {} 0 pro license:0123456789abcdef {} -",
+                bin2hex(&guid),
+                relay_channel_share(5, 0, 2)
+            )
+        );
+        assert!(commands2.try_recv().is_err());
+
+        // Port identity alone attributes the entry when the advertised host
+        // is not the local address: one configured relay keeps the full cap.
+        set_relay_servers(&mut ts, vec![format!("relay.example:{port1}")]);
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid-2",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let command = timeout(1000, commands1.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid-2 {} 0 pro license:0123456789abcdef 5 -",
+                bin2hex(&guid)
+            )
+        );
+        assert!(commands2.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_lan_capped_attempt_without_a_consistent_entry_is_refused() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "192.168.1.20:5000".parse().unwrap();
+        let controller: SocketAddr = "192.168.1.30:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
+        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
+        let port1 = relay1.rsplit_once(':').unwrap().1;
+        let port2 = relay2.rsplit_once(':').unwrap().1;
+        set_lan(&mut ts, "192.168.1.0/24", &format!("192.168.1.5:{port1}"));
+
+        // No configured relay: the cap is refused, not granted in full even
+        // though the local command port is live.
+        for configured in [
+            Vec::new(),
+            // This host's entry owns another command port than the grant
+            // destination.
+            vec![format!("192.168.1.5:{port2}")],
+            // This host's entry is another node.
+            vec![format!("192.168.1.6:{port2}")],
+            // Two entries share the command port and neither is this host:
+            // the grant destination is ambiguous.
+            vec![
+                format!("192.168.1.6:{port1}"),
+                format!("192.168.1.7:{port1}"),
+            ],
+            // Duplicate entries cannot be told apart either.
+            vec![
+                format!("192.168.1.5:{port1}"),
+                format!("192.168.1.5:{port1}"),
+            ],
+        ] {
+            set_relay_servers(&mut ts, configured);
+            assert!(
+                !relay_request_with(
+                    &mut ts.server,
+                    &mut ts.rx,
+                    "123456789",
+                    "relay-uuid",
+                    controller,
+                    &mut None,
+                )
+                .await
+            );
+            assert!(commands1.try_recv().is_err());
+            assert!(commands2.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_grant_channel_cap_is_partitioned_across_the_relay_nodes() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.68:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.69:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
+        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
+        set_relay_servers(&mut ts, vec![relay1.clone(), relay2.clone()]);
+
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            id: "123456789".to_owned(),
+            uuid: "relay-uuid".to_owned(),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    controller,
+                    "",
+                    false
+                )
+                .await
+        );
+        let Ok(Data::Msg(forwarded, _)) = ts.rx.try_recv() else {
+            panic!("relay request not forwarded");
+        };
+        let Some(rendezvous_message::Union::RequestRelay(rf)) = forwarded.union else {
+            panic!("unexpected forwarded message");
+        };
+        // Rotating selection may pick either entry; the grant carries that
+        // entry's share and lands on its command port.
+        let index = if rf.relay_server == relay1 {
+            0
+        } else {
+            assert_eq!(rf.relay_server, relay2);
+            1
+        };
+        let (chosen, other) = if index == 0 {
+            (&mut commands1, &mut commands2)
+        } else {
+            (&mut commands2, &mut commands1)
+        };
+        let command = timeout(1000, chosen.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid {} 0 pro license:0123456789abcdef {} -",
+                bin2hex(&guid),
+                relay_channel_share(5, index, 2)
+            )
+        );
+        assert!(other.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn the_grant_lands_on_the_relay_chosen_for_the_attempt() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.64:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.65:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
+        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
+        set_relay_servers(&mut ts, vec![relay1.clone(), relay2.clone()]);
+
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            id: "123456789".to_owned(),
+            uuid: "relay-uuid".to_owned(),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    controller,
+                    "",
+                    false
+                )
+                .await
+        );
+        let Ok(Data::Msg(forwarded, _)) = ts.rx.try_recv() else {
+            panic!("relay request not forwarded");
+        };
+        let Some(rendezvous_message::Union::RequestRelay(rf)) = forwarded.union else {
+            panic!("unexpected forwarded message");
+        };
+        // Rotating selection may pick either entry; the grant must go to the
+        // command port of the one the target was told to use.
+        let (chosen, other) = if rf.relay_server == relay1 {
+            (&mut commands1, &mut commands2)
+        } else {
+            assert_eq!(rf.relay_server, relay2);
+            (&mut commands2, &mut commands1)
+        };
+        let command = timeout(1000, chosen.recv()).await.unwrap().unwrap();
+        assert!(command.starts_with("relay-grant relay-uuid "));
+        assert!(other.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_failed_grant_push_refuses_the_relay_request() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.57:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.58:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        let (relay, mut commands) = fake_hbbr_command_port("ERROR").await;
+        set_relay_servers(&mut ts, vec![relay]);
+
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        assert!(
+            !relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut sink,
+            )
+            .await
+        );
+        // The push was attempted with the attempt's values...
+        let command = timeout(1000, commands.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!("relay-grant relay-uuid {} 0", bin2hex(&guid))
+        );
+        // ...and the controller is refused instead of being forwarded.
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.refuse_reason, "Connection not permitted");
+        assert!(rr.uuid.is_empty());
+        assert!(rr.socket_addr.is_empty());
+        assert!(ts.rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn the_grant_goes_to_the_local_command_port_not_the_advertised_host() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.59:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.60:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        let port = relay.rsplit_once(':').unwrap().1;
+        // The advertised host is public and need not resolve: only the port
+        // selects the local HBBR command interface.
+        set_relay_servers(&mut ts, vec![format!("relay.example:{port}")]);
+
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let command = timeout(1000, commands.recv()).await.unwrap().unwrap();
+        assert!(command.starts_with("relay-grant relay-uuid "));
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_local_command_port_refuses_the_relay_request() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.61:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.62:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        // Nothing listens on this local port.
+        set_relay_servers(&mut ts, vec!["relay.example:1".to_owned()]);
+
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        assert!(
+            !relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut sink,
+            )
+            .await
+        );
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.refuse_reason, "Connection not permitted");
+        assert!(ts.rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn the_grant_push_takes_no_attempts_lock() {
+        let (relay, _commands) = fake_hbbr_command_port("OK").await;
+        // Holding the attempts lock across the push would deadlock if the
+        // push (or the caller's field copy) took it again; the timeout makes
+        // that a failure instead of a hang.
+        let attempts = Arc::new(Mutex::new(AdmissionAttempts::default()));
+        let guard = attempts.lock().await;
+        let pushed = timeout(
+            2000,
+            RendezvousServer::push_relay_grant(&relay, "lock-uuid", &[0xab; 16], 3, None),
+        )
+        .await;
+        assert_eq!(pushed.unwrap(), Ok(()));
+        drop(guard);
+    }
+
+    #[tokio::test]
+    async fn the_grant_push_carries_the_bounded_commercial_context() {
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        let guid = [0xab; 16];
+        let commercial = RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(100),
+            bandwidth_kbps: Some(32768),
+        };
+        assert_eq!(
+            RendezvousServer::push_relay_grant(&relay, "ctx-uuid", &guid, 7, Some(&commercial))
+                .await,
+            Ok(())
+        );
+        assert_eq!(
+            commands.recv().await.unwrap(),
+            format!(
+                "relay-grant ctx-uuid {} 7 pro license:0123456789abcdef 100 32768",
+                bin2hex(&guid)
+            )
+        );
+
+        // The legacy line is unchanged without a context.
+        assert_eq!(
+            RendezvousServer::push_relay_grant(&relay, "legacy-uuid", &guid, 7, None).await,
+            Ok(())
+        );
+        assert_eq!(
+            commands.recv().await.unwrap(),
+            format!("relay-grant legacy-uuid {} 7", bin2hex(&guid))
+        );
+
+        // An unrepresentable context is dropped, not turned into a refusal.
+        let pro_without_scope = RelayCommercial {
+            class: RelayClass::Pro,
+            scope: None,
+            channels: Some(1),
+            bandwidth_kbps: Some(1),
+        };
+        assert_eq!(
+            RendezvousServer::push_relay_grant(
+                &relay,
+                "doubt-uuid",
+                &guid,
+                1,
+                Some(&pro_without_scope)
+            )
+            .await,
+            Ok(())
+        );
+        assert_eq!(
+            commands.recv().await.unwrap(),
+            format!("relay-grant doubt-uuid {} 1", bin2hex(&guid))
+        );
+    }
+
+    #[tokio::test]
+    async fn push_rejects_unrepresentable_arguments() {
+        assert_eq!(
+            RendezvousServer::push_relay_grant("127.0.0.1:1", "bad uuid", &[0xab; 16], 0, None)
+                .await,
+            Err(GrantPushError::InvalidUuid)
+        );
+        assert_eq!(
+            RendezvousServer::push_relay_grant("127.0.0.1:1", "uuid", &[0xab; 15], 0, None).await,
+            Err(GrantPushError::InvalidTargetGuid)
+        );
+        assert_eq!(
+            RendezvousServer::push_relay_grant("", "uuid", &[0xab; 16], 0, None).await,
+            Err(GrantPushError::NoRelayServer)
+        );
+        assert_eq!(
+            RendezvousServer::push_relay_grant("host:not-a-port", "uuid", &[0xab; 16], 0, None)
+                .await,
+            Err(GrantPushError::InvalidRelayAddress)
+        );
+    }
+
+    #[test]
+    fn relay_command_port_uses_the_entry_port_or_the_deployment_default() {
+        assert_eq!(relay_command_port("127.0.0.1:21117"), Some(21117));
+        assert_eq!(relay_command_port("[::1]:21117"), Some(21117));
+        assert_eq!(
+            relay_command_port("relay.example"),
+            Some(default_relay_command_port())
+        );
+        assert_eq!(
+            relay_command_port("::1"),
+            Some(default_relay_command_port())
+        );
+        assert_eq!(relay_command_port(""), None);
+        assert_eq!(relay_command_port("host:not-a-port"), None);
+        assert_eq!(relay_command_port("[::1]junk"), None);
+    }
+
+    #[test]
+    fn relay_host_strips_an_optional_port() {
+        assert_eq!(relay_host("127.0.0.1:21117"), "127.0.0.1");
+        assert_eq!(relay_host("[::1]:21117"), "::1");
+        assert_eq!(relay_host("relay.example"), "relay.example");
+        assert_eq!(relay_host("::1"), "::1");
+        assert_eq!(relay_host(" relay.example:21117 "), "relay.example");
+    }
+
+    #[tokio::test]
+    async fn a_punch_attempt_cannot_be_consumed_by_a_relay_response() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.62:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.63:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        set_relay_servers(&mut ts, vec![relay]);
+
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        tcp_punch_request(&mut ts.server, "123456789", controller, &mut sink).await;
+        assert!(matches!(ts.rx.try_recv(), Ok(Data::Msg(..))));
+
+        // A punch attempt authorizes punch/local replies only. A relay reply
+        // carrying a uuid is dropped: it reaches no controller and pushes no
+        // grant.
+        let bytes = relay_response_msg("123456789", "punch-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    target,
+                    "",
+                    false
+                )
+                .await
+        );
+        assert!(next_tcp_message(&mut controller_end).await.is_none());
+        assert!(commands.try_recv().is_err());
+        // The punch attempt is still available for the punch reply.
+        assert!(ts.server.attempts.lock().await.punch_matches(
+            controller,
+            "123456789",
+            &[],
+            Instant::now()
+        ));
+    }
+
+    #[tokio::test]
+    async fn hole_sent_and_local_addr_require_an_authorized_attempt() {
+        let mut ts = test_server().await;
+        let target: SocketAddr = "127.0.0.40:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        let mut client_socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
+        let controller = client_socket.local_addr().unwrap();
+
+        // No attempt: both replies are dropped silently.
+        assert!(punch_hole_sent_response(
+            &mut client_socket,
+            &mut ts.server,
+            "123456789",
+            controller
+        )
+        .await
+        .is_none());
+        assert!(
+            local_addr_response(&mut client_socket, &mut ts.server, "123456789", controller)
+                .await
+                .is_none()
+        );
+
+        // An attempt for another controller does not authorize this one.
+        let other: SocketAddr = "127.0.0.41:5000".parse().unwrap();
+        let (_, to) = punch_request(&mut ts.server, "123456789", other).await;
+        assert_eq!(to, Some(target));
+        assert!(punch_hole_sent_response(
+            &mut client_socket,
+            &mut ts.server,
+            "123456789",
+            controller
+        )
+        .await
+        .is_none());
+
+        // The same controller's authorized request is answered.
+        let (_, to) = punch_request(&mut ts.server, "123456789", controller).await;
+        assert_eq!(to, Some(target));
+        assert!(punch_hole_sent_response(
+            &mut client_socket,
+            &mut ts.server,
+            "123456789",
+            controller
+        )
+        .await
+        .is_some());
+        assert!(
+            local_addr_response(&mut client_socket, &mut ts.server, "123456789", controller)
+                .await
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn admission_attempts_are_route_bound_expire_consume_and_stay_bounded() {
+        let now = Instant::now();
+        let controller: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let target: SocketAddr = "127.0.0.2:5000".parse().unwrap();
+        let guid = vec![0xab; 16];
+        let base = Attempt {
+            controller,
+            target_id: "123456789".to_owned(),
+            target_guid: guid.clone(),
+            target_addr: target,
+            route: AdmissionRoute::Punch,
+            relay_uuid: String::new(),
+            relay_server: String::new(),
+            expires: now + ATTEMPT_TTL,
+        };
+
+        // A punch attempt answers punch/local replies only.
+        let mut attempts = AdmissionAttempts::default();
+        attempts.record(base.clone(), now);
+        assert!(attempts.punch_matches(controller, "123456789", &guid, now));
+        assert!(!attempts.punch_matches(controller, "123456789", &[0u8; 16], now));
+        assert!(attempts
+            .take_relay_match(target, controller, "123456789", "", now)
+            .is_none());
+
+        // Expired at the boundary, and purged on lookup.
+        let later = now + ATTEMPT_TTL + Duration::from_millis(1);
+        assert!(!attempts.punch_matches(controller, "123456789", &guid, later));
+        assert!(attempts.entries.is_empty());
+
+        // A relay attempt answers relay replies only, once: the match is
+        // consumed, a mismatching uuid or target id is not matched, and the
+        // sender IP must be the recorded target's.
+        let mut relay = AdmissionAttempts::default();
+        relay.record(
+            Attempt {
+                route: AdmissionRoute::Relay,
+                relay_uuid: "relay".to_owned(),
+                relay_server: "relay.example:21117".to_owned(),
+                ..base.clone()
+            },
+            now,
+        );
+        assert!(!relay.punch_matches(controller, "123456789", &guid, now));
+        assert!(relay
+            .take_relay_match(target, controller, "123456789", "other", now)
+            .is_none());
+        assert!(relay
+            .take_relay_match(target, controller, "987654321", "relay", now)
+            .is_none());
+        assert!(relay
+            .take_relay_match(
+                "127.0.0.3:5000".parse().unwrap(),
+                controller,
+                "123456789",
+                "relay",
+                now
+            )
+            .is_none());
+        let matched = relay
+            .take_relay_match(target, controller, "123456789", "relay", now)
+            .unwrap();
+        assert_eq!(matched.relay_server, "relay.example:21117");
+        assert!(relay
+            .take_relay_match(target, controller, "123456789", "relay", now)
+            .is_none());
+
+        // A punch attempt never satisfies a relay reply, even one that brings
+        // a uuid: only a relay-route attempt authorizes RelayResponse.
+        let mut punch = AdmissionAttempts::default();
+        punch.record(base.clone(), now);
+        assert!(punch
+            .take_relay_match(target, controller, "123456789", "", now)
+            .is_none());
+        assert!(punch
+            .take_relay_match(target, controller, "123456789", "punch-uuid", now)
+            .is_none());
+        assert!(punch.punch_matches(controller, "123456789", &guid, now));
+
+        // Bounded: extra inserts evict instead of growing.
+        for i in 0..MAX_ATTEMPTS + 10 {
+            attempts.record(
+                Attempt {
+                    target_id: i.to_string(),
+                    target_guid: Vec::new(),
+                    ..base.clone()
+                },
+                now,
+            );
+        }
+        assert_eq!(attempts.entries.len(), MAX_ATTEMPTS);
+    }
+
+    #[tokio::test]
+    async fn a_token_with_a_space_is_refused_before_the_policy() {
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.42:5000".parse().unwrap();
+        let client: SocketAddr = "127.0.0.43:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", addr).await;
+        ts.policy.set_admission(Some(true));
+
+        let (msg, to) =
+            punch_request_with_token(&mut ts.server, "123456789", client, "abc def").await;
+        assert!(to.is_none());
+        assert_eq!(
+            punch_response(msg).other_failure,
+            "Token error, please log out and log back in!"
+        );
+        assert!(ts.policy.admission_calls().is_empty());
+    }
+
+    // ---- Restored admission, metrics and registration-bound coverage ----
+
+    fn ip(value: &str) -> IpAddr {
+        value.parse().unwrap()
+    }
+
+    fn admission_limits(connections: usize, per_ip: usize) -> AdmissionLimits {
+        AdmissionLimits {
+            max_connections: connections,
+            max_connections_per_ip: per_ip,
+        }
+    }
+
+    #[test]
+    fn connection_cap_enforced_at_n_and_n_plus_one() {
+        let admission = Arc::new(Admission::new(admission_limits(2, 100)));
+        let first = admission.try_connection().unwrap();
+        let second = admission.try_connection().unwrap();
+        assert_eq!(admission.try_connection().err(), Some("connection cap"));
+        drop(first);
+        let third = admission.try_connection().unwrap();
+        assert_eq!(admission.snapshot().connections, 2);
+        drop((second, third));
+        assert_eq!(admission.snapshot().connections, 0);
+    }
+
+    #[test]
+    fn per_ip_cap_enforced_and_released() {
+        let admission = Arc::new(Admission::new(admission_limits(100, 2)));
+        let a = ip("198.51.100.1");
+        let b = ip("198.51.100.2");
+        let a1 = admission.try_ip(a).unwrap();
+        let a2 = admission.try_ip(a).unwrap();
+        assert_eq!(admission.try_ip(a).err(), Some("per-ip connection cap"));
+        let b1 = admission.try_ip(b).unwrap();
+        assert_eq!(admission.snapshot().per_ip, vec![(a, 2), (b, 1)]);
+        drop(a1);
+        drop(a2);
+        // The other source is unaffected by A's disconnect.
+        assert_eq!(admission.snapshot().per_ip, vec![(b, 1)]);
+        let a3 = admission.try_ip(a).unwrap();
+        drop((a3, b1));
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    #[test]
+    fn ip_reservation_transfer_never_double_counts() {
+        let admission = Arc::new(Admission::new(admission_limits(100, 1)));
+        let socket_ip = ip("127.0.0.1");
+        let client_ip = ip("203.0.113.30");
+        let guard = admission.try_ip(socket_ip).unwrap();
+        let guard = transfer_ip_reservation(&admission, guard, client_ip).unwrap();
+        // The socket-IP reservation is gone, not merely added to.
+        assert_eq!(admission.snapshot().per_ip, vec![(client_ip, 1)]);
+
+        // A failed transfer has already released the old reservation, so the
+        // caller rejects the connection instead of leaving it mischarged.
+        let other_ip = ip("198.51.100.30");
+        let blocker = admission.try_ip(other_ip).unwrap();
+        assert_eq!(
+            transfer_ip_reservation(&admission, guard, other_ip).err(),
+            Some("per-ip connection cap")
+        );
+        assert_eq!(admission.snapshot().per_ip, vec![(other_ip, 1)]);
+        drop(blocker);
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    #[tokio::test]
+    async fn reservations_release_when_a_connection_task_ends() {
+        let admission = Arc::new(Admission::new(admission_limits(1, 1)));
+        let task_admission = admission.clone();
+        let task = tokio::spawn(async move {
+            let _connection = task_admission.try_connection().unwrap();
+            let _ip = task_admission.try_ip(ip("198.51.100.4")).unwrap();
+            std::future::pending::<()>().await;
+        });
+        for _ in 0..1000 {
+            if admission.snapshot().connections == 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(admission.snapshot().connections, 1);
+        assert_eq!(admission.snapshot().per_ip.len(), 1);
+        task.abort();
+        assert!(task.await.is_err());
+        let snapshot = admission.snapshot();
+        assert_eq!(snapshot.connections, 0);
+        assert!(snapshot.per_ip.is_empty());
+        // Capacity is usable again.
+        assert!(admission.try_connection().is_ok());
+    }
+
+    #[test]
+    fn punch_gate_caps_concurrent_tasks() {
+        let gate = PunchGate::new(2);
+        let first = gate.try_enter().unwrap();
+        let second = gate.try_enter().unwrap();
+        assert!(gate.try_enter().is_none());
+        drop(first);
+        let third = gate.try_enter().unwrap();
+        assert_eq!(gate.available(), 0);
+        drop((second, third));
+        assert_eq!(gate.available(), 2);
+    }
+
+    #[tokio::test]
+    async fn punch_permit_is_released_when_the_task_ends() {
+        let gate = Arc::new(PunchGate::new(1));
+        let task_gate = gate.clone();
+        let task = tokio::spawn(async move {
+            let _permit = task_gate.try_enter().unwrap();
+            std::future::pending::<()>().await;
+        });
+        for _ in 0..1000 {
+            if gate.available() == 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(gate.available(), 0);
+        task.abort();
+        task.await.ok();
+        assert_eq!(gate.available(), 1);
+    }
+
+    #[test]
+    fn drop_counter_counts_and_rate_limits_its_log() {
+        let counter = DropCounter::new("test item");
+        assert_eq!(counter.total(), 0);
+        counter.record();
+        assert_eq!(counter.total(), 1);
+        for _ in 1..DROP_LOG_EVERY {
+            counter.record();
+        }
+        assert_eq!(counter.total(), DROP_LOG_EVERY);
+        assert!(should_log_drop(1));
+        assert!(!should_log_drop(2));
+        assert!(should_log_drop(DROP_LOG_EVERY));
+        assert!(!should_log_drop(DROP_LOG_EVERY + 1));
+        assert!(should_log_drop(DROP_LOG_EVERY * 2));
+    }
+
+    #[tokio::test]
+    async fn bounded_data_channel_drops_instead_of_growing() {
+        let (tx, mut rx) = mpsc::channel::<Data>(1);
+        let msg = || Data::RelayServers0("relay".to_owned());
+        tx.try_send(msg()).unwrap();
+        assert!(matches!(
+            tx.try_send(msg()),
+            Err(mpsc::error::TrySendError::Full(_))
+        ));
+        // Draining one slot admits exactly one more; the queue never exceeds its bound.
+        assert!(rx.recv().await.is_some());
+        tx.try_send(msg()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn ws_map_entry_is_removed_only_by_a_ws_connection() {
+        let map: Mutex<HashMap<SocketAddr, u32>> = Mutex::new(HashMap::new());
+        let addr: SocketAddr = "198.51.100.9:4000".parse().unwrap();
+        let other: SocketAddr = "198.51.100.10:4000".parse().unwrap();
+        {
+            let mut map = map.lock().await;
+            map.insert(addr, 1);
+            map.insert(other, 2);
+        }
+        // A TCP connection ending at the same address must not remove the WS
+        // connection's parked entry.
+        assert!(!remove_ws_entry(&map, addr, false).await);
+        assert!(map.lock().await.contains_key(&addr));
+        assert!(remove_ws_entry(&map, addr, true).await);
+        // Removing twice is a no-op, and the other connection's entry survives.
+        assert!(!remove_ws_entry(&map, addr, true).await);
+        let map = map.lock().await;
+        assert_eq!(map.len(), 1);
+        assert!(map.contains_key(&other));
+    }
+
+    const METRICS_FIELDS: &[&str] = &[
+        "version",
+        "uptime_secs",
+        "connections",
+        "connections_limit",
+        "per_ip_entries",
+        "per_ip_limit",
+        "peers_in_memory",
+        "peers_in_memory_limit",
+        "registered_peers",
+        "online_peers",
+        "ip_blocker_entries",
+        "ip_changes_entries",
+        "ip_tracked_limit",
+        "data_queue_capacity",
+        "data_queue_drops",
+        "punch_tasks_limit",
+        "punch_tasks_available",
+        "punch_drops",
+        "admission_rejections",
+        "peer_map_rejections",
+        "registered_peer_rejections",
+        "must_login",
+        "always_use_relay",
+    ];
+
+    async fn metrics(server: &RendezvousServer) -> serde_json::Value {
+        let raw = server.check_cmd(b"metrics").await;
+        assert_eq!(
+            raw.trim_end().lines().count(),
+            1,
+            "metrics must be exactly one line: {raw:?}"
+        );
+        serde_json::from_str(raw.trim()).expect("metrics must be valid JSON")
+    }
+
+    #[tokio::test]
+    async fn metrics_is_one_json_line_with_the_documented_aggregate_fields() {
+        init_start_time();
+        let ts = test_server().await;
+        let value = metrics(&ts.server).await;
+        let object = value.as_object().expect("metrics must be a JSON object");
+        for field in METRICS_FIELDS {
+            assert!(
+                object.contains_key(*field),
+                "missing metrics field {field}: {value}"
+            );
+        }
+        // Exactly the documented fields: no per-peer, per-IP or per-UUID
+        // label can ever be added unnoticed.
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        let mut expected = METRICS_FIELDS.to_vec();
+        expected.sort_unstable();
+        assert_eq!(keys, expected, "unexpected metrics schema: {value}");
+        assert!(
+            object
+                .values()
+                .all(|v| v.is_string() || v.is_number() || v.is_boolean()),
+            "metrics values must be scalars: {value}"
+        );
+        assert_eq!(value["version"], crate::version::VERSION);
+        assert_eq!(
+            value["data_queue_capacity"],
+            ts.server.tx.max_capacity() as u64
+        );
+        assert_eq!(
+            value["punch_tasks_limit"],
+            MAX_CONCURRENT_PUNCH_TASKS as u64
+        );
+    }
+
+    #[tokio::test]
+    async fn metrics_counters_track_admission_state() {
+        init_start_time();
+        let ts = test_server().await;
+        let admission = admission();
+        let before = metrics(&ts.server).await["connections"].as_u64().unwrap();
+        let connection = admission.try_connection().unwrap();
+        let ip_guard = admission.try_ip(ip("203.0.113.77")).unwrap();
+        let value = metrics(&ts.server).await;
+        assert_eq!(value["connections"].as_u64().unwrap(), before + 1);
+        assert_eq!(value["per_ip_entries"].as_u64(), Some(1));
+        drop((connection, ip_guard));
+        let value = metrics(&ts.server).await;
+        assert_eq!(value["connections"].as_u64().unwrap(), before);
+        assert_eq!(value["per_ip_entries"].as_u64(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn metrics_omits_unavailable_fields_instead_of_zeroing_them() {
+        init_start_time();
+        let ts = test_server().await;
+        assert!(metrics(&ts.server).await.get("registered_peers").is_some());
+        // An unreadable database means the persisted peer count is unknown:
+        // the field is omitted, never reported as zero.
+        ts.server.pm.db.close_for_test();
+        let value = metrics(&ts.server).await;
+        assert!(
+            value.get("registered_peers").is_none(),
+            "registered_peers must be omitted when the database cannot be read: {value}"
+        );
+        // The rest of the document is still served.
+        assert!(value.get("online_peers").is_some());
+        assert!(value.get("peers_in_memory").is_some());
+    }
+
+    #[tokio::test]
+    async fn metrics_command_parses_through_the_admin_cli() {
+        init_start_time();
+        let ts = test_server().await;
+        assert!(
+            ts.server.check_cmd(b"h").await.contains("metrics"),
+            "help must list metrics"
+        );
+        // The Go API sends the command and its (empty) argument
+        // space-separated; the first token selects the command.
+        let raw = ts.server.check_cmd(b"metrics ").await;
+        assert!(raw.trim_start().starts_with('{'));
+        metrics(&ts.server).await;
+    }
+
+    #[tokio::test]
+    async fn invalid_registration_is_rejected_without_a_db_write() {
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "198.51.100.70:21116".parse().unwrap();
+        let cases = vec![
+            register_pk_msg(
+                "12345",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                &"1".repeat(MAX_ID_BYTES + 1),
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                "12345\n",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                "12345 id",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg("123456", "", &Bytes::new(), &Bytes::from_static(b"pk")),
+            register_pk_msg(
+                "123456",
+                "",
+                &Bytes::from(vec![1; MAX_UUID_BYTES + 1]),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg("123456", "", &Bytes::from_static(b"uuid"), &Bytes::new()),
+            register_pk_msg(
+                "123456",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from(vec![1; MAX_PK_BYTES + 1]),
+            ),
+        ];
+        for case in cases {
+            assert_eq!(
+                register(&mut ts.server, addr, case).await,
+                register_pk_response::Result::INVALID_ID_FORMAT
+            );
+        }
+        assert_eq!(ts.server.pm.db.count_peers().await.unwrap(), 0);
+        assert!(!ts.server.pm.is_in_memory("123456").await);
+    }
+
+    #[tokio::test]
+    async fn hostname_length_id_is_accepted() {
+        let mut ts = test_server().await;
+        // hbb_common can derive the id from the hostname; 255 bytes is the
+        // DNS hostname limit on macOS and Windows, so a smaller bound would
+        // refuse real clients.
+        let id = "a".repeat(255);
+        let addr: SocketAddr = "198.51.100.71:21116".parse().unwrap();
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg(
+                    &id,
+                    "",
+                    &Bytes::from_static(b"uuid"),
+                    &Bytes::from_static(b"pk")
+                )
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert_eq!(ts.server.pm.db.count_peers().await.unwrap(), 1);
+    }
+
+    async fn ws_tcp_pair() -> (TcpStream, TcpStream, SocketAddr) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connect = TcpStream::connect(addr);
+        let accept = listener.accept();
+        let (accepted, client) = tokio::join!(accept, connect);
+        (accepted.unwrap().0, client.unwrap(), addr)
+    }
+
+    #[tokio::test]
+    async fn upgrade_times_out_when_the_peer_stalls() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let (server, _client, addr) = ws_tcp_pair().await;
+        // The client sends nothing: no HTTP upgrade request ever arrives.
+        let started = Instant::now();
+        let upgraded = accept_ws_upgrade(
+            server,
+            |_req: &Request, response: Response| Ok(response),
+            50,
+            addr,
+            1024,
+        )
+        .await
+        .unwrap();
+        assert!(upgraded.is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn upgrade_succeeds_within_the_bound() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let (server, mut client, addr) = ws_tcp_pair().await;
+        client
+            .write_all(
+                b"GET / HTTP/1.1\r\n\
+                  Host: localhost\r\n\
+                  Upgrade: websocket\r\n\
+                  Connection: Upgrade\r\n\
+                  Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                  Sec-WebSocket-Version: 13\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let upgraded = accept_ws_upgrade(
+            server,
+            |_req: &Request, response: Response| Ok(response),
+            1_000,
+            addr,
+            1024,
+        )
+        .await
+        .unwrap();
+        assert!(upgraded.is_some());
+    }
+
+    #[tokio::test]
+    async fn oversized_ws_message_is_refused_under_the_configured_cap() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cap = 64;
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            accept_ws_upgrade(
+                stream,
+                |_req: &Request, response: Response| Ok(response),
+                1_000,
+                addr,
+                cap,
+            )
+            .await
+            .unwrap()
+            .unwrap()
+        });
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{}", addr))
+            .await
+            .unwrap();
+        let mut server = server.await.unwrap();
+        // A message at the cap arrives.
+        client
+            .send(tungstenite::Message::Binary(vec![7u8; cap].into()))
+            .await
+            .unwrap();
+        match server.next().await.unwrap().unwrap() {
+            tungstenite::Message::Binary(bytes) => assert_eq!(bytes.len(), cap),
+            other => panic!("unexpected message: {:?}", other),
+        }
+        // One byte over is refused instead of being buffered.
+        let _ = client
+            .send(tungstenite::Message::Binary(vec![7u8; cap + 1].into()))
+            .await;
+        let err = server.next().await.unwrap().unwrap_err();
+        assert!(
+            matches!(err, tungstenite::Error::Capacity(_)),
+            "unexpected error: {err}"
+        );
+    }
     #[test]
     fn require_kx_v1_parses_strictly() {
         for value in ["", "Y", "y", " Y "] {
@@ -2088,1630 +7086,6 @@ mod tests {
             assert!(
                 err.contains("REQUIRE_KX_V1") && err.contains("private signing key"),
                 "unclear error: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn control_message_limit_bounds_and_config() {
-        let limit = parse_max_message_kb("64").unwrap();
-        assert_eq!(limit, 65536);
-        assert_eq!(parse_max_message_kb("65536").unwrap(), 64 << 20);
-        for invalid in ["", "0", "-1", "65537", "abc", "999999999999999999999"] {
-            assert!(parse_max_message_kb(invalid).is_err());
-        }
-        let config = control_websocket_config(limit);
-        assert_eq!(config.max_message_size, Some(limit));
-        assert_eq!(config.max_frame_size, Some(limit));
-        assert_eq!(
-            control_websocket_config(64 << 20).max_frame_size,
-            Some(16 << 20)
-        );
-    }
-
-    #[test]
-    fn control_codec_checks_wire_length_before_payload() {
-        use hbb_common::tokio_util::codec::{Decoder, Encoder};
-        let limit = DEFAULT_MAX_MESSAGE_KB << 10;
-        let mut frame = BytesMut::new();
-        BytesCodec::new()
-            .encode(Bytes::from(vec![0; limit]), &mut frame)
-            .unwrap();
-        assert_eq!(
-            control_codec(limit)
-                .decode(&mut frame)
-                .unwrap()
-                .unwrap()
-                .len(),
-            limit
-        );
-        let mut frame = BytesMut::new();
-        BytesCodec::new()
-            .encode(Bytes::from(vec![0; limit + 1]), &mut frame)
-            .unwrap();
-        frame.truncate(3); // only the declared length, no payload
-        assert!(control_codec(limit).decode(&mut frame).is_err());
-    }
-
-    #[tokio::test]
-    async fn bounded_control_transport_preserves_legacy_encrypted_nat_query() {
-        let path = temp_db_path("bounded-encrypted-nat");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let (sign_pk, sign_sk) = sign::KeyPair::generate().unwrap().into_tuple();
-        Arc::make_mut(&mut server.inner).sk = Some(sign_sk);
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = TcpStream::connect(listener.local_addr().unwrap())
-            .await
-            .unwrap();
-        let (socket, addr) = listener.accept().await.unwrap();
-        let task = tokio::spawn(async move {
-            server
-                .handle_listener_inner(socket, addr, "server-key", false)
-                .await
-                .unwrap();
-        });
-        let mut client = FramedStream::from(client, addr);
-
-        // Stock-client version 0 exchange: verify the signed public key,
-        // return our public key and the sealed symmetric key, then encrypt.
-        let bytes = client.next_timeout(5000).await.unwrap().unwrap();
-        let challenge = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        let offer = challenge.key_exchange();
-        // The default path stays the legacy offer: no version, no params.
-        assert_eq!(offer.version, 0);
-        assert!(offer.signed_params.is_empty());
-        let signed = &offer.keys[0];
-        let verified = sign::verify(signed, &sign_pk).unwrap();
-        let remote_pk = box_::PublicKey::from_bytes(&verified).unwrap();
-        let (pk, sk) = box_::KeyPair::generate().into_tuple();
-        let key = libsodium_rs::crypto_secretbox::Key::generate();
-        let nonce = box_::Nonce::from_bytes_exact([0; box_::NONCEBYTES]);
-        let sealed = box_::seal(key.as_bytes(), &nonce, &remote_pk, &sk).unwrap();
-        let mut exchange = RendezvousMessage::new();
-        exchange.set_key_exchange(KeyExchange {
-            keys: vec![Bytes::copy_from_slice(pk.as_bytes()), Bytes::from(sealed)],
-            ..Default::default()
-        });
-        client.send(&exchange).await.unwrap();
-        client.set_key(key);
-
-        let mut request = RendezvousMessage::new();
-        request.set_test_nat_request(TestNatRequest::new());
-        client.send(&request).await.unwrap();
-        let bytes = client.next_timeout(5000).await.unwrap().unwrap();
-        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        assert_eq!(response.test_nat_response().port, i32::from(addr.port()));
-        timeout(5000, task).await.unwrap().unwrap();
-        let _ = std::fs::remove_file(path);
-    }
-
-    struct KxTestConn {
-        client: FramedStream,
-        server_addr: SocketAddr,
-        server_pk: sign::PublicKey,
-        task: tokio::task::JoinHandle<()>,
-        path: std::path::PathBuf,
-    }
-
-    impl KxTestConn {
-        async fn finish(self) {
-            drop(self.client);
-            timeout(5000, self.task).await.unwrap().unwrap();
-            let _ = std::fs::remove_file(self.path);
-        }
-    }
-
-    /// Run `handle_listener_inner` on a loopback TCP pair with a signing key
-    /// and the requested gate setting.
-    async fn start_kx_server(name: &str, require_kx_v1: bool) -> KxTestConn {
-        let path = temp_db_path(name);
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let (sign_pk, sign_sk) = sign::KeyPair::generate().unwrap().into_tuple();
-        let inner = Arc::make_mut(&mut server.inner);
-        inner.sk = Some(sign_sk);
-        inner.require_kx_v1 = require_kx_v1;
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = TcpStream::connect(listener.local_addr().unwrap())
-            .await
-            .unwrap();
-        let (socket, addr) = listener.accept().await.unwrap();
-        let task = tokio::spawn(async move {
-            server
-                .handle_listener_inner(socket, addr, "server-key", false)
-                .await
-                .unwrap();
-        });
-        KxTestConn {
-            client: FramedStream::from(client, addr),
-            server_addr: addr,
-            server_pk: sign_pk,
-            task,
-            path,
-        }
-    }
-
-    /// Read the server's v1 offer and verify it like the merged client: the
-    /// signed marked key, then the signed parameters bound to it and to the
-    /// advertised version.
-    async fn read_v1_offer(conn: &mut KxTestConn) -> (Vec<u8>, u32) {
-        let bytes = conn.client.next_timeout(5000).await.unwrap().unwrap();
-        let challenge = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        let ex = challenge.key_exchange();
-        assert_eq!(ex.keys.len(), 1);
-        assert_eq!(ex.version, KX_VERSION_LATEST);
-        let marked = sign::verify(&ex.keys[0], &conn.server_pk).expect("keys[0] is signed");
-        assert_eq!(marked.len(), box_::PUBLICKEYBYTES);
-        assert_eq!(marked[31] & 0x80, 0x80);
-        let signed =
-            sign::verify(&ex.signed_params, &conn.server_pk).expect("signed_params is signed");
-        assert_eq!(&signed[..KX_PARAMS_DOMAIN.len()], KX_PARAMS_DOMAIN);
-        let params = KxParams::parse_from_bytes(&signed[KX_PARAMS_DOMAIN.len()..]).unwrap();
-        assert_eq!(params.pk.as_ref(), marked.as_slice());
-        assert_eq!(params.version, ex.version);
-        (marked, ex.version)
-    }
-
-    /// The merged client's reply: seal a fresh secretbox key to the marked
-    /// server key with a zero nonce, and pick `version`.
-    fn v1_reply(
-        marked: &[u8],
-        version: u32,
-    ) -> (
-        KeyExchange,
-        libsodium_rs::crypto_secretbox::Key,
-        [u8; box_::PUBLICKEYBYTES],
-    ) {
-        let (client_pk, client_sk) = box_::KeyPair::generate().into_tuple();
-        let key = libsodium_rs::crypto_secretbox::Key::generate();
-        let nonce = box_::Nonce::from_bytes_exact([0; box_::NONCEBYTES]);
-        let sealed = box_::seal(
-            key.as_bytes(),
-            &nonce,
-            &box_::PublicKey::from_bytes(marked).unwrap(),
-            &client_sk,
-        )
-        .unwrap();
-        (
-            KeyExchange {
-                keys: vec![
-                    Bytes::copy_from_slice(client_pk.as_bytes()),
-                    Bytes::from(sealed),
-                ],
-                version,
-                ..Default::default()
-            },
-            key,
-            *client_pk.as_bytes(),
-        )
-    }
-
-    fn key_exchange_msg(exchange: KeyExchange) -> RendezvousMessage {
-        let mut msg = RendezvousMessage::new();
-        msg.set_key_exchange(exchange);
-        msg
-    }
-
-    /// The server must close the connection without answering in plaintext.
-    async fn assert_closed_without_answer(client: &mut FramedStream) {
-        let closed = timeout(5000, async {
-            while let Some(res) = client.next().await {
-                let Ok(bytes) = res else { return };
-                let msg = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-                assert!(
-                    !msg.has_test_nat_response(),
-                    "server answered after a refused key exchange: {msg:?}"
-                );
-            }
-        })
-        .await;
-        assert!(closed.is_ok(), "connection was not closed");
-    }
-
-    #[tokio::test]
-    async fn require_kx_v1_accepts_split_handshake() {
-        let mut conn = start_kx_server("require-kx-v1-accept", true).await;
-        let (marked, advertised) = read_v1_offer(&mut conn).await;
-        let (reply, key, client_pk) = v1_reply(&marked, KX_VERSION_LATEST);
-        conn.client.send(&key_exchange_msg(reply)).await.unwrap();
-        conn.client
-            .set_key_split(
-                key,
-                true,
-                &KxTranscript {
-                    initiator_pk: &client_pk,
-                    responder_pk: &marked,
-                    advertised,
-                    picked: KX_VERSION_LATEST,
-                },
-            )
-            .unwrap();
-        // Two encrypted request/response rounds exercise the send and receive
-        // counters. RegisterPk is the only answered request that keeps the
-        // connection open (a TestNatRequest closes it after its response).
-        let mut request = RendezvousMessage::new();
-        request.set_register_pk(register_pk_with("547000001", b"uuid", b"pk"));
-        conn.client.send(&request).await.unwrap();
-        let bytes = conn.client.next_timeout(5000).await.unwrap().unwrap();
-        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        assert_eq!(
-            response.register_pk_response().result.enum_value(),
-            Ok(register_pk_response::Result::OK)
-        );
-        let mut request = RendezvousMessage::new();
-        request.set_test_nat_request(TestNatRequest::new());
-        conn.client.send(&request).await.unwrap();
-        let bytes = conn.client.next_timeout(5000).await.unwrap().unwrap();
-        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        assert_eq!(
-            response.test_nat_response().port,
-            i32::from(conn.server_addr.port())
-        );
-        conn.finish().await;
-    }
-
-    #[tokio::test]
-    async fn require_kx_v1_rejects_legacy_version_0() {
-        let mut conn = start_kx_server("require-kx-v1-v0", true).await;
-        let (marked, _advertised) = read_v1_offer(&mut conn).await;
-        let (reply, _key, _pk) = v1_reply(&marked, 0);
-        conn.client.send(&key_exchange_msg(reply)).await.unwrap();
-        // Nothing after the refused exchange may be handled in plaintext.
-        let mut request = RendezvousMessage::new();
-        request.set_test_nat_request(TestNatRequest::new());
-        let _ = conn.client.send(&request).await;
-        assert_closed_without_answer(&mut conn.client).await;
-        conn.finish().await;
-    }
-
-    #[tokio::test]
-    async fn require_kx_v1_rejects_newer_picked_version() {
-        let mut conn = start_kx_server("require-kx-v1-newer", true).await;
-        let (marked, _advertised) = read_v1_offer(&mut conn).await;
-        let (reply, _key, _pk) = v1_reply(&marked, KX_VERSION_LATEST + 1);
-        conn.client.send(&key_exchange_msg(reply)).await.unwrap();
-        assert_closed_without_answer(&mut conn.client).await;
-        conn.finish().await;
-    }
-
-    #[tokio::test]
-    async fn require_kx_v1_accepts_plaintext_client_without_kx() {
-        // The gate governs key-exchange attempts, not every connection: a
-        // plaintext first frame is served as before.
-        let mut conn = start_kx_server("require-kx-v1-plaintext", true).await;
-        let _ = conn.client.next_timeout(5000).await.unwrap().unwrap();
-        let mut request = RendezvousMessage::new();
-        request.set_test_nat_request(TestNatRequest::new());
-        conn.client.send(&request).await.unwrap();
-        let bytes = conn.client.next_timeout(5000).await.unwrap().unwrap();
-        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        assert_eq!(
-            response.test_nat_response().port,
-            i32::from(conn.server_addr.port())
-        );
-        conn.finish().await;
-
-        // Any other first parsed frame drops the pending offer permanently:
-        // a later key exchange is refused instead of being matched to it.
-        // RegisterPk is used because an answered TestNatRequest closes the
-        // connection, leaving nothing to send the later exchange on.
-        let mut conn = start_kx_server("require-kx-v1-dropped", true).await;
-        let (marked, _advertised) = read_v1_offer(&mut conn).await;
-        let mut request = RendezvousMessage::new();
-        request.set_register_pk(register_pk_with("547000002", b"uuid", b"pk"));
-        conn.client.send(&request).await.unwrap();
-        let bytes = conn.client.next_timeout(5000).await.unwrap().unwrap();
-        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        assert!(response.has_register_pk_response());
-        // A valid reply to that offer: without the explicit offer drop it
-        // would complete the exchange and keep the connection open, so the
-        // closure assertion distinguishes the drop.
-        let (reply, _key, _pk) = v1_reply(&marked, KX_VERSION_LATEST);
-        conn.client.send(&key_exchange_msg(reply)).await.unwrap();
-        assert_closed_without_answer(&mut conn.client).await;
-        conn.finish().await;
-    }
-
-    #[tokio::test]
-    async fn require_kx_v1_rejects_repeated_key_exchange() {
-        let mut conn = start_kx_server("require-kx-v1-repeat", true).await;
-        let (marked, advertised) = read_v1_offer(&mut conn).await;
-        let (reply, key, client_pk) = v1_reply(&marked, KX_VERSION_LATEST);
-        conn.client.send(&key_exchange_msg(reply)).await.unwrap();
-        conn.client
-            .set_key_split(
-                key,
-                true,
-                &KxTranscript {
-                    initiator_pk: &client_pk,
-                    responder_pk: &marked,
-                    advertised,
-                    picked: KX_VERSION_LATEST,
-                },
-            )
-            .unwrap();
-        // A second exchange after v1 is refused, even though it is encrypted.
-        let (reply, _key, _pk) = v1_reply(&marked, KX_VERSION_LATEST);
-        conn.client.send(&key_exchange_msg(reply)).await.unwrap();
-        assert_closed_without_answer(&mut conn.client).await;
-        conn.finish().await;
-    }
-
-    struct WsTestConn {
-        ws: tokio_tungstenite::WebSocketStream<TcpStream>,
-        client_port: u16,
-        /// The server's process-wide legacy box public key.
-        server_pk: [u8; box_::PUBLICKEYBYTES],
-        task: tokio::task::JoinHandle<()>,
-        path: std::path::PathBuf,
-    }
-
-    impl WsTestConn {
-        async fn finish(self) {
-            drop(self.ws);
-            timeout(5000, self.task).await.unwrap().unwrap();
-            let _ = std::fs::remove_file(self.path);
-        }
-    }
-
-    /// Run `handle_listener_inner` in WebSocket mode with the gate on.
-    async fn start_ws_server(name: &str) -> WsTestConn {
-        let path = temp_db_path(name);
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let server_pk = *server.inner.secure_tcp_pk_b.as_bytes();
-        let (_, sign_sk) = sign::KeyPair::generate().unwrap().into_tuple();
-        let inner = Arc::make_mut(&mut server.inner);
-        inner.sk = Some(sign_sk);
-        inner.require_kx_v1 = true;
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = TcpStream::connect(listener.local_addr().unwrap())
-            .await
-            .unwrap();
-        let client_port = client.local_addr().unwrap().port();
-        let (socket, addr) = listener.accept().await.unwrap();
-        let task = tokio::spawn(async move {
-            server
-                .handle_listener_inner(socket, addr, "server-key", true)
-                .await
-                .unwrap();
-        });
-        let (ws, _) = client_async("ws://localhost/", client).await.unwrap();
-        WsTestConn {
-            ws,
-            client_port,
-            server_pk,
-            task,
-            path,
-        }
-    }
-
-    async fn assert_ws_closed(ws: &mut tokio_tungstenite::WebSocketStream<TcpStream>) {
-        match timeout(5000, ws.next()).await {
-            Ok(None) | Ok(Some(Err(_))) | Ok(Some(Ok(tungstenite::Message::Close(_)))) => {}
-            Ok(Some(Ok(other))) => {
-                panic!("WebSocket server sent {other:?} instead of closing")
-            }
-            Err(_) => panic!("WebSocket connection was not closed"),
-        }
-    }
-
-    #[tokio::test]
-    async fn websocket_without_key_exchange_still_serves() {
-        let mut conn = start_ws_server("ws-no-kx").await;
-        // No offer is sent over WebSocket: nothing arrives until the client speaks.
-        assert!(
-            timeout(300, conn.ws.next()).await.is_err(),
-            "WebSocket server sent a frame before the client spoke"
-        );
-        let mut request = RendezvousMessage::new();
-        request.set_test_nat_request(TestNatRequest::new());
-        conn.ws
-            .send(tungstenite::Message::Binary(
-                request.write_to_bytes().unwrap().into(),
-            ))
-            .await
-            .unwrap();
-        let msg = timeout(5000, conn.ws.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        let bytes = match msg {
-            tungstenite::Message::Binary(bytes) => bytes,
-            other => panic!("unexpected WebSocket reply: {other:?}"),
-        };
-        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-        assert_eq!(
-            response.test_nat_response().port,
-            i32::from(conn.client_port)
-        );
-        conn.finish().await;
-    }
-
-    #[tokio::test]
-    async fn websocket_key_exchange_is_rejected() {
-        // The reply is valid for the legacy path: a fresh box key sealed to
-        // the server's process-wide key. Without the require_kx_v1 branch the
-        // server would accept it and keep the WebSocket open, so the closure
-        // assertion distinguishes the gate rather than an invalid box.
-        for (name, version) in [("ws-kx-v0", 0), ("ws-kx-v1", KX_VERSION_LATEST)] {
-            let mut conn = start_ws_server(name).await;
-            let (client_pk, client_sk) = box_::KeyPair::generate().into_tuple();
-            let key = libsodium_rs::crypto_secretbox::Key::generate();
-            let nonce = box_::Nonce::from_bytes_exact([0; box_::NONCEBYTES]);
-            let sealed = box_::seal(
-                key.as_bytes(),
-                &nonce,
-                &box_::PublicKey::from_bytes(&conn.server_pk).unwrap(),
-                &client_sk,
-            )
-            .unwrap();
-            conn.ws
-                .send(tungstenite::Message::Binary(
-                    key_exchange_msg(KeyExchange {
-                        keys: vec![
-                            Bytes::copy_from_slice(client_pk.as_bytes()),
-                            Bytes::from(sealed),
-                        ],
-                        version,
-                        ..Default::default()
-                    })
-                    .write_to_bytes()
-                    .unwrap()
-                    .into(),
-                ))
-                .await
-                .unwrap();
-            assert_ws_closed(&mut conn.ws).await;
-            conn.finish().await;
-        }
-    }
-
-    #[tokio::test]
-    async fn bounded_nat_helper_accepts_large_native_online_query() {
-        let path = temp_db_path("bounded-online-query");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        for (limit_kb, count, accepted) in
-            [(64, 5000, true), (64, 10000, false), (256, 10000, true)]
-        {
-            server.max_message = parse_max_message_kb(&limit_kb.to_string()).unwrap();
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let client = TcpStream::connect(listener.local_addr().unwrap())
-                .await
-                .unwrap();
-            let (socket, _) = listener.accept().await.unwrap();
-            // Exercise the non-management path of the NAT helper with loopback
-            // sockets, independent of external network availability.
-            let addr = "192.0.2.1:12345".parse().unwrap();
-            server.handle_listener2(socket, addr).await;
-            let mut client = FramedStream::from(client, addr);
-
-            let mut request = RendezvousMessage::new();
-            request.set_online_request(OnlineRequest {
-                id: "1234567890".to_owned(),
-                peers: (0..count).map(|id| format!("{id:010}")).collect(),
-                ..Default::default()
-            });
-            assert_eq!(
-                request.write_to_bytes().unwrap().len() <= server.max_message,
-                accepted
-            );
-            // The oversized request may be rejected before the full frame has
-            // been written, depending on the socket buffer and scheduling.
-            let sent = client.send(&request).await;
-            if accepted {
-                sent.unwrap();
-                let bytes = client.next_timeout(5000).await.unwrap().unwrap();
-                let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
-                assert_eq!(response.online_response().states.len(), count / 8);
-            } else {
-                assert!(!matches!(
-                    timeout(5000, client.next()).await.unwrap(),
-                    Some(Ok(_))
-                ));
-            }
-        }
-        drop(server);
-        let _ = std::fs::remove_file(path);
-    }
-
-    async fn test_server(db: Database) -> (RendezvousServer, Receiver) {
-        test_server_with_registration_limit(db, DEFAULT_MAX_CONCURRENT_REGISTRATIONS).await
-    }
-
-    async fn test_server_with_registration_limit(
-        db: Database,
-        limit: usize,
-    ) -> (RendezvousServer, Receiver) {
-        let (tx, rx) = mpsc::unbounded_channel();
-        let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
-        let server = RendezvousServer {
-            tcp_punch: Default::default(),
-            pm: PeerMap::with_db(db),
-            tx,
-            relay_servers: Default::default(),
-            relay_servers0: Default::default(),
-            relay_servers_configured: String::new(),
-            rendezvous_servers: Default::default(),
-            inner: Arc::new(Inner {
-                serial: 0,
-                version: String::new(),
-                software_url: String::new(),
-                mask: None,
-                local_ip: String::new(),
-                sk: None,
-                require_kx_v1: false,
-                secure_tcp_pk_b,
-                secure_tcp_sk_b,
-            }),
-            ws_map: Default::default(),
-            registration_slots: Arc::new(Semaphore::new(limit)),
-            max_message: DEFAULT_MAX_MESSAGE_KB << 10,
-        };
-        (server, rx)
-    }
-
-    fn register_pk(id: &str, pk: &'static [u8]) -> RegisterPk {
-        register_pk_with(id, b"uuid", pk)
-    }
-
-    fn register_pk_with(id: &str, uuid: &'static [u8], pk: &'static [u8]) -> RegisterPk {
-        RegisterPk {
-            id: id.to_owned(),
-            uuid: Bytes::from_static(uuid),
-            pk: Bytes::from_static(pk),
-            ..Default::default()
-        }
-    }
-
-    fn temp_db_path(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "deskforge-{}-{}.sqlite3",
-            name,
-            uuid::Uuid::new_v4()
-        ))
-    }
-
-    /// A second connection holding SQLite's EXCLUSIVE lock, like an external
-    /// process that briefly owns the database. Rolling it back releases the
-    /// lock; the server's pool is untouched and keeps working afterwards.
-    async fn exclusive_lock(path: &std::path::Path) -> sqlx::SqliteConnection {
-        let mut conn = sqlx::SqliteConnection::connect(path.to_str().unwrap())
-            .await
-            .unwrap();
-        sqlx::query("BEGIN EXCLUSIVE")
-            .execute(&mut conn)
-            .await
-            .unwrap();
-        conn
-    }
-
-    async fn release_lock(mut conn: sqlx::SqliteConnection) {
-        sqlx::query("ROLLBACK").execute(&mut conn).await.unwrap();
-    }
-
-    /// Shorten SQLite's busy wait so a contended operation fails promptly
-    /// instead of sleeping for the default five seconds.
-    async fn set_busy_timeout(db: &Database) {
-        let mut conn = db.pool.acquire().await.unwrap();
-        sqlx::query("PRAGMA busy_timeout = 50")
-            .execute(&mut *conn)
-            .await
-            .unwrap();
-    }
-
-    async fn recv_punch_hole_response(socket: &mut FramedSocket) -> PunchHoleResponse {
-        let (bytes, _) = timeout(1000, socket.next())
-            .await
-            .expect("timed out waiting for a rendezvous response")
-            .expect("rendezvous socket closed")
-            .expect("rendezvous socket error");
-        match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
-            Some(rendezvous_message::Union::PunchHoleResponse(p)) => p,
-            other => panic!("unexpected rendezvous response: {other:?}"),
-        }
-    }
-
-    async fn recv_register_pk_response(socket: &mut FramedSocket) -> register_pk_response::Result {
-        let (bytes, _) = timeout(5000, socket.next())
-            .await
-            .expect("timed out waiting for a registration response")
-            .expect("rendezvous socket closed")
-            .expect("rendezvous socket error");
-        match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
-            Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
-                r.result.enum_value_or_default()
-            }
-            other => panic!("unexpected rendezvous response: {other:?}"),
-        }
-    }
-
-    fn register_pk_result(msg: Box<RendezvousMessage>) -> register_pk_response::Result {
-        match (*msg).union {
-            Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
-                r.result.enum_value_or_default()
-            }
-            other => panic!("unexpected rendezvous response: {other:?}"),
-        }
-    }
-
-    /// Run the real network loop and check that a registration whose database
-    /// write is stuck does not stall device B.
-    #[tokio::test]
-    async fn slow_registration_for_one_device_does_not_stall_the_network_loop() {
-        let path = temp_db_path("slow-registration");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        db.insert_peer("111111111", b"uuid-a", b"pk-a0", "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        db.insert_peer("222222222", b"uuid-b", b"pk-b", "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        let (server, mut rx) = test_server(db).await;
-        // Both peers are cached, so neither registration needs a database
-        // read; only A's changed key needs the database write.
-        let _ = server.pm.get_or("111111111").await.unwrap();
-        let _ = server.pm.get_or("222222222").await.unwrap();
-
-        // Hold every pool connection: A's write can start but never finish.
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-
-        let mut listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut listener3 = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut socket = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
-            .await
-            .unwrap();
-        let server_addr = socket.local_addr().unwrap();
-        let key = String::new();
-        let mut server_loop = server.clone();
-        let loop_task = tokio::spawn(async move {
-            server_loop
-                .io_loop(
-                    &mut rx,
-                    &mut listener,
-                    &mut listener2,
-                    &mut listener3,
-                    &mut socket,
-                    &key,
-                )
-                .await;
-        });
-
-        let mut client = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
-            .await
-            .unwrap();
-        // A: the changed key forces a database write blocked by the held
-        // connections.
-        let mut msg = RendezvousMessage::new();
-        msg.set_register_pk(register_pk_with("111111111", b"uuid-a", b"pk-a1"));
-        client.send(&msg, server_addr).await.unwrap();
-        // B: an unchanged registration is fully in memory.
-        let mut msg = RendezvousMessage::new();
-        msg.set_register_pk(register_pk_with("222222222", b"uuid-b", b"pk-b"));
-        client.send(&msg, server_addr).await.unwrap();
-
-        // B must be answered while A's write is still blocked. If registration
-        // were awaited on the loop, this response would never arrive.
-        assert_eq!(
-            recv_register_pk_response(&mut client).await,
-            register_pk_response::Result::OK
-        );
-
-        // Release the database: A completes and answers exactly once.
-        drop(held);
-        assert_eq!(
-            recv_register_pk_response(&mut client).await,
-            register_pk_response::Result::OK
-        );
-
-        loop_task.abort();
-        let _ = loop_task.await;
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    /// Send one RegisterPk datagram through the real UDP entry point.
-    async fn send_udp_register_pk(
-        server: &mut RendezvousServer,
-        socket: &mut FramedSocket,
-        rk: RegisterPk,
-        addr: SocketAddr,
-    ) {
-        let mut msg = RendezvousMessage::new();
-        msg.set_register_pk(rk);
-        let bytes = BytesMut::from(&msg.write_to_bytes().unwrap()[..]);
-        server.handle_udp(&bytes, addr, socket, "").await.unwrap();
-    }
-
-    /// Registration overload must bound the work, not queue it: sustained
-    /// excess RegisterPk datagrams are answered immediately on the UDP socket,
-    /// never through the response channel, and every accepted registration
-    /// still answers exactly once when the database unblocks.
-    #[tokio::test]
-    async fn registration_overload_is_bounded_and_answered_immediately() {
-        const LIMIT: usize = 2;
-        const EXCESS: usize = 6;
-        let path = temp_db_path("registration-overload");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, mut rx) = test_server_with_registration_limit(db, LIMIT).await;
-
-        // Hold every pool connection: accepted registrations reach the
-        // database boundary and stay in flight.
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-
-        // The test socket is its own client, so the rejections sent on it can
-        // be read back in order. A dedicated loopback IP keeps this test's
-        // IP-limiter window independent of the other tests' 127.0.0.1 traffic.
-        let mut socket = FramedSocket::new("127.0.0.9:0".parse::<SocketAddr>().unwrap())
-            .await
-            .unwrap();
-        let addr = socket.local_addr().unwrap();
-        for i in 0..LIMIT {
-            send_udp_register_pk(
-                &mut server,
-                &mut socket,
-                register_pk_with(&format!("overload-{i}"), b"uuid", b"pk"),
-                addr,
-            )
-            .await;
-            // The permit is taken before the task exists, so the bound is
-            // observable synchronously.
-            assert_eq!(server.registration_slots.available_permits(), LIMIT - 1 - i);
-        }
-        // Sustained excess: each is rejected at once, no task spawned and
-        // nothing queued.
-        for i in 0..EXCESS {
-            send_udp_register_pk(
-                &mut server,
-                &mut socket,
-                register_pk_with(&format!("overload-excess-{i}"), b"uuid", b"pk"),
-                addr,
-            )
-            .await;
-        }
-        assert_eq!(server.registration_slots.available_permits(), 0);
-        for _ in 0..EXCESS {
-            assert_eq!(recv_register_pk_response(&mut socket).await, TOO_FREQUENT);
-        }
-        assert!(
-            rx.try_recv().is_err(),
-            "rejections must not grow the response queue"
-        );
-
-        // Release the database: each accepted registration completes and
-        // answers exactly once through the channel.
-        drop(held);
-        for _ in 0..LIMIT {
-            match rx.recv().await {
-                Some(Data::Msg(msg, a)) => {
-                    assert_eq!(a, addr);
-                    assert_eq!(register_pk_result(msg), register_pk_response::Result::OK);
-                }
-                other => panic!("expected an accepted registration response, got {other:?}"),
-            }
-        }
-        assert!(
-            rx.try_recv().is_err(),
-            "every registration answers exactly once"
-        );
-
-        // The permits come back when the tasks end.
-        for _ in 0..1000 {
-            if server.registration_slots.available_permits() == LIMIT {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        assert_eq!(server.registration_slots.available_permits(), LIMIT);
-
-        // Completed registrations do not accumulate registration locks: the
-        // amortized prune keeps the map bounded independently of the count.
-        for i in 0..(REGISTRATION_LOCK_PRUNE_EVERY * 3) {
-            drop(server.pm.lock_registration(&format!("prune-{i}")).await);
-        }
-        assert!(server.pm.registration_lock_count().await <= REGISTRATION_LOCK_PRUNE_EVERY);
-
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    /// TCP/WS registrations are bounded by the same slots as UDP even without
-    /// a pre-acquired permit: at the limit the next request is answered
-    /// TOO_FREQUENT instead of waiting for a slot.
-    #[tokio::test]
-    async fn tcp_registration_overload_is_bounded_and_answered_immediately() {
-        const LIMIT: usize = 1;
-        let path = temp_db_path("tcp-registration-overload");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server_with_registration_limit(db, LIMIT).await;
-
-        // Hold every pool connection: the accepted registration reaches the
-        // database boundary and stays in flight, holding its slot.
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-
-        // A dedicated IP keeps the process-wide IP limiter independent of the
-        // other tests running in parallel.
-        let addr: SocketAddr = "10.9.9.8:12345".parse().unwrap();
-        // A poll can come back Pending before reaching the slot or the
-        // decision under test: the IP limiter is one process-wide async mutex
-        // shared with every test in this binary, so the first poll may wait
-        // for another test to release it. Re-poll with a hard bound instead
-        // of assuming the first poll gets past the limiter. The loop exits on
-        // the first poll that observes the expected state, so it costs
-        // nothing when uncontended.
-        const POLL_BOUND: usize = 100_000;
-        let mut accepted = server.clone();
-        let mut first = Box::pin(accepted.handle_register_pk(
-            register_pk_with("tcp-overload-0", b"uuid", b"pk"),
-            addr,
-            false,
-            None,
-        ));
-        // Drive it to the database wait: once past the limiter the poll takes
-        // the only slot and parks on the pool.
-        let mut polls = 0;
-        loop {
-            assert!(
-                poll!(first.as_mut()).is_pending(),
-                "the accepted registration must stay in flight while the pool is held"
-            );
-            if server.registration_slots.available_permits() == 0 {
-                break;
-            }
-            polls += 1;
-            assert!(
-                polls < POLL_BOUND,
-                "the accepted registration never took its slot after {POLL_BOUND} polls"
-            );
-            tokio::task::yield_now().await;
-        }
-
-        // Over the limit: the next TCP/WS registration is rejected as soon as
-        // it gets past the limiter, so it neither waits for a slot nor reaches
-        // the database.
-        let mut second = Box::pin(server.handle_register_pk(
-            register_pk_with("tcp-overload-1", b"uuid", b"pk"),
-            addr,
-            true,
-            None,
-        ));
-        let mut polls = 0;
-        loop {
-            match poll!(second.as_mut()) {
-                Poll::Ready(result) => {
-                    assert_eq!(
-                        result,
-                        Err(TOO_FREQUENT),
-                        "an over-limit TCP/WS registration must be answered at once, not queued"
-                    );
-                    break;
-                }
-                Poll::Pending => {
-                    polls += 1;
-                    assert!(
-                        polls < POLL_BOUND,
-                        "the over-limit registration was never answered after {POLL_BOUND} polls"
-                    );
-                    tokio::task::yield_now().await;
-                }
-            }
-        }
-        drop(second);
-
-        // Release the database: the accepted registration completes and
-        // returns its slot.
-        drop(held);
-        assert_eq!(first.await, Ok(register_pk_response::Result::OK));
-        assert_eq!(server.registration_slots.available_permits(), LIMIT);
-
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    /// A heartbeat that refreshes the peer's port while a registration is
-    /// waiting on the database must not leave socket_addr on the old IP: the
-    /// publication keeps a newer port only for the accepted registration IP,
-    /// so socket_addr, info.ip and the persisted row agree again.
-    #[tokio::test]
-    async fn concurrent_heartbeat_does_not_desync_the_registered_address() {
-        let path = temp_db_path("address-desync");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (server, _rx) = test_server(db).await;
-        // Dedicated IPs keep the process-wide rate limiter independent of the
-        // other tests running in parallel.
-        let a: SocketAddr = "10.8.0.1:1111".parse().unwrap();
-        let a_new_port: SocketAddr = "10.8.0.1:1112".parse().unwrap();
-        let b: SocketAddr = "10.8.0.2:2222".parse().unwrap();
-        let id = "desync-000001";
-
-        // Registered at A.
-        assert_eq!(
-            server
-                .clone()
-                .handle_register_pk(register_pk_with(id, b"uuid", b"pk"), a, false, None)
-                .await,
-            Ok(register_pk_response::Result::OK)
-        );
-        let peer = server.pm.get_in_memory(id).await.unwrap();
-        {
-            let r = peer.read().await;
-            assert_eq!(r.socket_addr, a);
-            assert_eq!(r.info.ip, "10.8.0.1");
-        }
-
-        // Hold every pool connection: B's registration passes the identity
-        // check and blocks on the database write.
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-        let mut registering = server.clone();
-        let mut registration = Box::pin(registering.handle_register_pk(
-            register_pk_with(id, b"uuid", b"pk"),
-            b,
-            false,
-            None,
-        ));
-        assert!(poll!(registration.as_mut()).is_pending());
-
-        // While the write is in flight, a heartbeat from A with a changed port
-        // refreshes socket_addr. It must not survive B's publication.
-        let mut heartbeat = server.clone();
-        assert!(!heartbeat.update_addr(id.to_owned(), a_new_port).await);
-        {
-            let r = peer.read().await;
-            assert_eq!(r.socket_addr, a_new_port);
-            assert_eq!(r.info.ip, "10.8.0.1");
-        }
-
-        drop(held);
-        assert_eq!(registration.await, Ok(register_pk_response::Result::OK));
-        {
-            let r = peer.read().await;
-            assert_eq!(r.socket_addr, b);
-            assert_eq!(r.info.ip, "10.8.0.2");
-        }
-        let row = server.pm.db.get_peer(id).await.unwrap().unwrap();
-        assert!(
-            row.info.contains("10.8.0.2"),
-            "the persisted row must carry the accepted registration IP: {}",
-            row.info
-        );
-
-        // The next registration from B sees no change and must keep B, not
-        // revert to a stale address it can no longer repair.
-        assert_eq!(
-            server
-                .clone()
-                .handle_register_pk(register_pk_with(id, b"uuid", b"pk"), b, false, None)
-                .await,
-            Ok(register_pk_response::Result::OK)
-        );
-        {
-            let r = peer.read().await;
-            assert_eq!(r.socket_addr, b);
-            assert_eq!(r.info.ip, "10.8.0.2");
-        }
-
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    /// A registration blocked on the database must not keep the peer's state
-    /// lock, otherwise other work for the same device (e.g. RegisterPeer's
-    /// address update) would still be stalled behind the write.
-    #[tokio::test]
-    async fn blocked_registration_keeps_the_peer_state_lock_free() {
-        let path = temp_db_path("registration-peer-lock");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        db.insert_peer("111111111", b"uuid-a", b"pk-a0", "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let peer = server.pm.get_or("111111111").await.unwrap();
-
-        // Hold every pool connection: the write can start but never finish.
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-        let mut registration = Box::pin(server.handle_register_pk(
-            register_pk_with("111111111", b"uuid-a", b"pk-a1"),
-            "127.0.0.1:12345".parse().unwrap(),
-            false,
-            None,
-        ));
-        // Drive it to the database wait: the first poll runs through every
-        // uncontended in-memory step and parks on the pool.
-        assert!(poll!(registration.as_mut()).is_pending());
-        assert!(peer.try_write().is_ok());
-
-        drop(held);
-        assert_eq!(registration.await, Ok(register_pk_response::Result::OK));
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn concurrent_same_id_registrations_keep_db_and_cache_consistent() {
-        let path = temp_db_path("concurrent-registration");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (server, _rx) = test_server(db).await;
-        let addr: SocketAddr = "127.0.0.1:12345".parse().unwrap();
-        server
-            .pm
-            .db
-            .insert_peer("123456789", b"uuid", b"pk0", "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        let peer = server.pm.get_or("123456789").await.unwrap();
-
-        // Hold every pool connection: both registrations run up to the
-        // database boundary but cannot pass it, so their critical sections
-        // overlap with certainty instead of by scheduling luck. The limit is
-        // read from the pool itself (MAX_DATABASE_CONNECTIONS, default 1)
-        // rather than assuming the default, and the environment is never
-        // mutated from a test (unsafe since Rust 2024 and racy across
-        // parallel tests).
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-        let mut a = server.clone();
-        let mut b = server.clone();
-        let mut fa =
-            Box::pin(a.handle_register_pk(register_pk("123456789", b"pk1"), addr, false, None));
-        let mut fb =
-            Box::pin(b.handle_register_pk(register_pk("123456789", b"pk2"), addr, false, None));
-        assert!(poll!(fa.as_mut()).is_pending());
-        assert!(poll!(fb.as_mut()).is_pending());
-        drop(held);
-
-        let (ra, rb) = join!(fa.as_mut(), fb.as_mut());
-        assert_eq!(ra, Ok(register_pk_response::Result::OK));
-        assert_eq!(rb, Ok(register_pk_response::Result::OK));
-        let row = server.pm.db.get_peer("123456789").await.unwrap().unwrap();
-        assert_eq!(row.uuid, b"uuid".to_vec());
-        let cached = peer.read().await;
-        assert_eq!(row.uuid, cached.uuid);
-        assert_eq!(row.pk, cached.pk);
-        assert_eq!(row.guid, cached.guid);
-        drop(cached);
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn conflicting_uuid_registrations_do_not_bypass_the_identity_check() {
-        let path = temp_db_path("conflicting-uuid");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (server, _rx) = test_server(db).await;
-        let addr: SocketAddr = "127.0.0.1:12345".parse().unwrap();
-
-        // Both registrations see the same not-yet-registered id before either
-        // can persist, the historical window in which the second uuid could
-        // slip past the identity check. Hold every pool connection so the
-        // overlap is deterministic for any MAX_DATABASE_CONNECTIONS (read from
-        // the pool, never by mutating the environment from a test).
-        let mut held = Vec::new();
-        for _ in 0..server.pm.db.pool.options().get_max_connections() {
-            held.push(server.pm.db.pool.acquire().await.unwrap());
-        }
-        let mut a = server.clone();
-        let mut b = server.clone();
-        let mut fa = Box::pin(a.handle_register_pk(
-            register_pk_with("123456789", b"uuid-a", b"pk"),
-            addr,
-            false,
-            None,
-        ));
-        let mut fb = Box::pin(b.handle_register_pk(
-            register_pk_with("123456789", b"uuid-b", b"pk"),
-            addr,
-            false,
-            None,
-        ));
-        assert!(poll!(fa.as_mut()).is_pending());
-        assert!(poll!(fb.as_mut()).is_pending());
-        drop(held);
-
-        let (ra, rb) = join!(fa.as_mut(), fb.as_mut());
-        let accepted_uuid = match (&ra, &rb) {
-            (
-                Ok(register_pk_response::Result::OK),
-                Err(register_pk_response::Result::UUID_MISMATCH),
-            ) => b"uuid-a".to_vec(),
-            (
-                Err(register_pk_response::Result::UUID_MISMATCH),
-                Ok(register_pk_response::Result::OK),
-            ) => b"uuid-b".to_vec(),
-            other => panic!("expected exactly one accepted registration, got {other:?}"),
-        };
-        assert_eq!(server.pm.db.count_peers().await.unwrap(), 1);
-        let row = server.pm.db.get_peer("123456789").await.unwrap().unwrap();
-        assert_eq!(row.uuid, accepted_uuid);
-        let cached = server.pm.get_in_memory("123456789").await.unwrap();
-        let cached = cached.read().await;
-        assert_eq!(cached.uuid, accepted_uuid);
-        assert_eq!(row.pk, cached.pk);
-        assert_eq!(row.guid, cached.guid);
-        drop(cached);
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn transient_database_failure_preserves_state_and_recovers() {
-        let path = temp_db_path("transient-database");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        db.insert_peer("123456789", b"uuid", b"pk0", "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let addr: SocketAddr = "127.0.0.1:12345".parse().unwrap();
-
-        // Read failure: an external writer owns the database, so the peer
-        // cannot be loaded. A read error must not be interpreted as "absent":
-        // the client gets SERVER_ERROR and no placeholder is cached.
-        set_busy_timeout(&server.pm.db).await;
-        let lock = exclusive_lock(&path).await;
-        assert_eq!(
-            server
-                .handle_register_pk(register_pk("123456789", b"pk1"), addr, false, None)
-                .await,
-            Err(register_pk_response::Result::SERVER_ERROR)
-        );
-        assert!(server.pm.get_in_memory("123456789").await.is_none());
-        release_lock(lock).await;
-        assert_eq!(
-            server
-                .pm
-                .db
-                .get_peer("123456789")
-                .await
-                .unwrap()
-                .unwrap()
-                .pk,
-            b"pk0".to_vec()
-        );
-
-        // The same server instance (no restart) recovers once the lock is gone.
-        assert_eq!(
-            server
-                .handle_register_pk(register_pk("123456789", b"pk1"), addr, false, None)
-                .await,
-            Ok(register_pk_response::Result::OK)
-        );
-        let peer = server.pm.get_in_memory("123456789").await.unwrap();
-        {
-            let r = peer.read().await;
-            assert_eq!(r.uuid, Bytes::from_static(b"uuid"));
-            assert_eq!(r.pk, Bytes::from_static(b"pk1"));
-            assert_eq!(r.info.ip, "127.0.0.1");
-        }
-        let row = server.pm.db.get_peer("123456789").await.unwrap().unwrap();
-        assert_eq!(row.pk, b"pk1".to_vec());
-
-        // Write failure: the peer is cached, an update cannot be persisted.
-        // The client gets SERVER_ERROR and no confirmed state changes.
-        set_busy_timeout(&server.pm.db).await;
-        let lock = exclusive_lock(&path).await;
-        assert_eq!(
-            server
-                .handle_register_pk(register_pk("123456789", b"pk2"), addr, false, None)
-                .await,
-            Err(register_pk_response::Result::SERVER_ERROR)
-        );
-        {
-            let r = peer.read().await;
-            assert_eq!(r.pk, Bytes::from_static(b"pk1"));
-            assert_eq!(r.uuid, Bytes::from_static(b"uuid"));
-        }
-        release_lock(lock).await;
-        let row = server.pm.db.get_peer("123456789").await.unwrap().unwrap();
-        assert_eq!(row.pk, b"pk1".to_vec());
-
-        // Same instance again: the retry succeeds and cache and row agree.
-        assert_eq!(
-            server
-                .handle_register_pk(register_pk("123456789", b"pk2"), addr, false, None)
-                .await,
-            Ok(register_pk_response::Result::OK)
-        );
-        let row = server.pm.db.get_peer("123456789").await.unwrap().unwrap();
-        let cached = peer.read().await;
-        assert_eq!(row.pk, cached.pk);
-        assert_eq!(row.uuid, cached.uuid);
-        assert_eq!(cached.pk, Bytes::from_static(b"pk2"));
-        drop(cached);
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[derive(Clone, Copy, PartialEq)]
-    enum Punch {
-        Hole,
-        Local,
-    }
-
-    enum Request {
-        Hole(PunchHoleSent),
-        Local(LocalAddr),
-    }
-
-    async fn send_punch(
-        server: &mut RendezvousServer,
-        socket: &mut FramedSocket,
-        request: Request,
-        sender: SocketAddr,
-    ) -> PunchHoleResponse {
-        match request {
-            Request::Hole(phs) => server.handle_hole_sent(phs, sender, Some(socket)).await,
-            Request::Local(la) => server.handle_local_addr(la, sender, Some(socket)).await,
-        }
-        .unwrap();
-        recv_punch_hole_response(socket).await
-    }
-
-    #[tokio::test]
-    async fn punch_hole_responses_follow_the_client_protocol() {
-        let path = temp_db_path("punch-hole-response");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let unsigned_inner = server.inner.clone();
-        let (server_pk, sk) = sign::keypair_from_seed(&[7u8; sign::SEEDBYTES])
-            .unwrap()
-            .into_tuple();
-        let peer_pk = b"pk";
-        server
-            .pm
-            .db
-            .insert_peer("123456789", b"uuid", peer_pk, "{\"ip\":\"127.0.0.1\"}")
-            .await
-            .unwrap();
-        let _ = server.pm.get_or("123456789").await.unwrap();
-        // A cached peer that never registered a pk.
-        let _ = server.pm.get_or("111111111").await.unwrap();
-
-        let mut socket = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
-            .await
-            .unwrap();
-        let my_addr = socket.local_addr().unwrap();
-        let sender: SocketAddr = "127.0.0.1:23456".parse().unwrap();
-        let local: SocketAddr = "192.168.1.2:1234".parse().unwrap();
-
-        // Client contract: a response carrying socket_addr is a successful
-        // punch; other_failure is read only when socket_addr is empty, and pk
-        // is an optional peer-identity check. Upstream hbbs therefore answers
-        // unsigned and connectable whenever no signature can be produced, and
-        // an error response never carries success fields. Error cases come
-        // last: they close the pool for the rest of the test.
-        struct Case {
-            punch: Punch,
-            id: &'static str,
-            version: &'static str,
-            server_sk: bool,
-            addr: Option<SocketAddr>,
-            signed: bool,
-        }
-        #[rustfmt::skip]
-        let cases = [
-            Case { punch: Punch::Hole, id: "123456789", version: "test", server_sk: true, addr: Some(sender), signed: true },
-            Case { punch: Punch::Local, id: "123456789", version: "test", server_sk: true, addr: Some(local), signed: true },
-            Case { punch: Punch::Hole, id: "404", version: "test", server_sk: true, addr: Some(sender), signed: false },
-            Case { punch: Punch::Local, id: "404", version: "test", server_sk: true, addr: Some(local), signed: false },
-            Case { punch: Punch::Hole, id: "111111111", version: "test", server_sk: true, addr: Some(sender), signed: false },
-            Case { punch: Punch::Local, id: "111111111", version: "test", server_sk: true, addr: Some(local), signed: false },
-            Case { punch: Punch::Hole, id: "123456789", version: "test", server_sk: false, addr: Some(sender), signed: false },
-            Case { punch: Punch::Hole, id: "123456789", version: "", server_sk: true, addr: Some(sender), signed: false },
-            Case { punch: Punch::Hole, id: "987654321", version: "test", server_sk: true, addr: None, signed: false },
-            Case { punch: Punch::Local, id: "987654321", version: "test", server_sk: true, addr: None, signed: false },
-        ];
-
-        let mut pool_closed = false;
-        for case in cases {
-            if case.addr.is_none() && !pool_closed {
-                server.pm.db.pool.close().await;
-                pool_closed = true;
-            }
-            server.inner = Arc::new(Inner {
-                sk: if case.server_sk {
-                    Some(sk.clone())
-                } else {
-                    None
-                },
-                ..(*unsigned_inner).clone()
-            });
-            let id = case.id.to_owned();
-            let version = case.version.to_owned();
-            let socket_addr = AddrMangle::encode(my_addr).into();
-            let request = match case.punch {
-                Punch::Hole => Request::Hole(PunchHoleSent {
-                    socket_addr,
-                    id,
-                    version,
-                    ..Default::default()
-                }),
-                Punch::Local => Request::Local(LocalAddr {
-                    socket_addr,
-                    local_addr: AddrMangle::encode(local).into(),
-                    id,
-                    version,
-                    ..Default::default()
-                }),
-            };
-            let p = send_punch(&mut server, &mut socket, request, sender).await;
-            match case.addr {
-                Some(addr) => {
-                    assert_eq!(AddrMangle::decode(&p.socket_addr), addr);
-                    assert!(p.other_failure.is_empty());
-                    assert_eq!(!p.pk.is_empty(), case.signed);
-                    assert_eq!(p.is_local(), case.punch == Punch::Local);
-                    if case.signed {
-                        // Verify like the client: server signature over IdPk.
-                        let id_pk =
-                            IdPk::parse_from_bytes(&sign::verify(&p.pk, &server_pk).unwrap())
-                                .unwrap();
-                        assert_eq!(id_pk.id, case.id);
-                        assert_eq!(id_pk.pk, Bytes::from_static(peer_pk));
-                    }
-                }
-                None => {
-                    assert!(p.socket_addr.is_empty());
-                    assert!(p.pk.is_empty());
-                    assert!(!p.other_failure.is_empty());
-                }
-            }
-        }
-
-        let _ = std::fs::remove_file(path);
-    }
-
-    /// A connected TCP pair whose server end is installed in `tcp_punch` under
-    /// the returned address, so RelayResponse forwarding to it is observable.
-    /// The read half must stay alive while the sink is used.
-    async fn tcp_sink_pair(
-        server: &RendezvousServer,
-    ) -> (
-        SocketAddr,
-        Framed<TcpStream, BytesCodec>,
-        hbb_common::futures_util::stream::SplitStream<Framed<TcpStream, BytesCodec>>,
-    ) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let client = TcpStream::connect(addr).await.unwrap();
-        let (stream, _) = listener.accept().await.unwrap();
-        let (sink, read_half) = Framed::new(stream, BytesCodec::new()).split();
-        server.tcp_punch.lock().await.insert(
-            try_into_v4(addr),
-            Sink::Tss(SafeTcpStreamSink {
-                sink,
-                encrypt: None,
-            }),
-        );
-        (addr, Framed::new(client, BytesCodec::new()), read_half)
-    }
-
-    fn relay_response_msg(addr_b: SocketAddr) -> Vec<u8> {
-        let mut rr = RelayResponse::new();
-        rr.socket_addr = AddrMangle::encode(addr_b).into();
-        rr.set_id("123456789".to_owned());
-        rr.relay_server = "relay.example:21117".to_owned();
-        rr.version = "test".to_owned();
-        let mut msg = RendezvousMessage::new();
-        msg.set_relay_response(rr);
-        msg.write_to_bytes().unwrap()
-    }
-
-    async fn recv_relay_response(receiver: &mut Framed<TcpStream, BytesCodec>) -> RelayResponse {
-        let bytes = timeout(1000, receiver.next())
-            .await
-            .expect("timed out waiting for a relay response")
-            .expect("relay connection closed")
-            .expect("relay connection error");
-        match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
-            Some(rendezvous_message::Union::RelayResponse(rr)) => rr,
-            other => panic!("unexpected relay response: {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn relay_response_forwards_unsigned_when_no_signature_is_available() {
-        let path = temp_db_path("relay-response-unsigned");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let (addr_b, mut receiver, _read_half) = tcp_sink_pair(&server).await;
-
-        let bytes = relay_response_msg(addr_b);
-        let mut kx = KxState::default();
-        assert!(
-            !server
-                .handle_tcp(
-                    &bytes,
-                    &mut None,
-                    &mut kx,
-                    "127.0.0.1:9999".parse().unwrap(),
-                    "",
-                    false
-                )
-                .await
-        );
-
-        // No server key: the response is forwarded unsigned, not refused.
-        let rr = recv_relay_response(&mut receiver).await;
-        assert!(rr.refuse_reason.is_empty());
-        assert!(rr.has_pk());
-        assert!(rr.pk().is_empty());
-        assert_eq!(rr.relay_server, "relay.example:21117");
-        server.pm.db.pool.close().await;
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn relay_response_reports_signing_failure_to_the_initiator() {
-        let path = temp_db_path("relay-response-error");
-        let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
-        let (_, sk) = sign::keypair_from_seed(&[7u8; sign::SEEDBYTES])
-            .unwrap()
-            .into_tuple();
-        server.inner = Arc::new(Inner {
-            sk: Some(sk),
-            ..(*server.inner).clone()
-        });
-        let (addr_b, mut receiver, _read_half) = tcp_sink_pair(&server).await;
-
-        let bytes = relay_response_msg(addr_b);
-        // The peer is uncached and the database is gone: signing fails.
-        server.pm.db.pool.close().await;
-        let mut kx = KxState::default();
-        assert!(
-            !server
-                .handle_tcp(
-                    &bytes,
-                    &mut None,
-                    &mut kx,
-                    "127.0.0.1:9999".parse().unwrap(),
-                    "",
-                    false
-                )
-                .await
-        );
-
-        // The initiator gets a refusal instead of a silently closed
-        // connection (which the client would only see as a timeout), and the
-        // refusal never carries a pk.
-        let rr = recv_relay_response(&mut receiver).await;
-        assert!(!rr.refuse_reason.is_empty());
-        assert!(!rr.has_pk());
-        assert!(rr.pk().is_empty());
-        assert_eq!(rr.relay_server, "relay.example:21117");
-        let _ = std::fs::remove_file(path);
-    }
-
-    struct EnvGuard {
-        values: Vec<(&'static str, Option<std::ffi::OsString>)>,
-    }
-
-    impl EnvGuard {
-        fn set(values: &[(&'static str, std::ffi::OsString)]) -> Self {
-            let previous = values
-                .iter()
-                .map(|(name, value)| {
-                    let previous = std::env::var_os(name);
-                    std::env::set_var(name, value);
-                    (*name, previous)
-                })
-                .collect();
-            Self { values: previous }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            for (name, previous) in &self.values {
-                match previous {
-                    Some(value) => std::env::set_var(name, value),
-                    None => std::env::remove_var(name),
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn start_rejects_snapshot_before_state_or_listeners() {
-        let dir = std::env::temp_dir().join(format!(
-            "deskforge-rendezvous-startup-{}",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let state_path = dir.join("state.json");
-        let db_path = dir.join("db.sqlite3");
-        {
-            let _guard = EnvGuard::set(&[
-                (
-                    "DESKFORGE_NATIVE_STATE_FILE",
-                    state_path.clone().into_os_string(),
-                ),
-                ("DB_URL", db_path.clone().into_os_string()),
-            ]);
-            let err = RendezvousServer::start(-1, 0, "test-key", 0).unwrap_err();
-            assert!(!err.to_string().is_empty());
-            assert!(
-                !db_path.exists(),
-                "missing snapshot did not fail before opening database state"
-            );
-
-            std::fs::write(&state_path, r#"["ml maybe"]"#).unwrap();
-            let err = RendezvousServer::start(-1, 0, "test-key", 0).unwrap_err();
-            assert!(!err.to_string().is_empty());
-            assert!(
-                !db_path.exists(),
-                "invalid snapshot did not fail before opening database state"
-            );
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn saved_relay_servers_override_baseline() {
-        let baseline = "127.0.0.1:21117";
-        assert_eq!(
-            resolve_startup_relay_servers(baseline, &[]).unwrap().1,
-            vec!["127.0.0.1:21117".to_owned()]
-        );
-        for command in ["rs 127.0.0.1:21118", "relay-servers 127.0.0.1:21118"] {
-            let commands = vec![command.to_owned()];
-            assert_eq!(
-                resolve_startup_relay_servers(baseline, &commands)
-                    .unwrap()
-                    .1,
-                vec!["127.0.0.1:21118".to_owned()],
-                "saved policy did not override baseline for {command}"
-            );
-        }
-        let commands = vec![
-            "rs 127.0.0.1:21119".to_owned(),
-            "ml Y".to_owned(),
-            "relay-servers 127.0.0.1:21118".to_owned(),
-        ];
-        assert_eq!(
-            resolve_startup_relay_servers(baseline, &commands)
-                .unwrap()
-                .1,
-            vec!["127.0.0.1:21118".to_owned()]
-        );
-        for command in ["rs", "rs ", "ml maybe"] {
-            let commands = vec![command.to_owned()];
-            assert!(
-                resolve_startup_relay_servers(baseline, &commands).is_err(),
-                "accepted malformed startup policy {command}"
-            );
-        }
-        // A DNS failure must not erase the configured list exposed to the editor.
-        let commands = vec!["rs 127.0.0.1:21117,unresolved.invalid".to_owned()];
-        let (configured, _) = resolve_startup_relay_servers(baseline, &commands).unwrap();
-        assert_eq!(configured, "127.0.0.1:21117,unresolved.invalid");
-        // Nonempty hostname syntax is accepted here without DNS-dependent
-        // validation; get_servers retains its existing filtering behavior.
-        for command in ["rs relay.example.org", "relay-servers relay.example.org"] {
-            assert!(
-                crate::startup::validate_id_command(command).is_ok(),
-                "rejected nonempty relay host {command}"
             );
         }
     }

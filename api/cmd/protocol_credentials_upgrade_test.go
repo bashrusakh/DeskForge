@@ -210,11 +210,12 @@ func verifyProtocolCredentialUpgrade(t *testing.T, db *gorm.DB, engine string) {
 			t.Fatal("share expiration changed")
 		}
 	}
+	markersBeforeRestart := migrationMarkerNames(t, db)
 	mustNoError(t, DatabaseAutoUpdate())
 	mustNoError(t, migrateStartupCredentials(db))
 	repeated, repeatedShares := read()
 	if repeated.Password != entry.Password || repeated.Hash != entry.Hash || repeatedShares[0].Password != records[0].Password ||
-		repeatedShares[1].Password != records[1].Password || countCredentialMigrationMarkers(t, db) != 2 {
+		repeatedShares[1].Password != records[1].Password || migrationMarkerNames(t, db) != markersBeforeRestart {
 		t.Fatal("restart rewrote credentials or migration markers")
 	}
 	for _, key := range []string{"", "wrong-key"} {

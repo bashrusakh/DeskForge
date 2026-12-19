@@ -27,6 +27,7 @@ var (
 	version   = ""
 	commit    = ""
 	startTime = ""
+	startedAt = time.Now()
 	versionMu sync.Mutex
 )
 
@@ -91,10 +92,20 @@ func (a *AppService) IsBeta() bool {
 
 func init() {
 	// Initialize the AppService if needed
-	startTime = time.Now().Format("2006-01-02 15:04:05")
+	startTime = startedAt.Format("2006-01-02 15:04:05")
 }
 
 // GetStartTime
 func (a *AppService) GetStartTime() string {
 	return startTime
+}
+
+// Uptime reports how long this API process has been running. A backward clock
+// step must not surface as negative uptime.
+func (a *AppService) Uptime() time.Duration {
+	uptime := time.Since(startedAt)
+	if uptime < 0 {
+		return 0
+	}
+	return uptime
 }

@@ -120,3 +120,48 @@ func TestSwaggerProductSettingEnvironmentFallback(t *testing.T) {
 	if err := s.Apply(&cfg); err != nil { t.Fatal(err) }
 	if cfg.App.ShowSwagger != 0 { t.Fatal("reset did not restore disabled fallback") }
 }
+
+// A value from the deployment config file must not be labelled "default":
+// the settings page shows the real source of each fallback.
+func TestProductSettingsSourceLabels(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	sqlDB, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	sqlDB.SetMaxOpenConns(1)
+	defer sqlDB.Close()
+	if err := db.AutoMigrate(&model.ProductSetting{}); err != nil { t.Fatal(err) }
+
+	baseline := config.Config{
+		Admin: config.Admin{Title: "FILE title"},
+		Gin:   config.Gin{TrustProxy: "10.0.0.0/8"},
+		App:   config.App{ShowSwagger: 1},
+	}
+	env := func(key string) string {
+		// Empty variables are absent, like Viper's AutomaticEnv.
+		if key == "RUSTDESK_API_ADMIN_TITLE" { return "ENV title" }
+		if key == "RUSTDESK_API_APP_SHOW_SWAGGER" { return "" }
+		return ""
+	}
+	inFile := func(key string) bool {
+		return key == "admin.title" || key == "gin.trust-proxy" || key == "app.show-swagger"
+	}
+	s := NewProductSettings(db, baseline, env, inFile)
+	cfg := baseline
+	if err := s.Apply(&cfg); err != nil { t.Fatal(err) }
+	status, err := s.Status()
+	if err != nil { t.Fatal(err) }
+	want := map[string]string{
+		"admin.title":       "env",
+		"gin.trust-proxy":   "config",
+		"app.show-swagger":  "config",
+		"app.register":      "default",
+	}
+	for _, row := range status {
+		expected, ok := want[row.Name]
+		if !ok { continue }
+		if row.Source != expected {
+			t.Fatalf("%s source = %q, want %q", row.Name, row.Source, expected)
+		}
+	}
+}

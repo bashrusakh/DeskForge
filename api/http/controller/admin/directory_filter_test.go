@@ -10,6 +10,7 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -21,19 +22,21 @@ func TestDirectoryFiltersBeforePagination(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Group{}, &model.DeviceGroup{}, &model.User{}, &model.Peer{}); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.Group{}, &model.DeviceGroup{}, &model.User{}, &model.Peer{}, &model.PresenceSnapshot{}); err != nil { t.Fatal(err) }
 	oldDB, oldService := service.DB, service.AllService
+	oldGlobalDB := global.DB
 	service.DB = db
 	service.AllService = &service.Service{GroupService: &service.GroupService{}, PeerService: &service.PeerService{}, UserService: &service.UserService{}}
-	t.Cleanup(func() { service.DB, service.AllService = oldDB, oldService })
+	global.DB = db
+	t.Cleanup(func() { service.DB, service.AllService = oldDB, oldService; global.DB = oldGlobalDB })
 
 	for _, item := range []interface{}{
 		&model.Group{Name:"alpha"}, &model.Group{Name:"target"}, &model.Group{Name:"target-other"},
 		&model.DeviceGroup{Name:"alpha"}, &model.DeviceGroup{Name:"target"}, &model.DeviceGroup{Name:"target-other"},
-		&model.Peer{Id:"1", Alias:"office", GroupId:2},
-		&model.Peer{Id:"2", Alias:"office-other", GroupId:3},
-		&model.Peer{Id:"3", Alias:"lab", GroupId:2},
-		&model.Peer{Id:"4", Alias:"office", GroupId:0},
+		&model.Peer{Id:"1", Alias:"office", GroupId:2, MatchState:model.PeerMatchStateMatched},
+		&model.Peer{Id:"2", Alias:"office-other", GroupId:3, MatchState:model.PeerMatchStateMatched},
+		&model.Peer{Id:"3", Alias:"lab", GroupId:2, MatchState:model.PeerMatchStateMatched},
+		&model.Peer{Id:"4", Alias:"office", GroupId:0, MatchState:model.PeerMatchStateMatched},
 		&model.User{Username:"alpha", Email:"other@example.test"},
 		&model.User{Username:"beta", Email:"target@example.test"},
 		&model.User{Username:"gamma", Email:"target-other@example.test"},

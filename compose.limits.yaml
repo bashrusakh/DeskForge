@@ -1,0 +1,23 @@
+# Optional container resource limits for the single DeskForge service.
+#
+# This is an override file: nothing here applies unless you pass it with -f.
+# Without it, compose.yaml starts the service exactly as before.
+#
+#   docker compose -f compose.yaml -f compose.limits.yaml up -d
+#   docker compose -f compose.standalone.yaml -f compose.limits.yaml up -d
+#
+# Values come from .env (or the environment) and are sized by the operator for
+# this server's hardware and expected load; this file ships no defaults.
+# docs/DEPLOYMENT.md, "Container resource limits", gives the nofile formula.
+services:
+  rustdesk:
+    # Unset or 0 = no limit (Compose drops a zero value).
+    mem_limit: ${DESKFORGE_MEM_LIMIT:-0}
+    cpus: ${DESKFORGE_CPUS:-0}
+    pids_limit: ${DESKFORGE_PIDS_LIMIT:-0}
+    # nofile has no "leave it alone" value: 0 would leave the container unable
+    # to open files, so both bounds are required when this file is used.
+    ulimits:
+      nofile:
+        soft: ${DESKFORGE_NOFILE_SOFT:?set DESKFORGE_NOFILE_SOFT in .env (see docs/DEPLOYMENT.md)}
+        hard: ${DESKFORGE_NOFILE_HARD:?set DESKFORGE_NOFILE_HARD in .env, at least the soft value (see docs/DEPLOYMENT.md)}

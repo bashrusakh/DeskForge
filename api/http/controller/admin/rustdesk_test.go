@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	managedMessageValidation = "native policy must be Y or N"
+	managedMessageValidation = "invalid server command argument: ml: expected Y or N, got \"maybe\""
 	managedMessageDelivery   = "Policy saved, but live application failed or is unknown; inspect current state before retrying"
 	managedMessagePersist    = "Policy persistence failed; command was not sent"
 	legacyMessagePersist     = "Command sent, but restart persistence failed; inspect current server state before retrying"
@@ -109,7 +109,9 @@ func setupServerCmdTest(t *testing.T, idPort, relayPort int) (*gorm.DB, *sql.DB)
 func stubSendServerCommand(t *testing.T, fn func(port int, cmd, option string) (string, error)) {
 	t.Helper()
 	previous := sendServerCommand
-	sendServerCommand = fn
+	sendServerCommand = func(port int, command service.ServerCommand) (string, error) {
+		return fn(port, command.Cmd(), command.Option())
+	}
 	t.Cleanup(func() { sendServerCommand = previous })
 }
 
@@ -171,7 +173,7 @@ func TestSendCmdManagedValidationRefusal(t *testing.T) {
 			target:      model.ServerCmdTargetRelayServer,
 			cmd:         "ls",
 			option:      "-1",
-			wantMessage: "invalid native limit",
+			wantMessage: "invalid server command argument: ls: invalid rate \"-1\"",
 		},
 		{
 			name:        "invalid relay delay",
@@ -396,7 +398,7 @@ func TestSendCmdLegacyBehavior(t *testing.T) {
 				result := postSendCmd(t, RustdeskCmd{
 					Target: model.ServerCmdTargetIdServer,
 					Cmd:    "ml",
-					Option: "maybe",
+					Option: "Y",
 				})
 				var gotResult string
 				if err := json.Unmarshal(result.data, &gotResult); err != nil {
@@ -412,12 +414,12 @@ func TestSendCmdLegacyBehavior(t *testing.T) {
 				if rowsAtSend != 0 {
 					t.Fatalf("rows at send = %d, want 0 (send must precede persistence)", rowsAtSend)
 				}
-				wantSent := []sentServerCommand{{port: 21115, cmd: "ml", option: "maybe"}}
+				wantSent := []sentServerCommand{{port: 21115, cmd: "ml", option: "Y"}}
 				if !reflect.DeepEqual(sent, wantSent) {
 					t.Fatalf("send calls = %+v, want %+v", sent, wantSent)
 				}
 				if got := countServerCmdStates(t, db, "target = ? AND cmd = ? AND option = ?",
-					model.ServerCmdTargetIdServer, "ml", "maybe"); got != 1 {
+					model.ServerCmdTargetIdServer, "ml", "Y"); got != 1 {
 					t.Fatalf("persisted rows after send = %d, want 1", got)
 				}
 			})
@@ -434,7 +436,7 @@ func TestSendCmdLegacyBehavior(t *testing.T) {
 				result := postSendCmd(t, RustdeskCmd{
 					Target: model.ServerCmdTargetIdServer,
 					Cmd:    "ml",
-					Option: "maybe",
+					Option: "Y",
 				})
 				if result.httpStatus != http.StatusOK || result.code != 101 || result.message != rawError {
 					t.Fatalf("response = HTTP %d code %d message %q, want HTTP 200 code 101 message %q",

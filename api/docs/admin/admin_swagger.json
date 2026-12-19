@@ -988,6 +988,18 @@
                     },
                     {
                         "type": "string",
+                        "description": "Exact registration GUID filter for audit connections",
+                        "name": "guid",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact reporter source filter (client) for audit connections",
+                        "name": "source",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Inclusive creation time (RFC3339)",
                         "name": "created_from",
                         "in": "query"
@@ -1164,6 +1176,18 @@
                         "type": "integer",
                         "description": "Source peer ID filter for audit file records",
                         "name": "from_peer",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact registration GUID filter for audit file records",
+                        "name": "guid",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact reporter source filter (client) for audit file records",
+                        "name": "source",
                         "in": "query"
                     },
                     {
@@ -3412,6 +3436,301 @@
                 }
             }
         },
+        "/admin/license/import": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only import of a signed offline license file. Only payload-derived fields and the payload hash are stored; the file and signature are discarded.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Import an offline license",
+                "parameters": [
+                    {
+                        "description": "Signed license artifact",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.LicenseImportForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.LicenseStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/license/profile": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only activation profile change. \"off\" preserves existing behavior; \"self_hosted\" and \"cloud\" enforce the imported license and require confirmation.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Set the activation profile",
+                "parameters": [
+                    {
+                        "description": "Activation profile",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.LicenseProfileForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.LicenseStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/license/reset-clock": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only recovery from a forward clock error. Requires confirmation; lowers only the watermark and recomputes the state.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Reset the license clock watermark",
+                "parameters": [
+                    {
+                        "description": "Clock reset confirmation",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.LicenseResetClockForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.LicenseStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/license/revoke": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only local revocation. Effective state becomes \"revoked\" and no commercial feature is granted until a new license is imported.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Revoke the applied license",
+                "parameters": [
+                    {
+                        "description": "Revocation confirmation",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.LicenseRevokeForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.LicenseStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/license/status": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only secret-free license status. Commercial mode is opt-in; profile \"off\" preserves an unrestricted installation.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Commercial license status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.LicenseStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/login": {
             "post": {
                 "description": "Returns a session when no factor is required, or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof. Complete at /admin/login/2fa.",
@@ -3737,6 +4056,57 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/metrics": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only observability snapshot: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Dashboard"
+                ],
+                "summary": "Get protection and server metrics",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Response format: json (default) or prometheus",
+                        "name": "format",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.MetricsSnapshot"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
                         }
@@ -4653,7 +5023,7 @@
                 ],
                 "parameters": [
                     {
-                        "description": "Personal peer ID batch deletion payload",
+                        "description": "Personal device session revocation payload",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -4696,7 +5066,7 @@
                 ],
                 "parameters": [
                     {
-                        "description": "Personal peer deletion form payload",
+                        "description": "Personal device session revocation payload",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -4758,7 +5128,7 @@
                     },
                     {
                         "type": "string",
-                        "description": "Heartbeat status: online, offline, unknown",
+                        "description": "HBBS presence state: online, offline, unknown",
                         "name": "presence",
                         "in": "query"
                     },
@@ -5803,6 +6173,61 @@
                 }
             }
         },
+        "/admin/peer/assign": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Peer assignment form payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.PeerAssignForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.PeerAssignResult"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/peer/batchDelete": {
             "post": {
                 "security": [
@@ -5853,6 +6278,7 @@
                         "token": []
                     }
                 ],
+                "description": "Deprecated: update-only alias of /admin/peer/import for one existing HBBS registration. Never creates an HBBS registration or device identity (the derived projection of a known registration may be created); row_id, uuid and group_id are ignored and empty form fields clear their column.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5885,7 +6311,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.Peer"
+                                            "$ref": "#/definitions/service.PeerImportResult"
                                         }
                                     }
                                 }
@@ -5997,6 +6423,70 @@
                 }
             }
         },
+        "/admin/peer/import": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Peer import payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.PeerImportForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/service.PeerImportResult"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "HBBS registration lookup is unavailable or the read deadline expired",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/peer/list": {
             "get": {
                 "security": [
@@ -6034,7 +6524,7 @@
                     },
                     {
                         "type": "string",
-                        "description": "Heartbeat status: online, offline, unknown",
+                        "description": "HBBS presence state: online, offline, unknown",
                         "name": "presence",
                         "in": "query"
                     },
@@ -6060,6 +6550,18 @@
                         "type": "integer",
                         "description": "Device group ID; 0 means ungrouped",
                         "name": "group_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Projection match state: 0 unreconciled, 1 matched, 2 quarantined, 3 registration_gone (HBBS no longer has the registration)",
+                        "name": "match_state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Assignment state: 0 none, 1 unverified legacy assignment (not a permission), 2 verified",
+                        "name": "assignment_state",
                         "in": "query"
                     },
                     {
@@ -6166,6 +6668,49 @@
                 }
             }
         },
+        "/admin/peer/status": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    ""
+                ],
+                "parameters": [
+                    {
+                        "description": "Peer status form payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.PeerStatusForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/peer/update": {
             "post": {
                 "security": [
@@ -6189,7 +6734,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/admin.PeerForm"
+                            "$ref": "#/definitions/admin.PeerUpdateForm"
                         }
                     }
                 ],
@@ -6501,6 +7046,204 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/server_audit/batchDelete": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Permanently removes the given audit rows; unknown ids are ignored. The optional audit retention purge does not cover server-observed rows, so an administrator deletes them explicitly. The deletion itself is not audited.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ServerAudit"
+                ],
+                "summary": "Delete server-observed audit events",
+                "parameters": [
+                    {
+                        "description": "Server audit row ids to delete",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.ServerAuditLogIds"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/server_audit/delete": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Permanently removes one audit row. Audit history is kept until an administrator deletes it; the optional audit retention purge does not cover server-observed rows. The deletion itself is not audited.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ServerAudit"
+                ],
+                "summary": "Delete one server-observed audit event",
+                "parameters": [
+                    {
+                        "description": "Server audit row to delete",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.ServerAuditId"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/server_audit/list": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only history of actions a trusted server process performed, with the operator snapshot, object identity at event time, observed result and bounded context. There is no personal list or export; an administrator deletes rows explicitly (the optional audit retention purge does not cover server-observed rows).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ServerAudit"
+                ],
+                "summary": "List server-observed audit events",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rows per page",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Exact operator account id; 0 selects system actions",
+                        "name": "operator_user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact action, for example peer_delete",
+                        "name": "action",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact object registration GUID",
+                        "name": "object_guid",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Object id substring",
+                        "name": "object_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact result: success, failure, unknown, partial",
+                        "name": "result",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive creation time (RFC3339)",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive creation time (RFC3339)",
+                        "name": "created_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "created_at sort direction: asc, desc (default desc)",
+                        "name": "sort_order",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.ServerAuditList"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "500": {
@@ -8262,6 +9005,47 @@
                 }
             }
         },
+        "admin.LicenseImportForm": {
+            "type": "object",
+            "required": [
+                "artifact"
+            ],
+            "properties": {
+                "artifact": {
+                    "type": "string"
+                }
+            }
+        },
+        "admin.LicenseProfileForm": {
+            "type": "object",
+            "required": [
+                "profile"
+            ],
+            "properties": {
+                "confirm": {
+                    "type": "boolean"
+                },
+                "profile": {
+                    "type": "string"
+                }
+            }
+        },
+        "admin.LicenseResetClockForm": {
+            "type": "object",
+            "properties": {
+                "confirm": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "admin.LicenseRevokeForm": {
+            "type": "object",
+            "properties": {
+                "confirm": {
+                    "type": "boolean"
+                }
+            }
+        },
         "admin.LoginLogIds": {
             "type": "object",
             "required": [
@@ -8507,6 +9291,20 @@
                 }
             }
         },
+        "admin.PeerAssignForm": {
+            "type": "object",
+            "properties": {
+                "group_id": {
+                    "type": "integer"
+                },
+                "row_id": {
+                    "type": "integer"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "admin.PeerBatchDeleteForm": {
             "type": "object",
             "required": [
@@ -8559,6 +9357,54 @@
                 }
             }
         },
+        "admin.PeerImportForm": {
+            "type": "object",
+            "properties": {
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/admin.PeerImportRow"
+                    }
+                }
+            }
+        },
+        "admin.PeerImportRow": {
+            "type": "object",
+            "properties": {
+                "alias": {
+                    "type": "string"
+                },
+                "cpu": {
+                    "type": "string"
+                },
+                "group_id": {
+                    "description": "GroupId is accepted for legacy CSV payloads and ignored: device-group\nassignment goes through the audited /peer/assign endpoint.",
+                    "type": "integer"
+                },
+                "hostname": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "memory": {
+                    "type": "string"
+                },
+                "os": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                },
+                "uuid": {
+                    "description": "Uuid is accepted for legacy CSV payloads and ignored: the HBBS\nregistration identity is authoritative.",
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
         "admin.PeerShareRecordBatchDeleteForm": {
             "type": "object",
             "required": [
@@ -8570,6 +9416,46 @@
                     "items": {
                         "type": "integer"
                     }
+                }
+            }
+        },
+        "admin.PeerStatusForm": {
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "integer"
+                }
+            }
+        },
+        "admin.PeerUpdateForm": {
+            "type": "object",
+            "properties": {
+                "alias": {
+                    "type": "string"
+                },
+                "cpu": {
+                    "type": "string"
+                },
+                "hostname": {
+                    "type": "string"
+                },
+                "memory": {
+                    "type": "string"
+                },
+                "os": {
+                    "type": "string"
+                },
+                "row_id": {
+                    "type": "integer"
+                },
+                "username": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
                 }
             }
         },
@@ -8613,6 +9499,28 @@
                 },
                 "target": {
                     "type": "string"
+                }
+            }
+        },
+        "admin.ServerAuditId": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "admin.ServerAuditLogIds": {
+            "type": "object",
+            "required": [
+                "ids"
+            ],
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },
@@ -9055,6 +9963,10 @@
                 "close_time": {
                     "type": "integer"
                 },
+                "conn_audit_ref": {
+                    "description": "ConnAuditRef is the client reference tying a file event to a connection\nevent, empty when absent.",
+                    "type": "string"
+                },
                 "conn_id": {
                     "type": "integer"
                 },
@@ -9067,16 +9979,28 @@
                 "from_peer": {
                     "type": "string"
                 },
+                "guid": {
+                    "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled;\nclose/update matching ignores NULL rows so no GUID is attributed\nretroactively. size:32 keeps the index bound explicit for MySQL.",
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },
                 "ip": {
                     "type": "string"
                 },
+                "nonce": {
+                    "description": "Nonce is the client idempotency value, empty when the client sent none.",
+                    "type": "string"
+                },
                 "peer_id": {
                     "type": "string"
                 },
                 "session_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
                     "type": "string"
                 },
                 "type": {
@@ -9119,6 +10043,10 @@
                 "close_time": {
                     "type": "integer"
                 },
+                "conn_audit_ref": {
+                    "description": "ConnAuditRef is the client reference tying a file event to a connection\nevent, empty when absent.",
+                    "type": "string"
+                },
                 "conn_id": {
                     "type": "integer"
                 },
@@ -9134,16 +10062,28 @@
                 "from_peer": {
                     "type": "string"
                 },
+                "guid": {
+                    "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled;\nclose/update matching ignores NULL rows so no GUID is attributed\nretroactively. size:32 keeps the index bound explicit for MySQL.",
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },
                 "ip": {
                     "type": "string"
                 },
+                "nonce": {
+                    "description": "Nonce is the client idempotency value, empty when the client sent none.",
+                    "type": "string"
+                },
                 "peer_id": {
                     "type": "string"
                 },
                 "session_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
                     "type": "string"
                 },
                 "type": {
@@ -9160,6 +10100,14 @@
         "model.AuditFile": {
             "type": "object",
             "properties": {
+                "conn_audit_ref": {
+                    "description": "ConnAuditRef is the client reference tying this file event to a\nconnection event, empty when absent.",
+                    "type": "string"
+                },
+                "conn_id": {
+                    "description": "ConnId is the client connection id the stock client also sends with a\nfile event, 0 when the client sent none. It only disambiguates the\ndedup key; it is not a foreign key to an audit_conns row.",
+                    "type": "integer"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -9169,10 +10117,15 @@
                 "from_peer": {
                     "type": "string"
                 },
+                "guid": {
+                    "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled.",
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },
                 "info": {
+                    "description": "Stored values are bounded by the request layer (request/api\nAuditInfoMaxLen = 4096 bytes of file-list JSON, AuditPathMaxLen = 1024\nbytes). MySQL maps untagged strings to varchar(256) via\nDefaultStringSize, which strict mode rejects for legitimate rows, so\nthese two columns are text: 64 KiB on MySQL, plain text on PostgreSQL\nand unconstrained on SQLite. No default is declared because MySQL does\nnot accept a literal default on TEXT; every insert supplies the field.",
                     "type": "string"
                 },
                 "ip": {
@@ -9181,6 +10134,10 @@
                 "is_file": {
                     "type": "boolean"
                 },
+                "nonce": {
+                    "description": "Nonce is the client idempotency value, empty when the client sent none.",
+                    "type": "string"
+                },
                 "num": {
                     "type": "integer"
                 },
@@ -9188,6 +10145,10 @@
                     "type": "string"
                 },
                 "peer_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
                     "type": "string"
                 },
                 "type": {
@@ -9626,6 +10587,10 @@
                 "alias": {
                     "type": "string"
                 },
+                "assignment_state": {
+                    "description": "AssignmentState is the assignment classification: none (no assigned\nuser), unverified (legacy login-derived owner, not a permission), or\nverified (administrable; set only by an explicit authoritative\naction). See the PeerAssignmentState values.",
+                    "type": "integer"
+                },
                 "cpu": {
                     "type": "string"
                 },
@@ -9635,11 +10600,31 @@
                 "group_id": {
                     "type": "integer"
                 },
+                "guid": {
+                    "description": "Guid is the derived HBBS registration GUID in canonical 32-character\nlower-case hex. It stays NULL until the projection reconciles the row.\nA pointer keeps NULL distinct from an empty string: SQLite, PostgreSQL\nand MySQL all allow multiple NULLs under a unique index but not multiple\nempty strings.",
+                    "type": "string"
+                },
+                "hbbs_online": {
+                    "description": "HbbsOnline is the registration's online state in the last complete\nHBBS registration snapshot. Combined with PresenceSnapshot.SyncedAt it\nis the device presence (see PeerPresenceAt), never API HTTP activity.",
+                    "type": "boolean"
+                },
+                "hbbs_status": {
+                    "description": "HbbsStatus is the registration's enabled/disabled status from the last\nconfirmed HBBS answer: 0 enabled, 1 disabled, NULL unknown. It is the\nHBBS status marker (never API HTTP activity) and uses the same 0/1\nvalues as the loopback peer command boundary. It is not a permission by\nitself. A client must treat the status as unknown when this value is\nNULL or HbbsStatusAt is 0 (see HbbsStatusKnown).",
+                    "type": "integer"
+                },
+                "hbbs_status_at": {
+                    "description": "HbbsStatusAt is the unix second when HbbsStatus was last confirmed: the\nsnapshot instant when the sync confirmed the registration status, or\nthe read-back instant of the admin status endpoint. 0 means never\nconfirmed; HbbsStatus is then NULL as well.",
+                    "type": "integer"
+                },
                 "hostname": {
                     "type": "string"
                 },
                 "id": {
                     "type": "string"
+                },
+                "last_hbbs_seen": {
+                    "description": "LastHbbsSeen is the HBBS registration last_seen (unix seconds): when\nHBBS last accepted a registration from the device, 0 when unknown or\ngone. It is a derived diagnostic, not the freshness source.",
+                    "type": "integer"
                 },
                 "last_online_ip": {
                     "type": "string"
@@ -9647,10 +10632,29 @@
                 "last_online_time": {
                     "type": "integer"
                 },
+                "last_sysinfo_at": {
+                    "type": "integer"
+                },
+                "match_state": {
+                    "description": "MatchState records the projection's reconciliation result for this row:\nunreconciled, matched, quarantined, or registration_gone. See the\nPeerMatchState values.",
+                    "type": "integer"
+                },
                 "memory": {
                     "type": "string"
                 },
                 "os": {
+                    "type": "string"
+                },
+                "presence": {
+                    "description": "Presence is the computed presence state of this row at the list\nsnapshot. It is not persisted; see the PeerPresence* values.",
+                    "type": "string"
+                },
+                "presence_snapshot_at": {
+                    "description": "PresenceSnapshotAt is the singleton HBBS snapshot time used to compute\nPresence. It is not persisted and is set by single-row responses (the\nadmin detail endpoint); list responses report the snapshot once at the\nlist level instead.",
+                    "type": "integer"
+                },
+                "quarantine_reason": {
+                    "description": "QuarantineReason is a short machine-readable reason when MatchState is\nPeerMatchStateQuarantined, and empty otherwise.",
                     "type": "string"
                 },
                 "row_id": {
@@ -9695,6 +10699,69 @@
                     "type": "integer"
                 },
                 "snapshot_at": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "model.ServerAudit": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action is the server operation, for example peer_delete.",
+                    "type": "string"
+                },
+                "context": {
+                    "description": "Context is a bounded key=value summary built only from typed values.",
+                    "type": "string"
+                },
+                "created_at": {
+                    "description": "CreatedAt and UpdatedAt are declared here instead of embedding\nTimeModel so created_at carries an index: the default list order and\nthe time-range filters use it.",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "object_guid": {
+                    "description": "ObjectGuid is the device registration GUID when the object is a device,\ncanonical 32-character lower-case hex. NULL when the object is not a\ndevice or its GUID was unknown at event time.",
+                    "type": "string"
+                },
+                "object_id": {
+                    "description": "ObjectId identifies the object at event time: a device id, account id\nor requested row number.",
+                    "type": "string"
+                },
+                "operator_name": {
+                    "description": "OperatorName is the acting account's username snapshot at event time.",
+                    "type": "string"
+                },
+                "operator_user_id": {
+                    "description": "OperatorUserId is the acting account id, 0 for a system action.",
+                    "type": "integer"
+                },
+                "result": {
+                    "description": "Result is one of the ServerAuditResult values.",
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.ServerAuditList": {
+            "type": "object",
+            "properties": {
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ServerAudit"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
                     "type": "integer"
                 },
                 "total": {
@@ -10091,6 +11158,40 @@
                 }
             }
         },
+        "service.APIMetrics": {
+            "type": "object",
+            "properties": {
+                "banned_sources": {
+                    "description": "BannedSources is the login-limiter ban count; omitted when the limiter\ndoes not exist. Only the count is exported, never an address.",
+                    "type": "integer"
+                },
+                "body_limit_rejections": {
+                    "type": "integer"
+                },
+                "database": {
+                    "description": "Database is omitted when no database handle is available.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/service.DatabasePoolMetrics"
+                        }
+                    ]
+                },
+                "rate_limit_denials": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.RateLimitDenialMetric"
+                    }
+                },
+                "uptime_seconds": {
+                    "description": "UptimeSeconds is omitted when the process start time is unknown: an\nunknown uptime must never be rendered as a measured zero.",
+                    "type": "integer"
+                },
+                "version": {
+                    "description": "Version is omitted when the version resource could not be read.",
+                    "type": "string"
+                }
+            }
+        },
         "service.BuildHandoffAsset": {
             "type": "object",
             "properties": {
@@ -10281,6 +11382,178 @@
                 }
             }
         },
+        "service.DatabasePoolMetrics": {
+            "type": "object",
+            "properties": {
+                "idle": {
+                    "type": "integer"
+                },
+                "in_use": {
+                    "type": "integer"
+                },
+                "max_idle_closed": {
+                    "type": "integer"
+                },
+                "max_idle_time_closed": {
+                    "type": "integer"
+                },
+                "max_lifetime_closed": {
+                    "type": "integer"
+                },
+                "max_open_connections": {
+                    "type": "integer"
+                },
+                "open_connections": {
+                    "type": "integer"
+                },
+                "wait_count": {
+                    "type": "integer"
+                },
+                "wait_duration_ms": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.LicenseRelayCaps": {
+            "type": "object",
+            "properties": {
+                "free_bandwidth_mbps": {
+                    "type": "number"
+                },
+                "free_channels": {
+                    "type": "integer"
+                },
+                "pro_bandwidth_mbps": {
+                    "type": "number"
+                }
+            }
+        },
+        "service.LicenseStatus": {
+            "type": "object",
+            "properties": {
+                "artifact_hash": {
+                    "type": "string"
+                },
+                "denied_features": {
+                    "description": "DeniedFeatures are the known features the effective entitlements do not\ninclude. It is empty with the profile off and lets the UI show what a\ndowngrade removed without inventing a marketing screen.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "enforced": {
+                    "type": "boolean"
+                },
+                "expires_at": {
+                    "type": "integer"
+                },
+                "features": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "grace_period_seconds": {
+                    "type": "integer"
+                },
+                "grace_until": {
+                    "type": "integer"
+                },
+                "imported_at": {
+                    "type": "integer"
+                },
+                "issued_at": {
+                    "type": "integer"
+                },
+                "last_seen_at": {
+                    "type": "integer"
+                },
+                "license_id": {
+                    "type": "string"
+                },
+                "not_before": {
+                    "type": "integer"
+                },
+                "now": {
+                    "type": "integer"
+                },
+                "over_quota": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "policy_version": {
+                    "type": "string"
+                },
+                "pro": {
+                    "type": "boolean"
+                },
+                "profile": {
+                    "type": "string"
+                },
+                "public_keys_configured": {
+                    "type": "integer"
+                },
+                "quotas": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                },
+                "relay_caps": {
+                    "$ref": "#/definitions/service.LicenseRelayCaps"
+                },
+                "scope_identifier": {
+                    "type": "string"
+                },
+                "scope_type": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "state_reason": {
+                    "type": "string"
+                },
+                "usage": {
+                    "description": "Usage is the current usage of every quota that has an effective limit,\nand OverQuota names those already above it. Over-quota state blocks only\nnew operations: existing rows stay listable and manageable.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.LicenseWarning"
+                    }
+                }
+            }
+        },
+        "service.LicenseWarning": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "days_left": {
+                    "type": "integer"
+                },
+                "severity": {
+                    "description": "info | warning | error",
+                    "type": "string"
+                },
+                "threshold": {
+                    "type": "integer"
+                }
+            }
+        },
         "service.MFAEnrollment": {
             "type": "object",
             "properties": {
@@ -10292,6 +11565,89 @@
                 },
                 "secret": {
                     "type": "string"
+                }
+            }
+        },
+        "service.MetricsSnapshot": {
+            "type": "object",
+            "properties": {
+                "api": {
+                    "$ref": "#/definitions/service.APIMetrics"
+                },
+                "id_server": {
+                    "$ref": "#/definitions/service.ServerMetrics"
+                },
+                "relay_server": {
+                    "$ref": "#/definitions/service.ServerMetrics"
+                },
+                "timestamp": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.PeerAssignResult": {
+            "type": "object",
+            "properties": {
+                "assignment_state": {
+                    "type": "integer"
+                },
+                "group_id": {
+                    "type": "integer"
+                },
+                "row_id": {
+                    "type": "integer"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.PeerImportResult": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "index": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "result": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.RateLimitDenialMetric": {
+            "type": "object",
+            "properties": {
+                "class": {
+                    "type": "string"
+                },
+                "count": {
+                    "type": "integer"
+                },
+                "scope": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.ServerMetrics": {
+            "type": "object",
+            "properties": {
+                "available": {
+                    "type": "boolean"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "metrics": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "port": {
+                    "type": "integer"
                 }
             }
         },

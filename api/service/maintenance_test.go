@@ -1,0 +1,238 @@
+package service
+
+import (
+	apilogger "rustdesk-server/api/lib/logger"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/model/custom_types"
+)
+
+func newMaintenanceTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "maintenance.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(
+		&model.AuditConn{}, &model.AuditFile{}, &model.LoginLog{},
+		&model.ServerCmdAudit{}, &model.UserToken{}, &model.MFAChallenge{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	oldDB, oldLogger := DB, Logger
+	t.Cleanup(func() { DB, Logger = oldDB, oldLogger })
+	DB = db
+	logger := apilogger.Discard()
+	Logger = logger
+	return db
+}
+
+func timeAt(at time.Time) model.TimeModel {
+	return model.TimeModel{CreatedAt: custom_types.AutoTime(at)}
+}
+
+func countRows(t *testing.T, db *gorm.DB, dest any) int64 {
+	t.Helper()
+	var count int64
+	if err := db.Model(dest).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func TestMaintenanceRetentionDisabledByDefaultKeepsRows(t *testing.T) {
+	db := newMaintenanceTestDB(t)
+	old := time.Now().Add(-200 * 24 * time.Hour)
+	if err := db.Create(&model.AuditConn{TimeModel: timeAt(old)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AuditFile{TimeModel: timeAt(old)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.LoginLog{TimeModel: timeAt(old)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ServerCmdAudit{TimeModel: timeAt(old)}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	runMaintenance(MaintenanceOptions{Now: func() time.Time { return now }}, now)
+
+	for _, dest := range []any{&model.AuditConn{}, &model.AuditFile{}, &model.LoginLog{}, &model.ServerCmdAudit{}} {
+		if got := countRows(t, db, dest); got != 1 {
+			t.Fatalf("%T rows = %d, want 1 (retention must be opt-in)", dest, got)
+		}
+	}
+}
+
+func TestMaintenanceRetentionPurgesOnlyRowsOlderThanCutoff(t *testing.T) {
+	db := newMaintenanceTestDB(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-31 * 24 * time.Hour)
+	recent := now.Add(-29 * 24 * time.Hour)
+	boundary := now.Add(-30 * 24 * time.Hour) // cutoff itself is kept (strict <)
+
+	tables := []struct {
+		name   string
+		dest   any
+		create func(at time.Time) uint
+	}{
+		{"audit_conn", &model.AuditConn{}, func(at time.Time) uint {
+			row := &model.AuditConn{TimeModel: timeAt(at)}
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+			return row.Id
+		}},
+		{"audit_file", &model.AuditFile{}, func(at time.Time) uint {
+			row := &model.AuditFile{TimeModel: timeAt(at)}
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+			return row.Id
+		}},
+		{"login_log", &model.LoginLog{}, func(at time.Time) uint {
+			row := &model.LoginLog{TimeModel: timeAt(at)}
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+			return row.Id
+		}},
+		{"server_cmd_audit", &model.ServerCmdAudit{}, func(at time.Time) uint {
+			row := &model.ServerCmdAudit{TimeModel: timeAt(at)}
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+			return row.Id
+		}},
+	}
+	for _, table := range tables {
+		oldId, recentId, boundaryId := table.create(old), table.create(recent), table.create(boundary)
+		runMaintenance(MaintenanceOptions{
+			AuditRetentionDays: 30,
+			Now:                func() time.Time { return now },
+		}, now)
+		var count int64
+		if err := db.Model(table.dest).Where("id = ?", oldId).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatalf("%s: row older than retention kept", table.name)
+		}
+		for label, id := range map[string]uint{"recent": recentId, "boundary": boundaryId} {
+			count = 0
+			if err := db.Model(table.dest).Where("id = ?", id).Count(&count).Error; err != nil {
+				t.Fatal(err)
+			}
+			if count != 1 {
+				t.Fatalf("%s: %s row deleted", table.name, label)
+			}
+		}
+		// Clean up the kept rows for the next table's purge assertion.
+		if err := db.Where("1 = 1").Delete(table.dest).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestMaintenanceRetentionIsBatchedAndCapped(t *testing.T) {
+	db := newMaintenanceTestDB(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-40 * 24 * time.Hour)
+	for i := 0; i < 20; i++ {
+		if err := db.Create(&model.AuditConn{TimeModel: timeAt(old)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts := MaintenanceOptions{
+		AuditRetentionDays: 30,
+		BatchSize:          7,
+		MaxBatches:         1,
+		Now:                func() time.Time { return now },
+	}
+	runMaintenance(opts, now)
+	if got := countRows(t, db, &model.AuditConn{}); got != 13 {
+		t.Fatalf("after one capped batch rows = %d, want 13", got)
+	}
+	opts.MaxBatches = 100
+	runMaintenance(opts, now)
+	if got := countRows(t, db, &model.AuditConn{}); got != 0 {
+		t.Fatalf("after full purge rows = %d, want 0", got)
+	}
+}
+
+func TestMaintenancePurgesUnusableTokensAndChallenges(t *testing.T) {
+	db := newMaintenanceTestDB(t)
+	now := time.Unix(1_700_000_000, 0)
+	expired := &model.UserToken{UserId: 1, Token: "expired", ExpiredAt: now.Add(-time.Hour).Unix()}
+	active := &model.UserToken{UserId: 1, Token: "active", ExpiredAt: now.Add(time.Hour).Unix()}
+	// ExpiredAt 0 is rejected by InfoByAccessToken (0 < now), so it is unusable too.
+	legacy := &model.UserToken{UserId: 1, Token: "legacy", ExpiredAt: 0}
+	for _, row := range []*model.UserToken{expired, active, legacy} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale := &model.MFAChallenge{UserId: 2, Digest: strings.Repeat("a", 64), Fingerprint: "f", ExpiresAt: now.Add(-time.Minute).Unix()}
+	live := &model.MFAChallenge{UserId: 3, Digest: strings.Repeat("b", 64), Fingerprint: "f", ExpiresAt: now.Add(time.Minute).Unix()}
+	for _, row := range []*model.MFAChallenge{stale, live} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runMaintenance(MaintenanceOptions{Now: func() time.Time { return now }}, now)
+
+	for _, id := range []uint{expired.Id, legacy.Id} {
+		var count int64
+		if err := db.Model(&model.UserToken{}).Where("id = ?", id).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatalf("unusable token %d kept", id)
+		}
+	}
+	if got := countRows(t, db, &model.UserToken{}); got != 1 {
+		t.Fatalf("user_token rows = %d, want 1 (active only)", got)
+	}
+	if got := countRows(t, db, &model.MFAChallenge{}); got != 1 {
+		t.Fatalf("mfa_challenge rows = %d, want 1 (live only)", got)
+	}
+}
+
+func TestMaintenanceOptionsNormalizeRetention(t *testing.T) {
+	negative := MaintenanceOptions{AuditRetentionDays: -5}.normalized()
+	if negative.AuditRetentionDays != 0 {
+		t.Fatalf("negative retention = %d, want 0 (disabled)", negative.AuditRetentionDays)
+	}
+	huge := MaintenanceOptions{AuditRetentionDays: maxRetentionDays + 1}.normalized()
+	if huge.AuditRetentionDays != maxRetentionDays {
+		t.Fatalf("huge retention = %d, want clamp to %d", huge.AuditRetentionDays, maxRetentionDays)
+	}
+	defaults := MaintenanceOptions{}.normalized()
+	if defaults.Interval != DefaultMaintenanceInterval || defaults.BatchSize != DefaultMaintenanceBatchSize ||
+		defaults.MaxBatches != DefaultMaintenanceMaxBatches || defaults.Now == nil {
+		t.Fatalf("defaults not applied: %+v", defaults)
+	}
+}
+
+func TestStartMaintenanceStops(t *testing.T) {
+	newMaintenanceTestDB(t)
+	m := StartMaintenance(MaintenanceOptions{Interval: time.Hour})
+	m.Stop()
+	m.Stop() // safe to repeat
+}

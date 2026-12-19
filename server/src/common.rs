@@ -12,13 +12,19 @@ use hbb_common::{
     log, ResultType,
 };
 use ini::Ini;
+use ipnetwork::IpNetwork;
 use libsodium_rs::crypto_sign as sign;
 use std::{
     io::prelude::*,
     io::Read,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        OnceLock,
+    },
     time::{Instant, SystemTime},
 };
+use tokio_tungstenite::tungstenite::http::HeaderMap;
 
 #[allow(dead_code)]
 pub(crate) fn get_expired_time() -> Instant {
@@ -153,6 +159,202 @@ mod arg_env_tests {
             assert_eq!(from_canonical, "");
             assert_eq!(resolve_arg(name, "default".into(), |_| None), "default");
         }
+    }
+}
+
+/// Parse a positive integer from `raw`, warning and using `default` for a
+/// zero, negative, non-numeric or absent value.
+#[allow(dead_code)] // used by hbbs only
+pub(crate) fn positive_usize_or_default(name: &str, raw: Option<String>, default: usize) -> usize {
+    match raw {
+        Some(raw) => match raw.trim().parse::<usize>() {
+            Ok(value) if value > 0 => value,
+            _ => {
+                log::warn!("Invalid {}={:?}, using default {}", name, raw, default);
+                default
+            }
+        },
+        None => default,
+    }
+}
+
+/// Read a positive integer environment variable, warning and using `default`
+/// for a zero, negative, non-numeric or unset value.
+#[allow(dead_code)] // used by hbbr only
+pub(crate) fn env_positive_usize(name: &str, default: usize) -> usize {
+    positive_usize_or_default(name, std::env::var(name).ok(), default)
+}
+
+/// hbbs's `.env` loader rewrites `A_B` keys to `A-B` environment names while
+/// Docker passes the variables verbatim; accept both spellings.
+#[allow(dead_code)] // used by hbbs only
+pub(crate) fn env_with_dash_alias(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .or_else(|| std::env::var(name.replace('_', "-")).ok())
+}
+
+/// Parse a comma-separated list of trusted reverse-proxy IPs or CIDRs.
+///
+/// Invalid entries, and entries whose prefix length is 0 (`0.0.0.0/0`,
+/// `::/0`: trusting every peer would let any client spoof forwarded headers),
+/// are ignored with a warning. An empty value trusts no proxy.
+pub(crate) fn parse_trusted_proxies(name: &str, raw: &str) -> Vec<IpNetwork> {
+    let mut proxies = Vec::new();
+    for item in raw.split(',') {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        let parsed = item
+            .parse::<IpAddr>()
+            .ok()
+            .and_then(|ip| IpNetwork::new(ip, if ip.is_ipv4() { 32 } else { 128 }).ok())
+            .or_else(|| item.parse::<IpNetwork>().ok());
+        match parsed {
+            Some(network) if network.prefix() == 0 => log::warn!(
+                "Invalid {} entry {:?}: trusting every address is not allowed, ignoring",
+                name,
+                item
+            ),
+            Some(network) => proxies.push(network),
+            None => log::warn!("Invalid {} entry {:?}, ignoring", name, item),
+        }
+    }
+    proxies
+}
+
+/// Trusted proxies when the variable is unset: loopback only, so an existing
+/// local reverse proxy keeps working and a remote peer is never trusted.
+pub(crate) fn default_trusted_proxies() -> Vec<IpNetwork> {
+    parse_trusted_proxies("trusted proxies", "127.0.0.1,::1")
+}
+
+/// Resolve a forwarded client IP from proxy headers, honoring the headers only
+/// when the TCP peer is a configured trusted proxy.
+///
+/// `X-Real-IP` keeps precedence. `X-Forwarded-For` is read right-to-left,
+/// skipping trusted proxies, and the first untrusted address is the client:
+/// each proxy appends the address it saw, so anything left of that may have
+/// been supplied by the client itself and is ignored.
+///
+/// IPv4-mapped IPv6 addresses are normalized to IPv4 first: on a dual-stack
+/// socket the peer and the header entries can arrive as `::ffff:a.b.c.d`,
+/// which `ipnetwork::contains` would not match against an IPv4 trusted range.
+pub(crate) fn forwarded_client_ip(
+    peer_ip: IpAddr,
+    headers: &HeaderMap,
+    trusted_proxies: &[IpNetwork],
+) -> Option<IpAddr> {
+    let peer_ip = normalize_mapped(peer_ip);
+    if !trusted_proxies
+        .iter()
+        .any(|network| network.contains(peer_ip))
+    {
+        return None;
+    }
+    match headers.get("X-Real-IP") {
+        Some(value) => value
+            .to_str()
+            .ok()
+            .and_then(|value| value.trim().parse().ok())
+            .map(normalize_mapped),
+        None => {
+            let value = headers.get("X-Forwarded-For")?.to_str().ok()?;
+            client_from_forwarded_for(value, trusted_proxies)
+        }
+    }
+}
+
+/// Address as IPv4 when it is an IPv4-mapped IPv6 address, unchanged otherwise.
+fn normalize_mapped(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(v6),
+        },
+        v4 => v4,
+    }
+}
+
+/// The rightmost untrusted address of an `X-Forwarded-For` value, or `None`
+/// when every entry is a trusted proxy or unparsable.
+fn client_from_forwarded_for(value: &str, trusted_proxies: &[IpNetwork]) -> Option<IpAddr> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter_map(|entry| entry.parse::<IpAddr>().ok().map(normalize_mapped))
+        .rev()
+        .find(|ip| !trusted_proxies.iter().any(|network| network.contains(*ip)))
+}
+
+/// Log every Nth dropped or rejected item after the first so a flood cannot
+/// flood the log.
+pub(crate) const DROP_LOG_EVERY: usize = 1000;
+
+pub(crate) fn should_log_drop(total: usize) -> bool {
+    total == 1 || total % DROP_LOG_EVERY == 0
+}
+
+static PROCESS_START: OnceLock<Instant> = OnceLock::new();
+
+/// Record the process start time. Called once at server startup; unit tests
+/// that exercise metrics without running the server call it explicitly.
+pub(crate) fn init_start_time() {
+    PROCESS_START.get_or_init(Instant::now);
+}
+
+/// Seconds since the process started, or `None` when the start time was never
+/// recorded, so a metrics field can be omitted instead of reported as zero.
+pub(crate) fn uptime_secs() -> Option<u64> {
+    PROCESS_START.get().map(|start| start.elapsed().as_secs())
+}
+
+/// Counts dropped or rejected work items and logs only the first plus every
+/// `DROP_LOG_EVERY`th one, so a flood is visible without flooding the log.
+pub(crate) struct DropCounter {
+    dropped: AtomicUsize,
+    #[allow(dead_code)] // some binaries only use `record_with`
+    what: &'static str,
+}
+
+impl DropCounter {
+    pub const fn new(what: &'static str) -> Self {
+        Self {
+            dropped: AtomicUsize::new(0),
+            what,
+        }
+    }
+
+    /// Count one event, returning the running total when it should be logged.
+    pub fn tick(&self) -> Option<usize> {
+        let total = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
+        if should_log_drop(total) {
+            Some(total)
+        } else {
+            None
+        }
+    }
+
+    /// Count one event and log a generic message when the rate limit allows.
+    #[allow(dead_code)] // some binaries only use `record_with`
+    pub fn record(&self) {
+        if let Some(total) = self.tick() {
+            log::warn!("{} dropped ({} so far)", self.what, total);
+        }
+    }
+
+    /// Count one event and, when the rate limit allows, log the detail built
+    /// from the running total. The closure runs only for logged events.
+    pub fn record_with(&self, detail: impl FnOnce(usize) -> String) {
+        if let Some(total) = self.tick() {
+            log::warn!("{}", detail(total));
+        }
+    }
+
+    /// The running total, exposed by the `metrics` admin command.
+    pub fn total(&self) -> usize {
+        self.dropped.load(Ordering::Relaxed)
     }
 }
 
@@ -449,6 +651,163 @@ mod websocket_tests {
         assert!(err
             .downcast_ref::<tokio_tungstenite::tungstenite::Error>()
             .is_some());
+    }
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::*;
+    use tokio_tungstenite::tungstenite::http::{HeaderMap, HeaderValue};
+
+    fn trusted(raw: &str) -> Vec<IpNetwork> {
+        parse_trusted_proxies("TEST_TRUSTED_PROXIES", raw)
+    }
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.insert(*name, HeaderValue::from_bytes(value.as_bytes()).unwrap());
+        }
+        headers
+    }
+
+    fn ip(value: &str) -> IpAddr {
+        value.parse().unwrap()
+    }
+
+    #[test]
+    fn invalid_trusted_entries_are_ignored() {
+        assert_eq!(trusted("127.0.0.1, nonsense, 10.0.0.0/8, ::1").len(), 3);
+        assert!(trusted("").is_empty());
+        // A zero-length prefix trusts every peer, which would let any client
+        // spoof forwarded headers: it is never accepted.
+        assert!(trusted("0.0.0.0/0").is_empty());
+        assert!(trusted("::/0").is_empty());
+        assert_eq!(
+            trusted("0.0.0.0/0, 192.0.2.7, ::/0, 2001:db8::/32").len(),
+            2
+        );
+    }
+
+    #[test]
+    fn forwarded_headers_require_a_trusted_peer() {
+        let proxies = trusted("127.0.0.1");
+        let headers = headers(&[("X-Forwarded-For", "203.0.113.9")]);
+        // The same header is ignored from a remote peer and honored from a proxy.
+        assert_eq!(
+            forwarded_client_ip(ip("198.51.100.7"), &headers, &proxies),
+            None
+        );
+        assert_eq!(
+            forwarded_client_ip(ip("127.0.0.1"), &headers, &proxies),
+            Some(ip("203.0.113.9"))
+        );
+    }
+
+    #[test]
+    fn empty_trusted_list_trusts_nobody() {
+        let headers = headers(&[("X-Real-IP", "203.0.113.9")]);
+        assert_eq!(forwarded_client_ip(ip("127.0.0.1"), &headers, &[]), None);
+    }
+
+    #[test]
+    fn x_real_ip_takes_precedence() {
+        let proxies = trusted("127.0.0.1");
+        let headers = headers(&[
+            ("X-Real-IP", "198.51.100.5"),
+            ("X-Forwarded-For", "203.0.113.9"),
+        ]);
+        assert_eq!(
+            forwarded_client_ip(ip("127.0.0.1"), &headers, &proxies),
+            Some(ip("198.51.100.5"))
+        );
+    }
+
+    #[test]
+    fn forwarded_for_skips_trusted_proxies_right_to_left() {
+        let proxies = trusted("10.0.0.0/8");
+        let headers = headers(&[("X-Forwarded-For", "203.0.113.9, 10.1.2.3, 10.9.9.9")]);
+        assert_eq!(
+            forwarded_client_ip(ip("10.1.2.3"), &headers, &proxies),
+            Some(ip("203.0.113.9"))
+        );
+    }
+
+    #[test]
+    fn client_supplied_forwarded_for_prefix_cannot_spoof() {
+        let proxies = trusted("10.0.0.0/8");
+        // The client sent "192.0.2.66"; the proxy appended what it actually saw.
+        let headers = headers(&[("X-Forwarded-For", "192.0.2.66, 203.0.113.9, 10.1.2.3")]);
+        assert_eq!(
+            forwarded_client_ip(ip("10.1.2.3"), &headers, &proxies),
+            Some(ip("203.0.113.9"))
+        );
+    }
+
+    #[test]
+    fn all_trusted_forwarded_for_falls_back_to_the_socket() {
+        let proxies = trusted("10.0.0.0/8");
+        let headers = headers(&[("X-Forwarded-For", "10.0.0.1, 10.0.0.2")]);
+        assert_eq!(
+            forwarded_client_ip(ip("10.0.0.2"), &headers, &proxies),
+            None
+        );
+    }
+
+    #[test]
+    fn unparsable_forwarded_entries_are_skipped() {
+        let proxies = trusted("10.0.0.0/8");
+        let headers = headers(&[("X-Forwarded-For", "203.0.113.9, unknown, 10.1.2.3")]);
+        assert_eq!(
+            forwarded_client_ip(ip("10.1.2.3"), &headers, &proxies),
+            Some(ip("203.0.113.9"))
+        );
+    }
+
+    #[test]
+    fn ipv4_mapped_addresses_are_normalized_before_matching_and_returning() {
+        let proxies = trusted("10.0.0.0/8");
+        // A dual-stack proxy connects and appends mapped addresses. The mapped
+        // proxy hop must match the IPv4 trusted range, and the client is
+        // returned as plain IPv4.
+        let xff_headers = headers(&[("X-Forwarded-For", "::ffff:203.0.113.9, ::ffff:10.1.2.3")]);
+        assert_eq!(
+            forwarded_client_ip(ip("::ffff:10.1.2.3"), &xff_headers, &proxies),
+            Some(ip("203.0.113.9"))
+        );
+        // X-Real-IP is normalized on the way out too.
+        let real_ip_headers = headers(&[("X-Real-IP", "::ffff:198.51.100.5")]);
+        assert_eq!(
+            forwarded_client_ip(ip("10.1.2.3"), &real_ip_headers, &proxies),
+            Some(ip("198.51.100.5"))
+        );
+    }
+
+    #[test]
+    fn positive_limit_parsing_falls_back_for_invalid_values() {
+        assert_eq!(positive_usize_or_default("X", Some("7".into()), 5), 7);
+        assert_eq!(positive_usize_or_default("X", Some(" 7 ".into()), 5), 7);
+        assert_eq!(positive_usize_or_default("X", Some("0".into()), 5), 5);
+        assert_eq!(positive_usize_or_default("X", Some("-1".into()), 5), 5);
+        assert_eq!(positive_usize_or_default("X", Some("abc".into()), 5), 5);
+        assert_eq!(positive_usize_or_default("X", None, 5), 5);
+    }
+
+    #[test]
+    fn env_aliases_accept_both_spellings() {
+        std::env::set_var("TEST-ENV-ALIAS", "dashed");
+        assert_eq!(
+            env_with_dash_alias("TEST_ENV_ALIAS"),
+            Some("dashed".to_owned())
+        );
+        std::env::remove_var("TEST-ENV-ALIAS");
+        std::env::set_var("TEST_ENV_ALIAS", "plain");
+        assert_eq!(
+            env_with_dash_alias("TEST_ENV_ALIAS"),
+            Some("plain".to_owned())
+        );
+        std::env::remove_var("TEST_ENV_ALIAS");
+        assert_eq!(env_with_dash_alias("TEST_ENV_ALIAS"), None);
     }
 }
 

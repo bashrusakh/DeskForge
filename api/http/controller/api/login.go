@@ -37,7 +37,7 @@ func (l *Login) Login(c *gin.Context) {
 	err := c.ShouldBindJSON(f)
 	//fmt.Println(f)
 	if err != nil {
-		if global.Config.App.DisablePwdLogin {
+		if global.Config.LocalPasswordLoginDisabled() {
 			response.Error(c, response.TranslateMsg(c, "PwdLoginDisabled"))
 			return
 		}
@@ -77,7 +77,7 @@ func (l *Login) Login(c *gin.Context) {
 		})
 		return
 	}
-	if global.Config.App.DisablePwdLogin {
+	if global.Config.LocalPasswordLoginDisabled() {
 		response.Error(c, response.TranslateMsg(c, "PwdLoginDisabled"))
 		return
 	}

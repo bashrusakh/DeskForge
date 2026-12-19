@@ -46,6 +46,11 @@ openssl = { version = "0.10", features = ["vendored"] }
 [build-dependencies]
 hbb_common = { path = "../libs/hbb_common", default-features = false }
 
+[dev-dependencies]
+# tokio is already in the graph through hbb_common; test-util adds paused time
+# for timeout tests.
+tokio = { version = "1", features = ["test-util"] }
+
 #https://github.com/johnthagen/min-sized-rust
 #https://doc.rust-lang.org/cargo/reference/profiles.html#default-profiles
 [profile.release]

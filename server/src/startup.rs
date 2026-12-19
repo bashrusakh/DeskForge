@@ -148,6 +148,8 @@ pub(crate) fn validate_id_commands<'a>(
         .collect()
 }
 
+// Used by the hbbr binary; the shared library target compiles this module
+// without a relay server, so the wrapper is dead there.
 #[allow(dead_code)]
 pub(crate) fn validate_relay_commands<'a>(
     commands: &'a [String],

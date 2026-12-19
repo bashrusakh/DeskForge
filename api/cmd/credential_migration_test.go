@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -77,8 +78,20 @@ func prepareIsolatedStartup(t *testing.T, seed func(*gorm.DB)) string {
 func countCredentialMigrationMarkers(t *testing.T, db *gorm.DB) int64 {
 	t.Helper()
 	var count int64
-	mustNoError(t, db.Model(&model.DataMigration{}).Count(&count).Error)
+	// Count only the credential migration's marker: other one-time data
+	// migrations (for example the peer GUID projection) share the table.
+	mustNoError(t, db.Model(&model.DataMigration{}).
+		Where("name = ?", "legacy-credentials-v1").Count(&count).Error)
 	return count
+}
+
+// migrationMarkerNames snapshots every completed one-time data migration so a
+// restart can be checked for rewrites without hard-coding the current set.
+func migrationMarkerNames(t *testing.T, db *gorm.DB) string {
+	t.Helper()
+	var names []string
+	mustNoError(t, db.Model(&model.DataMigration{}).Order("name").Pluck("name", &names).Error)
+	return strings.Join(names, ",")
 }
 
 func rawCredentialColumn(t *testing.T, db *gorm.DB, table, column string, id uint) string {

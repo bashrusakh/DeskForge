@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http"
 	"rustdesk-server/api/http/controller/admin"
+	"rustdesk-server/api/internalcmd"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
 	"rustdesk-server/api/lib/logger"
@@ -24,6 +27,70 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 296 adds the offline license and activation-profile tables
+// for the L2 entitlement package (commercial mode stays off by default). It was
+// 289 before the Device Management integration and is renumbered here.
+//
+// DatabaseVersion 295 widens the stored audit file columns (path, info) to hold
+// the bounded request-side values on MySQL. It was 288 before the Device
+// Management integration and is renumbered here.
+//
+// DatabaseVersion 294 adds the access policy schema for the ACL matrix: the
+// AccessPolicy singleton (row 1), the directional UserGroupRule and the
+// DeviceGroupGrant. It is a table addition only with no data transform, and it
+// does not create the policy row: the row is initialized later from the actual
+// MUST_LOGIN value, and an absent or empty AccessPolicy.Unassigned means
+// uninitialized, which the evaluator treats as fail-closed for unassigned
+// devices.
+//
+// DatabaseVersion 293 adds the HBBS registration status projection to Peer
+// (HbbsStatus, HbbsStatusAt): the status marker the device lifecycle reads
+// back and the instant it was confirmed. It is a column addition only with no
+// data transform: AutoMigrate adds a NULL marker and a zero instant, so old
+// rows stay unknown until the next sync.
+//
+// DatabaseVersion 292 adds the derived HBBS presence fields to Peer
+// (HbbsOnline, LastHbbsSeen) and the PresenceSnapshot singleton table. They
+// are written only by the projection sync from one registration snapshot
+// instant; 0 means unknown. It is a column/table addition only with no data
+// transform: AutoMigrate adds them with their zero default and old rows stay
+// unknown until the next sync.
+//
+// DatabaseVersion 291 adds the server-observed audit table (ServerAudit):
+// what a trusted server process actually did, with the operator snapshot, the
+// object identity at event time, the observed result and a bounded context.
+// It is a new table only with no data transform; the client-reported audit
+// tables are unchanged. The 290 audit correlation columns below stay as
+// described.
+//
+// DatabaseVersion 290 adds audit correlation and deduplication columns to
+// AuditConn and AuditFile: RegistrationGuid (the HBBS registration GUID the
+// client report was correlated with at write time; NULL on rows created before
+// this change and never backfilled), Source, Nonce, ConnAuditRef, ConnId (the
+// client connection id carried by file events) and a unique
+// DedupKey. It is a column addition only with no data transform: AutoMigrate
+// adds the columns with their defaults and old rows are not rewritten. The 288
+// peer projection below stays gated on crossing 288, so an install already at
+// 288 is never rerun by this bump.
+//
+// 289 added Peer.LastSysinfoAt, the unix seconds of the last
+// accepted /api/sysinfo inventory report. It is a column addition only with no
+// data transform; AutoMigrate adds the column with its zero default. The 288
+// peer projection below stays gated on crossing 288, so an install already at
+// 288 is never rerun by this bump.
+//
+// peerProjectionMigrationVersion 288 derives the peer GUID projection from HBBS
+// registrations and records each row's match/assignment state. It is not PR
+// #346's rejected 288: that change was withdrawn, and this number is reused
+// here only because no accepted schema ever recorded it. The projection
+// preflight runs after AutoMigrate and before the version row is written, only
+// on the upgrade that crosses 288, so an unreachable or malformed HBBS answer
+// leaves the install below 288 and the migration is retried on the next start
+// while a later schema bump never reruns it. A fresh install with an empty
+// peer table skips the projection entirely.
+//
+// The upstream main line independently used the same numbers for other
+// migrations, which also run on the way to this version:
 // 293 widens protocol-bound credentials for authenticated encryption at rest.
 // 292 drops the unused Builder workflow_filename configuration column.
 // 291 adds durable completion tracking for the one-time legacy credential
@@ -74,9 +141,13 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 294
+	// 296 adds the offline license and activation-profile tables for the L2
+	// entitlement package (commercial mode stays off by default). It was 289
+	// before the Device Management integration and is renumbered here.
+	DatabaseVersion                         = 296
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
+	peerProjectionMigrationVersion          = 288
 	buildCapabilityMigrationVersion         = 289
 	builderWorkflowFilenameRemovalVersion   = 292
 )
@@ -84,6 +155,12 @@ const (
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
 
 var errInvalidCustomBrandingFields = errors.New("non-string custom branding field values")
+
+// peerProjectionSource returns the HBBS registration source used by the
+// one-shot GUID projection. Tests replace it with a fake.
+var peerProjectionSource = func() service.RegistrationSource {
+	return service.ServerCmdRegistrationSource{Cmd: &service.ServerCmdService{}}
+}
 
 // @title API
 // @version 1.0
@@ -114,7 +191,7 @@ var rootCmd = &cobra.Command{
 			return err
 		}
 		// Load product overrides before starting any request-serving goroutines.
-		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv)
+		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv, configInFile)
 		if err := settings.Apply(&global.Config); err != nil {
 			return err
 		}
@@ -126,6 +203,27 @@ var rootCmd = &cobra.Command{
 			BanDuration:      30 * time.Minute,
 		})
 		global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
+		// Endpoint-class request limits (proxied by IP, separately keyed by
+		// authenticated account and capped process-wide; separate from the
+		// login captcha/ban limiter above). Zero config values select
+		// protective defaults; see docs/DEPLOYMENT.md. Initialized here, after
+		// product settings are applied, so saved overrides take effect.
+		global.RateLimiter = utils.NewRateLimiter(utils.RateLimitConfig{
+			Disable:          global.Config.App.RateLimit.Disable,
+			Window:           global.Config.App.RateLimit.Window,
+			MaxEntries:       global.Config.App.RateLimit.MaxEntries,
+			Public:           global.Config.App.RateLimit.Public,
+			User:             global.Config.App.RateLimit.User,
+			Admin:            global.Config.App.RateLimit.Admin,
+			Sensitive:        global.Config.App.RateLimit.Sensitive,
+			UserPerUser:      global.Config.App.RateLimit.PerUser.User,
+			AdminPerUser:     global.Config.App.RateLimit.PerUser.Admin,
+			SensitivePerUser: global.Config.App.RateLimit.PerUser.Sensitive,
+			GlobalPublic:     global.Config.App.RateLimit.Global.Public,
+			GlobalUser:       global.Config.App.RateLimit.Global.User,
+			GlobalAdmin:      global.Config.App.RateLimit.Global.Admin,
+			GlobalSensitive:  global.Config.App.RateLimit.Global.Sensitive,
+		})
 		// Возобновить поллинг in-flight GitHub-сборок после рестарта.
 		// Запускается ПОСЛЕ AutoMigrate — иначе колонки github_run_id может ещё не быть.
 		admin.ResumePendingPolls()
@@ -136,11 +234,37 @@ var rootCmd = &cobra.Command{
 		if replayServerCmdsEnabled() {
 			admin.ReplayServerCmds()
 		}
+		startPeerProjectionSync()
+		startInternalCmdListener()
+		// Rebuild the license state from stored fields (never from memory):
+		// raise the clock watermark, recompute the state snapshot and prime
+		// the entitlement cache. A failure must not stop the server; the
+		// evaluator then fails closed on its own.
+		if err := service.AllService.LicenseService.Recover(); err != nil {
+			global.Logger.Error("license recovery failed", "error", err)
+		}
 		logMFAPolicy()
+		// Unknown or zero Free-tier quota entries are not limits; say so once
+		// instead of letting a typo be silently ignored.
+		service.WarnFreeQuotaConfig()
+		// Bounded audit retention and dead-row purge. Retention is disabled
+		// unless audit.retention-days is explicitly positive. Keep the handle
+		// so shutdown drains an in-flight purge instead of abandoning it.
+		maintenance := service.StartMaintenance(service.MaintenanceOptions{
+			AuditRetentionDays: global.Config.Audit.RetentionDays,
+		})
+		defer maintenance.Stop()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
 		return nil
 	},
+}
+
+// configInFile reports whether a product-setting key is explicitly present in
+// the deployment configuration file, so the settings status shows the real
+// source instead of collapsing file values into "default".
+func configInFile(key string) bool {
+	return global.Viper != nil && global.Viper.InConfig(key)
 }
 
 // Legacy startup replay applies unless the bundled managed startup is active.
@@ -248,7 +372,7 @@ var resetProductSettingCmd = &cobra.Command{
 	Short: "Remove saved product overrides; restart API to apply fallback values",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv)
+		settings := service.NewProductSettings(global.DB, global.Config, os.Getenv, configInFile)
 		if err := settings.Reset(args[0]); err != nil {
 			return err
 		}
@@ -440,6 +564,11 @@ func DatabaseAutoUpdate() error {
 			if err := Migrate(uint(version)); err != nil {
 				return err
 			}
+		} else if err := preflightPeerProjection(db, uint(version)); err != nil {
+			// Marker-keyed data migrations also run when the recorded schema
+			// version is already current: a version at or past 288 is not
+			// evidence that the one-shot peer projection completed.
+			return err
 		}
 
 		// 245
@@ -601,6 +730,139 @@ func preflightCustomBuildBrandingFieldRows(db *gorm.DB, tableName string, tableM
 	return nil
 }
 
+// peerProjectionDataMigrationName records completion of the one-shot peer GUID
+// projection in data_migrations. The recorded schema version cannot prove the
+// projection ran: an install whose schema is already past 288 - including one
+// restored from another deployment - may still carry legacy peer rows with a
+// NULL GUID. Only this marker proves completion, and its absence reruns the
+// idempotent projection.
+const peerProjectionDataMigrationName = "peer-guid-projection-v1"
+
+// dataMigrationCompleted reports whether the named one-time data migration has
+// committed its completion marker.
+func dataMigrationCompleted(db *gorm.DB, name string) (bool, error) {
+	var count int64
+	if err := db.Model(&model.DataMigration{}).Where("name = ?", name).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// recordDataMigration writes the completion marker. A concurrent or retried
+// writer that already recorded it is not an error: the migrated data is
+// idempotent and the marker only proves it committed.
+func recordDataMigration(db *gorm.DB, name string) error {
+	return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.DataMigration{Name: name}).Error
+}
+
+// preflightPeerProjection derives the peer GUID projection once, keyed on its
+// data_migrations completion marker rather than the recorded schema version,
+// so a later schema bump (for example 288 -> 289) never clears and rewrites
+// GUIDs, recomputes assignment state, or re-acquires the HBBS dependency, while
+// an install that is already past 288 without the marker is still projected.
+// It skips the HBBS read for a fresh install whose peer table is empty (the
+// ongoing sync covers rows created later) and fails closed (so the marker is
+// not recorded and the migration is retried) when HBBS is unreachable or a
+// page is malformed. It never blocks on rows alone: an unreadable HBBS answer
+// is an operational retry, not a data verdict.
+func preflightPeerProjection(db *gorm.DB, version uint) error {
+	if version < peerProjectionMigrationVersion {
+		return nil
+	}
+	if !db.Migrator().HasTable(&model.Peer{}) {
+		return nil
+	}
+	completed, err := dataMigrationCompleted(db, peerProjectionDataMigrationName)
+	if err != nil {
+		return fmt.Errorf("peer GUID projection: read completion marker: %w", err)
+	}
+	if completed {
+		return nil
+	}
+	var count int64
+	if err := db.Model(&model.Peer{}).Count(&count).Error; err != nil {
+		return fmt.Errorf("peer GUID projection: count peers: %w", err)
+	}
+	if count > 0 {
+		report, err := service.MigratePeerProjection(db, peerProjectionSource())
+		if err != nil {
+			return fmt.Errorf(
+				"peer GUID projection: %w (completion not recorded; retry after HBBS is reachable)",
+				err,
+			)
+		}
+		global.Logger.Info("peer GUID projection", "report", report.Log)
+	}
+	return recordDataMigration(db, peerProjectionDataMigrationName)
+}
+
+// peerProjectionSyncInterval is how often the HBBS registration projection is
+// reconciled after startup. The catalog projection may lag HBBS by up to one
+// interval.
+const peerProjectionSyncInterval = 10 * time.Second
+
+// peerProjectionSyncLock keeps a slow HBBS read from overlapping the next
+// tick; a run that cannot take it is skipped, not queued.
+var peerProjectionSyncLock sync.Mutex
+
+// startPeerProjectionSync reconciles the peer projection once and then on
+// every tick. It is started only by rootCmd.Run, never by a CLI maintenance
+// command. A failure (for example HBBS not reachable yet) is logged and
+// retried on the next tick; it never stops the API process.
+func startPeerProjectionSync() {
+	go func() {
+		syncPeerProjectionOnce()
+		ticker := time.NewTicker(peerProjectionSyncInterval)
+		defer ticker.Stop()
+		for range ticker.C {
+			syncPeerProjectionOnce()
+		}
+	}()
+}
+
+// syncPeerProjectionOnce runs at most one synchronization at a time.
+func syncPeerProjectionOnce() {
+	if !peerProjectionSyncLock.TryLock() {
+		return
+	}
+	defer peerProjectionSyncLock.Unlock()
+	report, err := service.SyncPeerProjection(global.DB, peerProjectionSource())
+	if err != nil {
+		global.Logger.Error("peer projection sync failed", "error", err)
+		return
+	}
+	// A steady state tick performs one presence-snapshot update and no
+	// peer-row writes; keep it out of the info log.
+	if report.Created+report.Updated+report.Gone > 0 {
+		global.Logger.Info("peer projection sync", "report", report.Log)
+		return
+	}
+	global.Logger.Debug("peer projection sync", "report", report.Log)
+}
+
+// startInternalCmdListener serves the loopback-only policy channel HBBS uses
+// for registration-continuity decisions. It is started only by rootCmd.Run,
+// never by a CLI maintenance command. A bind failure is logged and the API
+// keeps running: the management plane stays usable and HBBS fails closed when
+// the policy answer is unavailable.
+func startInternalCmdListener() {
+	port := global.Config.Admin.InternalPort
+	listener, err := internalcmd.Listen(port)
+	if err != nil {
+		global.Logger.Error(
+			"INTERNAL POLICY LISTENER UNAVAILABLE; HBBS registration-continuity queries will fail closed",
+			"host", internalcmd.LoopbackHost, "port", port, "error", err,
+		)
+		return
+	}
+	server := internalcmd.NewServer(&service.PolicyHandler{}, global.Logger)
+	go func() {
+		if err := server.Serve(listener); err != nil {
+			global.Logger.Error("internal policy listener stopped", "error", err)
+		}
+	}()
+}
+
 func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 	if version < customPresetUniqueIndexMigrationVersion ||
 		!db.Migrator().HasTable(&model.CustomPreset{}) ||
@@ -626,36 +888,59 @@ func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 	return nil
 }
 
+// allModels is the complete persisted model set, in the order the startup
+// migration creates it. It is shared with the cross-engine integration test
+// (database_engines_integration_test.go) so the MySQL/PostgreSQL runs exercise
+// exactly what a real startup migrates.
+func allModels() []any {
+	return []any{
+		&model.Version{},
+		&model.DataMigration{},
+		&model.User{},
+		&model.UserToken{},
+		&model.MFAChallenge{},
+		&model.Tag{},
+		&model.AddressBook{},
+		&model.Peer{},
+		&model.Group{},
+		&model.UserThird{},
+		&model.Oauth{},
+		&model.LoginLog{},
+		&model.ShareRecord{},
+		&model.AuditConn{},
+		&model.AuditFile{},
+		&model.ServerAudit{},
+		&model.AddressBookCollection{},
+		&model.AddressBookCollectionRule{},
+		&model.ServerCmd{},
+		&model.DeviceGroup{},
+		&model.AccessPolicy{},
+		&model.UserGroupRule{},
+		&model.DeviceGroupGrant{},
+		&model.CustomBuild{},
+		&model.CustomPreset{},
+		&model.GithubBuildConfig{},
+		&model.ServerCmdAudit{},
+		&model.ServerCmdState{},
+		&model.ProductSetting{},
+		&model.PresenceSnapshot{},
+		&model.License{},
+		&model.LicenseActivation{},
+	}
+}
+
+// migrateAllModels runs the production AutoMigrate over every persisted model.
+func migrateAllModels(db *gorm.DB) error {
+	return db.AutoMigrate(allModels()...)
+}
+
 func Migrate(version uint) error {
 	global.Logger.Info(fmt.Sprint("Migrating....", version))
 	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
-		return db.AutoMigrate(
-			&model.Version{},
-			&model.DataMigration{},
-			&model.User{},
-			&model.UserToken{},
-			&model.MFAChallenge{},
-			&model.Tag{},
-			&model.AddressBook{},
-			&model.Peer{},
-			&model.Group{},
-			&model.UserThird{},
-			&model.Oauth{},
-			&model.LoginLog{},
-			&model.ShareRecord{},
-			&model.AuditConn{},
-			&model.AuditFile{},
-			&model.AddressBookCollection{},
-			&model.AddressBookCollectionRule{},
-			&model.ServerCmd{},
-			&model.DeviceGroup{},
-			&model.CustomBuild{},
-			&model.CustomPreset{},
-			&model.GithubBuildConfig{},
-			&model.ServerCmdAudit{},
-			&model.ServerCmdState{},
-			&model.ProductSetting{},
-		)
+		if err := migrateAllModels(db); err != nil {
+			return err
+		}
+		return preflightPeerProjection(db, version)
 	})
 	if err != nil {
 		global.Logger.Error("migrate err :=>", "error", err)

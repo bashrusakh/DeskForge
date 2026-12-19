@@ -1,19 +1,24 @@
-﻿package router
+package router
 
 import (
 	"github.com/gin-gonic/gin"
+	"net/http"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
-	"net/http"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 )
 
 func ApiInit(g *gin.Engine) {
 
-	//  HTML 
+	//  HTML
 	g.LoadHTMLGlob("resources/templates/*")
 
 	frg := g.Group("/api")
+	// Unauthenticated/public entry class; authenticated routes add the user
+	// class below, so each request is bounded at every boundary it crosses.
+	frg.Use(middleware.RateLimit(utils.RateClassPublic))
 
 	{
 		i := &api.Index{}
@@ -33,8 +38,13 @@ func ApiInit(g *gin.Engine) {
 
 	{
 		o := &api.Oauth{}
+		// OIDC is a login entry, never a tariff feature: auth, auth-query and
+		// the provider callback exchange must work at every profile/license
+		// state so an SSO-only deployment can always sign in. Only SSO
+		// administration is gated (see FeatureGatePolicy).
+		oidc := frg.Group("/oidc")
 		// [method:POST] [uri:/api/oidc/auth]
-		frg.POST("/oidc/auth", o.OidcAuth)
+		oidc.POST("/auth", o.OidcAuth)
 		// [method:GET] [uri:/api/oidc/auth-query?code=abc&id=xxxxx&uuid=xxxxx]
 		frg.GET("/oidc/auth-query", o.OidcAuthQuery)
 		frg.GET("/oidc/callback", o.OauthCallback)
@@ -54,12 +64,14 @@ func ApiInit(g *gin.Engine) {
 	{
 		au := &api.Audit{}
 		//[method:POST] [uri:/api/audit/conn]
-		frg.POST("/audit/conn", au.AuditConn)
+		// Audit writes are unauthenticated DB inserts: strict sensitive class.
+		frg.POST("/audit/conn", middleware.RateLimit(utils.RateClassSensitive), au.AuditConn)
 		//[method:POST] [uri:/api/audit/file]
-		frg.POST("/audit/file", au.AuditFile)
+		frg.POST("/audit/file", middleware.RateLimit(utils.RateClassSensitive), au.AuditFile)
 	}
 
 	frg.Use(middleware.RustAuth())
+	frg.Use(middleware.RateLimit(utils.RateClassUser))
 	{
 		u := &api.User{}
 		frg.POST("/currentUser", u.Info)
@@ -112,13 +124,21 @@ func PersonalRoutes(frg *gin.RouterGroup) {
 
 }
 
+// WebClientRoutes registers the API side of the optional web client. The
+// whole group is the commercial web_client feature; the static assets are
+// guarded in WebInit.
 func WebClientRoutes(frg *gin.RouterGroup) {
 	w := &api.WebClient{}
+	// Native client routes: a rejection keeps the native {"error": ...} shape.
+	wc := frg.Group("").Use(featureGuardNative(model.LicenseFeatureWebClient))
 	{
-		frg.POST("/shared-peer", w.SharedPeer)
+		wc.POST("/shared-peer", w.SharedPeer)
 	}
-	{
-		frg.POST("/server-config", middleware.RustAuth(), w.ServerConfig)
-	}
+	// /server-config authenticates before it checks the feature: registered
+	// outside the guarded group so an unauthenticated request fails as an auth
+	// error instead of a license rejection.
+	frg.POST("/server-config",
+		middleware.RustAuth(), middleware.RateLimit(utils.RateClassUser),
+		featureGuardNative(model.LicenseFeatureWebClient), w.ServerConfig)
 
 }

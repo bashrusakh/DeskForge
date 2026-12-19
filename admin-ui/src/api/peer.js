@@ -15,9 +15,9 @@ export function detail (id) {
 
 export function create (data) {
   return request({
-    url: '/peer/create',
+    url: '/admin/peer/create',
     method: 'post',
-    data,
+    data
   })
 }
 
@@ -40,6 +40,30 @@ export function remove (data) {
 export function batchRemove (data) {
   return request({
     url: '/peer/batchDelete',
+    method: 'post',
+    data,
+  })
+}
+
+export function setStatus (data) {
+  return request({
+    url: '/peer/status',
+    method: 'post',
+    data,
+  })
+}
+
+export function assign (data) {
+  return request({
+    url: '/peer/assign',
+    method: 'post',
+    data,
+  })
+}
+
+export function importPeers (data) {
+  return request({
+    url: '/peer/import',
     method: 'post',
     data,
   })

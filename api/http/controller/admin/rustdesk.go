@@ -23,8 +23,8 @@ var serverCommandMutation sync.Mutex
 // Test seams over the service send call and startup replay delay. The defaults
 // preserve the production service call and replay timing.
 var (
-	sendServerCommand = func(port int, cmd, option string) (string, error) {
-		return service.AllService.ServerCmdService.SendCmd(port, cmd, option)
+	sendServerCommand = func(port int, command service.ServerCommand) (string, error) {
+		return service.AllService.ServerCmdService.SendCmd(port, command)
 	}
 	replayServerCmdsDelay = 3 * time.Second
 )
@@ -86,21 +86,18 @@ func (r *Rustdesk) CmdAuditList(c *gin.Context) {
 		return
 	}
 	page := q.Page
-	if page == 0 {
-		page = 1
-	}
 	pageSize := q.PageSize
 	if pageSize == 0 {
 		pageSize = 20
 	}
+	page, pageSize = model.NormalizePagination(page, pageSize)
 	res := &model.ServerCmdAuditList{}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	global.DB.Model(&model.ServerCmdAudit{}).Count(&res.Total)
 	global.DB.Model(&model.ServerCmdAudit{}).
 		Order("id desc").
-		Offset(int((page - 1) * pageSize)).
-		Limit(int(pageSize)).
+		Scopes(service.Paginate(page, pageSize)).
 		Find(&res.ServerCmdAudits)
 	response.Success(c, res)
 }
@@ -241,6 +238,12 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 		port = global.Config.Admin.RelayServerPort
 	}
 
+	command, err := service.ParseServerCommand(rc.Target, rc.Cmd, rc.Option)
+	if err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+
 	serverCommandMutation.Lock()
 	defer serverCommandMutation.Unlock()
 	svc := service.AllService.ServerCmdService
@@ -269,7 +272,7 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 			return
 		}
 	}
-	res, err := sendServerCommand(port, rc.Cmd, rc.Option)
+	res, err := sendServerCommand(port, command)
 	if err != nil {
 		if managed && mutation {
 			response.Fail(c, 101, "Policy saved, but live application failed or is unknown; inspect current state before retrying")
@@ -323,7 +326,12 @@ func ReplayServerCmds() {
 			default:
 				continue
 			}
-			if _, err := sendServerCommand(port, st.Cmd, st.Option); err != nil {
+			command, err := service.ParseServerCommand(st.Target, st.Cmd, st.Option)
+			if err != nil {
+				global.Logger.Warn(fmt.Sprintf("ReplayServerCmds: skipping %s %s: %v", st.Target, st.Cmd, err))
+				continue
+			}
+			if _, err := sendServerCommand(port, command); err != nil {
 				global.Logger.Warn(fmt.Sprintf("ReplayServerCmds: %s %s failed: %v", st.Target, st.Cmd, err))
 			}
 		}

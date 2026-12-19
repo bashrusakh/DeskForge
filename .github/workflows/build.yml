@@ -534,6 +534,9 @@ jobs:
         working-directory: server
       - run: cargo test --locked --lib --features webrtc
         working-directory: libs/hbb_common
+      # Follow-up: tighten to `-D warnings` once the warning baseline is visible in CI.
+      - run: cargo clippy --all-targets
+        working-directory: server
 
   docker:
     timeout-minutes: 60
