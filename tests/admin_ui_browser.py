@@ -3709,19 +3709,23 @@ def verify_custom_client(browser):
         require(measure["focusedTop"] >= measure["barBottom"] - 1,
                 f"focused field overlaps the sticky action bar: {measure}")
 
-        # No page-level horizontal overflow at the reference widths; on wide
-        # screens the builder card itself stays capped at 1440px.
+        # No page-level horizontal overflow at the reference widths; the
+        # builder card fills the workspace content box like the other admin pages.
         for width, height in ((1280, 800), (899, 800), (1920, 1080), (3440, 1440)):
             page.set_viewport_size({"width": width, "height": height})
             page.wait_for_timeout(200)
             overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             require(overflow <= 0, f"{width}x{height} has {overflow}px of page-level horizontal overflow")
-            card_width = page.locator(".custom-client .new-build").bounding_box()["width"]
-            require(card_width <= 1441,
-                    f"builder card at {width}x{height} is {card_width}px wide, expected <= 1440px")
-            if width >= 1920:
-                require(abs(card_width - 1440) <= 1,
-                        f"builder card at {width}x{height} is {card_width}px wide, expected the 1440px cap")
+            widths = page.evaluate("""() => {
+                const main = document.querySelector('.app-main')
+                const style = getComputedStyle(main)
+                const workspace = main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+                const card = document.querySelector('.custom-client .new-build').getBoundingClientRect().width
+                return { workspace, card }
+            }""")
+            require(abs(widths["card"] - widths["workspace"]) <= 2,
+                    f"builder card at {width}x{height} is {widths['card']}px wide, "
+                    f"expected the {widths['workspace']}px workspace content width")
             save_browser_screenshot(page, f"custom-client-{width}x{height}-en-light")
 
         page.wait_for_timeout(300)
