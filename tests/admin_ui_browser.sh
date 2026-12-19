@@ -5,7 +5,7 @@
 set -euo pipefail
 
 test -f admin-ui/dist/index.html || {
-  echo "admin-ui/dist/index.html missing; run (cd admin-ui && bun install --frozen-lockfile && bun run build) first" >&2
+  echo "admin-ui/dist/index.html missing; run (cd admin-ui && bun install --frozen-lockfile --ignore-scripts && bun run build) first" >&2
   exit 1
 }
 

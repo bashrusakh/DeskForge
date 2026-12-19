@@ -11,7 +11,7 @@ session controls and browser adapters; the RustDesk protocol lives in the shared
 From `web-client-ui/`:
 
 ```bash
-bun install --frozen-lockfile
+bun install --frozen-lockfile --ignore-scripts
 # @core resolves to ../api/resources/web/js/src, so that shared package's
 # dependencies must be installed in its own tree too (CI and Docker do this).
 (cd ../api/resources/web/js && bun install --frozen-lockfile --ignore-scripts)

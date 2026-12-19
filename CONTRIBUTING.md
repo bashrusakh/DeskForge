@@ -48,7 +48,7 @@ dependencies and blocks untrusted lifecycle scripts by default. Add a package to
 native binaries come from the lockfiles' optional platform packages. External tool infrastructure
 still runs on Node.js and cannot be removed from this repository: GitHub-hosted runners execute
 JavaScript-based Actions on their bundled Node.js, the reusable workflows this repository calls
-(`bashrusakh/.github`: compliance, triage, merge-readiness) run Node-based tooling, the pinned
+(`bashrusakh/.github`: compliance, triage) run Node-based tooling, the pinned
 Renovate config validator is a Node-based container, and Playwright, used by the browser acceptance
 tests, bundles its own Node.js driver. Working directories: repository root for Compose, `server/`,
 `api/`, and `admin-ui/`.
