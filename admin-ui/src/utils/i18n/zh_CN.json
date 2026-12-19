@@ -2735,5 +2735,10 @@
   "ProductBuilderRelayHelp": {"One":"留空使用唯一配置的中继。多个中继时请指定生成客户端的公开端点。"},
   "CommandRelayConfigLocked": {"One":"中继列表由独立部署配置管理。"},
   "CommandRelayConfigUnavailable": {"One":"无法读取配置列表。为避免将其替换为健康检查后的列表，已禁用编辑。"},
-  "CommandRelayConfigUnconfirmed": {"One":"命令已发送，但无法确认当前配置。请刷新后再试。"}
+  "CommandRelayConfigUnconfirmed": {"One":"命令已发送，但无法确认当前配置。请刷新后再试。"},
+  "ServerVersion": { "One": "版本" },
+  "ServerVersionBeta": { "One": "测试版" },
+  "ServerVersionLoading": { "One": "加载中…" },
+  "ServerVersionUnknown": { "One": "未知" },
+  "ServerVersionUnavailable": { "One": "不可用" }
 }

@@ -103,7 +103,6 @@ definitions:
         minLength: 4
         type: string
       old_password:
-        description: Required when the current account has a local password.
         minLength: 4
         type: string
     required:
@@ -125,7 +124,6 @@ definitions:
       nickname:
         type: string
       password:
-        description: Local password; omit for SSO provisioning. Maximum 72 UTF-8 bytes.
         maxLength: 32
         minLength: 4
         type: string
@@ -355,7 +353,8 @@ definitions:
       client_id:
         type: string
       client_secret:
-        description: Required on create; optional on update (blank preserves the existing secret).
+        description: Required on create; optional on update (blank preserves the existing
+          secret).
         type: string
       id:
         type: integer
@@ -578,6 +577,13 @@ definitions:
     - id
     - password
     type: object
+  admin.UserStatusForm:
+    properties:
+      id:
+        type: integer
+      status:
+        $ref: '#/definitions/model.StatusCode'
+    type: object
   admin.UserTokenBatchDeleteForm:
     properties:
       ids:
@@ -606,6 +612,9 @@ definitions:
       error:
         type: boolean
       message:
+        description: |-
+          Message is a bounded, safe explanation for the error state. Provider
+          URLs, refs, credentials and response bodies never enter it.
         type: string
       versions:
         items:
@@ -766,11 +775,11 @@ definitions:
       uuid:
         type: string
     type: object
-  model.AuditConnList:
+  model.AuditConnHistoryList:
     properties:
       list:
         items:
-          $ref: '#/definitions/model.AuditConn'
+          $ref: '#/definitions/model.AuditConnHistoryRow'
         type: array
       page:
         type: integer
@@ -778,6 +787,37 @@ definitions:
         type: integer
       total:
         type: integer
+    type: object
+  model.AuditConnHistoryRow:
+    properties:
+      action:
+        type: string
+      close_time:
+        type: integer
+      conn_id:
+        type: integer
+      created_at:
+        type: string
+      created_at_unix:
+        type: integer
+      from_name:
+        type: string
+      from_peer:
+        type: string
+      id:
+        type: integer
+      ip:
+        type: string
+      peer_id:
+        type: string
+      session_id:
+        type: string
+      type:
+        type: integer
+      updated_at:
+        type: string
+      uuid:
+        type: string
     type: object
   model.AuditFile:
     properties:
@@ -1130,6 +1170,10 @@ definitions:
       page:
         type: integer
       page_size:
+        type: integer
+      presence_window_seconds:
+        type: integer
+      snapshot_at:
         type: integer
       total:
         type: integer
@@ -2123,6 +2167,14 @@ paths:
         in: query
         name: from_peer
         type: integer
+      - description: Inclusive creation time (RFC3339)
+        in: query
+        name: created_from
+        type: string
+      - description: Exclusive creation time (RFC3339)
+        in: query
+        name: created_to
+        type: string
       - description: 'Sort field: created_at, close_time'
         in: query
         name: sort_by
@@ -2141,7 +2193,7 @@ paths:
             - $ref: '#/definitions/response.Response'
             - properties:
                 data:
-                  $ref: '#/definitions/model.AuditConnList'
+                  $ref: '#/definitions/model.AuditConnHistoryList'
               type: object
         "500":
           description: Internal Server Error
@@ -2224,6 +2276,14 @@ paths:
         in: query
         name: from_peer
         type: integer
+      - description: Inclusive creation time (RFC3339)
+        in: query
+        name: created_from
+        type: string
+      - description: Exclusive creation time (RFC3339)
+        in: query
+        name: created_to
+        type: string
       - description: 'Sort field: created_at'
         in: query
         name: sort_by
@@ -2272,8 +2332,11 @@ paths:
       - Auth
   /admin/config/admin:
     get:
-      description: Public pre-authentication route returning the admin title and,
-        when a valid api-token is supplied, the personalized greeting.
+      description: Public pre-authentication route returning the admin title, the
+        application version, commit and beta marker, and, when a valid api-token is
+        supplied, the personalized greeting. version is the same value /api/version
+        reports; commit is the short source commit; beta is true only for beta-channel
+        images.
       produces:
       - application/json
       responses:
@@ -2329,6 +2392,92 @@ paths:
       security:
       - token: []
       summary: APP
+      tags:
+      - ADMIN
+  /admin/config/connection_diagnostics:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Inspect standalone DNS and TLS status
+      tags:
+      - ADMIN
+  /admin/config/product_settings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Read product configuration and precedence
+      tags:
+      - ADMIN
+  /admin/config/product_settings/apply:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Apply staged product configuration
+      tags:
+      - ADMIN
+  /admin/config/product_settings/reset:
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Reset a product configuration override
+      tags:
+      - ADMIN
+  /admin/config/product_settings/save:
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Save a product configuration override
       tags:
       - ADMIN
   /admin/config/server:
@@ -3012,6 +3161,10 @@ paths:
         in: query
         name: page_size
         type: integer
+      - description: Group name filter
+        in: query
+        name: name
+        type: string
       - description: 'Sort field: name'
         in: query
         name: sort_by
@@ -3462,6 +3615,10 @@ paths:
         in: query
         name: page_size
         type: integer
+      - description: Group name filter
+        in: query
+        name: name
+        type: string
       - description: 'Sort field: name'
         in: query
         name: sort_by
@@ -3525,7 +3682,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Returns a session when no factor is required, or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof. Complete at /admin/login/2fa.
+      description: Returns a session when no factor is required, or mfa_required and
+        an opaque challenge without a token. Required administrator enrollment includes
+        QR, secret and proof. Complete at /admin/login/2fa.
       parameters:
       - description: Admin login credentials payload
         in: body
@@ -3536,7 +3695,7 @@ paths:
       produces:
       - application/json
       responses:
-        '200':
+        "200":
           description: OK
           schema:
             allOf:
@@ -3545,7 +3704,7 @@ paths:
                 data:
                   $ref: '#/definitions/admin.LoginResult'
               type: object
-        '500':
+        "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/response.Response'
@@ -3574,7 +3733,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Public pre-authentication route. Submit challenge and factor code for login, or enrollment challenge, proof and authenticator code for required setup. Enrollment returns recovery codes only; sign in again for a session.
+      description: Public pre-authentication route. Submit challenge and factor code
+        for login, or enrollment challenge, proof and authenticator code for required
+        setup. Enrollment returns recovery codes only; sign in again for a session.
       parameters:
       - description: Two-factor login proof
         in: body
@@ -3585,7 +3746,7 @@ paths:
       produces:
       - application/json
       responses:
-        '200':
+        "200":
           description: OK
           schema:
             allOf:
@@ -3666,6 +3827,14 @@ paths:
         in: query
         name: user_id
         type: integer
+      - description: Inclusive creation time (RFC3339)
+        in: query
+        name: created_from
+        type: string
+      - description: Exclusive creation time (RFC3339)
+        in: query
+        name: created_to
+        type: string
       - description: 'Sort field: created_at'
         in: query
         name: sort_by
@@ -4323,6 +4492,10 @@ paths:
         in: query
         name: time_ago
         type: integer
+      - description: 'Heartbeat status: online, offline, unknown'
+        in: query
+        name: presence
+        type: string
       - description: ID
         in: query
         name: id
@@ -4931,11 +5104,13 @@ paths:
       - Oauth
   /admin/oidc/auth-query:
     get:
-      description: Exchanges completed OIDC state for a session or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof.
+      description: Exchanges completed OIDC state for a session or mfa_required and
+        an opaque challenge without a token. Required administrator enrollment includes
+        QR, secret and proof.
       produces:
       - application/json
       responses:
-        '200':
+        "200":
           description: OK
           schema:
             allOf:
@@ -4944,7 +5119,7 @@ paths:
                 data:
                   $ref: '#/definitions/admin.LoginResult'
               type: object
-        '400':
+        "400":
           description: OIDC authorization query failed
           schema:
             $ref: '#/definitions/response.ErrorResponse'
@@ -5081,6 +5256,10 @@ paths:
         in: query
         name: time_ago
         type: integer
+      - description: 'Heartbeat status: online, offline, unknown'
+        in: query
+        name: presence
+        type: string
       - description: ID
         in: query
         name: id
@@ -5089,6 +5268,14 @@ paths:
         in: query
         name: hostname
         type: string
+      - description: Alias filter
+        in: query
+        name: alias
+        type: string
+      - description: Device group ID; 0 means ungrouped
+        in: query
+        name: group_id
+        type: integer
       - description: 'uuids '
         in: query
         name: uuids
@@ -5429,6 +5616,14 @@ paths:
         in: query
         name: page_size
         type: integer
+      - description: Inclusive creation time (RFC3339)
+        in: query
+        name: created_from
+        type: string
+      - description: Exclusive creation time (RFC3339)
+        in: query
+        name: created_to
+        type: string
       - description: 'Sort field: created_at, expires_at'
         in: query
         name: sort_by
@@ -5626,11 +5821,12 @@ paths:
       - ""
   /admin/user/2fa:
     get:
-      description: Returns enrollment, encryption-key availability and whether server policy requires 2FA for the account.
+      description: Returns enrollment, encryption-key availability and whether server
+        policy requires 2FA for the account.
       produces:
       - application/json
       responses:
-        '200':
+        "200":
           description: OK
           schema:
             allOf:
@@ -5646,11 +5842,12 @@ paths:
       - Auth
   /admin/user/2fa/disable:
     post:
-      description: Requires a recent full login; forbidden when administrator policy requires the factor. Clears the factor and revokes API sessions.
+      description: Requires a recent full login; forbidden when administrator policy
+        requires the factor. Clears the factor and revokes API sessions.
       produces:
       - application/json
       responses:
-        '200':
+        "200":
           description: OK
           schema:
             $ref: '#/definitions/response.Response'
@@ -5663,7 +5860,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Requires a recent full login and valid enrollment proof and TOTP. Returns ten one-time recovery codes and revokes API sessions.
+      description: Requires a recent full login and valid enrollment proof and TOTP.
+        Returns ten one-time recovery codes and revokes API sessions.
       parameters:
       - description: Enrollment proof and authenticator code
         in: body
@@ -5674,7 +5872,7 @@ paths:
       produces:
       - application/json
       responses:
-        '200':
+        "200":
           description: OK
           schema:
             allOf:
@@ -5690,11 +5888,12 @@ paths:
       - Auth
   /admin/user/2fa/recovery:
     post:
-      description: Requires a recent full login. Returns ten new one-time recovery codes, invalidates the previous codes and revokes API sessions.
+      description: Requires a recent full login. Returns ten new one-time recovery
+        codes, invalidates the previous codes and revokes API sessions.
       produces:
       - application/json
       responses:
-        '200':
+        "200":
           description: OK
           schema:
             allOf:
@@ -5710,11 +5909,12 @@ paths:
       - Auth
   /admin/user/2fa/setup:
     post:
-      description: Requires a recent full login and encryption key. Returns a manual secret, QR image and session-bound enrollment proof.
+      description: Requires a recent full login and encryption key. Returns a manual
+        secret, QR image and session-bound enrollment proof.
       produces:
       - application/json
       responses:
-        '200':
+        "200":
           description: OK
           schema:
             allOf:
@@ -5926,7 +6126,11 @@ paths:
       - description: Username filter
         in: query
         name: username
-        type: integer
+        type: string
+      - description: Email filter
+        in: query
+        name: email
+        type: string
       - description: 'Sort field: username, nickname, created_at'
         in: query
         name: sort_by
@@ -6008,6 +6212,28 @@ paths:
       summary: Register a user
       tags:
       - User
+  /admin/user/status:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Account status update
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.UserStatusForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      tags:
+      - ""
   /admin/user/update:
     post:
       consumes:

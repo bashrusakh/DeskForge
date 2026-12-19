@@ -33,6 +33,30 @@ runs:
         case "$PLATFORM" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac
         case "$PUBLISH" in true|false) ;; *) exit 1 ;; esac
         test "$(uname -m)" = "$arch"
+    - name: Resolve image version and channel
+      id: version
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        REF_TYPE: ${{ github.ref_type }}
+        REF_NAME: ${{ github.ref_name }}
+        BETA_CHANNEL: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.event.inputs.beta == 'true') }}
+      run: |
+        set -eu
+        beta=false
+        if [ "$REF_TYPE" != tag ] && [ "$BETA_CHANNEL" = true ]; then beta=true; fi
+        if [ "$EVENT_NAME" = push ] && [ "$REF_TYPE" = tag ]; then
+          # A tag push reports the exact Git tag.
+          version="$REF_NAME"
+        else
+          # Nearest reachable tag, or dev when the repository has no tags.
+          version="$(git describe --tags --abbrev=0 2>/dev/null)" || version=dev
+        fi
+        commit="$(git rev-parse --short HEAD)"
+        test -n "$version"
+        printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+        printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+        printf 'beta=%s\n' "$beta" >> "$GITHUB_OUTPUT"
     - name: Set Rust build date
       id: source-date
       shell: bash
@@ -69,7 +93,9 @@ runs:
         outputs: ${{ inputs.publish == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', inputs.image) || '' }}
         build-args: |
           SOURCE_DATE_EPOCH=0
-          VERSION=${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
+          VERSION=${{ steps.version.outputs.version }}
+          COMMIT=${{ steps.version.outputs.commit }}
+          BETA=${{ steps.version.outputs.beta }}
           SCCACHE_ENABLED=${{ inputs.sccache }}
           RUST_BUILD_EPOCH=${{ steps.source-date.outputs.epoch }}
           GO_CACHE_TOOLCHAIN=${{ steps.go-cache.outputs.toolchain }}
@@ -83,7 +109,9 @@ runs:
         IMAGE: ${{ inputs.image }}
         PUBLISH: ${{ inputs.publish }}
         DIGEST: ${{ steps.build.outputs.digest }}
-        EXPECTED_VERSION: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
+        EXPECTED_VERSION: ${{ steps.version.outputs.version }}
+        EXPECTED_COMMIT: ${{ steps.version.outputs.commit }}
+        EXPECTED_BETA: ${{ steps.version.outputs.beta }}
       run: |
         if [ "$PUBLISH" = true ]; then
           test -n "$DIGEST"
@@ -91,7 +119,7 @@ runs:
           docker pull --platform "linux/$PLATFORM" "$IMAGE"
         fi
         test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = "$PLATFORM"
-        bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$IMAGE" "$EXPECTED_VERSION"
+        bash docker/scripts/ci-smoke-test.sh "$PLATFORM" "$IMAGE" "$EXPECTED_VERSION" "$EXPECTED_COMMIT" "$EXPECTED_BETA"
     - name: Save populated Go Docker caches
       if: ${{ github.ref == 'refs/heads/main' && steps.go-cache.outputs.needs-save == 'true' }}
       continue-on-error: true
