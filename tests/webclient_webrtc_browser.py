@@ -240,21 +240,22 @@ def benchmark(browser, page):
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
+    bun = shutil.which("bun") or "bun"
     with tempfile.TemporaryDirectory() as output:
         subprocess.run([
-            str(root / "web-client-ui/node_modules/.bin/tsc"),
+            bun, str(root / "web-client-ui/node_modules/typescript/bin/tsc"),
             "--strict", "--target", "ES2020", "--module", "ESNext", "--outDir", output,
             str(root / "api/resources/web/js/src/webrtc.ts"),
             str(root / "api/resources/web/js/src/webrtc-stream.ts"),
         ], check=True, cwd=root)
         subprocess.run([
-            str(root / "web-client-ui/node_modules/.bin/tsc"),
+            bun, str(root / "web-client-ui/node_modules/typescript/bin/tsc"),
             "--strict", "--target", "ES2020", "--module", "ESNext",
             "--moduleResolution", "bundler", "--skipLibCheck", "--noEmit",
             str(root / "api/resources/web/js/src/webrtc-handshake.ts"),
         ], check=True, cwd=root)
         subprocess.run([
-            "node", "--input-type=module", "-e",
+            bun, "-e",
             "import {rolldown} from 'rolldown'; "
             "const build = await rolldown({input: 'tests/webrtc-handshake-fixtures.mjs', platform: 'browser'}); "
             "try { await build.write({file: process.argv[1], format: 'esm'}); } finally { await build.close(); }",

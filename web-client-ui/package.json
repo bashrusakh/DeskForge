@@ -4,11 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host",
-    "build": "vite build",
-    "preview": "vite preview",
-    "test": "node --test tests/*.test.mjs",
-    "typecheck": "vue-tsc --noEmit"
+    "dev": "bun --bun vite --host",
+    "build": "bun --bun vite build",
+    "preview": "bun --bun vite preview",
+    "test": "bun test --isolate --timeout 120000 tests/*.test.mjs",
+    "typecheck": "bun --bun vue-tsc --noEmit"
   },
   "dependencies": {
     "element-plus": "^2.8.2",

@@ -2,9 +2,9 @@
   "name": "hello-vue3",
   "version": "0.0.0",
   "scripts": {
-    "dev": "vite --host",
-    "build": "vite build",
-    "serve": "vite preview"
+    "dev": "bun --bun vite --host",
+    "build": "bun --bun vite build",
+    "serve": "bun --bun vite preview"
   },
   "dependencies": {
     "axios": "1.22.0",

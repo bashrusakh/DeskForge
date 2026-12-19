@@ -1,6 +1,6 @@
 version: v2
 plugins:
-  - local: protoc-gen-ts_proto
+  - local: [bun, ../node_modules/ts-proto/protoc-gen-ts_proto]
     out: ../.proto-gen-out
     opt:
       - esModuleInterop=true

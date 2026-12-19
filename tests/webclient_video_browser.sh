@@ -42,7 +42,7 @@ if [[ -n "${VIDEO_BASE_SHA:-}" ]]; then
   (
     cd "$base/web-client-ui"
     bun install --lockfile-only --ignore-scripts
-    bun install --frozen-lockfile
+    bun install --frozen-lockfile --ignore-scripts
   )
   (
     cd "$base/api/resources/web/js"
@@ -50,7 +50,7 @@ if [[ -n "${VIDEO_BASE_SHA:-}" ]]; then
     # locks. The original CI used package-lock.json; import that exact baseline.
     rm -f yarn.lock
     bun install --lockfile-only --ignore-scripts
-    bun install --frozen-lockfile
+    bun install --frozen-lockfile --ignore-scripts
   )
   "$python" tests/webclient_video_browser.py "$base" "$output/base" base
 fi
