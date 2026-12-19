@@ -11,13 +11,13 @@ session controls and browser adapters; the RustDesk protocol lives in the shared
 From `web-client-ui/`:
 
 ```bash
-bun install --frozen-lockfile
+bun install --frozen-lockfile --ignore-scripts
 # @core resolves to ../api/resources/web/js/src, so that shared package's
 # dependencies must be installed in its own tree too (CI and Docker do this).
-(cd ../api/resources/web/js && bun install --frozen-lockfile)
+(cd ../api/resources/web/js && bun install --frozen-lockfile --ignore-scripts)
 bun run dev        # Vite on :8889, proxies /api, /ws and /webclient-* to :21114
 bun run typecheck  # vue-tsc --noEmit (TS + SFC templates)
-bun run test           # node --test tests/*.test.mjs
+bun run test           # bun test --isolate --parallel tests/*.test.mjs
 bun run build      # writes ../api/resources/web/ui (gitignored)
 bun run preview
 ```
@@ -137,14 +137,14 @@ original language.
 
 ## Tests
 
-`bun run test` runs the node:test suites against the TS sources directly (Node type
-stripping): store/sink behavior, connect flow, pointer mapping, keymap, MFA
+`bun run test` runs the node:test suites against the TS sources directly (Bun
+executes TypeScript directly): store/sink behavior, connect flow, pointer mapping, keymap, MFA
 state, session chrome and i18n completeness/fallback/persistence.
 
 Repository-level web client checks (from the repository root):
 
 ```bash
-node --test admin-ui/tests/websocket-url.test.mjs tests/webcodecs.test.mjs tests/webclient-core.test.mjs
+bun test --isolate admin-ui/tests/websocket-url.test.mjs tests/webcodecs.test.mjs tests/webclient-core.test.mjs
 ```
 
 ## Deployment layout

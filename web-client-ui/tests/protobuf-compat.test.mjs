@@ -1,4 +1,4 @@
-// Run with: npm test (from web-client-ui/, after installing both packages)
+// Run with: bun test tests/protobuf-compat.test.mjs (from web-client-ui/, after installing both packages)
 //
 // Golden-wire regression tests for the pinned RustDesk schema. Retain
 // unchanged wire fixtures from earlier generator migrations, and assert

@@ -1,4 +1,4 @@
-// Run with: node --test tests/*.test.mjs
+// Run with: bun test --isolate tests/*.test.mjs
 // Issue #96 regression guard: a failing admin-ui HTTP request must never print
 // the raw axios error.
 //
@@ -29,6 +29,7 @@ import vm from 'node:vm'
 import { ref, reactive, toRefs, nextTick } from 'vue'
 import axios from 'axios'
 import { preparePresetDraft } from '../src/views/custom-client/builderDraft.mjs'
+import { FIELD_TAB } from '../src/views/custom-client/builderTabs.mjs'
 
 // Canary secrets. These values appear nowhere else in the repository: if one of
 // them shows up in a console log, an axios error object reached the console.
@@ -311,6 +312,7 @@ function customClientFixture (apis) {
     // State the preset loader touches.
     form: reactive({}),
     formRef: ref(null),
+    activeTab: ref('client'), FIELD_TAB,
     explicitPresetFields: ref(new Set()),
     invalidFields: ref({}),
     serverFieldErrors: ref({}),

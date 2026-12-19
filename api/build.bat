@@ -8,9 +8,9 @@ go env -w GOARCH=amd64
 swag init -g cmd/apimain.go --output docs/api --instanceName api --exclude http/controller/admin
 swag init -g cmd/apimain.go --output docs/admin --instanceName admin --exclude http/controller/api
 pushd swagger-ui || exit /b 1
-call bun install --frozen-lockfile --ignore-scripts || exit /b 1
+call bun install --frozen-lockfile --ignore-scripts || (popd & exit /b 1)
+call bun run build || (popd & exit /b 1)
 popd
-call npm --prefix swagger-ui run build || exit /b 1
 go build -tags timberjack_nozstd -o release/apimain.exe cmd/apimain.go
 xcopy resources release\resources /E /I /Y
 xcopy docs release\docs /E /I /Y

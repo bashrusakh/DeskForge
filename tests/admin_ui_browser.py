@@ -50,11 +50,15 @@ def save_browser_screenshot(page, name, full_page=False):
     page.screenshot(path=str(directory / (name + ".png")), full_page=full_page, animations="disabled")
 
 
-def authenticated_context(browser, viewport=(1280, 900)):
+def authenticated_context(browser, viewport=(1280, 900), lang="en", theme=None):
     context = browser.new_context(locale="en-US", viewport={"width": viewport[0], "height": viewport[1]})
     context.set_default_timeout(20000)
-    context.route("**/api/admin/**", mock_sidebar_api)
-    context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token'); localStorage.setItem('lang', 'en')")
+    context.route("**/api/admin/**", lambda route: mock_sidebar_api(route))
+    script = ("localStorage.setItem('access_token', 'sidebar-test-token');"
+              f"localStorage.setItem('lang', '{lang}')")
+    if theme:
+        script += f";localStorage.setItem('theme-mode', '{theme}')"
+    context.add_init_script(script)
     return context
 
 
@@ -376,7 +380,7 @@ def verify_navigation_modes(page):
 def verify_authenticated_sidebar(browser):
     with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}) as context:
         context.set_default_timeout(20000)
-        context.route("**/api/admin/**", mock_sidebar_api)
+        context.route("**/api/admin/**", lambda route: mock_sidebar_api(route))
         context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token')")
         page = context.new_page()
         pageerrors = []
@@ -467,7 +471,7 @@ def verify_delayed_refresh(page, endpoint, button, content, response, during=Non
 def verify_refresh_stability(browser):
     with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}) as context:
         context.set_default_timeout(20000)
-        context.route("**/api/admin/**", mock_sidebar_api)
+        context.route("**/api/admin/**", lambda route: mock_sidebar_api(route))
         context.add_init_script("localStorage.setItem('access_token', 'sidebar-test-token')")
         page = context.new_page()
         pageerrors = []
@@ -578,7 +582,7 @@ def verify_product_settings(browser):
                 raise AssertionError(f"unexpected mutation {path}")
             route.fulfill(json={"code": 0, "data": None})
 
-        context.route("**/api/admin/**", mock_sidebar_api)
+        context.route("**/api/admin/**", lambda route: mock_sidebar_api(route))
         context.route(re.compile(r"/api/admin/config/product_settings(?:/[^?]*)?(?:\?.*)?$"), settings_api)
         context.route("**/api/admin/config/app", lambda route: mock_sidebar_api(
             route, swagger=next(row["value"] for row in data["settings"] if row["name"] == "app.show-swagger"), web_client=1))
@@ -958,7 +962,7 @@ def verify_server_commands(browser):
                 raise AssertionError(f"unexpected command: {payload}")
             route.fulfill(json={"code": 0, "data": result})
 
-        context.route("**/api/admin/**", mock_sidebar_api)
+        context.route("**/api/admin/**", lambda route: mock_sidebar_api(route))
         context.route("**/api/admin/rustdesk/sendCmd", commands_api)
         context.route(re.compile(r"/api/admin/rustdesk/cmdList(?:\?.*)?$"),
                       lambda route: route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}}))
@@ -1620,7 +1624,7 @@ def verify_command_error_feedback(browser):
                 values = command_responses(payload["target"])
                 route.fulfill(json={"code": 0, "data": values[cmd]})
 
-            context.route("**/api/admin/**", mock_sidebar_api)
+            context.route("**/api/admin/**", lambda route: mock_sidebar_api(route))
             context.route("**/api/admin/rustdesk/sendCmd", commands_api)
             context.route(re.compile(r"/api/admin/rustdesk/cmdList(?:\?.*)?$"),
                           lambda route: route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}}))
@@ -2962,7 +2966,7 @@ def verify_server_ui_contrast(browser):
     with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900},
                              color_scheme="light") as context:
         context.set_default_timeout(20000)
-        context.route("**/api/admin/**", mock_sidebar_api)
+        context.route("**/api/admin/**", lambda route: mock_sidebar_api(route))
         context.add_init_script("localStorage.setItem('theme-mode', 'auto')")
         page = context.new_page()
         page.goto(BASE + "/admin/", wait_until="domcontentloaded")
@@ -3552,6 +3556,215 @@ def verify_required_admin_mfa(browser):
             require(not pageerrors, f"{primary}: pageerror during MFA: {pageerrors}")
     print("PASS required admin MFA: password/OIDC challenge, retry, cancel, enrollment, recovery acknowledgement and fresh login (mock API)", flush=True)
 
+def select_el_option(page, input_id, option_text):
+    """Pick an Element Plus select option by its visible label."""
+    # The inner combobox input is covered by the select's own placeholder, so
+    # open the dropdown through its actionability-checked wrapper.
+    wrapper = page.locator(f"#{input_id}").locator(
+        "xpath=ancestor::div[contains(@class, 'el-select__wrapper')]").first
+    wrapper.click()
+    option = page.locator(".el-select-dropdown__item:visible", has_text=option_text).first
+    expect(option).to_be_visible()
+    option.click()
+    page.wait_for_timeout(50)
+
+
+def wait_for_focus(page, element_id, message):
+    for _ in range(100):
+        if page.evaluate("document.activeElement?.id") == element_id:
+            return
+        page.wait_for_timeout(20)
+    raise AssertionError(f"{message}: activeElement is {page.evaluate('document.activeElement?.id')}")
+
+
+def custom_client_api(state):
+    """Custom Client builder routes, layered over the shared sidebar mock."""
+
+    def handler(route):
+        path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+        if path == "custom_build/list":
+            route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}})
+        elif path == "custom_preset/list":
+            route.fulfill(json={"code": 0, "data": {"list": [], "total": 0}})
+        elif path == "custom_build/versions":
+            route.fulfill(json={"code": 0, "data": {"versions": [{"version": "1.4.8"}, {"version": "1.4.7"}]}})
+        elif path == "custom_build/create":
+            state["create"] += 1
+            # Server-owned field reason in the same envelope as the Go API: the
+            # UI must reveal the owning tab, focus the field and render it inline.
+            route.fulfill(status=400, json={
+                "code": 101, "message": "OperationFailed",
+                "data": {"fields": [{"field": "key", "code": "invalid_format"}]},
+            })
+        else:
+            mock_sidebar_api(route)
+
+    return handler
+
+
+def verify_custom_client(browser):
+    english = catalog("en")
+    tab_keys = ("BuilderTabClient", "CustomServer", "Security", "BuilderGroupInterface", "Branding")
+    tab_labels = [translate(english, key) for key in tab_keys]
+    pane_fields = {
+        "client": ["BuilderSectionTarget", "BuilderSectionLinks", "Platform", "Version", "AppName",
+                   "CompanyName", "CustomUrl", "WebsiteUrl", "PrivacyPolicy"],
+        "connection": ["BuilderSectionEndpoints", "Host", "Key", "ApiServer", "RelayServer"],
+        "security": ["BuilderSectionApproval", "BuilderSectionConnectionPolicy", "Permissions",
+                     "BuilderSectionTransferDirection", "BuilderSectionAccessRestrictions",
+                     "PasswordApproveMode", "PermanentPassword", "Direction", "DenyLan",
+                     "HideConnectionManagement", "PermissionType", "Keyboard",
+                     "BuilderOneWayClipboardRedirection", "BuilderAllowLogonScreenPassword",
+                     "BuilderDisableChangePermanentPassword"],
+        "interface": ["BuilderSectionAppearance", "BuilderSectionMainWindow",
+                      "BuilderGroupSettingsAccess", "BuilderSectionAdvanced", "Theme",
+                      "RemoveWallpaper", "BuilderHidePoweredBy", "BuilderMainWindowAlwaysOnTop",
+                      "BuilderHideAccountPasswordLogin", "BuilderHideStopService", "CycleMonitor",
+                      "XOffline", "RemoveNewVersionNotif", "AndroidAppId"],
+        "branding": ["BuilderSectionImages", "AppIcon", "AppLogo", "PrivacyScreen",
+                     "BrandingImagesMechanicsNote"],
+    }
+
+    with authenticated_context(browser, viewport=(1280, 800)) as context:
+        state = {"create": 0}
+        context.route("**/api/admin/**", custom_client_api(state))
+        page = context.new_page()
+        pageerrors = []
+        page.on("pageerror", lambda error: pageerrors.append(str(error)))
+        page.goto(BASE + "/admin/#/admin/custom-client", wait_until="domcontentloaded")
+        expect(page.locator(".custom-client .el-form")).to_be_visible()
+
+        tabs = page.locator(".el-tabs__item")
+        require(tabs.count() == 5, f"expected five builder tabs, got {tabs.count()}")
+        require(tabs.all_inner_texts() == tab_labels,
+                f"tab labels {tabs.all_inner_texts()} != {tab_labels}")
+        save_browser_screenshot(page, "custom-client-1280x800-en-light")
+
+        for tab_name, label in zip(("client", "connection", "security", "interface", "branding"), tab_labels):
+            page.get_by_role("tab", name=label, exact=True).click()
+            pane = page.locator(f"#pane-{tab_name}")
+            expect(pane).to_be_visible()
+            for key in pane_fields[tab_name]:
+                expect(pane.get_by_text(translate(english, key), exact=True).first).to_be_visible()
+        save_browser_screenshot(page, "custom-client-tabs-branding-1280x800-en-light")
+
+        # Required-field validation: the owning tab is revealed and the first
+        # field in canonical visual order (Client -> platform) takes focus.
+        page.get_by_role("button", name=translate(english, "StartBuild"), exact=True).click()
+        expect(page.locator("#pane-client")).to_be_visible()
+        require(page.locator(".el-tabs__item").first.get_attribute("aria-selected") == "true",
+                "the Client tab was not activated for the first invalid field")
+        wait_for_focus(page, "custom-client-platform-input",
+                       "required-field validation did not focus the first invalid field")
+
+        # Server-owned field error: local validation passes, the mocked create
+        # rejects with key/invalid_format, and the owning tab + field react.
+        select_el_option(page, "custom-client-platform-input", translate(english, "PlatformLinux"))
+        select_el_option(page, "custom-client-version-input", "1.4.8")
+        page.locator("#custom-client-app_name-input").fill("DeskForge Browser Test")
+        page.locator(".el-tabs__item").nth(1).click()  # Connection owns key
+        expect(page.locator("#pane-connection")).to_be_visible()
+        page.locator("#custom-client-key-input").fill("browser-test-key")
+        page.get_by_role("button", name=translate(english, "StartBuild"), exact=True).click()
+        require(state["create"] == 1, f"expected one create request, got {state['create']}")
+        expect(page.locator("#custom-client-key-error")).to_be_visible()
+        expect(page.locator("#custom-client-key-error")).to_have_text(
+            translate(english, "CustomClientKeyInvalidFormat"))
+        expect(page.locator("#pane-connection")).to_be_visible()
+        wait_for_focus(page, "custom-client-key-input",
+                       "server field error did not focus its field")
+        save_browser_screenshot(page, "custom-client-server-error-1280x800-en-light", full_page=True)
+
+        # Sticky action bar: pinned below the app header while scrolling, and a
+        # field scrolled to by focus lands below it, never underneath it.
+        page.locator(".el-tabs__item").nth(2).click()  # Security: a tall pane
+        expect(page.locator("#pane-security")).to_be_visible()
+        page.evaluate("window.scrollTo(0, 0)")
+        page.wait_for_timeout(100)
+        bar = page.locator(".builder-action-bar")
+        expect(bar).to_be_visible()
+        header_height = page.locator(".app-header").evaluate("el => el.getBoundingClientRect().height")
+        page.evaluate("window.scrollTo(0, 600)")
+        page.wait_for_timeout(150)
+        box = bar.bounding_box()
+        require(abs(box["y"] - header_height) <= 1,
+                f"sticky bar top {box['y']} != app header height {header_height}")
+        require(box["y"] >= 0 and box["y"] + box["height"] <= 800,
+                f"sticky bar left the viewport after scrolling: {box}")
+
+        target = page.locator("#custom-client-pass_approve_mode-input")
+        target_top = target.evaluate("el => el.getBoundingClientRect().top + window.scrollY")
+        page.evaluate(f"window.scrollTo(0, {target_top + 400})")
+        page.wait_for_timeout(100)
+        target.focus()
+        page.wait_for_timeout(150)
+        measure = page.evaluate("""() => {
+            const bar = document.querySelector('.builder-action-bar').getBoundingClientRect()
+            const focused = document.activeElement.getBoundingClientRect()
+            return { barTop: bar.top, barBottom: bar.bottom, focusedTop: focused.top, id: document.activeElement.id }
+        }""")
+        require(measure["id"] == "custom-client-pass_approve_mode-input",
+                f"focus landed on {measure['id']}, not the requested field")
+        require(measure["barTop"] >= 0, f"sticky bar left the viewport: {measure}")
+        require(measure["focusedTop"] >= measure["barBottom"] - 1,
+                f"focused field overlaps the sticky action bar: {measure}")
+
+        # No page-level horizontal overflow at the reference widths; the
+        # builder card fills the workspace content box like the other admin pages.
+        for width, height in ((1280, 800), (899, 800), (1920, 1080), (3440, 1440)):
+            page.set_viewport_size({"width": width, "height": height})
+            page.wait_for_timeout(200)
+            overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            require(overflow <= 0, f"{width}x{height} has {overflow}px of page-level horizontal overflow")
+            widths = page.evaluate("""() => {
+                const main = document.querySelector('.app-main')
+                const style = getComputedStyle(main)
+                const workspace = main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+                const card = document.querySelector('.custom-client .new-build').getBoundingClientRect().width
+                return { workspace, card }
+            }""")
+            require(abs(widths["card"] - widths["workspace"]) <= 2,
+                    f"builder card at {width}x{height} is {widths['card']}px wide, "
+                    f"expected the {widths['workspace']}px workspace content width")
+            save_browser_screenshot(page, f"custom-client-{width}x{height}-en-light")
+
+        page.wait_for_timeout(300)
+        require(not pageerrors, f"pageerror on the Custom Client page: {pageerrors}")
+
+    # Locales come from localStorage 'lang' (the store's own keys).
+    for lang, tag in (("ru", "ru"), ("zh-CN", "zh_CN")):
+        with authenticated_context(browser, viewport=(1280, 800), lang=lang) as context:
+            context.route("**/api/admin/**", custom_client_api({"create": 0}))
+            page = context.new_page()
+            page.goto(BASE + "/admin/#/admin/custom-client", wait_until="domcontentloaded")
+            expect(page.locator(".custom-client .el-form")).to_be_visible()
+            localized = catalog(lang)
+            expected = [translate(localized, key) for key in tab_keys]
+            labels = page.locator(".el-tabs__item").all_inner_texts()
+            require(labels == expected, f"{lang} tab labels {labels} != {expected}")
+            save_browser_screenshot(page, f"custom-client-1280x800-{tag}-light", full_page=True)
+
+    # Dark theme is a supported setting stored in localStorage 'theme-mode'.
+    with authenticated_context(browser, viewport=(1280, 800), theme="dark") as context:
+        context.route("**/api/admin/**", custom_client_api({"create": 0}))
+        page = context.new_page()
+        page.goto(BASE + "/admin/#/admin/custom-client", wait_until="domcontentloaded")
+        expect(page.locator(".custom-client .el-form")).to_be_visible()
+        require(page.evaluate("document.documentElement.classList.contains('dark')"),
+                "dark theme was not applied from localStorage")
+        save_browser_screenshot(page, "custom-client-1280x800-en-dark")
+
+    if os.environ.get("DESKFORGE_VISUAL_BASE_DIST"):
+        with authenticated_context(browser, viewport=(1280, 800)) as context:
+            context.route("**/api/admin/**", custom_client_api({"create": 0}))
+            page = context.new_page()
+            page.goto(BASE + "/base/admin/#/admin/custom-client", wait_until="domcontentloaded")
+            expect(page.locator(".custom-client .el-form")).to_be_visible()
+            save_browser_screenshot(page, "base-custom-client-1280x800-en-light", full_page=True)
+    print("PASS custom client: five tabs and pane fields, tab-aware invalid focus, "
+          "server field error focus, sticky bar, 1280/899 widths, en/ru/zh-CN, dark", flush=True)
+
+
 def capture_dialog_evidence(browser):
     if not os.environ.get("DESKFORGE_VISUAL_OUTPUT"):
         return
@@ -3892,6 +4105,7 @@ def main():
         verify_message_box_localization(browser)
         verify_server_ui_contrast(browser)
         verify_design_system(browser)
+        verify_custom_client(browser)
         capture_dialog_evidence(browser)
 
     print("PASS admin UI mounts and renders the login form without pageerrors", flush=True)

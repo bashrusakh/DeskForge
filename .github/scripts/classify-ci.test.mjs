@@ -19,8 +19,7 @@ const cases = [
   {"paths":["api/resources/web/js/src/example.ts"],"want":["go","ui","amd64"]},
   {"paths":["go.mod"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["go.work"],"want":["go","rust","ui","installer","amd64","arm64"]},
-  {"paths":[".node-version"],"want":["go","rust","ui","installer","amd64","arm64"]},
-  {"paths":[".bun-version"],"want":["ui","amd64","arm64"]},
+  {"paths":[".bun-version"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["rust-toolchain.toml"],"want":["go","rust","ui","installer","amd64","arm64"]},
   {"paths":["admin-ui/src/views/login/login.vue"],"want":["ui","amd64"]},
   {"paths":["admin-ui/bun.lock"],"want":["ui","amd64","arm64"]},
@@ -221,13 +220,13 @@ test('stable aliases are written only by a stable tag push and verified by diges
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const promotion = workflow.split('      - name: Promote stable release manifest\n')[1]?.split('\n  publish-verdict:')[0];
   assert.ok(promotion?.includes("if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}"));
-  assert.ok(promotion.includes('node .github/scripts/release-tag.mjs current'));
+  assert.ok(promotion.includes('bun .github/scripts/release-tag.mjs current'));
   assert.ok(promotion.includes('verify_tag "$version"'));
   assert.ok(promotion.includes('verify_tag stable') && promotion.includes('verify_tag latest'));
   assert.equal((workflow.match(/\$image:latest/g) || []).length, 1);
   assert.equal((workflow.match(/\$image:stable/g) || []).length, 1);
   assert.ok(workflow.includes('name: Validate stable release tag'));
-  assert.ok(workflow.includes('node .github/scripts/release-tag.mjs validate'));
+  assert.ok(workflow.includes('bun .github/scripts/release-tag.mjs validate'));
   assert.ok(workflow.includes("github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type != 'branch'"));
 });
 
@@ -406,17 +405,18 @@ test('Windows Swagger build uses the pinned Bun toolchain and is required by the
   assert.ok(windows.includes('runs-on: windows-2025'));
   assert.ok(windows.includes('bun-version-file: .bun-version'));
   assert.ok(windows.includes('bun install --frozen-lockfile --ignore-scripts'));
-  assert.ok(windows.includes('npm run build'));
+  assert.ok(windows.includes('bun run build'));
   assert.ok(workflow.includes('windows-swagger-ui, rust, docker'));
   assert.ok(workflow.includes('check_result "$RUN_UI" "$WINDOWS_SWAGGER"'));
 });
 
-test('toolchain consistency covers every language and the shared Node.js/Bun image stage', () => {
+test('toolchain consistency covers every language and the shared Bun image stage', () => {
   const workflow = readFileSync(new URL('../workflows/build.yml', import.meta.url), 'utf8');
   const go = workflow.split('\n  go:\n')[1]?.split(/\n  [a-z][a-z-]+:/)[0];
   assert.ok(go?.includes('Check Go toolchain version consistency'));
-  assert.ok(go.includes('Check Node.js toolchain version consistency'));
+  assert.ok(go.includes('Check Bun toolchain version consistency'));
   assert.ok(go.includes('AS js-toolchain$/'));
+  assert.ok(go.includes('FROM oven'));
   assert.ok(go.includes('FROM js-toolchain AS admin-ui-builder'));
   assert.ok(go.includes('FROM js-toolchain AS swagger-ui-builder'));
   assert.ok(go.includes('FROM js-toolchain AS web-client-ui-builder'));

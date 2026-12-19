@@ -187,6 +187,56 @@ func TestRedactCustomBuilderJSONDropsTypeSmuggledPublicFields(t *testing.T) {
 	}
 }
 
+func TestBuildinBoolOptionsArePublicAndNonSecret(t *testing.T) {
+	t.Setenv(SecretEncryptionKeyEnv, "")
+	settings := map[string]any{
+		"hide_powered_by":                   true,
+		"hide_help_cards":                   false,
+		"hide_username_on_card":             true,
+		"main_window_always_on_top":         false,
+		"hide_account_password_login":       true,
+		"allow_logon_screen_password":       false,
+		"one_way_clipboard_redirection":     true,
+		"one_way_file_transfer":             false,
+		"disable_change_id":                 true,
+		"disable_change_permanent_password": true,
+		"hide_general_settings":             true,
+		"hide_security_settings":            false,
+		"hide_network_settings":             true,
+		"hide_server_settings":              false,
+		"hide_proxy_settings":               true,
+		"hide_remote_printer_settings":      false,
+		"hide_websocket_settings":           true,
+		"hide_stop_service":                 false,
+	}
+	payload, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateCustomBuilderJSONFields(string(payload)); err != nil {
+		t.Fatalf("ValidateCustomBuilderJSONFields() error = %v", err)
+	}
+	// A boolean policy flag is not a credential even when its name mentions a
+	// password, so it must neither require the at-rest encryption key nor be
+	// redacted from safe responses.
+	if err := RequireSecretEncryptionForCustomBuilderJSON(string(payload)); err != nil {
+		t.Fatalf("RequireSecretEncryptionForCustomBuilderJSON() error = %v", err)
+	}
+	encrypted, err := EncryptCustomBuilderJSON(string(payload))
+	if err != nil || encrypted != string(payload) {
+		t.Fatalf("EncryptCustomBuilderJSON() = %q, %v; want unchanged plaintext", encrypted, err)
+	}
+	var redacted map[string]any
+	if err := json.Unmarshal([]byte(RedactCustomBuilderJSON(string(payload))), &redacted); err != nil {
+		t.Fatalf("redacted JSON is invalid: %v", err)
+	}
+	for key, want := range settings {
+		if got, ok := redacted[key]; !ok || got != want {
+			t.Errorf("redacted[%q] = %v, present = %v; want %v", key, got, ok, want)
+		}
+	}
+}
+
 func TestCustomBuilderDuplicatePasswordCannotBypassEncryption(t *testing.T) {
 	t.Setenv(SecretEncryptionKeyEnv, "")
 	const duplicated = `{"permanent_password":"hidden","permanent_password":""}`

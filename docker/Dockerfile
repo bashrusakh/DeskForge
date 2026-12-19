@@ -2,7 +2,7 @@
 # Multi-stage build: Rust server + Go API + Web Admin + s6-overlay
 
 # Stage 1: Cache Rust dependencies separately from both local crates.
-FROM rust:1.100.1-bookworm@sha256:348bbd81d9ca743b08e1093f830fb4c0460cedbf34e99689bb8f68872a33efd8 AS rust-chef
+FROM rust:1.100.1-bookworm@sha256:06c6f058ead65e977c85a8efe6896e543d0785db44c185831733b58ec74084cd AS rust-chef
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends musl-tools perl && rm -rf /var/lib/apt/lists/*
 ENV AR_aarch64_unknown_linux_musl=ar
@@ -130,18 +130,17 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM scratch AS go-cache-export
 COPY --from=go-cache-collect /export/ /
 
-# Shared Node.js build toolchain with the pinned Bun package manager.
-# Node remains the runtime for project tests; Bun installs and runs package scripts.
-FROM node:26.15.1-bookworm@sha256:6b66aa7127c32ec7d85f8848f27144d574d5a8dae9616489ade726b912329eae AS js-toolchain
+# Shared Bun build toolchain for the JavaScript packages. Node.js is not
+# installed: Bun runs the package scripts and the Vite/Swagger builds.
+FROM oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 AS js-toolchain
 COPY .bun-version /tmp/.bun-version
-RUN npm install --global --no-audit --no-fund "bun@$(cat /tmp/.bun-version)" \
-    && test "$(bun --version)" = "$(cat /tmp/.bun-version)"
+RUN test "$(bun --version)" = "$(cat /tmp/.bun-version)"
 
 # Stage 3: Web Admin (Vue 3 + Element Plus) — build from source inside Docker
 FROM js-toolchain AS admin-ui-builder
 WORKDIR /build/admin-ui
 COPY admin-ui/package.json admin-ui/bun.lock ./
-RUN bun install --frozen-lockfile
+RUN bun install --frozen-lockfile --ignore-scripts
 COPY admin-ui/.env.development admin-ui/.env.production admin-ui/index.html admin-ui/jsconfig.json admin-ui/vite.config.js ./
 COPY admin-ui/src ./src
 COPY admin-ui/public ./public
@@ -160,21 +159,21 @@ RUN bun run build
 FROM js-toolchain AS web-client-ui-builder
 WORKDIR /build/web-client-ui
 COPY web-client-ui/package.json web-client-ui/bun.lock ./
-RUN bun install --frozen-lockfile
+RUN bun install --frozen-lockfile --ignore-scripts
 # vite.config.ts aliases @core to <repo>/api/resources/web/js/src. Mirror the
 # checkout layout there so the shared sources resolve their own dependencies
 # from api/resources/web/js/node_modules instead of duplicating them here.
 # Install shared dependencies before copying Web Client sources to retain the
 # dependency layer cache when only Web Client source files change.
 COPY api/resources/web/js/package.json api/resources/web/js/bun.lock /build/api/resources/web/js/
-RUN cd /build/api/resources/web/js && bun install --frozen-lockfile
+RUN cd /build/api/resources/web/js && bun install --frozen-lockfile --ignore-scripts
 COPY web-client-ui/index.html web-client-ui/vite.config.ts web-client-ui/tsconfig.json ./
 COPY web-client-ui/src ./src
 COPY api/resources/web/js/src /build/api/resources/web/js/src
 RUN bun run build
 
 # Stage 4: Install s6-overlay from official GitHub release (no upstream dependency)
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS s6-stage
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS s6-stage
 
 ARG S6_OVERLAY_VERSION=3.2.3.0
 # s6-overlay arch differs from Docker TARGETARCH naming (x86_64 vs amd64)
@@ -212,7 +211,7 @@ RUN case "${TARGETARCH}" in \
 SHELL ["/bin/sh", "-c"]
 
 # Stage 5: Final image
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 ARG BUILDARCH
 

@@ -308,7 +308,7 @@ func TestDirectCustomSavesRequireExactCanonicalTypedFields(t *testing.T) {
 		Platform:   "windows",
 		Version:    "1.2.3",
 		AppName:    "rustqs",
-		CustomJson: `{"server_ip":"id.example:21116","enable_audio":false,"company_name":"DeskForge"}`,
+		CustomJson: `{"server_ip":"id.example:21116","enable_audio":false,"company_name":"DeskForge","hide_help_cards":true,"hide_general_settings":true}`,
 	}
 	if err := (&CustomBuildService{}).Create(build); err != nil {
 		t.Fatalf("valid build Create() error = %v", err)
@@ -319,7 +319,7 @@ func TestDirectCustomSavesRequireExactCanonicalTypedFields(t *testing.T) {
 		Platform:   "windows",
 		Version:    "1.2.3",
 		AppName:    "rustqs",
-		CustomJson: `{"relay_server":"relay.example:21117","enable_terminal":true}`,
+		CustomJson: `{"relay_server":"relay.example:21117","enable_terminal":true,"one_way_file_transfer":false,"disable_change_permanent_password":true,"hide_stop_service":true}`,
 	}
 	if err := (&CustomPresetService{}).Create(preset); err != nil {
 		t.Fatalf("valid preset Create() error = %v", err)
