@@ -502,9 +502,10 @@ jobs:
           python ts_proto.py
           git diff --exit-code src/message.ts src/rendezvous.ts
       - name: Build API on Windows
+        working-directory: api
         shell: cmd
         timeout-minutes: 10
-        run: api\build.bat
+        run: build.bat
 
   rust:
     timeout-minutes: 45
