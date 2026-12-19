@@ -2186,8 +2186,6 @@ export default defineComponent({
 <style scoped lang="scss">
 .custom-client {
   width: 100%;
-  max-width: 1440px;
-  margin-inline: auto;
 }
 
 // The sticky action bar must be able to leave the card's clipping context.
