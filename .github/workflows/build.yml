@@ -376,7 +376,7 @@ jobs:
           go-version-file: api/go.mod
           # UI helpers must not publish incomplete Go checks caches.
           cache: false
-      - run: bun test --isolate --timeout 120000 tests/*.test.mjs
+      - run: bun test --isolate --parallel --timeout 120000 tests/*.test.mjs
 
   web-client-ui:
     needs: changes

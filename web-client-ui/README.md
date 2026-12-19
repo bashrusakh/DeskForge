@@ -17,7 +17,7 @@ bun install --frozen-lockfile --ignore-scripts
 (cd ../api/resources/web/js && bun install --frozen-lockfile --ignore-scripts)
 bun run dev        # Vite on :8889, proxies /api, /ws and /webclient-* to :21114
 bun run typecheck  # vue-tsc --noEmit (TS + SFC templates)
-bun run test           # bun test --isolate tests/*.test.mjs
+bun run test           # bun test --isolate --parallel tests/*.test.mjs
 bun run build      # writes ../api/resources/web/ui (gitignored)
 bun run preview
 ```
