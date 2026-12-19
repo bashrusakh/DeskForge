@@ -132,7 +132,7 @@ COPY --from=go-cache-collect /export/ /
 
 # Shared Bun build toolchain for the JavaScript packages. Node.js is not
 # installed: Bun runs the package scripts and the Vite/Swagger builds.
-FROM oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa AS js-toolchain
+FROM oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 AS js-toolchain
 COPY .bun-version /tmp/.bun-version
 RUN test "$(bun --version)" = "$(cat /tmp/.bun-version)"
 
