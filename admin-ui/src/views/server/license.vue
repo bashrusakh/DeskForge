@@ -623,10 +623,6 @@ onMounted(loadStatus)
   font-size: var(--font-size-secondary);
 }
 
-.license-page :deep(.el-descriptions) {
-  max-width: 1120px;
-}
-
 .license-page :deep(.el-descriptions__content) {
   overflow-wrap: anywhere;
 }

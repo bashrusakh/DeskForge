@@ -347,10 +347,6 @@ onUnmounted(stopTimer)
   gap: var(--space-4);
 }
 
-.metrics-page :deep(.el-descriptions) {
-  max-width: 1120px;
-}
-
 .metrics-page :deep(.el-descriptions__content) {
   overflow-wrap: anywhere;
 }
