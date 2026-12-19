@@ -17,7 +17,7 @@ These rules supplement [UI Rules](UI_RULES.md) and define the mandatory componen
 | Control radius | 10 px | Buttons, field shells and equivalent controls |
 | Spacing scale | 4 / 8 / 12 / 16 / 24 px | Intra-control, action groups, form and section spacing |
 
-Use Element Plus small/default/large size variants and shared tokens instead of ad hoc dimensions. Intrinsic indicator geometry (switch track, checkbox, radio, spinner) follows its component; its interactive target must still satisfy accessibility. Use at least 24 × 24 CSS px for ordinary independent targets or meet a documented WCAG 2.5.8 exception. Use larger targets where touch or context warrants them.
+Use Element Plus small/default/large size variants and shared tokens instead of ad hoc dimensions. Intrinsic indicator geometry (switch track, checkbox, radio, spinner) follows its component; its interactive target must still satisfy accessibility. Use at least 24 × 24 CSS px for ordinary independent targets or meet a documented WCAG 2.5.8 exception. Use larger targets where touch or context warrants them. **Page width.** Admin UI views fill the `el-main` workspace; the shared layout owns the page width. Do not add per-view `max-width` caps. When a bounded width is genuinely needed, define it as a token in `admin-ui/src/styles/style.scss` and apply it in the layout so every view shares it.
 
 ## Component patterns
 
