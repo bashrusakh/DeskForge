@@ -146,6 +146,27 @@ test('selection counts stay in the toolbar instead of the action labels', () => 
   }
 })
 
+test('device footers report an unknown count after a failed load', () => {
+  for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
+    const text = src(path)
+    assert.match(text, /listRes\.error \? T\('RecordCountUnknown'\) : T\('RecordCount', \{ count: listRes\.total \}\)/, path)
+  }
+})
+
+test('supplemental device help is reachable without hover-only native titles', () => {
+  const admin = src('views/peer/index.vue')
+  // Values already shown in full need no native title.
+  assert.doesNotMatch(admin, /:title="(hbbsSeenLabel|lastSeenAbsolute|inventoryLabel)\(row\)/)
+  assert.doesNotMatch(src('views/my/peer/index.vue'), /:title="lastSeenAbsolute/)
+  // The truncated quarantine reason opens on hover and keyboard focus.
+  assert.match(admin, /:content="row\.quarantine_reason"[\s\S]*?:trigger="\['hover', 'focus'\]"/)
+  assert.match(admin, /class="device-quarantine" tabindex="0"/)
+  // Icon-only column controls keep an accessible name and a managed tooltip.
+  assert.doesNotMatch(admin, /:title="T\('MoveColumn(Up|Down)'/)
+  assert.match(admin, /:aria-label="T\('MoveColumnUp'/)
+  assert.match(admin, /:aria-label="T\('MoveColumnDown'/)
+})
+
 test('the import result dialog offers one explicit Close action', () => {
   const admin = src('views/peer/index.vue')
   const dialog = admin.slice(admin.indexOf('v-model="importResultVisible"'), admin.indexOf('</app-dialog>', admin.indexOf('v-model="importResultVisible"')))

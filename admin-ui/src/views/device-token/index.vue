@@ -237,31 +237,31 @@ onMounted(() => {
 .device-token-page .table-pagination {
   display: flex;
   justify-content: flex-end;
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 
 .scope-tags {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .field-hint {
   max-width: 560px;
-  margin: 6px 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--color-muted);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-body);
 }
 
 .inline-error {
   color: var(--color-danger);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-body);
 }
 
 .secret-value {
-  margin: 14px 0;
-  font-size: 14px;
+  margin: var(--space-3) 0;
+  font-size: var(--font-size-body);
 }
 </style>

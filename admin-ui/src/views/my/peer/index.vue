@@ -73,7 +73,7 @@
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
-            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenAbsolute(row) || '—' }}</span>
+            <span>{{ lastSeenAbsolute(row) || '—' }}</span>
           </div>
         </template>
         <template #rowActions="{ row }">
@@ -87,7 +87,7 @@
         </template>
       </data-table>
       <template #footer>
-        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <span class="list-footer__count">{{ listRes.error ? T('RecordCountUnknown') : T('RecordCount', { count: listRes.total }) }}</span>
         <el-pagination background
                        layout="prev, pager, next, sizes, jumper"
                        :page-sizes="[10,20,50,100]"
@@ -487,7 +487,7 @@
 </script>
 
 <style scoped lang="scss">
-.peer-snapshot { color: var(--color-muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.peer-snapshot { color: var(--color-muted); font-size: var(--font-size-secondary); margin-bottom: var(--space-3); overflow-wrap: anywhere; }
 
 .last_oline_time {
   display: flex;

@@ -117,6 +117,32 @@ test('a report page change keeps the last report mounted with scoped loading', (
   assert.match(view, /class="report-unverified" v-loading="reportState\.loading"/)
 })
 
+test('a policy refresh keeps the form mounted, serialized and edit-safe', () => {
+  const view = src('views/access/index.vue')
+  // Loading is an overlay on the mounted form, never a replacement.
+  assert.match(view, /v-loading="policyState\.loading"/)
+  assert.doesNotMatch(view, /v-if="policyState\.loading" role="status"/)
+  // The failure is reported separately without unmounting the form.
+  assert.match(view, /v-if="policyState\.error" role="alert"/)
+  // Concurrent reads, and reads during a save/readback, are refused.
+  assert.match(view, /if \(policyState\.loading \|\| policyState\.saving\) return/)
+  // A response cannot overwrite edits newer than the last server read.
+  assert.match(view, /if \(policyDirty\.value\) return/)
+  // A save invalidates an older in-flight read.
+  assert.match(view, /policyGeneration\+\+/)
+})
+
+test('the report pagination wraps inside its body like the section footer', () => {
+  const view = src('views/access/index.vue')
+  const block = view.match(/\.table-pagination\s*\{([^}]*)\}/)?.[1] || ''
+  assert.match(block, /display:\s*flex/)
+  assert.match(block, /flex-wrap:\s*wrap/)
+  assert.match(block, /justify-content:\s*flex-end/)
+  const pager = view.match(/\.table-pagination :deep\(\.el-pagination\)\s*\{([^}]*)\}/)?.[1] || ''
+  assert.match(pager, /max-width:\s*100%/)
+  assert.match(pager, /flex-wrap:\s*wrap/)
+})
+
 test('directory failures are reported inside the create dialogs with retry', () => {
   const view = src('views/access/index.vue')
   const dialogs = view.slice(view.indexOf('<!-- Rule create -->'))

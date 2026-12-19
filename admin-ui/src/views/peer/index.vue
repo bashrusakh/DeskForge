@@ -103,7 +103,10 @@
         <template #registration="{ row }">
           <div class="device-registration">
             <el-tag size="small" :type="matchStateTagType(row.match_state)">{{ matchStateLabel(row.match_state) }}</el-tag>
-            <span v-if="row.quarantine_reason" class="device-quarantine" :title="row.quarantine_reason">{{ row.quarantine_reason }}</span>
+            <el-tooltip v-if="row.quarantine_reason" :content="row.quarantine_reason"
+                        placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+              <span class="device-quarantine" tabindex="0">{{ row.quarantine_reason }}</span>
+            </el-tooltip>
           </div>
         </template>
         <template #guid="{ row }">
@@ -112,17 +115,17 @@
         </template>
         <template #lastHbbsSeen="{ row }">
           <div class="last_oline_time">
-            <span :title="hbbsSeenLabel(row) || undefined">{{ hbbsSeenLabel(row) || '—' }}</span>
+            <span>{{ hbbsSeenLabel(row) || '—' }}</span>
           </div>
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
-            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenAbsolute(row) || '—' }}</span>
+            <span>{{ lastSeenAbsolute(row) || '—' }}</span>
           </div>
         </template>
         <template #lastSysinfoAt="{ row }">
           <div class="last_oline_time">
-            <span :title="inventoryLabel(row) || undefined">{{ inventoryLabel(row) || '—' }}</span>
+            <span>{{ inventoryLabel(row) || '—' }}</span>
           </div>
         </template>
         <template #group="{ row }">
@@ -143,7 +146,7 @@
         </template>
       </data-table>
       <template #footer>
-        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <span class="list-footer__count">{{ listRes.error ? T('RecordCountUnknown') : T('RecordCount', { count: listRes.total }) }}</span>
         <el-pagination background
                        layout="prev, pager, next, sizes, jumper"
                        :page-sizes="[10,20,50,100]"
@@ -333,14 +336,18 @@
       <div v-for="(row, index) in columnDraft" :key="row.name" class="column-setting-row">
         <el-checkbox v-model="row.visible">{{ T(row.label) }}</el-checkbox>
         <div class="column-setting-actions">
-          <el-button :icon="ArrowUp" :disabled="index === 0"
-                     :aria-label="T('MoveColumnUp', { param: T(row.label) })"
-                     :title="T('MoveColumnUp', { param: T(row.label) })"
-                     @click="reorderColumn(index, -1, $event)"/>
-          <el-button :icon="ArrowDown" :disabled="index === columnDraft.length - 1"
-                     :aria-label="T('MoveColumnDown', { param: T(row.label) })"
-                     :title="T('MoveColumnDown', { param: T(row.label) })"
-                     @click="reorderColumn(index, 1, $event)"/>
+          <el-tooltip :content="T('MoveColumnUp', { param: T(row.label) })"
+                      placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+            <el-button :icon="ArrowUp" :disabled="index === 0"
+                       :aria-label="T('MoveColumnUp', { param: T(row.label) })"
+                       @click="reorderColumn(index, -1, $event)"/>
+          </el-tooltip>
+          <el-tooltip :content="T('MoveColumnDown', { param: T(row.label) })"
+                      placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+            <el-button :icon="ArrowDown" :disabled="index === columnDraft.length - 1"
+                       :aria-label="T('MoveColumnDown', { param: T(row.label) })"
+                       @click="reorderColumn(index, 1, $event)"/>
+          </el-tooltip>
         </div>
       </div>
     </app-dialog>
@@ -922,21 +929,21 @@
 </script>
 
 <style scoped lang="scss">
-.column-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-bottom: 10px; }
+.column-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); }
 .column-setting-row :deep(.el-checkbox) { min-width: 0; height: auto; margin-right: 0; }
 .column-setting-row :deep(.el-checkbox__label) { white-space: normal; overflow-wrap: anywhere; }
-.column-setting-actions { display: flex; gap: 8px; }
+.column-setting-actions { display: flex; gap: var(--space-2); }
 .column-setting-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.peer-snapshot { color: var(--color-muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
-.device-table-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 8px; }
+.peer-snapshot { color: var(--color-muted); font-size: var(--font-size-secondary); margin-bottom: var(--space-3); overflow-wrap: anywhere; }
+.device-table-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: var(--space-2); }
 .device-table-actions :deep(.el-button + .el-button) { margin-left: 0; }
 
 .device-table-toolbar {
   display: flex;
   align-items: flex-start;
   flex-direction: column;
-  gap: 12px;
-  margin-bottom: 14px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
 }
 
 .last_oline_time {
@@ -948,14 +955,14 @@
 .device-registration {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .device-quarantine {
   overflow: hidden;
   color: var(--color-muted);
-  font-size: 12px;
+  font-size: var(--font-size-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -963,16 +970,16 @@
 .device-muted { color: var(--color-muted); }
 
 .dialog-hint {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
   color: var(--color-muted);
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
 }
 
 .field-help {
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
   width: 100%;
   color: var(--color-muted);
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
 }
 
 </style>

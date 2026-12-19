@@ -8,12 +8,12 @@
 
     <!-- Policy -->
     <page-section class="mb-20" :title="T('AccessPolicy')" :subtitle="T('AccessPolicyHelp')">
-      <div v-if="policyState.loading" role="status">{{ T('TableLoading') }}</div>
-      <div v-else-if="policyState.error" role="alert" class="inline-error">
+      <div v-if="policyState.error" role="alert" class="inline-error">
         {{ T('FailedToLoad') }}
         <el-button text @click="loadPolicy">{{ T('Refresh') }}</el-button>
       </div>
-      <el-form v-else label-position="top" :disabled="policyState.saving" @submit.prevent="savePolicy">
+      <el-form v-if="policyState.data || policyState.loading" v-loading="policyState.loading"
+               label-position="top" :disabled="policyState.saving" @submit.prevent="savePolicy">
         <div class="policy-grid">
           <el-form-item :label="T('UnassignedMode')">
             <el-select v-model="policyForm.unassigned" class="mode-select" :placeholder="T('AccessPolicyUnset')">
@@ -341,31 +341,43 @@ const policyState = reactive({
   data: null, loading: false, error: false, saving: false, outcome: '',
 })
 const policyForm = reactive({ unassigned: '', require_deployment: false })
-// The values the last server read returned. The save outcome describes that
-// baseline and is hidden as soon as the form differs from it.
-const policyBaseline = ref(null)
+// The values the form last agreed with the server on (initially the empty
+// form). The save outcome describes that baseline and is hidden as soon as
+// the form differs from it.
+const policyBaseline = ref({ ...policyForm })
 const policyDirty = computed(() => policyHasChanges(policyForm, policyBaseline.value))
+// A read that started before a save or a newer read must not publish.
+let policyGeneration = 0
 
 const loadPolicy = async () => {
-  // A refresh must not overwrite the form while a save/readback is in flight.
-  if (policyState.saving) return
+  // One read at a time, and never while a save/readback owns the form.
+  if (policyState.loading || policyState.saving) return
+  const current = ++policyGeneration
   policyState.loading = true
   policyState.error = false
   policyState.outcome = ''
-  const res = await fetchPolicy().catch(() => false)
-  if (res?.data) {
+  try {
+    const res = await fetchPolicy().catch(() => false)
+    if (current !== policyGeneration) return
+    if (!res?.data) {
+      policyState.error = true
+      return
+    }
     policyState.data = res.data
+    // A refresh never discards edits newer than the last server read.
+    if (policyDirty.value) return
     policyForm.unassigned = res.data.unassigned || ''
     policyForm.require_deployment = !!res.data.require_deployment
     policyBaseline.value = { ...policyForm }
-  } else {
-    policyState.error = true
+  } finally {
+    policyState.loading = false
   }
-  policyState.loading = false
 }
 
 const savePolicy = async () => {
   if (policyState.saving) return
+  // An in-flight read predates this write, so its answer is no longer usable.
+  policyGeneration++
   const payload = policyPayload(policyForm.unassigned, policyForm.require_deployment)
   if (!payload) {
     ElMessage.warning(T('AccessPolicyModeRequired'))
@@ -387,6 +399,7 @@ const savePolicy = async () => {
     const view = await fetchPolicy().then(answer => answer?.data || null).catch(() => null)
     if (view) {
       policyState.data = view
+      policyState.error = false
       policyForm.unassigned = view.unassigned || ''
       policyForm.require_deployment = !!view.require_deployment
     }
@@ -591,11 +604,11 @@ onMounted(() => {
 <style scoped lang="scss">
 .access-page {
   .mb-20 {
-    margin-bottom: 20px;
+    margin-bottom: var(--space-6);
   }
 
   .mb-10 {
-    margin-bottom: 10px;
+    margin-bottom: var(--space-2);
   }
 
   .mode-select {
@@ -606,7 +619,7 @@ onMounted(() => {
 .policy-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 8px 24px;
+  gap: var(--space-2) var(--space-6);
 }
 
 .policy-footer,
@@ -614,29 +627,29 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .section-toolbar {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .field-hint {
   max-width: 560px;
-  margin: 6px 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--color-muted);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-body);
 }
 
 .inline-error {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
   color: var(--color-danger);
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
 }
 
 .inline-error--block {
@@ -646,39 +659,49 @@ onMounted(() => {
 
 .table-pagination {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  margin-top: 12px;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+// Match the shared section footer so a long paginator wraps inside the body
+// instead of overflowing it.
+.table-pagination :deep(.el-pagination) {
+  max-width: 100%;
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
 }
 
 .report-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 28px;
-  margin-bottom: 16px;
+  gap: var(--space-3) var(--space-6);
+  margin-bottom: var(--space-4);
 }
 
 .report-summary__item {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .report-summary__label {
   color: var(--color-muted);
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
   font-weight: 600;
 }
 
 .report-counts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-  margin-bottom: 20px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-6);
 }
 
 .report-count {
-  padding: 14px;
+  padding: var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -686,24 +709,24 @@ onMounted(() => {
 
 .report-count__value {
   color: var(--color-text);
-  font-size: 22px;
+  font-size: var(--font-size-h1);
   font-weight: 700;
 }
 
 .report-count__label {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   color: var(--color-muted);
-  font-size: 12px;
+  font-size: var(--font-size-secondary);
 }
 
 .report-unverified {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .consequence {
   display: inline-block;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-body);
 }
 
 .consequence--before {
