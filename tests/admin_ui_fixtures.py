@@ -1,4 +1,5 @@
 """Shared Admin UI API fixtures, with native HBBS/HBBR wire-format samples."""
+import copy
 import json
 
 
@@ -123,5 +124,110 @@ def mock_sidebar_api(route, *, swagger=0, route_names=None, web_client=0):
         route.fulfill(status=404, json={"code": 404, "message": "Unexpected test API"})
         return
     route.fulfill(json={"code": 0, "data": fixtures[path]})
+
+
+# Access Control / Device Tokens surface fixtures. Shapes follow the committed
+# controllers and models: service.AccessPolicyView, service.AccessReport,
+# model.UserGroupRuleList, model.DeviceGroupGrantList and
+# model.DeviceApiTokenSafeList.
+ACCESS_USERS = [
+    {"id": 1, "username": "admin", "nickname": "Administrator", "is_admin": True, "status": 1, "group_id": 1},
+    {"id": 2, "username": "alex", "nickname": "Alex", "is_admin": False, "status": 1, "group_id": 1},
+    {"id": 3, "username": "dana", "nickname": "Dana", "is_admin": False, "status": 1, "group_id": 2},
+]
+ACCESS_GROUPS = [
+    {"id": 1, "name": "Engineering"},
+    {"id": 2, "name": "Support"},
+    {"id": 3, "name": "Operations"},
+]
+ACCESS_DEVICE_GROUPS = [
+    {"id": 1, "name": "Workstations"},
+    {"id": 2, "name": "Lab"},
+]
+ACCESS_POLICY = {
+    "unassigned": "logged_in", "switch_bypass": True,
+    "require_deployment": True, "configured": True,
+}
+ACCESS_RULES = {
+    "list": [
+        {"id": 1, "from_group_id": 1, "to_group_id": 2,
+         "created_at": "2026-01-05 10:00:00", "updated_at": "2026-01-05 10:00:00"},
+        {"id": 2, "from_group_id": 2, "to_group_id": 2,
+         "created_at": "2026-01-06 11:30:00", "updated_at": "2026-01-06 11:30:00"},
+    ],
+    "total": 2, "page": 1, "page_size": 10,
+}
+ACCESS_GRANTS = {
+    "list": [
+        {"id": 1, "device_group_id": 1, "grantee_type": "user", "grantee_id": 2,
+         "created_at": "2026-01-07 08:15:00", "updated_at": "2026-01-07 08:15:00"},
+        {"id": 2, "device_group_id": 2, "grantee_type": "group", "grantee_id": 3,
+         "created_at": "2026-01-08 09:45:00", "updated_at": "2026-01-08 09:45:00"},
+    ],
+    "total": 2, "page": 1, "page_size": 10,
+}
+ACCESS_REPORT = {
+    "must_login": True, "unassigned": "logged_in", "configured": True,
+    "counts": {"total": 12, "assigned_verified": 5, "assigned_unverified": 2,
+               "group_assigned": 3, "unassigned": 2, "hbbs_disabled": 1},
+    "unverified": {
+        "list": [
+            {"row_id": 7, "id": "123456789", "guid": "d2f1c0de-1111-2222-3333-444455556666",
+             "user_id": 2,
+             "before": "pre-ACL: login-derived owner could connect",
+             "after": "denied until an administrator reviews and verifies the assignment"},
+        ],
+        "page": 1, "page_size": 20, "total": 1,
+    },
+}
+DEVICE_TOKENS = {
+    "list": [
+        {"id": 3, "name": "CI deploy token", "scopes": "devices:read,devices:write",
+         "created_by_user_id": 1, "expires_at": 0, "revoked_at": 0, "last_used_at": 1767590400,
+         "created_at": "2026-01-02 09:00:00", "updated_at": "2026-01-02 09:00:00"},
+        {"id": 2, "name": "Expired bootstrap", "scopes": "devices:read",
+         "created_by_user_id": 2, "expires_at": 1600000000, "revoked_at": 0, "last_used_at": 0,
+         "created_at": "2025-12-20 12:00:00", "updated_at": "2025-12-20 12:00:00"},
+        {"id": 1, "name": "Old operator token", "scopes": "devices:write",
+         "created_by_user_id": 2, "expires_at": 0, "revoked_at": 1700000000, "last_used_at": 1700000100,
+         "created_at": "2025-11-01 10:00:00", "updated_at": "2025-11-01 10:00:00"},
+    ],
+    "total": 3, "page": 1, "page_size": 10,
+}
+
+
+def access_api_fixtures():
+    """Fresh Access Control / Device Tokens payloads for one mocked context."""
+    return copy.deepcopy({
+        "user/list": {"list": ACCESS_USERS, "total": len(ACCESS_USERS)},
+        "group/list": {"list": ACCESS_GROUPS, "total": len(ACCESS_GROUPS)},
+        "device_group/list": {"list": ACCESS_DEVICE_GROUPS, "total": len(ACCESS_DEVICE_GROUPS)},
+        "access/policy": ACCESS_POLICY,
+        "access/user_group_rule/list": ACCESS_RULES,
+        "access/device_group_grant/list": ACCESS_GRANTS,
+        "access/report": ACCESS_REPORT,
+        "device_token/list": DEVICE_TOKENS,
+    })
+
+
+def mock_access_api(route, *, override=None, fail=None):
+    """Admin API mock for the Access Control and Device Tokens pages.
+
+    override replaces individual payloads (relative API path -> data) and fail
+    maps a path to (status, message) for the exceptional states. Everything
+    else, including the application startup requests, uses mock_sidebar_api.
+    """
+    path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+    fail = fail or {}
+    if path in fail:
+        status, message = fail[path]
+        route.fulfill(status=status, json={"code": status, "message": message, "data": None})
+        return
+    fixtures = access_api_fixtures()
+    fixtures.update(override or {})
+    if path in fixtures:
+        route.fulfill(json={"code": 0, "data": fixtures[path]})
+        return
+    mock_sidebar_api(route)
 
 
