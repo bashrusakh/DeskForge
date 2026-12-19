@@ -529,7 +529,8 @@ the previous image. Do not assume the previous binary can read a newer schema.
 ## Client Builder
 
 See [Client Builder](../github-build/README.md) for GitHub setup, workflow
-approval, first build and downloads.
+approval, first build and downloads. The [Client workflow lifecycle](CLIENT-WORKFLOWS.md)
+defines source/workflow tag roles, release preparation and the approval sequence.
 
 ## Moving an existing installation
 

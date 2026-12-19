@@ -183,3 +183,18 @@ other = "無法讀取已儲存的用戶端密鑰。請檢查安裝時使用的�
 [OAuthInstallationKeyMissing]
 one = "缺少安裝加密金鑰。請在儲存前還原原始金鑰。"
 other = "缺少安裝加密金鑰。請在儲存前還原原始金鑰。"
+
+[WorkflowApprovalRequired]
+description = "尚未明確核准 workflow 標籤時顯示的操作說明。"
+one = "請在 GitHub Build 設定中選擇並核准經過驗證且受保護的 workflow 標籤。舊版分支選擇器不再支援。"
+other = "請在 GitHub Build 設定中選擇並核准經過驗證且受保護的 workflow 標籤。舊版分支選擇器不再支援。"
+
+[GithubBuildRepositoryNotConfigured]
+description = "尚未設定自訂用戶端建置儲存庫時顯示的操作說明。"
+one = "載入用戶端版本前，請在 GitHub Build 設定中設定 GitHub 儲存庫與 PAT。"
+other = "載入用戶端版本前，請在 GitHub Build 設定中設定 GitHub 儲存庫與 PAT。"
+
+[GithubBuildPATNotConfigured]
+description = "工作流程標籤設定需要儲存 PAT 時顯示的操作說明。"
+one = "請在 GitHub Build 設定中儲存細緻權限 PAT，然後明確選擇並核准一個經過驗證且受保護的 workflow 標籤。"
+other = "請在 GitHub Build 設定中儲存細緻權限 PAT，然後明確選擇並核准一個經過驗證且受保護的 workflow 標籤。"
