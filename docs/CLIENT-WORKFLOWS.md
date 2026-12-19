@@ -10,7 +10,7 @@ build the client itself. The API and operator setup remain documented in the
 
 | GitHub object or DeskForge record / creator or historical role | Pinned identity and lifecycle | DeskForge use |
 | --- | --- | --- |
-| Default and topic branches / fork maintainers | The owned client fork's default branch is `master`; use a user fork's configured default, which may differ. Branch tips can move or be deleted. GitHub's default-branch dispatch prerequisite is described below. | Branches are a dispatch-readiness/development concern, never a production build selector. |
+| Default and topic branches / fork maintainers | The owned client fork's default branch is `master`; use a user fork's configured default, which may differ. Branch tips can move; branches can be deleted only where permissions and applicable rulesets allow. GitHub's configured default branch cannot be deleted until another default is selected. The default-branch dispatch prerequisite is described below. | Branches are a dispatch-readiness/development concern, never a production build selector. |
 | Retired legacy refs / historical roles | `rustqs/master-workflows` was the former workflow mirror; `rustqs/workflows` was a separate former backup/catalog branch. These legacy refs are unused by DeskForge. GitHub permissions and applicable branch rulesets/protection determine who can move or delete a branch, including whether a maintainer can; this does not assert either ref was deleted. | Old branch values are rejected. There is no legacy-config migration or automatic fallback. |
 | Source tag `X.Y.Z` / client-fork maintainer | Tag the intended client-source commit directly; DeskForge requires this tag ref to resolve directly to a commit. GitHub permissions and applicable tag rulesets determine who can move or delete the ref; a maintainer may still be constrained. An immutable release associated with the tag also locks it while that release exists. Project policy: never move, delete, or republish a published source tag. | Supplies the client source commit for version `X.Y.Z`; it does not select the workflow. |
 | `refs/tags/offline-assets-X.Y.Z` / client-fork maintainer | In the known owned pairing, this ancillary Git tag points to the matching source commit. It labels the assets release; it is not the `X.Y.Z` source selector or the asset bytes. GitHub permissions and applicable tag rulesets determine who can move or delete the ref; an immutable release associated with it also locks the tag while that release exists. DeskForge does not check its target against the source SHA. | Not used as a source selector; DeskForge handles the release record and source tag separately. |
@@ -19,6 +19,11 @@ build the client itself. The API and operator setup remain documented in the
 | Optional dependency-cache release / fork-owned cache workflow | When used, the fork's `vcpkg-dependency-bundles.yml` publishes a separate GitHub release under the exact workflow tag, with attested platform bundles tied to that workflow commit and the pinned vcpkg commit. Its temporary run artifacts request 7-day raw and 30-day attested-candidate retention in the pinned workflow. The publisher does not replace uploaded assets in a complete release. Repository permissions govern who can edit or delete the release/assets; tag rulesets do not protect release assets, while GitHub release immutability can lock its assets and tag after publication (see GitHub provider controls below). | Optional input to the tagged workflow, not a client version or offline-assets release, and not used by DeskForge's catalog. If absent or rejected, the pinned consumer falls back to a clean dependency build. |
 | DeskForge workflow-approval record / administrator | An administrator selects a provider-listed workflow tag and confirms it in **GitHub Build**. DeskForge stores the selector, approval bit, provider-signature verification bit and resolved commit SHA. It checks tag protection but does not store a separate protection-status field. Changing the configured repository clears both bits and the SHA; this record creates no GitHub ref or release. | Required before catalog/build use. DeskForge re-resolves the tag and rejects a different SHA; approval is not GitHub-side tag protection. |
 | GitHub Actions run and output artifact / GitHub Actions | Each dispatch creates a run with its own ID; the build record also pins the workflow/source identities and the run's artifact ID/name. The pinned `workflow-v1.3.10` Windows/Linux output artifacts request seven days. GitHub actors with sufficient repository permissions can delete runs or artifacts; retention is not a permanent release. | DeskForge follows the returned run ID, validates and downloads that artifact, then publishes a local copy. Deleting the DeskForge build record also removes its local artifact (filesystem cleanup can remain pending). GitHub artifacts are separate from release assets and are not digital signatures. |
+
+Before upload, calculate each downloaded offline asset's SHA-256 digest and
+compare it with the digest published for that asset by the trusted source
+release. A destination provider digest identifies the uploaded bytes there; it
+does not establish equivalence to the trusted source.
 
 ## GitHub provider controls
 
@@ -40,8 +45,10 @@ in the table, or the cache publisher's no-replacement behavior.
 When GitHub release immutability is enabled, publishing a release locks its
 associated tag and attached assets against changes or deletion while the release
 exists. The release title, notes, and pre-release/latest settings remain editable.
-Users with push access can still delete the release; its tag can then be deleted,
-but the tag name cannot be reused. See GitHub's
+Users with push access can still delete the release; this removes only that
+release's own immutability lock, not applicable tag rulesets or stricter project
+policy. If those controls allow it, the tag can then be deleted, but the tag name
+cannot be reused. See GitHub's
 [immutable-release documentation](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases).
 
 ## Protect and import refs

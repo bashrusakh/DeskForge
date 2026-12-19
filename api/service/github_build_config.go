@@ -975,7 +975,7 @@ func releaseAssetPayloadForIdentity(identity VersionIdentity) (releaseAssetDispa
 	}, nil
 }
 
-// DispatchBuild dispatches a workflow using the validated branch/tag selector
+// DispatchBuild dispatches a workflow using the approved workflow-tag selector
 // and returns the exact run details from GitHub. The resolved workflow SHA is
 // checked during preparation and retained for polling; it is not sent as the
 // workflow_dispatch ref. It is copied into the provider-owned public guard
