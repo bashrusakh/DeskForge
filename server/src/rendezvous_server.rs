@@ -74,8 +74,8 @@ fn parse_max_message_kb(value: &str) -> ResultType<usize> {
 
 fn parse_require_kx_v1(value: &str) -> ResultType<bool> {
     match value.trim().to_ascii_uppercase().as_str() {
-        "" | "N" => Ok(false),
-        "Y" => Ok(true),
+        "" | "Y" => Ok(true),
+        "N" => Ok(false),
         other => bail!("REQUIRE_KX_V1 must be Y/N, got {other:?}"),
     }
 }
@@ -2053,16 +2053,16 @@ mod tests {
 
     #[test]
     fn require_kx_v1_parses_strictly() {
-        for value in ["", "N", "n", " N "] {
-            assert!(
-                !parse_require_kx_v1(value).unwrap(),
-                "accepted {value:?} as off"
-            );
-        }
-        for value in ["Y", "y", " Y "] {
+        for value in ["", "Y", "y", " Y "] {
             assert!(
                 parse_require_kx_v1(value).unwrap(),
                 "accepted {value:?} as on"
+            );
+        }
+        for value in ["N", "n", " N "] {
+            assert!(
+                !parse_require_kx_v1(value).unwrap(),
+                "accepted {value:?} as off"
             );
         }
         for invalid in ["maybe", "2", "true"] {
