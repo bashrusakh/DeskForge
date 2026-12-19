@@ -11,7 +11,7 @@ Vue 3.5 · Vite 6 · Element Plus 2.8 · Pinia · Vue Router · Axios · Sass
 ## Development
 
 ```bash
-bun install --frozen-lockfile
+bun install --frozen-lockfile --ignore-scripts
 bun run dev     # local dev server
 bun run build   # production build → dist/, served by the Go API at /admin/
 ```
@@ -27,7 +27,7 @@ To run the Chromium smoke tests from the repository root, build both the admin
 UI and the shared Swagger distribution:
 
 ```bash
-(cd admin-ui && bun install --frozen-lockfile)
+(cd admin-ui && bun install --frozen-lockfile --ignore-scripts)
 (cd admin-ui && bun run build)
 (cd api/swagger-ui && bun install --frozen-lockfile --ignore-scripts)
 (cd api/swagger-ui && bun run build)

@@ -41,8 +41,7 @@ libc = "0.2"
 dlopen = "0.1"
 toml = "0.7"
 uuid = { version = "1.16", features = ["v4"] }
-# RustDesk rlim_max patch: https://github.com/rustdesk/rustdesk/pull/6330#issuecomment-2270871442
-sysinfo = { git = "https://github.com/rustdesk-org/sysinfo", rev = "90b1705d909a4902dbbbdea37ee64db17841077d" }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 # new flexi_logger failed on nightly rustc 1.75 for x86
 thiserror = "1.0"
 httparse = "1.10"

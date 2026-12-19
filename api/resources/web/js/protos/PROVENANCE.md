@@ -31,7 +31,7 @@ inactive until signaling and interoperability are verified.
 From `api/resources/web/js`:
 
 ```sh
-bun install --frozen-lockfile
+bun install --frozen-lockfile --ignore-scripts
 python3 ts_proto.py
 ```
 

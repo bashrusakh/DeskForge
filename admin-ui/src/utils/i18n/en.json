@@ -3324,5 +3324,164 @@
   },
   "DeviceToken": {
     "One": "Device tokens"
+  },
+  "BuilderTabClient": {
+    "One": "Client"
+  },
+  "BuilderSectionTarget": {
+    "One": "Target"
+  },
+  "BuilderSectionLinks": {
+    "One": "Client links"
+  },
+  "BuilderSectionEndpoints": {
+    "One": "Server endpoints"
+  },
+  "BuilderSectionApproval": {
+    "One": "Connection approval"
+  },
+  "BuilderSectionConnectionPolicy": {
+    "One": "Connection behavior"
+  },
+  "BuilderSectionTransferDirection": {
+    "One": "One-way transfer"
+  },
+  "BuilderTransferDirectionHint": {
+    "One": "One-way restrictions apply when the matching transfer permission is enabled."
+  },
+  "BuilderSectionAccessRestrictions": {
+    "One": "Client access restrictions"
+  },
+  "BuilderSectionAppearance": {
+    "One": "Appearance"
+  },
+  "BuilderSectionMainWindow": {
+    "One": "Main window"
+  },
+  "BuilderSectionAdvanced": {
+    "One": "Advanced"
+  },
+  "BuilderSectionImages": {
+    "One": "Images"
+  },
+  "BuilderSettingsAccessHint": {
+    "One": "Hides pages inside the client settings. Connection Manager visibility is configured under Security."
+  },
+  "BuilderUnsavedChanges": {
+    "One": "Unsaved changes"
+  },
+  "BuilderNoPreset": {
+    "One": "No preset"
+  },
+  "BuilderBuildActions": {
+    "One": "Build actions"
+  },
+  "BuilderPlatformUnavailableShort": {
+    "One": "Platform unavailable for production builds"
+  },
+  "BuilderVersionsReady": {
+    "One": "Versions available"
+  },
+  "BuilderGroupInterface": {
+    "One": "Interface"
+  },
+  "BuilderGroupSettingsAccess": {
+    "One": "Settings access"
+  },
+  "BuilderGroupSessionData": {
+    "One": "Session data"
+  },
+  "BuilderGroupAccessControl": {
+    "One": "Access control"
+  },
+  "BuilderHidePoweredBy": {
+    "One": "Hide \"Powered by RustDesk\""
+  },
+  "BuilderHideHelpCards": {
+    "One": "Hide help cards"
+  },
+  "BuilderHideUsernameOnCard": {
+    "One": "Hide username on device cards"
+  },
+  "BuilderMainWindowAlwaysOnTop": {
+    "One": "Keep main window on top"
+  },
+  "BuilderMainWindowAlwaysOnTopHint": {
+    "One": "Keeps the main window above other windows."
+  },
+  "BuilderHideAccountPasswordLogin": {
+    "One": "Hide account-password login"
+  },
+  "BuilderHideGeneralSettings": {
+    "One": "Hide General settings"
+  },
+  "BuilderHideSecuritySettings": {
+    "One": "Hide Security settings"
+  },
+  "BuilderHideNetworkSettings": {
+    "One": "Hide Network settings"
+  },
+  "BuilderHideServerSettings": {
+    "One": "Hide Server settings"
+  },
+  "BuilderHideProxySettings": {
+    "One": "Hide Proxy settings"
+  },
+  "BuilderHideRemotePrinterSettings": {
+    "One": "Hide Remote printer settings"
+  },
+  "BuilderHideWebsocketSettings": {
+    "One": "Hide WebSocket settings"
+  },
+  "BuilderHideStopService": {
+    "One": "Hide Stop service"
+  },
+  "BuilderHideStopServiceHint": {
+    "One": "Hides the Stop service action."
+  },
+  "BuilderOneWayClipboardRedirection": {
+    "One": "One-way clipboard"
+  },
+  "BuilderOneWayClipboardRedirectionHint": {
+    "One": "Restricts clipboard synchronization to one direction."
+  },
+  "BuilderOneWayFileTransfer": {
+    "One": "One-way file transfer"
+  },
+  "BuilderOneWayFileTransferHint": {
+    "One": "Restricts file transfer to one direction."
+  },
+  "BuilderAllowLogonScreenPassword": {
+    "One": "Allow logon-screen password"
+  },
+  "BuilderAllowLogonScreenPasswordHint": {
+    "One": "Allows connections from the logon or locked screen."
+  },
+  "BuilderDisableChangeId": {
+    "One": "Disable ID change"
+  },
+  "BuilderDisableChangeIdHint": {
+    "One": "Prevents changing the device ID."
+  },
+  "BuilderDisableChangePermanentPassword": {
+    "One": "Disable permanent password change"
+  },
+  "BuilderDisableChangePermanentPasswordHint": {
+    "One": "Prevents changing the permanent password."
+  },
+  "ServerVersion": {
+    "One": "Version"
+  },
+  "ServerVersionBeta": {
+    "One": "Beta"
+  },
+  "ServerVersionLoading": {
+    "One": "Loading…"
+  },
+  "ServerVersionUnknown": {
+    "One": "Unknown"
+  },
+  "ServerVersionUnavailable": {
+    "One": "Unavailable"
   }
 }

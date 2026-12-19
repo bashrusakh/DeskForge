@@ -73,10 +73,8 @@ export function classify(paths, forceFull = false) {
     if (path === "renovate.json") { enable("validate_config"); continue; }
     if (isMetadata(path)) continue;
     if (path.startsWith(".github/")) { full(); enable("validate_config"); continue; }
-    // Bun only affects JavaScript dependency installation and native image builders.
-    if (path === ".bun-version") { enable("ui", "amd64", "arm64"); continue; }
-    // Go, Node.js and Rust toolchain updates exercise all source suites and native images.
-    if (["go.mod", "go.work", ".node-version", "rust-toolchain.toml"].includes(path)) {
+    // Bun, Go and Rust toolchain updates exercise all source suites and native images.
+    if ([".bun-version", "go.mod", "go.work", "rust-toolchain.toml"].includes(path)) {
       full(); continue;
     }
     // Shared browser-core dependencies can select architecture-specific native build tools.
@@ -108,7 +106,7 @@ export function classify(paths, forceFull = false) {
     if (path.startsWith("web-client-ui/tests/")) { enable("ui"); continue; }
     if (path.startsWith("web-client-ui/src/")) { enable("ui", "amd64"); continue; }
     if (path.startsWith("web-client-ui/")) {
-      // npm dependencies/config can select architecture-specific native build tools.
+      // Bun dependencies/config can select architecture-specific native build tools.
       enable("ui", "amd64", "arm64"); continue;
     }
     if (path === "install.sh" || path === ".env.example" ||
@@ -124,7 +122,7 @@ export function classify(paths, forceFull = false) {
     if (path.startsWith("tests/webclient") && !path.endsWith("_test.go")) {
       enable("ui", "amd64"); continue;
     }
-    // Node-only unit test for the shared web client sources, run by the web-client-ui job.
+    // Bun unit test for the shared web client sources, run by the web-client-ui job.
     if (path === "tests/webcodecs.test.mjs") { enable("ui"); continue; }
     // Dockerfiles, base image pins, CI scripts, new files and unclassified inputs
     // are intentionally conservative. Never treat an unknown path as docs-only.

@@ -308,43 +308,61 @@ const (
 // understands compact legacy names, but accepting those names on write would
 // let aliases or nested values bypass the typed BuildSpec contract.
 var canonicalCustomBuilderFieldTypes = map[string]canonicalCustomBuilderFieldType{
-	"server_ip":                canonicalCustomBuilderString,
-	"key":                      canonicalCustomBuilderString,
-	"api_server":               canonicalCustomBuilderString,
-	"relay_server":             canonicalCustomBuilderString,
-	"direction":                canonicalCustomBuilderString,
-	"permanent_password":       canonicalCustomBuilderString,
-	"pass_approve_mode":        canonicalCustomBuilderString,
-	"theme":                    canonicalCustomBuilderString,
-	"permissions_type":         canonicalCustomBuilderString,
-	"company_name":             canonicalCustomBuilderString,
-	"download_url":             canonicalCustomBuilderString,
-	"website_url":              canonicalCustomBuilderString,
-	"privacy_policy_url":       canonicalCustomBuilderString,
-	"android_app_id":           canonicalCustomBuilderString,
-	"app_icon_url":             canonicalCustomBuilderString,
-	"app_logo_url":             canonicalCustomBuilderString,
-	"privacy_screen_url":       canonicalCustomBuilderString,
-	"deny_lan":                 canonicalCustomBuilderBool,
-	"enable_direct_ip":         canonicalCustomBuilderBool,
-	"auto_close":               canonicalCustomBuilderBool,
-	"hide_cm":                  canonicalCustomBuilderBool,
-	"remove_wallpaper":         canonicalCustomBuilderBool,
-	"remove_new_version_notif": canonicalCustomBuilderBool,
-	"cycle_monitor":            canonicalCustomBuilderBool,
-	"x_offline":                canonicalCustomBuilderBool,
-	"enable_remote_modi":       canonicalCustomBuilderBool,
-	"enable_keyboard":          canonicalCustomBuilderBool,
-	"enable_clipboard":         canonicalCustomBuilderBool,
-	"enable_file_transfer":     canonicalCustomBuilderBool,
-	"enable_audio":             canonicalCustomBuilderBool,
-	"enable_tcp":               canonicalCustomBuilderBool,
-	"enable_remote_restart":    canonicalCustomBuilderBool,
-	"enable_recording":         canonicalCustomBuilderBool,
-	"enable_blocking_input":    canonicalCustomBuilderBool,
-	"enable_printer":           canonicalCustomBuilderBool,
-	"enable_camera":            canonicalCustomBuilderBool,
-	"enable_terminal":          canonicalCustomBuilderBool,
+	"server_ip":                         canonicalCustomBuilderString,
+	"key":                               canonicalCustomBuilderString,
+	"api_server":                        canonicalCustomBuilderString,
+	"relay_server":                      canonicalCustomBuilderString,
+	"direction":                         canonicalCustomBuilderString,
+	"permanent_password":                canonicalCustomBuilderString,
+	"pass_approve_mode":                 canonicalCustomBuilderString,
+	"theme":                             canonicalCustomBuilderString,
+	"permissions_type":                  canonicalCustomBuilderString,
+	"company_name":                      canonicalCustomBuilderString,
+	"download_url":                      canonicalCustomBuilderString,
+	"website_url":                       canonicalCustomBuilderString,
+	"privacy_policy_url":                canonicalCustomBuilderString,
+	"android_app_id":                    canonicalCustomBuilderString,
+	"app_icon_url":                      canonicalCustomBuilderString,
+	"app_logo_url":                      canonicalCustomBuilderString,
+	"privacy_screen_url":                canonicalCustomBuilderString,
+	"deny_lan":                          canonicalCustomBuilderBool,
+	"enable_direct_ip":                  canonicalCustomBuilderBool,
+	"auto_close":                        canonicalCustomBuilderBool,
+	"hide_cm":                           canonicalCustomBuilderBool,
+	"remove_wallpaper":                  canonicalCustomBuilderBool,
+	"remove_new_version_notif":          canonicalCustomBuilderBool,
+	"cycle_monitor":                     canonicalCustomBuilderBool,
+	"x_offline":                         canonicalCustomBuilderBool,
+	"enable_remote_modi":                canonicalCustomBuilderBool,
+	"enable_keyboard":                   canonicalCustomBuilderBool,
+	"enable_clipboard":                  canonicalCustomBuilderBool,
+	"enable_file_transfer":              canonicalCustomBuilderBool,
+	"enable_audio":                      canonicalCustomBuilderBool,
+	"enable_tcp":                        canonicalCustomBuilderBool,
+	"enable_remote_restart":             canonicalCustomBuilderBool,
+	"enable_recording":                  canonicalCustomBuilderBool,
+	"enable_blocking_input":             canonicalCustomBuilderBool,
+	"enable_printer":                    canonicalCustomBuilderBool,
+	"enable_camera":                     canonicalCustomBuilderBool,
+	"enable_terminal":                   canonicalCustomBuilderBool,
+	"hide_powered_by":                   canonicalCustomBuilderBool,
+	"hide_help_cards":                   canonicalCustomBuilderBool,
+	"hide_username_on_card":             canonicalCustomBuilderBool,
+	"main_window_always_on_top":         canonicalCustomBuilderBool,
+	"hide_account_password_login":       canonicalCustomBuilderBool,
+	"allow_logon_screen_password":       canonicalCustomBuilderBool,
+	"one_way_clipboard_redirection":     canonicalCustomBuilderBool,
+	"one_way_file_transfer":             canonicalCustomBuilderBool,
+	"disable_change_id":                 canonicalCustomBuilderBool,
+	"disable_change_permanent_password": canonicalCustomBuilderBool,
+	"hide_general_settings":             canonicalCustomBuilderBool,
+	"hide_security_settings":            canonicalCustomBuilderBool,
+	"hide_network_settings":             canonicalCustomBuilderBool,
+	"hide_server_settings":              canonicalCustomBuilderBool,
+	"hide_proxy_settings":               canonicalCustomBuilderBool,
+	"hide_remote_printer_settings":      canonicalCustomBuilderBool,
+	"hide_websocket_settings":           canonicalCustomBuilderBool,
+	"hide_stop_service":                 canonicalCustomBuilderBool,
 }
 
 // EncryptCustomBuilderJSON encrypts custom_json only when it contains a
@@ -451,6 +469,9 @@ func isCanonicalPublicCustomBuilderStringKey(key string) bool {
 }
 
 func isCanonicalPublicCustomBuilderBoolKey(key string) bool {
+	if isCanonicalBuildinBoolKey(key) {
+		return true
+	}
 	switch key {
 	case "denylan", "enabledirectip", "autoclose", "hidecm", "removewallpaper", "removenewversionnotif", "cyclemonitor", "xoffline",
 		"enableremotemodi", "enablekeyboard", "enableclipboard", "enablefiletransfer", "enableaudio", "enabletcp", "enableremoterestart",
@@ -464,6 +485,9 @@ func isCanonicalPublicCustomBuilderBoolKey(key string) bool {
 
 func isSecretCustomBuilderKey(key string) bool {
 	compact := compactCustomBuilderKey(key)
+	if isCanonicalBuildinBoolKey(compact) {
+		return false
+	}
 	if isExplicitPublicCustomBuilderKey(compact) {
 		return false
 	}
@@ -491,6 +515,38 @@ func compactCustomBuilderKey(key string) string {
 	}, strings.ToLower(strings.TrimSpace(key)))
 }
 
+// canonicalBuildinBoolKeys are the compacted names of the typed boolean
+// buildin client options. They are policy switches rather than credentials:
+// "password" inside hide_account_password_login or
+// disable_change_permanent_password names the UI area the flag controls, so
+// the secret-name heuristic must not treat these keys as secret-bearing.
+// Their values are booleans and therefore safe public fields.
+var canonicalBuildinBoolKeys = map[string]struct{}{
+	"hidepoweredby":                  {},
+	"hidehelpcards":                  {},
+	"hideusernameoncard":             {},
+	"mainwindowalwaysontop":          {},
+	"hideaccountpasswordlogin":       {},
+	"allowlogonscreenpassword":       {},
+	"onewayclipboardredirection":     {},
+	"onewayfiletransfer":             {},
+	"disablechangeid":                {},
+	"disablechangepermanentpassword": {},
+	"hidegeneralsettings":            {},
+	"hidesecuritysettings":           {},
+	"hidenetworksettings":            {},
+	"hideserversettings":             {},
+	"hideproxysettings":              {},
+	"hideremoteprintersettings":      {},
+	"hidewebsocketsettings":          {},
+	"hidestopservice":                {},
+}
+
+func isCanonicalBuildinBoolKey(compact string) bool {
+	_, ok := canonicalBuildinBoolKeys[compact]
+	return ok
+}
+
 // isExplicitPublicCustomBuilderKey is deliberately a small allowlist. These
 // names are part of the documented public server/key contract; every other
 // auth-like or credential-like legacy key is redacted conservatively.
@@ -515,6 +571,9 @@ func isExplicitPublicCustomBuilderKey(compact string) bool {
 func isSafePublicCustomBuilderKey(compact string) bool {
 	if isSecretCustomBuilderKey(compact) {
 		return false
+	}
+	if isCanonicalBuildinBoolKey(compact) {
+		return true
 	}
 	switch compact {
 	case "server", "serverip", "serverurl", "endpoint", "endpointurl", "idserver", "relayserver", "apiserver", "apiserverurl",

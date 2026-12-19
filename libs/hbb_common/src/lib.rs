@@ -578,9 +578,8 @@ pub fn version_check_request(typ: String) -> (VersionCheckRequest, String) {
     const URL: &str = "";
 
     use sysinfo::System;
-    let system = System::new();
-    let os = system.distribution_id();
-    let os_version = system.os_version().unwrap_or_default();
+    let os = System::distribution_id();
+    let os_version = System::os_version().unwrap_or_default();
     let arch = std::env::consts::ARCH.to_string();
     #[allow(deprecated)]
     let device_id = fingerprint::get_fingerprint(None, None);
@@ -634,6 +633,21 @@ mod test {
             "prompt {}",
             "failed"
         );
+    }
+
+    #[test]
+    fn test_version_check_request_keeps_metadata_and_empty_url() {
+        let typ = "test-type".to_string();
+        let (request, url) = version_check_request(typ.clone());
+
+        assert!(url.is_empty());
+        assert_eq!(request.typ, typ);
+        assert_eq!(request.os, sysinfo::System::distribution_id());
+        assert_eq!(
+            request.os_version,
+            sysinfo::System::os_version().unwrap_or_default()
+        );
+        assert_eq!(request.arch, std::env::consts::ARCH);
     }
 
     #[test]

@@ -777,6 +777,9 @@ definitions:
       error:
         type: boolean
       message:
+        description: |-
+          Message is a bounded, safe explanation for the error state. Provider
+          URLs, refs, credentials and response bodies never enter it.
         type: string
       versions:
         items:
@@ -3258,8 +3261,11 @@ paths:
       - Auth
   /admin/config/admin:
     get:
-      description: Public pre-authentication route returning the admin title and,
-        when a valid api-token is supplied, the personalized greeting.
+      description: Public pre-authentication route returning the admin title, the
+        application version, commit and beta marker, and, when a valid api-token is
+        supplied, the personalized greeting. version is the same value /api/version
+        reports; commit is the short source commit; beta is true only for beta-channel
+        images.
       produces:
       - application/json
       responses:
@@ -3315,6 +3321,92 @@ paths:
       security:
       - token: []
       summary: APP
+      tags:
+      - ADMIN
+  /admin/config/connection_diagnostics:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Inspect standalone DNS and TLS status
+      tags:
+      - ADMIN
+  /admin/config/product_settings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Read product configuration and precedence
+      tags:
+      - ADMIN
+  /admin/config/product_settings/apply:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Apply staged product configuration
+      tags:
+      - ADMIN
+  /admin/config/product_settings/reset:
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Reset a product configuration override
+      tags:
+      - ADMIN
+  /admin/config/product_settings/save:
+    post:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Save a product configuration override
       tags:
       - ADMIN
   /admin/config/server:
@@ -4061,6 +4153,107 @@ paths:
       - token: []
       tags:
       - ""
+  /admin/device_token/create:
+    post:
+      consumes:
+      - application/json
+      description: Creates one token with canonical scopes and an optional future
+        Unix expiry (a passed or exactly-now expiry is rejected). The response contains
+        the plaintext secret exactly once; only its SHA-256 hash is stored. The creation
+        is audited.
+      parameters:
+      - description: Device token payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.DeviceTokenCreateForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.DeviceApiTokenCreated'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Create a device API token
+      tags:
+      - DeviceToken
+  /admin/device_token/list:
+    get:
+      consumes:
+      - application/json
+      description: One page of token metadata, newest first. The stored hash and the
+        secret are never returned.
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Rows per page (max 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.DeviceApiTokenSafeList'
+              type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: List device API tokens
+      tags:
+      - DeviceToken
+  /admin/device_token/revoke:
+    post:
+      consumes:
+      - application/json
+      description: Marks one token revoked and audits the change. Revoking an already
+        revoked token is an idempotent success.
+      parameters:
+      - description: Token id
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.DeviceTokenRevokeForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Revoke a device API token
+      tags:
+      - DeviceToken
   /admin/file/upload:
     post:
       consumes:
