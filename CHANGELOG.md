@@ -2,6 +2,12 @@
 
 Notable project changes, not release notes. The complete earlier history remains in Git.
 
+## 2026-12-19
+
+- Added buildin client options to the Custom Client Builder for interface,
+  settings access, session data and access control, including hiding client
+  settings for organization-managed clients.
+
 ## 2026-12-17
 
 - Retired redundant native current-user, OAuth callback/message and web-client

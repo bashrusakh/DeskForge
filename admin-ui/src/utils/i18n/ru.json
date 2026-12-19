@@ -2009,6 +2009,63 @@
   "BuilderNewBuildHelp": {
     "One": "Настройте параметры сборки и при необходимости сохраните или загрузите пресет."
   },
+  "BuilderTabClient": {
+    "One": "Клиент"
+  },
+  "BuilderSectionTarget": {
+    "One": "Цель сборки"
+  },
+  "BuilderSectionLinks": {
+    "One": "Ссылки клиента"
+  },
+  "BuilderSectionEndpoints": {
+    "One": "Адреса сервера"
+  },
+  "BuilderSectionApproval": {
+    "One": "Подтверждение подключений"
+  },
+  "BuilderSectionConnectionPolicy": {
+    "One": "Поведение подключений"
+  },
+  "BuilderSectionTransferDirection": {
+    "One": "Односторонняя передача"
+  },
+  "BuilderTransferDirectionHint": {
+    "One": "Односторонние ограничения действуют, когда соответствующее разрешение на передачу включено."
+  },
+  "BuilderSectionAccessRestrictions": {
+    "One": "Ограничения доступа клиента"
+  },
+  "BuilderSectionAppearance": {
+    "One": "Оформление"
+  },
+  "BuilderSectionMainWindow": {
+    "One": "Главное окно"
+  },
+  "BuilderSectionAdvanced": {
+    "One": "Дополнительно"
+  },
+  "BuilderSectionImages": {
+    "One": "Изображения"
+  },
+  "BuilderSettingsAccessHint": {
+    "One": "Скрывает страницы внутри настроек клиента. Видимость диспетчера подключений настраивается в разделе «Безопасность»."
+  },
+  "BuilderUnsavedChanges": {
+    "One": "Несохранённые изменения"
+  },
+  "BuilderNoPreset": {
+    "One": "Пресет не выбран"
+  },
+  "BuilderBuildActions": {
+    "One": "Действия сборки"
+  },
+  "BuilderPlatformUnavailableShort": {
+    "One": "Платформа недоступна для production-сборок"
+  },
+  "BuilderVersionsReady": {
+    "One": "Версии доступны"
+  },
   "BuilderSelectPreset": {
     "One": "Выберите пресет"
   },
@@ -2029,6 +2086,93 @@
   },
   "BuilderDownloadFailed": {
     "One": "Не удалось скачать файл"
+  },
+  "BuilderGroupInterface": {
+    "One": "Интерфейс"
+  },
+  "BuilderGroupSettingsAccess": {
+    "One": "Доступ к настройкам"
+  },
+  "BuilderGroupSessionData": {
+    "One": "Данные сеанса"
+  },
+  "BuilderGroupAccessControl": {
+    "One": "Управление доступом"
+  },
+  "BuilderHidePoweredBy": {
+    "One": "Скрыть «Powered by RustDesk»"
+  },
+  "BuilderHideHelpCards": {
+    "One": "Скрыть карточки помощи"
+  },
+  "BuilderHideUsernameOnCard": {
+    "One": "Скрыть имя пользователя на карточках устройств"
+  },
+  "BuilderMainWindowAlwaysOnTop": {
+    "One": "Главное окно поверх других"
+  },
+  "BuilderMainWindowAlwaysOnTopHint": {
+    "One": "Не даёт главному окну уходить под другие окна."
+  },
+  "BuilderHideAccountPasswordLogin": {
+    "One": "Скрыть вход по паролю аккаунта"
+  },
+  "BuilderHideGeneralSettings": {
+    "One": "Скрыть настройки «Общие»"
+  },
+  "BuilderHideSecuritySettings": {
+    "One": "Скрыть настройки «Безопасность»"
+  },
+  "BuilderHideNetworkSettings": {
+    "One": "Скрыть настройки «Сеть»"
+  },
+  "BuilderHideServerSettings": {
+    "One": "Скрыть настройки «Сервер»"
+  },
+  "BuilderHideProxySettings": {
+    "One": "Скрыть настройки «Прокси»"
+  },
+  "BuilderHideRemotePrinterSettings": {
+    "One": "Скрыть настройки «Удалённый принтер»"
+  },
+  "BuilderHideWebsocketSettings": {
+    "One": "Скрыть настройки «WebSocket»"
+  },
+  "BuilderHideStopService": {
+    "One": "Скрыть остановку службы"
+  },
+  "BuilderHideStopServiceHint": {
+    "One": "Скрывает действие «Остановить службу»."
+  },
+  "BuilderOneWayClipboardRedirection": {
+    "One": "Односторонний буфер обмена"
+  },
+  "BuilderOneWayClipboardRedirectionHint": {
+    "One": "Ограничивает синхронизацию буфера обмена одним направлением."
+  },
+  "BuilderOneWayFileTransfer": {
+    "One": "Односторонняя передача файлов"
+  },
+  "BuilderOneWayFileTransferHint": {
+    "One": "Ограничивает передачу файлов одним направлением."
+  },
+  "BuilderAllowLogonScreenPassword": {
+    "One": "Разрешить пароль на экране входа"
+  },
+  "BuilderAllowLogonScreenPasswordHint": {
+    "One": "Разрешает подключения с экрана входа в систему или блокировки."
+  },
+  "BuilderDisableChangeId": {
+    "One": "Запретить изменение ID"
+  },
+  "BuilderDisableChangeIdHint": {
+    "One": "Запрещает менять ID устройства."
+  },
+  "BuilderDisableChangePermanentPassword": {
+    "One": "Запретить смену постоянного пароля"
+  },
+  "BuilderDisableChangePermanentPasswordHint": {
+    "One": "Запрещает менять постоянный пароль."
   },
   "GithubBuildPageTitle": {
     "One": "Интеграция сборок с GitHub"
