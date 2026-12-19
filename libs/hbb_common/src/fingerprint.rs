@@ -3,7 +3,7 @@ use sha2::digest::Update;
 use sha2::{Digest, Sha512};
 use std::collections::HashMap;
 use std::sync::Once;
-use sysinfo::System;
+use sysinfo::{CpuRefreshKind, System};
 
 const TABLE: [u8; 256] = [
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
@@ -196,9 +196,12 @@ static mut CACHED_FINGERPRINTS: Option<HashMap<String, Vec<u8>>> = None;
 
 impl FingerprintingInfo {
     fn new() -> Self {
-        let mut sys = System::new();
-        sys.refresh_cpu();
-        let cpu = sys.cpus().first();
+        let mut sys = System::new().ok();
+        if let Some(system) = sys.as_mut() {
+            system.refresh_cpu_list(CpuRefreshKind::everything());
+            system.refresh_memory();
+        }
+        let cpu = sys.as_ref().and_then(|system| system.cpus().first());
         let id = {
             let mut id = crate::config::Config::get_id();
             id.truncate(16);
@@ -217,9 +220,17 @@ impl FingerprintingInfo {
             speed_max: cpu
                 .map(|cpu| cpu.frequency().to_string())
                 .unwrap_or_default(),
-            cores: sys.cpus().len().to_string(),
-            physical_cores: sys.physical_core_count().unwrap_or(1).to_string(),
-            mem_total: sys.total_memory().to_string(),
+            cores: sys
+                .as_ref()
+                .map(|system| system.cpus().len())
+                .unwrap_or_default()
+                .to_string(),
+            physical_cores: System::physical_core_count().unwrap_or(1).to_string(),
+            mem_total: sys
+                .as_ref()
+                .map(|system| system.total_memory())
+                .unwrap_or_default()
+                .to_string(),
             platform: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
             id,
@@ -378,4 +389,32 @@ fn calculate_fingerprint(parameters: &[String]) -> Vec<u8> {
         .join("");
     hasher.update(fingerprint_string.as_bytes());
     hasher.finalize()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FingerprintingInfo;
+    use sysinfo::{CpuRefreshKind, System};
+
+    #[test]
+    fn fingerprinting_info_refreshes_system_data() {
+        let Ok(mut system) = System::new() else {
+            return;
+        };
+        system.refresh_cpu_list(CpuRefreshKind::everything());
+        system.refresh_memory();
+
+        let total_memory = system.total_memory();
+        let info = FingerprintingInfo::new();
+        let cpu = system.cpus().first();
+
+        assert_eq!(
+            info.brand,
+            cpu.map(|cpu| cpu.brand().to_string()).unwrap_or_default()
+        );
+        assert_eq!(info.cores, system.cpus().len().to_string());
+        if total_memory > 0 {
+            assert_eq!(info.mem_total, total_memory.to_string());
+        }
+    }
 }
