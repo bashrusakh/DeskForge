@@ -177,3 +177,18 @@ other = "저장된 클라이언트 시크릿을 읽을 수 없습니다. 설치 
 [OAuthInstallationKeyMissing]
 one = "설치 암호화 키가 없습니다. 저장하기 전에 원래 키를 복원하세요."
 other = "설치 암호화 키가 없습니다. 저장하기 전에 원래 키를 복원하세요."
+
+[WorkflowApprovalRequired]
+description = "워크플로 태그를 명시적으로 승인하지 않았을 때 표시하는 조치 안내입니다."
+one = "GitHub Build 설정에서 검증되고 보호된 워크플로 태그를 선택해 승인하세요. 기존 브랜치 선택자는 더 이상 지원되지 않습니다."
+other = "GitHub Build 설정에서 검증되고 보호된 워크플로 태그를 선택해 승인하세요. 기존 브랜치 선택자는 더 이상 지원되지 않습니다."
+
+[GithubBuildRepositoryNotConfigured]
+description = "사용자 지정 클라이언트 빌드 저장소가 구성되지 않았을 때 표시하는 조치 안내입니다."
+one = "클라이언트 버전을 불러오기 전에 GitHub Build 설정에서 GitHub 저장소와 PAT를 구성하세요."
+other = "클라이언트 버전을 불러오기 전에 GitHub Build 설정에서 GitHub 저장소와 PAT를 구성하세요."
+
+[GithubBuildPATNotConfigured]
+description = "워크플로 태그 설정에 저장된 PAT가 필요할 때 표시하는 조치 안내입니다."
+one = "GitHub Build 설정에 세분화된 PAT를 저장한 다음, 검증되고 보호된 workflow 태그를 명시적으로 선택해 승인하세요."
+other = "GitHub Build 설정에 세분화된 PAT를 저장한 다음, 검증되고 보호된 workflow 태그를 명시적으로 선택해 승인하세요."

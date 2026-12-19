@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -128,8 +131,10 @@ func TestGithubProviderErrorsUseTypedSafeResponses(t *testing.T) {
 		status int
 		want   string
 	}{
+		{name: "missing build repository", err: &service.GithubBuildRepositoryNotConfiguredError{}, status: http.StatusServiceUnavailable, want: "Configure the GitHub repository and PAT in GitHub Build settings before loading client versions."},
+		{name: "missing PAT for workflow setup", err: &service.GithubBuildPATNotConfiguredError{}, status: http.StatusServiceUnavailable, want: "Save the fine-grained PAT in GitHub Build settings"},
 		{name: "missing provider config", err: &service.GithubProviderConfigurationError{Cause: errors.New("payload key is not configured")}, status: http.StatusServiceUnavailable, want: "GitHub build provider is not configured"},
-		{name: "workflow approval", err: &service.WorkflowRefApprovalError{Reason: "selector rustqs/workflows is not approved"}, status: http.StatusPreconditionFailed, want: "workflow reference approval is required"},
+		{name: "workflow approval", err: &service.WorkflowRefApprovalError{Reason: "selector is not approved"}, status: http.StatusPreconditionFailed, want: "Select and approve a verified, protected workflow tag in GitHub Build settings"},
 		{name: "provider response", err: &service.GithubContractError{Operation: "dispatch", Cause: errors.New("invalid response")}, status: http.StatusBadGateway, want: "GitHub provider response was invalid"},
 		{name: "malformed provider response with sensitive details", err: &service.GithubContractError{Operation: "dispatch refs/tags/workflow-v1", Cause: errors.New(`response body https://api.github.com/repos/owner/repo?token=github_pat_secret enc_payload=ciphertext`)}, status: http.StatusBadGateway, want: "GitHub provider response was invalid"},
 		{name: "ruleset bypass metadata permission", err: &service.GithubContractError{Operation: "verify repository ruleset detail", Cause: errors.New(`ruleset bypass metadata is missing or not visible: https://api.github.com/repos/owner/repo/rulesets/1 token=github_pat_ruleset_secret`)}, status: http.StatusBadGateway, want: "GitHub workflow tag verification requires a PAT with Administration: write and repository access"},
@@ -164,6 +169,159 @@ func TestGithubProviderErrorsUseTypedSafeResponses(t *testing.T) {
 
 }
 
+func TestGithubAdminErrorMessageLocalizesWorkflowApprovalGuidance(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller() could not locate the test source")
+	}
+	previousResourcesPath := global.Config.Gin.ResourcesPath
+	previousLocalizer := global.Localizer
+	previousLogger := global.Logger
+	global.Config.Gin.ResourcesPath = filepath.Clean(filepath.Join(filepath.Dir(source), "../../../resources"))
+	global.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	global.InitI18n()
+	t.Cleanup(func() {
+		global.Config.Gin.ResourcesPath = previousResourcesPath
+		global.Localizer = previousLocalizer
+		global.Logger = previousLogger
+	})
+
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodGet, "/api/admin/custom_build/versions", nil)
+	context.Request.Header.Set("Accept-Language", "ru")
+
+	got := githubAdminErrorMessage(context, &service.WorkflowRefApprovalError{Reason: "unapproved"})
+	const want = "В настройках GitHub Build выберите и подтвердите проверенный защищённый тег workflow. Селекторы веток больше не поддерживаются."
+	if got != want {
+		t.Fatalf("githubAdminErrorMessage() = %q, want localized guidance %q", got, want)
+	}
+
+	got = githubAdminErrorMessage(context, &service.GithubBuildPATNotConfiguredError{})
+	const wantPAT = "Сохраните fine-grained PAT в настройках GitHub Build, затем выберите и явно подтвердите проверенный и защищённый тег workflow."
+	if got != wantPAT {
+		t.Fatalf("githubAdminErrorMessage() for missing PAT = %q, want localized PAT-first guidance %q", got, wantPAT)
+	}
+}
+
+func TestCustomBuildVersionsWithoutSavedRepositoryReturnsLocalizedSetupGuidance(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv(utils.SecretEncryptionKeyEnv, "workflow-setup-test")
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller() could not locate the test source")
+	}
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&model.GithubBuildConfig{}); err != nil {
+		t.Fatalf("migrate GitHub build config: %v", err)
+	}
+	var rows int64
+	if err := db.Model(&model.GithubBuildConfig{}).Count(&rows).Error; err != nil {
+		t.Fatalf("count initial GitHub build config: %v", err)
+	}
+	if rows != 0 {
+		t.Fatalf("initial GitHub build config rows = %d, want no saved repository", rows)
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("get sqlite handle: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	previousDB, previousServices := service.DB, service.AllService
+	previousResourcesPath := global.Config.Gin.ResourcesPath
+	previousLocalizer, previousLogger := global.Localizer, global.Logger
+	previousTransport := http.DefaultTransport
+	service.DB = db
+	service.AllService = &service.Service{GithubBuildConfigService: &service.GithubBuildConfigService{}}
+	global.Config.Gin.ResourcesPath = filepath.Clean(filepath.Join(filepath.Dir(source), "../../../resources"))
+	global.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	global.InitI18n()
+	var providerRequests int
+	http.DefaultTransport = githubApprovalRoundTripper(func(req *http.Request) (*http.Response, error) {
+		providerRequests++
+		return &http.Response{
+			StatusCode: http.StatusInternalServerError,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"message":"unexpected provider request"}`)),
+		}, nil
+	})
+	t.Cleanup(func() {
+		service.DB = previousDB
+		service.AllService = previousServices
+		global.Config.Gin.ResourcesPath = previousResourcesPath
+		global.Localizer = previousLocalizer
+		global.Logger = previousLogger
+		http.DefaultTransport = previousTransport
+		_ = sqlDB.Close()
+	})
+
+	router := gin.New()
+	router.GET("/api/admin/custom_build/versions", (&CustomBuild{}).Versions)
+	requestVersions := func() (string, string) {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/api/admin/custom_build/versions", nil)
+		request.Header.Set("Accept-Language", "ru")
+		router.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("versions HTTP status = %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())
+		}
+		var payload struct {
+			Code int `json:"code"`
+			Data struct {
+				Versions []json.RawMessage `json:"versions"`
+				Error    bool              `json:"error"`
+				Message  string            `json:"message"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("decode versions response: %v", err)
+		}
+		if payload.Code != 0 || !payload.Data.Error || len(payload.Data.Versions) != 0 {
+			t.Fatalf("versions response = %#v, want successful envelope with an empty error-state catalog", payload)
+		}
+		if strings.Contains(recorder.Body.String(), "github_pat_test") {
+			t.Fatalf("versions response exposed the saved PAT: %s", recorder.Body.String())
+		}
+		return payload.Data.Message, recorder.Body.String()
+	}
+
+	message, responseBody := requestVersions()
+	const want = "Перед загрузкой версий клиента укажите репозиторий GitHub и PAT в настройках GitHub Build."
+	if message != want {
+		t.Fatalf("versions error message = %q, want actionable localized guidance %q", message, want)
+	}
+	if strings.Contains(responseBody, "GitHub build operation failed") {
+		t.Fatalf("versions response retained generic failure: %s", responseBody)
+	}
+
+	svc := service.AllService.GithubBuildConfigService
+	if err := svc.Save(&model.GithubBuildConfig{Repo: "owner/repo"}); err != nil {
+		t.Fatalf("save repository without PAT: %v", err)
+	}
+	message, _ = requestVersions()
+	const patGuidance = "Сохраните fine-grained PAT в настройках GitHub Build, затем выберите и явно подтвердите проверенный и защищённый тег workflow."
+	if message != patGuidance {
+		t.Fatalf("versions error message without PAT = %q, want PAT-first setup guidance %q", message, patGuidance)
+	}
+
+	if err := svc.Save(&model.GithubBuildConfig{Repo: "owner/repo", Token: "github_pat_test"}); err != nil {
+		t.Fatalf("save PAT: %v", err)
+	}
+	message, _ = requestVersions()
+	const approvalGuidance = "В настройках GitHub Build выберите и подтвердите проверенный защищённый тег workflow. Селекторы веток больше не поддерживаются."
+	if message != approvalGuidance {
+		t.Fatalf("versions error message after saving PAT = %q, want explicit approval guidance %q", message, approvalGuidance)
+	}
+	if providerRequests != 0 {
+		t.Fatalf("provider requests = %d, want no provider access before approval", providerRequests)
+	}
+}
+
 func TestGithubNestedProviderErrorsPreserveSpecificClassification(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -175,7 +333,7 @@ func TestGithubNestedProviderErrorsPreserveSpecificClassification(t *testing.T) 
 			name:   "workflow policy inside provider configuration",
 			inner:  &service.WorkflowRefApprovalError{Reason: "mutable selector"},
 			status: http.StatusPreconditionFailed,
-			want:   "workflow reference approval is required",
+			want:   "Select and approve a verified, protected workflow tag in GitHub Build settings",
 		},
 		{
 			name:   "capability inside provider configuration",

@@ -690,6 +690,9 @@ by ID and see their history. Intentional unlimited remote-session share links ar
 ### Workflow approval
 
 Provider-backed builds run only from an approved, verified workflow tag.
+The [Client workflow lifecycle](../docs/CLIENT-WORKFLOWS.md) is the operator
+reference for source tags, offline-assets releases, workflow tags, protection
+and validation.
 
 `GET /api/admin/github_build_config/workflow_tags` (token required) returns safe
 `service.WorkflowTagOption` values (`data.tags`); raw refs, SHAs and secrets are never
@@ -710,12 +713,21 @@ Approval requires all of:
   and containing the marker `# deskforge-workflow-identity-guard: v1` (legacy tags without
   it are rejected).
 
+Approval does not require a payload key; that key is used later for build dispatch.
 Any unknown or malformed ruleset data fails closed. The marker is re-checked at the immutable
 SHA before approval, preparation and every secret-bearing dispatch. GitHub's tag-based dispatch
 is not atomically bound to that SHA, so the verified tag and the ruleset are compensating controls.
 
 Success returns the secret-free `model.GithubBuildConfigSafe`. Invalid selectors give `400`;
 malformed JSON or `confirm != true` keeps the legacy HTTP 200 error envelope.
+
+Workflow-tag listing and explicit approval are available before a tag has been
+approved. The version catalog is not: until an eligible tag is explicitly
+approved it returns an empty catalog with actionable localized guidance. Empty,
+`master`, and other branch selectors are rejected; there is no fallback to a
+mutable ref. The resolved workflow SHA must still match the SHA recorded at
+approval. The historical `branch` database column is retained for the approved
+tag selector, so retiring old branch values requires no schema migration.
 
 Dispatch sends only `ref` and required `inputs`. It uses GitHub API `2026-03-10`
 for the HTTP 200 run-details response; other requests use `2022-11-28`.
@@ -921,9 +933,11 @@ credential column and, when configured, existing encrypted installation
 credentials for key authentication; runtime protocol handoffs authenticate each
 returned value. Tokens, expiry durations and identities are unchanged.
 Schema 292 removes the unused `github_build_configs.workflow_filename` column.
-The migration is idempotent and does not rewrite build history. The persisted
-`branch` selector and build provenance remain in use. The retired
-`app.api-base` YAML setting is ignored; branding asset URLs use the public API origin.
+The migration is idempotent and does not rewrite build history. The historical
+`github_build_configs.branch` column stores the approved workflow-tag selector;
+retired branch values are not accepted as production selectors, while recorded
+build selectors and SHAs remain available for history. The retired `app.api-base`
+YAML setting is ignored; branding asset URLs use the public API origin.
 Schema 291 adds the durable completion marker for the one-time credential migration.
 Schema 290 widens OAuth client secrets for authenticated encryption at rest.
 Schema 289 retires historical unbounded custom-build download capabilities.

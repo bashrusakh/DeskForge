@@ -22,9 +22,9 @@ import (
 type GithubBuildConfig struct {
 	IdModel
 	Repo string `json:"repo" gorm:"size:128;default:'';not null;"` // configured owner/name
-	// Branch stores the workflow selector; the service normalizes only known
-	// legacy owned values to rustqs/workflows for read-only health checks.
-	// Dispatch requires an approved workflow tag; resolved SHAs are stored on builds.
+	// Branch is the historical column name for the selected workflow ref. New
+	// values are fully qualified workflow tags written only by explicit
+	// approval; empty and historical branch values are not selectors.
 	Branch              string `json:"-" gorm:"size:128;default:'';not null;"`
 	WorkflowRefApproved bool   `json:"-" gorm:"default:false;not null;"`
 	// WorkflowRefProviderVerified records that the last explicit approval had

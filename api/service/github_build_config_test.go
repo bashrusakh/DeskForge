@@ -121,10 +121,6 @@ func testWorkflowFileResponseWithContent(workflow, content string) string {
 
 func testWorkflowStateResponse() string { return `{"state":"active"}` }
 
-func testWorkflowBranchRefResponse(sha string) string {
-	return `{"ref":"refs/heads/rustqs/workflows","object":{"sha":"` + sha + `","type":"commit"}}`
-}
-
 // TestCompareSemver проверяет упорядочивание compareSemver для стабильных
 // и pre-release версий: numeric > numeric-equal-non-numeric ("1.4.8" > "1.4.8-beta"),
 // trailing-segments-равны только если non-zero, pre-release между равными numeric
@@ -740,6 +736,7 @@ func TestDispatchBuildRejectsMissingProviderAsTypedConfigurationError(t *testing
 	for _, config := range []*model.GithubBuildConfig{
 		nil,
 		{Repo: "owner/repo", Token: "", PayloadKey: "payload-key"},
+		{Repo: "owner/repo", Token: "", PayloadKey: "payload-key", Branch: approvedTestWorkflowRef, WorkflowRefApproved: true, WorkflowRefProviderVerified: true, WorkflowRefApprovalSHA: strings.Repeat("a", 40)},
 		{Repo: "owner/repo", Token: "github_pat_test", PayloadKey: ""},
 		{Repo: "", Token: "github_pat_test", PayloadKey: "payload-key"},
 	} {
@@ -990,7 +987,7 @@ func TestGithubRESTSuccessPathsUseExpectedStatusBeforeDecode(t *testing.T) {
 	if err != nil || !bytes.Equal(contents, artifactPayload) || artifact.ArtifactID != 42 || artifact.ArtifactName != "artifact" || artifact.Size != int64(len(contents)) {
 		t.Fatalf("DownloadArtifact() = %#v, contents=%q, err=%v", artifact, contents, err)
 	}
-	versions, err := s.fetchReleasesWithConfig(context.Background(), cfg, WorkflowExecutionIdentity{Ref: defaultWorkflowExecutionRef, SHA: strings.Repeat("f", 40)})
+	versions, err := s.fetchReleasesWithConfig(context.Background(), cfg, WorkflowExecutionIdentity{Ref: approvedTestWorkflowRef, SHA: strings.Repeat("f", 40)})
 	if err != nil || len(versions) != 1 || versions[0].DisplayVersion != "1.2.3" {
 		t.Fatalf("fetchReleasesWithConfig() = %#v, %v", versions, err)
 	}
@@ -1067,7 +1064,7 @@ func TestGithubEndpointErrorsRemainTypedAcrossCallers(t *testing.T) {
 			return err
 		}},
 		{name: "release list", call: func(s *GithubBuildConfigService, c *model.GithubBuildConfig) error {
-			_, err := s.fetchReleasesWithConfig(context.Background(), c, WorkflowExecutionIdentity{Ref: defaultWorkflowExecutionRef, SHA: strings.Repeat("f", 40)})
+			_, err := s.fetchReleasesWithConfig(context.Background(), c, WorkflowExecutionIdentity{Ref: approvedTestWorkflowRef, SHA: strings.Repeat("f", 40)})
 			return err
 		}},
 		{name: "test connection", call: func(s *GithubBuildConfigService, c *model.GithubBuildConfig) error {

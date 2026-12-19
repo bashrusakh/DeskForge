@@ -183,3 +183,18 @@ other = "No se puede leer el secreto de cliente guardado. Compruebe la clave de 
 [OAuthInstallationKeyMissing]
 one = "Falta la clave de cifrado de la instalación. Restaure la clave original antes de guardar."
 other = "Falta la clave de cifrado de la instalación. Restaure la clave original antes de guardar."
+
+[WorkflowApprovalRequired]
+description = "Instrucciones cuando no se ha aprobado explícitamente una etiqueta de workflow."
+one = "Seleccione y apruebe una etiqueta de workflow verificada y protegida en la configuración de GitHub Build. Ya no se admiten selectores de ramas heredados."
+other = "Seleccione y apruebe una etiqueta de workflow verificada y protegida en la configuración de GitHub Build. Ya no se admiten selectores de ramas heredados."
+
+[GithubBuildRepositoryNotConfigured]
+description = "Instrucciones cuando no se ha configurado el repositorio de compilación personalizada."
+one = "Configure el repositorio de GitHub y el PAT en la configuración de GitHub Build antes de cargar las versiones del cliente."
+other = "Configure el repositorio de GitHub y el PAT en la configuración de GitHub Build antes de cargar las versiones del cliente."
+
+[GithubBuildPATNotConfigured]
+description = "Instrucciones cuando la configuración de etiquetas de workflow requiere guardar un PAT."
+one = "Guarde el PAT de acceso detallado en la configuración de GitHub Build y después seleccione y apruebe explícitamente una etiqueta de workflow verificada y protegida."
+other = "Guarde el PAT de acceso detallado en la configuración de GitHub Build y después seleccione y apruebe explícitamente una etiqueta de workflow verificada y protegida."

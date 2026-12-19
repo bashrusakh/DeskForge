@@ -21,6 +21,31 @@ import (
 // Все эндпоинты под /admin/github_build_config/* (admin-only).
 type GithubBuildConfig struct{}
 
+func githubAdminErrorMessage(c *gin.Context, err error) string {
+	var repositoryErr *service.GithubBuildRepositoryNotConfiguredError
+	if errors.As(err, &repositoryErr) && global.Localizer != nil {
+		const messageID = "GithubBuildRepositoryNotConfigured"
+		if message := response.TranslateMsg(c, messageID); message != "" && message != messageID {
+			return message
+		}
+	}
+	var patErr *service.GithubBuildPATNotConfiguredError
+	if errors.As(err, &patErr) && global.Localizer != nil {
+		const messageID = "GithubBuildPATNotConfigured"
+		if message := response.TranslateMsg(c, messageID); message != "" && message != messageID {
+			return message
+		}
+	}
+	var approvalErr *service.WorkflowRefApprovalError
+	if errors.As(err, &approvalErr) && global.Localizer != nil {
+		const messageID = "WorkflowApprovalRequired"
+		if message := response.TranslateMsg(c, messageID); message != "" && message != messageID {
+			return message
+		}
+	}
+	return service.GithubSafeErrorMessage(err)
+}
+
 func failGithubConfigError(c *gin.Context, err error) bool {
 	if err == nil {
 		return false
@@ -29,10 +54,10 @@ func failGithubConfigError(c *gin.Context, err error) bool {
 		global.Logger.Error(fmt.Sprintf("GitHub workflow/provider operation failed: %s", service.GithubErrorDetail(err)))
 	}
 	if status, handled := service.GithubErrorHTTPStatus(err); handled {
-		response.FailStatus(c, status, 101, service.GithubSafeErrorMessage(err))
+		response.FailStatus(c, status, 101, githubAdminErrorMessage(c, err))
 		return true
 	}
-	response.FailStatus(c, http.StatusInternalServerError, 101, service.GithubSafeErrorMessage(err))
+	response.FailStatus(c, http.StatusInternalServerError, 101, githubAdminErrorMessage(c, err))
 	return true
 }
 
@@ -340,7 +365,7 @@ func (h *GithubBuildConfig) DispatchTest(c *gin.Context) {
 		if failGithubConfigError(c, err) {
 			return
 		}
-		response.FailStatus(c, http.StatusPreconditionFailed, 101, "workflow reference approval is required")
+		response.FailStatus(c, http.StatusPreconditionFailed, 101, githubAdminErrorMessage(c, err))
 		return
 	}
 	if err := service.RequireConfiguredPublicKey(); err != nil {

@@ -184,3 +184,18 @@ other = "The stored client secret cannot be read. Verify the original installati
 [OAuthInstallationKeyMissing]
 one = "The installation encryption key is missing. Restore the original key before saving."
 other = "The installation encryption key is missing. Restore the original key before saving."
+
+[WorkflowApprovalRequired]
+description = "Actionable guidance shown when a workflow tag has not been explicitly approved."
+one = "Select and approve a verified, protected workflow tag in GitHub Build settings. Legacy branch selectors are no longer supported."
+other = "Select and approve a verified, protected workflow tag in GitHub Build settings. Legacy branch selectors are no longer supported."
+
+[GithubBuildRepositoryNotConfigured]
+description = "Actionable guidance shown when the custom-build repository has not been configured."
+one = "Configure the GitHub repository and PAT in GitHub Build settings before loading client versions."
+other = "Configure the GitHub repository and PAT in GitHub Build settings before loading client versions."
+
+[GithubBuildPATNotConfigured]
+description = "Actionable guidance shown when workflow tag setup cannot progress without a saved PAT."
+one = "Save the fine-grained PAT in GitHub Build settings, then select and explicitly approve a verified, protected workflow tag."
+other = "Save the fine-grained PAT in GitHub Build settings, then select and explicitly approve a verified, protected workflow tag."
