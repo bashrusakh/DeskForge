@@ -151,6 +151,12 @@ jobs:
             printf 'Bun versions differ: .bun-version=%s shared toolchain=%s admin=%s swagger=%s web client=%s\n' "$expected" "$toolchain" "$admin" "$swagger" "$webclient"
             exit 1
           fi
+          for manifest in admin-ui/package.json web-client-ui/package.json api/swagger-ui/package.json api/resources/web/js/package.json; do
+            if ! grep -Fq "\"bun@$expected\"" "$manifest"; then
+              printf 'Bun packageManager pin differs in %s: expected bun@%s\n' "$manifest" "$expected"
+              exit 1
+            fi
+          done
       - name: Check Rust toolchain version consistency
         working-directory: .
         run: |

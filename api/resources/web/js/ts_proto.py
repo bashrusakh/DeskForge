@@ -8,9 +8,9 @@ result to the browser core source directory.
 
 Fails non-zero when Buf or the plugin is missing or generation fails.
 Run after installing
-dependencies in this directory (`bun install --frozen-lockfile --ignore-scripts`;
-the shared package's only install script validates the Buf binary that
-optional dependencies already provide):
+dependencies in this directory (`bun install --frozen-lockfile --ignore-scripts`):
+the install script validates the Buf binary and can fall back to an npm download,
+but the lockfile's optional platform package provides it, so no fallback is needed.
 
     python3 ts_proto.py
 """
