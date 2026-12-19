@@ -3666,6 +3666,15 @@ def verify_custom_client(browser):
         expect(page.locator("#pane-connection")).to_be_visible()
         page.locator("#custom-client-key-input").fill("browser-test-key")
         page.get_by_role("button", name=translate(english, "StartBuild"), exact=True).click()
+        # click() only dispatches the handler: submitBuild awaits async form
+        # validation before the create request leaves the browser. Wait for the
+        # mocked route to observe it, then settle so a duplicate submit would
+        # also be counted before requiring exactly one.
+        for _ in range(200):
+            if state["create"]:
+                break
+            page.wait_for_timeout(10)
+        page.wait_for_timeout(250)
         require(state["create"] == 1, f"expected one create request, got {state['create']}")
         expect(page.locator("#custom-client-key-error")).to_be_visible()
         expect(page.locator("#custom-client-key-error")).to_have_text(
