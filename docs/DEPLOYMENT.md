@@ -92,6 +92,43 @@ Persistent storage: `data/server`, `data/api`, `data/uploads`, and the named
 The installer creates directories with mode 770, Compose with 640, and
 `.env` with 600; when using sudo, new files belong to the invoking user/group.
 
+### Requiring key exchange v1
+
+`REQUIRE_KX_V1` controls whether HBBS offers key exchange v1 on native TCP
+connections and refuses the legacy v0 exchange. Accepted values are `Y` and
+`N`, case-insensitive and ignoring surrounding whitespace; unset or empty means
+`Y` (the default), and any other value aborts HBBS startup instead of silently
+disabling the requirement. HBBS logs the effective value at startup as
+`REQUIRE_KX_V1=Y` or `REQUIRE_KX_V1=N`.
+
+Precedence follows the other native options: an explicit CLI/INI value
+(`--require-kx-v1 Y|N`) wins over the environment. In the environment, the
+hyphenated `REQUIRE-KX-V1` name is checked first and the portable
+`REQUIRE_KX_V1` spelling is a supported fallback alias; the hyphenated name
+wins when both are set.
+
+The default `Y` enables the requirement: after an upgrade, clients that
+perform the rendezvous key exchange without v1 support are refused unless
+`REQUIRE_KX_V1=N` is set. With `Y`, HBBS offers v1 and refuses a client that
+answers with v0: the connection is closed, and the HBBS log records the peer
+address, the advertised and picked key exchange versions when a reply was
+involved, and the refusal reason. `Y` requires the ID server's private signing
+key (`id_ed25519`): HBBS refuses to start when the key is empty or has no
+private signing part.
+
+WebSocket clients that send no key exchange are not affected (the web client
+uses TLS and does no rendezvous key exchange), and neither are the NAT-test
+port or UDP traffic. With `Y`, a WebSocket client that sends a key exchange is
+refused because no v1 offer exists there, while clients that send none are
+unaffected.
+
+This is a deployment setting, not an admin-panel setting. For the bundled
+Compose deployment, change `.env` and run `docker compose up -d` with the same
+Compose files used for deployment; restarting a container does not reload
+`.env`. For direct binary deployments, restart HBBS with the new environment
+or INI value. To roll back, set `REQUIRE_KX_V1=N` and restart; older clients
+can then connect again. Removing the setting restores the default `Y`.
+
 ### Logging
 
 The Go API writes standard slog text records with a timestamp including
