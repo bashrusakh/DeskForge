@@ -263,6 +263,7 @@ func TestVersionCatalogClassifiesLightweightAndMalformedWorkflowRefs(t *testing.
 		refBody         string
 		repositoryFound bool
 		tagStatus       int
+		tagBody         string
 		transportError  bool
 		wantPAT         bool
 		wantApproval    bool
@@ -314,6 +315,20 @@ func TestVersionCatalogClassifiesLightweightAndMalformedWorkflowRefs(t *testing.
 			repositoryFound: true,
 			wantPAT:         true,
 		},
+		{
+			name:         "well-formed unsigned tag requests reapproval",
+			savePAT:      true,
+			refBody:      annotatedRef,
+			tagBody:      workflowTagObjectBody(tagObjectSHA, versionCatalogWorkflowSHA, false, "unsigned"),
+			wantApproval: true,
+		},
+		{
+			name:          "temporary signature verifier failure remains retryable",
+			savePAT:       true,
+			refBody:       annotatedRef,
+			tagBody:       workflowTagObjectBody(tagObjectSHA, versionCatalogWorkflowSHA, false, "gpgverify_unavailable"),
+			wantTransport: true,
+		},
 	}
 
 	for _, test := range tests {
@@ -344,6 +359,9 @@ func TestVersionCatalogClassifiesLightweightAndMalformedWorkflowRefs(t *testing.
 					status := test.tagStatus
 					if status == 0 {
 						status = http.StatusOK
+					}
+					if test.tagBody != "" {
+						return githubResponse(status, test.tagBody, nil), nil
 					}
 					return githubResponse(status, `{"message":"nested tag object unavailable"}`, nil), nil
 				case "/repos/owner/repo":
@@ -387,6 +405,14 @@ func TestVersionCatalogClassifiesLightweightAndMalformedWorkflowRefs(t *testing.
 				var patErr *GithubBuildPATNotConfiguredError
 				if !errors.As(err, &contractErr) || errors.As(err, &approvalErr) || errors.As(err, &patErr) {
 					t.Fatalf("GetAvailableVersions() error = %T %v, want malformed-response classification", err, err)
+				}
+			case test.wantTransport:
+				var transportErr *GithubTransportError
+				if !errors.As(err, &transportErr) || !IsGithubRetryable(err) || IsGithubTerminal(err) {
+					t.Fatalf("GetAvailableVersions() error = %T %v, want retryable verifier failure", err, err)
+				}
+				if got := GithubSafeErrorMessage(err); got != "GitHub provider is unavailable" {
+					t.Fatalf("safe verifier message = %q, want provider-unavailable recovery", got)
 				}
 			case test.wantAPIStatus != 0:
 				var apiErr *GithubAPIError

@@ -1531,9 +1531,10 @@ type workflowTagCandidateOutcome struct {
 // and whose nested object is exactly a commit. Lightweight tags, unverified
 // tags, malformed refs, and missing provider objects all fail closed.
 func (s *GithubBuildConfigService) resolveWorkflowTag(ctx context.Context, config *model.GithubBuildConfig, tag string, enforceSelectorPolicy bool) (WorkflowExecutionIdentity, error) {
+	requestedTag := tag
 	tag, record, err := s.resolveWorkflowTagRef(ctx, config, tag)
 	if err != nil {
-		return WorkflowExecutionIdentity{}, err
+		return WorkflowExecutionIdentity{}, s.classifyWorkflowSelectorError(ctx, config, "refs/tags/"+requestedTag, err)
 	}
 	return s.resolveWorkflowTagIdentity(ctx, config, tag, record, enforceSelectorPolicy)
 }
@@ -1624,20 +1625,14 @@ func (s *GithubBuildConfigService) ResolveWorkflowTag(ctx context.Context, confi
 
 // resolveWorkflowExecution resolves the selected workflow tag for catalog
 // identity. GetAvailableVersions applies the approval gate first; tag-policy
-// collision checks remain at the approval/build boundary.
+// collision checks remain at the approval/build boundary. The shared resolver
+// classifies selector 404s while leaving errors for a resolved tag object intact.
 func (s *GithubBuildConfigService) resolveWorkflowExecution(ctx context.Context, config *model.GithubBuildConfig) (WorkflowExecutionIdentity, error) {
 	ref, err := workflowExecutionRef(config)
 	if err != nil {
 		return WorkflowExecutionIdentity{}, err
 	}
-	tag, record, err := s.resolveWorkflowTagRef(ctx, config, strings.TrimPrefix(ref, "refs/tags/"))
-	if err != nil {
-		return WorkflowExecutionIdentity{}, s.classifyWorkflowSelectorError(ctx, config, ref, err)
-	}
-	// The ref lookup proved the selector and repository exist. A missing
-	// nested tag object keeps its provider classification instead of being
-	// misreported as an approval problem.
-	return s.resolveWorkflowTagIdentity(ctx, config, tag, record, false)
+	return s.resolveWorkflowTag(ctx, config, strings.TrimPrefix(ref, "refs/tags/"), false)
 }
 
 // classifyWorkflowSelectorError turns a missing approved workflow tag into an
@@ -1770,13 +1765,39 @@ func (s *GithubBuildConfigService) resolveListedWorkflowTag(ctx context.Context,
 // fetched object must be the exact listed object, carry an accepted verified
 // signature, and contain a commit.
 func verifiedWorkflowTagIdentity(ref, listedObjectSHA string, tagRecord githubTagObjectRecord) (WorkflowExecutionIdentity, error) {
-	if tagRecord.SHA != listedObjectSHA || !validGithubTagVerification(tagRecord) || tagRecord.Object.Type != "commit" || !validGithubSourceSHA(tagRecord.Object.SHA) {
+	if tagRecord.SHA != listedObjectSHA || tagRecord.Object.Type != "commit" || !validGithubSourceSHA(tagRecord.Object.SHA) {
 		return WorkflowExecutionIdentity{}, &GithubContractError{
 			Operation: "resolve workflow tag object",
 			Cause:     errors.New("workflow tag is not a verified annotated commit tag with an accepted verification reason"),
 		}
 	}
-	return WorkflowExecutionIdentity{Ref: ref, SHA: tagRecord.Object.SHA, VerificationReason: githubVerificationReasonValid, TrustStatus: githubTrustStatusProvider}, nil
+	if validGithubTagVerification(tagRecord) {
+		return WorkflowExecutionIdentity{Ref: ref, SHA: tagRecord.Object.SHA, VerificationReason: githubVerificationReasonValid, TrustStatus: githubTrustStatusProvider}, nil
+	}
+	if tagRecord.Verification.Verified {
+		return WorkflowExecutionIdentity{}, &GithubContractError{
+			Operation: "resolve workflow tag object",
+			Cause:     errors.New("workflow tag is not a verified annotated commit tag with an accepted verification reason"),
+		}
+	}
+	reason := strings.ToLower(strings.TrimSpace(tagRecord.Verification.Reason))
+	switch reason {
+	case "gpgverify_error", "gpgverify_unavailable":
+		return WorkflowExecutionIdentity{}, &GithubTransportError{
+			Operation: "verify workflow tag signature",
+			Cause:     errors.New("signature verification service is unavailable"),
+		}
+	case "unsigned", "expired_key", "not_signing_key", "unknown_signature_type",
+		"no_user", "unverified_email", "bad_email", "unknown_key", "malformed_signature", "invalid":
+		return WorkflowExecutionIdentity{}, &WorkflowRefApprovalError{
+			Reason: "workflow tag signature is not verified",
+		}
+	default:
+		return WorkflowExecutionIdentity{}, &GithubContractError{
+			Operation: "resolve workflow tag object",
+			Cause:     errors.New("workflow tag is not a verified annotated commit tag with an accepted verification reason"),
+		}
+	}
 }
 
 // isWorkflowTagAbortError reports whether a candidate-stage error is a provider
