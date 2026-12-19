@@ -1999,6 +1999,93 @@
   "BuilderDownloadFailed": {
     "One": "下载失败"
   },
+  "BuilderGroupInterface": {
+    "One": "界面"
+  },
+  "BuilderGroupSettingsAccess": {
+    "One": "设置访问"
+  },
+  "BuilderGroupSessionData": {
+    "One": "会话数据"
+  },
+  "BuilderGroupAccessControl": {
+    "One": "访问控制"
+  },
+  "BuilderHidePoweredBy": {
+    "One": "隐藏“Powered by RustDesk”"
+  },
+  "BuilderHideHelpCards": {
+    "One": "隐藏帮助卡片"
+  },
+  "BuilderHideUsernameOnCard": {
+    "One": "隐藏设备卡片上的用户名"
+  },
+  "BuilderMainWindowAlwaysOnTop": {
+    "One": "主窗口置顶"
+  },
+  "BuilderMainWindowAlwaysOnTopHint": {
+    "One": "使主窗口始终位于其他窗口上方。"
+  },
+  "BuilderHideAccountPasswordLogin": {
+    "One": "隐藏账号密码登录"
+  },
+  "BuilderHideGeneralSettings": {
+    "One": "隐藏“常规”设置"
+  },
+  "BuilderHideSecuritySettings": {
+    "One": "隐藏“安全”设置"
+  },
+  "BuilderHideNetworkSettings": {
+    "One": "隐藏“网络”设置"
+  },
+  "BuilderHideServerSettings": {
+    "One": "隐藏“服务器”设置"
+  },
+  "BuilderHideProxySettings": {
+    "One": "隐藏“代理”设置"
+  },
+  "BuilderHideRemotePrinterSettings": {
+    "One": "隐藏“远程打印机”设置"
+  },
+  "BuilderHideWebsocketSettings": {
+    "One": "隐藏“WebSocket”设置"
+  },
+  "BuilderHideStopService": {
+    "One": "隐藏“停止服务”"
+  },
+  "BuilderHideStopServiceHint": {
+    "One": "隐藏“停止服务”操作。"
+  },
+  "BuilderOneWayClipboardRedirection": {
+    "One": "单向剪贴板"
+  },
+  "BuilderOneWayClipboardRedirectionHint": {
+    "One": "剪贴板同步仅允许一个方向。"
+  },
+  "BuilderOneWayFileTransfer": {
+    "One": "单向文件传输"
+  },
+  "BuilderOneWayFileTransferHint": {
+    "One": "文件传输仅允许一个方向。"
+  },
+  "BuilderAllowLogonScreenPassword": {
+    "One": "允许登录屏密码"
+  },
+  "BuilderAllowLogonScreenPasswordHint": {
+    "One": "允许从登录或锁定屏幕发起连接。"
+  },
+  "BuilderDisableChangeId": {
+    "One": "禁止修改 ID"
+  },
+  "BuilderDisableChangeIdHint": {
+    "One": "禁止修改设备 ID。"
+  },
+  "BuilderDisableChangePermanentPassword": {
+    "One": "禁止修改固定密码"
+  },
+  "BuilderDisableChangePermanentPasswordHint": {
+    "One": "禁止修改固定密码。"
+  },
   "GithubBuildPageTitle": {
     "One": "GitHub 构建集成"
   },

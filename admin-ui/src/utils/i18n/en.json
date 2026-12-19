@@ -2115,6 +2115,93 @@
   "BuilderDownloadFailed": {
     "One": "Download failed"
   },
+  "BuilderGroupInterface": {
+    "One": "Interface"
+  },
+  "BuilderGroupSettingsAccess": {
+    "One": "Settings access"
+  },
+  "BuilderGroupSessionData": {
+    "One": "Session data"
+  },
+  "BuilderGroupAccessControl": {
+    "One": "Access control"
+  },
+  "BuilderHidePoweredBy": {
+    "One": "Hide \"Powered by RustDesk\""
+  },
+  "BuilderHideHelpCards": {
+    "One": "Hide help cards"
+  },
+  "BuilderHideUsernameOnCard": {
+    "One": "Hide username on device cards"
+  },
+  "BuilderMainWindowAlwaysOnTop": {
+    "One": "Keep main window on top"
+  },
+  "BuilderMainWindowAlwaysOnTopHint": {
+    "One": "Keeps the main window above other windows."
+  },
+  "BuilderHideAccountPasswordLogin": {
+    "One": "Hide account-password login"
+  },
+  "BuilderHideGeneralSettings": {
+    "One": "Hide General settings"
+  },
+  "BuilderHideSecuritySettings": {
+    "One": "Hide Security settings"
+  },
+  "BuilderHideNetworkSettings": {
+    "One": "Hide Network settings"
+  },
+  "BuilderHideServerSettings": {
+    "One": "Hide Server settings"
+  },
+  "BuilderHideProxySettings": {
+    "One": "Hide Proxy settings"
+  },
+  "BuilderHideRemotePrinterSettings": {
+    "One": "Hide Remote printer settings"
+  },
+  "BuilderHideWebsocketSettings": {
+    "One": "Hide WebSocket settings"
+  },
+  "BuilderHideStopService": {
+    "One": "Hide Stop service"
+  },
+  "BuilderHideStopServiceHint": {
+    "One": "Hides the Stop service action."
+  },
+  "BuilderOneWayClipboardRedirection": {
+    "One": "One-way clipboard"
+  },
+  "BuilderOneWayClipboardRedirectionHint": {
+    "One": "Restricts clipboard synchronization to one direction."
+  },
+  "BuilderOneWayFileTransfer": {
+    "One": "One-way file transfer"
+  },
+  "BuilderOneWayFileTransferHint": {
+    "One": "Restricts file transfer to one direction."
+  },
+  "BuilderAllowLogonScreenPassword": {
+    "One": "Allow logon-screen password"
+  },
+  "BuilderAllowLogonScreenPasswordHint": {
+    "One": "Allows connections from the logon or locked screen."
+  },
+  "BuilderDisableChangeId": {
+    "One": "Disable ID change"
+  },
+  "BuilderDisableChangeIdHint": {
+    "One": "Prevents changing the device ID."
+  },
+  "BuilderDisableChangePermanentPassword": {
+    "One": "Disable permanent password change"
+  },
+  "BuilderDisableChangePermanentPasswordHint": {
+    "One": "Prevents changing the permanent password."
+  },
   "GithubBuildPageTitle": {
     "One": "GitHub Build Integration"
   },

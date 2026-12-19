@@ -129,6 +129,29 @@ type BuildSpec struct {
 	EnableCamera        *bool
 	EnableTerminal      *bool
 
+	// Buildin client options are consumed by the signed custom client config
+	// (KEYS_BUILDIN_SETTINGS in the client fork) rather than by the runtime
+	// settings above; nil keeps the native key absent so the client default
+	// applies.
+	HidePoweredBy                  *bool
+	HideHelpCards                  *bool
+	HideUsernameOnCard             *bool
+	MainWindowAlwaysOnTop          *bool
+	HideAccountPasswordLogin       *bool
+	AllowLogonScreenPassword       *bool
+	OneWayClipboardRedirection     *bool
+	OneWayFileTransfer             *bool
+	DisableChangeID                *bool
+	DisableChangePermanentPassword *bool
+	HideGeneralSettings            *bool
+	HideSecuritySettings           *bool
+	HideNetworkSettings            *bool
+	HideServerSettings             *bool
+	HideProxySettings              *bool
+	HideRemotePrinterSettings      *bool
+	HideWebsocketSettings          *bool
+	HideStopService                *bool
+
 	// stringPresence distinguishes an authored empty string from an omitted
 	// field while keeping the presence bookkeeping internal to the typed
 	// boundary.
@@ -193,6 +216,24 @@ var buildSpecBoolFields = []buildSpecBoolField{
 	{name: "enable_printer", persisted: true, get: func(spec BuildSpec) *bool { return spec.EnablePrinter }, set: func(spec *BuildSpec, value *bool) { spec.EnablePrinter = value }},
 	{name: "enable_camera", persisted: true, get: func(spec BuildSpec) *bool { return spec.EnableCamera }, set: func(spec *BuildSpec, value *bool) { spec.EnableCamera = value }},
 	{name: "enable_terminal", persisted: true, get: func(spec BuildSpec) *bool { return spec.EnableTerminal }, set: func(spec *BuildSpec, value *bool) { spec.EnableTerminal = value }},
+	{name: "hide_powered_by", persisted: true, get: func(spec BuildSpec) *bool { return spec.HidePoweredBy }, set: func(spec *BuildSpec, value *bool) { spec.HidePoweredBy = value }},
+	{name: "hide_help_cards", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideHelpCards }, set: func(spec *BuildSpec, value *bool) { spec.HideHelpCards = value }},
+	{name: "hide_username_on_card", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideUsernameOnCard }, set: func(spec *BuildSpec, value *bool) { spec.HideUsernameOnCard = value }},
+	{name: "main_window_always_on_top", persisted: true, get: func(spec BuildSpec) *bool { return spec.MainWindowAlwaysOnTop }, set: func(spec *BuildSpec, value *bool) { spec.MainWindowAlwaysOnTop = value }},
+	{name: "hide_account_password_login", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideAccountPasswordLogin }, set: func(spec *BuildSpec, value *bool) { spec.HideAccountPasswordLogin = value }},
+	{name: "allow_logon_screen_password", persisted: true, get: func(spec BuildSpec) *bool { return spec.AllowLogonScreenPassword }, set: func(spec *BuildSpec, value *bool) { spec.AllowLogonScreenPassword = value }},
+	{name: "one_way_clipboard_redirection", persisted: true, get: func(spec BuildSpec) *bool { return spec.OneWayClipboardRedirection }, set: func(spec *BuildSpec, value *bool) { spec.OneWayClipboardRedirection = value }},
+	{name: "one_way_file_transfer", persisted: true, get: func(spec BuildSpec) *bool { return spec.OneWayFileTransfer }, set: func(spec *BuildSpec, value *bool) { spec.OneWayFileTransfer = value }},
+	{name: "disable_change_id", persisted: true, get: func(spec BuildSpec) *bool { return spec.DisableChangeID }, set: func(spec *BuildSpec, value *bool) { spec.DisableChangeID = value }},
+	{name: "disable_change_permanent_password", persisted: true, get: func(spec BuildSpec) *bool { return spec.DisableChangePermanentPassword }, set: func(spec *BuildSpec, value *bool) { spec.DisableChangePermanentPassword = value }},
+	{name: "hide_general_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideGeneralSettings }, set: func(spec *BuildSpec, value *bool) { spec.HideGeneralSettings = value }},
+	{name: "hide_security_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideSecuritySettings }, set: func(spec *BuildSpec, value *bool) { spec.HideSecuritySettings = value }},
+	{name: "hide_network_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideNetworkSettings }, set: func(spec *BuildSpec, value *bool) { spec.HideNetworkSettings = value }},
+	{name: "hide_server_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideServerSettings }, set: func(spec *BuildSpec, value *bool) { spec.HideServerSettings = value }},
+	{name: "hide_proxy_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideProxySettings }, set: func(spec *BuildSpec, value *bool) { spec.HideProxySettings = value }},
+	{name: "hide_remote_printer_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideRemotePrinterSettings }, set: func(spec *BuildSpec, value *bool) { spec.HideRemotePrinterSettings = value }},
+	{name: "hide_websocket_settings", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideWebsocketSettings }, set: func(spec *BuildSpec, value *bool) { spec.HideWebsocketSettings = value }},
+	{name: "hide_stop_service", persisted: true, get: func(spec BuildSpec) *bool { return spec.HideStopService }, set: func(spec *BuildSpec, value *bool) { spec.HideStopService = value }},
 }
 
 // NormalizedBuild is the service-owned result consumed by persistence and
@@ -859,6 +900,25 @@ func EncodeCustomTxt(spec BuildSpec) (string, error) {
 		{spec.EnablePrinter, "enable-remote-printer"},
 		{spec.EnableCamera, "enable-camera"},
 		{spec.EnableTerminal, "enable-terminal"},
+		// Buildin options consumed by the client from the signed custom config.
+		{spec.HidePoweredBy, "hide-powered-by-me"},
+		{spec.HideHelpCards, "hide-help-cards"},
+		{spec.HideUsernameOnCard, "hide-username-on-card"},
+		{spec.MainWindowAlwaysOnTop, "main-window-always-on-top"},
+		{spec.HideAccountPasswordLogin, "hide-account-password-login"},
+		{spec.AllowLogonScreenPassword, "allow-logon-screen-password"},
+		{spec.OneWayClipboardRedirection, "one-way-clipboard-redirection"},
+		{spec.OneWayFileTransfer, "one-way-file-transfer"},
+		{spec.DisableChangeID, "disable-change-id"},
+		{spec.DisableChangePermanentPassword, "disable-change-permanent-password"},
+		{spec.HideGeneralSettings, "hide-general-settings"},
+		{spec.HideSecuritySettings, "hide-security-settings"},
+		{spec.HideNetworkSettings, "hide-network-settings"},
+		{spec.HideServerSettings, "hide-server-settings"},
+		{spec.HideProxySettings, "hide-proxy-settings"},
+		{spec.HideRemotePrinterSettings, "hide-remote-printer-settings"},
+		{spec.HideWebsocketSettings, "hide-websocket-settings"},
+		{spec.HideStopService, "hide-stop-service"},
 	} {
 		if field.value != nil {
 			settings[field.key] = yn(*field.value)
@@ -899,27 +959,45 @@ type nativeCustomTxt struct {
 type nativeCustomTxtSettings map[string]string
 
 var nativeCustomTxtSafeSettings = map[string]struct{}{
-	"enable-lan-discovery":             {},
-	"allow-auto-disconnect":            {},
-	"api-server":                       {},
-	"relay-server":                     {},
-	"access-mode":                      {},
-	"approve-mode":                     {},
-	"theme":                            {},
-	"direct-server":                    {},
-	"allow-remove-wallpaper":           {},
-	"allow-remote-config-modification": {},
-	"enable-keyboard":                  {},
-	"enable-clipboard":                 {},
-	"enable-file-transfer":             {},
-	"enable-audio":                     {},
-	"enable-tunnel":                    {},
-	"enable-remote-restart":            {},
-	"enable-record-session":            {},
-	"enable-block-input":               {},
-	"enable-remote-printer":            {},
-	"enable-camera":                    {},
-	"enable-terminal":                  {},
+	"enable-lan-discovery":              {},
+	"allow-auto-disconnect":             {},
+	"api-server":                        {},
+	"relay-server":                      {},
+	"access-mode":                       {},
+	"approve-mode":                      {},
+	"theme":                             {},
+	"direct-server":                     {},
+	"allow-remove-wallpaper":            {},
+	"allow-remote-config-modification":  {},
+	"enable-keyboard":                   {},
+	"enable-clipboard":                  {},
+	"enable-file-transfer":              {},
+	"enable-audio":                      {},
+	"enable-tunnel":                     {},
+	"enable-remote-restart":             {},
+	"enable-record-session":             {},
+	"enable-block-input":                {},
+	"enable-remote-printer":             {},
+	"enable-camera":                     {},
+	"enable-terminal":                   {},
+	"hide-powered-by-me":                {},
+	"hide-help-cards":                   {},
+	"hide-username-on-card":             {},
+	"main-window-always-on-top":         {},
+	"hide-account-password-login":       {},
+	"allow-logon-screen-password":       {},
+	"one-way-clipboard-redirection":     {},
+	"one-way-file-transfer":             {},
+	"disable-change-id":                 {},
+	"disable-change-permanent-password": {},
+	"hide-general-settings":             {},
+	"hide-security-settings":            {},
+	"hide-network-settings":             {},
+	"hide-server-settings":              {},
+	"hide-proxy-settings":               {},
+	"hide-remote-printer-settings":      {},
+	"hide-websocket-settings":           {},
+	"hide-stop-service":                 {},
 }
 
 var nativeCustomTxtPasswordDependentSettings = map[string]struct{}{
