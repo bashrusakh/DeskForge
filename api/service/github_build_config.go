@@ -42,20 +42,17 @@ func (s *GithubBuildConfigService) Get() (*model.GithubBuildConfig, error) {
 		if err := DB.Create(c).Error; err != nil {
 			return nil, err
 		}
-		normalizePersistedWorkflowExecutionRef(c)
 		return c, nil
 	}
-	if err == nil {
-		// Existing installations may still contain the old default "master".
-		// Normalize only known owned representations in memory; unknown/mutable
-		// values remain intact and are rejected by workflowExecutionRef.
-		normalizePersistedWorkflowExecutionRef(c)
-	}
+	// Keep historical selector values intact. workflowExecutionRef rejects
+	// branch selectors; callers use RequireWorkflowRefApproval before catalog
+	// and build operations.
 	return c, err
 }
 
 // Save обновляет только глобальную конфигурацию, разрешённую оператору:
-// repository, PAT и payload key. Branch remains the execution-ref configuration.
+// repository, PAT и payload key. The internal Branch column stores the approved
+// workflow-tag selector and is changed only by ApproveWorkflowTag.
 func (s *GithubBuildConfigService) Save(in *model.GithubBuildConfig) error {
 	if in == nil {
 		return errors.New("GitHub build config is missing")
@@ -711,6 +708,14 @@ func GithubErrorHTTPStatus(err error) (int, bool) {
 	if IsSecretEncryptionConfigurationError(err) {
 		return http.StatusServiceUnavailable, true
 	}
+	var repositoryErr *GithubBuildRepositoryNotConfiguredError
+	if errors.As(err, &repositoryErr) {
+		return http.StatusServiceUnavailable, true
+	}
+	var patErr *GithubBuildPATNotConfiguredError
+	if errors.As(err, &patErr) {
+		return http.StatusServiceUnavailable, true
+	}
 	var validationErr *ClientValidationError
 	if errors.As(err, &validationErr) {
 		return http.StatusBadRequest, true
@@ -794,6 +799,14 @@ func GithubSafeErrorMessage(err error) string {
 	if err == nil {
 		return "GitHub build operation failed"
 	}
+	var repositoryErr *GithubBuildRepositoryNotConfiguredError
+	if errors.As(err, &repositoryErr) {
+		return "Configure the GitHub repository and PAT in GitHub Build settings before loading client versions."
+	}
+	var patErr *GithubBuildPATNotConfiguredError
+	if errors.As(err, &patErr) {
+		return "Save the fine-grained PAT in GitHub Build settings, then select and explicitly approve a verified, protected workflow tag."
+	}
 	var catalogErr *versionCatalogError
 	if errors.As(err, &catalogErr) {
 		if len(catalogErr.failures) == 0 {
@@ -810,7 +823,7 @@ func GithubSafeErrorMessage(err error) string {
 	}
 	var approvalErr *WorkflowRefApprovalError
 	if errors.As(err, &approvalErr) {
-		return "workflow reference approval is required"
+		return "Select and approve a verified, protected workflow tag in GitHub Build settings. Legacy branch selectors are no longer supported."
 	}
 	var capabilityErr *ProductionCapabilityUnavailableError
 	if errors.As(err, &capabilityErr) {

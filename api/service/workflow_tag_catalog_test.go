@@ -609,8 +609,9 @@ func TestListWorkflowTagOptionsRulesetPageLimitStillBounded(t *testing.T) {
 
 // TestListWorkflowTagOptionsPreservesDisabledAndNonMatchingPayloads proves a
 // disabled or non-matching ruleset with malformed payload does not newly reject
-// an otherwise eligible tag. Applicable malformed bypass/visibility metadata
-// still aborts the catalogue, matching the pre-fix stage semantics.
+// an otherwise eligible tag. Applicable malformed metadata remains a provider
+// contract failure; only missing bypass visibility with no saved PAT is routed
+// to the existing PAT-first setup guidance.
 func TestListWorkflowTagOptionsPreservesDisabledAndNonMatchingPayloads(t *testing.T) {
 	objectSHA := hexSHA('a')
 	commitSHA := hexSHA('1')
@@ -618,7 +619,9 @@ func TestListWorkflowTagOptionsPreservesDisabledAndNonMatchingPayloads(t *testin
 	tests := []struct {
 		name        string
 		detail      string
+		token       string
 		wantAbort   bool
+		wantPAT     bool
 		wantOptions int
 	}{
 		{
@@ -644,15 +647,30 @@ func TestListWorkflowTagOptionsPreservesDisabledAndNonMatchingPayloads(t *testin
 			wantAbort: true,
 		},
 		{
-			name: "applicable ruleset with missing visibility aborts",
+			name: "applicable ruleset with missing visibility requests PAT",
 			detail: strings.Replace(protectedRuleset(1, "workflow-"),
 				`"bypass_actors":[],`, "", 1),
-			wantAbort: true,
+			wantPAT: true,
 		},
 		{
-			name: "missing current-user bypass aborts",
+			name: "applicable ruleset with missing current-user bypass requests PAT",
 			detail: strings.Replace(protectedRuleset(1, "workflow-"),
 				`"current_user_can_bypass":"never",`, "", 1),
+			wantPAT: true,
+		},
+		{
+			name: "anonymous applicable ruleset omits both bypass visibility fields",
+			detail: strings.Replace(
+				strings.Replace(protectedRuleset(1, "workflow-"), `"bypass_actors":[],`, "", 1),
+				`"current_user_can_bypass":"never",`, "", 1),
+			wantPAT: true,
+		},
+		{
+			name: "saved PAT with omitted bypass visibility remains a contract failure",
+			detail: strings.Replace(
+				strings.Replace(protectedRuleset(1, "workflow-"), `"bypass_actors":[],`, "", 1),
+				`"current_user_can_bypass":"never",`, "", 1),
+			token:     "github_pat_catalog_test",
 			wantAbort: true,
 		},
 	}
@@ -667,14 +685,34 @@ func TestListWorkflowTagOptionsPreservesDisabledAndNonMatchingPayloads(t *testin
 			h.contents[commitSHA] = testWorkflowFileResponse(windowsWorkflowFilename)
 			h.use(t)
 
-			options, err := (&GithubBuildConfigService{}).ListWorkflowTagOptions(context.Background(), &model.GithubBuildConfig{Repo: "owner/repo"})
+			options, err := (&GithubBuildConfigService{}).ListWorkflowTagOptions(context.Background(), &model.GithubBuildConfig{
+				Repo:  "owner/repo",
+				Token: test.token,
+			})
+			if test.wantPAT {
+				var patErr *GithubBuildPATNotConfiguredError
+				if !errors.As(err, &patErr) || options != nil {
+					t.Fatalf("ListWorkflowTagOptions() = %#v, %T %v, want PAT-first recovery", options, err, err)
+				}
+				if message := GithubSafeErrorMessage(err); !strings.Contains(message, "Save the fine-grained PAT") {
+					t.Fatalf("safe setup message = %q, want actionable PAT-first guidance", message)
+				}
+				return
+			}
 			if test.wantAbort {
 				if err == nil {
 					t.Fatalf("options = %#v, want catalogue abort on applicable malformed ruleset", options)
 				}
 				var contractErr *GithubContractError
-				if !errors.As(err, &contractErr) {
+				var patErr *GithubBuildPATNotConfiguredError
+				if !errors.As(err, &contractErr) || errors.As(err, &patErr) {
 					t.Fatalf("ListWorkflowTagOptions() error = %T %v, want contract abort", err, err)
+				}
+				if test.token != "" {
+					message := GithubSafeErrorMessage(err)
+					if !strings.Contains(message, "Administration: write") || strings.Contains(message, "Save the fine-grained PAT") {
+						t.Fatalf("saved-PAT visibility message = %q, want permission guidance rather than missing-PAT setup", message)
+					}
 				}
 				return
 			}

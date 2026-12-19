@@ -214,11 +214,11 @@ by reading `db_v2.sqlite3`. Treat cross-database consistency questions as
 1. An admin submits a build via `POST /api/admin/custom_build/create`
    (controller [`api/http/controller/admin/custom_build.go`](../api/http/controller/admin/custom_build.go),
    `AdminPrivilege`-gated in [`api/http/router/admin.go`](../api/http/router/admin.go)).
-2. The controller normalizes the specification
-   (`api/service/custom_build_spec.go`), resolves the immutable
-   version/workflow identity, persists a `custom_builds` row with status,
-   and calls `tryGithubDispatch`.
-3. `GithubBuildConfigService.DispatchBuild`
+ 2. The controller normalizes the specification
+    (`api/service/custom_build_spec.go`), resolves the immutable
+    version/workflow identity, persists a `custom_builds` row with status,
+    and calls `tryGithubDispatch`.
+ 3. `GithubBuildConfigService.DispatchBuild`
    ([`api/service/github_build_config.go`](../api/service/github_build_config.go))
    dispatches the fixed per-platform workflow (`rustqs-windows.yml` /
    `rustqs-linux.yml`) in the operator-configured client fork
@@ -227,7 +227,8 @@ by reading `db_v2.sqlite3`. Treat cross-database consistency questions as
    resolved SHA is only passed as the `workflow_sha` input. GitHub does not
    bind the tag to that SHA atomically, so the verified tag check and the tag
    ruleset are compensating controls. DeskForge never builds the client
-   itself.
+   itself. The [Client workflow lifecycle](CLIENT-WORKFLOWS.md) owns the
+   operator-facing ref and release roles.
 4. The controller polls the GitHub run (`pollAndDownloadWithClock`, 30 s
    interval, 90 min deadline), downloads the artifact, and publishes it
    under `/rdgen-data/output/<buildID>/` (`service.BuildOutputDir` in

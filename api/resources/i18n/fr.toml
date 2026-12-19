@@ -183,3 +183,18 @@ other = "Impossible de lire le secret client enregistré. Vérifiez la clé de c
 [OAuthInstallationKeyMissing]
 one = "La clé de chiffrement de l’installation est absente. Restaurez la clé d’origine avant d’enregistrer."
 other = "La clé de chiffrement de l’installation est absente. Restaurez la clé d’origine avant d’enregistrer."
+
+[WorkflowApprovalRequired]
+description = "Action à suivre lorsqu’aucun tag de workflow n’a été explicitement approuvé."
+one = "Dans les paramètres GitHub Build, sélectionnez et approuvez un tag de workflow vérifié et protégé. Les anciens sélecteurs de branche ne sont plus pris en charge."
+other = "Dans les paramètres GitHub Build, sélectionnez et approuvez un tag de workflow vérifié et protégé. Les anciens sélecteurs de branche ne sont plus pris en charge."
+
+[GithubBuildRepositoryNotConfigured]
+description = "Action à suivre lorsque le dépôt de compilation personnalisée n’est pas configuré."
+one = "Configurez le dépôt GitHub et le PAT dans les paramètres GitHub Build avant de charger les versions du client."
+other = "Configurez le dépôt GitHub et le PAT dans les paramètres GitHub Build avant de charger les versions du client."
+
+[GithubBuildPATNotConfigured]
+description = "Action à suivre lorsque la configuration des tags de workflow nécessite un PAT enregistré."
+one = "Enregistrez le PAT à accès fin dans les paramètres GitHub Build, puis sélectionnez et approuvez explicitement un tag de workflow vérifié et protégé."
+other = "Enregistrez le PAT à accès fin dans les paramètres GitHub Build, puis sélectionnez et approuvez explicitement un tag de workflow vérifié et protégé."

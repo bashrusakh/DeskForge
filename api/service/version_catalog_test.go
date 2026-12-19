@@ -19,6 +19,27 @@ import (
 	"gorm.io/gorm"
 )
 
+const versionCatalogWorkflowRef = approvedTestWorkflowRef
+
+var (
+	versionCatalogWorkflowTagObjectSHA = strings.Repeat("d", 40)
+	versionCatalogWorkflowSHA          = strings.Repeat("e", 40)
+)
+
+func withVersionCatalogTransport(t *testing.T, next http.RoundTripper) {
+	t.Helper()
+	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(req.URL.Path, "/git/ref/tags/workflow-v1"):
+			return githubResponse(http.StatusOK, `{"ref":"`+versionCatalogWorkflowRef+`","object":{"sha":"`+versionCatalogWorkflowTagObjectSHA+`","type":"tag"}}`, nil), nil
+		case strings.HasSuffix(req.URL.Path, "/git/tags/"+versionCatalogWorkflowTagObjectSHA):
+			return githubResponse(http.StatusOK, `{"sha":"`+versionCatalogWorkflowTagObjectSHA+`","object":{"sha":"`+versionCatalogWorkflowSHA+`","type":"commit"},"verification":{"verified":true,"reason":"valid"}}`, nil), nil
+		default:
+			return next.RoundTrip(req)
+		}
+	}))
+}
+
 func TestValidateGithubRepoStrictOwnerNameAllowlist(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -74,18 +95,326 @@ func TestResolveVersionWithConfigRejectsInvalidDisplayVersionAsClientValidation(
 	}
 }
 
+func TestVersionCatalogRequiresExplicitWorkflowTagApprovalBeforeProvider(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		ref         string
+		approved    bool
+		provider    bool
+		approvalSHA string
+	}{
+		{name: "fresh empty selector"},
+		{name: "retired rustqs branch", ref: legacyWorkflowExecutionRef},
+		{name: "retired master branch", ref: "master", approved: true, provider: true, approvalSHA: strings.Repeat("a", 40)},
+		{name: "retired full branch ref", ref: "refs/heads/" + legacyWorkflowExecutionRef, approved: true, provider: true, approvalSHA: strings.Repeat("a", 40)},
+		{name: "tag without approval", ref: versionCatalogWorkflowRef},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db := newVersionCatalogDB(t, "owner/repo")
+			if err := db.Model(&model.GithubBuildConfig{}).Where("id = ?", 1).UpdateColumns(map[string]any{
+				"branch":                         test.ref,
+				"workflow_ref_approved":          test.approved,
+				"workflow_ref_provider_verified": test.provider,
+				"workflow_ref_approval_sha":      test.approvalSHA,
+			}).Error; err != nil {
+				t.Fatalf("set workflow selector state: %v", err)
+			}
+			saveVersionCatalogPAT(t)
+
+			var requests int
+			withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				requests++
+				return githubResponse(http.StatusInternalServerError, `{"message":"unexpected provider request"}`, nil), nil
+			}))
+
+			entries, err := (&GithubBuildConfigService{}).GetAvailableVersions(context.Background())
+			var approvalErr *WorkflowRefApprovalError
+			if !errors.As(err, &approvalErr) || entries != nil || requests != 0 {
+				t.Fatalf("GetAvailableVersions() = %#v, %v, requests=%d; want fail-closed approval error before provider access", entries, err, requests)
+			}
+			message := GithubSafeErrorMessage(err)
+			for _, want := range []string{"Select and approve", "verified, protected workflow tag", "Legacy branch selectors"} {
+				if !strings.Contains(message, want) {
+					t.Fatalf("safe approval message %q does not include %q", message, want)
+				}
+			}
+		})
+	}
+}
+
+func TestVersionCatalogWithoutPATExplainsSetupBeforeApproval(t *testing.T) {
+	db := newVersionCatalogDB(t, "owner/repo")
+	if err := db.Model(&model.GithubBuildConfig{}).Where("id = ?", 1).UpdateColumns(map[string]any{
+		"branch":                         "",
+		"workflow_ref_approved":          false,
+		"workflow_ref_provider_verified": false,
+		"workflow_ref_approval_sha":      "",
+	}).Error; err != nil {
+		t.Fatalf("clear workflow approval: %v", err)
+	}
+
+	var requests int
+	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		requests++
+		return githubResponse(http.StatusInternalServerError, `{"message":"unexpected provider request"}`, nil), nil
+	}))
+
+	entries, err := (&GithubBuildConfigService{}).GetAvailableVersions(context.Background())
+	if err == nil || entries != nil || requests != 0 {
+		t.Fatalf("GetAvailableVersions() = %#v, %v, requests=%d; want setup guidance before provider access", entries, err, requests)
+	}
+	var patErr *GithubBuildPATNotConfiguredError
+	if !errors.As(err, &patErr) {
+		t.Fatalf("GetAvailableVersions() error = %T %v, want missing-PAT setup state", err, err)
+	}
+	message := GithubSafeErrorMessage(err)
+	const want = "Save the fine-grained PAT in GitHub Build settings, then select and explicitly approve a verified, protected workflow tag."
+	if message != want {
+		t.Fatalf("safe setup message = %q, want actionable PAT recovery guidance %q", message, want)
+	}
+	for _, forbidden := range []string{"github_pat_", "unexpected provider request", "api.github.com"} {
+		if strings.Contains(message, forbidden) {
+			t.Fatalf("safe setup message leaked %q: %q", forbidden, message)
+		}
+	}
+}
+
+func TestVersionCatalogDoesNotTreatMalformedRepositoryAsMissingPAT(t *testing.T) {
+	db := newVersionCatalogDB(t, "owner/repo")
+	if err := db.Model(&model.GithubBuildConfig{}).Where("id = ?", 1).Update("repo", "owner/repo/extra").Error; err != nil {
+		t.Fatalf("set malformed repository: %v", err)
+	}
+	var requests int
+	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		requests++
+		return githubResponse(http.StatusInternalServerError, `{"message":"unexpected provider request"}`, nil), nil
+	}))
+
+	entries, err := (&GithubBuildConfigService{}).GetAvailableVersions(context.Background())
+	var patErr *GithubBuildPATNotConfiguredError
+	var repositoryErr *GithubBuildRepositoryNotConfiguredError
+	if err == nil || entries != nil || requests != 0 || errors.As(err, &patErr) || errors.As(err, &repositoryErr) {
+		t.Fatalf("GetAvailableVersions() = %#v, %v, requests=%d; want distinct malformed-repository validation", entries, err, requests)
+	}
+	if !strings.Contains(err.Error(), "owner/name") {
+		t.Fatalf("malformed-repository error = %q, want repository-shape validation", err)
+	}
+}
+
+func TestVersionCatalogRejectsWorkflowTagMovedSinceApprovalBeforeReleaseLookup(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		savePAT      bool
+		wantPATError bool
+	}{
+		{name: "missing PAT", wantPATError: true},
+		{name: "saved PAT", savePAT: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			newVersionCatalogDB(t, "owner/repo")
+			if test.savePAT {
+				saveVersionCatalogPAT(t)
+			}
+			const movedWorkflowSHA = "ffffffffffffffffffffffffffffffffffffffff"
+			var releaseRequests int
+			withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				switch {
+				case strings.HasSuffix(req.URL.Path, "/git/ref/tags/workflow-v1"):
+					return githubResponse(http.StatusOK, `{"ref":"`+versionCatalogWorkflowRef+`","object":{"sha":"`+versionCatalogWorkflowTagObjectSHA+`","type":"tag"}}`, nil), nil
+				case strings.HasSuffix(req.URL.Path, "/git/tags/"+versionCatalogWorkflowTagObjectSHA):
+					return githubResponse(http.StatusOK, `{"sha":"`+versionCatalogWorkflowTagObjectSHA+`","object":{"sha":"`+movedWorkflowSHA+`","type":"commit"},"verification":{"verified":true,"reason":"valid"}}`, nil), nil
+				default:
+					releaseRequests++
+					return githubResponse(http.StatusNotFound, `{"message":"unexpected endpoint"}`, nil), nil
+				}
+			}))
+
+			entries, err := (&GithubBuildConfigService{}).GetAvailableVersions(context.Background())
+			if test.wantPATError {
+				var patErr *GithubBuildPATNotConfiguredError
+				if !errors.As(err, &patErr) || entries != nil || releaseRequests != 0 {
+					t.Fatalf("GetAvailableVersions() = %#v, %v, release requests=%d; want PAT setup before re-approval", entries, err, releaseRequests)
+				}
+				message := GithubSafeErrorMessage(err)
+				const want = "Save the fine-grained PAT in GitHub Build settings, then select and explicitly approve a verified, protected workflow tag."
+				if message != want {
+					t.Fatalf("safe stale-approval message = %q, want actionable PAT recovery guidance %q", message, want)
+				}
+				return
+			}
+			var approvalErr *WorkflowRefApprovalError
+			if !errors.As(err, &approvalErr) || entries != nil || releaseRequests != 0 {
+				t.Fatalf("GetAvailableVersions() = %#v, %v, release requests=%d; want moved-tag rejection before catalog lookup", entries, err, releaseRequests)
+			}
+		})
+	}
+}
+
+func TestVersionCatalogClassifiesLightweightAndMalformedWorkflowRefs(t *testing.T) {
+	tagObjectSHA := strings.Repeat("b", 40)
+	commitSHA := strings.Repeat("e", 40)
+	lightweightRef := `{"ref":"` + versionCatalogWorkflowRef + `","object":{"sha":"` + commitSHA + `","type":"commit"}}`
+	annotatedRef := `{"ref":"` + versionCatalogWorkflowRef + `","object":{"sha":"` + tagObjectSHA + `","type":"tag"}}`
+
+	tests := []struct {
+		name            string
+		savePAT         bool
+		refStatus       int
+		refBody         string
+		repositoryFound bool
+		tagStatus       int
+		transportError  bool
+		wantPAT         bool
+		wantApproval    bool
+		wantContract    bool
+		wantAPIStatus   int
+		wantTransport   bool
+	}{
+		{name: "exact lightweight tag without PAT", refBody: lightweightRef, wantPAT: true},
+		{name: "exact lightweight tag with PAT", savePAT: true, refBody: lightweightRef, wantApproval: true},
+		{
+			name:         "wrong ref with commit object is malformed",
+			refBody:      `{"ref":"refs/tags/other","object":{"sha":"` + commitSHA + `","type":"commit"}}`,
+			wantContract: true,
+		},
+		{
+			name:         "unsupported object type is malformed",
+			refBody:      `{"ref":"` + versionCatalogWorkflowRef + `","object":{"sha":"` + commitSHA + `","type":"tree"}}`,
+			wantContract: true,
+		},
+		{
+			name:         "invalid object hash is malformed",
+			refBody:      `{"ref":"` + versionCatalogWorkflowRef + `","object":{"sha":"not-a-sha","type":"commit"}}`,
+			wantContract: true,
+		},
+		{
+			name:          "missing nested annotated object remains provider not-found",
+			savePAT:       true,
+			refBody:       annotatedRef,
+			tagStatus:     http.StatusNotFound,
+			wantAPIStatus: http.StatusNotFound,
+		},
+		{
+			name:          "provider authorization failure remains distinct",
+			savePAT:       true,
+			refStatus:     http.StatusForbidden,
+			refBody:       `{"message":"permission denied"}`,
+			wantAPIStatus: http.StatusForbidden,
+		},
+		{
+			name:           "workflow ref transport failure remains distinct",
+			savePAT:        true,
+			transportError: true,
+			wantTransport:  true,
+		},
+		{
+			name:            "unsupported tag after reachable repository requests approval",
+			refStatus:       http.StatusNotFound,
+			refBody:         `{"message":"tag not found"}`,
+			repositoryFound: true,
+			wantPAT:         true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			newVersionCatalogDB(t, "owner/repo")
+			if test.savePAT {
+				saveVersionCatalogPAT(t)
+			}
+			var releaseRequests int
+			withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				switch req.URL.Path {
+				case "/repos/owner/repo/git/ref/tags/workflow-v1":
+					if test.savePAT && req.Header.Get("Authorization") != "Bearer github_pat_catalog_test" {
+						t.Errorf("workflow ref Authorization = %q, want saved PAT", req.Header.Get("Authorization"))
+					}
+					if !test.savePAT && req.Header.Get("Authorization") != "" {
+						t.Errorf("workflow ref Authorization = %q, want anonymous request", req.Header.Get("Authorization"))
+					}
+					if test.transportError {
+						return nil, errors.New("network unavailable")
+					}
+					status := test.refStatus
+					if status == 0 {
+						status = http.StatusOK
+					}
+					return githubResponse(status, test.refBody, nil), nil
+				case "/repos/owner/repo/git/tags/" + tagObjectSHA:
+					status := test.tagStatus
+					if status == 0 {
+						status = http.StatusOK
+					}
+					return githubResponse(status, `{"message":"nested tag object unavailable"}`, nil), nil
+				case "/repos/owner/repo":
+					if !test.repositoryFound {
+						t.Fatalf("unexpected repository reachability lookup")
+					}
+					return githubResponse(http.StatusOK, `{}`, nil), nil
+				default:
+					if strings.Contains(req.URL.Path, "/releases") {
+						releaseRequests++
+					}
+					t.Fatalf("unexpected workflow catalog request: %s %s", req.Method, req.URL.RequestURI())
+					return nil, nil
+				}
+			}))
+
+			entries, err := (&GithubBuildConfigService{}).GetAvailableVersions(context.Background())
+			if entries != nil || err == nil || releaseRequests != 0 {
+				t.Fatalf("GetAvailableVersions() = %#v, %v, release requests=%d; want classification before release lookup", entries, err, releaseRequests)
+			}
+			switch {
+			case test.wantPAT:
+				var patErr *GithubBuildPATNotConfiguredError
+				if !errors.As(err, &patErr) {
+					t.Fatalf("GetAvailableVersions() error = %T %v, want PAT-first setup", err, err)
+				}
+				if message := GithubSafeErrorMessage(err); !strings.Contains(message, "Save the fine-grained PAT") {
+					t.Fatalf("safe message = %q, want PAT-first recovery", message)
+				}
+			case test.wantApproval:
+				var approvalErr *WorkflowRefApprovalError
+				if !errors.As(err, &approvalErr) {
+					t.Fatalf("GetAvailableVersions() error = %T %v, want explicit approval guidance", err, err)
+				}
+				if message := GithubSafeErrorMessage(err); !strings.Contains(message, "Select and approve") {
+					t.Fatalf("safe message = %q, want explicit approval guidance", message)
+				}
+			case test.wantContract:
+				var contractErr *GithubContractError
+				var approvalErr *WorkflowRefApprovalError
+				var patErr *GithubBuildPATNotConfiguredError
+				if !errors.As(err, &contractErr) || errors.As(err, &approvalErr) || errors.As(err, &patErr) {
+					t.Fatalf("GetAvailableVersions() error = %T %v, want malformed-response classification", err, err)
+				}
+			case test.wantAPIStatus != 0:
+				var apiErr *GithubAPIError
+				if !errors.As(err, &apiErr) || apiErr.StatusCode != test.wantAPIStatus {
+					t.Fatalf("GetAvailableVersions() error = %T %v, want GithubAPIError %d", err, err, test.wantAPIStatus)
+				}
+			case test.wantTransport:
+				var transportErr *GithubTransportError
+				if !errors.As(err, &transportErr) {
+					t.Fatalf("GetAvailableVersions() error = %T %v, want transport classification", err, err)
+				}
+			default:
+				t.Fatalf("test %q has no expected classification", test.name)
+			}
+		})
+	}
+}
+
 func TestVersionCatalogFollowsPaginationAndResolvesConfiguredRepo(t *testing.T) {
 	newVersionCatalogDB(t, "owner/repo-a")
 	sha := strings.Repeat("a", 40)
 	var pathsMu sync.Mutex
 	var paths []string
-	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+	withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		pathsMu.Lock()
 		paths = append(paths, req.URL.RequestURI())
 		pathsMu.Unlock()
 		switch {
-		case req.URL.Path == "/repos/owner/repo-a/git/ref/heads/rustqs/workflows":
-			return githubResponse(http.StatusOK, `{"ref":"refs/heads/rustqs/workflows","object":{"sha":"`+sha+`","type":"commit"}}`, nil), nil
 		case req.URL.Path == "/repos/owner/repo-a/releases" && req.URL.Query().Get("page") == "":
 			return githubResponse(http.StatusOK, `[{"id":7,"tag_name":"offline-assets-1.4.7"},{"id":8,"tag_name":"not-an-assets-release"}]`, http.Header{
 				"Link": []string{`<https://api.github.com/repos/owner/repo-a/releases?per_page=100&page=2>; rel="next"`},
@@ -117,7 +446,7 @@ func TestVersionCatalogFollowsPaginationAndResolvesConfiguredRepo(t *testing.T) 
 	if err != nil {
 		t.Fatalf("resolveVersionWithConfig() error = %v", err)
 	}
-	if identity.Repo != "owner/repo-a" || identity.BuildRef != sha || identity.SourceTag != "1.4.8" || identity.WorkflowRef != defaultWorkflowExecutionRef || identity.WorkflowSHA != sha || identity.AssetsRelease.ID != 9 || len(identity.AssetsRelease.Assets) != len(requiredOfflineAssetNames) {
+	if identity.Repo != "owner/repo-a" || identity.BuildRef != sha || identity.SourceTag != "1.4.8" || identity.WorkflowRef != versionCatalogWorkflowRef || identity.WorkflowSHA != versionCatalogWorkflowSHA || identity.AssetsRelease.ID != 9 || len(identity.AssetsRelease.Assets) != len(requiredOfflineAssetNames) {
 		t.Fatalf("resolved identity = %#v", identity)
 	}
 	pathsMu.Lock()
@@ -133,10 +462,7 @@ func TestVersionCatalogCacheInvalidatesWhenConfiguredRepoChanges(t *testing.T) {
 	db := newVersionCatalogDB(t, "owner/repo-a")
 	sha := strings.Repeat("b", 40)
 	var releaseRequests int32
-	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if strings.HasSuffix(req.URL.Path, "/git/ref/heads/rustqs/workflows") {
-			return githubResponse(http.StatusOK, `{"ref":"refs/heads/rustqs/workflows","object":{"sha":"`+sha+`","type":"commit"}}`, nil), nil
-		}
+	withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(req.URL.Path, "/releases") {
 			atomic.AddInt32(&releaseRequests, 1)
 			return githubResponse(http.StatusOK, `[{"id":1,"tag_name":"offline-assets-1.4.8"}]`, nil), nil
@@ -180,10 +506,8 @@ func TestVersionCatalogSkipsUnverifiableSourceTagButKeepsValidVersions(t *testin
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			newVersionCatalogDB(t, "owner/repo")
-			withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				switch {
-				case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
-					return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
 				case strings.HasSuffix(req.URL.Path, "/releases"):
 					return githubResponse(http.StatusOK, `[{"id":1,"tag_name":"offline-assets-1.4.7"},{"id":2,"tag_name":"offline-assets-1.4.8"}]`, nil), nil
 				case req.URL.Path == "/repos/owner/repo/releases/1":
@@ -209,7 +533,7 @@ func TestVersionCatalogSkipsUnverifiableSourceTagButKeepsValidVersions(t *testin
 			// itself succeeded for another version.
 			_, err = (&GithubBuildConfigService{}).resolveVersionWithConfig(context.Background(),
 				&model.GithubBuildConfig{Repo: "owner/repo"}, "1.4.7",
-				WorkflowExecutionIdentity{Ref: defaultWorkflowExecutionRef, SHA: strings.Repeat("e", 40)})
+				WorkflowExecutionIdentity{Ref: versionCatalogWorkflowRef, SHA: versionCatalogWorkflowSHA})
 			var validationErr *ClientValidationError
 			if !errors.As(err, &validationErr) {
 				t.Fatalf("resolveVersionWithConfig(skipped) error = %T %v, want fail-closed client validation", err, err)
@@ -225,10 +549,8 @@ func TestVersionCatalogLogsSkippedReleaseDiagnosticsWithoutProviderData(t *testi
 	t.Cleanup(func() { Logger = previousLogger })
 
 	newVersionCatalogDB(t, "owner/repo")
-	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+	withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
-		case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
-			return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
 		case strings.HasSuffix(req.URL.Path, "/releases"):
 			return githubResponse(http.StatusOK, `[{"id":1,"tag_name":"offline-assets-1.4.7"},{"id":2,"tag_name":"offline-assets-1.4.8"}]`, nil), nil
 		case req.URL.Path == "/repos/owner/repo/releases/1":
@@ -262,10 +584,8 @@ func TestVersionCatalogLogsSkippedReleaseDiagnosticsWithoutProviderData(t *testi
 
 func TestVersionCatalogSkipsReleaseDeletedAfterListing(t *testing.T) {
 	newVersionCatalogDB(t, "owner/repo")
-	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+	withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
-		case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
-			return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
 		case strings.HasSuffix(req.URL.Path, "/releases"):
 			return githubResponse(http.StatusOK, `[{"id":1,"tag_name":"offline-assets-1.4.7"},{"id":2,"tag_name":"offline-assets-1.4.8"}]`, nil), nil
 		case req.URL.Path == "/repos/owner/repo/releases/1":
@@ -299,10 +619,12 @@ func TestVersionCatalogKeepsProviderFailuresVisible(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			newVersionCatalogDB(t, "owner/repo")
-			withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			saveVersionCatalogPAT(t)
+			withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if got := req.Header.Get("Authorization"); got != "Bearer github_pat_catalog_test" {
+					t.Errorf("provider Authorization = %q, want the saved PAT on provider-backed lookup", got)
+				}
 				switch {
-				case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
-					return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
 				case strings.HasSuffix(req.URL.Path, "/releases"):
 					return githubResponse(http.StatusOK, `[{"id":1,"tag_name":"offline-assets-1.4.7"},{"id":2,"tag_name":"offline-assets-1.4.8"}]`, nil), nil
 				case req.URL.Path == "/repos/owner/repo/releases/1":
@@ -325,14 +647,17 @@ func TestVersionCatalogKeepsProviderFailuresVisible(t *testing.T) {
 			if !errors.As(err, &apiErr) || apiErr.StatusCode != test.status {
 				t.Fatalf("GetAvailableVersions() error = %T %v, want GithubAPIError %d", err, err, test.status)
 			}
+			var patErr *GithubBuildPATNotConfiguredError
+			if errors.As(err, &patErr) {
+				t.Fatalf("provider rejection was misclassified as missing PAT: %T %v", err, err)
+			}
 		})
 	}
 	t.Run("transport failure", func(t *testing.T) {
 		newVersionCatalogDB(t, "owner/repo")
-		withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		saveVersionCatalogPAT(t)
+		withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			switch {
-			case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
-				return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
 			case strings.HasSuffix(req.URL.Path, "/releases"):
 				return githubResponse(http.StatusOK, `[{"id":1,"tag_name":"offline-assets-1.4.7"}]`, nil), nil
 			case req.URL.Path == "/repos/owner/repo/releases/1":
@@ -353,10 +678,8 @@ func TestVersionCatalogKeepsProviderFailuresVisible(t *testing.T) {
 
 func TestVersionCatalogFailsInsteadOfReturningEmptyCatalog(t *testing.T) {
 	newVersionCatalogDB(t, "owner/repo")
-	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+	withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
-		case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
-			return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
 		case strings.HasSuffix(req.URL.Path, "/releases"):
 			return githubResponse(http.StatusOK, `[{"id":1,"tag_name":"offline-assets-1.4.8"}]`, nil), nil
 		case req.URL.Path == "/repos/owner/repo/releases/1":
@@ -391,10 +714,8 @@ func TestVersionCatalogFailsInsteadOfReturningEmptyCatalog(t *testing.T) {
 
 func TestVersionCatalogDistinguishesMissingAssetsReleasesFromFailedCandidates(t *testing.T) {
 	newVersionCatalogDB(t, "owner/repo")
-	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+	withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
-		case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
-			return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
 		case strings.HasSuffix(req.URL.Path, "/releases"):
 			return githubResponse(http.StatusOK, `[{"id":1,"tag_name":"not-an-assets-release"}]`, nil), nil
 		default:
@@ -431,10 +752,8 @@ func TestVersionCatalogSkipsInvalidReleaseAssetsButKeepsValidVersions(t *testing
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			newVersionCatalogDB(t, "owner/repo")
-			withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				switch {
-				case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
-					return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
 				case strings.HasSuffix(req.URL.Path, "/releases"):
 					return githubResponse(http.StatusOK, `[{"id":1,"tag_name":"offline-assets-1.4.7"},{"id":2,"tag_name":"offline-assets-1.4.8"}]`, nil), nil
 				case req.URL.Path == "/repos/owner/repo/releases/1":
@@ -463,10 +782,8 @@ func TestVersionCatalogConcurrentCallsShareOneRefresh(t *testing.T) {
 	newVersionCatalogDB(t, "owner/repo")
 	sha := strings.Repeat("d", 40)
 	var releases, refs int32
-	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+	withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
-		case strings.HasSuffix(req.URL.Path, "/git/ref/heads/rustqs/workflows"):
-			return githubResponse(http.StatusOK, `{"ref":"refs/heads/rustqs/workflows","object":{"sha":"`+strings.Repeat("e", 40)+`","type":"commit"}}`, nil), nil
 		case strings.HasSuffix(req.URL.Path, "/releases"):
 			atomic.AddInt32(&releases, 1)
 			time.Sleep(20 * time.Millisecond)
@@ -520,10 +837,8 @@ func TestVersionCatalogResolvesReleasesWithBoundedConcurrency(t *testing.T) {
 	var windowOnce sync.Once
 	var inFlight, maxInFlight int32
 
-	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+	withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
-		case req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows":
-			return githubResponse(http.StatusOK, testWorkflowBranchRefResponse(strings.Repeat("e", 40)), nil), nil
 		case strings.HasSuffix(req.URL.Path, "/releases"):
 			records := make([]string, 0, releaseCount)
 			for id := 1; id <= releaseCount; id++ {
@@ -595,7 +910,14 @@ func newVersionCatalogDB(t *testing.T, repo string) *gorm.DB {
 	if err := db.AutoMigrate(&model.GithubBuildConfig{}); err != nil {
 		t.Fatalf("migrate GitHub config: %v", err)
 	}
-	if err := db.Create(&model.GithubBuildConfig{IdModel: model.IdModel{Id: 1}, Repo: repo}).Error; err != nil {
+	if err := db.Create(&model.GithubBuildConfig{
+		IdModel:                     model.IdModel{Id: 1},
+		Repo:                        repo,
+		Branch:                      versionCatalogWorkflowRef,
+		WorkflowRefApproved:         true,
+		WorkflowRefProviderVerified: true,
+		WorkflowRefApprovalSHA:      versionCatalogWorkflowSHA,
+	}).Error; err != nil {
 		t.Fatalf("create GitHub config: %v", err)
 	}
 	previousDB := DB
@@ -607,4 +929,16 @@ func newVersionCatalogDB(t *testing.T, repo string) *gorm.DB {
 		_ = sqlDB.Close()
 	})
 	return db
+}
+
+func saveVersionCatalogPAT(t *testing.T) {
+	t.Helper()
+	config, err := (&GithubBuildConfigService{}).Get()
+	if err != nil {
+		t.Fatalf("load GitHub build config: %v", err)
+	}
+	config.Token = "github_pat_catalog_test"
+	if err := (&GithubBuildConfigService{}).Save(config); err != nil {
+		t.Fatalf("save test GitHub PAT: %v", err)
+	}
 }

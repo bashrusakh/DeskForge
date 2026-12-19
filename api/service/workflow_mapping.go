@@ -26,50 +26,28 @@ const (
 	// workflowIdentityGuardMarker is the exact compatibility marker required
 	// in the provider-owned workflow content at the resolved immutable SHA.
 	workflowIdentityGuardMarker = "# deskforge-workflow-identity-guard: v1"
-	// This is retained only for read-only catalog/version health compatibility.
-	// Production approval and dispatch never accept this mutable branch.
-	defaultWorkflowExecutionRef = "rustqs/workflows"
 )
 
-// normalizeKnownWorkflowExecutionRef translates only representations that were
-// used by DeskForge before the workflow selector became application-owned. It
-// deliberately leaves unknown values untouched so workflowExecutionRef can
-// reject them rather than silently expanding repository/workflow ownership.
-func normalizeKnownWorkflowExecutionRef(ref string) string {
-	ref = strings.TrimSpace(ref)
-	switch ref {
-	case "", defaultWorkflowExecutionRef, "refs/heads/" + defaultWorkflowExecutionRef,
-		"master", "refs/heads/master":
-		return defaultWorkflowExecutionRef
-	default:
-		return ref
-	}
-}
-
-func normalizePersistedWorkflowExecutionRef(config *model.GithubBuildConfig) {
-	if config == nil {
-		return
-	}
-	config.Branch = normalizeKnownWorkflowExecutionRef(config.Branch)
-}
-
+// workflowExecutionRef accepts only a fully qualified workflow-tag selector.
+// Callers apply RequireWorkflowRefApproval before catalog or build operations;
+// empty and historical branch selectors are never converted to a moving ref.
 func workflowExecutionRef(config *model.GithubBuildConfig) (string, error) {
 	if config == nil {
 		return "", errors.New("GitHub build config is missing")
 	}
-	ref := normalizeKnownWorkflowExecutionRef(config.Branch)
+	ref := config.Branch
 	if ref == "" {
-		ref = defaultWorkflowExecutionRef
+		return "", &WorkflowRefApprovalError{Reason: "no workflow tag has been selected"}
 	}
-	if !validGithubWorkflowRef(ref) || (ref != defaultWorkflowExecutionRef && !strings.HasPrefix(ref, "refs/tags/")) {
-		return "", fmt.Errorf("configured workflow execution ref %q is invalid", ref)
+	if ref != strings.TrimSpace(ref) {
+		return "", &WorkflowRefApprovalError{Reason: "workflow tag selector is malformed"}
 	}
-	return ref, nil
+	return approvedWorkflowRef(ref)
 }
 
-// WorkflowRefApprovalError means the operator attestation required before a
-// workflow-backed build is persisted or dispatched is missing or invalid.
-// Reason is internal and must not be returned directly by HTTP controllers.
+// WorkflowRefApprovalError means the explicit approval of a verified workflow
+// tag required before catalog access or a build is missing or invalid. Reason
+// is internal and must not be returned directly by HTTP controllers.
 type WorkflowRefApprovalError struct {
 	Reason string
 }
@@ -82,10 +60,8 @@ func (e *WorkflowRefApprovalError) Error() string {
 }
 
 // approvedWorkflowRef validates the deliberately closed operator approval
-// domain. Only a provider-derived fully-qualified tag selector is acceptable;
-// the legacy default branch is intentionally excluded from production policy.
+// domain. Only a provider-derived fully-qualified tag selector is acceptable.
 func approvedWorkflowRef(selector string) (string, error) {
-	selector = strings.TrimSpace(selector)
 	if !strings.HasPrefix(selector, "refs/tags/") || validGithubSourceSHA(selector) || !validGithubWorkflowRef(selector) {
 		return "", &WorkflowRefApprovalError{Reason: "selector is outside the approved workflow reference domain"}
 	}
@@ -95,21 +71,38 @@ func approvedWorkflowRef(selector string) (string, error) {
 	return selector, nil
 }
 
-// RequireWorkflowRefApproval is the shared deployment gate for provider-backed
-// builds. It validates the current selector as well as the persisted approval
-// bit, so malformed or changed compatibility values fail closed.
+// RequireWorkflowRefApproval is the shared gate for provider-backed catalog
+// reads and builds. It validates the repository, selector, and persisted
+// approval; missing credentials are surfaced before a missing approval only
+// when no approved workflow tag is available.
 func (s *GithubBuildConfigService) RequireWorkflowRefApproval(config *model.GithubBuildConfig) error {
-	ref, err := workflowExecutionRef(config)
-	if err != nil {
+	if config == nil {
 		return &WorkflowRefApprovalError{Reason: "configured selector is invalid"}
 	}
-	if config == nil || !config.WorkflowRefApproved || !config.WorkflowRefProviderVerified || !validGithubSourceSHA(config.WorkflowRefApprovalSHA) {
-		return &WorkflowRefApprovalError{Reason: fmt.Sprintf("selector %q has not been approved", ref)}
+	if strings.TrimSpace(config.Repo) == "" {
+		return &GithubBuildRepositoryNotConfiguredError{}
 	}
-	if _, err := approvedWorkflowRef(ref); err != nil {
+	if err := validateGithubRepo(config.Repo); err != nil {
 		return err
 	}
+	ref, err := workflowExecutionRef(config)
+	if err != nil {
+		return workflowApprovalSetupError(config, "configured selector is invalid")
+	}
+	if !config.WorkflowRefApproved || !config.WorkflowRefProviderVerified || !validGithubSourceSHA(config.WorkflowRefApprovalSHA) {
+		return workflowApprovalSetupError(config, fmt.Sprintf("selector %q has not been approved", ref))
+	}
+	if _, err := approvedWorkflowRef(ref); err != nil {
+		return workflowApprovalSetupError(config, err.Error())
+	}
 	return nil
+}
+
+func workflowApprovalSetupError(config *model.GithubBuildConfig, reason string) error {
+	if config != nil && config.Token == "" {
+		return &GithubBuildPATNotConfiguredError{}
+	}
+	return &WorkflowRefApprovalError{Reason: reason}
 }
 
 // WorkflowTagOption is the safe admin-facing representation of a provider
@@ -139,6 +132,9 @@ func (s *GithubBuildConfigService) ApproveWorkflowTag(tag string) (*model.Github
 	config, err := s.Get()
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(config.Repo) == "" {
+		return nil, &GithubBuildRepositoryNotConfiguredError{}
 	}
 	if err := validateGithubRepo(config.Repo); err != nil {
 		return nil, &WorkflowRefApprovalError{Reason: "configured repository is invalid"}
@@ -1567,10 +1563,21 @@ func (s *GithubBuildConfigService) resolveWorkflowTagRef(ctx context.Context, co
 	if err := decodeGithubJSON(resp, "resolve workflow tag", &record); err != nil {
 		return "", githubRefRecord{}, err
 	}
-	if record.Ref != ref || record.Object.Type != "tag" || !validGithubSourceSHA(record.Object.SHA) {
+	if record.Ref != ref || !validGithubSourceSHA(record.Object.SHA) {
 		return "", githubRefRecord{}, &GithubContractError{
 			Operation: "resolve workflow tag",
-			Cause:     errors.New("workflow tag is missing or lightweight"),
+			Cause:     errors.New("workflow tag ref identity is malformed"),
+		}
+	}
+	if record.Object.Type == "commit" {
+		return "", githubRefRecord{}, &WorkflowRefApprovalError{
+			Reason: "workflow tag is lightweight and cannot be approved",
+		}
+	}
+	if record.Object.Type != "tag" {
+		return "", githubRefRecord{}, &GithubContractError{
+			Operation: "resolve workflow tag",
+			Cause:     errors.New("workflow tag ref does not point to an annotated tag object"),
 		}
 	}
 	return tag, record, nil
@@ -1615,70 +1622,30 @@ func (s *GithubBuildConfigService) ResolveWorkflowTag(ctx context.Context, confi
 	return s.resolveWorkflowTag(ctx, config, tag, true)
 }
 
-// resolveWorkflowExecution resolves a workflow ref for read-only catalog
-// identity. Tag-policy collision checks are intentionally performed by the
-// approval/build boundary instead of normal catalog reads.
+// resolveWorkflowExecution resolves the selected workflow tag for catalog
+// identity. GetAvailableVersions applies the approval gate first; tag-policy
+// collision checks remain at the approval/build boundary.
 func (s *GithubBuildConfigService) resolveWorkflowExecution(ctx context.Context, config *model.GithubBuildConfig) (WorkflowExecutionIdentity, error) {
 	ref, err := workflowExecutionRef(config)
 	if err != nil {
 		return WorkflowExecutionIdentity{}, err
 	}
-	if strings.HasPrefix(ref, "refs/tags/") {
-		tag, record, err := s.resolveWorkflowTagRef(ctx, config, strings.TrimPrefix(ref, "refs/tags/"))
-		if err != nil {
-			return WorkflowExecutionIdentity{}, s.classifyWorkflowSelectorError(ctx, config, ref, err)
-		}
-		// The ref lookup proved the selector and repository exist. A missing
-		// nested tag object keeps its provider classification instead of being
-		// misreported as an approval problem.
-		return s.resolveWorkflowTagIdentity(ctx, config, tag, record, false)
-	}
-	lookupRef := ref
-	refPrefix := "heads"
-	expectedRef := "refs/heads/" + ref
-	if strings.HasPrefix(ref, "refs/heads/") {
-		lookupRef = strings.TrimPrefix(ref, "refs/heads/")
-		expectedRef = ref
-	}
-	path, err := githubRepoPath(config.Repo, "/git/ref/"+refPrefix+"/"+lookupRef)
+	tag, record, err := s.resolveWorkflowTagRef(ctx, config, strings.TrimPrefix(ref, "refs/tags/"))
 	if err != nil {
-		return WorkflowExecutionIdentity{}, err
+		return WorkflowExecutionIdentity{}, s.classifyWorkflowSelectorError(ctx, config, ref, err)
 	}
-	resp, err := s.ghReq(ctx, config, http.MethodGet, path, nil, http.StatusOK)
-	if err != nil {
-		return WorkflowExecutionIdentity{}, s.classifyWorkflowSelectorError(ctx, config, ref, fmt.Errorf("resolve workflow execution ref %q: %w", ref, err))
-	}
-	defer resp.Body.Close()
-	var record githubRefRecord
-	if err := decodeGithubJSON(resp, "resolve workflow execution ref", &record); err != nil {
-		return WorkflowExecutionIdentity{}, err
-	}
-	if record.Ref != expectedRef || !validGithubSourceSHA(record.Object.SHA) {
-		return WorkflowExecutionIdentity{}, &GithubContractError{
-			Operation: "resolve workflow execution ref",
-			Cause:     fmt.Errorf("owned ref %q did not resolve to a valid provider object", ref),
-		}
-	}
-	if refPrefix == "heads" {
-		if record.Object.Type != "commit" {
-			return WorkflowExecutionIdentity{}, &GithubContractError{
-				Operation: "resolve workflow execution ref",
-				Cause:     fmt.Errorf("branch %q did not resolve directly to a commit SHA", ref),
-			}
-		}
-		return WorkflowExecutionIdentity{Ref: ref, SHA: record.Object.SHA}, nil
-	}
-	return WorkflowExecutionIdentity{}, &GithubContractError{Operation: "resolve workflow execution", Cause: errors.New("unsupported workflow ref type")}
+	// The ref lookup proved the selector and repository exist. A missing
+	// nested tag object keeps its provider classification instead of being
+	// misreported as an approval problem.
+	return s.resolveWorkflowTagIdentity(ctx, config, tag, record, false)
 }
 
-// classifyWorkflowSelectorError turns a missing provider workflow selector ref
-// into an approval problem: the mutable legacy branch and a deleted approved
-// tag are both remediated by approving a current workflow tag. A 404 on a ref
-// endpoint is ambiguous because GitHub also returns it when the repository is
-// missing or invisible to the PAT, so the selector is only reclassified after a
-// successful repository lookup proves reachability; otherwise the original
-// provider error is preserved. Other provider or transport failures keep their
-// original classification.
+// classifyWorkflowSelectorError turns a missing approved workflow tag into an
+// approval problem. A 404 on a ref endpoint is ambiguous because GitHub also
+// returns it when the repository is missing or invisible to the PAT, so the
+// selector is only reclassified after a successful repository lookup proves
+// reachability; otherwise the original provider error is preserved. Other
+// provider or transport failures keep their original classification.
 func (s *GithubBuildConfigService) classifyWorkflowSelectorError(ctx context.Context, config *model.GithubBuildConfig, ref string, err error) error {
 	if err == nil || !isGithubNotFoundError(err) || config == nil {
 		return err
@@ -1881,6 +1848,9 @@ func (s *GithubBuildConfigService) ListWorkflowTagOptions(ctx context.Context, c
 	if config == nil {
 		return nil, errors.New("GitHub build config is missing")
 	}
+	if strings.TrimSpace(config.Repo) == "" {
+		return nil, &GithubBuildRepositoryNotConfiguredError{}
+	}
 	if err := validateGithubRepo(config.Repo); err != nil {
 		return nil, err
 	}
@@ -1920,6 +1890,12 @@ func (s *GithubBuildConfigService) ListWorkflowTagOptions(ctx context.Context, c
 		// The errgroup records the initiating failure before it cancels
 		// siblings, so a sibling's post-cancellation transport error is never
 		// reported here. Return no partial catalogue.
+		var contractErr *GithubContractError
+		if config.Token == "" &&
+			errors.As(err, &contractErr) &&
+			isGithubRulesetBypassMetadataUnavailable(contractErr) {
+			return nil, &GithubBuildPATNotConfiguredError{}
+		}
 		return nil, err
 	}
 	if !admittedAll {
@@ -1955,9 +1931,6 @@ func (s *GithubBuildConfigService) validateWorkflowRefPolicy(ctx context.Context
 	}
 	if _, err := approvedWorkflowRef(ref); err != nil {
 		return WorkflowExecutionIdentity{}, err
-	}
-	if ref == defaultWorkflowExecutionRef || strings.HasPrefix(ref, "refs/heads/") {
-		return WorkflowExecutionIdentity{}, &WorkflowRefApprovalError{Reason: "mutable workflow branch selectors are not approvable"}
 	}
 	if err := s.verifyProtectedWorkflowTag(ctx, config, strings.TrimPrefix(ref, "refs/tags/")); err != nil {
 		return WorkflowExecutionIdentity{}, err
@@ -2003,6 +1976,22 @@ func (e *GithubProviderConfigurationError) Error() string {
 }
 
 func (e *GithubProviderConfigurationError) Unwrap() error { return e.Cause }
+
+// GithubBuildRepositoryNotConfiguredError marks the initial setup state where
+// the operator has not saved a GitHub repository for client builds.
+type GithubBuildRepositoryNotConfiguredError struct{}
+
+func (*GithubBuildRepositoryNotConfiguredError) Error() string {
+	return "GitHub build repository is not configured"
+}
+
+// GithubBuildPATNotConfiguredError marks an approval setup state that cannot
+// progress until the operator saves a GitHub PAT in GitHub Build settings.
+type GithubBuildPATNotConfiguredError struct{}
+
+func (*GithubBuildPATNotConfiguredError) Error() string {
+	return "GitHub build PAT is not configured"
+}
 
 // ProductionCapabilityUnavailableError means the platform is valid in the
 // typed custom-build domain but its production completion path is not yet

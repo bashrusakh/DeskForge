@@ -18,6 +18,8 @@ import (
 )
 
 const validRustDeskPublicKey = "5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM="
+const legacyWorkflowExecutionRef = "rustqs/workflows"
+const approvedTestWorkflowRef = "refs/tags/workflow-v1"
 
 const testRulesetMetadata = `"name":"workflow-protection","source_type":"Repository","source":"owner/repo","created_at":"2026-08-01T00:00:00Z","updated_at":"2026-08-01T00:00:00Z"`
 
@@ -252,21 +254,18 @@ func TestGithubTagGlobRejectsMalformedUnsupportedAndUnsafeClasses(t *testing.T) 
 	}
 }
 
-func TestResolveWorkflowExecutionResolvesOwnedDefaultRef(t *testing.T) {
-	workflowSHA := strings.Repeat("a", 40)
+func TestResolveWorkflowExecutionRejectsMissingSelectorBeforeProvider(t *testing.T) {
+	var requests int
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.URL.Path != "/repos/owner/repo/git/ref/heads/rustqs/workflows" {
-			return githubResponse(http.StatusNotFound, `{"message":"unexpected endpoint"}`, nil), nil
-		}
-		return githubResponse(http.StatusOK, `{"ref":"refs/heads/rustqs/workflows","object":{"sha":"`+workflowSHA+`","type":"commit"}}`, nil), nil
+		requests++
+		t.Fatalf("unexpected provider request for missing workflow selector: %s %s", req.Method, req.URL.Path)
+		return nil, nil
 	}))
 
 	identity, err := (&GithubBuildConfigService{}).resolveWorkflowExecution(context.Background(), &model.GithubBuildConfig{Repo: "owner/repo"})
-	if err != nil {
-		t.Fatalf("resolveWorkflowExecution() error = %v", err)
-	}
-	if identity.Ref != defaultWorkflowExecutionRef || identity.SHA != workflowSHA {
-		t.Fatalf("workflow execution identity = %#v, want ref %q and SHA %q", identity, defaultWorkflowExecutionRef, workflowSHA)
+	var approvalErr *WorkflowRefApprovalError
+	if !errors.As(err, &approvalErr) || requests != 0 {
+		t.Fatalf("resolveWorkflowExecution() = %#v, %v, requests=%d; want approval error before provider lookup", identity, err, requests)
 	}
 }
 
@@ -277,16 +276,21 @@ func TestResolveWorkflowExecutionClassifiesMissingSelectorAsApprovalRequired(t *
 		status       int
 		repoStatus   int
 		wantApproval bool
+		wantLookups  int
 	}{
-		{name: "missing legacy branch", status: http.StatusNotFound, wantApproval: true},
-		{name: "missing approved tag", selector: "refs/tags/workflow-v1", status: http.StatusNotFound, wantApproval: true},
-		{name: "missing repository", status: http.StatusNotFound, repoStatus: http.StatusNotFound},
-		{name: "unauthorized", status: http.StatusUnauthorized},
-		{name: "provider outage", status: http.StatusInternalServerError},
+		{name: "empty selector", wantApproval: true},
+		{name: "retired branch selector", selector: legacyWorkflowExecutionRef, wantApproval: true},
+		{name: "missing approved tag", selector: approvedTestWorkflowRef, status: http.StatusNotFound, wantApproval: true, wantLookups: 1},
+		{name: "missing repository", selector: approvedTestWorkflowRef, status: http.StatusNotFound, repoStatus: http.StatusNotFound, wantLookups: 1},
+		{name: "unauthorized", selector: approvedTestWorkflowRef, status: http.StatusUnauthorized},
+		{name: "provider outage", selector: approvedTestWorkflowRef, status: http.StatusInternalServerError},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var repoLookups int
 			withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if test.status == 0 {
+					t.Fatalf("unexpected provider request for selector %q: %s %s", test.selector, req.Method, req.URL.Path)
+				}
 				if req.URL.Path == "/repos/owner/repo" {
 					repoLookups++
 					status := test.repoStatus
@@ -306,15 +310,11 @@ func TestResolveWorkflowExecutionClassifiesMissingSelectorAsApprovalRequired(t *
 			// Repository reachability is only probed after a 404 from the ref
 			// lookup; the probe never turns an unreachable repository into an
 			// approval problem.
-			wantLookups := 0
-			if test.status == http.StatusNotFound {
-				wantLookups = 1
-			}
-			if repoLookups != wantLookups {
-				t.Fatalf("repository lookups = %d, want %d", repoLookups, wantLookups)
+			if repoLookups != test.wantLookups {
+				t.Fatalf("repository lookups = %d, want %d", repoLookups, test.wantLookups)
 			}
 			if test.wantApproval {
-				if got := GithubSafeErrorMessage(err); got != "workflow reference approval is required" {
+				if got := GithubSafeErrorMessage(err); !strings.Contains(got, "Select and approve") {
 					t.Fatalf("GithubSafeErrorMessage() = %q, want actionable approval message", got)
 				}
 				return
@@ -374,7 +374,7 @@ func TestResolveWorkflowExecutionRejectsConfiguredSHAAsDispatchSelector(t *testi
 	}
 }
 
-func TestWorkflowRefPolicyRejectsMutableDefaultBeforeProvider(t *testing.T) {
+func TestWorkflowRefPolicyRejectsRetiredBranchBeforeProvider(t *testing.T) {
 	var requests int
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests++
@@ -382,7 +382,7 @@ func TestWorkflowRefPolicyRejectsMutableDefaultBeforeProvider(t *testing.T) {
 		return nil, nil
 	}))
 	_, err := (&GithubBuildConfigService{}).validateWorkflowRefPolicy(context.Background(), &model.GithubBuildConfig{
-		Repo: "fork.example/repo", Branch: defaultWorkflowExecutionRef,
+		Repo: "fork.example/repo", Branch: legacyWorkflowExecutionRef,
 	})
 	var approvalErr *WorkflowRefApprovalError
 	if !errors.As(err, &approvalErr) || requests != 0 {
@@ -390,7 +390,7 @@ func TestWorkflowRefPolicyRejectsMutableDefaultBeforeProvider(t *testing.T) {
 	}
 }
 
-func TestDispatchBuildRejectsLegacyDefaultEvenWhenApprovalBitsAreForged(t *testing.T) {
+func TestDispatchBuildRejectsRetiredBranchEvenWhenApprovalBitsAreForged(t *testing.T) {
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		t.Fatalf("unexpected provider request for forged mutable approval: %s %s", req.Method, req.URL.Path)
 		return nil, nil
@@ -399,7 +399,7 @@ func TestDispatchBuildRejectsLegacyDefaultEvenWhenApprovalBitsAreForged(t *testi
 		Repo:                        "owner/repo",
 		Token:                       "github_pat_test",
 		PayloadKey:                  "payload-key",
-		Branch:                      defaultWorkflowExecutionRef,
+		Branch:                      legacyWorkflowExecutionRef,
 		WorkflowRefApproved:         true,
 		WorkflowRefProviderVerified: true,
 		WorkflowRefApprovalSHA:      strings.Repeat("a", 40),
@@ -1164,6 +1164,20 @@ func TestListWorkflowTagOptionsBoundsPagination(t *testing.T) {
 	}
 }
 
+func TestListWorkflowTagOptionsWithoutRepositoryReturnsSetupErrorBeforeProvider(t *testing.T) {
+	var requests int
+	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		requests++
+		return githubResponse(http.StatusInternalServerError, `{"message":"unexpected provider request"}`, nil), nil
+	}))
+
+	options, err := (&GithubBuildConfigService{}).ListWorkflowTagOptions(context.Background(), &model.GithubBuildConfig{})
+	var repositoryErr *GithubBuildRepositoryNotConfiguredError
+	if !errors.As(err, &repositoryErr) || options != nil || requests != 0 {
+		t.Fatalf("ListWorkflowTagOptions(empty repo) = %#v, %T %v, requests=%d; want repository setup guidance", options, err, err, requests)
+	}
+}
+
 func TestDispatchBuildRejectsMovedWorkflowBeforeDFP1Payload(t *testing.T) {
 	identity := githubVersionIdentity()
 	config := githubConfig()
@@ -1280,26 +1294,29 @@ func TestVerifyWorkflowAvailableAcceptsWorkflowDispatchFormsWithIdentityGuard(t 
 	}
 }
 
-func TestWorkflowExecutionRefNormalizesKnownLegacyValuesAndRejectsMutableValues(t *testing.T) {
+func TestWorkflowExecutionRefAcceptsOnlyFullyQualifiedWorkflowTags(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		ref  string
 		want string
 		err  bool
 	}{
-		{name: "empty", ref: "", want: defaultWorkflowExecutionRef},
-		{name: "legacy master", ref: "master", want: defaultWorkflowExecutionRef},
-		{name: "legacy full master ref", ref: "refs/heads/master", want: defaultWorkflowExecutionRef},
-		{name: "canonical full ref", ref: "refs/heads/" + defaultWorkflowExecutionRef, want: defaultWorkflowExecutionRef},
-		{name: "explicit 40 character sha", ref: strings.Repeat("c", 40), want: strings.Repeat("c", 40)},
-		{name: "explicit 64 character sha", ref: strings.Repeat("d", 64), want: strings.Repeat("d", 64)},
-		{name: "explicit tag selector", ref: "refs/tags/workflow-v1", want: "refs/tags/workflow-v1"},
+		{name: "empty", ref: "", err: true},
+		{name: "legacy workflow branch", ref: legacyWorkflowExecutionRef, err: true},
+		{name: "legacy master", ref: "master", err: true},
+		{name: "legacy full master ref", ref: "refs/heads/master", err: true},
+		{name: "full workflow branch ref", ref: "refs/heads/" + legacyWorkflowExecutionRef, err: true},
+		{name: "explicit 40 character sha", ref: strings.Repeat("c", 40), err: true},
+		{name: "explicit 64 character sha", ref: strings.Repeat("d", 64), err: true},
+		{name: "short tag label", ref: "workflow-v1", err: true},
+		{name: "empty tag", ref: "refs/tags/", err: true},
 		{name: "unknown mutable ref", ref: "main", err: true},
-		{name: "unknown legacy ref", ref: "legacy-ref", err: true},
+		{name: "whitespace-wrapped tag", ref: " " + approvedTestWorkflowRef + " ", err: true},
+		{name: "explicit tag selector", ref: approvedTestWorkflowRef, want: approvedTestWorkflowRef},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got, err := workflowExecutionRef(&model.GithubBuildConfig{Branch: test.ref})
-			if test.err || strings.Contains(test.name, "sha") {
+			if test.err {
 				if err == nil {
 					t.Fatalf("workflowExecutionRef(%q) error = nil, want fail-closed selector rejection", test.ref)
 				}
@@ -1419,7 +1436,7 @@ func TestApproveWorkflowRefRejectsUnmigratedPlaintextSecrets(t *testing.T) {
 	const token = "legacy-github-pat"
 	const payloadKey = "legacy-payload-key"
 	if err := db.Exec(`INSERT INTO github_build_configs (id, repo, branch, workflow_ref_approved, token, payload_key) VALUES (?, ?, ?, ?, ?, ?)`,
-		1, "owner/repo", defaultWorkflowExecutionRef, false, token, payloadKey).Error; err != nil {
+		1, "owner/repo", legacyWorkflowExecutionRef, false, token, payloadKey).Error; err != nil {
 		t.Fatal("seed legacy config")
 	}
 	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -1447,7 +1464,7 @@ func TestApproveWorkflowRefPreservesNewEncryptedSecrets(t *testing.T) {
 	const token = "new-github-pat"
 	const payloadKey = "new-payload-key"
 	if err := db.Create(&model.GithubBuildConfig{
-		IdModel: model.IdModel{Id: 1}, Repo: "owner/repo", Branch: defaultWorkflowExecutionRef,
+		IdModel: model.IdModel{Id: 1}, Repo: "owner/repo", Branch: legacyWorkflowExecutionRef,
 		Token: token, PayloadKey: payloadKey,
 	}).Error; err != nil {
 		t.Fatalf("seed encrypted config: %v", err)
@@ -1495,7 +1512,7 @@ func TestGithubConfigRepoChangePreservesMigratedSecretsAndClearsApproval(t *test
 	const token = "legacy-repo-change-pat"
 	const payloadKey = "legacy-repo-change-key"
 	if err := db.Exec(`INSERT INTO github_build_configs (id, repo, branch, workflow_ref_approved, token, payload_key) VALUES (?, ?, ?, ?, ?, ?)`,
-		1, "owner/old", defaultWorkflowExecutionRef, true, token, payloadKey).Error; err != nil {
+		1, "owner/old", legacyWorkflowExecutionRef, true, token, payloadKey).Error; err != nil {
 		t.Fatal("seed legacy repo config")
 	}
 
@@ -1534,7 +1551,7 @@ func TestGithubBuildConfigSaveClearsWorkflowApprovalWhenRepoChanges(t *testing.T
 		_ = sqlDB.Close()
 	})
 	if err := db.Create(&model.GithubBuildConfig{
-		IdModel: model.IdModel{Id: 1}, Repo: "owner/old", Branch: defaultWorkflowExecutionRef, WorkflowRefApproved: true,
+		IdModel: model.IdModel{Id: 1}, Repo: "owner/old", Branch: legacyWorkflowExecutionRef, WorkflowRefApproved: true,
 	}).Error; err != nil {
 		t.Fatalf("seed approved config: %v", err)
 	}
@@ -1596,7 +1613,7 @@ func TestDispatchBuildRejectsUnapprovedWorkflowBeforeProvider(t *testing.T) {
 	}
 }
 
-func TestGithubBuildConfigGetNormalizesKnownLegacyBranchAtConfigBoundary(t *testing.T) {
+func TestGithubBuildConfigGetPreservesButRejectsRetiredBranchSelector(t *testing.T) {
 	db, sqlDB := newGithubConfigTestDB(t)
 	previousDB := DB
 	DB = db
@@ -1616,19 +1633,25 @@ func TestGithubBuildConfigGetNormalizesKnownLegacyBranchAtConfigBoundary(t *test
 	if err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
-	if config.Branch != defaultWorkflowExecutionRef {
-		t.Fatalf("normalized config branch = %q, want %q", config.Branch, defaultWorkflowExecutionRef)
+	if config.Branch != "master" {
+		t.Fatalf("config branch = %q, want the unchanged retired value master", config.Branch)
+	}
+	if _, err := workflowExecutionRef(config); err == nil {
+		t.Fatal("workflowExecutionRef() accepted the retired master branch")
 	}
 
 	if err := (&GithubBuildConfigService{}).Save(&model.GithubBuildConfig{Repo: "owner/repo"}); err != nil {
-		t.Fatalf("Save() after legacy normalization error = %v", err)
+		t.Fatalf("Save() after retired selector read error = %v", err)
 	}
 	var stored model.GithubBuildConfig
 	if err := db.First(&stored, 1).Error; err != nil {
-		t.Fatalf("reload normalized config: %v", err)
+		t.Fatalf("reload preserved config: %v", err)
 	}
-	if stored.Branch != defaultWorkflowExecutionRef {
-		t.Fatalf("persisted normalized branch = %q, want %q", stored.Branch, defaultWorkflowExecutionRef)
+	if stored.Branch != "master" {
+		t.Fatalf("persisted selector = %q, want unchanged retired value master", stored.Branch)
+	}
+	if _, err := workflowExecutionRef(&stored); err == nil {
+		t.Fatal("workflowExecutionRef() accepted the persisted retired master branch")
 	}
 }
 
