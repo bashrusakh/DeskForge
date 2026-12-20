@@ -25,7 +25,7 @@ fn main() -> ResultType<()> {
     Ok(())
 }
 
-fn args() -> [Arg; 11] {
+fn args() -> [Arg; 12] {
     [
         Arg::new("config")
             .short('c')
@@ -79,6 +79,10 @@ fn args() -> [Arg; 11] {
             .long("require-kx-v1")
             .value_name("Y|N")
             .help("Refuse legacy key-exchange v0 and require clients that support v1"),
+        Arg::new("trusted-proxies")
+            .long("trusted-proxies")
+            .value_name("LIST")
+            .help("Trust X-Real-IP/X-Forwarded-For only from these proxy IPs or CIDRs, separated by comma (default: none)"),
     ]
 }
 
@@ -113,6 +117,7 @@ mod tests {
                 "-",
                 "--must-login=Y",
                 "--require-kx-v1=Y",
+                "--trusted-proxies=127.0.0.1,10.0.0.0/8",
             ])
             .unwrap();
         for (name, value) in [
@@ -127,6 +132,7 @@ mod tests {
             ("key", "-"),
             ("must-login", "Y"),
             ("require-kx-v1", "Y"),
+            ("trusted-proxies", "127.0.0.1,10.0.0.0/8"),
         ] {
             assert_eq!(
                 matches.get_one::<String>(name).map(String::as_str),

@@ -129,6 +129,41 @@ Compose files used for deployment; restarting a container does not reload
 or INI value. To roll back, set `REQUIRE_KX_V1=N` and restart; older clients
 can then connect again. Removing the setting restores the default `Y`.
 
+### Trusted proxy headers
+
+HBBS and HBBR accept `X-Real-IP` (then `X-Forwarded-For`) on WebSocket
+connections only when the connecting peer is a configured trusted proxy. Any
+client can send those headers, so an unlisted peer keeps its real address
+instead of claiming another one. When the peer matches, the header replaces
+only the IP; the connection port is retained.
+
+`TRUSTED_PROXIES` is a comma-separated list of proxy IP addresses or CIDR
+networks, for example `127.0.0.1` or `10.0.0.0/8`. Items are trimmed and empty
+items are ignored; unset or empty (the default) trusts no proxy, so the headers
+are ignored everywhere. Invalid entries, and networks with prefix length 0
+(`0.0.0.0/0`, `::/0`), abort native startup instead of silently trusting
+nothing or everything. IPv4-mapped IPv6 peers match their IPv4 form. HBBS and
+HBBR log the effective list at startup.
+
+Header handling is otherwise unchanged: `X-Real-IP` wins over
+`X-Forwarded-For`, and the selected value must parse as a single IP address;
+otherwise the peer address is kept. Configure only proxies that overwrite
+these headers correctly. A proxy that appends a comma-separated
+`X-Forwarded-For` chain should set `X-Real-IP` or overwrite the header instead.
+
+Deployments using the bundled same-origin WebSocket gateway reach HBBS/HBBR
+from loopback and forward the client address in `X-Real-IP`; set
+`TRUSTED_PROXIES=127.0.0.1` there to preserve real client addresses. The Go API
+resolves that address first, according to `RUSTDESK_API_GIN_TRUST_PROXY`.
+Existing reverse-proxy deployments that relied on the previously unconditional
+headers must configure this list after upgrading.
+
+Precedence follows the other native options: an explicit CLI value
+(`--trusted-proxies`) and, for HBBS, an INI value win over the environment. In
+the environment, the hyphenated `TRUSTED-PROXIES` name wins over the
+`TRUSTED_PROXIES` alias. For the bundled Compose deployment, change `.env` and
+run `docker compose up -d`; direct binary deployments restart HBBS/HBBR.
+
 ### Logging
 
 The Go API writes standard slog text records with a timestamp including
