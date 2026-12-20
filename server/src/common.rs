@@ -8,8 +8,8 @@ use base64::{
 };
 use clap::{parser::ValueSource, Arg, Command};
 use hbb_common::{
-    anyhow::{Context, Result},
-    bail, log,
+    anyhow::{bail, Context, Result},
+    log,
     tokio::io::AsyncWrite,
     ResultType,
 };
@@ -19,7 +19,7 @@ use libsodium_rs::crypto_sign as sign;
 use std::{
     io::prelude::*,
     io::Read,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
     time::{Duration, Instant, SystemTime},
 };
@@ -48,19 +48,72 @@ pub(crate) fn get_expired_time() -> Instant {
         .unwrap_or(now)
 }
 
-#[allow(dead_code)]
-pub(crate) fn test_if_valid_server(host: &str, name: &str) -> ResultType<SocketAddr> {
-    use std::net::ToSocketAddrs;
-    let res = if host.contains(':') {
-        host.to_socket_addrs()?.next().context("")
-    } else {
-        format!("{}:{}", host, 0)
-            .to_socket_addrs()?
-            .next()
-            .context("")
+fn parse_server_port(port: &str) -> ResultType<u16> {
+    // Reject empty, signed, non-numeric and leading-zero (including "0") ports.
+    if port.starts_with('0') || !port.bytes().all(|b| b.is_ascii_digit()) {
+        bail!("invalid port");
+    }
+    port.parse().context("invalid port")
+}
+
+fn is_valid_hostname(host: &str) -> bool {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    let mut last_label = "";
+    for label in host.split('.') {
+        let bytes = label.as_bytes();
+        if label.is_empty()
+            || label.len() > 63
+            || !bytes[0].is_ascii_alphanumeric()
+            || !bytes[bytes.len() - 1].is_ascii_alphanumeric()
+            || !bytes
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        {
+            return false;
+        }
+        last_label = label;
+    }
+    // An all-numeric last label is a malformed IP or a bare port-like value.
+    !last_label.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn validate_server_addr(host: &str) -> ResultType<()> {
+    if host.is_empty() {
+        bail!("empty server address");
+    }
+    if let Some(rest) = host.strip_prefix('[') {
+        let (addr, port) = rest
+            .split_once("]:")
+            .context("invalid bracketed IPv6 address")?;
+        addr.parse::<Ipv6Addr>().context("invalid IPv6 address")?;
+        parse_server_port(port)?;
+        return Ok(());
+    }
+    if host.parse::<Ipv6Addr>().is_ok() {
+        return Ok(());
+    }
+    let host = match host.split_once(':') {
+        Some((host, port)) => {
+            parse_server_port(port)?;
+            host
+        }
+        None => host,
     };
-    if res.is_err() {
-        log::error!("Invalid {} {}: {:?}", name, host, res);
+    if host.parse::<Ipv4Addr>().is_ok() || is_valid_hostname(host) {
+        Ok(())
+    } else {
+        bail!("invalid host")
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn test_if_valid_server(host: &str, name: &str) -> ResultType<()> {
+    let res = validate_server_addr(host);
+    if let Err(err) = &res {
+        log::error!("Invalid {} {}: {}", name, host, err);
     }
     res
 }
@@ -74,6 +127,104 @@ pub(crate) fn get_servers(s: &str, tag: &str) -> Vec<String> {
         .collect();
     log::info!("{}={:?}", tag, servers);
     servers
+}
+
+#[cfg(test)]
+mod server_addr_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_syntactic_server_addresses_without_dns() {
+        // `.invalid` is reserved (RFC 2606) and can never resolve, so accepting
+        // these entries proves validation performs no DNS lookup.
+        for host in [
+            "relay.example.invalid",
+            "relay.example.invalid:21117",
+            "relay.example.invalid.",
+            "relay.example.invalid.:21117",
+            "localhost",
+            "localhost:21117",
+            "192.0.2.1",
+            "192.0.2.1:21117",
+            "2001:db8::1",
+            "[2001:db8::1]:21117",
+            "xn--bcher-kva.example",
+            "xn--bcher-kva.example:21117",
+        ] {
+            assert!(
+                test_if_valid_server(host, "test").is_ok(),
+                "rejected valid server address {host:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hostname_length_boundaries_are_enforced() {
+        let label63 = "a".repeat(63);
+        let max = format!("{label63}.{label63}.{label63}.{}", "a".repeat(61));
+        assert_eq!(max.len(), 253);
+        assert!(test_if_valid_server(&max, "test").is_ok());
+        assert!(test_if_valid_server(&format!("{max}a"), "test").is_err());
+        assert!(test_if_valid_server(&"a".repeat(64), "test").is_err());
+    }
+
+    #[test]
+    fn rejects_malformed_server_addresses() {
+        for host in [
+            "",
+            " ",
+            "   ",
+            "256.0.0.1",
+            "192.0.2.1:0",
+            "relay.example.invalid:080",
+            "relay.example.invalid:65536",
+            "relay.example.invalid:abc",
+            "relay.example.invalid:",
+            "relay.example.invalid:+21117",
+            "http://relay.example.com:21117",
+            "relay.example.com/path",
+            "relay example.com",
+            " relay.example.com",
+            "relay.example.com ",
+            "-relay.example.com",
+            "relay-.example.com",
+            "relay..example.com",
+            ".relay.example.com",
+            "[::1",
+            "[not-an-ip]:21117",
+            "[2001:db8::1]",
+            "12345",
+            ":21117",
+        ] {
+            assert!(
+                test_if_valid_server(host, "test").is_err(),
+                "accepted invalid server address {host:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn get_servers_filters_a_mixed_list() {
+        let servers = get_servers(
+            "relay.example.invalid:21117,192.0.2.1:21117,[2001:db8::1]:21117,bad:0,,",
+            "relay-servers",
+        );
+        assert_eq!(
+            servers,
+            vec![
+                "relay.example.invalid:21117",
+                "192.0.2.1:21117",
+                "[2001:db8::1]:21117",
+            ]
+        );
+    }
+
+    #[test]
+    fn get_servers_keeps_surrounding_whitespace_rejected() {
+        // The Go validator rejects surrounding whitespace; do not trim here.
+        assert!(get_servers(" relay.example.invalid:21117", "relay-servers").is_empty());
+        assert!(get_servers("relay.example.invalid:21117 ", "relay-servers").is_empty());
+    }
 }
 
 #[allow(dead_code)]

@@ -172,9 +172,8 @@ static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
 static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
 
 // A saved relay-servers policy overrides the env/CLI baseline; malformed
-// command arguments fail closed instead of silently falling back. Host
-// formatting and resolution stay delegated to get_servers, matching the Go
-// validator and preserving legacy hostname behavior.
+// command arguments fail closed instead of silently falling back. Host syntax
+// validation stays delegated to get_servers, matching the Go validator.
 fn resolve_startup_relay_servers(
     baseline: &str,
     commands: &[String],
@@ -1960,14 +1959,23 @@ impl RendezvousServer {
     }
 }
 
+// Bare IPv6 must be bracketed before a port is appended; `[addr]:port` and
+// host:port forms already carry one.
+fn relay_check_addr(host: &str) -> String {
+    if host.parse::<Ipv6Addr>().is_ok() {
+        format!("[{host}]:{}", config::RELAY_PORT)
+    } else if !host.contains(':') {
+        format!("{host}:{}", config::RELAY_PORT)
+    } else {
+        host.to_owned()
+    }
+}
+
 async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     let mut futs = Vec::new();
     let rs = Arc::new(Mutex::new(Vec::new()));
     for x in rs0.iter() {
-        let mut host = x.to_owned();
-        if !host.contains(':') {
-            host = format!("{}:{}", host, config::RELAY_PORT);
-        }
+        let host = relay_check_addr(x);
         let rs = rs.clone();
         let x = x.clone();
         futs.push(tokio::spawn(async move {
@@ -3823,6 +3831,25 @@ mod tests {
     }
 
     #[test]
+    fn relay_check_addr_brackets_bare_ipv6() {
+        let port = config::RELAY_PORT;
+        assert_eq!(
+            relay_check_addr("2001:db8::1"),
+            format!("[2001:db8::1]:{port}")
+        );
+        assert_eq!(
+            relay_check_addr("[2001:db8::1]:21117"),
+            "[2001:db8::1]:21117"
+        );
+        assert_eq!(
+            relay_check_addr("relay.example.invalid"),
+            format!("relay.example.invalid:{port}")
+        );
+        assert_eq!(relay_check_addr("192.0.2.1"), format!("192.0.2.1:{port}"));
+        assert_eq!(relay_check_addr("192.0.2.1:21117"), "192.0.2.1:21117");
+    }
+
+    #[test]
     fn saved_relay_servers_override_baseline() {
         let baseline = "127.0.0.1:21117";
         assert_eq!(
@@ -3857,12 +3884,12 @@ mod tests {
                 "accepted malformed startup policy {command}"
             );
         }
-        // A DNS failure must not erase the configured list exposed to the editor.
+        // An unresolvable name must not erase the configured list exposed to
+        // the editor or the parsed list: validation is syntactic, not DNS.
         let commands = vec!["rs 127.0.0.1:21117,unresolved.invalid".to_owned()];
-        let (configured, _) = resolve_startup_relay_servers(baseline, &commands).unwrap();
+        let (configured, servers) = resolve_startup_relay_servers(baseline, &commands).unwrap();
         assert_eq!(configured, "127.0.0.1:21117,unresolved.invalid");
-        // Nonempty hostname syntax is accepted here without DNS-dependent
-        // validation; get_servers retains its existing filtering behavior.
+        assert_eq!(servers, vec!["127.0.0.1:21117", "unresolved.invalid"]);
         for command in ["rs relay.example.org", "relay-servers relay.example.org"] {
             assert!(
                 crate::startup::validate_id_command(command).is_ok(),
