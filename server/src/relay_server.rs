@@ -2,8 +2,9 @@ use crate::command_line::{
     parse_relay_command_bytes, RelayCommand, RelayGrantClass, RelayGrantContext,
 };
 use crate::common::{
-    forwarded_client_addr, get_arg, get_arg_or, parse_trusted_proxies, with_write_stall_timeout,
-    write_console_reply,
+    accept_or_pending, forwarded_client_addr, get_arg, get_arg_or, listen_ws,
+    parse_trusted_proxies, parse_ws_only, with_write_stall_timeout, write_console_reply,
+    WsListener, WsStream,
 };
 use async_speed_limit::Limiter;
 use async_trait::async_trait;
@@ -1314,18 +1315,37 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
         }
     }
     let port: u16 = port.parse()?;
-    log::info!("Listening on tcp :{}", port);
+    let ws_socket = get_arg("ws-socket");
+    let ws_only = parse_ws_only(&get_arg("ws-only"))?;
+    if ws_only {
+        log::info!("WS_ONLY=Y");
+    }
+    if !ws_only {
+        log::info!("Listening on tcp :{}", port);
+    }
     let port2 = port + 2;
-    log::info!("Listening on websocket :{}", port2);
+    if ws_socket.is_empty() {
+        log::info!("Listening on websocket :{}", port2);
+    } else {
+        log::info!("Listening on websocket unix:{}", ws_socket);
+    }
     if let Some(config) = metrics_config {
         metrics::start(metrics::Service::Hbbr, config).await?;
     }
     let main_task = async move {
         loop {
             log::info!("Start");
+            // Open the WS endpoint first so an invalid ws-socket fails before
+            // the relay port opens.
+            let listener2 = listen_ws(&ws_socket, port2).await?;
+            let listener = if ws_only {
+                None
+            } else {
+                Some(listen_any(port).await?)
+            };
             io_loop(
-                listen_any(port).await?,
-                listen_any(port2).await?,
+                listener,
+                listener2,
                 &key,
                 &limiter,
                 &handshakes,
@@ -1852,8 +1872,8 @@ fn is_relay_grant_command(cmd: &[u8]) -> bool {
 }
 
 async fn io_loop(
-    listener: TcpListener,
-    listener2: TcpListener,
+    listener: Option<TcpListener>,
+    listener2: WsListener,
     key: &str,
     limiter: &Limiter,
     handshakes: &Arc<Semaphore>,
@@ -1861,12 +1881,12 @@ async fn io_loop(
 ) {
     loop {
         tokio::select! {
-            res = listener.accept() => {
+            res = accept_or_pending(listener.as_ref()) => {
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
                         metrics::METRICS.hbbr.connections_total.inc();
-                        handle_connection(stream, addr, limiter, key, false, handshakes, trusted_proxies).await;
+                        handle_connection(WsStream::Tcp(stream), addr, limiter, key, false, handshakes, trusted_proxies).await;
                     }
                     Err(err) => {
                        log::error!("listener.accept failed: {}", err);
@@ -1892,7 +1912,7 @@ async fn io_loop(
 }
 
 async fn handle_connection(
-    stream: TcpStream,
+    stream: WsStream,
     addr: SocketAddr,
     limiter: &Limiter,
     key: &str,
@@ -1958,7 +1978,7 @@ async fn handle_connection(
 }
 
 async fn make_pair(
-    stream: TcpStream,
+    stream: WsStream,
     mut addr: SocketAddr,
     key: &str,
     limiter: Limiter,
@@ -4358,7 +4378,7 @@ mod tests {
         let (server, client, addr) = tcp_pair().await;
         let connection = reserve(&admission, addr.ip());
         let task = tokio::spawn(make_pair(
-            server,
+            WsStream::Tcp(server),
             addr,
             "",
             limiter(),
@@ -4402,7 +4422,7 @@ mod tests {
         });
         let (server, client, addr) = tcp_pair().await;
         handle_connection(
-            server,
+            WsStream::Tcp(server),
             addr,
             &limiter(),
             "",
@@ -4418,7 +4438,7 @@ mod tests {
 
         let (server2, mut client2, addr2) = tcp_pair().await;
         handle_connection(
-            server2,
+            WsStream::Tcp(server2),
             addr2,
             &limiter(),
             "",
@@ -4459,7 +4479,7 @@ mod tests {
         let connection = reserve(&admission, socket_ip);
         let trusted = Arc::new(vec![IpNetwork::from(ip("127.0.0.1"))]);
         let task = tokio::spawn(make_pair(
-            server,
+            WsStream::Tcp(server),
             addr,
             "",
             limiter(),
@@ -5559,7 +5579,7 @@ mod tests {
         let mut client = socket.connect(addr).await.unwrap();
         let (stream, peer_addr) = listener.accept().await.unwrap();
         handle_connection(
-            stream,
+            WsStream::Tcp(stream),
             peer_addr,
             &limiter,
             "",

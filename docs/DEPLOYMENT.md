@@ -237,6 +237,58 @@ the environment, the hyphenated `TRUSTED-PROXIES` name wins over the
 `TRUSTED_PROXIES` alias. For the bundled Compose deployment, change `.env` and
 run `docker compose up -d`; direct binary deployments restart HBBS/HBBR.
 
+### Unix socket WebSocket endpoint and WS-only mode
+
+`WS_SOCKET` serves the WebSocket endpoint on a unix socket instead of TCP:
+HBBS normally listens on the ID port + 2 (21118) and HBBR on the relay port + 2
+(21119). This suits a reverse proxy or sandboxed packaging that reaches the
+server over a local socket. Empty (the default) keeps the TCP listener; on
+non-unix platforms a nonempty path stops startup.
+
+The process creates the socket file with its umask (commonly `0755`) and does
+not remove it on exit. At startup a stale socket with no live listener is
+replaced, while a live socket or an existing non-socket file stops startup and
+is left untouched. The directory must be writable by the server process, and a
+reverse proxy running as another user needs matching ownership, mode or group
+on the socket file: connecting requires write permission on it.
+
+Connections accepted on a unix socket have no client IP: `TRUSTED_PROXIES`
+cannot match them, so `X-Real-IP`/`X-Forwarded-For` are ignored there, and each
+connection receives a synthetic address for internal bookkeeping (distinct for
+up to 65,535 concurrent unix connections). Because they share the `0.0.0.0`
+identity, HBBS's `MAX_REGISTER_BURST_PER_IP` and `MAX_NEW_IDS_PER_IP` apply to
+the whole unix-socket deployment as one source; raise them for large
+deployments. Admin views show `0.0.0.0` for these peers.
+
+`WS_ONLY=Y` opens no native TCP/UDP ports at all: HBBS keeps only the
+WebSocket endpoint (no UDP, ID TCP or NAT-test port), and HBBR keeps only its
+WebSocket endpoint (no relay TCP port, so its loopback management console is
+unavailable too). Use it only when every client reaches the server over
+WebSocket: native clients that need TCP/UDP cannot connect. Server messages
+delivered over the UDP socket (for example relay coordination messages to a
+WebSocket peer) are not delivered in WS-only mode; WebSocket clients receive
+messages only through their registered WebSocket sink. `WS_ONLY` accepts `Y`
+or `N` (default `N`), case-insensitive and trimmed; any other value stops
+startup. It is independent of `WS_SOCKET`: without a socket path the WS
+endpoint is the usual TCP port.
+
+Both options target deployments where clients or a reverse proxy reach
+HBBS/HBBR directly; the bundled deployment keeps the TCP WS ports.
+`WS_SOCKET` moves the endpoint away from the port + 2 that the same-origin
+gateway in the API proxies to (`/ws/id`, `/ws/relay`), so the gateway cannot
+reach HBBS/HBBR. `WS_ONLY` also closes the ports the container healthcheck
+probes and the dashboard/server commands use (the NAT-test/console port, ID
+port - 1, and the relay port), so the bundled container becomes unhealthy and
+loses peer counts and server commands.
+
+Precedence follows the other native options: an explicit CLI value
+(`--ws-socket`, `--ws-only`) and, for HBBS, an INI value win over the
+environment; in the environment the hyphenated `WS-SOCKET`/`WS-ONLY` names win
+over the `WS_SOCKET`/`WS_ONLY` aliases. In the bundled single-container
+deployment HBBS and HBBR read the same environment, so one `WS_SOCKET` value
+cannot serve both: set a distinct path per process where it is launched (or
+enable the unix socket for only one of them).
+
 ### Per-IP registration limits
 
 HBBS bounds key registrations per source IP. `MAX_REGISTER_BURST_PER_IP`
