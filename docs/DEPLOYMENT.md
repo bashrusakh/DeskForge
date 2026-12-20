@@ -384,7 +384,7 @@ WebSocket relay traffic and are independent of any commercial license:
 | `RELAY_MAX_PENDING_PAIRS` | 512 | Half-open pairings waiting for their peer |
 | `RELAY_MAX_ACTIVE_PAIRS` | 1024 | Concurrently relaying pairs |
 | `RELAY_MAX_CONNECTIONS_PER_IP` | 128 | Concurrent relay connections per source IP |
-| `RELAY_TRUSTED_PROXIES` | `127.0.0.1,::1` | Comma-separated IPs or CIDRs whose forwarded client-IP headers are trusted |
+| `TRUSTED_PROXIES` | none (empty) | Comma-separated IPs or CIDRs whose forwarded client-IP headers are trusted; shared with HBBS, see [Trusted proxy headers](#trusted-proxy-headers) |
 | `RELAY_ANON_FREE_CHANNELS` | 8 | Shared channel cap of anonymous Free relay pairs when commercial mode is on; `0`/invalid keeps the protective default (never "no cap") |
 | `RELAY_PRO_RESERVED_SHARE` | 0.5 | Largest share of the total relay bandwidth reserved for Pro pairs (0..0.99) |
 
@@ -397,15 +397,16 @@ the relay) and not "zero channels" (it would deny every anonymous relay), so it
 keeps the protective default. The relay connection budget is the
 exception: `RELAY_MAX_CONNECTIONS` and `MAX_RELAY_CONNECTIONS` must be an
 integer within the supported range (at least 2), and an invalid value aborts
-HBBR startup with a diagnostic instead of falling back. This does not apply to
-`RELAY_TRUSTED_PROXIES`: invalid proxy entries (including a zero-length prefix
-such as `0.0.0.0/0`, which would trust every peer) are ignored with a warning,
-and an explicitly empty value trusts no proxy. Excess connections are closed
-immediately and the relay log names the rejected limit (for example
+HBBR startup with a diagnostic instead of falling back. The shared
+`TRUSTED_PROXIES` setting is separate from these numeric limits: unset or empty
+trusts no proxy, and invalid entries (including a zero-length prefix such as
+`0.0.0.0/0`, which would trust every peer) abort startup with a diagnostic.
+Excess connections are closed immediately and the relay log names the
+rejected limit (for example
 `admission rejected: pending cap`); rejection logging is rate-limited (the
 first and every 1000th) so a connection flood cannot flood the log.
 Per-IP identity is the real TCP peer; `X-Real-IP`/`X-Forwarded-For` are honored
-only when the peer matches `RELAY_TRUSTED_PROXIES`. A trusted proxy must
+only when the peer matches `TRUSTED_PROXIES`. A trusted proxy must
 overwrite `X-Real-IP` with the address it observed (and append to
 `X-Forwarded-For`): a client-supplied header is otherwise trusted as if the
 proxy had sent it. The WebSocket upgrade itself
@@ -479,16 +480,16 @@ infrastructure bounds, independent of any commercial license:
 | `HBBS_MAX_PEERS_IN_MEMORY` | 100000 | Entries kept in the in-memory peer cache |
 | `HBBS_MAX_REGISTERED_PEERS` | 0 (unlimited) | Optional cap on persisted registrations; 0 disables it, an invalid value aborts startup |
 | `HBBS_MAX_TRACKED_IPS` | 100000 | Entries kept in each per-IP rate-limit map |
-| `HBBS_TRUSTED_PROXIES` | `127.0.0.1,::1` | Comma-separated IPs or CIDRs whose forwarded client-IP headers are trusted |
+| `TRUSTED_PROXIES` | none (empty) | Comma-separated IPs or CIDRs whose forwarded client-IP headers are trusted; shared with HBBR, see [Trusted proxy headers](#trusted-proxy-headers) |
 
 Positive integers only (`HBBS_MAX_REGISTERED_PEERS` is the exception: 0 means
 unlimited, and an explicitly invalid value aborts startup instead of becoming
 unlimited); a zero or invalid value for a numeric limit logs a warning and
-falls back to its default. Invalid `HBBS_TRUSTED_PROXIES` entries
-(including a zero-length prefix such as `0.0.0.0/0` or `::/0`, which would
-trust every peer) are ignored with a warning; an explicitly empty value trusts
-no proxy. Excess
-connections are closed immediately and the hbbs log names the rejected limit
+falls back to its default. `TRUSTED_PROXIES` is shared with HBBR and is not a
+numeric limit: unset or empty trusts no proxy, and invalid entries (including
+a zero-length prefix such as `0.0.0.0/0` or `::/0`, which would trust every
+peer) abort startup with a diagnostic. Excess connections are closed
+immediately and the hbbs log names the rejected limit
 (for example `admission rejected: per-ip connection cap`); rejection logging
 is rate-limited (the first and every 1000th) so a connection flood cannot
 flood the log. Existing
@@ -498,9 +499,8 @@ connections are never evicted. The loopback admin CLI on the NAT port
 The per-IP default is deliberately generous: hbbs connections are long-lived
 per device, and all devices of a NAT organization share one source address.
 `X-Real-IP` wins over `X-Forwarded-For`, and headers are honored only when the
-TCP peer matches `HBBS_TRUSTED_PROXIES`; `X-Forwarded-For` is read
-right-to-left, skipping trusted proxies, so a client-supplied prefix cannot
-spoof its address and multi-hop values keep the real client. A trusted proxy
+TCP peer matches an entry in `TRUSTED_PROXIES`; the selected value must parse
+as a single IP address, otherwise the peer address is kept. A trusted proxy
 must overwrite `X-Real-IP` with the address it observed (and append to
 `X-Forwarded-For`): a client-supplied header is otherwise trusted as if the
 proxy had sent it. IPv4-mapped IPv6 addresses (for example
