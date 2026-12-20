@@ -14,7 +14,11 @@ use std::{
     collections::HashMap,
     collections::HashSet,
     net::SocketAddr,
-    sync::Arc,
+    ops::Deref,
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -37,7 +41,11 @@ pub(crate) struct PeerInfo {
 
 pub(crate) struct Peer {
     pub(crate) socket_addr: SocketAddr,
+    /// The online predicate of the registration. The eviction sweep must not
+    /// reuse it: a peer can be idle for a punch without being online.
     pub(crate) last_reg_time: Instant,
+    /// Lock-free state shared with the map entry; see [`PeerStamp`].
+    pub(crate) stamp: Arc<PeerStamp>,
     pub(crate) guid: Vec<u8>,
     pub(crate) uuid: Bytes,
     pub(crate) pk: Bytes,
@@ -60,6 +68,7 @@ impl Default for Peer {
         Self {
             socket_addr: "0.0.0.0:0".parse().unwrap(),
             last_reg_time: get_expired_time(),
+            stamp: Default::default(),
             guid: Vec::new(),
             uuid: Bytes::new(),
             pk: Bytes::new(),
@@ -84,13 +93,99 @@ pub(crate) fn is_status_disabled(status: Option<i64>) -> bool {
     !matches!(status, None | Some(0))
 }
 
+/// Current unix time in seconds, the unit of [`PeerStamp::last_access`].
+fn unix_seconds() -> u64 {
+    (hbb_common::get_time() / 1000) as u64
+}
+
 impl Peer {
     pub(crate) fn is_disabled(&self) -> bool {
         is_status_disabled(self.status)
     }
 }
 
-pub(crate) type LockPeer = Arc<RwLock<Peer>>;
+/// The part of a cached peer readable without the peer lock: last access and
+/// the eviction state stamp. Shared between [`Peer`] (updated while its write
+/// lock is held) and [`PeerEntry`] (read by the sweep and fast paths).
+pub(crate) struct PeerStamp {
+    /// Unix seconds of the last access. Targeted operations that use a
+    /// registration refresh it (`get`, `get_or`, `get_pk`, punch/relay
+    /// resolution, rename, `update_addr`, `update_pk`); online-state queries
+    /// (`online_count`, `is_peer_online`, `peers_online_state`) and
+    /// administrative projections deliberately do not, because they scan many
+    /// entries and a monitor would keep every listed id alive forever.
+    pub(crate) last_access: AtomicU64,
+    /// State stamp: bumped by every mutation of the identity, online, status
+    /// or access fields. The sweep re-reads it under the map write lock
+    /// without taking the peer lock, so a peer changed in place after the
+    /// sweep's read is not evicted.
+    pub(crate) generation: AtomicU64,
+}
+
+impl Default for PeerStamp {
+    fn default() -> Self {
+        Self {
+            last_access: AtomicU64::new(unix_seconds()),
+            generation: AtomicU64::new(0),
+        }
+    }
+}
+
+impl PeerStamp {
+    /// Bump the state stamp. Every mutation of the registration, online,
+    /// status or access fields must call it while the peer write lock is held
+    /// (or through [`PeerStamp::touch_access`]).
+    fn mark_changed(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Record an access without the peer lock: `last_access` is the only
+    /// field this may change.
+    pub(crate) fn touch_access(&self) {
+        self.last_access.store(unix_seconds(), Ordering::Relaxed);
+        self.mark_changed();
+    }
+}
+
+/// One cached peer: the locked registration state plus the atomics that the
+/// eviction sweep and read-only fast paths may touch without it.
+///
+/// It derefs to the state lock, so every existing `peer.read()`/`peer.write()`
+/// keeps working, while `peer.stamp` needs no guard.
+pub(crate) struct PeerEntry {
+    state: RwLock<Peer>,
+    pub(crate) stamp: Arc<PeerStamp>,
+}
+
+impl Deref for PeerEntry {
+    type Target = RwLock<Peer>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
+}
+
+impl Default for PeerEntry {
+    fn default() -> Self {
+        let stamp = Arc::new(PeerStamp::default());
+        Self {
+            state: RwLock::new(Peer {
+                stamp: stamp.clone(),
+                ..Default::default()
+            }),
+            stamp,
+        }
+    }
+}
+
+impl PeerEntry {
+    /// Refresh the last access of this cached peer without taking its lock.
+    pub(crate) fn touch_access(&self) {
+        self.stamp.touch_access();
+    }
+}
+
+pub(crate) type LockPeer = Arc<PeerEntry>;
 
 /// Test-only pause between the persisted pre-read and the insert of a new
 /// registration. It lets a test interleave an administrative lifecycle
@@ -123,9 +218,47 @@ pub(crate) struct PeerMap {
     map: Arc<RwLock<HashMap<String, LockPeer>>>,
     // Serializes registrations per id; see `lock_registration`.
     registration_locks: Arc<Mutex<RegistrationLocks>>,
+    // Rotating start of the eviction sweep window; see `sweep`.
+    sweep_cursor: Arc<AtomicUsize>,
     pub(crate) db: database::Database,
     #[cfg(test)]
     pre_read_pause: Arc<std::sync::Mutex<Option<PreReadPause>>>,
+}
+
+/// How many cached peers one sweep may process: peer locks and cloned
+/// entries are bounded by this, not by the map size.
+pub(crate) const PEER_SWEEP_BATCH: usize = 1000;
+
+/// How many map entries one sweep may inspect while selecting its candidates.
+/// The selection rotates, so a full pass over a larger map takes several
+/// sweeps instead of holding the read lock over the whole map.
+pub(crate) const PEER_SWEEP_SCAN_BUDGET: usize = 100_000;
+
+/// How often HBBS sweeps the peer cache.
+pub(crate) const PEER_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Minimum idle age before a sweep may evict a cached registration. The
+/// database is authoritative and reloads it on demand.
+///
+/// This is not a residency bound. The sweep rotates through a bounded scan,
+/// so a full pass over a large map can take many sweeps; and an entry is kept
+/// while it is online no matter how old its access is. The memory bound is
+/// therefore "one entry per registered id plus rate-limited placeholders",
+/// not a hard cap: no cap that always keeps online peers exists, because an
+/// online registration must stay cached to answer punches.
+pub(crate) const PEER_TTL: Duration = Duration::from_secs(600);
+
+/// Minimum idle age before a sweep may evict an unused placeholder. It
+/// carries no persisted state and a refused registration leaves one behind,
+/// so it expires sooner than a registration.
+pub(crate) const PEER_PLACEHOLDER_TTL: Duration = Duration::from_secs(60);
+
+/// One eviction candidate: the map key and allocation seen during the scan,
+/// plus its state stamp at that moment.
+struct SweepCandidate {
+    id: String,
+    peer: LockPeer,
+    generation: u64,
 }
 
 impl PeerMap {
@@ -134,6 +267,7 @@ impl PeerMap {
         Self {
             map: Default::default(),
             registration_locks: Default::default(),
+            sweep_cursor: Default::default(),
             db,
             pre_read_pause: Default::default(),
         }
@@ -193,6 +327,7 @@ impl PeerMap {
         let pm = Self {
             map: Default::default(),
             registration_locks: Default::default(),
+            sweep_cursor: Default::default(),
             db: database::Database::new(&db).await?,
             #[cfg(test)]
             pre_read_pause: Default::default(),
@@ -206,6 +341,7 @@ impl PeerMap {
         Self {
             map: Default::default(),
             registration_locks: Default::default(),
+            sweep_cursor: Default::default(),
             db,
             pre_read_pause: Default::default(),
         }
@@ -232,6 +368,7 @@ impl PeerMap {
             Ok(None) => {}
             Err(err) => log::error!("db.get_peer({}) failed: {}", id, err),
         }
+        peer.stamp.mark_changed();
     }
 
     /// Refresh one cached peer's `status` within its bound.
@@ -275,6 +412,7 @@ impl PeerMap {
             if p.guid == guid {
                 p.status = status;
                 p.status_checked = Instant::now();
+                p.stamp.mark_changed();
             }
         }
     }
@@ -314,6 +452,126 @@ impl PeerMap {
                 map.remove(&id);
             }
         }
+    }
+
+    /// Refresh one cached peer's last access so the eviction sweep keeps it.
+    /// Only the peer's atomics change, so no lock is taken.
+    pub(crate) fn touch(&self, peer: &LockPeer) {
+        peer.touch_access();
+    }
+
+    /// Evict up to `batch` cached peers that are offline and have been unused
+    /// for their TTL ([`PEER_TTL`], or [`PEER_PLACEHOLDER_TTL`] for a peer with
+    /// no persisted identity). Returns how many entries were removed.
+    ///
+    /// The map lock is never held while a peer lock is awaited: the candidate
+    /// window is snapshotted under the read lock and released first, so a peer
+    /// lock held by a slow registration cannot stall map access. An entry is
+    /// removed only when the map still holds the same allocation
+    /// (`Arc::ptr_eq`) and its state stamp is unchanged, so a peer reloaded,
+    /// renamed or re-registered in place meanwhile is not removed.
+    ///
+    /// The window rotates across sweeps and is capped by
+    /// [`PEER_SWEEP_SCAN_BUDGET`], so a permanently online population in front
+    /// of the map cannot starve the rest of the cache and the read lock is
+    /// never held over an unbounded scan.
+    pub(crate) async fn sweep(&self, online_timeout_ms: u128, batch: usize) -> usize {
+        let stale = self
+            .sweep_candidates(online_timeout_ms, batch, PEER_SWEEP_SCAN_BUDGET)
+            .await;
+        self.evict_candidates(stale).await
+    }
+
+    /// Select up to `batch` eviction candidates by scanning at most
+    /// `scan_budget` map entries from the rotation cursor (wrapping once).
+    ///
+    /// `last_access` is read atomically first, so only entries idle for at
+    /// least the shortest TTL take a peer read lock. The state stamp is read
+    /// under that lock and travels with the candidate for the removal phase.
+    async fn sweep_candidates(
+        &self,
+        online_timeout_ms: u128,
+        batch: usize,
+        scan_budget: usize,
+    ) -> Vec<SweepCandidate> {
+        let now = unix_seconds();
+        let mut snapshot = Vec::new();
+        {
+            let map = self.map.read().await;
+            let len = map.len();
+            if len == 0 || batch == 0 || scan_budget == 0 {
+                return Vec::new();
+            }
+            let batch = batch.min(len);
+            let scan = scan_budget.min(len);
+            // A partial window advances by its whole span; a full window
+            // advances by the processed batch so the selection still rotates.
+            let step = if scan < len { scan } else { batch };
+            let start = self.sweep_cursor.fetch_add(step, Ordering::Relaxed) % len;
+            // Positions are relative to the cursor and wrap once. std HashMap
+            // has no positional access, so reaching the cursor costs O(start)
+            // pointer steps, but nothing is allocated and at most `scan`
+            // entries are inspected.
+            for (id, peer) in map.iter().skip(start).chain(map.iter()).take(scan) {
+                if snapshot.len() == batch {
+                    break;
+                }
+                if now.saturating_sub(peer.stamp.last_access.load(Ordering::Relaxed))
+                    < PEER_PLACEHOLDER_TTL.as_secs()
+                {
+                    continue;
+                }
+                snapshot.push((id.clone(), peer.clone()));
+            }
+        }
+        // Peer locks are taken with the map lock released.
+        let mut stale = Vec::new();
+        for (id, peer) in snapshot {
+            let (expired, generation) = {
+                let p = peer.read().await;
+                let ttl = if p.guid.is_empty() {
+                    PEER_PLACEHOLDER_TTL
+                } else {
+                    PEER_TTL
+                };
+                (
+                    !is_online(&p, online_timeout_ms)
+                        && now.saturating_sub(peer.stamp.last_access.load(Ordering::Relaxed))
+                            >= ttl.as_secs(),
+                    peer.stamp.generation.load(Ordering::Acquire),
+                )
+            };
+            if expired {
+                stale.push(SweepCandidate {
+                    id,
+                    peer,
+                    generation,
+                });
+            }
+        }
+        stale
+    }
+
+    /// Remove the candidates that are still the map's allocation and have not
+    /// changed since their read. The state stamp is re-read under the map
+    /// write lock without a peer lock or an await.
+    async fn evict_candidates(&self, stale: Vec<SweepCandidate>) -> usize {
+        if stale.is_empty() {
+            return 0;
+        }
+        let mut removed = 0;
+        let mut map = self.map.write().await;
+        for candidate in stale {
+            let unchanged = map.get(&candidate.id).is_some_and(|current| {
+                Arc::ptr_eq(current, &candidate.peer)
+                    && current.stamp.generation.load(Ordering::Acquire) == candidate.generation
+            });
+            if unchanged {
+                map.remove(&candidate.id);
+                removed += 1;
+            }
+        }
+        removed
     }
 
     /// Record `last_seen` for a persisted registration at the current time.
@@ -431,6 +689,7 @@ impl PeerMap {
                     w.info = info;
                     w.socket_addr = addr;
                     w.last_reg_time = Instant::now();
+                    w.stamp.touch_access();
                     Self::reserve_last_seen(&mut w)
                 };
                 if let Some(now) = touch {
@@ -509,6 +768,7 @@ impl PeerMap {
                             w.info = info;
                             w.socket_addr = addr;
                             w.last_reg_time = Instant::now();
+                            w.stamp.touch_access();
                             Self::reserve_last_seen(&mut w)
                         };
                         if let Some(now) = touch {
@@ -620,6 +880,7 @@ impl PeerMap {
                     w.status_checked = Instant::now();
                     w.info = info;
                     w.last_reg_time = Instant::now();
+                    w.stamp.touch_access();
                     Self::reserve_last_seen(&mut w)
                 };
                 if let Some(now) = touch {
@@ -654,6 +915,7 @@ impl PeerMap {
                             w.pk.clear();
                             w.status = None;
                             w.status_checked = get_expired_time();
+                            w.stamp.mark_changed();
                         }
                         self.insert_registration(&id, peer, addr, uuid, pk, info, info_str, policy)
                             .await
@@ -704,6 +966,7 @@ impl PeerMap {
                 w.info = old_info.clone();
                 w.status = status;
                 w.status_checked = Instant::now();
+                w.stamp.mark_changed();
                 NOT_SUPPORT
             }
             Ok(database::UpdatePkOutcome::NotFound) => {
@@ -721,10 +984,12 @@ impl PeerMap {
                         w.status = row.status;
                         w.status_checked = Instant::now();
                         w.info = serde_json::from_str(&row.info).unwrap_or_default();
+                        w.stamp.mark_changed();
                     }
                     None => {
                         w.pk = new_pk.clone();
                         w.info = new_info.clone();
+                        w.stamp.mark_changed();
                     }
                 }
                 SERVER_ERROR
@@ -737,6 +1002,7 @@ impl PeerMap {
                 let mut w = peer.write().await;
                 w.pk = new_pk.clone();
                 w.info = new_info.clone();
+                w.stamp.mark_changed();
                 SERVER_ERROR
             }
         }
@@ -765,6 +1031,9 @@ impl PeerMap {
             }
         };
         let mut w = old_peer.write().await;
+        // Any rename attempt used this registration; refresh before the
+        // identity decision so failures count as an access too.
+        w.stamp.touch_access();
         if w.guid.is_empty() || w.uuid.as_ref() != uuid.as_ref() {
             log::warn!("rename {} -> {}: identity mismatch", old_id, new_id);
             return SERVER_ERROR;
@@ -926,6 +1195,9 @@ impl PeerMap {
     #[inline]
     pub(crate) async fn get(&self, id: &str) -> ResultType<Option<LockPeer>> {
         if let Some(p) = self.map.read().await.get(id).cloned() {
+            // A cache hit is an access: only the peer's atomics change, so
+            // this needs no peer lock.
+            p.touch_access();
             return Ok(Some(p));
         }
         let Some(peer) = self.load(id).await? else {
@@ -940,15 +1212,20 @@ impl PeerMap {
         let Some(v) = self.db.get_peer(id).await? else {
             return Ok(None);
         };
-        Ok(Some(Arc::new(RwLock::new(Peer {
-            guid: v.guid,
-            uuid: v.uuid.into(),
-            pk: v.pk.into(),
-            status: v.status,
-            status_checked: Instant::now(),
-            info: serde_json::from_str::<PeerInfo>(&v.info).unwrap_or_default(),
-            ..Default::default()
-        }))))
+        let stamp = Arc::new(PeerStamp::default());
+        Ok(Some(Arc::new(PeerEntry {
+            state: RwLock::new(Peer {
+                guid: v.guid,
+                uuid: v.uuid.into(),
+                pk: v.pk.into(),
+                status: v.status,
+                status_checked: Instant::now(),
+                stamp: stamp.clone(),
+                info: serde_json::from_str::<PeerInfo>(&v.info).unwrap_or_default(),
+                ..Default::default()
+            }),
+            stamp,
+        })))
     }
 
     /// Publish one database-loaded peer.
@@ -1018,7 +1295,9 @@ impl PeerMap {
     }
 
     // The map also contains cached offline peers and unregistered placeholders.
-    // Count only persisted registrations that are still fresh.
+    // Count only persisted registrations that are still fresh. This aggregate
+    // scan deliberately does not refresh `last_access`: a monitor polling it
+    // would otherwise keep every cached peer alive forever.
     pub(crate) async fn online_count(&self, timeout_ms: u128) -> usize {
         let peers: Vec<_> = self.map.read().await.values().cloned().collect();
         let mut count = 0;
@@ -1081,6 +1360,7 @@ mod tests {
         let pm = PeerMap {
             map: Default::default(),
             registration_locks: Default::default(),
+            sweep_cursor: Default::default(),
             db,
             pre_read_pause: Default::default(),
         };
@@ -1937,6 +2217,341 @@ mod tests {
         drop(sweep);
         assert!(pm.get_in_memory("111111111").await.is_none());
         assert!(pm.get_in_memory("222222222").await.is_some());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Age one cached peer past `access` and off the online window by
+    /// `registration`.
+    async fn age_peer(peer: &LockPeer, access: Duration, registration: Duration) {
+        peer.stamp.last_access.store(
+            unix_seconds().saturating_sub(access.as_secs()),
+            Ordering::Relaxed,
+        );
+        peer.write().await.last_reg_time = Instant::now() - registration;
+    }
+
+    #[tokio::test]
+    async fn sweep_evicts_an_idle_offline_registration() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-sweep");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        age_peer(
+            &peer,
+            PEER_TTL + Duration::from_secs(1),
+            Duration::from_secs(31),
+        )
+        .await;
+        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 1);
+        assert!(pm.get_in_memory("123456789").await.is_none());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sweep_keeps_an_online_registration() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-sweep");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        // Old access, but the registration itself is fresh: online.
+        peer.stamp.last_access.store(
+            unix_seconds().saturating_sub((PEER_TTL + Duration::from_secs(1)).as_secs()),
+            Ordering::Relaxed,
+        );
+        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 0);
+        assert!(pm.get_in_memory("123456789").await.is_some());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sweep_keeps_a_freshly_used_offline_registration() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-sweep");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        age_peer(
+            &peer,
+            PEER_TTL + Duration::from_secs(1),
+            Duration::from_secs(31),
+        )
+        .await;
+        pm.touch(&peer);
+        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 0);
+        assert!(pm.get_in_memory("123456789").await.is_some());
+        // Once the touch ages out the entry is evicted.
+        age_peer(
+            &peer,
+            PEER_TTL + Duration::from_secs(1),
+            Duration::from_secs(31),
+        )
+        .await;
+        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 1);
+        assert!(pm.get_in_memory("123456789").await.is_none());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sweep_expires_placeholders_sooner_than_registrations() {
+        let (pm, path) = test_peer_map().await;
+        let placeholder = pm.get_or("987654321").await.unwrap();
+        assert!(placeholder.read().await.guid.is_empty());
+        placeholder.stamp.last_access.store(
+            unix_seconds()
+                .saturating_sub((PEER_PLACEHOLDER_TTL + Duration::from_secs(1)).as_secs()),
+            Ordering::Relaxed,
+        );
+        let uuid = Bytes::from_static(b"uuid-sweep");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let registered = pm.get_in_memory("123456789").await.unwrap();
+        age_peer(
+            &registered,
+            PEER_PLACEHOLDER_TTL + Duration::from_secs(1),
+            Duration::from_secs(31),
+        )
+        .await;
+        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 1);
+        assert!(pm.get_in_memory("987654321").await.is_none());
+        assert!(pm.get_in_memory("123456789").await.is_some());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sweep_reload_preserves_the_registration_and_is_not_online() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-reload");
+        let pk = Bytes::from_static(b"pk-reload");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let row = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        age_peer(
+            &peer,
+            PEER_TTL + Duration::from_secs(1),
+            Duration::from_secs(31),
+        )
+        .await;
+        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 1);
+        assert!(pm.get_in_memory("123456789").await.is_none());
+        // A later get reloads the persisted registration instead of losing it.
+        let reloaded = pm.get("123456789").await.unwrap().unwrap();
+        {
+            let p = reloaded.read().await;
+            assert_eq!(p.guid, row.guid);
+            assert_eq!(p.uuid, Bytes::from(row.uuid));
+            assert_eq!(p.pk, Bytes::from(row.pk));
+            assert!(!is_online(&p, 30_000));
+        }
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The sweep must release the map lock before waiting for a peer lock, or
+    /// a slow registration holding a peer lock would stall every map access.
+    #[tokio::test]
+    async fn sweep_releases_the_map_before_waiting_on_a_peer() {
+        use hbb_common::tokio::time::timeout;
+
+        let (pm, path) = test_peer_map().await;
+        let pk = Bytes::from_static(b"pk");
+        register(
+            &pm,
+            "111111111",
+            &Bytes::from_static(b"uuid-a"),
+            &pk,
+            "127.0.0.1:1000",
+            "127.0.0.1",
+        )
+        .await;
+        register(
+            &pm,
+            "222222222",
+            &Bytes::from_static(b"uuid-b"),
+            &pk,
+            "127.0.0.1:1001",
+            "127.0.0.1",
+        )
+        .await;
+        let first = pm.get_in_memory("111111111").await.unwrap();
+        age_peer(
+            &first,
+            PEER_TTL + Duration::from_secs(1),
+            Duration::from_secs(31),
+        )
+        .await;
+        let held = first.write().await;
+        let mut sweep = Box::pin(pm.sweep(30_000, PEER_SWEEP_BATCH));
+        // Let the sweep reach the peer-lock wait while we still hold it.
+        assert!(timeout(Duration::from_millis(200), &mut sweep)
+            .await
+            .is_err());
+        // The rest of the map stays usable meanwhile.
+        assert!(
+            timeout(Duration::from_millis(500), pm.get_in_memory("222222222"))
+                .await
+                .unwrap()
+                .is_some()
+        );
+        drop(held);
+        timeout(Duration::from_secs(5), &mut sweep)
+            .await
+            .expect("the sweep never finished");
+        drop(sweep);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sweep_does_not_remove_an_entry_replaced_while_it_waits() {
+        use hbb_common::tokio::time::timeout;
+
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let old = pm.get_in_memory("123456789").await.unwrap();
+        age_peer(
+            &old,
+            PEER_TTL + Duration::from_secs(1),
+            Duration::from_secs(31),
+        )
+        .await;
+        let held = old.write().await;
+        let mut sweep = Box::pin(pm.sweep(30_000, PEER_SWEEP_BATCH));
+        assert!(timeout(Duration::from_millis(200), &mut sweep)
+            .await
+            .is_err());
+        // A reload publishes a fresh entry for the same id while the sweep
+        // waits for the old allocation.
+        let fresh = LockPeer::default();
+        pm.map
+            .write()
+            .await
+            .insert("123456789".to_owned(), fresh.clone());
+        drop(held);
+        assert_eq!(
+            timeout(Duration::from_secs(5), &mut sweep)
+                .await
+                .expect("the sweep never finished"),
+            0
+        );
+        assert!(pm
+            .get_in_memory("123456789")
+            .await
+            .is_some_and(|p| Arc::ptr_eq(&p, &fresh)));
+        drop(sweep);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sweep_processes_at_most_one_batch() {
+        let (pm, path) = test_peer_map().await;
+        for i in 0..5 {
+            let peer = pm.get_or(&format!("placeholder-{i}")).await.unwrap();
+            peer.stamp.last_access.store(
+                unix_seconds().saturating_sub(PEER_PLACEHOLDER_TTL.as_secs() + 1),
+                Ordering::Relaxed,
+            );
+        }
+        // One sweep inspects a bounded window, not the whole map.
+        assert_eq!(pm.sweep(30_000, 2).await, 2);
+        assert_eq!(pm.map.read().await.len(), 3);
+        // The window advances, so later sweeps reach the remaining entries.
+        assert_eq!(pm.sweep(30_000, 2).await, 2);
+        assert_eq!(pm.map.read().await.len(), 1);
+        assert_eq!(pm.sweep(30_000, 2).await, 1);
+        assert!(pm.map.read().await.is_empty());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sweep_keeps_a_fresh_placeholder() {
+        let (pm, path) = test_peer_map().await;
+        let placeholder = pm.get_or("987654321").await.unwrap();
+        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 0);
+        assert!(pm
+            .get_in_memory("987654321")
+            .await
+            .is_some_and(|p| Arc::ptr_eq(&p, &placeholder)));
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The removal phase must re-read the state stamp: a registration that
+    /// refreshed the same allocation in place after the sweep's read would
+    /// otherwise be evicted.
+    #[tokio::test]
+    async fn sweep_keeps_a_peer_re_registered_in_place_after_its_read() {
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-in-place");
+        let pk = Bytes::from_static(b"pk");
+        register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        age_peer(
+            &peer,
+            PEER_TTL + Duration::from_secs(1),
+            Duration::from_secs(31),
+        )
+        .await;
+        // The scan reads the candidate and its stamp ...
+        let stale = pm
+            .sweep_candidates(30_000, PEER_SWEEP_BATCH, PEER_SWEEP_SCAN_BUDGET)
+            .await;
+        assert_eq!(stale.len(), 1);
+        let generation = stale[0].generation;
+        // ... a registration refreshes the same allocation in place ...
+        assert_eq!(
+            pm.update_pk(
+                "123456789".to_owned(),
+                &peer,
+                "127.0.0.1:1001".parse().unwrap(),
+                uuid,
+                pk,
+                "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
+                socket_addr_of(&peer).await,
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert_ne!(peer.stamp.generation.load(Ordering::Acquire), generation);
+        // ... and the removal phase must notice the changed stamp.
+        assert_eq!(pm.evict_candidates(stale).await, 0);
+        assert!(pm.get_in_memory("123456789").await.is_some());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A fixed window would keep inspecting the fresh entries in front and
+    /// never reach the stale one; the rotation cursor must move on.
+    #[tokio::test]
+    async fn sweep_rotates_the_scan_window() {
+        let (pm, path) = test_peer_map().await;
+        for i in 0..10 {
+            pm.get_or(&format!("fresh-{i}")).await.unwrap();
+        }
+        let stale = pm.get_or("stale-id").await.unwrap();
+        stale.stamp.last_access.store(
+            unix_seconds().saturating_sub(PEER_PLACEHOLDER_TTL.as_secs() + 1),
+            Ordering::Relaxed,
+        );
+        // A two-entry scan window is far smaller than the map.
+        for _ in 0..25 {
+            let stale = pm.sweep_candidates(30_000, 1, 2).await;
+            pm.evict_candidates(stale).await;
+        }
+        assert!(pm.get_in_memory("stale-id").await.is_none());
+        // The fresh entries are still within their TTL.
+        assert_eq!(pm.map.read().await.len(), 10);
         drop(pm);
         let _ = std::fs::remove_file(path);
     }
@@ -3009,6 +3624,7 @@ mod tests {
         let pm = PeerMap {
             map: Default::default(),
             registration_locks: Default::default(),
+            sweep_cursor: Default::default(),
             db,
             pre_read_pause: Default::default(),
         };
@@ -3045,6 +3661,7 @@ mod tests {
         let pm = PeerMap {
             map: Default::default(),
             registration_locks: Default::default(),
+            sweep_cursor: Default::default(),
             db,
             pre_read_pause: Default::default(),
         };
