@@ -958,9 +958,13 @@ impl RendezvousServer {
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
-                        // Permissions are granted by the server, never forwarded
-                        // from whatever a client put in its relay request.
+                        // Permissions, relay token and controlled context are
+                        // granted by the server, never forwarded from whatever a
+                        // client put in its relay request; hbbr pairs the relay
+                        // on uuid and licence_key only.
                         rf.control_permissions = MessageField::none();
+                        rf.token.clear();
+                        rf.controlled_context = MessageField::none();
                         msg_out.set_request_relay(rf);
                         let peer_addr = peer.read().await.socket_addr;
                         self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
@@ -6090,8 +6094,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn request_relay_does_not_forward_control_permissions() {
-        let path = temp_db_path("relay-control-permissions");
+    async fn request_relay_does_not_forward_client_control_fields() {
+        let path = temp_db_path("relay-control-fields");
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
         let (mut server, mut rx) = test_server(db).await;
         let peer_addr: SocketAddr = "192.0.2.10:21116".parse().unwrap();
@@ -6105,8 +6109,17 @@ mod tests {
         rf.id = "target-peer".to_owned();
         rf.uuid = "uuid".to_owned();
         rf.relay_server = "relay.example:21117".to_owned();
+        rf.secure = true;
+        rf.licence_key = "licence-key".to_owned();
+        rf.conn_type = ConnType::FILE_TRANSFER.into();
+        rf.switch_code = "switch-code".to_owned();
+        rf.token = "client-token".to_owned();
         rf.control_permissions = MessageField::from_option(Some(ControlPermissions {
             permissions: 1,
+            ..Default::default()
+        }));
+        rf.controlled_context = MessageField::from_option(Some(ControlledContext {
+            conn_audit_ref: "audit-ref".to_owned(),
             ..Default::default()
         }));
         let mut msg = RendezvousMessage::new();
@@ -6132,9 +6145,21 @@ mod tests {
                             rf.control_permissions.is_none(),
                             "control permissions must not reach the peer"
                         );
+                        assert!(
+                            rf.token.is_empty(),
+                            "the client token must not reach the peer"
+                        );
+                        assert!(
+                            rf.controlled_context.is_none(),
+                            "the controlled context must not reach the peer"
+                        );
                         assert_eq!(rf.id, "target-peer");
                         assert_eq!(rf.uuid, "uuid");
                         assert_eq!(rf.relay_server, "relay.example:21117");
+                        assert!(rf.secure);
+                        assert_eq!(rf.licence_key, "licence-key");
+                        assert_eq!(rf.conn_type, ConnType::FILE_TRANSFER.into());
+                        assert_eq!(rf.switch_code, "switch-code");
                         // The address is time-obfuscated on the wire; decode it.
                         assert_eq!(AddrMangle::decode(&rf.socket_addr), addr);
                     }
