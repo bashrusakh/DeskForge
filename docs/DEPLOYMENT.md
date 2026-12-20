@@ -196,10 +196,13 @@ run `docker compose up -d`; direct binary deployments restart HBBS/HBBR.
 HBBS bounds key registrations per source IP. `MAX_REGISTER_BURST_PER_IP`
 (default 30) is the number of consecutive registrations allowed without a
 60-second pause, and `MAX_NEW_IDS_PER_IP` (default 300) is the number of
-distinct IDs allowed within a day. A request beyond either limit is answered
+distinct IDs allowed per 24-hour window that restarts after the last accepted
+registration below the ID limit. A request beyond either limit is answered
 `TOO_FREQUENT`; the ID limit refuses only new IDs, so IDs already registered
 from that IP keep working. The defaults match the values HBBS previously
-hard-coded. Raise them when many machines
+hard-coded. The limits are exact: the check counts the first registration and
+refuses at the limit, so the configured value is the number admitted, where the
+previous check admitted registrations past it. Raise them when many machines
 share one public IP, such as an office behind NAT or a test floor that boots
 hundreds of machines.
 
