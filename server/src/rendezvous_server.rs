@@ -666,21 +666,22 @@ impl RendezvousServer {
                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                     // there maybe several attempt, so sink can be none
                     // A WebSocket connection keeps its writer: tcp_punch holds
-                    // native TCP sinks only.
-                    if ws_tx.is_none() {
-                        if let Some(sink) = sink.take() {
-                            self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
-                        }
+                    // native TCP sinks only. Index its reply route first.
+                    if let Some(tx) = ws_tx {
+                        self.publish_ws_route(addr, tx).await;
+                    } else if let Some(sink) = sink.take() {
+                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
                     }
                     allow_err!(self.handle_tcp_punch_hole_request(addr, ph, key, ws).await);
                     return true;
                 }
                 Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
                     // there maybe several attempt, so sink can be none
-                    if ws_tx.is_none() {
-                        if let Some(sink) = sink.take() {
-                            self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
-                        }
+                    // The peer's answer is addressed back here: index the route.
+                    if let Some(tx) = ws_tx {
+                        self.publish_ws_route(addr, tx).await;
+                    } else if let Some(sink) = sink.take() {
+                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
                     }
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                         let mut msg_out = RendezvousMessage::new();
@@ -1438,6 +1439,14 @@ impl RendezvousServer {
             Ok(()) => Ok(()),
             Err(err) => bail!("WebSocket peer {addr} queue: {err}"),
         }
+    }
+
+    /// Index a WebSocket connection's writer queue for asynchronous replies.
+    async fn publish_ws_route(&self, addr: SocketAddr, tx: &WsRoute) {
+        self.ws_map
+            .lock()
+            .await
+            .insert(try_into_v4(addr), tx.clone());
     }
 
     async fn remove_ws_route(&self, addr: SocketAddr, owner: &WsRoute) {
@@ -2489,6 +2498,161 @@ mod tests {
 
         server.send_to_registered_peer(addr, msg).await.unwrap();
         assert!(matches!(udp_rx.try_recv(), Ok(Data::Msg(_, to)) if to == addr));
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Open a WebSocket rendezvous connection served by `server`, returning
+    /// the client, the address the server sees for it and the serving task.
+    async fn connect_websocket(
+        server: &RendezvousServer,
+    ) -> (
+        tokio_tungstenite::WebSocketStream<TcpStream>,
+        SocketAddr,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listen_addr = listener.local_addr().unwrap();
+        let mut task_server = server.clone();
+        let task = tokio::spawn(async move {
+            let (socket, addr) = listener.accept().await.unwrap();
+            task_server
+                .handle_listener_inner(socket, addr, "", true)
+                .await
+                .unwrap();
+        });
+        let stream = TcpStream::connect(listen_addr).await.unwrap();
+        let peer_addr = SocketAddr::new(
+            "127.0.0.1".parse().unwrap(),
+            stream.local_addr().unwrap().port(),
+        );
+        let (ws, _) = tokio_tungstenite::client_async("ws://localhost/", stream)
+            .await
+            .unwrap();
+        (ws, peer_addr, task)
+    }
+
+    #[tokio::test]
+    async fn unregistered_websocket_receives_punch_hole_error_response() {
+        let path = temp_db_path("unregistered-ws-error-reply");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+        let (mut client, addr, task) = connect_websocket(&server).await;
+
+        // The same-origin WSS web client never sends RegisterPk before its
+        // punch, but still expects the single server reply.
+        let mut punch = RendezvousMessage::new();
+        punch.set_punch_hole_request(PunchHoleRequest {
+            id: "464000404".to_owned(),
+            ..Default::default()
+        });
+        client
+            .send(tungstenite::Message::Binary(
+                punch.write_to_bytes().unwrap().into(),
+            ))
+            .await
+            .unwrap();
+
+        let response = timeout(5000, client.next())
+            .await
+            .expect("no response to the unregistered PunchHoleRequest")
+            .expect("the WebSocket connection closed after the PunchHoleRequest")
+            .expect("WebSocket error");
+        let response = RendezvousMessage::parse_from_bytes(&response.into_data()).unwrap();
+        let Some(rendezvous_message::Union::PunchHoleResponse(p)) = response.union else {
+            panic!("expected PunchHoleResponse")
+        };
+        assert_eq!(
+            p.failure.enum_value(),
+            Ok(punch_hole_response::Failure::ID_NOT_EXIST)
+        );
+
+        client.close(None).await.unwrap();
+        timeout(1000, task).await.unwrap().unwrap();
+        assert!(!server.ws_map.lock().await.contains_key(&addr));
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn unregistered_websocket_receives_forwarded_relay_response() {
+        let path = temp_db_path("unregistered-ws-relay-reply");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+
+        // A registered peer that answers the punch over its own WebSocket.
+        let (mut peer, peer_addr, peer_task) = connect_websocket(&server).await;
+        let mut register = RendezvousMessage::new();
+        register.set_register_pk(register_pk("464000020", b"pk-ws-answer"));
+        peer.send(tungstenite::Message::Binary(
+            register.write_to_bytes().unwrap().into(),
+        ))
+        .await
+        .unwrap();
+        let response = timeout(5000, peer.next()).await.unwrap().unwrap().unwrap();
+        let response = RendezvousMessage::parse_from_bytes(&response.into_data()).unwrap();
+        assert_eq!(
+            register_pk_result(Box::new(response)),
+            register_pk_response::Result::OK
+        );
+        assert!(server.ws_map.lock().await.contains_key(&peer_addr));
+
+        // The unregistered web client punches the peer and awaits one answer.
+        let (mut initiator, initiator_addr, initiator_task) = connect_websocket(&server).await;
+        let mut punch = RendezvousMessage::new();
+        punch.set_punch_hole_request(PunchHoleRequest {
+            id: "464000020".to_owned(),
+            ..Default::default()
+        });
+        initiator
+            .send(tungstenite::Message::Binary(
+                punch.write_to_bytes().unwrap().into(),
+            ))
+            .await
+            .unwrap();
+
+        let punch = timeout(5000, peer.next())
+            .await
+            .expect("the registered peer did not receive the punch")
+            .expect("the peer WebSocket closed")
+            .expect("WebSocket error");
+        let punch = RendezvousMessage::parse_from_bytes(&punch.into_data()).unwrap();
+        let punch = match punch.union {
+            Some(rendezvous_message::Union::PunchHole(punch)) => punch,
+            other => panic!("expected PunchHole, got {other:?}"),
+        };
+        assert_eq!(AddrMangle::decode(&punch.socket_addr), initiator_addr);
+
+        // The peer accepts and answers; the answer must reach the initiator
+        // even though it never registered.
+        let mut answer = RendezvousMessage::new();
+        answer.set_relay_response(RelayResponse {
+            socket_addr: punch.socket_addr,
+            ..Default::default()
+        });
+        peer.send(tungstenite::Message::Binary(
+            answer.write_to_bytes().unwrap().into(),
+        ))
+        .await
+        .unwrap();
+
+        let response = timeout(5000, initiator.next())
+            .await
+            .expect("no forwarded RelayResponse to the unregistered initiator")
+            .expect("the initiator WebSocket closed")
+            .expect("WebSocket error");
+        let response = RendezvousMessage::parse_from_bytes(&response.into_data()).unwrap();
+        assert!(matches!(
+            response.union,
+            Some(rendezvous_message::Union::RelayResponse(_))
+        ));
+
+        initiator.close(None).await.unwrap();
+        timeout(1000, initiator_task).await.unwrap().unwrap();
+        assert!(!server.ws_map.lock().await.contains_key(&initiator_addr));
+        peer.close(None).await.unwrap();
+        timeout(1000, peer_task).await.unwrap().unwrap();
+        assert!(!server.ws_map.lock().await.contains_key(&peer_addr));
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }
