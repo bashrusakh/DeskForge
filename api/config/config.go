@@ -30,10 +30,9 @@ type App struct {
 	ApiBase          string        `mapstructure:"api-base"`
 	// Pre-login report budgets per client IP, in requests per minute. Each
 	// class has its own token bucket. An absent value selects the documented
-	// defaults in utils (heartbeat 1200, sysinfo/audit 300, switch-grant 60);
-	// an explicit value from the config file or environment must be positive
-	// and is validated at startup by ValidateReportRates.
-	HeartbeatRatePerMinute   int `mapstructure:"heartbeat-rate-per-minute"`
+	// defaults in utils (sysinfo/audit 300, switch-grant 60); an explicit
+	// value from the config file or environment must be positive and is
+	// validated at startup by ValidateReportRates.
 	ReportRatePerMinute      int `mapstructure:"report-rate-per-minute"`
 	SwitchGrantRatePerMinute int `mapstructure:"switch-grant-rate-per-minute"`
 	// DownloadKeyTTL — время жизни capability-ссылки на скачивание билда
@@ -76,11 +75,9 @@ type Admin struct {
 
 // Pre-login report budget keys and their environment names. An explicit value
 // (config file or environment) must be positive; an absent one selects the
-// documented default in utils (heartbeat 1200, sysinfo/audit 300,
-// switch-grant 60 requests per minute).
+// documented default in utils (sysinfo/audit 300, switch-grant 60 requests per
+// minute). HTTP heartbeats have no per-IP budget.
 const (
-	HeartbeatRateKey   = "app.heartbeat-rate-per-minute"
-	HeartbeatRateEnv   = "RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE"
 	ReportRateKey      = "app.report-rate-per-minute"
 	ReportRateEnv      = "RUSTDESK_API_APP_REPORT_RATE_PER_MINUTE"
 	SwitchGrantRateKey = "app.switch-grant-rate-per-minute"
@@ -95,7 +92,6 @@ func (a *App) ResolveReportRates(v *viper.Viper) {
 	if v == nil {
 		return
 	}
-	a.HeartbeatRatePerMinute = v.GetInt(HeartbeatRateKey)
 	a.ReportRatePerMinute = v.GetInt(ReportRateKey)
 	a.SwitchGrantRatePerMinute = v.GetInt(SwitchGrantRateKey)
 }
@@ -119,7 +115,6 @@ func (a *App) ValidateReportRates(v *viper.Viper) error {
 		env   string
 		value int
 	}{
-		{HeartbeatRateKey, HeartbeatRateEnv, a.HeartbeatRatePerMinute},
 		{ReportRateKey, ReportRateEnv, a.ReportRatePerMinute},
 		{SwitchGrantRateKey, SwitchGrantRateEnv, a.SwitchGrantRatePerMinute},
 	} {

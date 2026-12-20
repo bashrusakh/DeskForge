@@ -696,30 +696,48 @@ during upgrades.
   terminates TLS in the API and ignores the setting. The login limiter's
   per-IP attempts, captchas and bans live in memory only: restarting the API
   clears them, which is also the recovery path after an accidental mass ban.
-- `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` (default `1200`),
-  `RUSTDESK_API_APP_REPORT_RATE_PER_MINUTE` (default `300`) and
+- `RUSTDESK_API_APP_REPORT_RATE_PER_MINUTE` (default `300`) and
   `RUSTDESK_API_APP_SWITCH_GRANT_RATE_PER_MINUTE` (default `60`): per-client-IP
   token-bucket budgets for the unauthenticated report endpoints
-  (`/api/heartbeat`; `/api/sysinfo`, `/api/audit/conn`, `/api/audit/file`;
-  `/api/switch-grant`).
-  Exceeding a budget answers HTTP 429 with `Retry-After` before any HBBS lookup
-  or database write, so a limited switch-grant never reaches its loopback HBBS
-  registration read. The classes are independent, so heartbeat traffic cannot
-  exhaust the sysinfo/audit or switch-grant budget. An explicitly configured
+  (`/api/sysinfo`, `/api/audit/conn`, `/api/audit/file`; `/api/switch-grant`).
+  Exceeding a budget answers HTTP 429 with `Retry-After` before any database
+  write, so a limited switch-grant never reaches its loopback HBBS
+  registration read. The classes are independent. An explicitly configured
   value (config file or environment) must be positive: `0` or a negative value
   stops the API at startup instead of silently selecting the default; an unset
   value selects the default. A budget never disables the limiter. At the
-  defaults, 1200
-  heartbeat/min covers about 300 idle or 60 active devices per IP (roughly 4 or
-  20 heartbeats/min each), 300 report/min covers the far rarer
-  sysinfo/audit reports, and 60 switch-grant/min covers many devices behind one
-  NAT because a grant is registered only when a switch session starts; raise
-  them for larger shared NATs. Each class tracks at
-  most 10000 IPs. While full, active entries are kept and new IPs are denied
-  until idle entries are reclaimed, so a sustained flood can answer 429 to
-  legitimate new IPs: that is an availability limit, not an authentication
-  bypass. Values are defaults derived from documented client intervals, not
-  measured throughput.
+  defaults, 300 report/min covers the far rarer sysinfo/audit reports, and 60
+  switch-grant/min covers many devices behind one NAT because a grant is
+  registered only when a switch session starts; raise them for larger shared
+  NATs. Each class tracks at most 10000 IPs. While full, active entries are
+  kept and new IPs are denied until idle entries are reclaimed, so a sustained
+  flood can answer 429 to legitimate new IPs: that is an availability limit,
+  not an authentication bypass. Values are defaults derived from documented
+  client intervals, not measured throughput.
+- `POST /api/heartbeat` has no per-IP budget. The handler validates the claimed
+  id/UUID shape and records the observation in a bounded in-memory plane (16
+  shards, 32768 entries; per-entry size is bounded by the claim grammar and a
+  64-byte address cap). It performs no HBBS lookup and no database I/O and keeps
+  the stock empty `200 {}` answer. One background writer, started only by the
+  serving API, drains the plane every 30 seconds in batches of at most 500 ids:
+  it reads the matching projection rows with one query per batch and, in one
+  transaction per batch, writes only `last_online_time` and `last_online_ip`
+  on rows whose stored UUID matches the observation (normalized bytes) and
+  whose stored time is older. It never inserts a row and never writes identity,
+  owner, group, alias, note, projection state, HBBS status or HBBS presence.
+  HTTP activity becomes visible within one flush interval plus batch time; it
+  is a diagnostic that presence classification and authorization never read.
+  A crash loses at most one interval of observations. Failed batches are
+  retried a bounded number of times (five attempts) before they are dropped.
+  Correlation uses the synced projection rows, so a just-registered device can
+  be missed for one projection sync interval. The earlier per-IP heartbeat
+  budget was removed because it gated request volume at the API rather than the
+  resource it was meant to bound: in a shared NAT with about 1000 devices,
+  ordinary client traffic produced roughly 70% false 429 answers at the
+  1200/min default. This does not bound a network-level flood: connection
+  handling, TLS, JSON parsing and request logging still cost work per request,
+  so an edge rate limit or reverse-proxy protection remains the control for
+  volumetric abuse.
 
 ### Credential migration
 
@@ -785,6 +803,7 @@ deployment configuration backed up.
 | `ldap.tls-verify` / `RUSTDESK_API_LDAP_TLS_VERIFY` | `ldap.tls-skip-verify` / `RUSTDESK_API_LDAP_TLS_SKIP_VERIFY` | If the preferred setting is absent, invert the explicit legacy boolean at startup; remove the old input after conversion. |
 | `gin.admin-addr` / `RUSTDESK_API_GIN_ADMIN_ADDR` | `gin.api-addr` for the shared HTTP listener | The old field was unused; remove it from custom configuration. |
 | `app.api-base` / `RUSTDESK_API_APP_API_BASE` | `rustdesk.public-api-server` / `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` for runner-fetched branding assets | The old field was unused; non-strict YAML loading ignores it, and it should be removed from custom configuration. |
+| `app.heartbeat-rate-per-minute` / `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` | None: HTTP heartbeats are coalesced in memory and drained by one writer; the endpoint has no per-IP budget | The value is ignored; remove it from custom configuration. |
 
 For a bundled deployment, compare the old raw public key with the existing
 `data/server/id_ed25519.pub`; restore the original **pair** if needed. Do not

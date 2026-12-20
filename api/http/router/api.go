@@ -22,7 +22,9 @@ func ApiInit(g *gin.Engine) {
 		frg.GET("/", i.Index)
 		frg.GET("/version", i.Version)
 
-		frg.POST("/heartbeat", middleware.PreLoginReportLimiter(utils.LimiterClassHeartbeat), i.Heartbeat)
+		// No per-IP budget here: the handler only records a bounded in-memory
+		// observation drained by one coalescing writer (service.HeartbeatPlane).
+		frg.POST("/heartbeat", i.Heartbeat)
 	}
 
 	{

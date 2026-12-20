@@ -18,6 +18,9 @@ type PeerService struct {
 	// read-back). It is nil in production, where the local loopback command
 	// client is used; tests inject a fake.
 	Lifecycle PeerLifecycleCommands
+	// Heartbeats is the bounded HTTP heartbeat observation plane. Nil selects
+	// the process-wide plane; tests inject their own.
+	Heartbeats *HeartbeatPlane
 }
 
 // ResolveClaim correlates a client-claimed device identity with HBBS and

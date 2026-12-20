@@ -215,7 +215,10 @@ func TestSysInfoEndpointRejectsMalformedClaim(t *testing.T) {
 	}
 }
 
-func TestHeartbeatEndpointThrottlesAndNeverCreates(t *testing.T) {
+// The heartbeat path validates and records in memory: no HBBS lookup and no
+// database I/O, and always the stock empty 200. Only the coalescing writer
+// touches the database, and it is covered by the service tests.
+func TestHeartbeatEndpointRecordsWithoutOriginOrStore(t *testing.T) {
 	db, lookup := setupPeerClaimController(t)
 	lookup.registrations["100"] = service.PeerRegistration{
 		Guid: claimGuid(0x33), Id: "100", Uuid: claimHexUuid(7),
@@ -229,83 +232,61 @@ func TestHeartbeatEndpointThrottlesAndNeverCreates(t *testing.T) {
 	if err := db.Create(&peer).Error; err != nil {
 		t.Fatalf("seed peer: %v", err)
 	}
+	plane := service.NewHeartbeatPlane(service.HeartbeatPlaneConfig{})
+	service.AllService.PeerService.Heartbeats = plane
+
+	queries, updates := 0, 0
+	if err := db.Callback().Query().Before("gorm:query").Register("test:heartbeat_query_counter", func(*gorm.DB) { queries++ }); err != nil {
+		t.Fatalf("register query counter: %v", err)
+	}
+	if err := db.Callback().Update().Before("gorm:update").Register("test:heartbeat_update_counter", func(*gorm.DB) { updates++ }); err != nil {
+		t.Fatalf("register update counter: %v", err)
+	}
+
 	body := fmt.Sprintf(`{"id":"100","uuid":%q}`, claimBase64Uuid(7))
 	recorder := callPeerClaimHandler(t, (&Index{}).Heartbeat, body)
 	if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != "{}" {
 		t.Fatalf("response = %d %q, want 200 {}", recorder.Code, recorder.Body.String())
 	}
+	if lookup.calls != 0 {
+		t.Fatalf("heartbeat called HBBS %d times, want 0", lookup.calls)
+	}
+	if queries != 0 || updates != 0 {
+		t.Fatalf("heartbeat database calls: queries=%d updates=%d, want 0", queries, updates)
+	}
+	observation, recorded := plane.Drain()["100"]
+	if !recorded || observation.Uuid != claimHexUuid(7) ||
+		observation.Ip != "192.0.2.55" || observation.Observed == 0 {
+		t.Fatalf("recorded observation = %+v, %v", observation, recorded)
+	}
+
+	// Invalid claims, mismatched identities and unknown ids never fail the
+	// request: they are observations the writer later refuses.
+	for _, bad := range []string{
+		fmt.Sprintf(`{"id":"100","uuid":%q}`, claimBase64Uuid(8)),
+		fmt.Sprintf(`{"id":"404","uuid":%q}`, claimBase64Uuid(9)),
+		`{"id":"a b","uuid":"not-a-uuid"}`,
+		`{`,
+	} {
+		recorder = callPeerClaimHandler(t, (&Index{}).Heartbeat, bad)
+		if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != "{}" {
+			t.Fatalf("bad claim %q response = %d %q, want 200 {}", bad, recorder.Code, recorder.Body.String())
+		}
+	}
+	if lookup.calls != 0 || queries != 0 || updates != 0 {
+		t.Fatalf("bad claims touched origin or store: hbbs=%d queries=%d updates=%d", lookup.calls, queries, updates)
+	}
 	var saved model.Peer
 	if err := db.First(&saved, peer.RowId).Error; err != nil {
 		t.Fatalf("load peer: %v", err)
 	}
-	if saved.LastOnlineTime == 0 || saved.LastOnlineIp != "192.0.2.55" {
-		t.Fatalf("heartbeat not written: %+v", saved)
-	}
-	firstWrite := saved.LastOnlineTime
-	// A second heartbeat inside the window must not write again; a changed
-	// address would prove it if it did.
-	recorder = callPeerClaimHandler(t, (&Index{}).Heartbeat, body)
-	if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != "{}" {
-		t.Fatalf("second response = %d %q, want 200 {}", recorder.Code, recorder.Body.String())
-	}
-	if err := db.First(&saved, peer.RowId).Error; err != nil {
-		t.Fatalf("load peer: %v", err)
-	}
-	if saved.LastOnlineTime != firstWrite {
-		t.Fatalf("second heartbeat wrote inside the window: %+v", saved)
-	}
-	// A mismatched UUID answers the stock empty body and writes nothing.
-	recorder = callPeerClaimHandler(
-		t, (&Index{}).Heartbeat,
-		fmt.Sprintf(`{"id":"100","uuid":%q}`, claimBase64Uuid(8)),
-	)
-	if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != "{}" {
-		t.Fatalf("mismatch response = %d %q, want 200 {}", recorder.Code, recorder.Body.String())
-	}
-	if err := db.First(&saved, peer.RowId).Error; err != nil {
-		t.Fatalf("load peer: %v", err)
-	}
-	if saved.LastOnlineTime != firstWrite || saved.Alias != "office" || saved.GroupId != 2 ||
-		saved.UserId != 3 || saved.AssignmentState != model.PeerAssignmentStateVerified {
-		t.Fatalf("mismatch heartbeat wrote: %+v", saved)
-	}
-	// Unknown registration: the stock empty body, no row.
-	recorder = callPeerClaimHandler(
-		t, (&Index{}).Heartbeat,
-		fmt.Sprintf(`{"id":"404","uuid":%q}`, claimBase64Uuid(9)),
-	)
-	if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != "{}" {
-		t.Fatalf("unknown response = %d %q, want 200 {}", recorder.Code, recorder.Body.String())
+	if saved.LastOnlineTime != 0 || saved.LastOnlineIp != "" ||
+		saved.Alias != "office" || saved.GroupId != 2 || saved.UserId != 3 ||
+		saved.AssignmentState != model.PeerAssignmentStateVerified {
+		t.Fatalf("heartbeat wrote synchronously: %+v", saved)
 	}
 	if count := countControllerPeers(t, db); count != 1 {
 		t.Fatalf("peer count = %d, want no row created", count)
-	}
-}
-
-// A vanished projection row keeps the stock empty heartbeat answer and is never
-// recreated by presence.
-func TestHeartbeatEndpointVanishedProjectionRow(t *testing.T) {
-	db, lookup := setupPeerClaimController(t)
-	lookup.registrations["100"] = service.PeerRegistration{
-		Guid: claimGuid(0x38), Id: "100", Uuid: claimHexUuid(14),
-	}
-	guid := claimGuid(0x38)
-	peer := model.Peer{Id: "100", Uuid: claimBase64Uuid(14), Guid: &guid}
-	if err := db.Create(&peer).Error; err != nil {
-		t.Fatalf("seed peer: %v", err)
-	}
-	if err := db.Delete(&peer).Error; err != nil {
-		t.Fatalf("delete peer: %v", err)
-	}
-	recorder := callPeerClaimHandler(
-		t, (&Index{}).Heartbeat,
-		fmt.Sprintf(`{"id":"100","uuid":%q}`, claimBase64Uuid(14)),
-	)
-	if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != "{}" {
-		t.Fatalf("response = %d %q, want 200 {}", recorder.Code, recorder.Body.String())
-	}
-	if count := countControllerPeers(t, db); count != 0 {
-		t.Fatalf("peer count = %d, want no recreated row", count)
 	}
 }
 
@@ -416,8 +397,9 @@ func TestSysInfoEndpointAcceptsInventoryAtCaps(t *testing.T) {
 	}
 }
 
-// A failed inventory update answers an empty 500, while a failed heartbeat
-// keeps the stock empty 200 and writes nothing.
+// A failed inventory update answers an empty 500, while heartbeat keeps the
+// stock empty 200 and writes nothing even when every update fails: it has no
+// database work on the request path.
 func TestPeerReportEndpointsStoreFailure(t *testing.T) {
 	db, lookup := setupPeerClaimController(t)
 	lookup.registrations["100"] = service.PeerRegistration{

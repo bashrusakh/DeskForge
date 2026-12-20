@@ -311,28 +311,3 @@ func (ps *PeerService) UpdateSysinfoInventory(guid string, inventory PeerSysinfo
 	return nil
 }
 
-// PeerHeartbeatWindowSeconds is the minimum interval between two persisted
-// presence writes for one device. The conditional UPDATE enforces it in the
-// database, so concurrent heartbeats cannot both write.
-const PeerHeartbeatWindowSeconds int64 = 30
-
-// HeartbeatPeer records presence for a correlated claim with one conditional
-// update. It never creates a row: a claim without a projection row fails before
-// any write. A heartbeat inside the throttle window updates nothing and is not
-// an error.
-func (ps *PeerService) HeartbeatPeer(id, uuid, ip string, now int64) error {
-	claim, err := ps.FindClaim(id, uuid)
-	if err != nil {
-		return err
-	}
-	result := DB.Model(&model.Peer{}).
-		Where("guid = ? AND last_online_time <= ?", claim.Registration.Guid, now-PeerHeartbeatWindowSeconds).
-		UpdateColumns(map[string]any{
-			"last_online_time": now,
-			"last_online_ip":   ip,
-		})
-	if result.Error != nil {
-		return fmt.Errorf("%w: %v", ErrPeerClaimStore, result.Error)
-	}
-	return nil
-}

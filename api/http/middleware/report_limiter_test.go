@@ -43,7 +43,7 @@ func serveReport(engine *gin.Engine, remoteAddr, forwardedFor string) *httptest.
 }
 
 func TestPreLoginReportLimiterRejectsWithRetryAfterAndNoHandler(t *testing.T) {
-	withReportLimiter(t, utils.ReportLimiterConfig{HeartbeatRatePerMinute: 1, ReportRatePerMinute: 1, MaxKeysPerClass: 4})
+	withReportLimiter(t, utils.ReportLimiterConfig{ReportRatePerMinute: 1, MaxKeysPerClass: 4})
 	calls := 0
 	engine := newReportEngine(t, nil, utils.LimiterClassReport, func(c *gin.Context) {
 		calls++
@@ -71,7 +71,6 @@ func TestPreLoginReportLimiterRejectsWithRetryAfterAndNoHandler(t *testing.T) {
 // never performs its HBBS lookup).
 func TestPreLoginReportLimiterSwitchGrantClassFailsClosed(t *testing.T) {
 	withReportLimiter(t, utils.ReportLimiterConfig{
-		HeartbeatRatePerMinute:   1 << 20,
 		ReportRatePerMinute:      1 << 20,
 		SwitchGrantRatePerMinute: 1,
 		MaxKeysPerClass:          4,
@@ -95,7 +94,7 @@ func TestPreLoginReportLimiterSwitchGrantClassFailsClosed(t *testing.T) {
 }
 
 func TestPreLoginReportLimiterIgnoresForwardedForWithoutTrustedProxy(t *testing.T) {
-	withReportLimiter(t, utils.ReportLimiterConfig{HeartbeatRatePerMinute: 1, ReportRatePerMinute: 1, MaxKeysPerClass: 4})
+	withReportLimiter(t, utils.ReportLimiterConfig{ReportRatePerMinute: 1, MaxKeysPerClass: 4})
 	engine := newReportEngine(t, nil, utils.LimiterClassReport, func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	if got := serveReport(engine, "203.0.113.5:1000", "198.51.100.1").Code; got != http.StatusOK {
@@ -107,7 +106,7 @@ func TestPreLoginReportLimiterIgnoresForwardedForWithoutTrustedProxy(t *testing.
 }
 
 func TestPreLoginReportLimiterHonorsForwardedForFromTrustedProxy(t *testing.T) {
-	withReportLimiter(t, utils.ReportLimiterConfig{HeartbeatRatePerMinute: 1, ReportRatePerMinute: 1, MaxKeysPerClass: 4})
+	withReportLimiter(t, utils.ReportLimiterConfig{ReportRatePerMinute: 1, MaxKeysPerClass: 4})
 	engine := newReportEngine(t, []string{"203.0.113.5"}, utils.LimiterClassReport, func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	if got := serveReport(engine, "203.0.113.5:1000", "198.51.100.1").Code; got != http.StatusOK {
@@ -123,7 +122,7 @@ func TestPreLoginReportLimiterHonorsForwardedForFromTrustedProxy(t *testing.T) {
 
 func TestPreLoginReportLimiterKeyCardinalityIsBounded(t *testing.T) {
 	const maxKeys = 8
-	withReportLimiter(t, utils.ReportLimiterConfig{HeartbeatRatePerMinute: 1 << 20, ReportRatePerMinute: 1 << 20, MaxKeysPerClass: maxKeys})
+	withReportLimiter(t, utils.ReportLimiterConfig{ReportRatePerMinute: 1 << 20, MaxKeysPerClass: maxKeys})
 	engine := newReportEngine(t, []string{"192.0.2.1"}, utils.LimiterClassReport, func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	for i := 0; i < 1000; i++ {
@@ -138,9 +137,8 @@ func BenchmarkPreLoginReportLimiter(b *testing.B) {
 	gin.SetMode(gin.TestMode)
 	previous := global.ReportLimiter
 	global.ReportLimiter = utils.NewReportLimiter(utils.ReportLimiterConfig{
-		HeartbeatRatePerMinute: 1 << 30,
-		ReportRatePerMinute:    1 << 30,
-		MaxKeysPerClass:        1,
+		ReportRatePerMinute: 1 << 30,
+		MaxKeysPerClass:     1,
 	})
 	defer func() { global.ReportLimiter = previous }()
 

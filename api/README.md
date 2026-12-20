@@ -936,6 +936,26 @@ owner, alias and note are never written by these endpoints: identity comes from
 the HBBS registration, owner from assignment, and alias/note are
 administrator-owned.
 
+Heartbeat is a coalesced diagnostic. `POST /api/heartbeat` validates the
+claimed id/UUID shape and records `(id, normalized UUID, client IP, server
+time)` in a bounded in-process plane (16 shards, 32768 entries); the request
+path performs no HBBS lookup and no database I/O, and it always answers the
+stock empty `200 {}` (the shared 64 KiB body limit aside). One background
+writer, started only in server mode, drains the plane every 30 seconds in
+batches of at most 500 ids, reads the matching projection rows with one query
+per batch and, in one transaction per batch, writes only `last_online_time` and
+`last_online_ip` on rows whose stored UUID equals the observation (normalized
+bytes) and whose stored time is older. It never inserts a row and never writes
+identity, owner, group, alias, note, match/assignment state, HBBS status or
+presence. HTTP activity is visible within one flush interval plus batch time at
+best; a crash loses at most one interval, and a database outage drops
+observations after a bounded number of retries. It is a diagnostic only:
+`PeerPresenceAt` and authorization never read it. Because correlation uses the
+synced projection rows, a just-registered device can be missed for one
+projection sync interval. There is no per-IP heartbeat budget: the bounded
+plane and the single writer bound memory and write amplification, while
+network-level flooding remains an edge/reverse-proxy concern.
+
 User setup: [Client Builder](../github-build/README.md).
 
 

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"rustdesk-server/api/global"
 	requstform "rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/service"
@@ -30,10 +29,10 @@ func (i *Index) Index(c *gin.Context) {
 	)
 }
 
-// Heartbeat 
-// @Tags 
-// @Summary 
-// @Description The request body is limited to 64 KiB.
+// Heartbeat
+// @Tags
+// @Summary
+// @Description The request body is limited to 64 KiB. The claim is validated and recorded in memory; no HBBS lookup and no database I/O happen on this path.
 // @Accept  json
 // @Produce  json
 // @Success 200 {object} nil
@@ -52,17 +51,14 @@ func (i *Index) Heartbeat(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{})
 		return
 	}
-	err = service.AllService.PeerService.HeartbeatPeer(
+	// The observation is coalesced and written by the background writer, so
+	// every failure path keeps the stock empty answer.
+	_ = service.AllService.PeerService.ObserveHeartbeat(
 		info.Id,
 		info.Uuid,
 		c.ClientIP(),
 		time.Now().Unix(),
 	)
-	if err != nil {
-		// Keep the stock empty answer. Log only a fixed message: the claimed
-		// id, UUID and address are never written to the log.
-		global.Logger.Debug("heartbeat ignored: peer claim not resolved")
-	}
 	c.JSON(http.StatusOK, gin.H{})
 }
 

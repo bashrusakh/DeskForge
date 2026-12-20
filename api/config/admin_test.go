@@ -118,13 +118,11 @@ func TestResolveReportRatesFromEnv(t *testing.T) {
 	v.SetEnvPrefix("RUSTDESK_API")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.AutomaticEnv()
-	t.Setenv(HeartbeatRateEnv, "4321")
 	t.Setenv(ReportRateEnv, "123")
 	t.Setenv(SwitchGrantRateEnv, "7")
 	app := &App{}
 	app.ResolveReportRates(v)
-	if app.HeartbeatRatePerMinute != 4321 || app.ReportRatePerMinute != 123 ||
-		app.SwitchGrantRatePerMinute != 7 {
+	if app.ReportRatePerMinute != 123 || app.SwitchGrantRatePerMinute != 7 {
 		t.Fatalf("resolved rates = %+v, want the environment values", app)
 	}
 }
@@ -137,7 +135,6 @@ func TestValidateReportRates(t *testing.T) {
 		key  string
 		env  string
 	}{
-		{"heartbeat", HeartbeatRateKey, HeartbeatRateEnv},
 		{"report", ReportRateKey, ReportRateEnv},
 		{"switch grant", SwitchGrantRateKey, SwitchGrantRateEnv},
 	}

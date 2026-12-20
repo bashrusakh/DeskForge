@@ -20,11 +20,10 @@ import (
 )
 
 // reportLimitedRoutes is the complete set of routes allowed to consume the
-// pre-login report budgets: /api/heartbeat uses the heartbeat class, the three
-// audit/sysinfo routes use the report class and /api/switch-grant uses its own
-// switch-grant class.
+// pre-login report budgets: the three audit/sysinfo routes use the report
+// class and /api/switch-grant uses its own switch-grant class. Heartbeat is
+// deliberately absent: it only records a bounded in-memory observation.
 var reportLimitedRoutes = map[string]bool{
-	"POST /api/heartbeat":    true,
 	"POST /api/sysinfo":      true,
 	"POST /api/audit/conn":   true,
 	"POST /api/audit/file":   true,
@@ -98,7 +97,6 @@ func TestReportLimiterIsWiredToExactlyThePreLoginReportRoutes(t *testing.T) {
 	for _, route := range engine.Routes() {
 		// A fresh budget per route isolates each observation.
 		global.ReportLimiter = utils.NewReportLimiter(utils.ReportLimiterConfig{
-			HeartbeatRatePerMinute:   1,
 			ReportRatePerMinute:      1,
 			SwitchGrantRatePerMinute: 1,
 			MaxKeysPerClass:          100,

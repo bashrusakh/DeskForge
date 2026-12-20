@@ -89,7 +89,6 @@ func TestReportLimiterResolvesAbsentRatesToDocumentedDefaults(t *testing.T) {
 		limiter *TokenBucketLimiter
 		want    int
 	}{
-		{"heartbeat", l.heartbeat, DefaultHeartbeatRatePerMinute},
 		{"report", l.report, DefaultReportRatePerMinute},
 		{"switch grant", l.switchGrant, DefaultSwitchGrantRatePerMinute},
 	} {
@@ -112,31 +111,25 @@ func TestTokenBucketLimiterNonPositiveRateDeniesAll(t *testing.T) {
 func TestReportLimiterClassesAreIndependent(t *testing.T) {
 	clock := newFakeClock()
 	l := NewReportLimiter(ReportLimiterConfig{
-		HeartbeatRatePerMinute:   2,
 		ReportRatePerMinute:      2,
 		SwitchGrantRatePerMinute: 2,
 		MaxKeysPerClass:          4,
 		Now:                      clock.Now,
 	})
 	for i := 0; i < 2; i++ {
-		if ok, _ := l.Allow(LimiterClassHeartbeat, "192.0.2.1"); !ok {
-			t.Fatal("heartbeat within budget denied")
-		}
-	}
-	if ok, _ := l.Allow(LimiterClassHeartbeat, "192.0.2.1"); ok {
-		t.Fatal("heartbeat above budget allowed")
-	}
-	for i := 0; i < 2; i++ {
 		if ok, _ := l.Allow(LimiterClassReport, "192.0.2.1"); !ok {
-			t.Fatal("report denied by heartbeat exhaustion")
+			t.Fatal("report within budget denied")
 		}
+	}
+	if ok, _ := l.Allow(LimiterClassReport, "192.0.2.1"); ok {
+		t.Fatal("report above budget allowed")
 	}
 	if ok, _ := l.Allow(LimiterClassReport, "192.0.2.1"); ok {
 		t.Fatal("report above budget allowed")
 	}
 	for i := 0; i < 2; i++ {
 		if ok, _ := l.Allow(LimiterClassSwitchGrant, "192.0.2.1"); !ok {
-			t.Fatal("switch grant denied by another class")
+			t.Fatal("switch grant denied by report exhaustion")
 		}
 	}
 	if ok, _ := l.Allow(LimiterClassSwitchGrant, "192.0.2.1"); ok {
@@ -194,10 +187,10 @@ func TestTokenBucketLimiterCleanupReclaimsIdleKeysOnly(t *testing.T) {
 func TestReportLimiterConcurrentAccess(t *testing.T) {
 	clock := newFakeClock()
 	l := NewReportLimiter(ReportLimiterConfig{
-		HeartbeatRatePerMinute: 100,
-		ReportRatePerMinute:    100,
-		MaxKeysPerClass:        8,
-		Now:                    clock.Now,
+		ReportRatePerMinute:      100,
+		SwitchGrantRatePerMinute: 100,
+		MaxKeysPerClass:          8,
+		Now:                      clock.Now,
 	})
 	keys := []string{"a", "b", "c", "d"}
 	var wg sync.WaitGroup
@@ -206,7 +199,7 @@ func TestReportLimiterConcurrentAccess(t *testing.T) {
 		go func(worker int) {
 			defer wg.Done()
 			for i := 0; i < 500; i++ {
-				class := LimiterClassHeartbeat
+				class := LimiterClassSwitchGrant
 				if (i+worker)%2 == 0 {
 					class = LimiterClassReport
 				}
@@ -218,7 +211,7 @@ func TestReportLimiterConcurrentAccess(t *testing.T) {
 		}(worker)
 	}
 	wg.Wait()
-	for _, class := range []LimiterClass{LimiterClassHeartbeat, LimiterClassReport} {
+	for _, class := range []LimiterClass{LimiterClassReport, LimiterClassSwitchGrant} {
 		if got := l.TrackedKeys(class); got > 8 {
 			t.Fatalf("%s tracked keys = %d, want <= 8", class, got)
 		}

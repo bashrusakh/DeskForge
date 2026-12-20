@@ -250,6 +250,14 @@ var rootCmd = &cobra.Command{
 		if err := startInternalCmdListener(); err != nil {
 			return err
 		}
+		// One coalescing HTTP-heartbeat writer for the serving process. Its
+		// final bounded flush runs when the API returns (shutdown or managed
+		// restart); a crash loses at most one flush interval.
+		heartbeatWriter := service.StartHeartbeatWriter(service.HeartbeatWriterConfig{
+			DB:     global.DB,
+			Logger: global.Logger,
+		})
+		defer heartbeatWriter.Stop()
 		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
@@ -492,7 +500,6 @@ func InitGlobal(serve bool) error {
 
 	// The login limiter is created in RunE after product settings are applied.
 	global.ReportLimiter = utils.NewReportLimiter(utils.ReportLimiterConfig{
-		HeartbeatRatePerMinute:   global.Config.App.HeartbeatRatePerMinute,
 		ReportRatePerMinute:      global.Config.App.ReportRatePerMinute,
 		SwitchGrantRatePerMinute: global.Config.App.SwitchGrantRatePerMinute,
 	})
