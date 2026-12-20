@@ -10060,7 +10060,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn request_relay_does_not_forward_control_permissions() {
+    async fn request_relay_does_not_forward_client_control_fields() {
         let mut ts = test_server_policy().await;
         let target: SocketAddr = "127.0.0.70:21116".parse().unwrap();
         let controller: SocketAddr = "127.0.0.71:9999".parse().unwrap();
@@ -10073,8 +10073,19 @@ mod tests {
         rf.id = "target-peer".to_owned();
         rf.uuid = "uuid".to_owned();
         rf.relay_server = "relay.example:21117".to_owned();
+        rf.secure = true;
+        rf.licence_key = "licence-key".to_owned();
+        rf.conn_type = ConnType::FILE_TRANSFER.into();
+        rf.switch_code = "switch-code".to_owned();
+        // A client token cannot be exercised end to end here: any presented
+        // token must verify against the JWT key, which tests do not set. The
+        // helper's unit test covers stripping a non-empty token.
         rf.control_permissions = MessageField::from_option(Some(ControlPermissions {
             permissions: 1,
+            ..Default::default()
+        }));
+        rf.controlled_context = MessageField::from_option(Some(ControlledContext {
+            conn_audit_ref: "audit-ref".to_owned(),
             ..Default::default()
         }));
         let mut msg = RendezvousMessage::new();
@@ -10106,11 +10117,23 @@ mod tests {
                     rf.control_permissions.is_none(),
                     "control permissions must not reach the peer"
                 );
+                assert!(
+                    rf.token.is_empty(),
+                    "the client token must not reach the peer"
+                );
+                assert!(
+                    rf.controlled_context.is_none(),
+                    "the controlled context must not reach the peer"
+                );
                 assert_eq!(rf.id, "target-peer");
                 assert_eq!(rf.uuid, "uuid");
                 // HBBS owns the relay choice: the controller's advertised
                 // value is replaced with the server-selected entry.
                 assert_eq!(rf.relay_server, relay);
+                assert!(rf.secure);
+                assert_eq!(rf.licence_key, "licence-key");
+                assert_eq!(rf.conn_type, ConnType::FILE_TRANSFER.into());
+                assert_eq!(rf.switch_code, "switch-code");
                 // The address is time-obfuscated on the wire; decode it.
                 assert_eq!(AddrMangle::decode(&rf.socket_addr), controller);
             }
