@@ -189,6 +189,27 @@ the environment, the hyphenated `TRUSTED-PROXIES` name wins over the
 `TRUSTED_PROXIES` alias. For the bundled Compose deployment, change `.env` and
 run `docker compose up -d`; direct binary deployments restart HBBS/HBBR.
 
+### Per-IP registration limits
+
+HBBS bounds key registrations per source IP. `MAX_REGISTER_BURST_PER_IP`
+(default 30) is the number of consecutive registrations allowed without a
+60-second pause, and `MAX_NEW_IDS_PER_IP` (default 300) is the number of
+distinct IDs allowed within a day. A request beyond either limit is answered
+`TOO_FREQUENT`; the ID limit refuses only new IDs, so IDs already registered
+from that IP keep working. The defaults match the values HBBS previously
+hard-coded. Raise them when many machines
+share one public IP, such as an office behind NAT or a test floor that boots
+hundreds of machines.
+
+Both settings take positive integers. Unset or empty keeps the default, while
+an invalid explicit value aborts HBBS startup instead of silently falling back.
+They are read at startup from the environment or an INI file, with the same
+precedence as the other native options: the hyphenated `MAX-REGISTER-BURST-PER-IP`
+/ `MAX-NEW-IDS-PER-IP` names win over the documented underscore spellings. The
+loopback console's `ip-blocker <ip> [-]` command shows or clears one IP's
+tracked state. For the bundled Compose deployment, change `.env` and run
+`docker compose up -d`; direct binary deployments restart HBBS.
+
 ### Logging
 
 The Go API writes standard slog text records with a timestamp including

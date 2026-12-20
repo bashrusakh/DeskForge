@@ -288,6 +288,8 @@ fn resolve_arg(name: &str, default: String, lookup: impl Fn(&str) -> Option<Stri
         "RENDEZVOUS-SERVERS" => Some("RENDEZVOUS_SERVERS"),
         "SOFTWARE-URL" => Some("SOFTWARE_URL"),
         "MAX-MESSAGE-KB" => Some("MAX_MESSAGE_KB"),
+        "MAX-NEW-IDS-PER-IP" => Some("MAX_NEW_IDS_PER_IP"),
+        "MAX-REGISTER-BURST-PER-IP" => Some("MAX_REGISTER_BURST_PER_IP"),
         "REQUIRE-KX-V1" => Some("REQUIRE_KX_V1"),
         "HBBS-METRICS-PORT" => Some("HBBS_METRICS_PORT"),
         "HBBR-METRICS-PORT" => Some("HBBR_METRICS_PORT"),
@@ -315,6 +317,16 @@ mod arg_env_tests {
             ),
             ("software-url", "SOFTWARE-URL", "SOFTWARE_URL"),
             ("max-message-kb", "MAX-MESSAGE-KB", "MAX_MESSAGE_KB"),
+            (
+                "max-new-ids-per-ip",
+                "MAX-NEW-IDS-PER-IP",
+                "MAX_NEW_IDS_PER_IP",
+            ),
+            (
+                "max-register-burst-per-ip",
+                "MAX-REGISTER-BURST-PER-IP",
+                "MAX_REGISTER_BURST_PER_IP",
+            ),
             ("require-kx-v1", "REQUIRE-KX-V1", "REQUIRE_KX_V1"),
             (
                 "hbbs-metrics-port",
