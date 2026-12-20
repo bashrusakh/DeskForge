@@ -1407,12 +1407,14 @@ pub(crate) fn ip_blocker_allow(
     id: &str,
     now: Instant,
     cap: usize,
+    max_burst: u32,
+    max_ids: usize,
 ) -> bool {
     if let Some(old) = map.get_mut(ip) {
         let counter = &mut old.0;
         if secs_since(now, counter.1) > IP_BLOCK_DUR {
             counter.0 = 0;
-        } else if counter.0 > 30 {
+        } else if counter.0 >= max_burst {
             return false;
         }
         counter.0 += 1;
@@ -1422,7 +1424,7 @@ pub(crate) fn ip_blocker_allow(
         let is_new = counter.0.get(id).is_none();
         if secs_since(now, counter.1) > DAY_SECONDS {
             counter.0.clear();
-        } else if counter.0.len() > 300 {
+        } else if counter.0.len() >= max_ids {
             return !is_new;
         }
         if is_new {
@@ -1431,7 +1433,8 @@ pub(crate) fn ip_blocker_allow(
         counter.1 = now;
         true
     } else {
-        map.insert(ip.to_owned(), ((0, now), (Default::default(), now)));
+        // The first attempt counts too, like every later one.
+        map.insert(ip.to_owned(), ((1, now), (Default::default(), now)));
         if map.len() > cap {
             prune_ip_blocker(map, now);
             enforce_ip_blocker_cap(map, cap);
@@ -3373,7 +3376,9 @@ mod tests {
                 &format!("192.0.2.{}", i + 1),
                 "123456",
                 base + Duration::from_secs(i),
-                2
+                2,
+                30,
+                300
             ));
         }
         assert_eq!(map.len(), 2);
@@ -3386,18 +3391,21 @@ mod tests {
         let mut map = IpBlockMap::new();
         let now = Instant::now();
         let mut allowed = 0;
-        while ip_blocker_allow(&mut map, "192.0.2.1", "123456", now, 100) {
+        while ip_blocker_allow(&mut map, "192.0.2.1", "123456", now, 100, 30, 300) {
             allowed += 1;
             assert!(allowed < 100, "the attempt limit must block");
         }
-        assert_eq!(allowed, 32);
+        // The configured burst is the number of registrations allowed.
+        assert_eq!(allowed, 30);
         // The 60 s window resets the attempt counter.
         assert!(ip_blocker_allow(
             &mut map,
             "192.0.2.1",
             "123456",
             now + Duration::from_secs(IP_BLOCK_DUR + 1),
-            100
+            100,
+            30,
+            300
         ));
     }
 

@@ -128,6 +128,7 @@ for requests within the limit.
 | NAT test | TCP 21115 |
 | ID server | TCP/UDP 21116 |
 | Relay | TCP 21117 |
+| Metrics / health (optional) | TCP `<HBBS_METRICS_PORT>` / `<HBBR_METRICS_PORT>` (operator-chosen; off by default) |
 
 Open required ports at the host and upstream firewall. The standard Compose
 keeps WS 21118/21119 internal. For public access, configure [standalone HTTPS](#standalone-https)
@@ -175,6 +176,30 @@ Compose files used for deployment; restarting a container does not reload
 or INI value. To roll back, set `REQUIRE_KX_V1=N` and restart; older clients
 can then connect again. Removing the setting restores the default `Y`.
 
+### STUN responder
+
+HBBS can answer STUN Binding requests on its existing UDP port, so clients
+can learn their public transport address from the ID server host. The
+responder is off by default. Set `STUN=Y` in the deployment environment or
+pass `--stun Y` to enable it; `STUN=N`, unset, or empty keeps it off. Values
+are case-insensitive and surrounding whitespace is ignored, and any other
+value aborts HBBS startup. HBBS logs the effective value at startup as
+`STUN=Y` or `STUN=N`; an explicit CLI/INI value wins over the environment.
+
+No new port or firewall entry is needed: the responder reuses the HBBS UDP
+listener on port 21116, so point clients or ICE agents at the HBBS host and
+that UDP port. It implements RFC 8489 Binding only, with no authentication,
+no `SOFTWARE` attribute, and no `FINGERPRINT` or `MESSAGE-INTEGRITY`
+validation or echo. IPv4 and IPv6 peers are answered with
+`XOR-MAPPED-ADDRESS`, and each valid request produces at most one response,
+which bounds amplification. Malformed messages are ignored silently.
+
+This is a deployment setting, not an admin-panel setting. For the bundled
+Compose deployment, change `.env` and run `docker compose up -d` with the
+same Compose files used for deployment; restarting a container does not
+reload `.env`. For direct binary deployments, restart HBBS with the new
+environment or INI value.
+
 ### Trusted proxy headers
 
 HBBS and HBBR accept `X-Real-IP` (then `X-Forwarded-For`) on WebSocket
@@ -185,11 +210,11 @@ only the IP; the connection port is retained.
 
 `TRUSTED_PROXIES` is a comma-separated list of proxy IP addresses or CIDR
 networks, for example `127.0.0.1` or `10.0.0.0/8`. Items are trimmed and empty
-items are ignored; unset or empty (the default) trusts no proxy, so the headers
-are ignored everywhere. Invalid entries, and networks with prefix length 0
-(`0.0.0.0/0`, `::/0`), abort native startup instead of silently trusting
-nothing or everything. IPv4-mapped IPv6 peers match their IPv4 form. HBBS and
-HBBR log the effective list at startup.
+items are ignored; unset or empty (the option's default) trusts no proxy, so the
+headers are ignored everywhere. Invalid entries, and networks with prefix
+length 0 (`0.0.0.0/0`, `::/0`), abort native startup instead of silently
+trusting nothing or everything. IPv4-mapped IPv6 peers and entries match their
+IPv4 form. HBBS and HBBR log the effective list at startup.
 
 Header handling is otherwise unchanged: `X-Real-IP` wins over
 `X-Forwarded-For`, and the selected value must parse as a single IP address;
@@ -198,17 +223,40 @@ these headers correctly. A proxy that appends a comma-separated
 `X-Forwarded-For` chain should set `X-Real-IP` or overwrite the header instead.
 
 Deployments using the bundled same-origin WebSocket gateway reach HBBS/HBBR
-from loopback and forward the client address in `X-Real-IP`; set
-`TRUSTED_PROXIES=127.0.0.1` there to preserve real client addresses. The Go API
-resolves that address first, according to `RUSTDESK_API_GIN_TRUST_PROXY`.
-Existing reverse-proxy deployments that relied on the previously unconditional
-headers must configure this list after upgrading.
+from loopback and forward the client address in `X-Real-IP`; the bundled
+deployment template therefore sets `TRUSTED_PROXIES=127.0.0.1` to preserve
+real client addresses. The Go API resolves that address first, according to
+`RUSTDESK_API_GIN_TRUST_PROXY`. Deployments with another proxy in front of the
+native WebSocket ports must add its actual IPs/CIDRs. Existing reverse-proxy
+deployments that relied on the previously unconditional headers must configure
+this list after upgrading.
 
 Precedence follows the other native options: an explicit CLI value
 (`--trusted-proxies`) and, for HBBS, an INI value win over the environment. In
 the environment, the hyphenated `TRUSTED-PROXIES` name wins over the
 `TRUSTED_PROXIES` alias. For the bundled Compose deployment, change `.env` and
 run `docker compose up -d`; direct binary deployments restart HBBS/HBBR.
+
+### Per-IP registration limits
+
+HBBS bounds key registrations per source IP. `MAX_REGISTER_BURST_PER_IP`
+(default 30) is the number of consecutive registrations allowed without a
+60-second pause, and `MAX_NEW_IDS_PER_IP` (default 300) is the number of
+distinct IDs allowed within a day. A request beyond either limit is answered
+`TOO_FREQUENT`; the ID limit refuses only new IDs, so IDs already registered
+from that IP keep working. The defaults match the values HBBS previously
+hard-coded. Raise them when many machines
+share one public IP, such as an office behind NAT or a test floor that boots
+hundreds of machines.
+
+Both settings take positive integers. Unset or empty keeps the default, while
+an invalid explicit value aborts HBBS startup instead of silently falling back.
+They are read at startup from the environment or an INI file, with the same
+precedence as the other native options: the hyphenated `MAX-REGISTER-BURST-PER-IP`
+/ `MAX-NEW-IDS-PER-IP` names win over the documented underscore spellings. The
+loopback console's `ip-blocker <ip> [-]` command shows or clears one IP's
+tracked state. For the bundled Compose deployment, change `.env` and run
+`docker compose up -d`; direct binary deployments restart HBBS.
 
 ### Logging
 
@@ -1253,6 +1301,48 @@ backoff (both bundled Compose files use `restart: unless-stopped`); a standalone
 the database or configuration. Docker restart policies react to container exit,
 not to healthcheck `unhealthy`; after startup, native longrun services retry
 independently.
+
+### Metrics and health endpoint
+
+HBBS and HBBR can each expose an optional Prometheus metrics and health
+endpoint. Both are off by default: set `HBBS_METRICS_PORT` for the ID server
+and/or `HBBR_METRICS_PORT` for the relay server to a free TCP port
+(1..65535). `METRICS_ADDR` selects the shared bind IP address (default
+`0.0.0.0` when at least one exporter is enabled). Example ports are 21120 for
+HBBS and 21121 for HBBR. An invalid explicit port or address aborts that
+native process startup instead of silently falling back, with an error naming
+the setting, and the effective listen address is logged when an endpoint
+starts. `METRICS_ADDR` is ignored while both ports are unset.
+
+- `GET /metrics` returns the Prometheus text exposition format
+  (`text/plain; version=0.0.4; charset=utf-8`) with `deskforge_hbbs_*` or
+  `deskforge_hbbr_*` families: connections, active connections or relay
+  sessions, registrations or relay sessions, rejections, and the observable
+  response-queue, waiting-peer and slot gauges. Counters end in `_total`;
+  values are process-local, in memory only, and reset when the native service
+  restarts.
+- `GET /health` returns `200 OK` with a short plain-text body.
+- Unknown paths return 404 and non-GET methods return 405.
+
+Precedence follows the other native options. HBBS checks an explicit
+CLI/INI value (`--metrics-port`, `--metrics-addr`) first, then the hyphenated
+`HBBS-METRICS-PORT`/`METRICS-ADDR` environment names, then the portable
+`HBBS_METRICS_PORT`/`METRICS_ADDR` spellings. HBBR reads
+`HBBR_METRICS_PORT`/`METRICS_ADDR` from the environment (the `.env` file is
+loaded into it), and `--metrics-port`/`--metrics-addr` win over both.
+
+Each endpoint listens inside the container. Compose publishes no metrics
+port, so add mappings for the ports you enable and open them at the host and
+upstream firewall, for example:
+
+```yaml
+ports:
+  - 21120:21120
+  - 21121:21121
+```
+
+Keep the endpoints private or restrict them at the firewall or reverse
+proxy: they have no authentication and expose operational counts.
 
 ### Internal environment variables
 

@@ -1,6 +1,7 @@
 use clap::{Arg, Command};
 pub mod command_line;
 mod common;
+mod metrics;
 mod relay_server;
 mod startup;
 use flexi_logger::*;
@@ -22,10 +23,10 @@ fn main() -> ResultType<()> {
             section.iter().for_each(|(k, v)| std::env::set_var(k, v));
         }
     }
-    // The ID server maps CLI arguments to the environment in init_args; keep
-    // the same precedence for the relay's shared option after loading .env.
-    if let Some(value) = matches.get_one::<String>("trusted-proxies") {
-        std::env::set_var("TRUSTED_PROXIES", value);
+    // The ID server maps CLI arguments to the environment in init_args; share
+    // that mapping so a CLI value replaces every `.env` spelling of the option.
+    for (name, value) in common::cli_env_overrides(&matches) {
+        std::env::set_var(name, value);
     }
     let mut port = RELAY_PORT;
     if let Ok(v) = std::env::var("PORT") {
@@ -67,6 +68,18 @@ fn command() -> Command {
                 .help("Only allow the client with the same key"),
         )
         .arg(
+            Arg::new("hbbr-metrics-port")
+                .long("metrics-port")
+                .value_name("NUMBER")
+                .help("Sets the Prometheus metrics and health endpoint port (default: disabled)"),
+        )
+        .arg(
+            Arg::new("metrics-addr")
+                .long("metrics-addr")
+                .value_name("IP")
+                .help("Sets the metrics listen address (default: 0.0.0.0 when enabled)"),
+        )
+        .arg(
             Arg::new("trusted-proxies")
                 .long("trusted-proxies")
                 .value_name("LIST")
@@ -86,6 +99,10 @@ mod tests {
                 "-p",
                 "21127",
                 "--key=-",
+                "--metrics-port",
+                "9100",
+                "--metrics-addr",
+                "127.0.0.1",
                 "--trusted-proxies=127.0.0.1",
             ])
             .unwrap();
@@ -96,6 +113,18 @@ mod tests {
         assert_eq!(
             matches.get_one::<String>("key").map(String::as_str),
             Some("-")
+        );
+        assert_eq!(
+            matches
+                .get_one::<String>("hbbr-metrics-port")
+                .map(String::as_str),
+            Some("9100")
+        );
+        assert_eq!(
+            matches
+                .get_one::<String>("metrics-addr")
+                .map(String::as_str),
+            Some("127.0.0.1")
         );
         assert_eq!(
             matches
@@ -110,6 +139,27 @@ mod tests {
         let matches = command().try_get_matches_from(["hbbr"]).unwrap();
         assert!(matches.get_one::<String>("port").is_none());
         assert!(matches.get_one::<String>("key").is_none());
+        assert!(matches.get_one::<String>("hbbr-metrics-port").is_none());
+        assert!(matches.get_one::<String>("metrics-addr").is_none());
         assert!(matches.get_one::<String>("trusted-proxies").is_none());
+    }
+
+    #[test]
+    fn cli_trusted_proxies_overrides_hyphenated_env() {
+        let matches = command()
+            .try_get_matches_from(["hbbr", "--trusted-proxies=127.0.0.1"])
+            .unwrap();
+        // `.env` is loaded before the command line and may use the canonical
+        // hyphenated spelling, which wins over the underscore alias.
+        let mut env = std::collections::HashMap::from([(
+            "TRUSTED-PROXIES".to_owned(),
+            "10.0.0.0/8".to_owned(),
+        )]);
+        env.extend(common::cli_env_overrides(&matches));
+        let lookup = |key: &str| env.get(key).cloned();
+        assert_eq!(
+            common::resolve_arg("trusted-proxies", String::new(), lookup),
+            "127.0.0.1"
+        );
     }
 }

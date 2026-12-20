@@ -2,8 +2,8 @@ use crate::command_line::{
     parse_relay_command_bytes, RelayCommand, RelayGrantClass, RelayGrantContext,
 };
 use crate::common::{
-    forwarded_client_addr, get_arg, parse_trusted_proxies, with_write_stall_timeout,
-    CONSOLE_WRITE_STALL_TIMEOUT,
+    forwarded_client_addr, get_arg, get_arg_or, parse_trusted_proxies, with_write_stall_timeout,
+    write_console_reply,
 };
 use async_speed_limit::Limiter;
 use async_trait::async_trait;
@@ -22,7 +22,7 @@ use hbb_common::{
         self,
         io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
         net::{TcpListener, TcpStream},
-        sync::{Mutex, Notify, RwLock, Semaphore},
+        sync::{Mutex, Notify, OwnedSemaphorePermit, RwLock, Semaphore},
         time::{interval, Duration},
     },
     ResultType,
@@ -42,6 +42,8 @@ use std::{
     time::Instant,
 };
 use tokio_tungstenite::tungstenite;
+
+use crate::metrics;
 
 type Usage = (usize, usize, usize, usize);
 
@@ -77,6 +79,37 @@ impl UsageEntry {
         )
     }
 }
+
+/// A handshake slot that maintains the exported gauge atomically.
+///
+/// The slot is dropped once the relay request is registered, long before a
+/// session ends, so the gauge cannot be updated only when the task finishes.
+/// Increments and decrements avoid a read-then-store race between concurrent
+/// tasks; the gauge is initialized to the full permit count at startup.
+struct HandshakePermit {
+    permit: Option<OwnedSemaphorePermit>,
+}
+
+impl HandshakePermit {
+    fn new(permit: OwnedSemaphorePermit) -> Self {
+        metrics::METRICS.hbbr.handshake_slots_available.dec();
+        Self {
+            permit: Some(permit),
+        }
+    }
+}
+
+impl Drop for HandshakePermit {
+    fn drop(&mut self) {
+        drop(self.permit.take());
+        metrics::METRICS.hbbr.handshake_slots_available.inc();
+    }
+}
+
+const DEFAULT_MAX_RELAY_CONNECTIONS: usize = 4096;
+// Match the native listener backlog. Handshakes must have independent capacity
+// to finish pairs whose session slots have already been reserved.
+const MAX_RELAY_HANDSHAKES: usize = 128;
 
 /// How long an HBBS-issued relay grant stays usable, and the longest a first
 /// relay leg is parked waiting for its peer. HBBS records the authorized
@@ -1219,6 +1252,22 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     // Validate limits before opening listeners or touching key state: an
     // invalid value must abort startup with its own diagnostic.
     check_params()?;
+    let max_connections = match std::env::var("MAX_RELAY_CONNECTIONS") {
+        Ok(value) => parse_max_relay_connections("MAX_RELAY_CONNECTIONS", &value)?,
+        Err(std::env::VarError::NotPresent) => DEFAULT_MAX_RELAY_CONNECTIONS,
+        Err(err) => return Err(err.into()),
+    };
+    let handshakes = Arc::new(Semaphore::new(max_connections.min(MAX_RELAY_HANDSHAKES)));
+    metrics::METRICS
+        .hbbr
+        .handshake_slots_available
+        .set(handshakes.available_permits() as u64);
+    log::info!("MAX_RELAY_CONNECTIONS={max_connections}");
+    let metrics_config = metrics::MetricsConfig::parse(
+        "HBBR_METRICS_PORT",
+        &get_arg_or("hbbr-metrics-port", String::new()),
+        &get_arg_or("metrics-addr", String::new()),
+    )?;
     // Fail before opening listeners on an invalid proxy list. Entries are IP
     // addresses or CIDR networks; empty trusts no peer.
     let trusted_proxies = Arc::new(parse_trusted_proxies(&get_arg("trusted-proxies"))?);
@@ -1268,6 +1317,9 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     log::info!("Listening on tcp :{}", port);
     let port2 = port + 2;
     log::info!("Listening on websocket :{}", port2);
+    if let Some(config) = metrics_config {
+        metrics::start(metrics::Service::Hbbr, config).await?;
+    }
     let main_task = async move {
         loop {
             log::info!("Start");
@@ -1276,6 +1328,7 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
                 listen_any(port2).await?,
                 &key,
                 &limiter,
+                &handshakes,
                 &trusted_proxies,
             )
             .await;
@@ -1803,6 +1856,7 @@ async fn io_loop(
     listener2: TcpListener,
     key: &str,
     limiter: &Limiter,
+    handshakes: &Arc<Semaphore>,
     trusted_proxies: &Arc<Vec<IpNetwork>>,
 ) {
     loop {
@@ -1811,7 +1865,8 @@ async fn io_loop(
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
-                        handle_connection(stream, addr, limiter, key, false, trusted_proxies).await;
+                        metrics::METRICS.hbbr.connections_total.inc();
+                        handle_connection(stream, addr, limiter, key, false, handshakes, trusted_proxies).await;
                     }
                     Err(err) => {
                        log::error!("listener.accept failed: {}", err);
@@ -1823,7 +1878,8 @@ async fn io_loop(
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
-                        handle_connection(stream, addr, limiter, key, true, trusted_proxies).await;
+                        metrics::METRICS.hbbr.connections_total.inc();
+                        handle_connection(stream, addr, limiter, key, true, handshakes, trusted_proxies).await;
                     }
                     Err(err) => {
                        log::error!("listener2.accept failed: {}", err);
@@ -1841,6 +1897,7 @@ async fn handle_connection(
     limiter: &Limiter,
     key: &str,
     ws: bool,
+    handshakes: &Arc<Semaphore>,
     trusted_proxies: &Arc<Vec<IpNetwork>>,
 ) {
     let peer_addr = hbb_common::try_into_v4(addr);
@@ -1851,8 +1908,7 @@ async fn handle_connection(
             let mut buffer = [0; 1024];
             if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                 let res = check_cmd(&buffer[..n], limiter).await;
-                let mut stream = with_write_stall_timeout(stream, CONSOLE_WRITE_STALL_TIMEOUT);
-                if let Err(e) = stream.write_all(res.as_bytes()).await {
+                if let Err(e) = write_console_reply(stream, res.as_bytes()).await {
                     log::warn!("Failed to write relay command response: {}", e);
                 }
             }
@@ -1862,6 +1918,7 @@ async fn handle_connection(
     let ip = peer_addr.ip().to_string();
     if BLOCKLIST.read().await.contains(&ip) {
         log::info!("{} blocked", ip);
+        metrics::METRICS.hbbr.rejections_total.inc();
         return;
     }
     let admission = admission();
@@ -1872,6 +1929,13 @@ async fn handle_connection(
             return;
         }
     };
+    // Reject overload before spawning or allocating WebSocket buffers. Keep
+    // loopback management available independently of the relay traffic budget.
+    let Ok(handshake) = handshakes.clone().try_acquire_owned() else {
+        metrics::METRICS.hbbr.rejections_total.inc();
+        return;
+    };
+    let handshake = HandshakePermit::new(handshake);
     let key = key.to_owned();
     let limiter = limiter.clone();
     let trusted_proxies = trusted_proxies.clone();
@@ -1885,6 +1949,7 @@ async fn handle_connection(
                 ws,
                 admission,
                 connection_admission,
+                handshake,
                 trusted_proxies,
             )
             .await
@@ -1900,6 +1965,7 @@ async fn make_pair(
     ws: bool,
     admission: Arc<Admission>,
     connection_admission: ConnectionAdmission,
+    handshake: HandshakePermit,
     trusted_proxies: Arc<Vec<IpNetwork>>,
 ) -> ResultType<()> {
     // A stalled peer write must not hold the pair, its limiter or its socket
@@ -1926,6 +1992,7 @@ async fn make_pair(
         let ip = relay_ip_key(addr);
         if BLOCKLIST.read().await.contains(&ip) {
             log::info!("{} blocked", ip);
+            metrics::METRICS.hbbr.rejections_total.inc();
             return Ok(());
         }
         // Hand the socket reservation to the identity the proxy resolved,
@@ -1954,6 +2021,7 @@ async fn make_pair(
                 _connection: connection,
                 _ip: ip_guard,
             },
+            handshake,
         )
         .await;
     } else {
@@ -1964,6 +2032,7 @@ async fn make_pair(
             limiter,
             admission,
             connection_admission,
+            handshake,
         )
         .await;
     }
@@ -1977,6 +2046,7 @@ async fn make_pair_(
     limiter: Limiter,
     admission: Arc<Admission>,
     connection_admission: ConnectionAdmission,
+    handshake: HandshakePermit,
 ) {
     let mut stream = stream;
     stream.set_max_packet_length(FIRST_MESSAGE_MAX_BYTES);
@@ -1984,6 +2054,7 @@ async fn make_pair_(
         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
             if let Some(rendezvous_message::Union::RequestRelay(rf)) = msg_in.union {
                 if !key.is_empty() && rf.licence_key != key {
+                    metrics::METRICS.hbbr.rejections_total.inc();
                     return;
                 }
                 if !rf.uuid.is_empty() {
@@ -2058,6 +2129,7 @@ async fn make_pair_(
                             }
                         };
                         drop(grants);
+                        drop(handshake);
                         // A commercial per-pair cap can only lower the
                         // protective single-session cap; a legacy grant keeps
                         // today's behavior exactly.
@@ -2133,6 +2205,7 @@ async fn make_pair_(
                             },
                         );
                         drop(grants);
+                        drop(handshake);
                         log::info!("New relay request {} from {}", rf.uuid, addr);
                         // Park for at most the grant's remaining lifetime: a
                         // parked leg cannot outlive the authorization that
@@ -2149,6 +2222,7 @@ async fn make_pair_(
                         }
                     } else {
                         drop(grants);
+                        drop(handshake);
                         log::info!(
                             "Relay request {} from {} denied: no live grant",
                             rf.uuid,
@@ -2318,6 +2392,7 @@ async fn relay(
     commercial_kbps: Option<u32>,
 ) -> ResultType<()> {
     RELAY_SESSIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
+    let _active = metrics::METRICS.hbbr.active_sessions.guard();
     let class = pair_class.class;
     // A clone of the shared pool: every Free pair consumes the same limiter,
     // exactly like the total limiter.
@@ -2611,6 +2686,33 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> StreamTrait
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::CONSOLE_WRITE_STALL_TIMEOUT;
+
+    /// A handshake permit for direct `make_pair_` tests.
+    fn handshake() -> HandshakePermit {
+        HandshakePermit::new(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap())
+    }
+
+    /// Call `make_pair_` with the test's own handshake permit.
+    async fn make_pair_test(
+        stream: impl StreamTrait,
+        addr: SocketAddr,
+        key: &str,
+        limiter: Limiter,
+        admission: Arc<Admission>,
+        connection: ConnectionAdmission,
+    ) {
+        make_pair_(
+            stream,
+            addr,
+            key,
+            limiter,
+            admission,
+            connection,
+            handshake(),
+        )
+        .await
+    }
     use hbb_common::bytes::BytesMut;
     use hbb_common::tokio::sync::mpsc;
     use std::fs;
@@ -2920,7 +3022,7 @@ mod tests {
         let admission = Arc::new(Admission::new(test_limits(100)));
         let connection = reserve(&admission, addr.ip());
         let key = key.to_owned();
-        async move { make_pair_(stream, addr, &key, limiter, admission, connection).await }
+        async move { make_pair_test(stream, addr, &key, limiter, admission, connection).await }
     }
 
     fn assert_idle(admission: &Admission) {
@@ -3660,7 +3762,7 @@ mod tests {
         let second_a = new_leg();
         first_a.request.send(request_relay(uuid_a, "")).unwrap();
         second_a.request.send(request_relay(uuid_a, "")).unwrap();
-        let task_a1 = tokio::spawn(make_pair_(
+        let task_a1 = tokio::spawn(make_pair_test(
             first_a.stream,
             addr(42_301),
             "",
@@ -3669,7 +3771,7 @@ mod tests {
             reserve(&admission, source),
         ));
         wait_until(&admission, "A parked", |snapshot| snapshot.pending == 1).await;
-        let task_a2 = tokio::spawn(make_pair_(
+        let task_a2 = tokio::spawn(make_pair_test(
             second_a.stream,
             addr(42_302),
             "",
@@ -3689,7 +3791,7 @@ mod tests {
         );
         let first_b = new_leg();
         first_b.request.send(request_relay(uuid_b, "")).unwrap();
-        let task_b1 = tokio::spawn(make_pair_(
+        let task_b1 = tokio::spawn(make_pair_test(
             first_b.stream,
             addr(42_303),
             "",
@@ -3700,7 +3802,7 @@ mod tests {
         wait_until(&admission, "B parked", |snapshot| snapshot.pending == 1).await;
         let second_b = new_leg();
         second_b.request.send(request_relay(uuid_b, "")).unwrap();
-        make_pair_(
+        make_pair_test(
             second_b.stream,
             addr(42_304),
             "",
@@ -3729,7 +3831,7 @@ mod tests {
         task_a2.await.unwrap();
         let retry_b = new_leg();
         retry_b.request.send(request_relay(uuid_b, "")).unwrap();
-        let task_b2 = tokio::spawn(make_pair_(
+        let task_b2 = tokio::spawn(make_pair_test(
             retry_b.stream,
             addr(42_305),
             "",
@@ -4263,6 +4365,7 @@ mod tests {
             true,
             admission.clone(),
             connection,
+            handshake(),
             Default::default(),
         ));
         // The client sends nothing: the upgrade is stalled, not complete.
@@ -4298,14 +4401,32 @@ mod tests {
             max_connections_per_ip: 1,
         });
         let (server, client, addr) = tcp_pair().await;
-        handle_connection(server, addr, &limiter(), "", true, &Default::default()).await;
+        handle_connection(
+            server,
+            addr,
+            &limiter(),
+            "",
+            true,
+            &Arc::new(Semaphore::new(1)),
+            &Default::default(),
+        )
+        .await;
         wait_until(&admission, "the accept-path reservation", |snapshot| {
             snapshot.connections == 1 && snapshot.per_ip == vec![(addr.ip(), 1)]
         })
         .await;
 
         let (server2, mut client2, addr2) = tcp_pair().await;
-        handle_connection(server2, addr2, &limiter(), "", true, &Default::default()).await;
+        handle_connection(
+            server2,
+            addr2,
+            &limiter(),
+            "",
+            true,
+            &Arc::new(Semaphore::new(1)),
+            &Default::default(),
+        )
+        .await;
         // Refused before any upgrade: the peer sees its socket closed.
         let mut buf = [0u8; 1];
         assert_eq!(
@@ -4345,6 +4466,7 @@ mod tests {
             true,
             admission.clone(),
             connection,
+            handshake(),
             trusted,
         ));
 
@@ -4383,7 +4505,7 @@ mod tests {
         let leg = new_leg();
         let connection = reserve(&admission, addr(42_011).ip());
         // No message arrives; paused time reaches the first-message bound.
-        make_pair_(
+        make_pair_test(
             leg.stream,
             addr(42_011),
             "",
@@ -4404,7 +4526,7 @@ mod tests {
             .send(BytesMut::from(&b"not-a-rendezvous-message"[..]))
             .unwrap();
         let connection = reserve(&admission, addr(42_012).ip());
-        make_pair_(
+        make_pair_test(
             leg.stream,
             addr(42_012),
             "",
@@ -4425,7 +4547,7 @@ mod tests {
             .send(request_relay("test-admission-licence", "wrong-key"))
             .unwrap();
         let connection = reserve(&admission, addr(42_013).ip());
-        make_pair_(
+        make_pair_test(
             leg.stream,
             addr(42_013),
             "expected-key",
@@ -4451,7 +4573,7 @@ mod tests {
         let second = new_leg();
         first.request.send(request_relay(uuid, "")).unwrap();
         second.request.send(request_relay(uuid, "")).unwrap();
-        let first_task = tokio::spawn(make_pair_(
+        let first_task = tokio::spawn(make_pair_test(
             first.stream,
             addr(42_021),
             "",
@@ -4463,7 +4585,7 @@ mod tests {
             snapshot.pending == 1 && snapshot.connections == 1
         })
         .await;
-        let second_task = tokio::spawn(make_pair_(
+        let second_task = tokio::spawn(make_pair_test(
             second.stream,
             addr(42_022),
             "",
@@ -4507,7 +4629,7 @@ mod tests {
 
         let first = new_leg();
         first.request.send(request_relay(uuid, "")).unwrap();
-        let first_task = tokio::spawn(make_pair_(
+        let first_task = tokio::spawn(make_pair_test(
             first.stream,
             addr(42_031),
             "",
@@ -4519,7 +4641,7 @@ mod tests {
 
         let second = new_leg();
         second.request.send(request_relay(uuid, "")).unwrap();
-        make_pair_(
+        make_pair_test(
             second.stream,
             addr(42_032),
             "",
@@ -4672,7 +4794,7 @@ mod tests {
         let mut second = new_leg();
         first.request.send(request_relay(uuid, "")).unwrap();
         second.request.send(request_relay(uuid, "")).unwrap();
-        let first_task = tokio::spawn(make_pair_(
+        let first_task = tokio::spawn(make_pair_test(
             first.stream,
             addr(42_101),
             "",
@@ -4681,7 +4803,7 @@ mod tests {
             reserve(&admission, source),
         ));
         wait_until(&admission, "parked leg", |snapshot| snapshot.pending == 1).await;
-        let second_task = tokio::spawn(make_pair_(
+        let second_task = tokio::spawn(make_pair_test(
             second.stream,
             addr(42_102),
             "",
@@ -5436,7 +5558,16 @@ mod tests {
         socket.set_recv_buffer_size(4096).unwrap();
         let mut client = socket.connect(addr).await.unwrap();
         let (stream, peer_addr) = listener.accept().await.unwrap();
-        handle_connection(stream, peer_addr, &limiter, "", false, &Default::default()).await;
+        handle_connection(
+            stream,
+            peer_addr,
+            &limiter,
+            "",
+            false,
+            &Arc::new(Semaphore::new(1)),
+            &Default::default(),
+        )
+        .await;
         client.write_all(b"usage").await.unwrap();
         // Do not read: let the write deadline expire.
         tokio::time::sleep(CONSOLE_WRITE_STALL_TIMEOUT + Duration::from_secs(1)).await;
