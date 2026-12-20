@@ -669,6 +669,9 @@ impl RendezvousServer {
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
+                        // Permissions are granted by the server, never forwarded
+                        // from whatever a client put in its relay request.
+                        rf.control_permissions = MessageField::none();
                         msg_out.set_request_relay(rf);
                         let peer_addr = peer.read().await.socket_addr;
                         self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
@@ -1680,6 +1683,8 @@ impl RendezvousServer {
                 if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                     if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
                         let res = rs.check_cmd(data).await;
+                        let mut stream =
+                            with_write_stall_timeout(stream, CONSOLE_WRITE_STALL_TIMEOUT);
                         if let Err(e) = stream.write_all(res.as_bytes()).await {
                             log::warn!("Failed to write ID server command response: {}", e);
                         }
@@ -3600,6 +3605,64 @@ mod tests {
         assert!(!rr.has_pk());
         assert!(rr.pk().is_empty());
         assert_eq!(rr.relay_server, "relay.example:21117");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn request_relay_does_not_forward_control_permissions() {
+        let path = temp_db_path("relay-control-permissions");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, mut rx) = test_server(db).await;
+        let peer_addr: SocketAddr = "192.0.2.10:21116".parse().unwrap();
+        {
+            let peer = server.pm.get_or("target-peer").await.unwrap();
+            peer.write().await.socket_addr = peer_addr;
+        }
+
+        let addr: SocketAddr = "127.0.0.1:9999".parse().unwrap();
+        let mut rf = RequestRelay::new();
+        rf.id = "target-peer".to_owned();
+        rf.uuid = "uuid".to_owned();
+        rf.relay_server = "relay.example:21117".to_owned();
+        rf.control_permissions = MessageField::from_option(Some(ControlPermissions {
+            permissions: 1,
+            ..Default::default()
+        }));
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(rf);
+        let mut kx = KxState::default();
+        server
+            .handle_tcp(
+                &msg.write_to_bytes().unwrap(),
+                &mut None,
+                &mut kx,
+                addr,
+                "",
+                false,
+            )
+            .await;
+
+        match rx.recv().await {
+            Some(Data::Msg(forwarded, to)) => {
+                assert_eq!(to, peer_addr);
+                match forwarded.union {
+                    Some(rendezvous_message::Union::RequestRelay(rf)) => {
+                        assert!(
+                            rf.control_permissions.is_none(),
+                            "control permissions must not reach the peer"
+                        );
+                        assert_eq!(rf.id, "target-peer");
+                        assert_eq!(rf.uuid, "uuid");
+                        assert_eq!(rf.relay_server, "relay.example:21117");
+                        // The address is time-obfuscated on the wire; decode it.
+                        assert_eq!(AddrMangle::decode(&rf.socket_addr), addr);
+                    }
+                    other => panic!("unexpected forwarded message: {other:?}"),
+                }
+            }
+            other => panic!("unexpected forwarded data: {other:?}"),
+        }
+        server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }
 
