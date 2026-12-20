@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -1863,8 +1864,9 @@ func (s *GithubBuildConfigService) processWorkflowTagCandidate(ctx context.Conte
 // the existing page bound, one request-scoped ruleset snapshot is captured
 // (each page once, each ruleset detail at most once per id), and candidates are
 // then evaluated with at most maxWorkflowTagCandidateConcurrency in flight.
-// Successful labels are emitted in listing order regardless of completion
-// order; any aborting provider/transport failure yields no partial catalog.
+// Successful labels are returned newest version first, independent of
+// completion order; any aborting provider/transport failure yields no partial
+// catalog.
 func (s *GithubBuildConfigService) ListWorkflowTagOptions(ctx context.Context, config *model.GithubBuildConfig) ([]WorkflowTagOption, error) {
 	if config == nil {
 		return nil, errors.New("GitHub build config is missing")
@@ -1942,6 +1944,9 @@ func (s *GithubBuildConfigService) ListWorkflowTagOptions(ctx context.Context, c
 		seen[outcome.option.Tag] = struct{}{}
 		options = append(options, outcome.option)
 	}
+	sort.SliceStable(options, func(i, j int) bool {
+		return compareSemver(strings.TrimPrefix(options[i].Tag, "workflow-v"), strings.TrimPrefix(options[j].Tag, "workflow-v")) > 0
+	})
 	return options, nil
 }
 
