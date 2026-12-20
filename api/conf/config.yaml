@@ -19,6 +19,31 @@ app:
   report-rate-per-minute: 300 # POST /api/sysinfo, /api/audit/conn, /api/audit/file
   switch-grant-rate-per-minute: 60 # POST /api/switch-grant (HBBS lookup before signature check)
 
+license:
+  # Comma-separated standard base64 Ed25519 PUBLIC keys used to verify the
+  # signed offline license file. Multiple keys support rotation. There is no
+  # default key; a 64-byte private key is rejected, and a 32-byte private seed
+  # cannot be told apart from a public key, so only ever configure public keys.
+  # The issuance key never ships here. Empty disables license import.
+  # Commercial mode stays opt-in: the activation profile defaults to off.
+  public-keys: ""
+  # Tolerance before the system clock is considered rolled back relative to
+  # the persisted watermark. Zero selects the 5m default.
+  clock-skew: 5m
+  # Quotas applied when commercial mode is on but no valid license is present
+  # (the Free tier): users, managed_devices, relay_channels,
+  # address_book_entries, assignments. 0 or unset = no limit (a warning is
+  # logged). Tariff numbers are deployment policy, never hard-coded defaults.
+  free-quotas: {}
+  # Commercial relay context. These are protective starting defaults, not
+  # final tariffs: an operator overrides them per deployment.
+  relay:
+    # Free per-user concurrent relay pair cap.
+    free-channels: 1
+    # Per-pair bandwidth caps in Mbit/s.
+    free-bandwidth-mbps: 5
+    pro-bandwidth-mbps: 32
+
 admin:
   title: "DeskForge Admin"
   hello-file: "./conf/admin/hello.html"  #file

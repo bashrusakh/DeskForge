@@ -29,6 +29,7 @@ type Service struct {
 	*GithubBuildConfigService
 	*DeviceTokenService
 	*DeviceDeploymentService
+	*LicenseService
 }
 
 var Config *config.Config
@@ -45,7 +46,7 @@ func New(c *config.Config, g *gorm.DB, l *slog.Logger, j *jwt.Jwt, lo lock.Locke
 	Logger = l
 	Jwt = j
 	Lock = lo
-	AllService = new(Service)
+	AllService = &Service{LicenseService: &LicenseService{}}
 	return AllService
 }
 

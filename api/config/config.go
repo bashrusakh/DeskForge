@@ -145,6 +145,7 @@ type Config struct {
 	Rustdesk   Rustdesk
 	Proxy      Proxy
 	Ldap       Ldap
+	License    License
 }
 
 func (a *Admin) Init() {
@@ -186,6 +187,18 @@ func LocalRelayPort(configured int) (int, error) {
 	return port, nil
 }
 
+// freeQuotaNames is the bounded v1 Free-tier quota vocabulary whose
+// environment overrides are bound explicitly. model.LicenseQuotaNames is the
+// authoritative set (the config package stays independent of model); a test
+// keeps the two identical.
+var freeQuotaNames = []string{
+	"users",
+	"managed_devices",
+	"relay_channels",
+	"address_book_entries",
+	"assignments",
+}
+
 // readConfig keeps YAML and environment precedence identical for both API
 // startup and the native key-generation preflight.
 func readConfig(v *viper.Viper, path string) error {
@@ -197,6 +210,28 @@ func readConfig(v *viper.Viper, path string) error {
 	v.SetEnvPrefix("RUSTDESK_API")
 	v.SetDefault("app.require-admin-mfa", false)
 	v.SetDefault("app.show-swagger", 1)
+	// Protective starting defaults for the commercial relay context, not
+	// final tariffs: an operator overrides them per deployment.
+	v.SetDefault("license.relay.free-channels", 1)
+	v.SetDefault("license.relay.free-bandwidth-mbps", 5)
+	v.SetDefault("license.relay.pro-bandwidth-mbps", 32)
+	// Bind the license keys explicitly so RUSTDESK_API_LICENSE_* overrides work
+	// even with an older config file that predates them.
+	for _, key := range []string{
+		"license.public-keys",
+		"license.clock-skew",
+		"license.relay.free-channels",
+		"license.relay.free-bandwidth-mbps",
+		"license.relay.pro-bandwidth-mbps",
+	} {
+		_ = v.BindEnv(key)
+	}
+	// Bind each bounded Free-tier quota explicitly: a map entry cannot be
+	// overridden through the parent key, and an older config file may not
+	// list it at all.
+	for _, name := range freeQuotaNames {
+		_ = v.BindEnv("license.free-quotas." + name)
+	}
 	v.SetConfigFile(path)
 	v.SetConfigType("yaml")
 	return v.ReadInConfig()
@@ -210,6 +245,9 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	}
 	warnRetiredHeartbeatRate(v)
 	if err := v.Unmarshal(rowVal); err != nil {
+		panic(fmt.Errorf("fatal error config: %w", err))
+	}
+	if err := rowVal.License.Relay.Validate(); err != nil {
 		panic(fmt.Errorf("fatal error config: %w", err))
 	}
 	if err := resolveLDAPTLS(v, &rowVal.Ldap); err != nil {

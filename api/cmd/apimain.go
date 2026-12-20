@@ -26,6 +26,13 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 306 adds the offline license and activation-profile tables
+// for the commercial layer: License (the single applied license row with its
+// evaluated state snapshot and clock watermark) and LicenseActivation (the
+// explicit activation profile). It is a new-table addition only with no data
+// transform; the default profile is "off", so an existing installation keeps
+// its behavior.
+//
 // DatabaseVersion 305 adds DeviceDeployment, the pending identity deployment of
 // one peer id (one row per id, consumed once by the deploy-policy registration
 // check), and AccessPolicy.RequireDeployment, the gate that requires it for NEW
@@ -156,7 +163,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 305
+	DatabaseVersion                         = 306
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	peerProjectionMigrationVersion          = 295
@@ -249,6 +256,13 @@ var rootCmd = &cobra.Command{
 		startPeerProjectionSync(replayDone)
 		if err := startInternalCmdListener(); err != nil {
 			return err
+		}
+		// Rebuild the license state from stored fields (never from memory):
+		// raise the clock watermark, recompute the state snapshot and prime
+		// the entitlement cache. A failure must not stop the server; the
+		// evaluator then fails closed on its own.
+		if err := service.AllService.LicenseService.Recover(); err != nil {
+			global.Logger.Error("license recovery failed", "error", err)
 		}
 		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
@@ -971,6 +985,8 @@ func Migrate(version uint) error {
 			&model.ServerCmdState{},
 			&model.PresenceSnapshot{},
 			&model.ProductSetting{},
+			&model.License{},
+			&model.LicenseActivation{},
 		); err != nil {
 			return err
 		}
