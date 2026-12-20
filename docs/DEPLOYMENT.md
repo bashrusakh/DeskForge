@@ -1,447 +1,335 @@
 # Deployment and environment
 
-Variable defaults are in [`.env.example`](../.env.example).
+DeskForge runs the ID server (HBBS), relay (HBBR), API and admin panel in one container.
+
+**Requirements:** Linux (amd64/arm64), Docker Engine, Docker Compose v2 and curl (installer).
+
+- **Get started:** [Install](#fresh-install) · [Network](#configuration-and-network) · [HTTPS](#standalone-https) · [Connect clients](#connect-clients)
+- **Maintain:** [Updates and backups](#updates-and-backups) · [Migration](#moving-an-existing-installation) · [Troubleshooting](#troubleshooting)
+- **Configure:** [WebSocket gateway](#websocket-gateway) · [2FA](#two-factor-authentication) · [Native settings](#native-runtime-policies) · [Environment reference](#environment-notes)
 
 ## Fresh install
 
-Run the [installer](../README.md#quick-start) with Docker access. It creates
-missing files in `/opt/stacks/deskforge` (override with `DESKFORGE_INSTALL_DIR`),
-generates independent JWT and secret-encryption keys and starts the published
-image. Existing configuration and permissions are preserved; new template options
-are appended as comments after a successful update, with a private `.env` backup.
+| Deployment | Compose file | Admin URL |
+| --- | --- | --- |
+| Standard HTTP / external reverse proxy | [`compose.yaml`](../compose.yaml) | `http://<host>:21114/admin/` or the proxy's HTTPS URL |
+| Built-in HTTPS + Let's Encrypt | [`compose.standalone.yaml`](../compose.standalone.yaml) | `https://<domain>/admin/` |
 
-Updates reuse the existing containers' Compose project, directory and files.
-Without an existing container, explicit `COMPOSE_FILE` (shell before `.env`)
-takes precedence over Compose auto-discovery, including overrides. A lone
-`compose.standalone.yaml` is selected automatically; a fresh installation
-without a domain uses `compose.yaml`. For ambiguous file selection, set
-`COMPOSE_FILE`; for conflicting deployments or missing existing configuration,
-resolve the conflict or restore the original files before retrying.
+**Standard / external proxy**
 
-Fresh installs enable the WebSocket gateway and administrator 2FA.
-The installer reports the admin URL and a command to retrieve the initial
-password. For manual installs, use `docker compose logs | grep "Admin Password"`
-with the deployment's Compose file and project name. Sign in as `admin` at
-`http://<host>:21114/admin/` (standard HTTP); configure HTTPS before remote login.
+```sh
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | sudo sh
+```
+
+**Built-in HTTPS** (public DNS and TCP 80/443 required)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | sudo sh -s -- --domain desk.example.org
+```
+
+The installer creates missing files in `/opt/stacks/deskforge` (override: `DESKFORGE_INSTALL_DIR`), generates independent JWT/encryption keys and starts the published image.
+
+1. Configure [client-reachable endpoints and HTTPS](#configuration-and-network).
+2. Retrieve the initial admin password using the command printed by the installer.
+3. Sign in as `admin` and enroll in [2FA](#two-factor-authentication). Fresh installs enable the gateway and mandatory administrator 2FA.
+
+> [!IMPORTANT]
+> Configure HTTPS before entering credentials or enrolling 2FA remotely. Back up the generated keys; never replace an existing installation's keys.
 
 ### Manual setup
 
-For a fresh deployment without the installer, download
-[`compose.yaml`](../compose.yaml) and [`.env.example`](../.env.example) into a
-private directory, naming the latter `.env`. Set independent random values
-for `RUSTDESK_API_JWT_KEY` and `SECRET_ENCRYPTION_KEY` (run
-`openssl rand -hex 32` separately for each) and restrict `.env` to mode 600.
-For standard installation, start with `docker compose up -d`. For migration or
-standalone HTTPS, complete the respective setup below before the first start.
+1. Download [`compose.yaml`](../compose.yaml) and [`.env.example`](../.env.example) into a private directory. Use [`compose.standalone.yaml`](../compose.standalone.yaml) for built-in HTTPS.
+2. Copy the template and generate separate random keys:
 
-If restoring an existing deployment, restore its original keys and configuration
-rather than generating replacements. The installer refuses to start with existing
-`data/` but no `.env`, or with an existing `.env` missing a nonblank
-`SECRET_ENCRYPTION_KEY`. It never changes existing configuration values. Restore the
-original key if one was used; only if no previous key was used, generate a new
-one with `openssl rand -hex 32` and set it in `.env` before rerunning.
+   ```sh
+   cp .env.example .env
+   chmod 600 .env
+   openssl rand -hex 32
+   openssl rand -hex 32
+   ```
+
+3. Set `RUSTDESK_API_JWT_KEY` and `SECRET_ENCRYPTION_KEY` to the two different values. Configure client-reachable endpoints. For HTTPS or migration, complete the corresponding setup before the first start.
+4. Start and retrieve the initial admin password:
+
+   ```sh
+   docker compose up -d
+   docker compose logs | grep "Admin Password"
+   ```
+
+Use sudo if required. For the standalone template, add `-f compose.standalone.yaml` to **every** Compose command. In custom deployments keep the actual Compose files and project name.
+
+Restoring an existing installation? Restore its original `.env` and keys. The installer refuses to start when existing data/container lacks `.env` or when an existing `.env` lacks a nonblank `SECRET_ENCRYPTION_KEY`. Generate an encryption key only if the installation has never used one.
 
 ### Configuration and network
 
-Edit `.env` and apply changes from the deployment directory:
+The full variable reference is [`.env.example`](../.env.example). Replace the template's localhost addresses with client-reachable endpoints. Example for standard HTTP:
 
-```bash
+```dotenv
+RUSTDESK_API_RUSTDESK_ID_SERVER=desk.example.org:21116
+RELAY=desk.example.org:21117
+RUSTDESK_API_RUSTDESK_API_SERVER=http://desk.example.org:21114
+```
+
+For an external proxy use its public HTTPS API origin. The standalone template sets its public endpoints from the configured domain automatically.
+
+| Port | Protocol | Purpose | Standard | Built-in HTTPS |
+| --- | --- | --- | --- | --- |
+| 21114 | TCP | HTTP API, admin, browser gateway | Published | — |
+| 80 | TCP | ACME and redirect | — | Published |
+| 443 | TCP | HTTPS API, admin, browser gateway | — | Published |
+| 21115 | TCP | NAT test | Published | Published |
+| 21116 | TCP/UDP | ID server | Published | Published |
+| 21117 | TCP | Relay | Published | Published |
+| 21118 / 21119 | TCP | Direct WebSocket endpoints | Internal | Internal |
+
+Open required ports at the host and upstream firewall. The same-origin gateway does not require public 21118/21119. Optional [metrics](#metrics-and-health-endpoint) use operator-selected ports.
+
+**Apply changes to `.env` or Compose:**
+
+```sh
 docker compose up -d
 ```
 
-Use sudo if required. A container restart does not reload environment changes.
-For standalone deployments, add `-f compose.standalone.yaml` to Compose commands.
+A container restart alone does not reload environment changes. Keep the same Compose files and project name.
 
-Set `RUSTDESK_API_RUSTDESK_*` addresses to client-reachable endpoints.
-`RELAY` specifies the comma-separated, client-reachable relay servers announced
-by HBBS. The bundled launcher passes a nonempty `RELAY` as an explicit argument,
-which takes precedence over the legacy `RELAY-SERVERS` / `RELAY_SERVERS` names.
-`RENDEZVOUS_SERVERS` and `SOFTWARE_URL` are accepted as portable aliases for their
-hyphenated Rust arguments; explicit CLI/INI and existing hyphenated settings win.
-
-HBBS limits incoming TCP, WebSocket and NAT-helper control messages to 64 KiB
-by default (transport payload including encryption overhead, excluding framing).
-Set `MAX_MESSAGE_KB` in the deployment environment to an integer from 1 to 65536
-if large native online-status queries require it; invalid explicit values fail
-startup. WebSocket frames remain capped at 16 MiB even with a larger message
-limit. The setting is read at HBBS startup. For the bundled Compose deployment,
-change `.env` and run `docker compose up -d` with the same Compose files used
-for deployment to recreate the container with its updated environment; restarting
-an existing container does not reload `.env`. For direct binary deployments,
-restart HBBS with the new environment or INI value.
-Existing installations inherit the new default unless explicitly configured.
-Stock RustDesk sends online-status ID lists without batching; for example, a
-list of 10,000 ten-character IDs exceeds 64 KiB. Such installations should set
-`MAX_MESSAGE_KB=256` before upgrading (or size the limit for their actual list).
-The limit does not affect HBBR session traffic or UDP. No client update is needed
-for requests within the limit.
-
-| Purpose | Default endpoint |
+| Persistent path / volume | Contents |
 | --- | --- |
-| API / admin / browser gateway | TCP 21114 |
-| NAT test | TCP 21115 |
-| ID server | TCP/UDP 21116 |
-| Relay | TCP 21117 |
-| Metrics / health (optional) | TCP `<HBBS_METRICS_PORT>` / `<HBBR_METRICS_PORT>` (operator-chosen; off by default) |
+| `data/server` | Native keypair and data |
+| `data/api` | API data, logs and ACME certificates |
+| `data/uploads` | Persistent uploads |
+| `rdgen-data` (named volume) | Client build output |
 
-Open required ports at the host and upstream firewall. The standard Compose
-keeps WS 21118/21119 internal. For public access, configure [standalone HTTPS](#standalone-https)
-or an [external reverse proxy](#external-reverse-proxy).
-
-Persistent storage: `data/server`, `data/api`, `data/uploads`, and the named
-`rdgen-data` volume. Keep the directory, keys and Docker access private.
-The installer creates directories with mode 770, Compose with 640, and
-`.env` with 600; when using sudo, new files belong to the invoking user/group.
-
-### Requiring key exchange v1
-
-`REQUIRE_KX_V1` controls whether HBBS offers key exchange v1 on native TCP
-connections and refuses the legacy v0 exchange. Accepted values are `Y` and
-`N`, case-insensitive and ignoring surrounding whitespace; unset or empty means
-`Y` (the default), and any other value aborts HBBS startup instead of silently
-disabling the requirement. HBBS logs the effective value at startup as
-`REQUIRE_KX_V1=Y` or `REQUIRE_KX_V1=N`.
-
-Precedence follows the other native options: an explicit CLI/INI value
-(`--require-kx-v1 Y|N`) wins over the environment. In the environment, the
-hyphenated `REQUIRE-KX-V1` name is checked first and the portable
-`REQUIRE_KX_V1` spelling is a supported fallback alias; the hyphenated name
-wins when both are set.
-
-The default `Y` enables the requirement: after an upgrade, clients that
-perform the rendezvous key exchange without v1 support are refused unless
-`REQUIRE_KX_V1=N` is set. With `Y`, HBBS offers v1 and refuses a client that
-answers with v0: the connection is closed, and the HBBS log records the peer
-address, the advertised and picked key exchange versions when a reply was
-involved, and the refusal reason. `Y` requires the ID server's private signing
-key (`id_ed25519`): HBBS refuses to start when the key is empty or has no
-private signing part.
-
-WebSocket clients that send no key exchange are not affected (the web client
-uses TLS and does no rendezvous key exchange), and neither are the NAT-test
-port or UDP traffic. With `Y`, a WebSocket client that sends a key exchange is
-refused because no v1 offer exists there, while clients that send none are
-unaffected.
-
-This is a deployment setting, not an admin-panel setting. For the bundled
-Compose deployment, change `.env` and run `docker compose up -d` with the same
-Compose files used for deployment; restarting a container does not reload
-`.env`. For direct binary deployments, restart HBBS with the new environment
-or INI value. To roll back, set `REQUIRE_KX_V1=N` and restart; older clients
-can then connect again. Removing the setting restores the default `Y`.
-
-### STUN responder
-
-HBBS can answer STUN Binding requests on its existing UDP port, so clients
-can learn their public transport address from the ID server host. The
-responder is off by default. Set `STUN=Y` in the deployment environment or
-pass `--stun Y` to enable it; `STUN=N`, unset, or empty keeps it off. Values
-are case-insensitive and surrounding whitespace is ignored, and any other
-value aborts HBBS startup. HBBS logs the effective value at startup as
-`STUN=Y` or `STUN=N`; an explicit CLI/INI value wins over the environment.
-
-No new port or firewall entry is needed: the responder reuses the HBBS UDP
-listener on port 21116, so point clients or ICE agents at the HBBS host and
-that UDP port. It implements RFC 8489 Binding only, with no authentication,
-no `SOFTWARE` attribute, and no `FINGERPRINT` or `MESSAGE-INTEGRITY`
-validation or echo. IPv4 and IPv6 peers are answered with
-`XOR-MAPPED-ADDRESS`, and each valid request produces at most one response,
-which bounds amplification. Malformed messages are ignored silently.
-
-This is a deployment setting, not an admin-panel setting. For the bundled
-Compose deployment, change `.env` and run `docker compose up -d` with the
-same Compose files used for deployment; restarting a container does not
-reload `.env`. For direct binary deployments, restart HBBS with the new
-environment or INI value.
-
-### Trusted proxy headers
-
-HBBS and HBBR accept `X-Real-IP` (then `X-Forwarded-For`) on WebSocket
-connections only when the connecting peer is a configured trusted proxy. Any
-client can send those headers, so an unlisted peer keeps its real address
-instead of claiming another one. When the peer matches, the header replaces
-only the IP; the connection port is retained.
-
-`TRUSTED_PROXIES` is a comma-separated list of proxy IP addresses or CIDR
-networks, for example `127.0.0.1` or `10.0.0.0/8`. Items are trimmed and empty
-items are ignored; unset or empty (the option's default) trusts no proxy, so the
-headers are ignored everywhere. Invalid entries, and networks with prefix
-length 0 (`0.0.0.0/0`, `::/0`), abort native startup instead of silently
-trusting nothing or everything. IPv4-mapped IPv6 peers and entries match their
-IPv4 form. HBBS and HBBR log the effective list at startup.
-
-`X-Real-IP` wins over `X-Forwarded-For` and must contain a single IP address:
-when it is present it alone decides the client address, and a malformed value
-keeps the peer address instead of falling through. When `X-Real-IP` is absent,
-`X-Forwarded-For` is read as a chain: entries are scanned right to left (later
-header fields are newer than earlier ones), addresses that match
-`TRUSTED_PROXIES` are skipped, malformed entries are ignored, and the first
-untrusted valid address is the client. If the chain has no such address, the
-peer address is kept. `X-Forwarded-For` entries must be bare IP addresses; an
-entry with a port is ignored as malformed. Configure only proxies that append
-the actual connecting peer to `X-Forwarded-For` or overwrite the headers:
-`X-Real-IP` must be overwritten, because only its first field is read.
-
-Deployments using the bundled same-origin WebSocket gateway reach HBBS/HBBR
-from loopback and forward the client address in `X-Real-IP`; the bundled
-deployment template therefore sets `TRUSTED_PROXIES=127.0.0.1` to preserve
-real client addresses. The Go API resolves that address first, according to
-`RUSTDESK_API_GIN_TRUST_PROXY`. Deployments with another proxy in front of the
-native WebSocket ports must add its actual IPs/CIDRs. Existing reverse-proxy
-deployments that relied on the previously unconditional headers must configure
-this list after upgrading.
-
-Precedence follows the other native options: an explicit CLI value
-(`--trusted-proxies`) and, for HBBS, an INI value win over the environment. In
-the environment, the hyphenated `TRUSTED-PROXIES` name wins over the
-`TRUSTED_PROXIES` alias. For the bundled Compose deployment, change `.env` and
-run `docker compose up -d`; direct binary deployments restart HBBS/HBBR.
-
-### Unix socket WebSocket endpoint and WS-only mode
-
-`WS_SOCKET` serves the WebSocket endpoint on a unix socket instead of TCP:
-HBBS normally listens on the ID port + 2 (21118) and HBBR on the relay port + 2
-(21119). This suits a reverse proxy or sandboxed packaging that reaches the
-server over a local socket. Empty (the default) keeps the TCP listener; on
-non-unix platforms a nonempty path stops startup.
-
-The process creates the socket file with its umask (commonly `0755`) and does
-not remove it on exit. At startup a stale socket with no live listener is
-replaced, while a live socket or an existing non-socket file stops startup and
-is left untouched. The directory must be writable by the server process, and a
-reverse proxy running as another user needs matching ownership, mode or group
-on the socket file: connecting requires write permission on it.
-
-Connections accepted on a unix socket have no client IP: `TRUSTED_PROXIES`
-cannot match them, so `X-Real-IP`/`X-Forwarded-For` are ignored there, and each
-connection receives a synthetic address for internal bookkeeping (distinct for
-up to 65,535 concurrent unix connections). Because they share the `0.0.0.0`
-identity, HBBS's `MAX_REGISTER_BURST_PER_IP` and `MAX_NEW_IDS_PER_IP` apply to
-the whole unix-socket deployment as one source; raise them for large
-deployments. Admin views show `0.0.0.0` for these peers.
-
-`WS_ONLY=Y` opens no native TCP/UDP ports at all: HBBS keeps only the
-WebSocket endpoint (no UDP, ID TCP or NAT-test port), and HBBR keeps only its
-WebSocket endpoint (no relay TCP port, so its loopback management console is
-unavailable too). Use it only when every client reaches the server over
-WebSocket: native clients that need TCP/UDP cannot connect. Server messages
-delivered over the UDP socket (for example relay coordination messages to a
-WebSocket peer) are not delivered in WS-only mode; WebSocket clients receive
-messages only through their registered WebSocket sink. `WS_ONLY` accepts `Y`
-or `N` (default `N`), case-insensitive and trimmed; any other value stops
-startup. It is independent of `WS_SOCKET`: without a socket path the WS
-endpoint is the usual TCP port.
-
-Both options target deployments where clients or a reverse proxy reach
-HBBS/HBBR directly; the bundled deployment keeps the TCP WS ports.
-`WS_SOCKET` moves the endpoint away from the port + 2 that the same-origin
-gateway in the API proxies to (`/ws/id`, `/ws/relay`), so the gateway cannot
-reach HBBS/HBBR. `WS_ONLY` also closes the ports the container healthcheck
-probes and the dashboard/server commands use (the NAT-test/console port, ID
-port - 1, and the relay port), so the bundled container becomes unhealthy and
-loses peer counts and server commands.
-
-Precedence follows the other native options: an explicit CLI value
-(`--ws-socket`, `--ws-only`) and, for HBBS, an INI value win over the
-environment; in the environment the hyphenated `WS-SOCKET`/`WS-ONLY` names win
-over the `WS_SOCKET`/`WS_ONLY` aliases. In the bundled single-container
-deployment HBBS and HBBR read the same environment, so one `WS_SOCKET` value
-cannot serve both: set a distinct path per process where it is launched (or
-enable the unix socket for only one of them).
-
-### Per-IP registration limits
-
-HBBS bounds key registrations per source IP. `MAX_REGISTER_BURST_PER_IP`
-(default 30) is the number of consecutive registrations allowed without a
-60-second pause, and `MAX_NEW_IDS_PER_IP` (default 300) is the number of
-distinct IDs allowed per 24-hour window that restarts after the last accepted
-registration below the ID limit. A request beyond either limit is answered
-`TOO_FREQUENT`; the ID limit refuses only new IDs, so IDs already registered
-from that IP keep working. The defaults match the values HBBS previously
-hard-coded. The limits are exact: the check counts the first registration and
-refuses at the limit, so the configured value is the number admitted, where the
-previous check admitted registrations past it. Raise them when many machines
-share one public IP, such as an office behind NAT or a test floor that boots
-hundreds of machines.
-
-Both settings take positive integers. Unset or empty keeps the default, while
-an invalid explicit value aborts HBBS startup instead of silently falling back.
-They are read at startup from the environment or an INI file, with the same
-precedence as the other native options: the hyphenated `MAX-REGISTER-BURST-PER-IP`
-/ `MAX-NEW-IDS-PER-IP` names win over the documented underscore spellings. The
-loopback console's `ip-blocker <ip> [-]` command shows or clears one IP's
-tracked state. For the bundled Compose deployment, change `.env` and run
-`docker compose up -d`; direct binary deployments restart HBBS.
-
-### Logging
-
-The Go API writes standard slog text records with a timestamp including
-microseconds and UTC offset, level, message, `component=api`, and structured
-attributes. When `report-caller` is enabled, the source is the filename and line
-number. Logs go to stdout and, when a log path is configured, also to that file. The
-shipped Compose files set `RUSTDESK_API_LOGGER_PATH=/app/data/log/api.log`, so
-the file appears on the host as `./data/api/log/api.log` through the
-`./data/api:/app/data` volume. With no configured path the API logs to stdout
-only.
-
-The startup 2FA policy warning uses separate, single-line WARN records for the
-policy status, its impact, and the required action. HBBS/HBBR retain their
-native log format; the timestamps include microseconds and UTC offset in both
-the API and native logs.
-
-The file writer rotates at 10 MB, keeps at most 10 gzip-compressed backups, and
-does not delete backups by age. Docker additionally caps the container's stdout
-with the `json-file` driver (`max-size: 10m`, `max-file: 5`) in the shipped
-Compose files. That cap covers the combined stdout of hbbs, hbbr and the API in
-the one container, and pins the driver so it does not inherit another Docker
-default; raise the values in Compose for longer stdout retention. The API's own
-file log under `data/api/log/` is bounded separately by the rotation settings.
-
-Local maintenance subcommands (`reset-admin-pwd`, `reset-pwd`, `reset-2fa`,
-`unlock-2fa`) log to stdout only and never open the server's log file: they run
-as a separate process, and sharing the rotating file with a running server could
-lose lines on concurrent rotation.
-
-The level is set by `RUSTDESK_API_LOGGER_LEVEL` (the `logger.level` setting,
-default `info` in `api/conf/config.yaml`). Accepted names, case-insensitively,
-are `trace` (below `debug`), `debug`, `info`, `warn`/`warning`, and `error`
-(`fatal` and `panic` also map to `error`). An unknown level falls back to
-`debug` and logs a warning naming the value, so fix the typo and recreate the
-container to restore the intended level.
+Keep the directory, keys and Docker access private. The installer creates new directories with mode 770, Compose files with 640 and `.env` with 600; when using sudo, new files belong to the invoking user/group.
 
 ## Standalone HTTPS
 
-For a fresh installation, use the [installer with `--domain`](../README.md#quick-start).
-Use a bare public DNS hostname pointing to the server; TCP 80/443 must be free
-and reachable, along with the native client ports. If only the standalone Compose
-file was downloaded, retry the same command. Update existing deployments without
-`--domain`; the installer does not switch modes.
+Built-in HTTPS requires a bare public DNS hostname pointing at the server. TCP 80/443 must be free and reachable on the internet in addition to the native client ports.
 
-For manual setup or a switch from standard HTTP, keep the existing `.env`,
-data and Compose project name (or [prepare a new .env](#manual-setup)).
-Download [`compose.standalone.yaml`](../compose.standalone.yaml), set
-`DESKFORGE_DOMAIN=desk.example.org`, stop the old deployment if present, then run:
+### Using the standalone Compose template
 
-```bash
-docker compose -f compose.standalone.yaml up -d
-```
+For a fresh deployment use [the installer with `--domain`](#fresh-install). If only the standalone file was downloaded before an interrupted fresh install, retry the same command.
 
-Open `https://desk.example.org/admin/`. The first TLS connection obtains the
-Let's Encrypt certificate; renewal is automatic and certificates persist in
-`data/api/acme/`. Port 80 handles challenges and redirects; port 21114 is not served.
-Standalone Compose advertises domain-based ID, relay and API endpoints.
-HTTPS mode and domain are deployment settings, not GUI-editable.
-Use the same Compose project and file for subsequent operations. To return to
-standard HTTP, stop standalone, unset `DESKFORGE_DOMAIN`, restore the standard
-Compose file and client-reachable endpoints, then start with the same project.
-Previously saved connection overrides can take precedence again; verify effective
-endpoints after switching.
+For manual setup or a switch from HTTP:
+1. Download [`compose.standalone.yaml`](../compose.standalone.yaml).
+2. Set `DESKFORGE_DOMAIN=desk.example.org` in `.env`.
+3. If switching modes, back up and stop the old deployment; retain the directory, keys, data and Compose project name.
+4. Start:
+
+   ```sh
+   docker compose -f compose.standalone.yaml up -d
+   ```
+
+### Enable TLS/ACME in an existing compose.yaml
+
+Alternatively, enable built-in HTTPS directly in the existing standard deployment without changing the Compose project, directory or data.
+
+1. Back up `.env` and `compose.yaml`. Set the public hostname and advertised endpoints in `.env` (replace the example domain):
+
+   ```dotenv
+   DESKFORGE_DOMAIN=desk.example.org
+   RELAY=desk.example.org:21117
+   RUSTDESK_API_RUSTDESK_ID_SERVER=desk.example.org:21116
+   RUSTDESK_API_RUSTDESK_RELAY_SERVER=desk.example.org:21117
+   RUSTDESK_API_RUSTDESK_API_SERVER=https://desk.example.org
+   RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER=https://desk.example.org
+   ```
+
+2. In the existing `rustdesk` service's `ports` section, **remove `21114:21114` and add `80:80` and `443:443`**. Keep the native client ports:
+
+   ```yaml
+   ports:
+     - 80:80
+     - 443:443
+     - 21115:21115
+     - 21116:21116
+     - 21116:21116/udp
+     - 21117:21117
+   ```
+
+3. Confirm public DNS and firewall/NAT rules for TCP 80/443, then recreate the container from its existing deployment directory:
+
+   ```sh
+   docker compose up -d
+   docker compose ps
+   ```
+
+4. Open `https://desk.example.org/admin/` and verify native and browser client connections.
+
+> [!WARNING]
+> Setting only `DESKFORGE_DOMAIN` is not enough. The API switches to ports 80/443 **inside** the container, but Docker does not publish them automatically. The container can be `healthy` with neither port reachable externally.
+
+### Certificate lifecycle and returning to HTTP
+
+- The first TLS connection obtains the Let's Encrypt certificate; renewal is automatic. Certificates persist in `data/api/acme/`.
+- Port 80 handles challenges and redirects. Port 21114 is not served in built-in HTTPS mode.
+- HTTPS mode and hostname are deployment settings (not GUI-editable). Built-in HTTPS forces the gateway and locks deployment-managed connection settings.
+- For updates, retain the active configuration and run the installer without `--domain` (fresh installs only).
+- To return to HTTP, stop the deployment, unset `DESKFORGE_DOMAIN`, restore the standard Compose file/port mappings and client-reachable endpoints, then start with the same project and data. Previously saved overrides can take precedence again; verify effective endpoints.
 
 ## Connect clients
 
-Configure native clients with the ID and relay endpoints, the public API URL and
-the public key in `data/server/id_ed25519.pub`.
+| Native client field | Example (HTTPS) |
+| --- | --- |
+| ID server | `desk.example.org:21116` |
+| Relay server | `desk.example.org:21117` |
+| API server | `https://desk.example.org` |
+| Key | Contents of `data/server/id_ed25519.pub` |
 
-Existing installations may still contain the obsolete `rustdesk.personal` YAML option or `RUSTDESK_API_RUSTDESK_PERSONAL` environment variable. They are ignored and may be removed; the modern personal/shared address-book API is always enabled. Existing books, entries and tags are retained; credential storage is migrated as described below. See [native address books](../api/README.md#native-address-books) for the client compatibility boundary.
+The personal/shared address-book API is always enabled (existing entries and tags are retained). See [native address books](../api/README.md#native-address-books) for compatibility.
 
 ## Web client
 
-Open `/webclient/` on the public API origin. The web client is enabled by default.
-Enable or disable it in Server settings → General; save and apply pending
-changes. The deployment fallback is `RUSTDESK_API_APP_WEB_CLIENT` (1 or 0).
-Disabling it removes browser sessions and gateway routes; native clients remain available.
-
-## Interactive API documentation
-
-Swagger is enabled by default. Administrators can enable or disable it in
-Server settings → General → API docs. Save the setting and apply pending
-changes; the bundled supervisor restarts only the API. The header menu follows
-the active setting after the restart. For externally supervised APIs, restart
-the API through the deployment manager.
-
-The deployment fallback is `RUSTDESK_API_APP_SHOW_SWAGGER` (1 or 0) in `.env`.
-An explicitly saved product override takes precedence over the environment;
-Reset restores the current environment or YAML fallback after applying it.
-Apply environment changes using the existing Compose configuration, as described
-under [Configuration and network](#configuration-and-network). Existing explicit
-disabled values are preserved. Deployments without an explicit value now
-inherit the enabled default.
-
-On the public API origin:
-
-- `/swagger/index.html` — native-client API.
-- `/admin/swagger/index.html` — administration API.
-
-Administrators can open both pages from the API documentation menu in the
-admin header. The menu is not an access-control boundary: documentation and
-JSON schemas are accessible without login when enabled. For public deployments
-that should not expose API schemas, disable the feature or restrict both URL
-prefixes at the reverse proxy. API requests retain their normal access
-controls; the admin session token is not forwarded to Swagger.
-
-When disabled, documentation routes return 404 and the menu disappears.
-Normal admin and client API routes remain available. No extra listener or
-published port is required.
-
-For local builds and the API contract, see [API README](../api/README.md#interactive-api-documentation).
+Open `/webclient/` on the public API origin. Enabled by default; change under **Server settings → General**, save and apply (fallback: `RUSTDESK_API_APP_WEB_CLIENT=1` or `0`). Disabling removes browser sessions and gateway routes, not native access.
 
 ## WebSocket gateway
 
-Fresh installs enable the same-origin gateway to local HBBS/HBBR (`/ws/id`,
-`/ws/relay`); HTTP uses WS, HTTPS uses WSS. Native client ports are unchanged.
-In standard mode, use Server settings → Connection to select the WebSocket mode,
-direct endpoint or trusted proxies; save and apply pending changes (API-only
-restart in the bundled deployment). Reset restores the deployment fallback.
-Saved settings override the environment. Standalone HTTPS forces the gateway
-and locks these settings. Server settings also shows the HTTPS mode and offers
-local TLS/DNS and gateway checks where applicable; verify public reachability
-separately. See [API contract](../api/README.md#product-configuration-storage).
+The same-origin gateway proxies `/ws/id` and `/ws/relay` to local HBBS/HBBR. HTTP uses WS, HTTPS uses WSS. Native client ports are unchanged.
+
+In standard mode, select the WebSocket mode, direct endpoint and trusted proxies in **Server settings → Connection**, save and apply (API-only restart). Saved settings override deployment fallbacks; Reset restores inheritance. Built-in HTTPS forces the gateway and locks these settings. The settings page offers local TLS/DNS and gateway checks where applicable; verify public reachability separately. See [product configuration storage](../api/README.md#product-configuration-storage).
 
 ### External reverse proxy
 
-Leave `DESKFORGE_DOMAIN` unset. Terminate TLS at the proxy and forward the entire
-host to HTTP 21114, preserving Host and WebSocket upgrades. Configure only
-the actual trusted proxy IPs/CIDRs (fallback `RUSTDESK_API_GIN_TRUST_PROXY`);
-without trust, clients behind the proxy share its IP for security limits.
-Configure trust before upgrading older deployments that relied on implicit trust.
-Restrict backend access and keep interactive web-login middleware off protocol
-WebSocket routes.
+Leave `DESKFORGE_DOMAIN` unset.
+
+- Terminate TLS at the proxy and forward the entire host to HTTP 21114, preserving Host and WebSocket upgrades.
+- Configure actual trusted proxy IPs/CIDRs (fallback: `RUSTDESK_API_GIN_TRUST_PROXY`); without trust, clients behind it share the proxy's IP for security limits.
+- Restrict backend access and keep interactive web-login middleware off protocol WebSocket routes.
+- Configure trust before upgrading deployments that relied on implicit trust.
 
 ### Direct WebSocket endpoints
 
-For distributed HBBS/HBBR or dedicated endpoints, select Direct in the GUI
-(fallback `DESKFORGE_WS_PROXY=0` or unset). Publish TCP 21118/21119 if clients
-connect directly to local listeners. HTTPS requires TLS on both WS endpoints;
-configure a client-reachable direct WebSocket endpoint (fallback
-`RUSTDESK_API_RUSTDESK_WS_HOST`) before switching.
+For distributed HBBS/HBBR or dedicated endpoints, select Direct in the GUI (fallback: `DESKFORGE_WS_PROXY=0` or unset). Publish TCP 21118/21119 if clients reach local listeners directly. HTTPS requires TLS on both endpoints; configure the reachable direct WebSocket endpoint (fallback: `RUSTDESK_API_RUSTDESK_WS_HOST`).
 
 ### Existing deployments
 
-To migrate to the gateway, configure the proxy first, select Gateway in the
-GUI (or set `DESKFORGE_WS_PROXY=1` before upgrading a legacy deployment without
-saved overrides), and verify browser connectivity before removing WS port
-mappings. Keep required mappings when updating direct-mode deployments.
+To migrate from direct endpoints to the gateway, configure the proxy first, select Gateway (or set `DESKFORGE_WS_PROXY=1` before upgrading a legacy deployment without saved overrides), then verify browser connectivity before removing direct WS port mappings. Keep mappings if still using direct mode.
+
+## Updates and backups
+
+**Before updating**, make a consistent backup (stop the service or use a consistent database backup):
+
+- `.env` and Compose files, including original JWT and encryption keys.
+- `data/server`, `data/api` (including ACME certificates), `data/uploads`.
+- Actual Compose project's `rdgen-data` named volume.
+- Any external database.
+
+Keep backups private. Check [credential migration](#credential-migration), [retired configuration](#retired-configuration) and schema compatibility.
+
+From the existing directory with the current project name and files:
+
+```sh
+docker compose pull
+docker compose up -d
+docker compose ps
+docker compose logs --tail=100
+```
+
+Use the same Compose file selection for every command. Check health, admin access and client connectivity. Review upstream Compose changes separately. Alternatively, rerun the installer **without** `--domain`.
+
+<details>
+<summary>How the installer preserves existing deployments</summary>
+
+- Existing container labels identify the Compose project, directory and ordered files. Without a container, explicit `COMPOSE_FILE` (shell before `.env`) wins over default discovery, including overrides. A lone standalone file is selected automatically; conflicting configurations require explicit selection or recovery.
+- New template options are appended as comments only after a successful update, without replacing existing active/commented keys. A private mode-600 `.env.bak.*` is created only when options are added.
+- Failed template downloads or unsafe updates leave existing values unchanged; symlinked/hardlinked `.env` files are skipped.
+- Existing Compose files, data, keys and permissions are preserved. Restore missing original configuration rather than starting a new project.
+
+</details>
+
+**Rollback:** pin the previous image version or digest. If the upgrade migrated the database, stop the new deployment and restore matching pre-upgrade data, config and named-volume backups before starting the previous image. Do not assume older binaries can read a newer schema.
+
+## Image channels
+
+Registry: `ghcr.io/bashrusakh/deskforge`
+
+| Tag | Contract |
+| --- | --- |
+| `latest`, `stable` | Same tested stable release manifest; advances only on a stable Git tag build |
+| `MAJOR.MINOR.PATCH` | Stable Git tag `vMAJOR.MINOR.PATCH` |
+| `beta` | Tested development build, opt-in and unstable |
+| `sha-<full commit SHA>` | Tested build identified by source commit |
+
+Choose a version tag to pin a release or a digest for exact artifact identity. The installer downloads templates from main; review compatibility with your chosen image.
+
+<details>
+<summary>Build identity and publication contract</summary>
+
+CI-built images carry three build identities, reported by the public admin
+configuration endpoint (`GET /api/admin/config/admin`):
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Exact Git tag for a tag push; otherwise the nearest reachable tag; `dev` when the repository has no tags. |
+| `commit` | Short source commit SHA. |
+| `beta` | Channel marker: set only for main-branch or manual beta builds; absent for tag releases and validation builds. |
+
+The channel marker, not the version string, distinguishes beta from stable: a
+main build that happens to sit on a tagged commit reports exactly that tag (for
+example `v1.0.0`) with `beta` set and its commit, while the stable image from the
+same commit reports the same version without the marker. The admin panel footer
+shows the version, the short commit and a Beta chip for beta images. Local
+source builds have no commit or beta marker and keep the checked-in
+`api/resources/version`. Stable publication does not require editing that file.
+
+There is no scheduled publication. PR validation does not publish images.
+Before the first stable tag is successfully published, the previous `latest`
+image remains available and does not become a tagged release retroactively.
+
+</details>
+
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Healthy container, HTTPS admin unavailable | Check host port mappings, DNS and firewall: [manual TLS setup](#enable-tlsacme-in-an-existing-composeyaml). |
+| Clients work but browser access fails | Verify [gateway/proxy configuration](#websocket-gateway) or direct WS port mappings. |
+| Native registrations rejected | Review [per-IP limits](#per-ip-registration-limits) and [key exchange](#requiring-key-exchange-v1). |
+| Container exits or API does not start | Inspect logs, database connectivity, original keys and [credential migration](#credential-migration). |
+| Lost 2FA factor | Follow [account recovery](#account-recovery). |
+
+```sh
+docker compose ps
+docker compose logs --tail=100
+```
+
+The Docker healthcheck probes API and native listening TCP ports inside the container. It does not confirm external access or ACME certificate issuance. Docker restart policies react to container exit, not `unhealthy`; after startup s6 retries native longrun services independently.
+
+### Logging
+
+| Output | Location / retention |
+| --- | --- |
+| Container stdout (all services) | `docker compose logs`; Docker `json-file`, 10m × 5 files |
+| API file log | `data/api/log/api.log`; 10 MB per file, up to 10 gzip backups, no age limit |
+
+<details>
+<summary>Logging options and format</summary>
+
+The API uses slog text with microseconds, UTC offset, level, `component=api` and structured attributes; caller location is optional. Native logs keep their own format with corresponding timestamp precision; 2FA warnings are single-line records.
+
+`RUSTDESK_API_LOGGER_PATH` selects file logging (without a configured path, stdout only). `RUSTDESK_API_LOGGER_LEVEL` defaults to info; accepts trace, debug, info, warn/warning, error (fatal/panic map to error), case-insensitively. Unknown values warn and fall back to debug. Recreate to apply environment changes. Local maintenance subcommands log only to stdout to avoid concurrent rotation.
+
+</details>
+
+
+## Client Builder
+
+See [Client Builder](../github-build/README.md) for GitHub setup, workflow approval, first build and downloads. The [Client workflow lifecycle](CLIENT-WORKFLOWS.md) defines source/workflow tag roles and the release process.
 
 ## Two-factor authentication
 
-2FA applies to web, native account and OIDC login, not devices using only the
-server public key. Configure HTTPS before enrollment. If `SECRET_ENCRYPTION_KEY`
-is missing, restore the original key if encrypted data depends on it; otherwise
-set a new key (`openssl rand -hex 32`) in `.env` and recreate the container
-before enabling 2FA. Never replace an existing key.
+2FA applies to web, native account and OIDC login, not devices using only the server public key. Configure HTTPS and the original encryption key before enrollment.
 
 ### Mandatory administrator policy
 
-Fresh installs enable `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true`. Existing
-installations without this setting retain the previous disabled policy.
-To change it, set `true` or `false` in `.env` and recreate the container.
-For a fresh installer run, `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=false` is an opt-out.
+| Installation | Administrator 2FA |
+| --- | --- |
+| Fresh install | Required by default |
+| Existing install without explicit setting | Previous disabled policy retained |
 
-When required, every administrator must enroll in the admin panel before signing
-in elsewhere. The panel and server logs warn when enforcement is disabled;
-the panel also warns separately if the encryption key is missing.
-Ordinary users can enroll voluntarily; disabling enforcement does not remove
-existing factors. Administrators cannot disable their own required factor.
+Set `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true` or `false` in `.env` and recreate; for a fresh installer run, set it to false in the installer environment to opt out.
+
+Required administrators must enroll in the admin panel before signing in elsewhere and cannot remove their own required factor. Disabling enforcement does not remove existing factors. The panel and logs warn when enforcement is off; the panel also warns separately if the encryption key is missing.
 
 ### Voluntary enrollment
 
@@ -473,330 +361,97 @@ If both authenticator and recovery codes are lost:
 docker compose exec -w /app rustdesk /app/apimain reset-2fa admin
 ```
 
-Replace `admin` with the account username; use the standalone Compose file when
-applicable. Reset removes the factor and revokes API sessions, not the password
+Replace `admin` with the account username; retain the deployment's Compose selection. Reset removes the factor and revokes API sessions, not the password
 or role. Sign in again and enroll a new factor. Keep the encryption key with
 backups. Rolling back to a version without 2FA enforcement removes that protection.
 
+## Interactive API documentation
+
+Enabled by default. Change **Server settings → General → API docs**, save and apply (bundled API-only restart). Externally supervised APIs restart via their process manager. Fallback: `RUSTDESK_API_APP_SHOW_SWAGGER=1` or `0`; saved settings override it; Reset restores inheritance on apply.
+
+| Interface | URL on the public API origin |
+| --- | --- |
+| Native-client API | `/swagger/index.html` |
+| Administration API | `/admin/swagger/index.html` |
+
+> [!NOTE]
+> When enabled, Swagger and JSON schemas are accessible without login. The admin header menu is not an access-control boundary. Disable the feature or restrict both URL prefixes. API access controls remain active; admin session tokens are not passed to Swagger.
+
+When disabled, documentation routes return 404 and the menu disappears; normal admin/client APIs remain available. No extra listener is required. See [API README](../api/README.md#interactive-api-documentation).
+
 ## Relay configuration
 
-The configured relay list is managed by HBBS and edited in ID server control.
-Saved native relay-list commands override the deployment fallback RELAY;
-both command spellings share one stored setting. Health checks may select
-a subset for traffic but never replace the configured list in the editor.
-Standalone Compose owns RELAY and disables relay-list editing; saved overrides
-are retained but inactive in standalone mode.
+Edit the configured relay list under ID server control. Saved native commands override `RELAY`; both command spellings share one stored setting. Health filtering selects usable relays without replacing the configured list. Standalone Compose owns the relay list and disables editing; saved overrides are retained inactive.
 
-For one configured relay the bundled API and builder use that address without
-a second setting. For multiple configured relays, set a public relay address
-for the builder if its target requires a single endpoint. Existing deliberately
-distinct RUSTDESK_API_RUSTDESK_RELAY_SERVER environment values remain compatible,
-as do explicit public builder prefills. A failed native query does not invent a
-single relay address. Manually managed API deployments keep their existing endpoint.
-
-## Native runtime policies
-
-ID-server and relay settings saved in the admin panel live in the API database.
-The bundled s6 `config-init` step initializes and migrates that database before
-HBBS/HBBR start. Each native service independently exports a private snapshot of
-saved policies before every process start, including independent service
-restarts. Saved settings override startup environment settings.
-
-Effective precedence for ID-server relay settings: saved admin policy > explicit
-CLI/`RELAY` argument from the bundled launcher > hyphenated Rust environment
-names (for example `RELAY-SERVERS`) > portable underscore aliases (for example
-`RELAY_SERVERS`) when supported.
-
-HBBR bounds reserved relay session sockets with `MAX_RELAY_CONNECTIONS`
-(default 4096, minimum 2). The first registration reserves two slots for the
-pair; its matching partner can complete the pair even when the session budget
-is full. A separate bounded handshake pool (up to 128 sockets, or the configured
-session limit if lower) limits sockets that have not yet submitted a valid
-relay request. Excess new requests are closed rather than queued. Established
-sessions and loopback management are not displaced. Size the budget against
-memory, file descriptors (including handshake sockets) and peak concurrency;
-this is a socket-count bound, not a byte-accurate memory quota. At the default,
-2,048 pairs plus up to 128 handshakes imply at most 4,224 external socket FDs
-in HBBR; leave room for listeners, administration and runtime FDs (for example,
-a process nofile limit of at least 8,192). The API proxy has its own separate
-FD budget. At the default 1,024 Mibit/s aggregate bandwidth limit, 2,048
-simultaneously busy pairs average just 0.5 Mibit/s each; this default is a
-connection ceiling for largely idle or intermittently active sessions, not a
-throughput capacity guarantee. Large framed messages and kernel socket buffers
-can dominate memory; lower the limit on small hosts and validate with the actual
-transport mix and concurrency. The setting is
-a deployment limit, not a licensing quota. Existing installs inherit the
-default. For Compose, change `.env` and recreate the container with
-`docker compose up -d`; for direct deployments restart HBBR with the new
-environment.
-
-The first TCP relay request is limited to 128 KiB before decoding; WebSocket
-requests have the same pre-protobuf limit but retain session-sized transport
-limits (64 MiB message, 16 MiB frame). Established relay traffic keeps its
-original framing and size limits. A socket write stalled for 30 seconds fails;
-successful writes reset the deadline. Slow transfers with continued socket
-write progress are not terminated just for taking longer than 30 seconds.
-Bandwidth limiter waits are not counted as socket write stalls.
-
-Relay block lists (blocklist/blacklist): admin removals and clears are persisted
-in the database. The bundled launcher restores the database snapshot as the
-complete list state on every native start (including after an unavailable
-hbbr) and rewrites the legacy `blocklist.txt`/`blacklist.txt` files to match the
-saved policy, so stale legacy entries cannot reappear. Direct standalone binary
-invocations without `DESKFORGE_NATIVE_STATE_FILE` keep the legacy environment
-and list-file behavior.
-
-Fail-closed behavior: a database read or export failure, a missing or invalid
-snapshot, or a malformed/invalid saved policy prevents the affected native
-service from opening listeners; an export failure aborts the launcher before
-exec. The bundled API persists supported native policy changes before
-delivery. If live delivery fails, it reports an application failure ("Policy
-saved, but live application failed or is unknown; inspect current state before
-retrying") and the saved policy is restored at the next native start. Export or
-validation failures do not overwrite a previous snapshot.
-
-Because `config-init` runs API database initialization and migrations before
-HBBS/HBBR, an unavailable external MySQL/PostgreSQL database or a failed
-migration prevents the native services and the API from starting. The image
-sets `S6_BEHAVIOUR_IF_STAGE2_FAILS=2`, so a failed stage2 initialization (for
-example `config-init` or `key-secret`) halts the container instead of leaving
-an unhealthy PID 1 with no listeners. Docker's restart policy then retries with
-backoff (both bundled Compose files use `restart: unless-stopped`); a standalone
-`docker run` without a restart policy exits and must be restarted after fixing
-the database or configuration. Docker restart policies react to container exit,
-not to healthcheck `unhealthy`; after startup, native longrun services retry
-independently.
-
-### Metrics and health endpoint
-
-HBBS and HBBR can each expose an optional Prometheus metrics and health
-endpoint. Both are off by default: set `HBBS_METRICS_PORT` for the ID server
-and/or `HBBR_METRICS_PORT` for the relay server to a free TCP port
-(1..65535). `METRICS_ADDR` selects the shared bind IP address (default
-`0.0.0.0` when at least one exporter is enabled). Example ports are 21120 for
-HBBS and 21121 for HBBR. An invalid explicit port or address aborts that
-native process startup instead of silently falling back, with an error naming
-the setting, and the effective listen address is logged when an endpoint
-starts. `METRICS_ADDR` is ignored while both ports are unset.
-
-- `GET /metrics` returns the Prometheus text exposition format
-  (`text/plain; version=0.0.4; charset=utf-8`) with `deskforge_hbbs_*` or
-  `deskforge_hbbr_*` families: connections, active connections or relay
-  sessions, registrations or relay sessions, rejections, and the observable
-  response-queue, waiting-peer and slot gauges. Counters end in `_total`;
-  values are process-local, in memory only, and reset when the native service
-  restarts.
-- `GET /health` returns `200 OK` with a short plain-text body.
-- Unknown paths return 404 and non-GET methods return 405.
-
-Precedence follows the other native options. HBBS checks an explicit
-CLI/INI value (`--metrics-port`, `--metrics-addr`) first, then the hyphenated
-`HBBS-METRICS-PORT`/`METRICS-ADDR` environment names, then the portable
-`HBBS_METRICS_PORT`/`METRICS_ADDR` spellings. HBBR reads
-`HBBR_METRICS_PORT`/`METRICS_ADDR` from the environment (the `.env` file is
-loaded into it), and `--metrics-port`/`--metrics-addr` win over both.
-
-Each endpoint listens inside the container. Compose publishes no metrics
-port, so add mappings for the ports you enable and open them at the host and
-upstream firewall, for example:
-
-```yaml
-ports:
-  - 21120:21120
-  - 21121:21121
-```
-
-Keep the endpoints private or restrict them at the firewall or reverse
-proxy: they have no authentication and expose operational counts.
-
-### Internal environment variables
-
-These variables are reserved for the bundled s6 scripts; do not set them in
-`.env`.
-
-- `DESKFORGE_NATIVE_STARTUP=1`: set by `docker/scripts/api-run.sh`. Enables
-  managed validation and persist-before-send in the API controller and disables
-  the legacy `ReplayServerCmds` startup path (native services restore the
-  snapshot themselves). Setting `DESKFORGE_NATIVE_STARTUP=1` on a standalone API
-  server without a native snapshot disables legacy `ReplayServerCmds` replay and
-  silently loses restart persistence for saved admin server commands.
-- `DESKFORGE_NATIVE_STATE_FILE`: set by `docker/scripts/hbbs-run.sh` and
-  `docker/scripts/hbbr-run.sh` to the private snapshot path
-  (`/run/deskforge-hbbs-state.json` or `/run/deskforge-hbbr-state.json`); the
-  bundled scripts export the snapshot before each native start. Do not set it
-  manually: an unreadable or malformed snapshot fails native startup before
-  listeners open, while leaving it unset keeps standalone environment and
-  legacy list-file behavior.
-- `DESKFORGE_MANAGED_API=1`: set by `docker/scripts/api-run.sh`. Enables the
-  API-only supervised restart/apply path
-  (`POST /api/admin/config/product_settings/apply`): after validating and
-  auditing the staged configuration, the API drains HTTP responses and exits so
-  s6 restarts only the API service, leaving HBBS/HBBR running. Do not set it in
-  `.env`; manually supervised deployments restart the API through their
-  process manager.
-
-## Image channels
-
-The default Compose image, `ghcr.io/bashrusakh/deskforge:latest`, is the stable
-release channel. After the first tagged release under this policy:
-
-| Tag | Contract |
-| --- | --- |
-| `latest`, `stable` | Same tested stable release manifest; advances only on a stable Git tag build. |
-| `MAJOR.MINOR.PATCH` | Image built for the corresponding stable Git tag `vMAJOR.MINOR.PATCH`. |
-| `beta` | Tested development build from main or an explicit manual branch build; not for production by default. |
-| `sha-<full commit SHA>` | Tested build identified by source commit. |
-
-CI-built images carry three build identities, reported by the public admin
-configuration endpoint (`GET /api/admin/config/admin`):
-
-| Field | Meaning |
-| --- | --- |
-| `version` | Exact Git tag for a tag push; otherwise the nearest reachable tag; `dev` when the repository has no tags. |
-| `commit` | Short source commit SHA. |
-| `beta` | Channel marker: set only for main-branch or manual beta builds; absent for tag releases and validation builds. |
-
-The channel marker, not the version string, distinguishes beta from stable: a
-main build that happens to sit on a tagged commit reports exactly that tag (for
-example `v1.0.0`) with `beta` set and its commit, while the stable image from the
-same commit reports the same version without the marker. The admin panel footer
-shows the version, the short commit and a Beta chip for beta images. Local
-source builds have no commit or beta marker and keep the checked-in
-`api/resources/version`. Stable publication does not require editing that file.
-
-There is no scheduled publication. PR validation does not publish images.
-Before the first stable tag is successfully published, the previous `latest`
-image remains available and does not become a tagged release retroactively.
-
-To opt into beta, explicitly replace the image tag in your deployment's
-Compose file with `beta`. To pin a release, use its version tag; for an exact
-artifact that cannot change on a rebuild, pin its registry digest.
-
-The installer currently downloads deployment templates from main. Review any
-template changes against the selected image version, especially before the
-first stable release.
-
-## Updates and backups
-
-The published image supports Linux amd64 and arm64. Before updating, back up:
-
-- `.env` and the Compose file, including the original JWT and encryption keys.
-- `data/server`, `data/api` (including standalone certificates), `data/uploads`
-  and the Compose project's `rdgen-data` volume.
-- Any external database.
-
-Stop the service or use a consistent database backup. Keep backups private.
-
-From the existing Compose directory, using the existing project name (add
-`-f compose.standalone.yaml` to each command for standalone HTTPS):
-
-```bash
-docker compose pull
-docker compose up -d
-docker compose ps
-docker compose logs --tail=100
-```
-
-Check container health, the admin panel and client connectivity. Review upstream
-Compose changes separately. After a successful installer rerun, missing keys
-from the current `.env.example` are appended to `.env` as comments only.
-Existing active and commented keys are not replaced or activated. A private
-mode-600 `.env.bak.*` copy is created only when options are added. If the
-template cannot be downloaded or `.env` cannot be safely inspected or updated,
-the installer reports that synchronization could not complete and existing
-values remain unchanged; symlinked or hardlinked `.env` files are skipped
-without changes.
-For reproducible deployments and rollback, pin a published release version or, for exact artifact identity, its digest (see [image channels](#image-channels)).
-
-For rollback after a database migration, stop the new deployment and restore the
-matching pre-upgrade data, configuration and named-volume backup before starting
-the previous image. Do not assume the previous binary can read a newer schema.
-
-## Client Builder
-
-See [Client Builder](../github-build/README.md) for GitHub setup, workflow
-approval, first build and downloads. The [Client workflow lifecycle](CLIENT-WORKFLOWS.md)
-defines source/workflow tag roles, release preparation and the approval sequence.
+- Single relay: the bundled API and Client Builder derive its address from the configured list.
+- Multiple relays: set a public relay prefill for builder targets requiring one endpoint.
+- Deliberately distinct `RUSTDESK_API_RUSTDESK_RELAY_SERVER` and public builder prefills remain compatible. Failed native queries do not invent a single relay; separately managed APIs retain their configured endpoint.
 
 ## Moving an existing installation
 
 ### RustDesk OSS or SCTGDesk to DeskForge
 
-Transfer only `id_ed25519` and `id_ed25519.pub`. Database migration is not supported;
-do not transfer the old databases, `.env`, or JWT secret. Back up and stop the old
-service. Find both key files in its
-actual data storage: common container paths are classic OSS `/root`, OSS s6 `/data`, and
-SCTGDesk `/usr/local/share/sctgdesk`. A bind mount uses its host path. For a named volume,
-copy both files from the stopped container into a private host directory, using the actual
-container key path:
+**Transfer only the native keypair.** Do not transfer the old databases, `.env` or JWT secret; database migration is not supported.
 
-```bash
-old_container='old-server'
-key_dir='/data'
-stage='/path/to/private-deskforge-keys'
-install -d -m 0700 "$stage"
-docker cp "${old_container}:${key_dir}/id_ed25519" "$stage/"
-docker cp "${old_container}:${key_dir}/id_ed25519.pub" "$stage/"
-```
+1. Back up and stop the old server. Find the actual key location (classic OSS: `/root`; OSS s6: `/data`; SCTGDesk: `/usr/local/share/sctgdesk`). For a bind mount, use its host path.
 
-Prepare [Manual setup](#manual-setup) in a fresh directory, but do not start
-DeskForge yet. The following copies the key pair from the staging directory;
-adjust both paths to your deployment. It stops if either source is missing,
-empty or unreadable, or either destination already exists (including symlinks).
+2. For a named volume, copy both files from the stopped container into a private staging directory:
 
-```bash
-(
-  set -e
-  stage='/path/to/private-deskforge-keys'
-  dest='/opt/stacks/deskforge/data/server'
-  for key in id_ed25519 id_ed25519.pub; do
-    test -f "$stage/$key" && test -s "$stage/$key" && test -r "$stage/$key" || exit 1
-    sudo test ! -e "$dest/$key" && sudo test ! -L "$dest/$key" || exit 1
-  done
-  sudo install -d -m 0750 "$dest"
-  sudo install -m 0600 "$stage/id_ed25519" "$dest/id_ed25519"
-  sudo install -m 0644 "$stage/id_ed25519.pub" "$dest/id_ed25519.pub"
-)
-```
+   ```bash
+   old_container='old-server'
+   key_dir='/data'
+   stage='/path/to/private-deskforge-keys'
+   install -d -m 0700 "$stage"
+   docker cp "${old_container}:${key_dir}/id_ed25519" "$stage/"
+   docker cp "${old_container}:${key_dir}/id_ed25519.pub" "$stage/"
+   ```
 
-Continue only if both keys copied successfully. Set client-reachable addresses,
-run `docker compose up -d` from the new deployment directory and verify the public key.
-Keep the original installation and backup until verified. To roll back, stop
-DeskForge and restart the old service with its original configuration and data.
+3. Prepare [manual setup](#manual-setup) in a fresh directory, **without starting DeskForge**. Copy the pair, adjusting both paths. The script refuses missing, empty or unreadable sources and existing destinations (including symlinks).
+
+   ```bash
+   (
+     set -e
+     stage='/path/to/private-deskforge-keys'
+     dest='/opt/stacks/deskforge/data/server'
+     for key in id_ed25519 id_ed25519.pub; do
+       test -f "$stage/$key" && test -s "$stage/$key" && test -r "$stage/$key" || exit 1
+       sudo test ! -e "$dest/$key" && sudo test ! -L "$dest/$key" || exit 1
+     done
+     sudo install -d -m 0750 "$dest"
+     sudo install -m 0600 "$stage/id_ed25519" "$dest/id_ed25519"
+     sudo install -m 0644 "$stage/id_ed25519.pub" "$dest/id_ed25519.pub"
+   )
+   ```
+
+4. Continue only if both keys copied successfully. Set client-reachable addresses, start DeskForge and verify the public key.
+
+Keep the original installation and backup until verified. Rollback: stop DeskForge and restart the old service with its original configuration and data.
 
 ### Existing DeskForge Compose deployment
 
-Back up `.env` and data. Before switching to the current root `compose.yaml`,
-retain required WS port mappings or enable the [gateway](#existing-deployments).
-Use the existing deployment directory, JWT and `SECRET_ENCRYPTION_KEY` (if set).
-Historical unbounded public build-download links are retired on upgrade; see the
-[API capability policy](../api/README.md#public-capability-routes). Restoring an older
-pre-upgrade database backup also restores those links on an older API.
-Move any settings from the old Compose file into `.env`. Keep the actual Compose
-project name to reuse named volumes (check it; an older installation may use `docker`).
+1. Back up `.env` and data; retain JWT and encryption keys. Retain required WS mappings or [enable the gateway](#existing-deployments).
+2. Move required old Compose settings into `.env`. Preserve the deployment directory and actual Compose project name to reuse named volumes (an older project might use `docker`).
+3. Stop the old service without removing its container. If uploads were not bind-mounted, rescue them before replacing it:
 
-Stop the old service without removing its container. If it did not bind-mount `data/uploads`,
-rescue container-local uploads before the first new `up` replaces the container:
+   ```bash
+   old_container='old-rustdesk-container'
+   mkdir -p ./data/uploads
+   docker cp "${old_container}:/app/resources/public/upload/." ./data/uploads/
+   ```
 
-```bash
-old_container='old-rustdesk-container'
-mkdir -p ./data/uploads
-docker cp "${old_container}:/app/resources/public/upload/." ./data/uploads/
-```
+4. Stop/remove retired local builder containers if present, retaining the `rdgen-data` volume. Pull and start with the actual project name and files:
 
-Skip if uploads are already bind-mounted. Stop and remove retired local builder containers
-if present, retaining the `rdgen-data` volume. Pull and start with the actual
-project name and existing data directory:
+   ```bash
+   project='docker'
+   sudo docker compose -p "$project" pull
+   sudo docker compose -p "$project" up -d
+   ```
 
-```bash
-project='docker'
-sudo docker compose -p "$project" pull
-sudo docker compose -p "$project" up -d
-```
+5. Verify health and `data/server/id_ed25519.pub`.
 
-Verify service health and `data/server/id_ed25519.pub`. For rollback, stop DeskForge
-and restart with the original project name, Compose file and pre-upgrade data
-backup if the database was migrated.
+Historical unbounded public build-download links are retired on upgrade (see [API capability policy](../api/README.md#public-capability-routes)); restoring an older pre-upgrade database with the older API also restores those links.
+
+For rollback, use the original Compose/project and matching pre-upgrade data backup if the schema changed.
 
 ## Source build
 
@@ -806,85 +461,209 @@ the published image. Build and run the local source image using
 [Client Builder](../github-build/README.md); preserve the `rdgen-data` volume
 during upgrades.
 
+---
+
 ## Environment notes
 
-- The bundled HBBS/HBBR launchers always require the server key (`-k _`).
-  `ENCRYPTED_ONLY` and raw `KEY` do not control this deployment and are no
-  longer advertised in the environment template.
-- `RUSTDESK_API_RUSTDESK_KEY_FILE` is the API public-key file setting; the older
-  `RUSTDESK_API_KEY_FILE` spelling was not read by Viper. The default remains
-  `/data/id_ed25519.pub`. The API validates the native padded-base64 public key
-  before using it. See [retired configuration](#retired-configuration) before
-  upgrading an installation with a raw key override.
-- Configure OAuth/OIDC providers in the admin panel. The historical
-  `RUSTDESK_API_OAUTH_*` environment entries are not supported.
-  See [OAuth redirect compatibility](#oauth-redirect-compatibility) before upgrading.
-- Legacy `oss`, `cache`, and `redis` YAML sections are ignored; remove them from
-  custom configuration files. Local PNG uploads continue to use persistent
-  `data/uploads`; existing files and valid external branding URLs are unchanged.
-- `SECRET_ENCRYPTION_KEY`: required for new non-empty GitHub/OAuth credentials,
-  secret-bearing Custom Builder operations, LDAP bind password overrides, TOTP enrollment,
-  and nonempty address-book and web-share credentials.
-  Missing keys cause secret writes to fail rather than store plaintext.
-  See [credential migration](#credential-migration) for existing data.
-- `RUSTDESK_API_RUSTDESK_PUBLIC_*`: optional Custom Client Builder prefills, distinct from
-  operational server addresses. Unset prefill values fall back to their operational
-  values. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` also supplies the public HTTP(S)
-  origin used by the build runner to fetch branding assets; it must be reachable by that
-  runner and has no operational-address fallback.
+The full reference is [`.env.example`](../.env.example). Use the admin panel for supported product settings; change deployment-only settings via the environment and [recreate the container](#configuration-and-network). For direct binaries, restart the affected process with the new environment/INI.
+
+| Setting | Purpose / caveat |
+| --- | --- |
+| `RELAY` | Comma-separated reachable relays; nonempty value becomes the bundled HBBS CLI argument. |
+| `RENDEZVOUS_SERVERS`, `SOFTWARE_URL` | Portable aliases; explicit CLI/INI and hyphenated names win. |
+| `RUSTDESK_API_RUSTDESK_KEY_FILE` | Validated native public-key file (default `/data/id_ed25519.pub`); older `RUSTDESK_API_KEY_FILE` was not read. |
+| `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder workflow payload key. |
+| `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
+
+Bundled native launchers require the server key (`-k _`); raw `KEY` and `ENCRYPTED_ONLY` do not control them. Configure OAuth/OIDC in the admin panel, not historical `RUSTDESK_API_OAUTH_*` variables. Remove ignored legacy `oss`, `cache`, `redis`, and `rustdesk.personal` YAML sections or `RUSTDESK_API_RUSTDESK_PERSONAL`; uploads and existing address books, entries and tags are retained.
+
+## Native runtime policies
+
+ID and relay policies saved in the admin panel are stored in the API database. Before each native start, the bundled launcher exports/restores saved policy, including cleared blocklists/blacklists; legacy list files are rewritten to match. Direct binaries without the snapshot retain legacy behavior.
+
+**Precedence:** saved admin policy → explicit CLI (including nonempty `RELAY` launcher argument) → hyphenated Rust environment → supported underscore alias. Explicit HBBS INI options also win over environment.
+
+| Deployment option | Default | When to change |
+| --- | --- | --- |
+| `MAX_MESSAGE_KB` | 64 KiB | Large HBBS online-status queries |
+| `REQUIRE_KX_V1` | `Y` | Compatibility with older native clients |
+| `STUN` | `N` | Enable STUN Binding on HBBS UDP |
+| `TRUSTED_PROXIES` | Empty; template: `127.0.0.1` | Actual proxies forwarding native WS client IPs |
+| `MAX_REGISTER_BURST_PER_IP` | 30 | Many registrations from one NAT IP |
+| `MAX_NEW_IDS_PER_IP` | 300 | Many distinct IDs from one NAT IP |
+| `MAX_RELAY_CONNECTIONS` | 4096 sockets | Relay concurrency, memory and FD budget |
+| `WS_SOCKET`, `WS_ONLY` | Empty, `N` | Specialized native deployments only |
+
+### Message and relay limits
+
+Invalid explicit message limits abort HBBS startup. Existing installations inherit the default unless configured otherwise.
+
+- `MAX_MESSAGE_KB`: 1..65536, HBBS TCP/WS/NAT-helper payload including encryption overhead, excluding framing. WS frames capped at 16 MiB. UDP and HBBR unaffected. Example: 10,000 ten-character IDs in a stock client's unbatched online-status request exceed 64 KiB; set 256 before upgrading if needed.
+- `MAX_RELAY_CONNECTIONS`: minimum 2; reserves two slots per waiting/active pair. A matching partner may finish its pair at capacity; excess new requests close, not queue. Up to 128 extra handshakes (or the configured limit if smaller) are bounded separately. Invalid explicit values abort HBBR startup. Established pairs and management are not displaced. This is a deployment limit, not a licensing quota.
+
+<details>
+<summary>Relay sizing and transport details</summary>
+
+At the default,
+2,048 pairs plus up to 128 handshakes imply at most 4,224 external socket FDs
+in HBBR; leave room for listeners, administration and runtime FDs (for example,
+a process nofile limit of at least 8,192). The API proxy has its own separate
+FD budget. At the default 1,024 Mibit/s aggregate bandwidth limit, 2,048
+simultaneously busy pairs average just 0.5 Mibit/s each; this default is a
+connection ceiling for largely idle or intermittently active sessions, not a
+throughput capacity guarantee. Large framed messages and kernel socket buffers
+can dominate memory; lower the limit on small hosts and validate with the actual
+transport mix and concurrency. Existing installations inherit the default.
+
+The first TCP relay request is limited to 128 KiB before decoding; WebSocket
+requests have the same pre-protobuf limit but retain session-sized transport
+limits (64 MiB message, 16 MiB frame). Established relay traffic keeps its
+original framing and size limits. A socket write stalled for 30 seconds fails;
+successful writes reset the deadline. Slow transfers with continued socket
+write progress are not terminated just for taking longer than 30 seconds.
+Bandwidth limiter waits are not counted as socket write stalls.
+
+</details>
+
+
+### Requiring key exchange v1
+
+`REQUIRE_KX_V1=Y` (default, including unset/empty) offers v1 and refuses v0 native TCP exchange; it requires the ID server's private signing key. Invalid explicit values abort startup. To permit legacy clients, set `N` and recreate/restart; removing the option restores `Y`. The effective value and refusals are logged.
+
+WS clients omitting key exchange (the browser client uses TLS), NAT-test and UDP are unaffected. With `Y`, WS clients attempting exchange are refused because no v1 offer exists. Values are trimmed and case-insensitive; explicit `--require-kx-v1`/INI and `REQUIRE-KX-V1` take precedence over the underscore alias.
+
+### STUN responder
+
+`STUN=Y` enables RFC 8489 Binding on the existing HBBS UDP port (21116 by default); no additional port is needed. Point clients/ICE agents at that host and port.
+
+`N`, unset or empty means off. Y/N values are trimmed, case-insensitive; invalid values abort startup. Explicit `--stun`/INI wins over environment. The effective value is logged.
+
+<details>
+<summary>STUN protocol scope</summary>
+
+Returns IPv4/IPv6 XOR-MAPPED-ADDRESS, without authentication, SOFTWARE or FINGERPRINT/MESSAGE-INTEGRITY validation or echo. Malformed requests are ignored; at most one response is sent per valid request.
+
+</details>
+
+
+### Trusted proxy headers
+
+Native HBBS/HBBR accept forwarded client IPs on WebSocket connections only from `TRUSTED_PROXIES` IPs/CIDRs. An empty list trusts no proxy; invalid entries or /0 networks abort startup. The supplied template trusts loopback for the bundled gateway; add only actual direct native WS proxy IPs/CIDRs. The bundled gateway connects over loopback and forwards the resolved client IP in X-Real-IP. The API independently resolves client addresses using its connection proxy-trust setting.
+
+<details>
+<summary>Header resolution and precedence</summary>
+
+- Untrusted peers retain their transport address. For trusted peers, only the IP changes; the port is retained.
+- X-Real-IP takes precedence: it must contain one bare IP in its first field; malformed input keeps the transport address with no fallback.
+- Without X-Real-IP, X-Forwarded-For is scanned right to left across fields. Skip trusted and malformed (including port-suffixed) entries; use the first untrusted valid IP, or the peer address if none exists.
+- IPv4-mapped IPv6 entries/peers match their IPv4 form. The comma-separated list ignores whitespace and empty entries.
+- Proxies must overwrite X-Real-IP and append the real connecting peer to X-Forwarded-For or overwrite it. Existing deployments relying on previously unconditional headers must configure trust.
+- CLI/INI (HBBS), then `TRUSTED-PROXIES`, then `TRUSTED_PROXIES`. Both native services log their effective trust list at startup.
+
+</details>
+
+
+### Per-IP registration limits
+
+| Variable | Admitted registrations |
+| --- | --- |
+| `MAX_REGISTER_BURST_PER_IP` | Consecutive registrations without a 60-second pause (default 30) |
+| `MAX_NEW_IDS_PER_IP` | Distinct IDs per 24-hour window restarting after the last accepted registration below the limit (default 300) |
+
+Excess requests receive `TOO_FREQUENT`; reaching the distinct-ID limit still permits IDs already registered from that IP. Values are exact positive integers (unset/empty uses defaults, invalid aborts HBBS). Increase for large shared NATs.
+
+The loopback console `ip-blocker <ip> [-]` shows or clears one IP's state. Hyphenated names and explicit INI win over underscore aliases.
+
+### Unix socket WebSocket endpoint and WS-only mode
+
+> [!WARNING]
+> These options target direct native server deployments, not the bundled gateway. `WS_SOCKET` breaks the gateway's port+2 connection; `WS_ONLY=Y` closes the native ports required by the healthcheck, peer counts and server commands.
+
+<details>
+<summary>Specialized deployment details</summary>
+
+- `WS_SOCKET`: replaces TCP WS listener (HBBS ID+2, HBBR relay+2) with a Unix socket. Empty keeps TCP; non-Unix systems reject nonempty paths. Use distinct paths for the two processes; they share the bundled environment. A writable parent directory and suitable socket permissions for the proxy are required.
+- The process creates the socket with its umask (commonly 0755), leaving it after exit. Startup replaces stale sockets, but refuses live sockets and non-socket files without overwriting them.
+- Unix peers have no client IP and cannot match trusted proxies; forwarded headers are ignored. Synthetic addresses distinguish up to 65,535 concurrent peers internally, but admin views and registration limits use one shared 0.0.0.0 source.
+- `WS_ONLY=Y`: opens only WS, no native TCP/UDP, NAT-test or relay management console. Native clients and UDP-delivered server messages to WS peers cannot work as in normal mode. Independent of `WS_SOCKET`; without a socket path the usual TCP WS port remains. Y/N values are trimmed and case-insensitive; invalid values abort startup.
+- CLI (`--ws-socket`, `--ws-only`) / HBBS INI wins over hyphenated names and underscore aliases.
+
+</details>
+
+
+### Metrics and health endpoint
+
+Set either or both free ports (1..65535); unset/empty disables the respective exporter. Use `METRICS_ADDR` for the shared bind IP (default 0.0.0.0 when enabled, ignored when both disabled).
+
+| Variable | Example |
+| --- | --- |
+| `HBBS_METRICS_PORT` | 21120 |
+| `HBBR_METRICS_PORT` | 21121 |
+
+The bundled Compose files do not publish metrics ports. Add mappings to the service for exporters that must be reached outside the container, e.g. append these mappings alongside existing ports for local host monitoring:
+
+```yaml
+ports:
+  - 127.0.0.1:21120:21120
+  - 127.0.0.1:21121:21121
+```
+
+Keep these unauthenticated endpoints private or restrict access at the firewall/proxy.
+
+| Endpoint | Response |
+| --- | --- |
+| `GET /metrics` | Prometheus text format; `deskforge_hbbs_*` / `deskforge_hbbr_*` counters and gauges, process-local and reset on restart |
+| `GET /health` | 200, short plaintext body |
+
+Unknown paths return 404; non-GET methods return 405. Invalid explicit ports/bind IPs abort the native process with an error; effective listen addresses are logged. HBBS explicit CLI/INI and hyphenated names win over underscore aliases; HBBR CLI wins over its environment values.
+
+### Startup, policy application and failure
+
+- Bundled `config-init` initializes/migrates the database before HBBS/HBBR and API start. An unavailable external database or failed migration prevents startup. Failed stage2 initialization (including key/config validation) halts the image; Compose's `restart: unless-stopped` retries with backoff. A standalone Docker run without a restart policy must be restarted manually.
+- Native export/read/validation failures stop the affected native service before listeners open. Export or validation failures do not overwrite a previous snapshot.
+- Saved native policy changes are persisted before live delivery. If delivery fails or is unknown, the API reports an application failure; inspect active state before retrying. Saved policies are restored on the next native start.
+
+### Internal environment variables
+
+Reserved for the bundled s6 scripts; **do not set these manually**.
+
+| Variable | Owner / consequence |
+| --- | --- |
+| `DESKFORGE_NATIVE_STARTUP=1` | API launcher: managed validation and persist-before-send; disables legacy command replay. A separate API without native snapshots would lose restart persistence. |
+| `DESKFORGE_NATIVE_STATE_FILE` | Native launchers: private snapshot (`/run/deskforge-hbbs-state.json` or `/run/deskforge-hbbr-state.json`); invalid/unreadable snapshot prevents startup. |
+| `DESKFORGE_MANAGED_API=1` | API launcher: validated/audited product-settings apply drains responses and lets s6 restart only API; externally supervised deployments restart API externally. |
+
+## Upgrade compatibility reference
 
 ### Credential migration
 
-Before upgrading, stop all old API writers and back up the database and deployment
-configuration with restricted access. Keep the existing SECRET_ENCRYPTION_KEY; do
-not replace it. Startup migrates legacy GitHub credentials, OAuth client secrets
-and secret-bearing or noncanonical custom-build/preset JSON in one data transaction
-and records a durable completion marker in that same transaction. Later starts skip
-the legacy credential scan. Installations already at schema version
-290 are handled idempotently, including databases where the earlier startup credential
-migration did not complete. The migration runs before HTTP requests or build polling
-can access the data.
+> [!IMPORTANT]
+> Stop all old API writers before upgrading, back up database/configuration privately, and preserve the original `SECRET_ENCRYPTION_KEY`. Never replace an existing key or run old API replicas against newly encrypted data.
 
-Schema 293 separately migrates stored personal address-book hashes, shared
-address-book passwords and web-share passwords using the same key and envelope.
-Their original protocol bytes, ownership, share tokens and durations are retained.
-The protocol conversion and its completion marker share one transaction,
-separate from the earlier legacy credential migration and schema DDL. Startup
-samples one stored value per populated protocol credential column and, when a
-key is configured, existing encrypted installation credential columns. This is
-a key check, not a full integrity scan; individual authorized reads always
-authenticate ciphertext.
+<details>
+<summary>Migration behavior and recovery</summary>
 
-A missing key when stored credentials require encryption or decryption, failed
-authentication of existing ciphertext, unknown encryption
-version, malformed custom JSON or database failure prevents API startup.
-A failing data migration rolls back its own credential changes and completion
-marker; earlier committed migrations and schema changes are not undone.
-A later startup retries incomplete migrations. Restore the original key or repair/restore the affected
-record from a trusted backup; local recovery commands remain available without
-applying credential migration. An
-installation with only legacy plaintext has no ciphertext with which to verify a
-key, so the operator must confirm the configured key is the intended one. Never
-generate a replacement automatically. Do not start old API replicas against the
-migrated database: older readers would see ciphertext instead of the
-original OAuth or remote-access credential. For rollback use the pre-upgrade backup and matching configuration.
-Existing backups and database pages/logs may contain historical plaintext; protect
-and retire them according to your database's backup and sanitization procedures.
+**At API startup:**
 
-If the migration has completed and the API is running, an administrator can
-recover an individual damaged OAuth client secret in **Security → Sign-in
-providers → Edit**. First verify that the original installation encryption key
-is configured. Enter a new client secret from the identity provider and save,
-then verify sign-in with that provider. Leaving the field blank keeps the
-existing secret only if it can be read. A provider with linked accounts cannot
-be deleted as a substitute for repairing its secret.
+| Credential scope | Migration behavior |
+| --- | --- |
+| GitHub/OAuth credentials and secret-bearing or noncanonical Custom Builder JSON | Transactional conversion with a durable completion marker (including incomplete migrations at schema 290); later starts skip completed scans. |
+| Personal address-book hashes, shared address-book passwords, web-share passwords (schema 293) | Separate transaction using the same key/envelope; preserves protocol bytes, ownership, tokens and durations. |
 
-If the key is missing or incorrect, restore the original deployment key and
-recreate the API container before editing credentials. Do not generate a
-replacement installation key to repair an individual provider. If the startup
-migration has not completed and prevents the API from serving requests, the
-admin panel is not a recovery path; follow the backup and key recovery
-instructions above first.
+- Migrations finish before HTTP requests or build polling can access data. Startup samples one stored value per populated protocol credential column and, with a configured key, existing encrypted installation credential columns. This is a key check, not a full integrity scan; authorized reads authenticate ciphertext.
+- Missing required key, failed authentication, unknown encryption version, malformed custom JSON or database failure prevents API startup. A failing migration rolls back its own changes and marker; earlier committed migrations/DDL are not undone. Startup retries incomplete migrations.
+- Restore the original key or repair/restore the affected record from a trusted backup. Local recovery commands remain available without running the credential migration. A plaintext-only installation cannot verify the intended key from ciphertext, so confirm it manually.
+- Older readers see ciphertext instead of credentials: rollback requires the matching pre-upgrade backup and configuration. Old backups and database pages/logs may retain plaintext; protect and retire them per your database's procedures.
+
+**Repairing one OAuth provider after successful startup:**
+
+1. Verify the original installation encryption key.
+2. Open **Security → Sign-in providers → Edit** and enter a new client secret from the identity provider.
+3. Save and verify sign-in. Leaving the field blank preserves the secret only if readable. A provider with linked accounts cannot be deleted as a substitute for repair.
+
+If the key is missing/incorrect, restore it and recreate the container first. If migration prevents API startup, the admin panel is not a recovery path.
+</details>
+
 
 ### Retired configuration
 
@@ -897,6 +676,9 @@ deployment configuration backed up.
 | `ldap.tls-verify` / `RUSTDESK_API_LDAP_TLS_VERIFY` | `ldap.tls-skip-verify` / `RUSTDESK_API_LDAP_TLS_SKIP_VERIFY` | If the preferred setting is absent, invert the explicit legacy boolean at startup; remove the old input after conversion. |
 | `gin.admin-addr` / `RUSTDESK_API_GIN_ADMIN_ADDR` | `gin.api-addr` for the shared HTTP listener | The old field was unused; remove it from custom configuration. |
 | `app.api-base` / `RUSTDESK_API_APP_API_BASE` | `rustdesk.public-api-server` / `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` for runner-fetched branding assets | The old field was unused; non-strict YAML loading ignores it, and it should be removed from custom configuration. |
+
+<details>
+<summary>Native key and LDAP compatibility</summary>
 
 For a bundled deployment, compare the old raw public key with the existing
 `data/server/id_ed25519.pub`; restore the original **pair** if needed. Do not
@@ -931,6 +713,9 @@ are now verified (older custom YAML could implicitly skip verification).
 Install the correct CA or configure `ldap.tls-ca-file` rather than disabling
 verification. UI-managed enabled LDAP continues to require verified LDAPS;
 the host trust policy is not persisted in product settings.
+
+</details>
+
 
 ### OAuth redirect compatibility
 
