@@ -1,6 +1,6 @@
 use crate::common::{
     forwarded_client_addr, get_arg, parse_trusted_proxies, with_write_stall_timeout,
-    CONSOLE_WRITE_STALL_TIMEOUT,
+    write_console_reply,
 };
 use async_speed_limit::Limiter;
 use async_trait::async_trait;
@@ -588,8 +588,7 @@ async fn handle_connection(
             if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                 if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
                     let res = check_cmd(data, limiter, true).await;
-                    let mut stream = with_write_stall_timeout(stream, CONSOLE_WRITE_STALL_TIMEOUT);
-                    if let Err(e) = stream.write_all(res.as_bytes()).await {
+                    if let Err(e) = write_console_reply(stream, res.as_bytes()).await {
                         log::warn!("Failed to write relay command response: {}", e);
                     }
                 }
@@ -1471,7 +1470,8 @@ mod tests {
         .await;
         client.write_all(b"usage").await.unwrap();
         // Do not read: let the write deadline expire.
-        tokio::time::sleep(CONSOLE_WRITE_STALL_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::sleep(crate::common::CONSOLE_WRITE_STALL_TIMEOUT + Duration::from_secs(1))
+            .await;
 
         let mut received = 0;
         let mut buf = [0u8; 64 << 10];
@@ -2811,7 +2811,7 @@ mod tests {
                 .unwrap();
             let mut msg = RendezvousMessage::new();
             msg.set_request_relay(RequestRelay {
-                uuid,
+                uuid: uuid.clone(),
                 ..Default::default()
             });
             ws.send(tungstenite::Message::Binary(
@@ -2820,6 +2820,18 @@ mod tests {
             .await
             .unwrap();
             clients.push(ws);
+            if index == 0 {
+                // The second leg only pairs with the first if the first is
+                // already waiting; otherwise it would wait itself and the
+                // pairing address would be reversed.
+                timeout(5000, async {
+                    while !PEERS.lock().await.contains_key(&uuid) {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap();
+            }
         }
         // The pairing connection records its resolved address in USAGE.
         let port = peer.port() + 1;

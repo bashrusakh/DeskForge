@@ -21,10 +21,10 @@ fn main() -> ResultType<()> {
             section.iter().for_each(|(k, v)| std::env::set_var(k, v));
         }
     }
-    // The ID server maps CLI arguments to the environment in init_args; keep
-    // the same precedence for the relay's shared option after loading .env.
-    if let Some(value) = matches.get_one::<String>("trusted-proxies") {
-        std::env::set_var("TRUSTED_PROXIES", value);
+    // The ID server maps CLI arguments to the environment in init_args; share
+    // that mapping so a CLI value replaces every `.env` spelling of the option.
+    for (name, value) in common::cli_env_overrides(&matches) {
+        std::env::set_var(name, value);
     }
     let mut port = RELAY_PORT;
     if let Ok(v) = std::env::var("PORT") {
@@ -110,5 +110,24 @@ mod tests {
         assert!(matches.get_one::<String>("port").is_none());
         assert!(matches.get_one::<String>("key").is_none());
         assert!(matches.get_one::<String>("trusted-proxies").is_none());
+    }
+
+    #[test]
+    fn cli_trusted_proxies_overrides_hyphenated_env() {
+        let matches = command()
+            .try_get_matches_from(["hbbr", "--trusted-proxies=127.0.0.1"])
+            .unwrap();
+        // `.env` is loaded before the command line and may use the canonical
+        // hyphenated spelling, which wins over the underscore alias.
+        let mut env = std::collections::HashMap::from([(
+            "TRUSTED-PROXIES".to_owned(),
+            "10.0.0.0/8".to_owned(),
+        )]);
+        env.extend(common::cli_env_overrides(&matches));
+        let lookup = |key: &str| env.get(key).cloned();
+        assert_eq!(
+            common::resolve_arg("trusted-proxies", String::new(), lookup),
+            "127.0.0.1"
+        );
     }
 }
