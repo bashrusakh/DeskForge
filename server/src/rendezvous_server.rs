@@ -24,7 +24,7 @@ use hbb_common::{
     timeout,
     tokio::{
         self,
-        io::{AsyncReadExt, AsyncWriteExt},
+        io::AsyncReadExt,
         net::{TcpListener, TcpStream},
         sync::{mpsc, Mutex, OwnedSemaphorePermit, Semaphore},
         time::{interval, Duration},
@@ -43,6 +43,8 @@ use libsodium_rs::{
 
 use crate::jwt;
 use crate::key_exchange;
+use crate::metrics::{self, MetricsConfig, Service};
+use crate::stun;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -64,12 +66,42 @@ const REG_TIMEOUT: i32 = 30_000;
 // including encryption overhead, not the TCP or WebSocket frame header.
 const DEFAULT_MAX_MESSAGE_KB: usize = 64;
 const MAX_MESSAGE_KB_CAP: usize = 64 << 10;
+// Per-IP registration limits: consecutive registrations without an
+// IP_BLOCK_DUR pause, and distinct IDs within DAY_SECONDS. The defaults are
+// the values upstream hard-coded; many machines behind one NAT may need more.
+const DEFAULT_MAX_REGISTER_BURST_PER_IP: u32 = 30;
+const DEFAULT_MAX_NEW_IDS_PER_IP: usize = 300;
 
 fn parse_max_message_kb(value: &str) -> ResultType<usize> {
     match value.parse::<usize>() {
         Ok(kb) if (1..=MAX_MESSAGE_KB_CAP).contains(&kb) => Ok(kb << 10),
         _ => bail!("MAX_MESSAGE_KB must be an integer in 1..={MAX_MESSAGE_KB_CAP}"),
     }
+}
+
+fn parse_positive_limit<T>(name: &str, value: &str, default: T) -> ResultType<T>
+where
+    T: std::str::FromStr + PartialOrd + From<u8>,
+{
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(default);
+    }
+    match value.parse::<T>() {
+        Ok(limit) if limit > T::from(0) => Ok(limit),
+        _ => bail!("{name} must be a positive integer, got {value:?}"),
+    }
+}
+
+fn parse_ip_blocker_limits(burst: &str, ids: &str) -> ResultType<(u32, usize)> {
+    Ok((
+        parse_positive_limit(
+            "MAX_REGISTER_BURST_PER_IP",
+            burst,
+            DEFAULT_MAX_REGISTER_BURST_PER_IP,
+        )?,
+        parse_positive_limit("MAX_NEW_IDS_PER_IP", ids, DEFAULT_MAX_NEW_IDS_PER_IP)?,
+    ))
 }
 
 fn parse_require_kx_v1(value: &str) -> ResultType<bool> {
@@ -155,6 +187,28 @@ fn webrtc_offer_session_key(endpoint: &str) -> Option<String> {
         }
     }
     session_fingerprint.or(application_fingerprint)
+}
+
+/// Whether two peers should exchange LAN addresses instead of punching.
+///
+/// The local-address path never relays, so it is skipped when relaying is
+/// forced (by policy or by the client's request) or when the request came over
+/// WebSocket. Otherwise peers behind the same NAT or on the same public IP use
+/// it, because a punch between them cannot work.
+fn is_same_intranet(
+    ws: bool,
+    force_relay: bool,
+    both_lan: bool,
+    peer_addr: SocketAddr,
+    addr: SocketAddr,
+) -> bool {
+    !ws && !force_relay
+        && (both_lan
+            || match (peer_addr, addr) {
+                (SocketAddr::V4(a), SocketAddr::V4(b)) => a.ip() == b.ip(),
+                (SocketAddr::V6(a), SocketAddr::V6(b)) => a.ip() == b.ip(),
+                _ => false,
+            })
 }
 
 // Upper bound on UDP RegisterPk registrations in flight at once. Registrations
@@ -260,9 +314,8 @@ static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
 static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
 
 // A saved relay-servers policy overrides the env/CLI baseline; malformed
-// command arguments fail closed instead of silently falling back. Host
-// formatting and resolution stay delegated to get_servers, matching the Go
-// validator and preserving legacy hostname behavior.
+// command arguments fail closed instead of silently falling back. Host syntax
+// validation stays delegated to get_servers, matching the Go validator.
 fn resolve_startup_relay_servers(
     baseline: &str,
     commands: &[String],
@@ -290,6 +343,7 @@ struct Inner {
     local_ip: String,
     sk: Option<sign::SecretKey>,
     require_kx_v1: bool,
+    stun: bool,
     secure_tcp_pk_b: PublicKey,
     secure_tcp_sk_b: SecretKey,
 }
@@ -314,6 +368,9 @@ pub struct RendezvousServer {
     // handle_register_pk.
     registration_slots: Arc<Semaphore>,
     max_message: usize,
+    // Per-IP registration limits; see check_ip_blocker.
+    ip_block_max_burst: u32,
+    ip_block_max_ids: usize,
 }
 
 enum LoopFailure {
@@ -338,8 +395,24 @@ impl RendezvousServer {
         // Fail before creating any state or listener on an invalid value.
         let require_kx_v1 = parse_require_kx_v1(&get_arg("require-kx-v1"))?;
         log::info!("REQUIRE_KX_V1={}", if require_kx_v1 { "Y" } else { "N" });
+        let stun = stun::parse_enabled(&get_arg("stun"))?;
+        log::info!("STUN={}", if stun { "Y" } else { "N" });
+        let metrics_config = MetricsConfig::parse(
+            "HBBS_METRICS_PORT",
+            &get_arg("hbbs-metrics-port"),
+            &get_arg("metrics-addr"),
+        )?;
         let trusted_proxies = Arc::new(parse_trusted_proxies(&get_arg("trusted-proxies"))?);
         log::info!("TRUSTED_PROXIES: {:?}", trusted_proxies);
+        let (ip_block_max_burst, ip_block_max_ids) = parse_ip_blocker_limits(
+            &get_arg("max-register-burst-per-ip"),
+            &get_arg("max-new-ids-per-ip"),
+        )?;
+        log::info!(
+            "MAX_REGISTER_BURST_PER_IP={}, MAX_NEW_IDS_PER_IP={}",
+            ip_block_max_burst,
+            ip_block_max_ids
+        );
         let (configured_relay_servers, startup_relay_servers) = resolve_startup_relay_servers(
             &get_arg("relay-servers"),
             startup_commands.as_deref().unwrap_or(&[]),
@@ -388,6 +461,7 @@ impl RendezvousServer {
                 software_url,
                 sk,
                 require_kx_v1,
+                stun,
                 mask,
                 local_ip,
                 secure_tcp_pk_b,
@@ -398,9 +472,15 @@ impl RendezvousServer {
             trusted_proxies,
             registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
             max_message,
+            ip_block_max_burst,
+            ip_block_max_ids,
         };
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
+        metrics::METRICS
+            .hbbs
+            .registration_slots_available
+            .set(rs.registration_slots.available_permits() as u64);
         std::env::set_var("PORT_FOR_API", port.to_string());
         rs.relay_servers_configured = configured_relay_servers;
         rs.set_relay_servers(startup_relay_servers);
@@ -460,6 +540,9 @@ impl RendezvousServer {
         let mut listener = create_tcp_listener(port).await?;
         let mut listener2 = create_tcp_listener(nat_port).await?;
         let mut listener3 = create_tcp_listener(ws_port).await?;
+        if let Some(config) = metrics_config {
+            metrics::start(Service::Hbbs, config).await?;
+        }
         if test_addr.to_lowercase() != "no" {
             let test_addr = if test_addr.is_empty() {
                 listener.local_addr()?
@@ -534,6 +617,11 @@ impl RendezvousServer {
         let mut timer_check_relay = interval(Duration::from_millis(CHECK_RELAY_TIMEOUT));
         let mut timer_cleanup_webrtc = interval(Duration::from_secs(5));
         loop {
+            metrics::METRICS.hbbs.queue_depth.set(rx.len() as u64);
+            metrics::METRICS
+                .hbbs
+                .registration_slots_available
+                .set(self.registration_slots.available_permits() as u64);
             tokio::select! {
                 _ = timer_check_relay.tick() => {
                     if self.relay_servers0.len() > 1 {
@@ -623,6 +711,24 @@ impl RendezvousServer {
         socket: &mut FramedSocket,
         key: &str,
     ) -> ResultType<()> {
+        if self.inner.stun {
+            if let Some(response) = stun::binding_response(bytes, addr) {
+                match socket {
+                    // send_raw requires a &'static slice, so write the
+                    // datagram on the underlying socket directly.
+                    FramedSocket::Direct(f) => {
+                        f.get_ref().send_to(&response, addr).await?;
+                    }
+                    FramedSocket::ProxySocks(_) => {
+                        log::debug!(
+                            "STUN over the SOCKS UDP proxy is unsupported; dropping datagram from {}",
+                            addr
+                        );
+                    }
+                }
+                return Ok(());
+            }
+        }
         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(bytes) {
             match msg_in.union {
                 Some(rendezvous_message::Union::RegisterPeer(rp)) => {
@@ -1249,6 +1355,7 @@ impl RendezvousServer {
         socket: &mut FramedSocket,
     ) -> ResultType<()> {
         if !self.check_register_pk_ip(&rk, addr).await {
+            metrics::METRICS.hbbs.rejections_total.inc();
             Self::send_register_pk_response_udp(socket, addr, TOO_FREQUENT).await?;
             return Ok(());
         }
@@ -1258,6 +1365,7 @@ impl RendezvousServer {
                 // Overload is transient like the IP rate limit above, so it
                 // reports TOO_FREQUENT: SERVER_ERROR is reserved for database
                 // failures, where the persisted state may be uncertain.
+                metrics::METRICS.hbbs.rejections_total.inc();
                 Self::send_register_pk_response_udp(socket, addr, TOO_FREQUENT).await?;
                 return Ok(());
             }
@@ -1343,6 +1451,7 @@ impl RendezvousServer {
             Some(permit) => permit,
             None => {
                 if !self.check_register_pk_ip(&rk, addr).await {
+                    metrics::METRICS.hbbs.rejections_total.inc();
                     return Err(TOO_FREQUENT);
                 }
                 match self.registration_slots.clone().try_acquire_owned() {
@@ -1352,12 +1461,19 @@ impl RendezvousServer {
                         // reports TOO_FREQUENT: SERVER_ERROR is reserved for
                         // database failures, where the persisted state may be
                         // uncertain.
+                        metrics::METRICS.hbbs.rejections_total.inc();
                         return Err(TOO_FREQUENT);
                     }
                 }
             }
         };
-        self.register_pk(rk, addr, ws).await
+        let result = self.register_pk(rk, addr, ws).await;
+        if matches!(result, Ok(register_pk_response::Result::OK)) {
+            metrics::METRICS.hbbs.registrations_total.inc();
+        } else {
+            metrics::METRICS.hbbs.rejections_total.inc();
+        }
+        result
     }
 
     /// The registration body, after the IP rate limit has been applied by the
@@ -1721,23 +1837,22 @@ impl RendezvousServer {
             }
             let mut msg_out = RendezvousMessage::new();
             let mut relay_server = self.get_relay_server(addr.ip(), peer_addr.ip());
-            if server_forces_relay || (ph.force_relay && ph.webrtc_sdp_offer.is_empty()) {
+            // A client can ask for a relay (force_relay) exactly like the
+            // server-wide policy; both must also rule out the LAN path below.
+            let force_relay = ALWAYS_USE_RELAY.load(Ordering::SeqCst) || ph.force_relay;
+            // A carried WebRTC offer keeps its signaling path: a client-requested
+            // relay applies to the legacy path only, while server policy above
+            // has already suppressed the offer.
+            if server_forces_relay || (force_relay && ph.webrtc_sdp_offer.is_empty()) {
                 if peer_is_lan {
                     // https://github.com/rustdesk/rustdesk-server/issues/24
                     relay_server = self.inner.local_ip.clone()
                 }
                 ph.nat_type = NatType::SYMMETRIC.into(); // will force legacy relay
             }
-            let same_intranet: bool = ph.webrtc_sdp_offer.is_empty()
-                && !ph.force_relay
-                && !ws
-                && (peer_is_lan && is_lan || {
-                    match (peer_addr, addr) {
-                        (SocketAddr::V4(a), SocketAddr::V4(b)) => a.ip() == b.ip(),
-                        (SocketAddr::V6(a), SocketAddr::V6(b)) => a.ip() == b.ip(),
-                        _ => false,
-                    }
-                });
+            // A carried WebRTC offer never takes the same-intranet shortcut.
+            let same_intranet = ph.webrtc_sdp_offer.is_empty()
+                && is_same_intranet(ws, force_relay, peer_is_lan && is_lan, peer_addr, addr);
             let socket_addr = AddrMangle::encode(addr).into();
             if same_intranet {
                 log::debug!(
@@ -1975,30 +2090,34 @@ impl RendezvousServer {
     async fn check_ip_blocker(&self, ip: &str, id: &str) -> bool {
         let mut lock = IP_BLOCKER.lock().await;
         let now = Instant::now();
-        if let Some(old) = lock.get_mut(ip) {
-            let counter = &mut old.0;
-            if counter.1.elapsed().as_secs() > IP_BLOCK_DUR {
-                counter.0 = 0;
-            } else if counter.0 > 30 {
-                return false;
-            }
-            counter.0 += 1;
-            counter.1 = now;
-
-            let counter = &mut old.1;
-            let is_new = counter.0.get(id).is_none();
-            if counter.1.elapsed().as_secs() > DAY_SECONDS {
-                counter.0.clear();
-            } else if counter.0.len() > 300 {
-                return !is_new;
-            }
-            if is_new {
-                counter.0.insert(id.to_owned());
-            }
-            counter.1 = now;
-        } else {
-            lock.insert(ip.to_owned(), ((0, now), (Default::default(), now)));
+        let old = lock
+            .entry(ip.to_owned())
+            .or_insert_with(|| ((0, now), (Default::default(), now)));
+        let counter = &mut old.0;
+        if counter.1.elapsed().as_secs() > IP_BLOCK_DUR {
+            counter.0 = 0;
         }
+        // The limit is the number of registrations allowed, so the check
+        // runs against the count already made.
+        if counter.0 >= self.ip_block_max_burst {
+            return false;
+        }
+        counter.0 += 1;
+        counter.1 = now;
+
+        let counter = &mut old.1;
+        let is_new = counter.0.get(id).is_none();
+        if counter.1.elapsed().as_secs() > DAY_SECONDS {
+            counter.0.clear();
+        }
+        // Known IDs keep working at the limit; only new ones are refused.
+        if counter.0.len() >= self.ip_block_max_ids {
+            return !is_new;
+        }
+        if is_new {
+            counter.0.insert(id.to_owned());
+        }
+        counter.1 = now;
         true
     }
 
@@ -2220,9 +2339,7 @@ impl RendezvousServer {
                 if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                     if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
                         let res = rs.check_cmd(data).await;
-                        let mut stream =
-                            with_write_stall_timeout(stream, CONSOLE_WRITE_STALL_TIMEOUT);
-                        if let Err(e) = stream.write_all(res.as_bytes()).await {
+                        if let Err(e) = write_console_reply(stream, res.as_bytes()).await {
                             log::warn!("Failed to write ID server command response: {}", e);
                         }
                     }
@@ -2257,9 +2374,12 @@ impl RendezvousServer {
 
     async fn handle_listener(&self, stream: TcpStream, addr: SocketAddr, key: &str, ws: bool) {
         log::debug!("Tcp connection from {:?}, ws: {}", addr, ws);
+        metrics::METRICS.hbbs.connections_total.inc();
+        let active = metrics::METRICS.hbbs.active_connections.guard();
         let mut rs = self.clone();
         let key = key.to_owned();
         tokio::spawn(async move {
+            let _active = active;
             allow_err!(rs.handle_listener_inner(stream, addr, &key, ws).await);
         });
     }
@@ -2549,14 +2669,23 @@ impl RendezvousServer {
     }
 }
 
+// Bare IPv6 must be bracketed before a port is appended; `[addr]:port` and
+// host:port forms already carry one.
+fn relay_check_addr(host: &str) -> String {
+    if host.parse::<Ipv6Addr>().is_ok() {
+        format!("[{host}]:{}", config::RELAY_PORT)
+    } else if !host.contains(':') {
+        format!("{host}:{}", config::RELAY_PORT)
+    } else {
+        host.to_owned()
+    }
+}
+
 async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     let mut futs = Vec::new();
     let rs = Arc::new(Mutex::new(Vec::new()));
     for x in rs0.iter() {
-        let mut host = x.to_owned();
-        if !host.contains(':') {
-            host = format!("{}:{}", host, config::RELAY_PORT);
-        }
+        let host = relay_check_addr(x);
         let rs = rs.clone();
         let x = x.clone();
         futs.push(tokio::spawn(async move {
@@ -3731,6 +3860,21 @@ mod tests {
         db: Database,
         limit: usize,
     ) -> (RendezvousServer, Receiver) {
+        test_server_with_limits(
+            db,
+            limit,
+            DEFAULT_MAX_REGISTER_BURST_PER_IP,
+            DEFAULT_MAX_NEW_IDS_PER_IP,
+        )
+        .await
+    }
+
+    async fn test_server_with_limits(
+        db: Database,
+        limit: usize,
+        ip_block_max_burst: u32,
+        ip_block_max_ids: usize,
+    ) -> (RendezvousServer, Receiver) {
         let (tx, rx) = mpsc::unbounded_channel();
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
         let server = RendezvousServer {
@@ -3749,6 +3893,7 @@ mod tests {
                 local_ip: String::new(),
                 sk: None,
                 require_kx_v1: false,
+                stun: false,
                 secure_tcp_pk_b,
                 secure_tcp_sk_b,
             }),
@@ -3757,6 +3902,8 @@ mod tests {
             trusted_proxies: Default::default(),
             registration_slots: Arc::new(Semaphore::new(limit)),
             max_message: DEFAULT_MAX_MESSAGE_KB << 10,
+            ip_block_max_burst,
+            ip_block_max_ids,
         };
         (server, rx)
     }
@@ -4110,6 +4257,77 @@ mod tests {
             drop(server.pm.lock_registration(&format!("prune-{i}")).await);
         }
         assert!(server.pm.registration_lock_count().await <= REGISTRATION_LOCK_PRUNE_EVERY);
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A STUN Binding request on the real UDP entry point is answered on the
+    /// same socket with XOR-MAPPED-ADDRESS, and only when STUN is enabled.
+    #[tokio::test]
+    async fn stun_binding_request_is_answered_on_the_udp_socket() {
+        let path = temp_db_path("stun-udp");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        let mut socket = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+            .await
+            .unwrap();
+        let addr = socket.local_addr().unwrap();
+        let txid = [0x5A; 12];
+        let mut request = Vec::new();
+        request.extend_from_slice(&0x0001u16.to_be_bytes());
+        request.extend_from_slice(&0u16.to_be_bytes());
+        request.extend_from_slice(&0x2112A442u32.to_be_bytes());
+        request.extend_from_slice(&txid);
+
+        // Off by default: the datagram falls through to the rendezvous
+        // parser, which does not answer it.
+        server
+            .handle_udp(&BytesMut::from(&request[..]), addr, &mut socket, "")
+            .await
+            .unwrap();
+        assert!(
+            timeout(100, socket.next()).await.is_err(),
+            "STUN disabled must not answer"
+        );
+
+        let mut inner = (*server.inner).clone();
+        inner.stun = true;
+        server.inner = Arc::new(inner);
+        server
+            .handle_udp(&BytesMut::from(&request[..]), addr, &mut socket, "")
+            .await
+            .unwrap();
+        let (response, _) = timeout(1000, socket.next())
+            .await
+            .expect("timed out waiting for a STUN response")
+            .expect("STUN socket closed")
+            .expect("STUN socket error");
+
+        // Binding Success, echoed cookie and transaction ID, and one
+        // 8-byte IPv4 XOR-MAPPED-ADDRESS attribute.
+        assert_eq!(response.len(), 32);
+        assert_eq!(&response[..2], &[0x01, 0x01]);
+        assert_eq!(&response[2..4], &12u16.to_be_bytes());
+        assert_eq!(&response[4..8], &0x2112A442u32.to_be_bytes());
+        assert_eq!(&response[8..20], &txid);
+        assert_eq!(&response[20..22], &0x0020u16.to_be_bytes());
+        assert_eq!(&response[22..24], &8u16.to_be_bytes());
+        assert_eq!(response[24], 0);
+        assert_eq!(response[25], 1);
+        assert_eq!(
+            u16::from_be_bytes([response[26], response[27]]) ^ 0x2112,
+            addr.port()
+        );
+        assert_eq!(
+            Ipv4Addr::new(
+                response[28] ^ 0x21,
+                response[29] ^ 0x12,
+                response[30] ^ 0xA4,
+                response[31] ^ 0x42,
+            ),
+            Ipv4Addr::LOCALHOST
+        );
 
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
@@ -5801,6 +6019,25 @@ mod tests {
     }
 
     #[test]
+    fn relay_check_addr_brackets_bare_ipv6() {
+        let port = config::RELAY_PORT;
+        assert_eq!(
+            relay_check_addr("2001:db8::1"),
+            format!("[2001:db8::1]:{port}")
+        );
+        assert_eq!(
+            relay_check_addr("[2001:db8::1]:21117"),
+            "[2001:db8::1]:21117"
+        );
+        assert_eq!(
+            relay_check_addr("relay.example.invalid"),
+            format!("relay.example.invalid:{port}")
+        );
+        assert_eq!(relay_check_addr("192.0.2.1"), format!("192.0.2.1:{port}"));
+        assert_eq!(relay_check_addr("192.0.2.1:21117"), "192.0.2.1:21117");
+    }
+
+    #[test]
     fn saved_relay_servers_override_baseline() {
         let baseline = "127.0.0.1:21117";
         assert_eq!(
@@ -5835,17 +6072,188 @@ mod tests {
                 "accepted malformed startup policy {command}"
             );
         }
-        // A DNS failure must not erase the configured list exposed to the editor.
+        // An unresolvable name must not erase the configured list exposed to
+        // the editor or the parsed list: validation is syntactic, not DNS.
         let commands = vec!["rs 127.0.0.1:21117,unresolved.invalid".to_owned()];
-        let (configured, _) = resolve_startup_relay_servers(baseline, &commands).unwrap();
+        let (configured, servers) = resolve_startup_relay_servers(baseline, &commands).unwrap();
         assert_eq!(configured, "127.0.0.1:21117,unresolved.invalid");
-        // Nonempty hostname syntax is accepted here without DNS-dependent
-        // validation; get_servers retains its existing filtering behavior.
+        assert_eq!(servers, vec!["127.0.0.1:21117", "unresolved.invalid"]);
         for command in ["rs relay.example.org", "relay-servers relay.example.org"] {
             assert!(
                 crate::startup::validate_id_command(command).is_ok(),
                 "rejected nonempty relay host {command}"
             );
         }
+    }
+
+    #[test]
+    fn same_intranet_is_skipped_when_relay_is_forced() {
+        let a: SocketAddr = "203.0.113.7:1111".parse().unwrap();
+        let b: SocketAddr = "203.0.113.7:2222".parse().unwrap();
+        let other: SocketAddr = "198.51.100.1:1".parse().unwrap();
+        // Peers behind the same public IP normally take the LAN path.
+        assert!(is_same_intranet(false, false, false, a, b));
+        // A forced relay must never take it, whatever the LAN relation.
+        assert!(!is_same_intranet(false, true, false, a, b));
+        assert!(!is_same_intranet(false, true, true, a, b));
+        // Both on the configured LAN mask: the LAN path.
+        assert!(is_same_intranet(false, false, true, a, other));
+        // WebSocket requests keep their existing exclusion.
+        assert!(!is_same_intranet(true, false, true, a, b));
+        // Different address families are not the same intranet.
+        assert!(!is_same_intranet(
+            false,
+            false,
+            false,
+            a,
+            "[2001:db8::1]:1".parse().unwrap()
+        ));
+    }
+
+    #[tokio::test]
+    async fn punch_hole_request_honors_forced_relay() {
+        let path = temp_db_path("forced-relay");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        let peer_addr: SocketAddr = "203.0.113.7:21116".parse().unwrap();
+        {
+            let peer = server.pm.get_or("target-peer").await.unwrap();
+            let mut peer = peer.write().await;
+            peer.socket_addr = peer_addr;
+            peer.last_reg_time = Instant::now();
+        }
+        server.set_relay_servers(vec!["relay.example:21117".to_owned()]);
+        let addr: SocketAddr = "203.0.113.7:40000".parse().unwrap();
+        let request = |force_relay| PunchHoleRequest {
+            id: "target-peer".to_owned(),
+            force_relay,
+            ..Default::default()
+        };
+
+        // Same public IP without a forced relay: the LAN path, as before.
+        let (msg, to) = server
+            .handle_punch_hole_request(addr, request(false), "", false, false)
+            .await
+            .unwrap();
+        assert_eq!(to, Some(peer_addr));
+        assert!(matches!(
+            msg.union,
+            Some(rendezvous_message::Union::FetchLocalAddr(_))
+        ));
+
+        // The client's force_relay selects the relay path instead.
+        let (msg, to) = server
+            .handle_punch_hole_request(addr, request(true), "", false, false)
+            .await
+            .unwrap();
+        assert_eq!(to, Some(peer_addr));
+        match msg.union {
+            Some(rendezvous_message::Union::PunchHole(punch)) => {
+                assert_eq!(punch.relay_server, "relay.example:21117");
+                assert_eq!(punch.nat_type.enum_value(), Ok(NatType::SYMMETRIC));
+            }
+            other => panic!("force_relay did not select the relay path: {other:?}"),
+        }
+
+        // ALWAYS_USE_RELAY takes the same path.
+        ALWAYS_USE_RELAY.store(true, Ordering::SeqCst);
+        let result = server
+            .handle_punch_hole_request(addr, request(false), "", false, false)
+            .await;
+        ALWAYS_USE_RELAY.store(false, Ordering::SeqCst);
+        let (msg, _) = result.unwrap();
+        assert!(matches!(
+            msg.union,
+            Some(rendezvous_message::Union::PunchHole(_))
+        ));
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn ip_blocker_limits_parse_from_config() {
+        assert_eq!(
+            parse_ip_blocker_limits("", "").unwrap(),
+            (
+                DEFAULT_MAX_REGISTER_BURST_PER_IP,
+                DEFAULT_MAX_NEW_IDS_PER_IP
+            )
+        );
+        assert_eq!(parse_ip_blocker_limits(" 30 ", "300").unwrap(), (30, 300));
+        assert_eq!(parse_ip_blocker_limits("5", "7").unwrap(), (5, 7));
+        for (burst, ids) in [
+            ("0", ""),
+            ("", "0"),
+            ("-1", ""),
+            ("", "abc"),
+            ("1.5", ""),
+            ("", "999999999999999999999999"),
+        ] {
+            assert!(
+                parse_ip_blocker_limits(burst, ids).is_err(),
+                "accepted burst={burst:?} ids={ids:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ip_blocker_applies_configured_limits() {
+        let path = temp_db_path("ip-blocker-configured");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) =
+            test_server_with_limits(db, DEFAULT_MAX_CONCURRENT_REGISTRATIONS, 2, 2).await;
+
+        // Two consecutive registrations are allowed; the third is refused.
+        let ip = "10.123.0.1";
+        assert!(server.check_ip_blocker(ip, "burst-a").await);
+        assert!(server.check_ip_blocker(ip, "burst-b").await);
+        assert!(!server.check_ip_blocker(ip, "burst-c").await);
+
+        // Distinct IDs: a separate IP keeps its own counters. With the burst
+        // bound out of the way, two new IDs fill the limit, the third is
+        // refused, and a known ID still passes.
+        server.ip_block_max_burst = u32::MAX;
+        let ip = "10.123.0.2";
+        assert!(server.check_ip_blocker(ip, "id-a").await);
+        assert!(server.check_ip_blocker(ip, "id-b").await);
+        assert!(!server.check_ip_blocker(ip, "id-c").await);
+        assert!(server.check_ip_blocker(ip, "id-a").await);
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn ip_blocker_defaults_keep_the_documented_limits() {
+        let path = temp_db_path("ip-blocker-defaults");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+
+        // 30 consecutive registrations from one IP; the 31st is refused.
+        let ip = "10.123.1.1";
+        for i in 0..DEFAULT_MAX_REGISTER_BURST_PER_IP {
+            assert!(
+                server.check_ip_blocker(ip, &format!("burst-{i}")).await,
+                "registration {i} was refused below the default burst limit"
+            );
+        }
+        assert!(!server.check_ip_blocker(ip, "burst-over").await);
+
+        // 300 distinct IDs from one IP; the 301st new ID is refused while a
+        // known ID keeps working.
+        server.ip_block_max_burst = u32::MAX;
+        let ip = "10.123.1.2";
+        for i in 0..DEFAULT_MAX_NEW_IDS_PER_IP {
+            assert!(
+                server.check_ip_blocker(ip, &format!("id-{i}")).await,
+                "ID {i} was refused below the default ID limit"
+            );
+        }
+        assert!(!server.check_ip_blocker(ip, "id-over").await);
+        assert!(server.check_ip_blocker(ip, "id-0").await);
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
     }
 }

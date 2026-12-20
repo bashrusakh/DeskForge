@@ -25,7 +25,7 @@ fn main() -> ResultType<()> {
     Ok(())
 }
 
-fn args() -> [Arg; 12] {
+fn args() -> [Arg; 15] {
     [
         Arg::new("config")
             .short('c')
@@ -79,6 +79,18 @@ fn args() -> [Arg; 12] {
             .long("require-kx-v1")
             .value_name("Y|N")
             .help("Refuse legacy key-exchange v0 and require clients that support v1"),
+        Arg::new("stun")
+            .long("stun")
+            .value_name("Y|N")
+            .help("Answer STUN Binding requests on the UDP port"),
+        Arg::new("hbbs-metrics-port")
+            .long("metrics-port")
+            .value_name("NUMBER")
+            .help("Sets the Prometheus metrics and health endpoint port (default: disabled)"),
+        Arg::new("metrics-addr")
+            .long("metrics-addr")
+            .value_name("IP")
+            .help("Sets the metrics listen address (default: 0.0.0.0 when enabled)"),
         Arg::new("trusted-proxies")
             .long("trusted-proxies")
             .value_name("LIST")
@@ -117,6 +129,11 @@ mod tests {
                 "-",
                 "--must-login=Y",
                 "--require-kx-v1=Y",
+                "--stun=Y",
+                "--metrics-port",
+                "9100",
+                "--metrics-addr",
+                "127.0.0.1",
                 "--trusted-proxies=127.0.0.1,10.0.0.0/8",
             ])
             .unwrap();
@@ -132,6 +149,9 @@ mod tests {
             ("key", "-"),
             ("must-login", "Y"),
             ("require-kx-v1", "Y"),
+            ("stun", "Y"),
+            ("hbbs-metrics-port", "9100"),
+            ("metrics-addr", "127.0.0.1"),
             ("trusted-proxies", "127.0.0.1,10.0.0.0/8"),
         ] {
             assert_eq!(

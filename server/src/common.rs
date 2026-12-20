@@ -6,11 +6,11 @@ use base64::{
     },
     Engine as _,
 };
-use clap::{parser::ValueSource, Arg, Command};
+use clap::{parser::ValueSource, Arg, ArgMatches, Command};
 use hbb_common::{
-    anyhow::{Context, Result},
-    bail, log,
-    tokio::io::AsyncWrite,
+    anyhow::{bail, Context, Result},
+    log,
+    tokio::io::{AsyncWrite, AsyncWriteExt},
     ResultType,
 };
 use ini::Ini;
@@ -19,7 +19,7 @@ use libsodium_rs::crypto_sign as sign;
 use std::{
     io::prelude::*,
     io::Read,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
     time::{Duration, Instant, SystemTime},
 };
@@ -41,6 +41,18 @@ pub(crate) fn with_write_stall_timeout<S: AsyncWrite>(
     Box::pin(stream)
 }
 
+/// Write a loopback console reply under the console stall deadline.
+///
+/// Both native servers use this for their management console, so the deadline
+/// exists once.
+pub(crate) async fn write_console_reply<S: AsyncWrite>(
+    stream: S,
+    reply: &[u8],
+) -> std::io::Result<()> {
+    let mut stream = with_write_stall_timeout(stream, CONSOLE_WRITE_STALL_TIMEOUT);
+    stream.write_all(reply).await
+}
+
 #[allow(dead_code)]
 pub(crate) fn get_expired_time() -> Instant {
     let now = Instant::now();
@@ -48,19 +60,72 @@ pub(crate) fn get_expired_time() -> Instant {
         .unwrap_or(now)
 }
 
-#[allow(dead_code)]
-pub(crate) fn test_if_valid_server(host: &str, name: &str) -> ResultType<SocketAddr> {
-    use std::net::ToSocketAddrs;
-    let res = if host.contains(':') {
-        host.to_socket_addrs()?.next().context("")
-    } else {
-        format!("{}:{}", host, 0)
-            .to_socket_addrs()?
-            .next()
-            .context("")
+fn parse_server_port(port: &str) -> ResultType<u16> {
+    // Reject empty, signed, non-numeric and leading-zero (including "0") ports.
+    if port.starts_with('0') || !port.bytes().all(|b| b.is_ascii_digit()) {
+        bail!("invalid port");
+    }
+    port.parse().context("invalid port")
+}
+
+fn is_valid_hostname(host: &str) -> bool {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    let mut last_label = "";
+    for label in host.split('.') {
+        let bytes = label.as_bytes();
+        if label.is_empty()
+            || label.len() > 63
+            || !bytes[0].is_ascii_alphanumeric()
+            || !bytes[bytes.len() - 1].is_ascii_alphanumeric()
+            || !bytes
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        {
+            return false;
+        }
+        last_label = label;
+    }
+    // An all-numeric last label is a malformed IP or a bare port-like value.
+    !last_label.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn validate_server_addr(host: &str) -> ResultType<()> {
+    if host.is_empty() {
+        bail!("empty server address");
+    }
+    if let Some(rest) = host.strip_prefix('[') {
+        let (addr, port) = rest
+            .split_once("]:")
+            .context("invalid bracketed IPv6 address")?;
+        addr.parse::<Ipv6Addr>().context("invalid IPv6 address")?;
+        parse_server_port(port)?;
+        return Ok(());
+    }
+    if host.parse::<Ipv6Addr>().is_ok() {
+        return Ok(());
+    }
+    let host = match host.split_once(':') {
+        Some((host, port)) => {
+            parse_server_port(port)?;
+            host
+        }
+        None => host,
     };
-    if res.is_err() {
-        log::error!("Invalid {} {}: {:?}", name, host, res);
+    if host.parse::<Ipv4Addr>().is_ok() || is_valid_hostname(host) {
+        Ok(())
+    } else {
+        bail!("invalid host")
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn test_if_valid_server(host: &str, name: &str) -> ResultType<()> {
+    let res = validate_server_addr(host);
+    if let Err(err) = &res {
+        log::error!("Invalid {} {}: {}", name, host, err);
     }
     res
 }
@@ -76,10 +141,126 @@ pub(crate) fn get_servers(s: &str, tag: &str) -> Vec<String> {
     servers
 }
 
+#[cfg(test)]
+mod server_addr_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_syntactic_server_addresses_without_dns() {
+        // `.invalid` is reserved (RFC 2606) and can never resolve, so accepting
+        // these entries proves validation performs no DNS lookup.
+        for host in [
+            "relay.example.invalid",
+            "relay.example.invalid:21117",
+            "relay.example.invalid.",
+            "relay.example.invalid.:21117",
+            "localhost",
+            "localhost:21117",
+            "192.0.2.1",
+            "192.0.2.1:21117",
+            "2001:db8::1",
+            "[2001:db8::1]:21117",
+            "xn--bcher-kva.example",
+            "xn--bcher-kva.example:21117",
+        ] {
+            assert!(
+                test_if_valid_server(host, "test").is_ok(),
+                "rejected valid server address {host:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hostname_length_boundaries_are_enforced() {
+        let label63 = "a".repeat(63);
+        let max = format!("{label63}.{label63}.{label63}.{}", "a".repeat(61));
+        assert_eq!(max.len(), 253);
+        assert!(test_if_valid_server(&max, "test").is_ok());
+        assert!(test_if_valid_server(&format!("{max}a"), "test").is_err());
+        assert!(test_if_valid_server(&"a".repeat(64), "test").is_err());
+    }
+
+    #[test]
+    fn rejects_malformed_server_addresses() {
+        for host in [
+            "",
+            " ",
+            "   ",
+            "256.0.0.1",
+            "192.0.2.1:0",
+            "relay.example.invalid:080",
+            "relay.example.invalid:65536",
+            "relay.example.invalid:abc",
+            "relay.example.invalid:",
+            "relay.example.invalid:+21117",
+            "http://relay.example.com:21117",
+            "relay.example.com/path",
+            "relay example.com",
+            " relay.example.com",
+            "relay.example.com ",
+            "-relay.example.com",
+            "relay-.example.com",
+            "relay..example.com",
+            ".relay.example.com",
+            "[::1",
+            "[not-an-ip]:21117",
+            "[2001:db8::1]",
+            "12345",
+            ":21117",
+        ] {
+            assert!(
+                test_if_valid_server(host, "test").is_err(),
+                "accepted invalid server address {host:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn get_servers_filters_a_mixed_list() {
+        let servers = get_servers(
+            "relay.example.invalid:21117,192.0.2.1:21117,[2001:db8::1]:21117,bad:0,,",
+            "relay-servers",
+        );
+        assert_eq!(
+            servers,
+            vec![
+                "relay.example.invalid:21117",
+                "192.0.2.1:21117",
+                "[2001:db8::1]:21117",
+            ]
+        );
+    }
+
+    #[test]
+    fn get_servers_keeps_surrounding_whitespace_rejected() {
+        // The Go validator rejects surrounding whitespace; do not trim here.
+        assert!(get_servers(" relay.example.invalid:21117", "relay-servers").is_empty());
+        assert!(get_servers("relay.example.invalid:21117 ", "relay-servers").is_empty());
+    }
+}
+
 #[allow(dead_code)]
 #[inline]
 fn arg_name(name: &str) -> String {
     name.to_uppercase().replace('_', "-")
+}
+
+/// Environment entries contributed by command-line options, keyed by their
+/// canonical argument name.
+///
+/// Applying these after `.env`/INI keeps the command line authoritative no
+/// matter which spelling the file used, because canonical names win in
+/// [`resolve_arg`].
+pub(crate) fn cli_env_overrides(matches: &ArgMatches) -> Vec<(String, String)> {
+    matches
+        .ids()
+        .filter(|id| matches.value_source(id.as_str()) == Some(ValueSource::CommandLine))
+        .filter_map(|id| {
+            matches
+                .get_one::<String>(id.as_str())
+                .map(|value| (arg_name(id.as_str()), value.clone()))
+        })
+        .collect()
 }
 
 #[allow(dead_code)]
@@ -106,13 +287,8 @@ pub fn init_args(args: impl IntoIterator<Item = Arg>, name: &'static str, about:
             }
         }
     }
-    for id in matches.ids() {
-        let name = id.as_str();
-        if matches.value_source(name) == Some(ValueSource::CommandLine) {
-            if let Some(value) = matches.get_one::<String>(name) {
-                std::env::set_var(arg_name(name), value);
-            }
-        }
+    for (name, value) in cli_env_overrides(&matches) {
+        std::env::set_var(name, value);
     }
 }
 
@@ -130,14 +306,23 @@ pub fn get_arg_or(name: &str, default: String) -> String {
 
 // Preserve CLI/INI and existing hyphenated environment names. The portable
 // underscore spellings are fallbacks for the documented deployment options.
-fn resolve_arg(name: &str, default: String, lookup: impl Fn(&str) -> Option<String>) -> String {
+pub(crate) fn resolve_arg(
+    name: &str,
+    default: String,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> String {
     let canonical = arg_name(name);
     let alias = match canonical.as_str() {
         "RELAY-SERVERS" => Some("RELAY_SERVERS"),
         "RENDEZVOUS-SERVERS" => Some("RENDEZVOUS_SERVERS"),
         "SOFTWARE-URL" => Some("SOFTWARE_URL"),
         "MAX-MESSAGE-KB" => Some("MAX_MESSAGE_KB"),
+        "MAX-NEW-IDS-PER-IP" => Some("MAX_NEW_IDS_PER_IP"),
+        "MAX-REGISTER-BURST-PER-IP" => Some("MAX_REGISTER_BURST_PER_IP"),
         "REQUIRE-KX-V1" => Some("REQUIRE_KX_V1"),
+        "HBBS-METRICS-PORT" => Some("HBBS_METRICS_PORT"),
+        "HBBR-METRICS-PORT" => Some("HBBR_METRICS_PORT"),
+        "METRICS-ADDR" => Some("METRICS_ADDR"),
         "TRUSTED-PROXIES" => Some("TRUSTED_PROXIES"),
         _ => None,
     };
@@ -161,7 +346,28 @@ mod arg_env_tests {
             ),
             ("software-url", "SOFTWARE-URL", "SOFTWARE_URL"),
             ("max-message-kb", "MAX-MESSAGE-KB", "MAX_MESSAGE_KB"),
+            (
+                "max-new-ids-per-ip",
+                "MAX-NEW-IDS-PER-IP",
+                "MAX_NEW_IDS_PER_IP",
+            ),
+            (
+                "max-register-burst-per-ip",
+                "MAX-REGISTER-BURST-PER-IP",
+                "MAX_REGISTER_BURST_PER_IP",
+            ),
             ("require-kx-v1", "REQUIRE-KX-V1", "REQUIRE_KX_V1"),
+            (
+                "hbbs-metrics-port",
+                "HBBS-METRICS-PORT",
+                "HBBS_METRICS_PORT",
+            ),
+            (
+                "hbbr-metrics-port",
+                "HBBR-METRICS-PORT",
+                "HBBR_METRICS_PORT",
+            ),
+            ("metrics-addr", "METRICS-ADDR", "METRICS_ADDR"),
             ("trusted-proxies", "TRUSTED-PROXIES", "TRUSTED_PROXIES"),
         ] {
             let from_alias = resolve_arg(name, "default".into(), |key| {
@@ -325,10 +531,24 @@ pub(crate) fn parse_trusted_proxies(value: &str) -> ResultType<Vec<IpNetwork>> {
     Ok(proxies)
 }
 
+fn network_contains(network: &IpNetwork, ip: IpAddr) -> bool {
+    if network.contains(ip) {
+        return true;
+    }
+    // A dual-stack peer may arrive as an IPv4-mapped IPv6 address, so an IPv4
+    // peer must also match a network written in that mapped form.
+    match (network, ip) {
+        (IpNetwork::V6(network), IpAddr::V4(ip)) => network.contains(ip.to_ipv6_mapped()),
+        _ => false,
+    }
+}
+
 fn is_trusted_proxy(ip: IpAddr, trusted_proxies: &[IpNetwork]) -> bool {
     // Compare canonical forms so an IPv4-mapped peer matches an IPv4 entry.
     let ip = ip.to_canonical();
-    trusted_proxies.iter().any(|network| network.contains(ip))
+    trusted_proxies
+        .iter()
+        .any(|network| network_contains(network, ip))
 }
 
 /// Client address of a WebSocket connection.
@@ -664,6 +884,33 @@ mod forwarded_addr_tests {
     }
 
     #[test]
+    fn mapped_proxy_entries_match_both_peer_forms() {
+        let headers = headers(&[("X-Real-IP", "203.0.113.9")]);
+        for entry in ["::ffff:192.0.2.55", "::ffff:192.0.2.0/120"] {
+            let trusted = parse_trusted_proxies(entry).unwrap();
+            for peer in ["192.0.2.55:1000", "[::ffff:192.0.2.55]:1000"] {
+                assert_eq!(
+                    forwarded_client_addr(socket(peer), &headers, &trusted),
+                    socket("203.0.113.9:1000"),
+                    "{entry} must trust {peer}"
+                );
+            }
+            let outside = socket("192.0.3.55:1000");
+            assert_eq!(
+                forwarded_client_addr(outside, &headers, &trusted),
+                outside,
+                "{entry} must not trust {outside}"
+            );
+        }
+        // The documented plain-IPv4 direction keeps matching mapped peers.
+        let trusted = parse_trusted_proxies("192.0.2.55").unwrap();
+        assert_eq!(
+            forwarded_client_addr(socket("[::ffff:192.0.2.55]:1000"), &headers, &trusted),
+            socket("203.0.113.9:1000")
+        );
+    }
+
+    #[test]
     fn malformed_forwarded_values_keep_the_peer_address() {
         let peer = socket("127.0.0.1:4567");
         let trusted = parse_trusted_proxies("127.0.0.1").unwrap();
@@ -679,5 +926,24 @@ mod forwarded_addr_tests {
             forwarded_client_addr(peer, &HeaderMap::new(), &trusted),
             peer
         );
+    }
+}
+
+#[cfg(test)]
+mod console_reply_tests {
+    use super::*;
+    use hbb_common::tokio;
+
+    #[tokio::test]
+    async fn console_reply_write_times_out_for_stalled_client() {
+        // The reader never reads, so the reply fills the duplex buffer and the
+        // write stalls until the console deadline drops it.
+        let (stream, _reader) = tokio::io::duplex(64);
+        let started = tokio::time::Instant::now();
+        let err = write_console_reply(stream, &vec![0u8; 1 << 20])
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() >= CONSOLE_WRITE_STALL_TIMEOUT);
     }
 }
