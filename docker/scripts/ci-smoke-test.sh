@@ -68,6 +68,11 @@ standalone_logs="$(docker logs "$standalone" 2>&1)"
 [[ "$standalone_logs" == *"MAX_MESSAGE_KB=64"* ]]
 [[ "$proxy_logs" == *"MAX_RELAY_CONNECTIONS=256"* ]]
 [[ "$standalone_logs" == *"MAX_RELAY_CONNECTIONS=4096"* ]]
+[[ "$standalone_logs" == *"Standalone HTTPS listeners ready"* ]]
+# The isolated container must become healthy without triggering issuance or
+# creating a broken TLS handshake on every local probe.
+[[ "$standalone_logs" != *"TLS handshake error from 127.0.0.1:"* ]]
+[[ "$standalone_logs" != *"ACME certificate cache miss"* ]]
 if invalid_limit_logs="$(timeout 10s docker exec -w /tmp -e MAX_MESSAGE_KB=0 "$proxy" /usr/bin/hbbs 2>&1)"; then
   echo "$platform: invalid HBBS limit was accepted" >&2
   exit 1

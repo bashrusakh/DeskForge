@@ -1,9 +1,8 @@
 #!/bin/sh
 # DeskForge container healthcheck.
 #
-# Verifies each supervised service by probing its listening TCP port. Port
-# binding is the user-facing definition of "ready": until the daemon binds,
-# no client can connect.
+# Verifies each supervised service's TCP listener. This checks local listener
+# readiness, not public reachability or the availability of an ACME certificate.
 #
 # Why port-probe, not s6-svstat -o up,ready: our services (hbbs, hbbr,
 # apimain) do not use s6-notifywhenup. s6-notifywhenup is not shipped in
@@ -39,7 +38,12 @@ probe_port() {
 
 if [ -n "${DESKFORGE_DOMAIN:-}" ]; then
     probe_port 127.0.0.1 80 acme-http
-    probe_port 127.0.0.1 443 api-https
+    # A bare TCP connection to HTTPS causes a TLS handshake EOF. Checking
+    # the listener also avoids initiating ACME issuance from the healthcheck.
+    if ! netstat -lnt | awk '$1 ~ /^tcp/ && $4 ~ /:443$/ && $6 == "LISTEN" { found = 1 } END { exit !found }'; then
+        echo "healthcheck: api-https not listening on port 443" >&2
+        exit 1
+    fi
 else
     probe_port 127.0.0.1 21114 api
 fi

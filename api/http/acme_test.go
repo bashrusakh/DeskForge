@@ -1,10 +1,66 @@
 package http
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"golang.org/x/crypto/acme/autocert"
 )
+
+func TestLoggedACMECache(t *testing.T) {
+	var logs bytes.Buffer
+	cache := loggedACMECache{
+		Cache:  autocert.DirCache(t.TempDir()),
+		domain: "desk.example.org",
+		logger: slog.New(slog.NewTextHandler(&logs, nil)),
+	}
+	ctx := context.Background()
+	data := []byte("private cache contents")
+	for _, key := range []string{cache.domain, cache.domain + "+rsa"} {
+		logs.Reset()
+		if _, err := cache.Get(ctx, key); !errors.Is(err, autocert.ErrCacheMiss) {
+			t.Fatalf("expected cache miss: %v", err)
+		}
+		if err := cache.Put(ctx, key, data); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := cache.Get(ctx, key); err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("cache did not preserve data: %v", err)
+		}
+		for _, msg := range []string{"ACME certificate cache miss", "ACME certificate obtained and saved", "ACME certificate found in cache"} {
+			if !strings.Contains(logs.String(), msg) {
+				t.Errorf("missing log %q for %s", msg, key)
+			}
+		}
+		if strings.Contains(logs.String(), string(data)) {
+			t.Fatal("private cache contents logged")
+		}
+	}
+	logs.Reset()
+	for _, key := range []string{"acme_account+key", cache.domain + "+token", "challenge+http-01"} {
+		if _, err := cache.Get(ctx, key); !errors.Is(err, autocert.ErrCacheMiss) {
+			t.Fatalf("expected cache miss: %v", err)
+		}
+		if err := cache.Put(ctx, key, data); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cache.Get(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+		if err := cache.Delete(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("account/challenge cache operations logged: %s", &logs)
+	}
+}
 
 func TestACMEDomain(t *testing.T) {
 	for _, raw := range []string{"example.org", "Desk.Example.ORG", "xn--bcher-kva.example.org"} {
