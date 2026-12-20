@@ -44,6 +44,7 @@ use libsodium_rs::{
 use crate::jwt;
 use crate::key_exchange;
 use crate::metrics::{self, MetricsConfig, Service};
+use crate::stun;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -203,6 +204,7 @@ struct Inner {
     local_ip: String,
     sk: Option<sign::SecretKey>,
     require_kx_v1: bool,
+    stun: bool,
     secure_tcp_pk_b: PublicKey,
     secure_tcp_sk_b: SecretKey,
 }
@@ -246,6 +248,8 @@ impl RendezvousServer {
         // Fail before creating any state or listener on an invalid value.
         let require_kx_v1 = parse_require_kx_v1(&get_arg("require-kx-v1"))?;
         log::info!("REQUIRE_KX_V1={}", if require_kx_v1 { "Y" } else { "N" });
+        let stun = stun::parse_enabled(&get_arg("stun"))?;
+        log::info!("STUN={}", if stun { "Y" } else { "N" });
         let metrics_config = MetricsConfig::parse(
             "HBBS_METRICS_PORT",
             &get_arg("hbbs-metrics-port"),
@@ -299,6 +303,7 @@ impl RendezvousServer {
                 software_url,
                 sk,
                 require_kx_v1,
+                stun,
                 mask,
                 local_ip,
                 secure_tcp_pk_b,
@@ -540,6 +545,24 @@ impl RendezvousServer {
         socket: &mut FramedSocket,
         key: &str,
     ) -> ResultType<()> {
+        if self.inner.stun {
+            if let Some(response) = stun::binding_response(bytes, addr) {
+                match socket {
+                    // send_raw requires a &'static slice, so write the
+                    // datagram on the underlying socket directly.
+                    FramedSocket::Direct(f) => {
+                        f.get_ref().send_to(&response, addr).await?;
+                    }
+                    FramedSocket::ProxySocks(_) => {
+                        log::debug!(
+                            "STUN over the SOCKS UDP proxy is unsupported; dropping datagram from {}",
+                            addr
+                        );
+                    }
+                }
+                return Ok(());
+            }
+        }
         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(bytes) {
             match msg_in.union {
                 Some(rendezvous_message::Union::RegisterPeer(rp)) => {
@@ -2681,6 +2704,7 @@ mod tests {
                 local_ip: String::new(),
                 sk: None,
                 require_kx_v1: false,
+                stun: false,
                 secure_tcp_pk_b,
                 secure_tcp_sk_b,
             }),
@@ -2957,6 +2981,77 @@ mod tests {
             drop(server.pm.lock_registration(&format!("prune-{i}")).await);
         }
         assert!(server.pm.registration_lock_count().await <= REGISTRATION_LOCK_PRUNE_EVERY);
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A STUN Binding request on the real UDP entry point is answered on the
+    /// same socket with XOR-MAPPED-ADDRESS, and only when STUN is enabled.
+    #[tokio::test]
+    async fn stun_binding_request_is_answered_on_the_udp_socket() {
+        let path = temp_db_path("stun-udp");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        let mut socket = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+            .await
+            .unwrap();
+        let addr = socket.local_addr().unwrap();
+        let txid = [0x5A; 12];
+        let mut request = Vec::new();
+        request.extend_from_slice(&0x0001u16.to_be_bytes());
+        request.extend_from_slice(&0u16.to_be_bytes());
+        request.extend_from_slice(&0x2112A442u32.to_be_bytes());
+        request.extend_from_slice(&txid);
+
+        // Off by default: the datagram falls through to the rendezvous
+        // parser, which does not answer it.
+        server
+            .handle_udp(&BytesMut::from(&request[..]), addr, &mut socket, "")
+            .await
+            .unwrap();
+        assert!(
+            timeout(100, socket.next()).await.is_err(),
+            "STUN disabled must not answer"
+        );
+
+        let mut inner = (*server.inner).clone();
+        inner.stun = true;
+        server.inner = Arc::new(inner);
+        server
+            .handle_udp(&BytesMut::from(&request[..]), addr, &mut socket, "")
+            .await
+            .unwrap();
+        let (response, _) = timeout(1000, socket.next())
+            .await
+            .expect("timed out waiting for a STUN response")
+            .expect("STUN socket closed")
+            .expect("STUN socket error");
+
+        // Binding Success, echoed cookie and transaction ID, and one
+        // 8-byte IPv4 XOR-MAPPED-ADDRESS attribute.
+        assert_eq!(response.len(), 32);
+        assert_eq!(&response[..2], &[0x01, 0x01]);
+        assert_eq!(&response[2..4], &12u16.to_be_bytes());
+        assert_eq!(&response[4..8], &0x2112A442u32.to_be_bytes());
+        assert_eq!(&response[8..20], &txid);
+        assert_eq!(&response[20..22], &0x0020u16.to_be_bytes());
+        assert_eq!(&response[22..24], &8u16.to_be_bytes());
+        assert_eq!(response[24], 0);
+        assert_eq!(response[25], 1);
+        assert_eq!(
+            u16::from_be_bytes([response[26], response[27]]) ^ 0x2112,
+            addr.port()
+        );
+        assert_eq!(
+            Ipv4Addr::new(
+                response[28] ^ 0x21,
+                response[29] ^ 0x12,
+                response[30] ^ 0xA4,
+                response[31] ^ 0x42,
+            ),
+            Ipv4Addr::LOCALHOST
+        );
 
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);

@@ -25,7 +25,7 @@ fn main() -> ResultType<()> {
     Ok(())
 }
 
-fn args() -> [Arg; 13] {
+fn args() -> [Arg; 14] {
     [
         Arg::new("config")
             .short('c')
@@ -79,6 +79,10 @@ fn args() -> [Arg; 13] {
             .long("require-kx-v1")
             .value_name("Y|N")
             .help("Refuse legacy key-exchange v0 and require clients that support v1"),
+        Arg::new("stun")
+            .long("stun")
+            .value_name("Y|N")
+            .help("Answer STUN Binding requests on the UDP port"),
         Arg::new("hbbs-metrics-port")
             .long("metrics-port")
             .value_name("NUMBER")
@@ -121,6 +125,7 @@ mod tests {
                 "-",
                 "--must-login=Y",
                 "--require-kx-v1=Y",
+                "--stun=Y",
                 "--metrics-port",
                 "9100",
                 "--metrics-addr",
@@ -139,6 +144,7 @@ mod tests {
             ("key", "-"),
             ("must-login", "Y"),
             ("require-kx-v1", "Y"),
+            ("stun", "Y"),
             ("hbbs-metrics-port", "9100"),
             ("metrics-addr", "127.0.0.1"),
         ] {

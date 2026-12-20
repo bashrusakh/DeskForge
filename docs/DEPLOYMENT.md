@@ -130,6 +130,30 @@ Compose files used for deployment; restarting a container does not reload
 or INI value. To roll back, set `REQUIRE_KX_V1=N` and restart; older clients
 can then connect again. Removing the setting restores the default `Y`.
 
+### STUN responder
+
+HBBS can answer STUN Binding requests on its existing UDP port, so clients
+can learn their public transport address from the ID server host. The
+responder is off by default. Set `STUN=Y` in the deployment environment or
+pass `--stun Y` to enable it; `STUN=N`, unset, or empty keeps it off. Values
+are case-insensitive and surrounding whitespace is ignored, and any other
+value aborts HBBS startup. HBBS logs the effective value at startup as
+`STUN=Y` or `STUN=N`; an explicit CLI/INI value wins over the environment.
+
+No new port or firewall entry is needed: the responder reuses the HBBS UDP
+listener on port 21116, so point clients or ICE agents at the HBBS host and
+that UDP port. It implements RFC 8489 Binding only, with no authentication,
+no `SOFTWARE` attribute, and no `FINGERPRINT` or `MESSAGE-INTEGRITY`
+validation or echo. IPv4 and IPv6 peers are answered with
+`XOR-MAPPED-ADDRESS`, and each valid request produces at most one response,
+which bounds amplification. Malformed messages are ignored silently.
+
+This is a deployment setting, not an admin-panel setting. For the bundled
+Compose deployment, change `.env` and run `docker compose up -d` with the
+same Compose files used for deployment; restarting a container does not
+reload `.env`. For direct binary deployments, restart HBBS with the new
+environment or INI value.
+
 ### Logging
 
 The Go API writes standard slog text records with a timestamp including
