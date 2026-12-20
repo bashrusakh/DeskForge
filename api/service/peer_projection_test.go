@@ -16,7 +16,7 @@ import (
 	"rustdesk-server/api/model"
 )
 
-func newPeerProjectionDB(t *testing.T) *gorm.DB {
+func newPeerProjectionDB(t testing.TB) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "projection.db")+"?_txlock=immediate&_busy_timeout=5000"), &gorm.Config{})
 	if err != nil {

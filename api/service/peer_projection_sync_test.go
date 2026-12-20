@@ -1,6 +1,9 @@
 package service
 
 import (
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -976,12 +979,17 @@ func TestSyncPeerProjectionStatusContract(t *testing.T) {
 			HbbsStatus: statusPtr(1), HbbsStatusAt: testPeerSnapshot - 100,
 		}
 		mustCreatePeer(t, db, peer)
-		// Simulate an admin confirmation landing between the row read and the
-		// sync's guarded update: the row now carries the snapshot instant, so
-		// the SQL predicate alone decides whether it is overwritten.
+		// Simulate an admin confirmation landing between the projection read
+		// and the sync's guarded update: the row now carries the snapshot
+		// instant, so the SQL predicate alone decides whether it is
+		// overwritten.
 		fired := false
-		if err := db.Callback().Query().After("gorm:query").Register("test:simulate_concurrent_status_confirmation", func(tx *gorm.DB) {
-			if fired || !strings.Contains(tx.Statement.SQL.String(), "WHERE guid = ") {
+		if err := db.Callback().Update().Before("gorm:update").Register("test:simulate_concurrent_status_confirmation", func(tx *gorm.DB) {
+			updates, ok := tx.Statement.Dest.(map[string]any)
+			if !ok {
+				return
+			}
+			if _, guarded := updates["hbbs_status_at"]; !guarded || fired {
 				return
 			}
 			fired = true
@@ -1048,6 +1056,131 @@ func TestSyncPeerProjectionReport(t *testing.T) {
 	} {
 		if strings.Contains(report.Log, value) {
 			t.Fatalf("log leaks a registration value: %q", report.Log)
+		}
+	}
+}
+
+// seedPeerProjection creates total steady-state projection rows and returns the
+// matching HBBS registrations. Every row already carries the values the
+// snapshot confirms, so a tick over it must be a pure no-write steady state.
+func seedPeerProjection(tb testing.TB, db *gorm.DB, total int) []PeerRegistration {
+	tb.Helper()
+	rows := make([]model.Peer, 0, total)
+	registrations := make([]PeerRegistration, 0, total)
+	for i := 0; i < total; i++ {
+		raw := make([]byte, 16)
+		binary.BigEndian.PutUint64(raw[8:], uint64(i+1))
+		guid := fmt.Sprintf("%032x", i+1)
+		rows = append(rows, model.Peer{
+			Id:           fmt.Sprintf("id-%d", i),
+			Uuid:         base64.StdEncoding.EncodeToString(raw),
+			Guid:         guidPtr(guid),
+			MatchState:   model.PeerMatchStateMatched,
+			HbbsOnline:   i%2 == 0,
+			LastHbbsSeen: int64(i),
+			HbbsStatus:   statusPtr(0),
+			HbbsStatusAt: testPeerSnapshot,
+		})
+		registrations = append(registrations, PeerRegistration{
+			Guid: guid, Id: fmt.Sprintf("id-%d", i), Uuid: hex.EncodeToString(raw),
+			Status: 0, Online: i%2 == 0, LastSeen: int64(i),
+		})
+	}
+	if err := db.CreateInBatches(rows, 500).Error; err != nil {
+		tb.Fatalf("seed peers: %v", err)
+	}
+	return registrations
+}
+
+// countingRegistrationSource counts the point reads one sync run performs.
+type countingRegistrationSource struct {
+	registrations []PeerRegistration
+	reads         *int
+}
+
+func (c countingRegistrationSource) ListRegistrations() ([]PeerRegistration, error) {
+	return c.registrations, nil
+}
+
+func (c countingRegistrationSource) GetRegistration(guid string) (*PeerRegistration, error) {
+	(*c.reads)++
+	return nil, ErrPeerNotFound
+}
+
+// countPeerSelects counts SELECT statements on the peers table.
+func countPeerSelects(t *testing.T, db *gorm.DB) func() int {
+	t.Helper()
+	selects := 0
+	if err := db.Callback().Query().Before("gorm:query").Register("test:count_peer_selects", func(tx *gorm.DB) {
+		table := tx.Statement.Table
+		if tx.Statement.Schema != nil {
+			table = tx.Statement.Schema.Table
+		}
+		if table == "peers" {
+			selects++
+		}
+	}); err != nil {
+		t.Fatalf("register query counter: %v", err)
+	}
+	return func() int { return selects }
+}
+
+// A 10k-row tick must cost one bounded paged projection scan, not one indexed
+// SELECT per registration, and no point read per already-gone row. It also
+// stays write-free in steady state.
+func TestSyncPeerProjectionLargeProjectionOneScan(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	const total = 10000
+	const gone = 3
+	registrations := seedPeerProjection(t, db, total)
+	for i := 0; i < gone; i++ {
+		mustCreatePeer(t, db, &model.Peer{
+			Id:           fmt.Sprintf("gone-%d", i),
+			Uuid:         projectionBase64Uuid(byte(i)),
+			Guid:         guidPtr(fmt.Sprintf("%032x", 0xF00000+i)),
+			MatchState:   model.PeerMatchStateRegistrationGone,
+			HbbsStatusAt: testPeerSnapshot,
+		})
+	}
+
+	selects := countPeerSelects(t, db)
+	writes := countPeerWrites(t, db)
+	reads := 0
+	report := runPeerSyncAt(t, db, countingRegistrationSource{registrations: registrations, reads: &reads}, testPeerSnapshot)
+
+	rows := total + gone
+	wantPages := (rows+peerProjectionBatchSize-1)/peerProjectionBatchSize + 1
+	if got := selects(); got != wantPages {
+		t.Fatalf("peer SELECTs = %d, want %d: one paged projection scan of %d rows", got, wantPages, rows)
+	}
+	if reads != 0 {
+		t.Fatalf("point reads = %d, want 0: a registration_gone row needs no per-tick confirmation", reads)
+	}
+	if creates, updates := writes(); creates != 0 || updates != 0 {
+		t.Fatalf("steady-state tick wrote %d inserts and %d updates", creates, updates)
+	}
+	if report.Unchanged != rows || report.Created != 0 || report.Updated != 0 ||
+		report.Gone != 0 || report.Presence != 0 {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+// BenchmarkSyncPeerProjection10kSteadyState measures one steady-state tick at
+// 10k projection rows: the paged projection scan, the HBBS snapshot diff and
+// the presence singleton write. Peer rows are already confirmed, so the tick
+// writes no peer row.
+func BenchmarkSyncPeerProjection10kSteadyState(b *testing.B) {
+	db := newPeerProjectionDB(b)
+	registrations := seedPeerProjection(b, db, 10000)
+	source := fakeRegistrationSource{registrations: registrations}
+	if _, err := syncPeerProjectionAt(db, source, testPeerSnapshot); err != nil {
+		b.Fatalf("warm-up sync: %v", err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := syncPeerProjectionAt(db, source, testPeerSnapshot); err != nil {
+			b.Fatalf("sync: %v", err)
 		}
 	}
 }

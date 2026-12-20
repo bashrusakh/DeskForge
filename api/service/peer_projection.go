@@ -170,7 +170,7 @@ func MigratePeerProjection(db *gorm.DB, source RegistrationSource) (PeerProjecti
 	// unambiguously. Only small maps are retained, not the rows themselves.
 	idCounts := map[string]int{}
 	uuidCounts := map[string]int{}
-	if err := forEachPeerProjectionBatch(db, func(rows []model.Peer) error {
+	if err := forEachPeerProjectionBatch(db, peerMigrationSelectColumns, func(rows []model.Peer) error {
 		for _, row := range rows {
 			if row.Id != "" {
 				idCounts[row.Id]++
@@ -195,7 +195,7 @@ func MigratePeerProjection(db *gorm.DB, source RegistrationSource) (PeerProjecti
 			return err
 		}
 		// Second bounded pass: classify and write one row at a time.
-		return forEachPeerProjectionBatch(tx, func(rows []model.Peer) error {
+		return forEachPeerProjectionBatch(tx, peerMigrationSelectColumns, func(rows []model.Peer) error {
 			for _, row := range rows {
 				disposition := classifyPeerProjection(row, idCounts, uuidCounts, registrationsById)
 				assignmentState := peerAssignmentState(row)
@@ -302,19 +302,21 @@ func peerAssignmentState(row model.Peer) int {
 	return model.PeerAssignmentStateNone
 }
 
+// peerMigrationSelectColumns are the columns the one-shot projection migration
+// classifies: identity, the current projection state and assignment ownership.
+const peerMigrationSelectColumns = "row_id, id, uuid, user_id, guid, match_state, " +
+	"quarantine_reason, assignment_state, hbbs_online, last_hbbs_seen, hbbs_status, hbbs_status_at"
+
 // forEachPeerProjectionBatch streams peers ordered by row_id in bounded
 // batches. The callback must not change row_id; projection writes do not, so
-// the cursor stays stable. The selected columns are the ones the projection
-// and the ongoing sync classify and preserve.
-func forEachPeerProjectionBatch(db *gorm.DB, visit func([]model.Peer) error) error {
+// the cursor stays stable. The caller supplies the selected columns: the
+// one-shot migration needs identity and assignment fields, the ongoing sync
+// needs the HBBS-owned projection columns plus the GUID.
+func forEachPeerProjectionBatch(db *gorm.DB, columns string, visit func([]model.Peer) error) error {
 	lastRowId := uint(0)
 	for {
 		var rows []model.Peer
-		if err := db.Select(
-			"row_id", "id", "uuid", "user_id", "guid",
-			"match_state", "quarantine_reason", "assignment_state",
-			"hbbs_online", "last_hbbs_seen", "hbbs_status", "hbbs_status_at",
-		).
+		if err := db.Select(columns).
 			Where("row_id > ?", lastRowId).
 			Order("row_id ASC").
 			Limit(peerProjectionBatchSize).
