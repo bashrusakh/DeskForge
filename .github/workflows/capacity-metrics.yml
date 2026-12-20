@@ -1,15 +1,21 @@
 name: Capacity metrics
 
-# Manual capacity measurement for one ref, on a clean runner: the shared dev
-# host is too noisy for comparable numbers. Dispatch this workflow once per
-# state to compare (before/after/...) and collect the artifact logs plus the
-# job summaries.
+# Capacity measurement for one ref, on a clean runner: the shared dev host is
+# too noisy for comparable numbers. Run it once per state to compare
+# (before/after/...) and collect the artifact logs plus the job summaries.
+#
+# `workflow_dispatch` only runs workflows that exist on the default branch, so
+# while this file lives on a feature branch a push to `capacity-metrics/<ref>`
+# runs it instead: <ref> is the branch name, full SHA or short SHA to measure.
 #
 # The Rust load harness's pinned criteria are machine-specific safety bounds:
 # a criterion failure is recorded in the log and summary, not turned into a
 # job failure, because the raw numbers are the deliverable. Build errors and
 # benchmark errors still fail.
 on:
+  push:
+    branches:
+      - "capacity-metrics/*"
   workflow_dispatch:
     inputs:
       ref:
@@ -26,14 +32,63 @@ permissions:
   contents: read
 
 jobs:
+  resolve:
+    name: Resolve measured ref
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      ref: ${{ steps.measured.outputs.ref }}
+      requested: ${{ steps.measured.outputs.requested }}
+    steps:
+      # Full history, so a short SHA or branch name resolves to exactly one
+      # commit before the measured checkouts fetch it by full SHA.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve measured ref
+        id: measured
+        env:
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+          DISPATCH_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = push ]; then
+            case "$BRANCH" in
+              capacity-metrics/*) ref="${BRANCH#capacity-metrics/}" ;;
+              *)
+                echo "::error::push runs must come from a capacity-metrics/* branch"
+                exit 1
+                ;;
+            esac
+          else
+            ref="$DISPATCH_REF"
+          fi
+          case "$ref" in
+            '' | -* | *..* | *[!A-Za-z0-9._/-]*)
+              echo "::error::measured ref '$ref' is not a safe branch name or SHA"
+              exit 1
+              ;;
+          esac
+          commit=$(git rev-parse --verify --quiet "$ref^{commit}" \
+            || git rev-parse --verify --quiet "origin/$ref^{commit}") || {
+            echo "::error::cannot resolve '$ref' to a commit; use a branch name, full SHA, or an unambiguous short SHA present in this repository"
+            exit 1
+          }
+          echo "Measuring '$ref' -> $commit"
+          echo "ref=$commit" >> "$GITHUB_OUTPUT"
+          echo "requested=$ref" >> "$GITHUB_OUTPUT"
+
   rust-load:
     name: Rust protective-limit load harness
+    needs: resolve
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.resolve.outputs.ref }}
           fetch-depth: 1
           persist-credentials: false
       - name: Verify Rust toolchain
@@ -55,7 +110,7 @@ jobs:
           DESKFORGE_LOAD_ACTIVE_CAP: "1024"
           DESKFORGE_LOAD_HBBS_CONN_CAP: "2048"
           DESKFORGE_LOAD_CYCLES: "2"
-          RUNS: ${{ inputs.runs }}
+          RUNS: ${{ inputs.runs || '5' }}
           LOG_DIR: ${{ runner.temp }}/capacity-metrics
         run: |
           set -uo pipefail
@@ -88,7 +143,7 @@ jobs:
       - name: Append rust-load results to summary
         if: always()
         env:
-          REF: ${{ inputs.ref }}
+          REF: ${{ needs.resolve.outputs.requested }}
           LOG_DIR: ${{ runner.temp }}/capacity-metrics
         run: |
           set -uo pipefail
@@ -111,6 +166,7 @@ jobs:
 
   go-projection:
     name: Go peer projection sync (10k peers)
+    needs: resolve
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
@@ -118,7 +174,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.resolve.outputs.ref }}
           # Full history so the benchmark can be read from the branch tip
           # when the measured ref predates it.
           fetch-depth: 0
@@ -138,7 +194,7 @@ jobs:
       - name: Run the 10k projection benchmark
         working-directory: api
         env:
-          RUNS: ${{ inputs.runs }}
+          RUNS: ${{ inputs.runs || '5' }}
           LOG_DIR: ${{ runner.temp }}/capacity-metrics
         run: |
           set -euo pipefail
@@ -161,7 +217,7 @@ jobs:
       - name: Append go-projection results to summary
         if: always()
         env:
-          REF: ${{ inputs.ref }}
+          REF: ${{ needs.resolve.outputs.requested }}
           LOG_DIR: ${{ runner.temp }}/capacity-metrics
         run: |
           set -uo pipefail
