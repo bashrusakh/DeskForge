@@ -36,8 +36,10 @@ const (
 	// (2048 per shard).
 	DefaultHeartbeatCapacity = 32 * 1024
 	// DefaultHeartbeatFlushInterval is how often the writer drains the plane.
-	// It matches the previous per-device presence window, so a device still
-	// costs at most two presence writes per minute.
+	// It matches the previous per-device presence window, so a device costs at
+	// most two presence writes per minute per API replica. Replicas share the
+	// row through the monotonic guard: only a newer observation updates it, so
+	// concurrent writers stay last-writer-wins by observed time.
 	DefaultHeartbeatFlushInterval = 30 * time.Second
 	// DefaultHeartbeatObservationTTL is how long an observation may stay in a
 	// full shard before it is evictable. It is two flush intervals: an entry
@@ -137,6 +139,12 @@ func NewHeartbeatPlane(cfg HeartbeatPlaneConfig) *HeartbeatPlane {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	// Every shard holds at least one observation, so more shards than capacity
+	// would let the plane exceed Capacity. Sharding only bounds lock
+	// contention: clamping it to Capacity keeps the documented total bound.
+	if cfg.Shards > cfg.Capacity {
+		cfg.Shards = cfg.Capacity
+	}
 	capacity := cfg.Capacity / cfg.Shards
 	if capacity < 1 {
 		capacity = 1
@@ -172,20 +180,42 @@ func heartbeatShardIndex(id string, shards int) int {
 	return int(hash % uint64(shards))
 }
 
+// heartbeatRecordOutcome is what one recording did with an observation.
+type heartbeatRecordOutcome uint8
+
+const (
+	// heartbeatRecordStored inserted the observation or coalesced it into
+	// the entry's newer state.
+	heartbeatRecordStored heartbeatRecordOutcome = iota
+	// heartbeatRecordSuperseded discarded an older observation because the
+	// plane already holds a newer one for the same id.
+	heartbeatRecordSuperseded
+	// heartbeatRecordRefused dropped the observation: the shard was full of
+	// unexpired entries.
+	heartbeatRecordRefused
+)
+
 // Record stores the newest observation for id. It never blocks on I/O and
-// never grows a shard past its cap: the oldest entry is evicted only when it is
-// expired, otherwise the observation is dropped and counted. It reports
-// whether the observation was stored.
+// never grows a shard past its cap: the oldest expired entry in a bounded
+// queue window is evicted, otherwise the observation is refused and counted.
+// It reports whether the plane accepted the observation: stored, or already
+// covered by a newer one.
 func (p *HeartbeatPlane) Record(id string, observation HeartbeatObservation) bool {
+	return p.record(id, observation) != heartbeatRecordRefused
+}
+
+// record is Record with the outcome kept for callers that distinguish an
+// obsolete observation from a refused one. Only a refusal counts as a drop.
+func (p *HeartbeatPlane) record(id string, observation HeartbeatObservation) heartbeatRecordOutcome {
 	shard := p.shards[heartbeatShardIndex(id, len(p.shards))]
 	now := p.now().Unix()
 	shard.mu.Lock()
-	stored := shard.recordLocked(id, observation, now, p.ttl, p.capacity)
+	outcome := shard.recordLocked(id, observation, now, p.ttl, p.capacity)
 	shard.mu.Unlock()
-	if !stored {
+	if outcome == heartbeatRecordRefused {
 		p.dropped.Add(1)
 	}
-	return stored
+	return outcome
 }
 
 // Drain swaps every shard's contents out under its lock and returns the
@@ -230,24 +260,26 @@ func (p *HeartbeatPlane) TakeDropped() uint64 {
 }
 
 // recordLocked stores or coalesces one observation. An update keeps the entry's
-// queue position and never regresses to an older Observed value; a new entry at
-// the cap may evict one expired oldest entry, otherwise it is refused.
-func (s *heartbeatShard) recordLocked(id string, observation HeartbeatObservation, now, ttl int64, capacity int) bool {
+// queue position and never regresses to an older Observed value: an older
+// observation is reported as superseded. A new entry at the cap may evict one
+// expired entry from a bounded queue window, otherwise it is refused.
+func (s *heartbeatShard) recordLocked(id string, observation HeartbeatObservation, now, ttl int64, capacity int) heartbeatRecordOutcome {
 	if entry, ok := s.entries[id]; ok {
-		if observation.Observed >= entry.observation.Observed {
-			if entry.observation.Attempts > observation.Attempts {
-				observation.Attempts = entry.observation.Attempts
-			}
-			entry.observation = observation
-			s.entries[id] = entry
+		if observation.Observed < entry.observation.Observed {
+			return heartbeatRecordSuperseded
 		}
-		return true
+		if entry.observation.Attempts > observation.Attempts {
+			observation.Attempts = entry.observation.Attempts
+		}
+		entry.observation = observation
+		s.entries[id] = entry
+		return heartbeatRecordStored
 	}
 	if len(s.entries) >= capacity {
 		s.evictExpiredLocked(now, ttl)
 	}
 	if len(s.entries) >= capacity {
-		return false
+		return heartbeatRecordRefused
 	}
 	s.seq++
 	s.entries[id] = heartbeatEntry{observation: observation, seq: s.seq}
@@ -256,24 +288,42 @@ func (s *heartbeatShard) recordLocked(id string, observation HeartbeatObservatio
 		s.head = 0
 	}
 	s.order = append(s.order, heartbeatOrderItem{id: id, seq: s.seq})
-	return true
+	return heartbeatRecordStored
 }
 
-// evictExpiredLocked discards at most one live entry: the oldest, and only when
-// it has outlived ttl. Stale order items (their id was evicted and reinserted
-// with a new sequence) are skipped as they are passed.
+// heartbeatEvictionScan bounds one eviction pass over the insertion queue. A
+// refreshed oldest entry keeps its queue position, so the pass looks past
+// fresh entries instead of stopping at the first one; the bound keeps the
+// insert path's worst case constant.
+const heartbeatEvictionScan = 64
+
+// evictExpiredLocked discards at most one live entry: the oldest expired one
+// found in a bounded window from the queue head. A refreshed head does not
+// stop the scan, so it cannot pin expired entries behind it. Stale order items
+// (their id was evicted and reinserted with a new sequence) are skipped as they
+// are passed.
 func (s *heartbeatShard) evictExpiredLocked(now, ttl int64) {
-	for s.head < len(s.order) {
-		item := s.order[s.head]
+	scanned := 0
+	for i := s.head; i < len(s.order) && scanned < heartbeatEvictionScan; i++ {
+		item := s.order[i]
 		entry, ok := s.entries[item.id]
 		if !ok || entry.seq != item.seq {
-			s.head++
+			if i == s.head {
+				s.head++
+			}
 			continue
 		}
+		scanned++
 		if now-entry.observation.Observed < ttl {
-			return
+			continue
 		}
 		delete(s.entries, item.id)
+		if i != s.head {
+			// Keep the queue hole-free: the live head item takes the expired
+			// item's place before the head moves past it, so a long-lived
+			// fresh head cannot make the queue grow without bound.
+			s.order[i] = s.order[s.head]
+		}
 		s.head++
 		return
 	}
@@ -478,17 +528,22 @@ type heartbeatProjectionRow struct {
 	RowId uint   `gorm:"column:row_id"`
 	Id    string `gorm:"column:id"`
 	Uuid  string `gorm:"column:uuid"`
+	Guid  string `gorm:"column:guid"`
 }
 
 type heartbeatTarget struct {
 	id          string
 	rowId       uint
+	uuid        string
+	guid        string
 	observation HeartbeatObservation
 }
 
 // flushBatch correlates one batch with the projection and writes it in one
 // transaction: one query for the matching rows, then one conditional update per
-// matched row, so the batch costs one commit (one fsync).
+// matched row, so the batch costs one commit (one fsync). The update re-checks
+// row id, UUID, GUID and the monotonic time, so a concurrent projection rewrite
+// cannot attribute the presence write to a different identity.
 func (w *HeartbeatWriter) flushBatch(batch map[string]HeartbeatObservation, result *HeartbeatFlushResult) {
 	ids := make([]string, 0, len(batch))
 	for id := range batch {
@@ -496,7 +551,7 @@ func (w *HeartbeatWriter) flushBatch(batch map[string]HeartbeatObservation, resu
 	}
 	var rows []heartbeatProjectionRow
 	err := w.db.Model(&model.Peer{}).
-		Select("row_id", "id", "uuid").
+		Select("row_id", "id", "uuid", "guid").
 		Where("id IN ? AND guid IS NOT NULL", ids).
 		Find(&rows).Error
 	if err != nil {
@@ -515,7 +570,10 @@ func (w *HeartbeatWriter) flushBatch(batch map[string]HeartbeatObservation, resu
 			if err != nil || normalized == "" || normalized != observation.Uuid {
 				continue
 			}
-			targets = append(targets, heartbeatTarget{id: id, rowId: row.RowId, observation: observation})
+			targets = append(targets, heartbeatTarget{
+				id: id, rowId: row.RowId, uuid: row.Uuid, guid: row.Guid,
+				observation: observation,
+			})
 		}
 	}
 	if len(targets) == 0 {
@@ -526,7 +584,10 @@ func (w *HeartbeatWriter) flushBatch(batch map[string]HeartbeatObservation, resu
 	err = w.db.Transaction(func(tx *gorm.DB) error {
 		for _, target := range targets {
 			res := tx.Model(&model.Peer{}).
-				Where("row_id = ? AND last_online_time < ?", target.rowId, target.observation.Observed).
+				Where(
+					"row_id = ? AND last_online_time < ? AND uuid = ? AND guid = ?",
+					target.rowId, target.observation.Observed, target.uuid, target.guid,
+				).
 				UpdateColumns(map[string]any{
 					"last_online_time": target.observation.Observed,
 					"last_online_ip":   target.observation.Ip,
@@ -557,7 +618,8 @@ func (w *HeartbeatWriter) flushBatch(batch map[string]HeartbeatObservation, resu
 
 // retryBatch returns a failed batch to the plane with one more attempt. An
 // observation over the attempt bound, or one the bounded plane refuses, is
-// dropped.
+// dropped; one superseded by a newer buffered observation is skipped because
+// there is nothing left to retry.
 func (w *HeartbeatWriter) retryBatch(batch map[string]HeartbeatObservation, result *HeartbeatFlushResult) {
 	for id, observation := range batch {
 		observation.Attempts++
@@ -565,9 +627,12 @@ func (w *HeartbeatWriter) retryBatch(batch map[string]HeartbeatObservation, resu
 			result.Dropped++
 			continue
 		}
-		if w.plane.Record(id, observation) {
+		switch w.plane.record(id, observation) {
+		case heartbeatRecordStored:
 			result.Retried++
-		} else {
+		case heartbeatRecordSuperseded:
+			result.Skipped++
+		default:
 			result.Dropped++
 		}
 	}

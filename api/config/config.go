@@ -208,6 +208,7 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	if err := readConfig(v, path); err != nil {
 		panic(fmt.Errorf("fatal error config file: %w", err))
 	}
+	warnRetiredHeartbeatRate(v)
 	if err := v.Unmarshal(rowVal); err != nil {
 		panic(fmt.Errorf("fatal error config: %w", err))
 	}

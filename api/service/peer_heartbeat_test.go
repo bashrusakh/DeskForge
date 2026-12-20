@@ -1,6 +1,9 @@
 package service
 
 import (
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -102,11 +105,72 @@ func TestHeartbeatPlaneCapEvictsExpiredAndDropsFresh(t *testing.T) {
 	}
 }
 
+// With fewer capacity slots than shards, the plane must still never hold more
+// than Capacity observations: the shard count is clamped to the capacity.
+func TestHeartbeatPlaneTotalCapacityWhenBelowShardCount(t *testing.T) {
+	plane := NewHeartbeatPlane(HeartbeatPlaneConfig{
+		Shards:   16,
+		Capacity: 2,
+		TTL:      time.Minute,
+		Now:      func() time.Time { return time.Unix(1000, 0) },
+	})
+	for i := 0; i < 32; i++ {
+		plane.Record(fmt.Sprintf("peer-%d", i), heartbeatObservation(1, 1000))
+		if got := plane.Len(); got > 2 {
+			t.Fatalf("after %d records the plane holds %d, want at most 2", i+1, got)
+		}
+	}
+	if got := plane.Len(); got != 2 {
+		t.Fatalf("len = %d, want 2", got)
+	}
+	if got := plane.Dropped(); got != 30 {
+		t.Fatalf("dropped = %d, want 30", got)
+	}
+}
+
+// A continuously refreshed oldest entry keeps its queue position; eviction must
+// still find expired entries behind it within the bounded scan window.
+func TestHeartbeatPlaneEvictsBehindRefreshedHead(t *testing.T) {
+	now := int64(1000)
+	plane := NewHeartbeatPlane(HeartbeatPlaneConfig{
+		Shards:   1,
+		Capacity: 2,
+		TTL:      10 * time.Second,
+		Now:      func() time.Time { return time.Unix(now, 0) },
+	})
+	if !plane.Record("hot", heartbeatObservation(1, 1000)) ||
+		!plane.Record("cold", heartbeatObservation(2, 1000)) {
+		t.Fatal("fill up to the cap failed")
+	}
+	now = 1010
+	if !plane.Record("hot", heartbeatObservation(1, 1010)) {
+		t.Fatal("refreshing the head failed")
+	}
+	now = 1015 // hot is fresh (1010), cold is expired (1000)
+	if !plane.Record("new", heartbeatObservation(3, 1015)) {
+		t.Fatal("expired entry behind a refreshed head was not evicted")
+	}
+	drained := plane.Drain()
+	if _, kept := drained["cold"]; kept {
+		t.Fatal("expired entry cold survived")
+	}
+	if drained["hot"].Observed != 1010 || drained["new"].Observed != 1015 {
+		t.Fatalf("drained = %+v, want the refreshed hot and new", drained)
+	}
+}
+
 // Recording and draining run concurrently: Drain swaps each shard under its
-// lock, so no observation is lost or duplicated.
+// lock, so no observation is lost or duplicated and each drained value is the
+// one that was recorded.
 func TestHeartbeatPlaneConcurrentRecordAndDrain(t *testing.T) {
 	plane := NewHeartbeatPlane(HeartbeatPlaneConfig{Shards: 4, Capacity: 4096})
 	const producers, perProducer = 8, 200
+	expected := make(map[string]HeartbeatObservation, producers*perProducer)
+	for p := 0; p < producers; p++ {
+		for i := 0; i < perProducer; i++ {
+			expected[fmt.Sprintf("peer-%d-%d", p, i)] = heartbeatObservation(byte(p), int64(i))
+		}
+	}
 	var wg sync.WaitGroup
 	for p := 0; p < producers; p++ {
 		wg.Add(1)
@@ -140,6 +204,39 @@ func TestHeartbeatPlaneConcurrentRecordAndDrain(t *testing.T) {
 	}
 	if len(collected) != producers*perProducer {
 		t.Fatalf("collected %d observations, want %d", len(collected), producers*perProducer)
+	}
+	for id, want := range expected {
+		got, ok := collected[id]
+		if !ok || got != want {
+			t.Fatalf("collected[%s] = %+v, %v; want %+v", id, got, ok, want)
+		}
+	}
+}
+
+// Concurrent refreshes of the same ids never regress: after all producers
+// finish, each id holds the newest observed second any producer recorded.
+func TestHeartbeatPlaneConcurrentRefreshKeepsNewest(t *testing.T) {
+	plane := NewHeartbeatPlane(HeartbeatPlaneConfig{Shards: 4, Capacity: 64})
+	const ids, producers, rounds = 8, 8, 200
+	var wg sync.WaitGroup
+	for p := 0; p < producers; p++ {
+		wg.Add(1)
+		go func(p int) {
+			defer wg.Done()
+			for round := 0; round < rounds; round++ {
+				plane.Record(fmt.Sprintf("peer-%d", (p+round)%ids), heartbeatObservation(1, int64(round)))
+			}
+		}(p)
+	}
+	wg.Wait()
+	drained := plane.Drain()
+	if len(drained) != ids {
+		t.Fatalf("drained %d, want %d", len(drained), ids)
+	}
+	for id, observation := range drained {
+		if observation.Observed != rounds-1 {
+			t.Fatalf("%s observed = %d, want the newest %d", id, observation.Observed, rounds-1)
+		}
 	}
 }
 
@@ -232,6 +329,45 @@ func TestHeartbeatWriterMonotonicGuard(t *testing.T) {
 	}
 }
 
+// A projection rewrite between the correlation read and the update must not
+// receive the presence write: the predicate re-checks UUID and GUID, not only
+// the row id and time.
+func TestHeartbeatWriterGuardsConcurrentIdentityRewrite(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	peer := heartbeatPeer(t, db, "100", 0x4a, 100)
+	plane := NewHeartbeatPlane(HeartbeatPlaneConfig{})
+	writer := NewHeartbeatWriter(HeartbeatWriterConfig{Plane: plane, DB: db})
+	rewritten := false
+	var rewriteErr error
+	if err := db.Callback().Query().After("gorm:query").Register("test:heartbeat_rewrite_identity", func(tx *gorm.DB) {
+		if rewritten || tx.Statement.Table != "peers" {
+			return
+		}
+		rewritten = true
+		guid := projectionGuid(0x4b)
+		rewriteErr = tx.Session(&gorm.Session{NewDB: true}).Exec(
+			"UPDATE peers SET uuid = ?, guid = ? WHERE row_id = ?",
+			projectionBase64Uuid(0x4b), guid, peer.RowId,
+		).Error
+	}); err != nil {
+		t.Fatalf("register rewrite callback: %v", err)
+	}
+	plane.Record("100", heartbeatObservation(0x4a, 200))
+	result := writer.Flush()
+	if rewriteErr != nil {
+		t.Fatalf("rewrite identity: %v", rewriteErr)
+	}
+	if !rewritten {
+		t.Fatal("projection rewrite did not run")
+	}
+	if result.Written != 0 || result.Skipped != 1 {
+		t.Fatalf("flush result = %+v, want the rewritten row skipped", result)
+	}
+	if saved := loadPeer(t, db, peer.RowId); saved.LastOnlineTime != 100 {
+		t.Fatalf("presence write attributed to the rewritten identity: %+v", saved)
+	}
+}
+
 // One flush splits into batches of at most BatchSize ids, one projection read
 // per batch.
 func TestHeartbeatWriterSplitsBatches(t *testing.T) {
@@ -256,6 +392,31 @@ func TestHeartbeatWriterSplitsBatches(t *testing.T) {
 	}
 	if queries != 3 {
 		t.Fatalf("projection queries = %d, want 3 batches of at most 2", queries)
+	}
+}
+
+// A retry superseded by a newer buffered observation is neither retried again
+// nor counted as dropped: the newer observation already covers the device.
+func TestHeartbeatWriterSupersededRetryIsNotCounted(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	heartbeatPeer(t, db, "100", 0x49, 0)
+	plane := NewHeartbeatPlane(HeartbeatPlaneConfig{})
+	writer := NewHeartbeatWriter(HeartbeatWriterConfig{Plane: plane, DB: db, MaxAttempts: 5})
+
+	// A newer observation is already buffered when the older batch is retried.
+	plane.Record("100", heartbeatObservation(0x49, 300))
+	var result HeartbeatFlushResult
+	writer.retryBatch(map[string]HeartbeatObservation{
+		"100": heartbeatObservation(0x49, 200),
+	}, &result)
+	if result.Retried != 0 || result.Dropped != 0 || result.Skipped != 1 {
+		t.Fatalf("result = %+v, want one skipped superseded retry", result)
+	}
+	if got := plane.Dropped(); got != 0 {
+		t.Fatalf("dropped = %d, want 0: an obsolete retry is not a drop", got)
+	}
+	if observation := plane.Drain()["100"]; observation.Observed != 300 {
+		t.Fatalf("buffered observation = %+v, want the newer 300", observation)
 	}
 }
 
@@ -332,7 +493,8 @@ func TestHeartbeatWriterNeverInserts(t *testing.T) {
 }
 
 // The writer drains while producers record: observations made during a flush
-// stay in the plane and are written by a later flush, never lost.
+// stay in the plane and are written by a later flush, never lost, and each
+// device ends at the newest observed second because the guard never regresses.
 func TestHeartbeatWriterConcurrentFlushAndObservations(t *testing.T) {
 	db := newPeerProjectionDB(t)
 	const devices = 50
@@ -341,6 +503,8 @@ func TestHeartbeatWriterConcurrentFlushAndObservations(t *testing.T) {
 	}
 	plane := NewHeartbeatPlane(HeartbeatPlaneConfig{Shards: 4, Capacity: 1024})
 	writer := NewHeartbeatWriter(HeartbeatWriterConfig{Plane: plane, DB: db, BatchSize: 7})
+	expected := make([]int64, devices)
+	var expectedMu sync.Mutex
 	var producers sync.WaitGroup
 	for p := 0; p < 4; p++ {
 		producers.Add(1)
@@ -348,10 +512,16 @@ func TestHeartbeatWriterConcurrentFlushAndObservations(t *testing.T) {
 			defer producers.Done()
 			for round := 0; round < 20; round++ {
 				device := (p*20 + round) % devices
+				observed := int64(100 + round)
 				plane.Record(
 					fmt.Sprintf("peer-%02d", device),
-					heartbeatObservation(byte(device), int64(100+round)),
+					heartbeatObservation(byte(device), observed),
 				)
+				expectedMu.Lock()
+				if observed > expected[device] {
+					expected[device] = observed
+				}
+				expectedMu.Unlock()
 			}
 		}(p)
 	}
@@ -371,6 +541,79 @@ func TestHeartbeatWriterConcurrentFlushAndObservations(t *testing.T) {
 	}
 	if unobserved != 0 {
 		t.Fatalf("%d observed devices were not written", unobserved)
+	}
+	for i := 0; i < devices; i++ {
+		var peer model.Peer
+		if err := db.Where("id = ?", fmt.Sprintf("peer-%02d", i)).First(&peer).Error; err != nil {
+			t.Fatalf("load peer %d: %v", i, err)
+		}
+		if peer.LastOnlineTime != expected[i] {
+			t.Fatalf("peer %d last_online_time = %d, want the newest %d", i, peer.LastOnlineTime, expected[i])
+		}
+	}
+}
+
+// StartHeartbeatWriter runs the coalescing writer: it flushes on its interval,
+// persists a final observation on Stop, and Stop is bounded and idempotent.
+// Its server-only placement is the single StartHeartbeatWriter call in the
+// serving RunE (cmd/apimain.go); maintenance commands never start it.
+func TestHeartbeatWriterLifecycleFlushesAndStops(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	peer := heartbeatPeer(t, db, "100", 0x51, 0)
+	plane := NewHeartbeatPlane(HeartbeatPlaneConfig{})
+	writer := StartHeartbeatWriter(HeartbeatWriterConfig{
+		Plane: plane, DB: db, Interval: 5 * time.Millisecond, StopTimeout: time.Second,
+	})
+	plane.Record("100", heartbeatObservation(0x51, 200))
+	waitForHeartbeatTime(t, db, peer.RowId, 200)
+
+	// Stop runs the final flush: an observation recorded after the last tick
+	// is persisted before Stop returns.
+	plane.Record("100", heartbeatObservation(0x51, 300))
+	start := time.Now()
+	writer.Stop()
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Stop took %v, want at most the configured timeout", elapsed)
+	}
+	if saved := loadPeer(t, db, peer.RowId); saved.LastOnlineTime != 300 {
+		t.Fatalf("final flush not persisted: %+v", saved)
+	}
+	stopped := time.Now()
+	writer.Stop()
+	if elapsed := time.Since(stopped); elapsed > time.Second {
+		t.Fatalf("second Stop took %v, want immediate", elapsed)
+	}
+}
+
+// Without a database the writer logs and returns already stopped, so the API
+// still serves.
+func TestStartHeartbeatWriterWithoutDatabaseStopsImmediately(t *testing.T) {
+	writer := StartHeartbeatWriter(HeartbeatWriterConfig{})
+	done := make(chan struct{})
+	go func() {
+		writer.Stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Stop blocked without a running writer")
+	}
+}
+
+func waitForHeartbeatTime(t *testing.T, db *gorm.DB, rowId uint, want int64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var peer model.Peer
+		err := db.Where("row_id = ?", rowId).First(&peer).Error
+		if err == nil && peer.LastOnlineTime == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("last_online_time = %d (err %v), want %d", peer.LastOnlineTime, err, want)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -428,14 +671,26 @@ func BenchmarkHeartbeatPlaneRecord(b *testing.B) {
 	}
 }
 
+// benchmarkUuid returns a unique 16-byte UUID per index in stored (base64) and
+// observation (hex) form. A byte-sized seed repeats every 256 devices, which
+// would make the flush benchmark measure duplicate identities.
+func benchmarkUuid(i int) (stored, observed string) {
+	var b [16]byte
+	binary.BigEndian.PutUint64(b[8:], uint64(i+1))
+	return base64.StdEncoding.EncodeToString(b[:]), hex.EncodeToString(b[:])
+}
+
 func benchmarkHeartbeatFlush(b *testing.B, devices int) {
 	db := newHeartbeatBenchmarkDB(b)
 	rows := make([]model.Peer, devices)
+	observedUuids := make([]string, devices)
 	for i := range rows {
+		storedUuid, observedUuid := benchmarkUuid(i)
+		observedUuids[i] = observedUuid
 		guid := fmt.Sprintf("%032x", i+1)
 		rows[i] = model.Peer{
 			Id:   fmt.Sprintf("peer-%05d", i),
-			Uuid: projectionBase64Uuid(byte(i)),
+			Uuid: storedUuid,
 			Guid: &guid, MatchState: model.PeerMatchStateMatched,
 		}
 	}
@@ -449,7 +704,9 @@ func benchmarkHeartbeatFlush(b *testing.B, devices int) {
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
 		for j, row := range rows {
-			plane.Record(row.Id, heartbeatObservation(byte(j), int64(1000+i)))
+			plane.Record(row.Id, HeartbeatObservation{
+				Uuid: observedUuids[j], Ip: "192.0.2.1", Observed: int64(1000 + i),
+			})
 		}
 		b.StartTimer()
 		if result := writer.Flush(); result.Written != devices {

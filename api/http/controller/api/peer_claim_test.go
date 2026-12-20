@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -11,10 +12,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 	"log/slog"
 
 	"rustdesk-server/api/global"
@@ -114,6 +117,21 @@ func countControllerPeers(t *testing.T, db *gorm.DB) int64 {
 		t.Fatalf("count peers: %v", err)
 	}
 	return count
+}
+
+// statementLogger records every SQL statement GORM executes, including raw
+// Exec and Create paths that Query/Update callback counters do not see.
+type statementLogger struct {
+	statements []string
+}
+
+func (l *statementLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return l }
+func (l *statementLogger) Info(context.Context, string, ...interface{})     {}
+func (l *statementLogger) Warn(context.Context, string, ...interface{})     {}
+func (l *statementLogger) Error(context.Context, string, ...interface{})    {}
+func (l *statementLogger) Trace(_ context.Context, _ time.Time, statement func() (string, int64), _ error) {
+	sql, _ := statement()
+	l.statements = append(l.statements, sql)
 }
 
 func TestSysInfoEndpointCreatesProjectionAndWritesInventory(t *testing.T) {
@@ -242,6 +260,12 @@ func TestHeartbeatEndpointRecordsWithoutOriginOrStore(t *testing.T) {
 	if err := db.Callback().Update().Before("gorm:update").Register("test:heartbeat_update_counter", func(*gorm.DB) { updates++ }); err != nil {
 		t.Fatalf("register update counter: %v", err)
 	}
+	// The callback counters miss raw statements: a failing statement logger
+	// proves no Exec, Create or Row path is taken either.
+	previousLogger := db.Logger
+	statements := &statementLogger{}
+	db.Logger = statements
+	defer func() { db.Logger = previousLogger }()
 
 	body := fmt.Sprintf(`{"id":"100","uuid":%q}`, claimBase64Uuid(7))
 	recorder := callPeerClaimHandler(t, (&Index{}).Heartbeat, body)
@@ -253,6 +277,9 @@ func TestHeartbeatEndpointRecordsWithoutOriginOrStore(t *testing.T) {
 	}
 	if queries != 0 || updates != 0 {
 		t.Fatalf("heartbeat database calls: queries=%d updates=%d, want 0", queries, updates)
+	}
+	if len(statements.statements) != 0 {
+		t.Fatalf("heartbeat executed SQL: %v", statements.statements)
 	}
 	observation, recorded := plane.Drain()["100"]
 	if !recorded || observation.Uuid != claimHexUuid(7) ||
@@ -276,6 +303,10 @@ func TestHeartbeatEndpointRecordsWithoutOriginOrStore(t *testing.T) {
 	if lookup.calls != 0 || queries != 0 || updates != 0 {
 		t.Fatalf("bad claims touched origin or store: hbbs=%d queries=%d updates=%d", lookup.calls, queries, updates)
 	}
+	if len(statements.statements) != 0 {
+		t.Fatalf("bad claims executed SQL: %v", statements.statements)
+	}
+	db.Logger = previousLogger
 	var saved model.Peer
 	if err := db.First(&saved, peer.RowId).Error; err != nil {
 		t.Fatalf("load peer: %v", err)

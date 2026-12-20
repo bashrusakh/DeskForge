@@ -124,9 +124,6 @@ func TestReportLimiterClassesAreIndependent(t *testing.T) {
 	if ok, _ := l.Allow(LimiterClassReport, "192.0.2.1"); ok {
 		t.Fatal("report above budget allowed")
 	}
-	if ok, _ := l.Allow(LimiterClassReport, "192.0.2.1"); ok {
-		t.Fatal("report above budget allowed")
-	}
 	for i := 0; i < 2; i++ {
 		if ok, _ := l.Allow(LimiterClassSwitchGrant, "192.0.2.1"); !ok {
 			t.Fatal("switch grant denied by report exhaustion")

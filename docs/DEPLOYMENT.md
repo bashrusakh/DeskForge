@@ -732,12 +732,13 @@ during upgrades.
   Correlation uses the synced projection rows, so a just-registered device can
   be missed for one projection sync interval. The earlier per-IP heartbeat
   budget was removed because it gated request volume at the API rather than the
-  resource it was meant to bound: in a shared NAT with about 1000 devices,
-  ordinary client traffic produced roughly 70% false 429 answers at the
-  1200/min default. This does not bound a network-level flood: connection
-  handling, TLS, JSON parsing and request logging still cost work per request,
-  so an edge rate limit or reverse-proxy protection remains the control for
-  volumetric abuse.
+  resource it was meant to bound. The load report recorded for that change
+  estimated that, in a shared NAT with about 1000 devices, ordinary client
+  traffic would receive roughly 70% false 429 answers at the 1200/min default;
+  treat that as a scenario estimate, not a measured production figure. This
+  does not bound a network-level flood: connection handling, TLS, JSON parsing
+  and request logging still cost work per request, so an edge rate limit or
+  reverse-proxy protection remains the control for volumetric abuse.
 
 ### Credential migration
 
@@ -803,7 +804,7 @@ deployment configuration backed up.
 | `ldap.tls-verify` / `RUSTDESK_API_LDAP_TLS_VERIFY` | `ldap.tls-skip-verify` / `RUSTDESK_API_LDAP_TLS_SKIP_VERIFY` | If the preferred setting is absent, invert the explicit legacy boolean at startup; remove the old input after conversion. |
 | `gin.admin-addr` / `RUSTDESK_API_GIN_ADMIN_ADDR` | `gin.api-addr` for the shared HTTP listener | The old field was unused; remove it from custom configuration. |
 | `app.api-base` / `RUSTDESK_API_APP_API_BASE` | `rustdesk.public-api-server` / `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` for runner-fetched branding assets | The old field was unused; non-strict YAML loading ignores it, and it should be removed from custom configuration. |
-| `app.heartbeat-rate-per-minute` / `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` | None: HTTP heartbeats are coalesced in memory and drained by one writer; the endpoint has no per-IP budget | The value is ignored; remove it from custom configuration. |
+| `app.heartbeat-rate-per-minute` / `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` | None: HTTP heartbeats are coalesced in memory and drained by one writer; the endpoint has no per-IP budget | The value is ignored; a startup warning names it. Remove it from custom configuration. |
 
 For a bundled deployment, compare the old raw public key with the existing
 `data/server/id_ed25519.pub`; restore the original **pair** if needed. Do not
