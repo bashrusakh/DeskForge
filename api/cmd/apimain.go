@@ -99,12 +99,13 @@ import (
 // peerProjectionMigrationVersion 295 derives the peer GUID projection from HBBS
 // registrations and records each row's match/assignment state. It was
 // renumbered from 288 when main's recorded migrations took 288-294; it is not
-// PR #346's rejected 288, which was withdrawn. The projection
-// preflight runs after AutoMigrate and before the version row is written, only
-// on the upgrade that crosses 295, so an unreachable or malformed HBBS answer
-// leaves the install below 295 and the migration is retried on the next start
-// while a later schema bump never reruns it. A fresh install with an empty
-// peer table skips the projection entirely.
+// PR #346's rejected 288, which was withdrawn. The schema migration never
+// contacts HBBS: crossing 295 records pending state in data_migrations, and the
+// serving startup gate (migrateStartupPeerProjection) waits for HBBS, runs the
+// projection once and records completion in the same transaction. A failed
+// projection leaves the pending marker and stops API startup; the next start
+// retries it. An install already at 295 or above is never rerun, and a fresh
+// install with an empty peer table completes trivially without HBBS.
 //
 // 293 widens protocol-bound credentials for authenticated encryption at rest.
 // 292 drops the unused Builder workflow_filename configuration column.
@@ -216,6 +217,14 @@ var rootCmd = &cobra.Command{
 		// the data. Keep local recovery commands available: they run through
 		// PersistentPreRunE, not this server-only RunE.
 		if err := migrateStartupCredentials(global.DB); err != nil {
+			return err
+		}
+		// The one-shot peer GUID projection needs a running HBBS, which s6
+		// starts before the API. Wait for it (bounded), project once and record
+		// completion before starting any request-serving goroutine; a failed
+		// projection stops startup and the durable pending marker retries it on
+		// the next start.
+		if err := migrateStartupPeerProjection(global.DB); err != nil {
 			return err
 		}
 		// Load product overrides before starting any request-serving goroutines.
@@ -724,46 +733,57 @@ func preflightCustomBuildBrandingFieldRows(db *gorm.DB, tableName string, tableM
 	return nil
 }
 
-// preflightPeerProjection derives the peer GUID projection exactly once, on
-// the upgrade that crosses version 295. It compares the last recorded Version
-// row with the target so a later schema bump (for example 295 -> 296) never
-// clears and rewrites GUIDs, recomputes assignment state, or re-acquires the
-// HBBS dependency. It skips a fresh install whose peer table is empty, and
-// fails closed (so the version is not recorded and the migration is retried)
-// when HBBS is unreachable or a page is malformed. It never blocks on rows
-// alone: an unreadable HBBS answer is an operational retry, not a data verdict.
-func preflightPeerProjection(db *gorm.DB, version uint) error {
+// preparePeerProjectionMigration records the durable state of the one-shot
+// peer GUID projection while the schema is migrated, before the version row is
+// written. It never contacts HBBS: HBBS cannot run before config-init, and the
+// projection is deferred to the serving startup gate. It compares the last
+// recorded Version row with the 295 gate so a later schema bump (for example
+// 295 -> 296) never clears and rewrites GUIDs, recomputes assignment state, or
+// re-acquires the HBBS dependency.
+func preparePeerProjectionMigration(db *gorm.DB, version uint) error {
 	if version < peerProjectionMigrationVersion {
 		return nil
 	}
+	recorded := uint(0)
 	if db.Migrator().HasTable(&model.Version{}) {
-		var recorded model.Version
-		err := db.Last(&recorded).Error
+		var latest model.Version
+		err := db.Last(&latest).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("peer GUID projection: read recorded version: %w", err)
 		}
-		if err == nil && recorded.Version >= peerProjectionMigrationVersion {
-			return nil
+		if err == nil {
+			recorded = latest.Version
 		}
 	}
-	if !db.Migrator().HasTable(&model.Peer{}) {
-		return nil
-	}
-	var count int64
-	if err := db.Model(&model.Peer{}).Count(&count).Error; err != nil {
-		return fmt.Errorf("peer GUID projection: count peers: %w", err)
-	}
-	if count == 0 {
-		return nil
-	}
-	report, err := service.MigratePeerProjection(db, peerProjectionSource())
+	return service.PreparePeerProjectionMigration(db, recorded >= peerProjectionMigrationVersion)
+}
+
+// peerProjectionStartupTimeout bounds how long API startup waits for HBBS
+// before failing closed. HBBS is started before the API by s6, so the wait is
+// normally zero; it exists for the race between s6 service start and the HBBS
+// command port becoming ready.
+const (
+	peerProjectionStartupTimeout       = time.Minute
+	peerProjectionStartupRetryInterval = 2 * time.Second
+)
+
+// migrateStartupPeerProjection is the serving-only data migration gate for the
+// one-shot peer GUID projection, the startup counterpart of
+// migrateStartupCredentials. It runs before any request-serving goroutine.
+func migrateStartupPeerProjection(db *gorm.DB) error {
+	return runPeerProjectionStartupMigration(db, peerProjectionStartupTimeout, peerProjectionStartupRetryInterval)
+}
+
+// runPeerProjectionStartupMigration takes the timeout and retry interval as
+// parameters so the upgrade tests exercise the real gate with a short bound.
+func runPeerProjectionStartupMigration(db *gorm.DB, timeout, retryInterval time.Duration) error {
+	report, err := service.CompletePeerProjectionMigration(db, peerProjectionSource(), timeout, retryInterval)
 	if err != nil {
-		return fmt.Errorf(
-			"peer GUID projection: %w (database version %d not recorded; retry after HBBS is reachable)",
-			err, version,
-		)
+		return err
 	}
-	global.Logger.Info(fmt.Sprintf("peer GUID projection: %s", report.Log))
+	if report.Log != "" {
+		global.Logger.Info(fmt.Sprintf("peer GUID projection: %s", report.Log))
+	}
 	return nil
 }
 
@@ -974,7 +994,7 @@ func Migrate(version uint) error {
 		); err != nil {
 			return err
 		}
-		return preflightPeerProjection(db, version)
+		return preparePeerProjectionMigration(db, version)
 	})
 	if err != nil {
 		global.Logger.Error("migrate err :=>", "error", err)
