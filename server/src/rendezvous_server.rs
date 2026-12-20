@@ -7400,6 +7400,7 @@ mod tests {
 
     #[tokio::test]
     async fn encrypted_tcp_punch_retries_share_one_reply_route() {
+        let _serial = TEST_SERIAL.lock().await;
         let (mut conn, mut server, mut rx) =
             start_kx_server_with_routes("encrypted-punch-retries", true).await;
         complete_v1_handshake(&mut conn).await;
