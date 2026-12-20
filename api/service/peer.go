@@ -101,18 +101,6 @@ func (ps *PeerService) ListChecked(page, pageSize uint, where func(tx *gorm.DB))
 	return res, nil
 }
 
-// ListFilterByUserId idPeer
-func (ps *PeerService) ListFilterByUserId(page, pageSize uint, where func(tx *gorm.DB), userId uint) (res *model.PeerList) {
-	userWhere := func(tx *gorm.DB) {
-		tx.Where("user_id = ?", userId)
-		// пјЊ
-		if where != nil {
-			where(tx)
-		}
-	}
-	return ps.List(page, pageSize, userWhere)
-}
-
 // Create
 func (ps *PeerService) Create(u *model.Peer) error {
 	res := DB.Create(u).Error

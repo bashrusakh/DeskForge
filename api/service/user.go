@@ -423,27 +423,6 @@ func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
 	})
 }
 
-// FlushTokenByUuid token
-func (us *UserService) FlushTokenByUuid(uuid string) error {
-	return DB.Where("device_uuid = ?", uuid).Delete(&model.UserToken{}).Error
-}
-
-// FlushTokenByUuids token
-func (us *UserService) FlushTokenByUuids(uuids []string) error {
-	return us.FlushTokenByUuidsTx(DB, uuids)
-}
-
-// FlushTokenByUuidsTx deletes all user tokens bound to the given device uuids
-// using the supplied *gorm.DB (typically a transaction), so peer deletion and
-// token cleanup commit atomically. Single source of truth for device_uuid -> token
-// removal (was previously duplicated inline in PeerService).
-func (us *UserService) FlushTokenByUuidsTx(tx *gorm.DB, uuids []string) error {
-	if len(uuids) == 0 {
-		return nil
-	}
-	return tx.Where("device_uuid in (?)", uuids).Delete(&model.UserToken{}).Error
-}
-
 // UpdatePassword
 func (us *UserService) UpdatePassword(u *model.User, password string) error {
 	var err error
@@ -673,13 +652,6 @@ func (us *UserService) IsPasswordEmptyByUsername(username string) bool {
 // IsPasswordEmptyByUser пјЊ
 func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
 	return us.IsPasswordEmptyById(u.Id)
-}
-
-// FindLatestUserIdFromLoginLogByUuid uuididid
-func (us *UserService) FindLatestUserIdFromLoginLogByUuid(uuid string, deviceId string) uint {
-	llog := &model.LoginLog{}
-	DB.Where("uuid = ? and device_id = ?", uuid, deviceId).Order("id desc").First(llog)
-	return llog.UserId
 }
 
 // Register , nil

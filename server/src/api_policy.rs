@@ -106,16 +106,15 @@ const RESPONSE_DEPLOY_DENY: &[u8] = br#"{"allow":false}"#;
 
 /// Connection path of one admission request. Mirrors `model.AccessRoute` in
 /// the Go API: the route is typed and reserved, and today's access matrix does
-/// not change a decision based on it. `Local` and `Switch` are part of the
-/// committed grammar; this package asks `Punch` and `Relay`, later packages
-/// ask the others.
+/// not change a decision based on it. This package asks `Punch` and `Relay`
+/// and matches `Local` for punch replies. It has no `switch` route: HBBS
+/// admits switch traffic as `Punch` or `Relay` with a switch code.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AdmissionRoute {
     Punch,
     Relay,
     Local,
-    Switch,
 }
 
 impl AdmissionRoute {
@@ -124,7 +123,6 @@ impl AdmissionRoute {
             Self::Punch => "punch",
             Self::Relay => "relay",
             Self::Local => "local",
-            Self::Switch => "switch",
         }
     }
 }
@@ -940,7 +938,6 @@ mod tests {
             (AdmissionRoute::Punch, "punch"),
             (AdmissionRoute::Relay, "relay"),
             (AdmissionRoute::Local, "local"),
-            (AdmissionRoute::Switch, "switch"),
         ] {
             let expected =
                 format!("admission abababababababababababababababab 4294967295 {route_name} - -\n")
@@ -966,11 +963,11 @@ mod tests {
         // The token grammar's full printable range is passed through verbatim.
         const PRINTABLE: &str = "aZ09~!@#$%^&*()_+-=[]{}|;:'\",.<>/?";
         let expected =
-            format!("admission abababababababababababababababab 7 switch {PRINTABLE} -\n")
+            format!("admission abababababababababababababababab 7 local {PRINTABLE} -\n")
                 .into_bytes();
         let (port, server) = serve_once(expected, Some(br#"{"allow":true,"reason":"x"}"#)).await;
         assert_eq!(
-            admission_query(port, 7, AdmissionRoute::Switch, Some(PRINTABLE), None).await,
+            admission_query(port, 7, AdmissionRoute::Local, Some(PRINTABLE), None).await,
             Some(true)
         );
         server.await.unwrap();
