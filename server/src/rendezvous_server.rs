@@ -67,8 +67,11 @@ const REG_TIMEOUT: i32 = 30_000;
 const DEFAULT_MAX_MESSAGE_KB: usize = 64;
 const MAX_MESSAGE_KB_CAP: usize = 64 << 10;
 // Per-IP registration limits: consecutive registrations without an
-// IP_BLOCK_DUR pause, and distinct IDs within DAY_SECONDS. The defaults are
-// the values upstream hard-coded; many machines behind one NAT may need more.
+// IP_BLOCK_DUR pause, and distinct IDs within DAY_SECONDS. The ID window is
+// rolling: it restarts at the last accepted registration below the ID limit
+// (a known-ID registration at the cap does not refresh it), not at a fixed
+// time from the first ID. The defaults are the values upstream hard-coded;
+// many machines behind one NAT may need more.
 const DEFAULT_MAX_REGISTER_BURST_PER_IP: u32 = 30;
 const DEFAULT_MAX_NEW_IDS_PER_IP: usize = 300;
 
@@ -252,8 +255,8 @@ struct WebRtcRoute {
     answerer_candidates: usize,
 }
 
-type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
-type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
+type TcpStreamSink = SplitSink<Framed<WsStream, BytesCodec>, Bytes>;
+type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<WsStream>, tungstenite::Message>;
 type WsRoute = mpsc::Sender<RendezvousMessage>;
 /// Native TCP signaling sink shared between its connection task and the
 /// rendezvous routes that answer it later.
@@ -402,6 +405,11 @@ impl RendezvousServer {
             &get_arg("hbbs-metrics-port"),
             &get_arg("metrics-addr"),
         )?;
+        let ws_socket = get_arg("ws-socket");
+        let ws_only = parse_ws_only(&get_arg("ws-only"))?;
+        if ws_only {
+            log::info!("WS_ONLY=Y");
+        }
         let trusted_proxies = Arc::new(parse_trusted_proxies(&get_arg("trusted-proxies"))?);
         log::info!("TRUSTED_PROXIES: {:?}", trusted_proxies);
         let (ip_block_max_burst, ip_block_max_ids) = parse_ip_blocker_limits(
@@ -425,9 +433,15 @@ impl RendezvousServer {
         let pm = PeerMap::new().await?;
         log::info!("serial={}", serial);
         let rendezvous_servers = get_servers(&get_arg("rendezvous-servers"), "rendezvous-servers");
-        log::info!("Listening on tcp/udp :{}", port);
-        log::info!("Listening on tcp :{}, extra port for NAT test", nat_port);
-        log::info!("Listening on websocket :{}", ws_port);
+        if !ws_only {
+            log::info!("Listening on tcp/udp :{}", port);
+            log::info!("Listening on tcp :{}, extra port for NAT test", nat_port);
+        }
+        if ws_socket.is_empty() {
+            log::info!("Listening on websocket :{}", ws_port);
+        } else {
+            log::info!("Listening on websocket unix:{}", ws_socket);
+        }
         let (tx, mut rx) = mpsc::unbounded_channel::<Data>();
         let software_url = get_arg("software-url");
         let version = hbb_common::get_version_from_url(&software_url);
@@ -484,7 +498,11 @@ impl RendezvousServer {
         std::env::set_var("PORT_FOR_API", port.to_string());
         rs.relay_servers_configured = configured_relay_servers;
         rs.set_relay_servers(startup_relay_servers);
-        let test_addr = std::env::var("TEST_HBBS").unwrap_or_default();
+        let test_addr = if ws_only {
+            "no".to_owned()
+        } else {
+            std::env::var("TEST_HBBS").unwrap_or_default()
+        };
         if std::env::var("ALWAYS_USE_RELAY")
             .unwrap_or_default()
             .to_uppercase()
@@ -536,16 +554,33 @@ impl RendezvousServer {
                 "N"
             }
         );
-        let mut socket = create_udp_listener(port, rmem).await?;
-        let mut listener = create_tcp_listener(port).await?;
-        let mut listener2 = create_tcp_listener(nat_port).await?;
-        let mut listener3 = create_tcp_listener(ws_port).await?;
+        // Open the WS endpoint first: an invalid ws-socket must fail before any
+        // other listener opens.
+        let mut listener3 = listen_ws(&ws_socket, ws_port as u16).await?;
+        let mut socket = if ws_only {
+            None
+        } else {
+            Some(create_udp_listener(port, rmem).await?)
+        };
+        let mut listener = if ws_only {
+            None
+        } else {
+            Some(create_tcp_listener(port).await?)
+        };
+        let mut listener2 = if ws_only {
+            None
+        } else {
+            Some(create_tcp_listener(nat_port).await?)
+        };
         if let Some(config) = metrics_config {
             metrics::start(Service::Hbbs, config).await?;
         }
         if test_addr.to_lowercase() != "no" {
             let test_addr = if test_addr.is_empty() {
-                listener.local_addr()?
+                match listener.as_ref() {
+                    Some(listener) => listener.local_addr()?,
+                    None => bail!("no TCP listener to test"),
+                }
             } else {
                 test_addr.parse()?
             };
@@ -571,29 +606,34 @@ impl RendezvousServer {
                 match rs
                     .io_loop(
                         &mut rx,
-                        &mut listener,
-                        &mut listener2,
+                        listener.as_mut(),
+                        listener2.as_mut(),
                         &mut listener3,
-                        &mut socket,
+                        socket.as_mut(),
                         &key,
                     )
                     .await
                 {
+                    // Rebind only a listener that this mode opened, and only
+                    // after the failed one has been dropped.
                     LoopFailure::UdpSocket => {
-                        drop(socket);
-                        socket = create_udp_listener(port, rmem).await?;
+                        if socket.take().is_some() {
+                            socket = Some(create_udp_listener(port, rmem).await?);
+                        }
                     }
                     LoopFailure::Listener => {
-                        drop(listener);
-                        listener = create_tcp_listener(port).await?;
+                        if listener.take().is_some() {
+                            listener = Some(create_tcp_listener(port).await?);
+                        }
                     }
                     LoopFailure::Listener2 => {
-                        drop(listener2);
-                        listener2 = create_tcp_listener(nat_port).await?;
+                        if listener2.take().is_some() {
+                            listener2 = Some(create_tcp_listener(nat_port).await?);
+                        }
                     }
                     LoopFailure::Listener3 => {
                         drop(listener3);
-                        listener3 = create_tcp_listener(ws_port).await?;
+                        listener3 = listen_ws(&ws_socket, ws_port as u16).await?;
                     }
                 }
             }
@@ -608,10 +648,10 @@ impl RendezvousServer {
     async fn io_loop(
         &mut self,
         rx: &mut Receiver,
-        listener: &mut TcpListener,
-        listener2: &mut TcpListener,
-        listener3: &mut TcpListener,
-        socket: &mut FramedSocket,
+        listener: Option<&mut TcpListener>,
+        listener2: Option<&mut TcpListener>,
+        listener3: &mut WsListener,
+        mut socket: Option<&mut FramedSocket>,
         key: &str,
     ) -> LoopFailure {
         let mut timer_check_relay = interval(Duration::from_millis(CHECK_RELAY_TIMEOUT));
@@ -637,7 +677,18 @@ impl RendezvousServer {
                 }
                 Some(data) = rx.recv() => {
                     match data {
-                        Data::Msg(msg, addr) => { allow_err!(socket.send(msg.as_ref(), addr).await); }
+                        Data::Msg(msg, addr) => {
+                            // An unspecified address is not a real peer: a
+                            // unix WS peer is keyed that way, and the kernel
+                            // would deliver it to loopback. Drop the message;
+                            // a WS peer is reached only through its sink where
+                            // the caller uses one.
+                            if addr.ip().is_unspecified() {
+                                log::debug!("dropping queued message for non-IP peer {addr}");
+                            } else if let Some(socket) = socket.as_deref_mut() {
+                                allow_err!(socket.send(msg.as_ref(), addr).await);
+                            }
+                        }
                         Data::RelayServers0(rs) => { self.parse_relay_servers(&rs); }
                         Data::RelayServers(configured, rs) => {
                             if Arc::ptr_eq(&configured, &self.relay_servers0) {
@@ -646,12 +697,14 @@ impl RendezvousServer {
                         }
                     }
                 }
-                res = socket.next() => {
+                res = next_or_pending(socket.as_deref_mut()) => {
                     match res {
                         Some(Ok((bytes, addr))) => {
-                            if let Err(err) = self.handle_udp(&bytes, addr.into(), socket, key).await {
-                                log::error!("udp failure: {}", err);
-                                return LoopFailure::UdpSocket;
+                            if let Some(socket) = socket.as_deref_mut() {
+                                if let Err(err) = self.handle_udp(&bytes, addr, socket, key).await {
+                                    log::error!("udp failure: {}", err);
+                                    return LoopFailure::UdpSocket;
+                                }
                             }
                         }
                         Some(Err(err)) => {
@@ -663,7 +716,7 @@ impl RendezvousServer {
                         }
                     }
                 }
-                res = listener2.accept() => {
+                res = accept_or_pending(listener2.as_deref()) => {
                     match res {
                         Ok((stream, addr))  => {
                             stream.set_nodelay(true).ok();
@@ -687,11 +740,11 @@ impl RendezvousServer {
                         }
                     }
                 }
-                res = listener.accept() => {
+                res = accept_or_pending(listener.as_deref()) => {
                     match res {
                         Ok((stream, addr)) => {
                             stream.set_nodelay(true).ok();
-                            self.handle_listener(stream, addr, key, false).await;
+                            self.handle_listener(WsStream::Tcp(stream), addr, key, false).await;
                         }
                        Err(err) => {
                            log::error!("listener.accept failed: {}", err);
@@ -2421,7 +2474,7 @@ impl RendezvousServer {
         });
     }
 
-    async fn handle_listener(&self, stream: TcpStream, addr: SocketAddr, key: &str, ws: bool) {
+    async fn handle_listener(&self, stream: WsStream, addr: SocketAddr, key: &str, ws: bool) {
         log::debug!("Tcp connection from {:?}, ws: {}", addr, ws);
         metrics::METRICS.hbbs.connections_total.inc();
         let active = metrics::METRICS.hbbs.active_connections.guard();
@@ -2436,7 +2489,7 @@ impl RendezvousServer {
     #[inline]
     async fn handle_listener_inner(
         &mut self,
-        stream: TcpStream,
+        stream: WsStream,
         mut addr: SocketAddr,
         key: &str,
         ws: bool,
@@ -2811,6 +2864,20 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
     Ok(s)
 }
 
+async fn next_or_pending(
+    socket: Option<&mut FramedSocket>,
+) -> Option<ResultType<(BytesMut, SocketAddr)>> {
+    match socket {
+        Some(socket) => socket.next().await.map(|res| {
+            res.map(|(bytes, addr)| {
+                let addr: SocketAddr = addr.into();
+                (bytes, addr)
+            })
+        }),
+        None => std::future::pending().await,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2919,7 +2986,7 @@ mod tests {
         let task = tokio::spawn(async move {
             let (socket, addr) = listener.accept().await.unwrap();
             task_server
-                .handle_listener_inner(socket, addr, "", true)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true)
                 .await
                 .unwrap();
         });
@@ -3004,7 +3071,7 @@ mod tests {
         let task = tokio::spawn(async move {
             let (socket, addr) = listener.accept().await.unwrap();
             task_server
-                .handle_listener_inner(socket, addr, "", true)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true)
                 .await
                 .unwrap();
         });
@@ -3184,7 +3251,7 @@ mod tests {
         let task = tokio::spawn(async move {
             let (socket, addr) = listener.accept().await.unwrap();
             task_server
-                .handle_listener_inner(socket, addr, "", true)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true)
                 .await
                 .unwrap();
         });
@@ -3339,7 +3406,7 @@ mod tests {
         let (socket, addr) = listener.accept().await.unwrap();
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(socket, addr, "server-key", false)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", false)
                 .await
                 .unwrap();
         });
@@ -3411,7 +3478,7 @@ mod tests {
         let (socket, addr) = listener.accept().await.unwrap();
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(socket, addr, "server-key", false)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", false)
                 .await
                 .unwrap();
         });
@@ -3665,7 +3732,7 @@ mod tests {
         let (socket, addr) = listener.accept().await.unwrap();
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(socket, addr, "server-key", true)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", true)
                 .await
                 .unwrap();
         });
@@ -3712,7 +3779,7 @@ mod tests {
         let (socket, addr) = listener.accept().await.unwrap();
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(socket, addr, "server-key", true)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", true)
                 .await
                 .unwrap();
         });
@@ -3992,13 +4059,13 @@ mod tests {
     ) -> (
         SocketAddr,
         Framed<TcpStream, BytesCodec>,
-        hbb_common::futures_util::stream::SplitStream<Framed<TcpStream, BytesCodec>>,
+        hbb_common::futures_util::stream::SplitStream<Framed<WsStream, BytesCodec>>,
     ) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let client = TcpStream::connect(addr).await.unwrap();
         let (stream, _) = listener.accept().await.unwrap();
-        let (sink, read_half) = Framed::new(stream, BytesCodec::new()).split();
+        let (sink, read_half) = Framed::new(WsStream::Tcp(stream), BytesCodec::new()).split();
         let key = libsodium_rs::crypto_secretbox::Key::from_bytes(&[0x11u8; 32]).unwrap();
         server.tcp_punch.lock().await.insert(
             try_into_v4(addr),
@@ -4150,7 +4217,7 @@ mod tests {
 
         let mut listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut listener3 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut listener3 = WsListener::Tcp(TcpListener::bind("127.0.0.1:0").await.unwrap());
         let mut socket = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
             .await
             .unwrap();
@@ -4161,10 +4228,10 @@ mod tests {
             server_loop
                 .io_loop(
                     &mut rx,
-                    &mut listener,
-                    &mut listener2,
+                    Some(&mut listener),
+                    Some(&mut listener2),
                     &mut listener3,
-                    &mut socket,
+                    Some(&mut socket),
                     &key,
                 )
                 .await;
@@ -5908,13 +5975,13 @@ mod tests {
     ) -> (
         SocketAddr,
         Framed<TcpStream, BytesCodec>,
-        hbb_common::futures_util::stream::SplitStream<Framed<TcpStream, BytesCodec>>,
+        hbb_common::futures_util::stream::SplitStream<Framed<WsStream, BytesCodec>>,
     ) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let client = TcpStream::connect(addr).await.unwrap();
         let (stream, _) = listener.accept().await.unwrap();
-        let (sink, read_half) = Framed::new(stream, BytesCodec::new()).split();
+        let (sink, read_half) = Framed::new(WsStream::Tcp(stream), BytesCodec::new()).split();
         server.tcp_punch.lock().await.insert(
             try_into_v4(addr),
             Arc::new(Mutex::new(Sink::Tss(SafeTcpStreamSink {
@@ -6076,6 +6143,65 @@ mod tests {
             }
             other => panic!("unexpected forwarded data: {other:?}"),
         }
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A queued message for a unix WebSocket peer must never become a UDP
+    /// datagram: its synthetic address is unspecified, which the kernel would
+    /// deliver to loopback.
+    #[tokio::test]
+    async fn io_loop_never_sends_a_queued_message_to_an_unspecified_address() {
+        use hbb_common::tokio::net::UdpSocket;
+
+        let path = temp_db_path("io-loop-unspecified");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _) = test_server(db).await;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
+        let mut listener = listen_ws("", 0).await.unwrap();
+        let mut loop_server = server.clone();
+        let task = tokio::spawn(async move {
+            let mut socket = socket;
+            loop_server
+                .io_loop(&mut rx, None, None, &mut listener, Some(&mut socket), "")
+                .await
+        });
+
+        // The witness proves both directions: 0.0.0.0:<port> would land on
+        // 127.0.0.1:<port>, and the control shows the witness observes a real
+        // delivery.
+        let witness = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let witness_addr = witness.local_addr().unwrap();
+        let unspecified = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), witness_addr.port());
+        let mut buf = [0u8; 1024];
+
+        let mut must_not_arrive = RendezvousMessage::new();
+        must_not_arrive.set_punch_hole_response(PunchHoleResponse {
+            other_failure: "must-not-arrive".to_owned(),
+            ..Default::default()
+        });
+        tx.send(Data::Msg(must_not_arrive.into(), unspecified))
+            .unwrap();
+        assert!(
+            timeout(300, witness.recv_from(&mut buf)).await.is_err(),
+            "a queued message was sent to an unspecified address"
+        );
+
+        let mut control = RendezvousMessage::new();
+        control.set_punch_hole_response(PunchHoleResponse {
+            other_failure: "control".to_owned(),
+            ..Default::default()
+        });
+        let expected = control.write_to_bytes().unwrap();
+        tx.send(Data::Msg(control.into(), witness_addr)).unwrap();
+        let (n, _) = timeout(5000, witness.recv_from(&mut buf))
+            .await
+            .expect("the control message must be delivered")
+            .unwrap();
+        assert_eq!(&buf[..n], &expected);
+
+        task.abort();
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }

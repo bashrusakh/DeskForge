@@ -1,6 +1,7 @@
 use crate::common::{
-    forwarded_client_addr, get_arg, get_arg_or, parse_trusted_proxies, with_write_stall_timeout,
-    write_console_reply,
+    accept_or_pending, forwarded_client_addr, get_arg, get_arg_or, listen_ws,
+    parse_trusted_proxies, parse_ws_only, with_write_stall_timeout, write_console_reply,
+    WsListener, WsStream,
 };
 use async_speed_limit::Limiter;
 use async_trait::async_trait;
@@ -17,7 +18,7 @@ use hbb_common::{
     tokio::{
         self,
         io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-        net::{TcpListener, TcpStream},
+        net::TcpListener,
         sync::{oneshot, Mutex, Notify, OwnedSemaphorePermit, RwLock, Semaphore},
         time::{interval, Duration},
     },
@@ -328,18 +329,37 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
         }
     }
     let port: u16 = port.parse()?;
-    log::info!("Listening on tcp :{}", port);
+    let ws_socket = get_arg("ws-socket");
+    let ws_only = parse_ws_only(&get_arg("ws-only"))?;
+    if ws_only {
+        log::info!("WS_ONLY=Y");
+    }
+    if !ws_only {
+        log::info!("Listening on tcp :{}", port);
+    }
     let port2 = port + 2;
-    log::info!("Listening on websocket :{}", port2);
+    if ws_socket.is_empty() {
+        log::info!("Listening on websocket :{}", port2);
+    } else {
+        log::info!("Listening on websocket unix:{}", ws_socket);
+    }
     if let Some(config) = metrics_config {
         metrics::start(metrics::Service::Hbbr, config).await?;
     }
     let main_task = async move {
         loop {
             log::info!("Start");
+            // Open the WS endpoint first so an invalid ws-socket fails before
+            // the relay port opens.
+            let listener2 = listen_ws(&ws_socket, port2).await?;
+            let listener = if ws_only {
+                None
+            } else {
+                Some(listen_any(port).await?)
+            };
             io_loop(
-                listen_any(port).await?,
-                listen_any(port2).await?,
+                listener,
+                listener2,
                 &key,
                 limiter.clone(),
                 &handshakes,
@@ -571,8 +591,8 @@ async fn check_cmd(cmd: &str, limiter: Limiter, persist_lists: bool) -> String {
 }
 
 async fn io_loop(
-    listener: TcpListener,
-    listener2: TcpListener,
+    listener: Option<TcpListener>,
+    listener2: WsListener,
     key: &str,
     limiter: Limiter,
     handshakes: &Arc<Semaphore>,
@@ -581,12 +601,12 @@ async fn io_loop(
 ) {
     loop {
         tokio::select! {
-            res = listener.accept() => {
+            res = accept_or_pending(listener.as_ref()) => {
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
                         metrics::METRICS.hbbr.connections_total.inc();
-                        handle_connection(stream, addr, &limiter, key, false, handshakes, sessions, trusted_proxies).await;
+                        handle_connection(WsStream::Tcp(stream), addr, &limiter, key, false, handshakes, sessions, trusted_proxies).await;
                     }
                     Err(err) => {
                        log::error!("listener.accept failed: {}", err);
@@ -612,7 +632,7 @@ async fn io_loop(
 }
 
 async fn handle_connection(
-    stream: TcpStream,
+    stream: WsStream,
     addr: SocketAddr,
     limiter: &Limiter,
     key: &str,
@@ -716,7 +736,7 @@ fn unregister_peer<V>(peers: &mut HashMap<String, (usize, V)>, uuid: &str, token
 }
 
 async fn make_pair(
-    stream: TcpStream,
+    stream: WsStream,
     mut addr: SocketAddr,
     key: &str,
     limiter: Limiter,
@@ -1252,7 +1272,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> StreamTrait
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hbb_common::bytes::BytesMut;
+    use hbb_common::{bytes::BytesMut, tokio::net::TcpStream};
     use std::fs;
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
@@ -1521,7 +1541,7 @@ mod tests {
         let handshakes = Arc::new(Semaphore::new(1));
         let sessions = Arc::new(Semaphore::new(1));
         handle_connection(
-            stream,
+            WsStream::Tcp(stream),
             peer_addr,
             &limiter,
             "",
@@ -1620,7 +1640,7 @@ mod tests {
         let mut tcp = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
         let (socket, peer_addr) = listener.accept().await.unwrap();
         let first = tokio::spawn(make_pair(
-            socket,
+            WsStream::Tcp(socket),
             peer_addr,
             "",
             limiter.clone(),
@@ -1643,7 +1663,7 @@ mod tests {
         let ws = TcpStream::connect(addr).await.unwrap();
         let (socket, peer_addr) = listener.accept().await.unwrap();
         let second = tokio::spawn(make_pair(
-            socket,
+            WsStream::Tcp(socket),
             peer_addr,
             "",
             limiter,
@@ -1705,7 +1725,7 @@ mod tests {
         let (socket, peer_addr) = listener.accept().await.unwrap();
         let limiter = Limiter::new(1024. * 1024. * 1024.);
         let first = tokio::spawn(make_pair(
-            socket,
+            WsStream::Tcp(socket),
             peer_addr,
             "",
             limiter.clone(),
@@ -1736,7 +1756,7 @@ mod tests {
         let mut unrelated = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
         let (socket, peer_addr) = listener.accept().await.unwrap();
         let rejected = tokio::spawn(make_pair(
-            socket,
+            WsStream::Tcp(socket),
             peer_addr,
             "",
             limiter.clone(),
@@ -1761,7 +1781,7 @@ mod tests {
         let ws = TcpStream::connect(addr).await.unwrap();
         let (socket, peer_addr) = listener.accept().await.unwrap();
         let second = tokio::spawn(make_pair(
-            socket,
+            WsStream::Tcp(socket),
             peer_addr,
             "",
             limiter,
@@ -1825,7 +1845,7 @@ mod tests {
         let mut first = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
         let (socket, peer_addr) = listener.accept().await.unwrap();
         let first_task = tokio::spawn(make_pair(
-            socket,
+            WsStream::Tcp(socket),
             peer_addr,
             "",
             limiter.clone(),
@@ -1844,7 +1864,7 @@ mod tests {
         let mut second = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
         let (socket, peer_addr) = listener.accept().await.unwrap();
         let second_task = tokio::spawn(make_pair(
-            socket,
+            WsStream::Tcp(socket),
             peer_addr,
             "",
             limiter,
@@ -2859,9 +2879,18 @@ mod tests {
             let limiter = limiter.clone();
             let uuid = uuid.clone();
             tasks.push(tokio::spawn(async move {
-                make_pair(server, peer, "", limiter, true, permit, sessions, trusted)
-                    .await
-                    .unwrap();
+                make_pair(
+                    WsStream::Tcp(server),
+                    peer,
+                    "",
+                    limiter,
+                    true,
+                    permit,
+                    sessions,
+                    trusted,
+                )
+                .await
+                .unwrap();
             }));
             let mut request = "ws://localhost/".into_client_request().unwrap();
             if let Some(header) = header {
