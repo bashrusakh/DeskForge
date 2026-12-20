@@ -3,6 +3,7 @@ pub use rendezvous_server::*;
 pub mod common;
 mod database;
 mod key_exchange;
+pub mod metrics;
 mod peer;
 mod startup;
 mod version {

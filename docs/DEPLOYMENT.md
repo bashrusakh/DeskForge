@@ -82,6 +82,7 @@ for requests within the limit.
 | NAT test | TCP 21115 |
 | ID server | TCP/UDP 21116 |
 | Relay | TCP 21117 |
+| Metrics / health (optional) | TCP `<HBBS_METRICS_PORT>` / `<HBBR_METRICS_PORT>` (operator-chosen; off by default) |
 
 Open required ports at the host and upstream firewall. The standard Compose
 keeps WS 21118/21119 internal. For public access, configure [standalone HTTPS](#standalone-https)
@@ -422,6 +423,48 @@ backoff (both bundled Compose files use `restart: unless-stopped`); a standalone
 the database or configuration. Docker restart policies react to container exit,
 not to healthcheck `unhealthy`; after startup, native longrun services retry
 independently.
+
+### Metrics and health endpoint
+
+HBBS and HBBR can each expose an optional Prometheus metrics and health
+endpoint. Both are off by default: set `HBBS_METRICS_PORT` for the ID server
+and/or `HBBR_METRICS_PORT` for the relay server to a free TCP port
+(1..65535). `METRICS_ADDR` selects the shared bind IP address (default
+`0.0.0.0` when at least one exporter is enabled). Example ports are 21120 for
+HBBS and 21121 for HBBR. An invalid explicit port or address aborts that
+native process startup instead of silently falling back, with an error naming
+the setting, and the effective listen address is logged when an endpoint
+starts. `METRICS_ADDR` is ignored while both ports are unset.
+
+- `GET /metrics` returns the Prometheus text exposition format
+  (`text/plain; version=0.0.4; charset=utf-8`) with `deskforge_hbbs_*` or
+  `deskforge_hbbr_*` families: connections, active connections or relay
+  sessions, registrations or relay sessions, rejections, and the observable
+  response-queue, waiting-peer and slot gauges. Counters end in `_total`;
+  values are process-local, in memory only, and reset when the native service
+  restarts.
+- `GET /health` returns `200 OK` with a short plain-text body.
+- Unknown paths return 404 and non-GET methods return 405.
+
+Precedence follows the other native options. HBBS checks an explicit
+CLI/INI value (`--metrics-port`, `--metrics-addr`) first, then the hyphenated
+`HBBS-METRICS-PORT`/`METRICS-ADDR` environment names, then the portable
+`HBBS_METRICS_PORT`/`METRICS_ADDR` spellings. HBBR reads
+`HBBR_METRICS_PORT`/`METRICS_ADDR` from the environment (the `.env` file is
+loaded into it), and `--metrics-port`/`--metrics-addr` win over both.
+
+Each endpoint listens inside the container. Compose publishes no metrics
+port, so add mappings for the ports you enable and open them at the host and
+upstream firewall, for example:
+
+```yaml
+ports:
+  - 21120:21120
+  - 21121:21121
+```
+
+Keep the endpoints private or restrict them at the firewall or reverse
+proxy: they have no authentication and expose operational counts.
 
 ### Internal environment variables
 

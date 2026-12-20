@@ -25,7 +25,7 @@ fn main() -> ResultType<()> {
     Ok(())
 }
 
-fn args() -> [Arg; 11] {
+fn args() -> [Arg; 13] {
     [
         Arg::new("config")
             .short('c')
@@ -79,6 +79,14 @@ fn args() -> [Arg; 11] {
             .long("require-kx-v1")
             .value_name("Y|N")
             .help("Refuse legacy key-exchange v0 and require clients that support v1"),
+        Arg::new("hbbs-metrics-port")
+            .long("metrics-port")
+            .value_name("NUMBER")
+            .help("Sets the Prometheus metrics and health endpoint port (default: disabled)"),
+        Arg::new("metrics-addr")
+            .long("metrics-addr")
+            .value_name("IP")
+            .help("Sets the metrics listen address (default: 0.0.0.0 when enabled)"),
     ]
 }
 
@@ -113,6 +121,10 @@ mod tests {
                 "-",
                 "--must-login=Y",
                 "--require-kx-v1=Y",
+                "--metrics-port",
+                "9100",
+                "--metrics-addr",
+                "127.0.0.1",
             ])
             .unwrap();
         for (name, value) in [
@@ -127,6 +139,8 @@ mod tests {
             ("key", "-"),
             ("must-login", "Y"),
             ("require-kx-v1", "Y"),
+            ("hbbs-metrics-port", "9100"),
+            ("metrics-addr", "127.0.0.1"),
         ] {
             assert_eq!(
                 matches.get_one::<String>(name).map(String::as_str),

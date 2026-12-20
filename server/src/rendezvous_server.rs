@@ -43,6 +43,7 @@ use libsodium_rs::{
 
 use crate::jwt;
 use crate::key_exchange;
+use crate::metrics::{self, MetricsConfig, Service};
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -245,6 +246,11 @@ impl RendezvousServer {
         // Fail before creating any state or listener on an invalid value.
         let require_kx_v1 = parse_require_kx_v1(&get_arg("require-kx-v1"))?;
         log::info!("REQUIRE_KX_V1={}", if require_kx_v1 { "Y" } else { "N" });
+        let metrics_config = MetricsConfig::parse(
+            "HBBS_METRICS_PORT",
+            &get_arg("hbbs-metrics-port"),
+            &get_arg("metrics-addr"),
+        )?;
         let (configured_relay_servers, startup_relay_servers) = resolve_startup_relay_servers(
             &get_arg("relay-servers"),
             startup_commands.as_deref().unwrap_or(&[]),
@@ -304,6 +310,10 @@ impl RendezvousServer {
         };
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
+        metrics::METRICS
+            .hbbs
+            .registration_slots_available
+            .set(rs.registration_slots.available_permits() as u64);
         std::env::set_var("PORT_FOR_API", port.to_string());
         rs.relay_servers_configured = configured_relay_servers;
         rs.set_relay_servers(startup_relay_servers);
@@ -363,6 +373,9 @@ impl RendezvousServer {
         let mut listener = create_tcp_listener(port).await?;
         let mut listener2 = create_tcp_listener(nat_port).await?;
         let mut listener3 = create_tcp_listener(ws_port).await?;
+        if let Some(config) = metrics_config {
+            metrics::start(Service::Hbbs, config).await?;
+        }
         if test_addr.to_lowercase() != "no" {
             let test_addr = if test_addr.is_empty() {
                 listener.local_addr()?
@@ -436,6 +449,11 @@ impl RendezvousServer {
     ) -> LoopFailure {
         let mut timer_check_relay = interval(Duration::from_millis(CHECK_RELAY_TIMEOUT));
         loop {
+            metrics::METRICS.hbbs.queue_depth.set(rx.len() as u64);
+            metrics::METRICS
+                .hbbs
+                .registration_slots_available
+                .set(self.registration_slots.available_permits() as u64);
             tokio::select! {
                 _ = timer_check_relay.tick() => {
                     if self.relay_servers0.len() > 1 {
@@ -881,6 +899,7 @@ impl RendezvousServer {
         socket: &mut FramedSocket,
     ) -> ResultType<()> {
         if !self.check_register_pk_ip(&rk, addr).await {
+            metrics::METRICS.hbbs.rejections_total.inc();
             Self::send_register_pk_response_udp(socket, addr, TOO_FREQUENT).await?;
             return Ok(());
         }
@@ -890,6 +909,7 @@ impl RendezvousServer {
                 // Overload is transient like the IP rate limit above, so it
                 // reports TOO_FREQUENT: SERVER_ERROR is reserved for database
                 // failures, where the persisted state may be uncertain.
+                metrics::METRICS.hbbs.rejections_total.inc();
                 Self::send_register_pk_response_udp(socket, addr, TOO_FREQUENT).await?;
                 return Ok(());
             }
@@ -975,6 +995,7 @@ impl RendezvousServer {
             Some(permit) => permit,
             None => {
                 if !self.check_register_pk_ip(&rk, addr).await {
+                    metrics::METRICS.hbbs.rejections_total.inc();
                     return Err(TOO_FREQUENT);
                 }
                 match self.registration_slots.clone().try_acquire_owned() {
@@ -984,12 +1005,19 @@ impl RendezvousServer {
                         // reports TOO_FREQUENT: SERVER_ERROR is reserved for
                         // database failures, where the persisted state may be
                         // uncertain.
+                        metrics::METRICS.hbbs.rejections_total.inc();
                         return Err(TOO_FREQUENT);
                     }
                 }
             }
         };
-        self.register_pk(rk, addr, ws).await
+        let result = self.register_pk(rk, addr, ws).await;
+        if matches!(result, Ok(register_pk_response::Result::OK)) {
+            metrics::METRICS.hbbs.registrations_total.inc();
+        } else {
+            metrics::METRICS.hbbs.rejections_total.inc();
+        }
+        result
     }
 
     /// The registration body, after the IP rate limit has been applied by the
@@ -1720,9 +1748,12 @@ impl RendezvousServer {
 
     async fn handle_listener(&self, stream: TcpStream, addr: SocketAddr, key: &str, ws: bool) {
         log::debug!("Tcp connection from {:?}, ws: {}", addr, ws);
+        metrics::METRICS.hbbs.connections_total.inc();
+        let active = metrics::METRICS.hbbs.active_connections.guard();
         let mut rs = self.clone();
         let key = key.to_owned();
         tokio::spawn(async move {
+            let _active = active;
             allow_err!(rs.handle_listener_inner(stream, addr, &key, ws).await);
         });
     }

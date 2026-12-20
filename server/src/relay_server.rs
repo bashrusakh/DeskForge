@@ -34,6 +34,8 @@ use std::{
 };
 use tokio_tungstenite::tungstenite;
 
+use crate::metrics;
+
 type Usage = (usize, usize, usize, usize);
 type WaitingPeer = (
     Box<dyn StreamTrait>,
@@ -52,6 +54,38 @@ const DEFAULT_MAX_RELAY_CONNECTIONS: usize = 4096;
 // Match the native listener backlog. Handshakes must have independent capacity
 // to finish pairs whose session slots have already been reserved.
 const MAX_RELAY_HANDSHAKES: usize = 128;
+
+/// A handshake slot that refreshes the exported gauge when released.
+///
+/// The slot is dropped once the relay request is registered, long before a
+/// session ends, so the gauge cannot be updated only when the task finishes.
+struct HandshakePermit {
+    semaphore: Arc<Semaphore>,
+    permit: Option<OwnedSemaphorePermit>,
+}
+
+impl HandshakePermit {
+    fn new(semaphore: Arc<Semaphore>, permit: OwnedSemaphorePermit) -> Self {
+        metrics::METRICS
+            .hbbr
+            .handshake_slots_available
+            .set(semaphore.available_permits() as u64);
+        Self {
+            semaphore,
+            permit: Some(permit),
+        }
+    }
+}
+
+impl Drop for HandshakePermit {
+    fn drop(&mut self) {
+        drop(self.permit.take());
+        metrics::METRICS
+            .hbbr
+            .handshake_slots_available
+            .set(self.semaphore.available_permits() as u64);
+    }
+}
 
 fn parse_max_relay_connections(value: &str) -> ResultType<usize> {
     match value.parse::<usize>() {
@@ -242,6 +276,11 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     let sessions = Arc::new(Semaphore::new(max_connections));
     let handshakes = Arc::new(Semaphore::new(max_connections.min(MAX_RELAY_HANDSHAKES)));
     log::info!("MAX_RELAY_CONNECTIONS={max_connections}");
+    let metrics_config = metrics::MetricsConfig::parse(
+        "HBBR_METRICS_PORT",
+        &std::env::var("HBBR_METRICS_PORT").unwrap_or_default(),
+        &std::env::var("METRICS_ADDR").unwrap_or_default(),
+    )?;
     let key = get_server_sk(key)?;
     check_params();
     let limiter = <Limiter>::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
@@ -286,6 +325,9 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     log::info!("Listening on tcp :{}", port);
     let port2 = port + 2;
     log::info!("Listening on websocket :{}", port2);
+    if let Some(config) = metrics_config {
+        metrics::start(metrics::Service::Hbbr, config).await?;
+    }
     let main_task = async move {
         loop {
             log::info!("Start");
@@ -535,6 +577,7 @@ async fn io_loop(
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
+                        metrics::METRICS.hbbr.connections_total.inc();
                         handle_connection(stream, addr, &limiter, key, false, handshakes, sessions).await;
                     }
                     Err(err) => {
@@ -547,6 +590,7 @@ async fn io_loop(
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
+                        metrics::METRICS.hbbr.connections_total.inc();
                         handle_connection(stream, addr, &limiter, key, true, handshakes, sessions).await;
                     }
                     Err(err) => {
@@ -589,13 +633,16 @@ async fn handle_connection(
     let ip = peer_addr.ip().to_string();
     if BLOCKLIST.read().await.contains(&ip) {
         log::info!("{} blocked", ip);
+        metrics::METRICS.hbbr.rejections_total.inc();
         return;
     }
     // Reject overload before spawning or allocating WebSocket buffers. Keep
     // loopback management available independently of the relay traffic budget.
     let Ok(handshake) = handshakes.clone().try_acquire_owned() else {
+        metrics::METRICS.hbbr.rejections_total.inc();
         return;
     };
+    let handshake = HandshakePermit::new(handshakes.clone(), handshake);
     let key = key.to_owned();
     let limiter = limiter.clone();
     let sessions = sessions.clone();
@@ -653,7 +700,7 @@ async fn make_pair(
     key: &str,
     limiter: Limiter,
     ws: bool,
-    handshake: OwnedSemaphorePermit,
+    handshake: HandshakePermit,
     sessions: Arc<Semaphore>,
 ) -> ResultType<()> {
     let stream = with_write_stall_timeout(stream, RELAY_WRITE_STALL_TIMEOUT);
@@ -685,6 +732,7 @@ async fn make_pair(
         let ip = relay_ip_key(addr);
         if BLOCKLIST.read().await.contains(&ip) {
             log::info!("{} blocked", ip);
+            metrics::METRICS.hbbr.rejections_total.inc();
             return Ok(());
         }
         make_pair_(ws_stream, addr, key, limiter, handshake, sessions).await;
@@ -707,7 +755,7 @@ async fn make_pair_(
     addr: SocketAddr,
     key: &str,
     limiter: Limiter,
-    handshake: OwnedSemaphorePermit,
+    handshake: HandshakePermit,
     sessions: Arc<Semaphore>,
 ) {
     let mut stream = stream;
@@ -721,6 +769,7 @@ async fn make_pair_(
         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
             if let Some(rendezvous_message::Union::RequestRelay(rf)) = msg_in.union {
                 if !key.is_empty() && rf.licence_key != key {
+                    metrics::METRICS.hbbr.rejections_total.inc();
                     return;
                 }
                 if !rf.uuid.is_empty() {
@@ -731,26 +780,31 @@ async fn make_pair_(
                     // leaving it unpaired until its timeout.
                     let token = PEER_SEQ.fetch_add(1, Ordering::Relaxed);
                     let (paired_tx, paired_rx) = oneshot::channel();
-                    let registration = register_peer(
-                        &mut *PEERS.lock().await,
-                        &rf.uuid,
-                        stream,
-                        token,
-                        |stream| {
-                            // Reserve both session slots at the first registration.
-                            // The partner consumes no additional session capacity.
-                            sessions
-                                .clone()
-                                .try_acquire_many_owned(2)
-                                .ok()
-                                .map(|permit| {
-                                    (Box::new(stream) as Box<dyn StreamTrait>, permit, paired_tx)
-                                })
-                        },
-                    );
+                    let (registration, waiting) = {
+                        let mut peers = PEERS.lock().await;
+                        let registration =
+                            register_peer(&mut *peers, &rf.uuid, stream, token, |stream| {
+                                // Reserve both session slots at the first registration.
+                                // The partner consumes no additional session capacity.
+                                sessions
+                                    .clone()
+                                    .try_acquire_many_owned(2)
+                                    .ok()
+                                    .map(|permit| {
+                                        (
+                                            Box::new(stream) as Box<dyn StreamTrait>,
+                                            permit,
+                                            paired_tx,
+                                        )
+                                    })
+                            });
+                        (registration, peers.len())
+                    };
+                    metrics::METRICS.hbbr.waiting_peers.set(waiting as u64);
                     drop(handshake);
                     match registration {
                         PeerRegistration::Paired((mut peer, _permit, paired), mut stream) => {
+                            metrics::METRICS.hbbr.relay_sessions_total.inc();
                             let _ = paired.send(());
                             peer.set_max_packet_length(MAX_RELAY_SESSION_LEN);
                             stream.set_max_packet_length(MAX_RELAY_SESSION_LEN);
@@ -774,10 +828,14 @@ async fn make_pair_(
                             log::info!("New relay request {} from {}", rf.uuid, addr);
                             // The first task ends as soon as the second takes ownership.
                             if timeout(30_000, paired_rx).await.is_err() {
-                                unregister_peer(&mut *PEERS.lock().await, &rf.uuid, token);
+                                let mut peers = PEERS.lock().await;
+                                unregister_peer(&mut peers, &rf.uuid, token);
+                                metrics::METRICS.hbbr.waiting_peers.set(peers.len() as u64);
                             }
                         }
-                        PeerRegistration::Rejected => {}
+                        PeerRegistration::Rejected => {
+                            metrics::METRICS.hbbr.rejections_total.inc();
+                        }
                     }
                 }
             }
@@ -894,6 +952,7 @@ async fn relay(
     total_limiter: Limiter,
     id: String,
 ) -> ResultType<()> {
+    let _active = metrics::METRICS.hbbr.active_sessions.guard();
     let ip = relay_ip_key(addr);
     let mut tm = std::time::Instant::now();
     let mut elapsed = 0;
@@ -1188,6 +1247,13 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn handshake(handshakes: &Arc<Semaphore>) -> HandshakePermit {
+        HandshakePermit::new(
+            handshakes.clone(),
+            handshakes.clone().try_acquire_owned().unwrap(),
+        )
     }
 
     struct EnvGuard {
@@ -1543,7 +1609,7 @@ mod tests {
             "",
             limiter.clone(),
             false,
-            handshakes.clone().try_acquire_owned().unwrap(),
+            handshake(&handshakes),
             slots.clone(),
         ));
         tcp.send(&request).await.unwrap();
@@ -1565,7 +1631,7 @@ mod tests {
             "",
             limiter,
             true,
-            handshakes.clone().try_acquire_owned().unwrap(),
+            handshake(&handshakes),
             slots.clone(),
         ));
         let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/", ws)
@@ -1626,7 +1692,7 @@ mod tests {
             "",
             limiter.clone(),
             false,
-            handshakes.clone().try_acquire_owned().unwrap(),
+            handshake(&handshakes),
             slots.clone(),
         ));
         let mut tcp = FramedStream::from(tcp, addr);
@@ -1656,7 +1722,7 @@ mod tests {
             "",
             limiter.clone(),
             false,
-            handshakes.clone().try_acquire_owned().unwrap(),
+            handshake(&handshakes),
             slots.clone(),
         ));
         let mut unrelated_request = RendezvousMessage::new();
@@ -1680,7 +1746,7 @@ mod tests {
             "",
             limiter,
             true,
-            handshakes.clone().try_acquire_owned().unwrap(),
+            handshake(&handshakes),
             slots.clone(),
         ));
         let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/", ws)
@@ -1743,7 +1809,7 @@ mod tests {
             "",
             limiter.clone(),
             false,
-            handshakes.clone().try_acquire_owned().unwrap(),
+            handshake(&handshakes),
             sessions.clone(),
         ));
         first.send(&request).await.unwrap();
@@ -1761,7 +1827,7 @@ mod tests {
             "",
             limiter,
             false,
-            handshakes.clone().try_acquire_owned().unwrap(),
+            handshake(&handshakes),
             sessions.clone(),
         ));
         second.send(&request).await.unwrap();

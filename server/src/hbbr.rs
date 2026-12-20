@@ -1,5 +1,6 @@
 use clap::{Arg, Command};
 mod common;
+mod metrics;
 mod relay_server;
 mod startup;
 use flexi_logger::*;
@@ -19,6 +20,15 @@ fn main() -> ResultType<()> {
     if let Ok(v) = ini::Ini::load_from_file(".env") {
         if let Some(section) = v.section(None::<String>) {
             section.iter().for_each(|(k, v)| std::env::set_var(k, v));
+        }
+    }
+    // CLI values win over the .env file and the environment, like hbbs
+    // init_args. The clap ids map to the documented environment names
+    // (hbbr-metrics-port -> HBBR_METRICS_PORT, metrics-addr -> METRICS_ADDR),
+    // so both sources resolve through one path.
+    for name in ["hbbr-metrics-port", "metrics-addr"] {
+        if let Some(value) = matches.get_one::<String>(name) {
+            std::env::set_var(name.to_uppercase().replace('-', "_"), value);
         }
     }
     let mut port = RELAY_PORT;
@@ -60,6 +70,18 @@ fn command() -> Command {
                 .value_name("KEY")
                 .help("Only allow the client with the same key"),
         )
+        .arg(
+            Arg::new("hbbr-metrics-port")
+                .long("metrics-port")
+                .value_name("NUMBER")
+                .help("Sets the Prometheus metrics and health endpoint port (default: disabled)"),
+        )
+        .arg(
+            Arg::new("metrics-addr")
+                .long("metrics-addr")
+                .value_name("IP")
+                .help("Sets the metrics listen address (default: 0.0.0.0 when enabled)"),
+        )
 }
 
 #[cfg(test)]
@@ -69,7 +91,16 @@ mod tests {
     #[test]
     fn cli_preserves_existing_options() {
         let matches = command()
-            .try_get_matches_from(["hbbr", "-p", "21127", "--key=-"])
+            .try_get_matches_from([
+                "hbbr",
+                "-p",
+                "21127",
+                "--key=-",
+                "--metrics-port",
+                "9100",
+                "--metrics-addr",
+                "127.0.0.1",
+            ])
             .unwrap();
         assert_eq!(
             matches.get_one::<String>("port").map(String::as_str),
@@ -79,6 +110,18 @@ mod tests {
             matches.get_one::<String>("key").map(String::as_str),
             Some("-")
         );
+        assert_eq!(
+            matches
+                .get_one::<String>("hbbr-metrics-port")
+                .map(String::as_str),
+            Some("9100")
+        );
+        assert_eq!(
+            matches
+                .get_one::<String>("metrics-addr")
+                .map(String::as_str),
+            Some("127.0.0.1")
+        );
     }
 
     #[test]
@@ -86,5 +129,7 @@ mod tests {
         let matches = command().try_get_matches_from(["hbbr"]).unwrap();
         assert!(matches.get_one::<String>("port").is_none());
         assert!(matches.get_one::<String>("key").is_none());
+        assert!(matches.get_one::<String>("hbbr-metrics-port").is_none());
+        assert!(matches.get_one::<String>("metrics-addr").is_none());
     }
 }
