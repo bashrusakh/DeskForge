@@ -1,5 +1,6 @@
 use clap::{Arg, Command};
 mod common;
+mod metrics;
 mod relay_server;
 mod startup;
 use flexi_logger::*;
@@ -66,6 +67,18 @@ fn command() -> Command {
                 .help("Only allow the client with the same key"),
         )
         .arg(
+            Arg::new("hbbr-metrics-port")
+                .long("metrics-port")
+                .value_name("NUMBER")
+                .help("Sets the Prometheus metrics and health endpoint port (default: disabled)"),
+        )
+        .arg(
+            Arg::new("metrics-addr")
+                .long("metrics-addr")
+                .value_name("IP")
+                .help("Sets the metrics listen address (default: 0.0.0.0 when enabled)"),
+        )
+        .arg(
             Arg::new("trusted-proxies")
                 .long("trusted-proxies")
                 .value_name("LIST")
@@ -85,6 +98,10 @@ mod tests {
                 "-p",
                 "21127",
                 "--key=-",
+                "--metrics-port",
+                "9100",
+                "--metrics-addr",
+                "127.0.0.1",
                 "--trusted-proxies=127.0.0.1",
             ])
             .unwrap();
@@ -95,6 +112,18 @@ mod tests {
         assert_eq!(
             matches.get_one::<String>("key").map(String::as_str),
             Some("-")
+        );
+        assert_eq!(
+            matches
+                .get_one::<String>("hbbr-metrics-port")
+                .map(String::as_str),
+            Some("9100")
+        );
+        assert_eq!(
+            matches
+                .get_one::<String>("metrics-addr")
+                .map(String::as_str),
+            Some("127.0.0.1")
         );
         assert_eq!(
             matches
@@ -109,6 +138,8 @@ mod tests {
         let matches = command().try_get_matches_from(["hbbr"]).unwrap();
         assert!(matches.get_one::<String>("port").is_none());
         assert!(matches.get_one::<String>("key").is_none());
+        assert!(matches.get_one::<String>("hbbr-metrics-port").is_none());
+        assert!(matches.get_one::<String>("metrics-addr").is_none());
         assert!(matches.get_one::<String>("trusted-proxies").is_none());
     }
 

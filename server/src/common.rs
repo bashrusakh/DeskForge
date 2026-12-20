@@ -320,6 +320,9 @@ pub(crate) fn resolve_arg(
         "MAX-NEW-IDS-PER-IP" => Some("MAX_NEW_IDS_PER_IP"),
         "MAX-REGISTER-BURST-PER-IP" => Some("MAX_REGISTER_BURST_PER_IP"),
         "REQUIRE-KX-V1" => Some("REQUIRE_KX_V1"),
+        "HBBS-METRICS-PORT" => Some("HBBS_METRICS_PORT"),
+        "HBBR-METRICS-PORT" => Some("HBBR_METRICS_PORT"),
+        "METRICS-ADDR" => Some("METRICS_ADDR"),
         "TRUSTED-PROXIES" => Some("TRUSTED_PROXIES"),
         _ => None,
     };
@@ -354,6 +357,17 @@ mod arg_env_tests {
                 "MAX_REGISTER_BURST_PER_IP",
             ),
             ("require-kx-v1", "REQUIRE-KX-V1", "REQUIRE_KX_V1"),
+            (
+                "hbbs-metrics-port",
+                "HBBS-METRICS-PORT",
+                "HBBS_METRICS_PORT",
+            ),
+            (
+                "hbbr-metrics-port",
+                "HBBR-METRICS-PORT",
+                "HBBR_METRICS_PORT",
+            ),
+            ("metrics-addr", "METRICS-ADDR", "METRICS_ADDR"),
             ("trusted-proxies", "TRUSTED-PROXIES", "TRUSTED_PROXIES"),
         ] {
             let from_alias = resolve_arg(name, "default".into(), |key| {
