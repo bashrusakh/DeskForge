@@ -24,7 +24,7 @@ use hbb_common::{
     timeout,
     tokio::{
         self,
-        io::{AsyncReadExt, AsyncWriteExt},
+        io::AsyncReadExt,
         net::{TcpListener, TcpStream},
         sync::{mpsc, Mutex, OwnedSemaphorePermit, Semaphore},
         time::{interval, Duration},
@@ -1755,9 +1755,7 @@ impl RendezvousServer {
                 if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                     if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
                         let res = rs.check_cmd(data).await;
-                        let mut stream =
-                            with_write_stall_timeout(stream, CONSOLE_WRITE_STALL_TIMEOUT);
-                        if let Err(e) = stream.write_all(res.as_bytes()).await {
+                        if let Err(e) = write_console_reply(stream, res.as_bytes()).await {
                             log::warn!("Failed to write ID server command response: {}", e);
                         }
                     }
