@@ -19,6 +19,13 @@ id_ed25519.pub
 *.sqlite3
 *.sqlite
 *.db
+# WAL/journal-компаньоны SQLite (-wal/-shm) для каждого шаблона баз выше
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm
 
 # --- BUILD-ВЫВОД И JOB-ДАННЫЕ (тяжёлое, генерируемое) ---
 rdgen-data/

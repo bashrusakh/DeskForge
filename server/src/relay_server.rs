@@ -42,6 +42,39 @@ use tokio_tungstenite::tungstenite;
 
 type Usage = (usize, usize, usize, usize);
 
+/// One active pair's usage counters. The relay task updates them through its
+/// own `Arc` and the admin `usage` command only reads them, so pairs never
+/// serialize on the usage map: the map is locked only when a pair starts or
+/// ends, not once per second per pair.
+#[derive(Default)]
+struct UsageEntry {
+    elapsed_ms: AtomicUsize,
+    total_bits: AtomicUsize,
+    highest_kbps: AtomicUsize,
+    speed_kbps: AtomicUsize,
+}
+
+impl UsageEntry {
+    fn store(&self, (elapsed, total, highest, speed): Usage) {
+        self.elapsed_ms.store(elapsed, Ordering::Relaxed);
+        self.total_bits.store(total, Ordering::Relaxed);
+        self.highest_kbps.store(highest, Ordering::Relaxed);
+        self.speed_kbps.store(speed, Ordering::Relaxed);
+    }
+
+    /// Point-in-time values; the fields are written one by one, so a reader
+    /// may see two adjacent samples mixed. They are diagnostics, not a
+    /// transactional snapshot (the metrics document says the same).
+    fn snapshot(&self) -> Usage {
+        (
+            self.elapsed_ms.load(Ordering::Relaxed),
+            self.total_bits.load(Ordering::Relaxed),
+            self.highest_kbps.load(Ordering::Relaxed),
+            self.speed_kbps.load(Ordering::Relaxed),
+        )
+    }
+}
+
 /// How long an HBBS-issued relay grant stays usable, and the longest a first
 /// relay leg is parked waiting for its peer. HBBS records the authorized
 /// attempt for the same 30 seconds and HBBR parks a leg for at most the
@@ -132,11 +165,30 @@ enum GrantInsert {
 #[derive(Default)]
 struct RelayGrants {
     entries: HashMap<String, RelayGrant>,
+    /// Last full expiry sweep, so per-leg lookups do not each scan the map.
+    /// Expiry is still checked on every use: the sweep only bounds memory.
+    last_purge: Option<Instant>,
 }
+
+/// Minimum interval between two full expiry sweeps of a bounded map. Lookups
+/// check their own entry's expiry, so a delayed sweep can only retain an
+/// expired entry's memory, never make it usable.
+const GRANT_PURGE_INTERVAL: Duration = Duration::from_secs(1);
 
 impl RelayGrants {
     fn purge(&mut self, now: Instant) {
+        self.last_purge = Some(now);
         self.entries.retain(|_, grant| grant.expires > now);
+    }
+
+    fn purge_if_due(&mut self, now: Instant) {
+        if self
+            .last_purge
+            .is_some_and(|last| now.duration_since(last) < GRANT_PURGE_INTERVAL)
+        {
+            return;
+        }
+        self.purge(now);
     }
 
     fn insert(
@@ -147,6 +199,7 @@ impl RelayGrants {
         commercial: Option<RelayGrantContext>,
         now: Instant,
     ) -> GrantInsert {
+        // The growth point sweeps unconditionally; lookups are time-gated.
         self.purge(now);
         if let Some(existing) = self.entries.get(uuid) {
             return if existing.target_guid == target_guid {
@@ -179,30 +232,40 @@ impl RelayGrants {
         GrantInsert::Created
     }
 
+    /// The live grant for `uuid`: an expired entry is absent even when the
+    /// gated sweep has not removed it yet.
+    fn live(&self, uuid: &str, now: Instant) -> Option<&RelayGrant> {
+        self.entries.get(uuid).filter(|grant| grant.expires > now)
+    }
+
     /// Scope request of the live grant for `uuid`, if it carries a commercial
     /// context. It peeks without consuming, so a pair rejected by a scope cap
     /// leaves the parked leg and its grant usable. A repeated push is a
     /// duplicate: the first context wins, exactly like the target.
     fn scope_request(&mut self, uuid: &str, now: Instant) -> Option<RelayScopeRequest> {
-        self.purge(now);
-        let commercial = self.entries.get(uuid)?.commercial.as_ref()?;
+        self.purge_if_due(now);
+        let commercial = self.live(uuid, now)?.commercial.as_ref()?;
         Some(commercial.scope_request())
     }
 
     /// Time left on the grant for `uuid`, or `None` when it is absent or
     /// expired. A first leg is parked for at most this long.
     fn remaining(&mut self, uuid: &str, now: Instant) -> Option<Duration> {
-        self.purge(now);
-        self.entries
-            .get(uuid)
+        self.purge_if_due(now);
+        self.live(uuid, now)
             .map(|grant| grant.expires.saturating_duration_since(now))
     }
 
     /// Take the live grant for `uuid`. The caller holds the grants lock, so
     /// two legs cannot both consume it.
     fn consume(&mut self, uuid: &str, now: Instant) -> Option<RelayGrant> {
-        self.purge(now);
-        self.entries.remove(uuid)
+        self.purge_if_due(now);
+        match self.entries.remove(uuid) {
+            Some(grant) if grant.expires > now => Some(grant),
+            // Expired: never usable, and removing it reclaims it now.
+            Some(_) => None,
+            None => None,
+        }
     }
 }
 
@@ -221,7 +284,7 @@ struct ParkedLeg {
 
 lazy_static::lazy_static! {
     static ref PEERS: Mutex<HashMap<String, ParkedLeg>> = Default::default();
-    static ref USAGE: RwLock<HashMap<String, Usage>> = Default::default();
+    static ref USAGE: RwLock<HashMap<String, Arc<UsageEntry>>> = Default::default();
     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
     static ref GRANTS: Mutex<RelayGrants> = Default::default();
@@ -964,12 +1027,15 @@ impl RelayScopeGuard {
         }
         self.released = true;
         let mut scopes = lock_relay_scopes();
-        if let Entry::Occupied(mut entry) = scopes.entries.entry(self.key.clone()) {
-            let count = entry.get_mut();
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                entry.remove();
+        let remove = match scopes.entries.get_mut(&self.key) {
+            Some(count) => {
+                *count = count.saturating_sub(1);
+                *count == 0
             }
+            None => false,
+        };
+        if remove {
+            scopes.entries.remove(&self.key);
         }
         match self.class {
             RelayGrantClass::Pro => scopes.pro_pairs = scopes.pro_pairs.saturating_sub(1),
@@ -1513,13 +1579,18 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter) -> String {
             }
         },
         RelayCommand::Usage => {
-            let mut tmp: Vec<(String, Usage)> = USAGE
+            let entries: Vec<(String, Arc<UsageEntry>)> = USAGE
                 .read()
                 .await
                 .iter()
-                .map(|x| (x.0.clone(), *x.1))
+                .map(|(id, entry)| (id.clone(), entry.clone()))
                 .collect();
-            tmp.sort_by(|a, b| ((b.1).1).partial_cmp(&(a.1).1).unwrap());
+            let mut tmp: Vec<(String, Usage)> = entries
+                .into_iter()
+                .map(|(id, entry)| (id, entry.snapshot()))
+                .collect();
+            // Descending by total bits; integer keys, so the comparison is total.
+            tmp.sort_by(|a, b| (b.1).1.cmp(&(a.1).1));
             for (ip, (elapsed, total, highest, speed)) in tmp {
                 if elapsed == 0 {
                     continue;
@@ -2021,7 +2092,8 @@ async fn make_pair_(
                         );
                         log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
                         let id = format!("{}:{}", addr.ip(), addr.port());
-                        USAGE.write().await.insert(id.clone(), Default::default());
+                        let usage = Arc::new(UsageEntry::default());
+                        USAGE.write().await.insert(id.clone(), usage.clone());
                         let raw = !stream.is_ws() && !peer.is_ws();
                         if raw {
                             log::info!("Both are raw");
@@ -2054,6 +2126,7 @@ async fn make_pair_(
                             limiter,
                             pair_class_guard,
                             id.clone(),
+                            usage,
                             pair_bandwidth_kbps,
                         )
                         .await
@@ -2263,6 +2336,7 @@ async fn relay(
     total_limiter: Limiter,
     pair_class: FairShareGuard,
     id: String,
+    usage: Arc<UsageEntry>,
     commercial_kbps: Option<u32>,
 ) -> ResultType<()> {
     RELAY_SESSIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
@@ -2370,10 +2444,7 @@ async fn relay(
                 highest_s = speed;
             }
             elapsed += n;
-            USAGE.write().await.insert(
-                id.clone(),
-                (elapsed as _, total as _, highest_s as _, speed as _),
-            );
+            usage.store((elapsed, total, highest_s, speed));
             last_total = total;
             // A class-count change inside the refresh interval was deferred;
             // an active pair's tick is the periodic opportunity to apply it.
@@ -3232,6 +3303,44 @@ mod tests {
         timeout(1000, second_task).await.unwrap().unwrap();
         timeout(1000, third_task).await.unwrap().unwrap();
         assert!(!PEERS.lock().await.contains_key(uuid));
+    }
+
+    /// A gated sweep may leave an expired entry in the map for a moment; it
+    /// must still never be usable, and consuming it reclaims it.
+    #[test]
+    fn an_expired_grant_is_unusable_before_the_gated_sweep_runs() {
+        let now = Instant::now();
+        let mut grants = RelayGrants::default();
+        let commercial = RelayGrantContext {
+            class: RelayGrantClass::Free,
+            scope: Some("user:1".to_owned()),
+            channels: Some(1),
+            bandwidth_kbps: None,
+        };
+        assert_eq!(
+            grants.insert("u", GUID, 1, Some(commercial), now),
+            GrantInsert::Created
+        );
+        grants.entries.get_mut("u").unwrap().expires = now - Duration::from_millis(1);
+        // Inside the sweep interval: no purge, but every lookup checks expiry.
+        assert!(grants.remaining("u", now).is_none());
+        assert!(grants.scope_request("u", now).is_none());
+        assert!(grants.entries.contains_key("u"));
+        assert!(grants.consume("u", now).is_none());
+        assert!(!grants.entries.contains_key("u"));
+
+        // Lookups are time-gated: one inside the interval keeps the entry,
+        // one after it sweeps.
+        assert_eq!(grants.insert("v", GUID, 1, None, now), GrantInsert::Created);
+        grants.entries.get_mut("v").unwrap().expires = now - Duration::from_millis(1);
+        assert!(grants
+            .remaining("v", now + Duration::from_millis(500))
+            .is_none());
+        assert!(grants.entries.contains_key("v"));
+        assert!(grants
+            .remaining("v", now + Duration::from_secs(2))
+            .is_none());
+        assert!(!grants.entries.contains_key("v"));
     }
 
     #[test]
@@ -4709,6 +4818,7 @@ mod tests {
                 Limiter::new(1024. * 1024. * 1024.),
                 FairShareGuard::acquire(RelayPairClass::Free),
                 uuid::Uuid::new_v4().to_string(),
+                Arc::new(UsageEntry::default()),
                 None,
             ));
             let payload = Bytes::from(vec![7; 128]);
@@ -4768,6 +4878,7 @@ mod tests {
                 limiter.clone(),
                 FairShareGuard::acquire(RelayPairClass::Free),
                 uuid::Uuid::new_v4().to_string(),
+                Arc::new(UsageEntry::default()),
                 None,
             ));
             let payload = Bytes::from(vec![7; 512]);
@@ -4811,6 +4922,7 @@ mod tests {
             limiter.clone(),
             FairShareGuard::acquire(RelayPairClass::Free),
             uuid::Uuid::new_v4().to_string(),
+            Arc::new(UsageEntry::default()),
             None,
         ));
         let payload = Bytes::from(vec![7; 512]);
@@ -4856,6 +4968,7 @@ mod tests {
             limiter.clone(),
             FairShareGuard::acquire(RelayPairClass::Free),
             uuid::Uuid::new_v4().to_string(),
+            Arc::new(UsageEntry::default()),
             None,
         ));
         let payload = Bytes::from(vec![9; 128]);

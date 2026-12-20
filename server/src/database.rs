@@ -1,6 +1,6 @@
 use hbb_common::{anyhow, bail, log, ResultType};
 use sqlx::{
-    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
     ConnectOptions, Error as SqlxError, Row, SqlitePool,
 };
 use std::str::FromStr;
@@ -55,6 +55,11 @@ fn peer_record(row: PeerRecordRow) -> PeerRecord {
 /// registration paths cannot both write; the in-memory registration cache only
 /// keeps the statement from running per packet.
 pub const LAST_SEEN_WRITE_INTERVAL_SECONDS: i64 = 30;
+
+/// Most `last_seen` rows one flush transaction writes. A flush normally holds
+/// a second of marks; the chunk keeps a burst from holding one write
+/// transaction (and its connection) for an unbounded time.
+pub const LAST_SEEN_FLUSH_CHUNK: usize = 1024;
 
 /// Outcome of inserting one registration row.
 pub enum InsertPeerOutcome {
@@ -114,6 +119,22 @@ pub(crate) fn is_unique_violation_err(err: &anyhow::Error) -> bool {
         .unwrap_or(false)
 }
 
+/// Record that `id` was seen at `now`: one conditional statement shared by the
+/// single and batched writes. The condition is the per-device write bound, so
+/// no caller can write more often than [`LAST_SEEN_WRITE_INTERVAL_SECONDS`].
+async fn touch_last_seen_on<'e, E>(executor: E, id: &str, now: i64) -> ResultType<bool>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let done = sqlx::query("update peer set last_seen=? where id=? and last_seen < ?")
+        .bind(now)
+        .bind(id)
+        .bind(now - LAST_SEEN_WRITE_INTERVAL_SECONDS)
+        .execute(executor)
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
 impl Database {
     pub async fn new(url: &str) -> ResultType<Database> {
         if url.trim().is_empty() {
@@ -121,6 +142,10 @@ impl Database {
         }
         let opt = SqliteConnectOptions::from_str(url)?
             .create_if_missing(true)
+            // WAL lets readers proceed while one writer commits; the default
+            // rollback journal blocks them. `synchronous` is deliberately left
+            // at SQLite's FULL default: WAL must not weaken durability.
+            .journal_mode(SqliteJournalMode::Wal)
             .log_statements(log::LevelFilter::Debug);
         let n: usize = std::env::var("MAX_DATABASE_CONNECTIONS")
             .unwrap_or_else(|_| "1".to_owned())
@@ -248,15 +273,30 @@ impl Database {
     /// [`LAST_SEEN_WRITE_INTERVAL_SECONDS`] per registration. The bound is a
     /// condition of the statement, so a restart or two concurrent registration
     /// paths cannot write more often. Returns whether the row was written.
+    /// Test-only: production writes go through [`Database::touch_peers_last_seen`].
+    #[cfg(test)]
     pub async fn touch_peer_last_seen(&self, id: &str, now: i64) -> ResultType<bool> {
         let mut conn = self.pool.acquire().await?;
-        let done = sqlx::query("update peer set last_seen=? where id=? and last_seen < ?")
-            .bind(now)
-            .bind(id)
-            .bind(now - LAST_SEEN_WRITE_INTERVAL_SECONDS)
-            .execute(&mut *conn)
-            .await?;
-        Ok(done.rows_affected() > 0)
+        touch_last_seen_on(&mut *conn, id, now).await
+    }
+
+    /// The batched form of the conditional last-seen touch: many registrations
+    /// in one transaction per [`LAST_SEEN_FLUSH_CHUNK`] entries, with the same
+    /// conditional statements and the same per-device bound, but one commit
+    /// (one fsync) per chunk instead of one per device. Returns the number of
+    /// rows written.
+    pub async fn touch_peers_last_seen(&self, entries: &[(String, i64)]) -> ResultType<usize> {
+        let mut written = 0usize;
+        for chunk in entries.chunks(LAST_SEEN_FLUSH_CHUNK) {
+            let mut tx = self.pool.begin().await?;
+            for (id, now) in chunk {
+                if touch_last_seen_on(&mut *tx, id, *now).await? {
+                    written += 1;
+                }
+            }
+            tx.commit().await?;
+        }
+        Ok(written)
     }
 
     pub async fn insert_peer(
@@ -471,6 +511,77 @@ mod tests {
     use hbb_common::tokio;
     use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
     use std::str::FromStr;
+
+    #[tokio::test]
+    async fn wal_journal_mode_keeps_full_synchronous() {
+        let path =
+            std::env::temp_dir().join(format!("deskforge-db-wal-{}.sqlite3", uuid::Uuid::new_v4()));
+        let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
+        let mut conn = db.pool.acquire().await.unwrap();
+        let journal: String = sqlx::query_scalar("pragma journal_mode")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(journal.to_ascii_lowercase(), "wal");
+        let synchronous: i64 = sqlx::query_scalar("pragma synchronous")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        // SQLite's FULL default: WAL must not weaken durability silently.
+        assert_eq!(synchronous, 2);
+        drop(conn);
+        db.pool.close().await;
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    #[tokio::test]
+    async fn batched_last_seen_writes_keep_the_per_device_condition() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-db-last-seen-batch-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
+        db.insert_peer("111111111", b"uuid-a", b"pk", "{}")
+            .await
+            .unwrap();
+        db.insert_peer("222222222", b"uuid-b", b"pk", "{}")
+            .await
+            .unwrap();
+        let batch = vec![
+            ("111111111".to_owned(), 1000),
+            ("222222222".to_owned(), 1000),
+        ];
+        assert_eq!(db.touch_peers_last_seen(&batch).await.unwrap(), 2);
+        // Inside the interval only the device past its own bound is written.
+        let batch = vec![
+            ("111111111".to_owned(), 1010),
+            ("222222222".to_owned(), 1031),
+        ];
+        assert_eq!(db.touch_peers_last_seen(&batch).await.unwrap(), 1);
+        assert_eq!(
+            db.get_peer_record("111111111")
+                .await
+                .unwrap()
+                .unwrap()
+                .last_seen,
+            1000
+        );
+        assert_eq!(
+            db.get_peer_record("222222222")
+                .await
+                .unwrap()
+                .unwrap()
+                .last_seen,
+            1031
+        );
+        assert_eq!(db.touch_peers_last_seen(&[]).await.unwrap(), 0);
+        db.pool.close().await;
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
 
     #[test]
     fn test_insert() {

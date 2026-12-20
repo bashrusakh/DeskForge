@@ -146,9 +146,10 @@ impl Default for Peer {
 }
 
 /// How long a cached `status` marker may be reused before it is re-read from
-/// the database. Registration and admission paths refresh within this bound,
-/// so a persisted Disable or Enable is observed shortly after the change
-/// without one query per packet.
+/// the database. Admission paths (punch, relay) refresh within this bound, so
+/// a persisted Disable or Enable is observed shortly after the change without
+/// one query per packet. Pure presence paths (`online` listings, RegisterPeer)
+/// deliberately read the cached marker: they never decide admission.
 pub(crate) const STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
 /// `peer.status` mapping shared with the registration projections: NULL or
@@ -164,6 +165,46 @@ impl Peer {
 }
 
 pub(crate) type LockPeer = Arc<RwLock<Peer>>;
+
+/// Cadence of the batched `last_seen` flush. With the 30 s per-device write
+/// interval, a persisted `last_seen` is at most the write interval plus this
+/// flush interval behind a device that keeps registering, and a restart
+/// between two flushes loses at most that same window.
+pub(crate) const LAST_SEEN_FLUSH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Registrations whose `last_seen` is marked but not yet persisted. Bounded by
+/// the peer map cap: one entry per id, and a later mark overwrites the instant.
+#[derive(Default)]
+pub(crate) struct LastSeenPending {
+    entries: StdMutex<HashMap<String, i64>>,
+}
+
+impl LastSeenPending {
+    fn mark(&self, id: &str, now: i64) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        entries.insert(id.to_owned(), now);
+    }
+
+    /// Take the pending marks, leaving the map empty.
+    fn take(&self) -> Vec<(String, i64)> {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut *entries).into_iter().collect()
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len()
+    }
+}
 
 /// Why [`PeerMap::get_or`] could not hand out a registration slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +251,8 @@ pub(crate) struct PeerMap {
     /// Last full stale sweep, to keep sweeps at the cap from amplifying load.
     last_sweep: Arc<StdMutex<Option<Instant>>>,
     sweep_interval: Duration,
+    /// `last_seen` marks waiting for the next batched flush.
+    last_seen: Arc<LastSeenPending>,
     pub(crate) db: database::Database,
 }
 
@@ -271,6 +314,7 @@ impl PeerMap {
             max_registered_peers,
             last_sweep: Default::default(),
             sweep_interval: SWEEP_INTERVAL,
+            last_seen: Default::default(),
             db: database::Database::new(&db).await?,
         };
         Ok(pm)
@@ -297,6 +341,7 @@ impl PeerMap {
             last_sweep: Default::default(),
             // Tests must not depend on wall-clock time between operations.
             sweep_interval: Duration::ZERO,
+            last_seen: Default::default(),
             db,
         }
     }
@@ -436,48 +481,109 @@ impl PeerMap {
     /// Drop every cached registration carrying `guid` after its persisted row
     /// was deleted. A later registration for the same id starts from a fresh
     /// placeholder instead of inheriting the deleted identity.
+    ///
+    /// Removal is best-effort, not a barrier. The peer locks are inspected
+    /// before the map write lock is taken, and the map lock is never held
+    /// across a peer lock wait: a registration holding its peer lock across a
+    /// database write cannot stall every other map operation here. An entry
+    /// whose peer lock is held, or has a queued writer, is skipped by
+    /// `try_read` and stays cached, so a deleted registration can remain in
+    /// the map until its lease expires. That is bounded: once
+    /// [`REG_TIMEOUT_MS`] has passed since its last registration, admission
+    /// treats it as offline, the sweep may evict it, and the next registration
+    /// for the id reconciles it against the persisted row instead of
+    /// resurrecting the deleted identity.
     pub(crate) async fn remove_cached_by_guid(&self, guid: &[u8]) {
-        let mut map = self.map.write().await;
+        let candidates: Vec<(String, LockPeer)> = {
+            let map = self.map.read().await;
+            map.iter()
+                .map(|(id, peer)| (id.clone(), peer.clone()))
+                .collect()
+        };
         let mut stale = Vec::new();
-        for (id, peer) in map.iter() {
+        for (id, peer) in candidates {
             if peer.read().await.guid == guid {
-                stale.push(id.clone());
+                stale.push((id, peer));
             }
         }
-        for id in stale {
-            map.remove(&id);
+        if stale.is_empty() {
+            return;
+        }
+        let mut map = self.map.write().await;
+        for (id, peer) in stale {
+            // Re-check the entry is still the one inspected, then confirm the
+            // GUID under its lock without waiting (the map lock is held).
+            if map.get(&id).map(|current| Arc::ptr_eq(current, &peer)) != Some(true) {
+                continue;
+            }
+            match peer.try_read() {
+                Ok(current) if current.guid == guid => {
+                    map.remove(&id);
+                }
+                _ => {}
+            }
         }
     }
 
-    /// Record `last_seen` for a persisted registration at the current time.
-    /// The caller holds the peer write lock.
-    pub(crate) async fn touch_last_seen(&self, id: &str, peer: &mut Peer) -> bool {
+    /// Mark `last_seen` for a persisted registration at the current time.
+    /// The caller holds the peer write lock; this only touches memory, the
+    /// next [`PeerMap::flush_last_seen`] persists the marks in one batch.
+    pub(crate) fn touch_last_seen(&self, id: &str, peer: &mut Peer) -> bool {
         self.touch_last_seen_at(id, peer, hbb_common::get_time() / 1000)
-            .await
     }
 
-    /// Record `last_seen` for a persisted registration at `now` (unix
-    /// seconds). The database statement is conditional, so this writes at most
-    /// once per [`database::LAST_SEEN_WRITE_INTERVAL_SECONDS`] per device; the
-    /// cached instant only avoids running it per packet. Returns whether the
-    /// row was written.
-    pub(crate) async fn touch_last_seen_at(&self, id: &str, peer: &mut Peer, now: i64) -> bool {
+    /// Mark `last_seen` for a persisted registration at `now` (unix seconds).
+    /// The persisted value is written at most once per
+    /// [`database::LAST_SEEN_WRITE_INTERVAL_SECONDS`] per device (the database
+    /// statement also enforces that condition), and the mark is flushed within
+    /// [`LAST_SEEN_FLUSH_INTERVAL`]. Returns whether a mark was queued.
+    pub(crate) fn touch_last_seen_at(&self, id: &str, peer: &mut Peer, now: i64) -> bool {
         if peer.guid.is_empty()
             || peer.last_seen_written.elapsed()
                 < Duration::from_secs(database::LAST_SEEN_WRITE_INTERVAL_SECONDS as u64)
         {
             return false;
         }
-        // Advance before the write so a failing database is retried at the
-        // same bounded rate instead of on every packet.
+        // Advance before queuing so a failing database is retried at the same
+        // bounded rate instead of on every packet.
         peer.last_seen_written = Instant::now();
-        match self.db.touch_peer_last_seen(id, now).await {
+        self.last_seen.mark(id, now);
+        true
+    }
+
+    /// Persist the queued `last_seen` marks in as few transactions as their
+    /// count requires. Returns the number of rows actually written. A failed
+    /// flush drops the batch and is logged: the next mark for a device comes
+    /// after the write interval, exactly like the synchronous path's retry.
+    pub(crate) async fn flush_last_seen(&self) -> usize {
+        let batch = self.last_seen.take();
+        if batch.is_empty() {
+            return 0;
+        }
+        match self.db.touch_peers_last_seen(&batch).await {
             Ok(written) => written,
             Err(err) => {
-                log::error!("db.touch_peer_last_seen({}) failed: {}", id, err);
-                false
+                log::error!(
+                    "db.touch_peers_last_seen failed for {} registrations: {}",
+                    batch.len(),
+                    err
+                );
+                0
             }
         }
+    }
+
+    /// Flush queued `last_seen` marks once per [`LAST_SEEN_FLUSH_INTERVAL`] on
+    /// a background task, off the rendezvous loop.
+    pub(crate) fn spawn_last_seen_flusher(&self) {
+        let pm = self.clone();
+        hbb_common::tokio::spawn(async move {
+            let mut timer = hbb_common::tokio::time::interval(LAST_SEEN_FLUSH_INTERVAL);
+            loop {
+                timer.tick().await;
+                pm.flush_last_seen().await;
+            }
+        });
     }
 
     /// Insert a new registration for `id` and publish it in memory. The
@@ -513,7 +619,7 @@ impl PeerMap {
                 w.info = info;
                 w.socket_addr = addr;
                 w.last_reg_time = Instant::now();
-                self.touch_last_seen(id, w).await;
+                self.touch_last_seen(id, w);
                 OK
             }
             Ok(database::InsertPeerOutcome::IdExists) => {
@@ -704,7 +810,7 @@ impl PeerMap {
                 w.info = info;
                 w.socket_addr = addr;
                 w.last_reg_time = Instant::now();
-                self.touch_last_seen(&id, &mut w).await;
+                self.touch_last_seen(&id, &mut w);
                 OK
             }
             Ok(database::UpdatePkOutcome::NotFound) => {
@@ -1988,59 +2094,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn last_seen_is_written_on_registration_paths_and_bounded() {
+    async fn last_seen_is_marked_on_registration_paths_and_flushed_in_a_batch() {
         let (pm, path) = test_peer_map().await;
         let uuid = Bytes::from_static(b"uuid-a");
         let pk = Bytes::from_static(b"pk");
         register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        // Registration only marks; the batched flush persists it.
+        assert_eq!(pm.flush_last_seen().await, 1);
         let stored = stored_last_seen(&pm).await;
         assert!(stored > 0);
 
-        // The cached instant keeps a second registration from running the
-        // statement at all.
+        // The cached instant keeps a second registration from queuing a mark.
         let peer = pm.get_in_memory("123456789").await.unwrap();
         {
             let mut p = peer.write().await;
-            assert!(
-                !pm.touch_last_seen_at("123456789", &mut p, stored + 31)
-                    .await
-            );
+            assert!(!pm.touch_last_seen_at("123456789", &mut p, stored + 31));
         }
+        assert_eq!(pm.flush_last_seen().await, 0);
         assert_eq!(stored_last_seen(&pm).await, stored);
 
-        // The database condition bounds the write even when the cached
-        // instant is old: inside the interval nothing is written ...
+        // The database condition bounds the write even when a mark is queued:
+        // inside the interval the flush writes nothing ...
         {
             let mut p = peer.write().await;
             p.last_seen_written = get_expired_time();
-            assert!(
-                !pm.touch_last_seen_at("123456789", &mut p, stored + 10)
-                    .await
-            );
+            assert!(pm.touch_last_seen_at("123456789", &mut p, stored + 10));
         }
+        assert_eq!(pm.flush_last_seen().await, 0);
         assert_eq!(stored_last_seen(&pm).await, stored);
         // ... and past it the row is written once.
         {
             let mut p = peer.write().await;
             p.last_seen_written = get_expired_time();
-            assert!(
-                pm.touch_last_seen_at("123456789", &mut p, stored + 31)
-                    .await
-            );
+            assert!(pm.touch_last_seen_at("123456789", &mut p, stored + 31));
         }
+        assert_eq!(pm.flush_last_seen().await, 1);
         assert_eq!(stored_last_seen(&pm).await, stored + 31);
 
         // A placeholder has no persisted registration to touch.
         let placeholder = pm.get_or("987654321").await.unwrap();
         {
             let mut p = placeholder.write().await;
-            assert!(
-                !pm.touch_last_seen_at("987654321", &mut p, stored + 100)
-                    .await
-            );
+            assert!(!pm.touch_last_seen_at("987654321", &mut p, stored + 100));
         }
 
-        // The RegisterPk update path touches as well.
+        // The RegisterPk update path marks as well.
         pm.db
             .set_peer_last_seen_for_test("123456789", 0)
             .await
@@ -2062,8 +2160,107 @@ mod tests {
             .await,
             register_pk_response::Result::OK
         );
+        assert_eq!(pm.flush_last_seen().await, 1);
         assert!(stored_last_seen(&pm).await > 0);
         drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn one_flush_writes_every_marked_registration() {
+        let (pm, path) = test_peer_map().await;
+        let pk = Bytes::from_static(b"pk");
+        for id in ["111111111", "222222222", "333333333"] {
+            register(
+                &pm,
+                id,
+                &Bytes::from(id.as_bytes()),
+                &pk,
+                "127.0.0.1:1000",
+                "127.0.0.1",
+            )
+            .await;
+        }
+        assert_eq!(pm.last_seen.len(), 3);
+        // One transaction writes all three rows.
+        assert_eq!(pm.flush_last_seen().await, 3);
+        assert_eq!(pm.last_seen.len(), 0);
+        for id in ["111111111", "222222222", "333333333"] {
+            let record = pm.db.get_peer_record(id).await.unwrap().unwrap();
+            assert!(record.last_seen > 0, "{id} was not persisted");
+        }
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A flush that cannot reach the database drops its batch (the next mark
+    /// comes after the write interval) instead of retrying every second.
+    #[tokio::test]
+    async fn a_failed_flush_drops_the_batch_without_retrying() {
+        let (pm, path) = test_peer_map().await;
+        register(
+            &pm,
+            "123456789",
+            &Bytes::from_static(b"uuid-a"),
+            &Bytes::from_static(b"pk"),
+            "127.0.0.1:1000",
+            "127.0.0.1",
+        )
+        .await;
+        assert_eq!(pm.last_seen.len(), 1);
+        pm.db.close_for_test();
+        assert_eq!(pm.flush_last_seen().await, 0);
+        // Drained, not kept: no unbounded retry queue.
+        assert_eq!(pm.last_seen.len(), 0);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A restart between a mark and its flush loses at most the documented
+    /// window: the write interval plus one flush interval.
+    #[tokio::test]
+    async fn a_restart_between_flushes_loses_at_most_the_documented_window() {
+        let (pm, path) = test_peer_map().await;
+        register(
+            &pm,
+            "123456789",
+            &Bytes::from_static(b"uuid-a"),
+            &Bytes::from_static(b"pk"),
+            "127.0.0.1:1000",
+            "127.0.0.1",
+        )
+        .await;
+        assert_eq!(pm.flush_last_seen().await, 1);
+        let persisted = stored_last_seen(&pm).await;
+        let mark = persisted + database::LAST_SEEN_WRITE_INTERVAL_SECONDS;
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        {
+            let mut p = peer.write().await;
+            p.last_seen_written = get_expired_time();
+            assert!(pm.touch_last_seen_at("123456789", &mut p, mark));
+        }
+        // "Restart" before the flush: drop the pending batch and reopen the
+        // same database.
+        pm.db.pool.close().await;
+        drop(pm);
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        let after = db
+            .get_peer_record("123456789")
+            .await
+            .unwrap()
+            .unwrap()
+            .last_seen;
+        assert_eq!(after, persisted);
+        let window =
+            database::LAST_SEEN_WRITE_INTERVAL_SECONDS as u64 + LAST_SEEN_FLUSH_INTERVAL.as_secs();
+        assert!(
+            mark - after <= window as i64,
+            "lost {} s, more than the documented {window} s window",
+            mark - after
+        );
+        db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }
 

@@ -678,14 +678,30 @@ struct Attempt {
 struct AdmissionAttempts {
     entries: HashMap<u64, Attempt>,
     next_key: u64,
+    /// Last full expiry sweep, so per-event lookups do not each scan the map.
+    /// Every match still checks its own attempt's expiry: the sweep only
+    /// bounds memory.
+    last_purge: Option<Instant>,
 }
 
 impl AdmissionAttempts {
     fn purge(&mut self, now: Instant) {
+        self.last_purge = Some(now);
         self.entries.retain(|_, attempt| attempt.expires > now);
     }
 
+    fn purge_if_due(&mut self, now: Instant) {
+        if self
+            .last_purge
+            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.purge(now);
+    }
+
     fn record(&mut self, attempt: Attempt, now: Instant) {
+        // The growth point sweeps unconditionally; lookups are time-gated.
         self.purge(now);
         if self.entries.len() >= MAX_ATTEMPTS {
             if let Some(key) = self
@@ -712,10 +728,11 @@ impl AdmissionAttempts {
         target_guid: &[u8],
         now: Instant,
     ) -> bool {
-        self.purge(now);
+        self.purge_if_due(now);
         let controller = try_into_v4(controller);
         self.entries.values().any(|attempt| {
-            matches!(attempt.route, AdmissionRoute::Punch | AdmissionRoute::Local)
+            attempt.expires > now
+                && matches!(attempt.route, AdmissionRoute::Punch | AdmissionRoute::Local)
                 && try_into_v4(attempt.controller) == controller
                 && attempt.target_id == target_id
                 && (target_guid.is_empty() || attempt.target_guid == target_guid)
@@ -739,11 +756,12 @@ impl AdmissionAttempts {
         relay_uuid: &str,
         now: Instant,
     ) -> Option<Attempt> {
-        self.purge(now);
+        self.purge_if_due(now);
         let controller = try_into_v4(controller);
         let sender_ip = try_into_v4(sender).ip();
         let key = self.entries.iter().find_map(|(key, attempt)| {
-            (attempt.route == AdmissionRoute::Relay
+            (attempt.expires > now
+                && attempt.route == AdmissionRoute::Relay
                 && try_into_v4(attempt.controller) == controller
                 && try_into_v4(attempt.target_addr).ip() == sender_ip
                 && (target_id.is_empty() || attempt.target_id == target_id)
@@ -973,6 +991,9 @@ impl RendezvousServer {
             }
         );
         configure_limits();
+        // Persist `last_seen` marks in one batched transaction per second, off
+        // the rendezvous loop.
+        rs.pm.spawn_last_seen_flusher();
         // Reclaim expired IP tracking state even when traffic stops.
         tokio::spawn(async move {
             let mut timer = interval(Duration::from_secs(IP_TRACKING_SWEEP_SECS));
@@ -1884,12 +1905,15 @@ impl RendezvousServer {
     async fn update_addr(&mut self, id: String, socket_addr: SocketAddr) -> bool {
         let (request_pk, ip_change) = if let Some(old) = self.pm.get_in_memory(&id).await {
             let mut old = old.write().await;
-            // A persisted Disable/Enable must reach the cached registration
-            // within the bound, without a query per registration packet.
-            self.pm.refresh_status_locked(&id, &mut old).await;
+            // Presence is registration contact, not admission: this path reads
+            // no status marker, so it does not query the database for one.
+            // Admission paths (punch, relay) refresh a cached marker within
+            // its documented bound themselves.
             // A RegisterPeer is evidence the device is alive even when it is
             // disabled: presence is the registration contact, not admission.
-            self.pm.touch_last_seen(&id, &mut old).await;
+            // The mark is persisted by the batched background flush, never on
+            // this loop.
+            self.pm.touch_last_seen(&id, &mut old);
             let ip = socket_addr.ip();
             let ip_change = if old.socket_addr.port() != 0 {
                 ip != old.socket_addr.ip()
@@ -4349,7 +4373,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn register_peer_refreshes_status_within_the_bound() {
+    async fn admission_refreshes_status_within_the_bound_but_registration_contact_does_not() {
         use register_pk_response::Result::OK;
 
         let mut ts = test_server().await;
@@ -4373,17 +4397,15 @@ mod tests {
             .unwrap();
         expire_status_check(&ts.server, "123456789").await;
 
+        // RegisterPeer is presence only: it must not spend a database query
+        // on the status marker.
         ts.server.update_addr("123456789".to_owned(), addr).await;
+        let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
+        assert!(!peer.read().await.is_disabled());
 
-        assert!(ts
-            .server
-            .pm
-            .get_in_memory("123456789")
-            .await
-            .unwrap()
-            .read()
-            .await
-            .is_disabled());
+        // Admission re-reads within the bound and refuses the disabled peer.
+        assert!(ts.server.admitted_peer("123456789", true).await.is_none());
+        assert!(peer.read().await.is_disabled());
         assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 0);
     }
 
@@ -4419,15 +4441,14 @@ mod tests {
         let peer = ts.server.pm.get_in_memory("123456789").await.unwrap();
         {
             let mut p = peer.write().await;
-            p.status_checked = get_expired_time();
             p.last_seen_written = get_expired_time();
         }
 
         ts.server.update_addr("123456789".to_owned(), addr).await;
 
-        // Presence records contact with a disabled registration; admission
-        // still refuses it.
-        assert!(peer.read().await.is_disabled());
+        // Presence records contact with a disabled registration; the batched
+        // flush persists it, and admission still refuses it.
+        assert_eq!(ts.server.pm.flush_last_seen().await, 1);
         assert!(
             ts.server
                 .pm
@@ -4439,6 +4460,8 @@ mod tests {
                 .last_seen
                 > 0
         );
+        expire_status_check(&ts.server, "123456789").await;
+        assert!(ts.server.admitted_peer("123456789", true).await.is_none());
         assert_eq!(ts.server.pm.online_count(REG_TIMEOUT as u128).await, 0);
     }
 
@@ -6548,6 +6571,44 @@ mod tests {
             );
         }
         assert_eq!(attempts.entries.len(), MAX_ATTEMPTS);
+    }
+
+    /// A gated sweep may leave an expired attempt in the map for a moment; it
+    /// must still never authorize a reply.
+    #[tokio::test]
+    async fn an_expired_attempt_is_unmatched_before_the_gated_sweep_runs() {
+        let now = Instant::now();
+        let controller: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let target: SocketAddr = "127.0.0.2:5000".parse().unwrap();
+        let guid = vec![0xab; 16];
+        let mut attempts = AdmissionAttempts::default();
+        attempts.record(
+            Attempt {
+                controller,
+                target_id: "123456789".to_owned(),
+                target_guid: guid.clone(),
+                target_addr: target,
+                route: AdmissionRoute::Punch,
+                relay_uuid: String::new(),
+                relay_server: String::new(),
+                expires: now + ATTEMPT_TTL,
+            },
+            now,
+        );
+        for attempt in attempts.entries.values_mut() {
+            attempt.expires = now - Duration::from_millis(1);
+        }
+        // Inside the sweep interval: no purge, but the expiry check refuses.
+        assert!(!attempts.punch_matches(controller, "123456789", &guid, now));
+        assert_eq!(attempts.entries.len(), 1);
+        // After it the sweep reclaims the entry.
+        assert!(!attempts.punch_matches(
+            controller,
+            "123456789",
+            &guid,
+            now + Duration::from_secs(2)
+        ));
+        assert!(attempts.entries.is_empty());
     }
 
     #[tokio::test]
