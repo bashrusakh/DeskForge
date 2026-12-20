@@ -46,7 +46,7 @@ use crate::key_exchange;
 use crate::metrics::{self, MetricsConfig, Service};
 use crate::stun;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     sync::{Arc, Weak},
@@ -2196,16 +2196,35 @@ impl RendezvousServer {
     async fn check_ip_blocker(&self, ip: &str, id: &str) -> bool {
         let mut lock = IP_BLOCKER.lock().await;
         let now = Instant::now();
+        if let Some(old) = lock.get_mut(ip) {
+            return Self::check_ip_blocker_entry(
+                old,
+                id,
+                now,
+                self.ip_block_max_burst,
+                self.ip_block_max_ids,
+            );
+        }
         let old = lock
             .entry(ip.to_owned())
             .or_insert_with(|| ((0, now), (Default::default(), now)));
+        Self::check_ip_blocker_entry(old, id, now, self.ip_block_max_burst, self.ip_block_max_ids)
+    }
+
+    fn check_ip_blocker_entry(
+        old: &mut ((u32, Instant), (HashSet<String>, Instant)),
+        id: &str,
+        now: Instant,
+        max_burst: u32,
+        max_ids: usize,
+    ) -> bool {
         let counter = &mut old.0;
         if counter.1.elapsed().as_secs() > IP_BLOCK_DUR {
             counter.0 = 0;
         }
         // The limit is the number of registrations allowed, so the check
         // runs against the count already made.
-        if counter.0 >= self.ip_block_max_burst {
+        if counter.0 >= max_burst {
             return false;
         }
         counter.0 += 1;
@@ -2217,7 +2236,7 @@ impl RendezvousServer {
             counter.0.clear();
         }
         // Known IDs keep working at the limit; only new ones are refused.
-        if counter.0.len() >= self.ip_block_max_ids {
+        if counter.0.len() >= max_ids {
             return !is_new;
         }
         if is_new {
