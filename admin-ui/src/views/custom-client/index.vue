@@ -8,6 +8,10 @@
     <page-section class="mb-20 new-build" :title="T('NewBuild')" :subtitle="T('BuilderNewBuildHelp')">
       <el-form ref="formRef" :model="form" :rules="rules" :validate-on-rule-change="false" label-position="top" v-loading="submitting">
         <div ref="actionBarRef" class="builder-action-bar" role="region" :aria-label="T('BuilderBuildActions')">
+          <div class="builder-action-bar__actions">
+            <el-button type="primary" @click="submitBuild" :loading="submitting" :disabled="!versionsReady || (!!form.platform && !productionPlatformReady) || submitting || savingPreset || switchingPreset">{{ T('StartBuild') }}</el-button>
+            <el-button :disabled="submitting || savingPreset || switchingPreset" @click="requestResetForm">{{ T('Reset') }}</el-button>
+          </div>
           <div class="builder-action-bar__context">
             <span class="builder-action-bar__preset" :title="selectedPreset?.name || T('BuilderNoPreset')">{{ selectedPreset?.name || T('BuilderNoPreset') }}</span>
             <span v-if="dirty" class="builder-action-bar__dirty">
@@ -25,10 +29,6 @@
               {{ T('BuilderPlatformUnavailableShort') }}
             </span>
             <el-button v-if="['error', 'empty'].includes(versionsState)" @click="loadVersions">{{ T('Retry') }}</el-button>
-          </div>
-          <div class="builder-action-bar__actions">
-            <el-button :disabled="submitting || savingPreset || switchingPreset" @click="requestResetForm">{{ T('Reset') }}</el-button>
-            <el-button type="primary" @click="submitBuild" :loading="submitting" :disabled="!versionsReady || (!!form.platform && !productionPlatformReady) || submitting || savingPreset || switchingPreset">{{ T('StartBuild') }}</el-button>
           </div>
         </div>
         <el-form-item :label="T('LoadPreset')" class="preset-form-item">
@@ -58,7 +58,7 @@
                 <h2 class="builder-section-title">{{ T('BuilderSectionTarget') }}</h2>
               </template>
               <div class="builder-fields">
-                <el-form-item :label="T('Platform')" :for="fieldInputId('platform')" prop="platform" :error="serverFieldError('platform') || undefined">
+                <el-form-item class="builder-field--short" :label="T('Platform')" :for="fieldInputId('platform')" prop="platform" :error="serverFieldError('platform') || undefined">
                   <!--
                     Windows x64 and Linux x64 are validated end-to-end (GitHub Actions run
                     evidence). Android remains unavailable pending validation. 32-bit Windows
@@ -67,7 +67,6 @@
                   <el-tooltip :content="requiredMessage('platform')" :disabled="!isFieldInvalid('platform')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                     <el-select
                       v-model="form.platform"
-                      style="width:100%"
                       :id="fieldInputId('platform')"
                       :aria-required="isRequiredField('platform')"
                       :aria-invalid="isFieldInvalid('platform')"
@@ -88,11 +87,10 @@
                     {{ T('ProductionPlatformUnavailable') }}
                   </div>
                 </el-form-item>
-                <el-form-item :label="T('Version')" :for="fieldInputId('version')" prop="version" :error="serverFieldError('version') || undefined">
+                <el-form-item class="builder-field--short" :label="T('Version')" :for="fieldInputId('version')" prop="version" :error="serverFieldError('version') || undefined">
                   <el-tooltip :content="requiredMessage('version')" :disabled="!isFieldInvalid('version')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                     <el-select
                       v-model="form.version"
-                      style="width:100%"
                       :aria-busy="versionsState === 'loading'"
                       :id="fieldInputId('version')"
                       :aria-required="isRequiredField('version')"
@@ -360,10 +358,9 @@
                 <h2 class="builder-section-title">{{ T('BuilderSectionApproval') }}</h2>
               </template>
               <div class="builder-fields">
-                <el-form-item :label="T('PasswordApproveMode')" :for="fieldInputId('pass_approve_mode')" prop="pass_approve_mode" :error="serverFieldError('pass_approve_mode') || undefined">
+                <el-form-item class="builder-field--short" :label="T('PasswordApproveMode')" :for="fieldInputId('pass_approve_mode')" prop="pass_approve_mode" :error="serverFieldError('pass_approve_mode') || undefined">
                   <el-select
                     v-model="form.pass_approve_mode"
-                    style="width:100%"
                     :id="fieldInputId('pass_approve_mode')"
                     :aria-required="isRequiredField('pass_approve_mode')"
                     :aria-invalid="isFieldInvalid('pass_approve_mode')"
@@ -379,7 +376,7 @@
                     <span :id="fieldErrorId('pass_approve_mode')" aria-live="polite">{{ error }}</span>
                   </template>
                 </el-form-item>
-                <el-form-item class="builder-field--full" :label="T('PermanentPassword')" :for="fieldInputId('permanent_password')" prop="permanent_password" :error="serverFieldError('permanent_password') || undefined">
+                <el-form-item :label="T('PermanentPassword')" :for="fieldInputId('permanent_password')" prop="permanent_password" :error="serverFieldError('permanent_password') || undefined">
                   <el-tooltip :content="requiredMessage('permanent_password')" :disabled="!isFieldInvalid('permanent_password')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                     <el-input
                       v-model="form.permanent_password"
@@ -418,7 +415,7 @@
                     <span :id="fieldErrorId('permanent_password')" aria-live="polite">{{ error }}</span>
                   </template>
                 </el-form-item>
-                <el-form-item :label="T('Direction')" :for="fieldInputId('direction')">
+                <el-form-item class="builder-field--short" :label="T('Direction')" :for="fieldInputId('direction')">
                   <div class="builder-control-with-hint">
                     <el-select v-model="form.direction" :id="fieldInputId('direction')">
                       <el-option :label="T('IncomingOnly')" value="incoming" />
@@ -434,91 +431,72 @@
               <template #header>
                 <h2 class="builder-section-title">{{ T('BuilderSectionConnectionPolicy') }}</h2>
               </template>
-              <div class="builder-fields">
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('DenyLan') }}</span>
+              <settings-list>
+                <settings-row :label="T('DenyLan')">
                   <el-switch :aria-label="T('DenyLan')" :active-value="true" :inactive-value="false" v-model="form.deny_lan" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('EnableDirectIP') }}</span>
+                </settings-row>
+                <settings-row :label="T('EnableDirectIP')">
                   <el-switch :aria-label="T('EnableDirectIP')" :active-value="true" :inactive-value="false" v-model="form.enable_direct_ip" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('AutoClose') }}</span>
+                </settings-row>
+                <settings-row :label="T('AutoClose')">
                   <el-switch :aria-label="T('AutoClose')" :active-value="true" :inactive-value="false" v-model="form.auto_close" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">
-                    {{ T('HideConnectionManagement') }}
-                    <info-hint :label="T('HideConnectionManagement')">{{ T('HideConnectionManagementHint') }}</info-hint>
-                  </span>
+                </settings-row>
+                <settings-row :label="T('HideConnectionManagement')" :hint="T('HideConnectionManagementHint')">
                   <el-switch :aria-label="T('HideConnectionManagement')" :active-value="true" :inactive-value="false" v-model="form.hide_cm" @change="onHideConnectionManagementChange" />
-                </div>
-              </div>
+                </settings-row>
+              </settings-list>
             </form-section>
             <form-section>
               <template #header>
                 <h2 class="builder-section-title">{{ T('Permissions') }}</h2>
               </template>
               <div class="builder-fields">
-                <el-form-item :label="T('PermissionType')" :for="fieldInputId('permissions_type')">
-                  <el-select v-model="form.permissions_type" :id="fieldInputId('permissions_type')" style="width:100%">
+                <el-form-item class="builder-field--short" :label="T('PermissionType')" :for="fieldInputId('permissions_type')">
+                  <el-select v-model="form.permissions_type" :id="fieldInputId('permissions_type')">
                     <el-option :label="T('Custom')" value="custom" />
                     <el-option :label="T('FullAccess')" value="full" />
                     <el-option :label="T('ScreenShare')" value="view" />
                   </el-select>
                 </el-form-item>
               </div>
-              <div v-if="form.permissions_type === 'custom'" class="builder-fields">
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('Keyboard') }}</span>
+              <settings-list v-if="form.permissions_type === 'custom'">
+                <settings-row :label="T('Keyboard')">
                   <el-switch :aria-label="T('Keyboard')" :active-value="true" :inactive-value="false" v-model="form.enable_keyboard" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('Clipboard') }}</span>
+                </settings-row>
+                <settings-row :label="T('Clipboard')">
                   <el-switch :aria-label="T('Clipboard')" :active-value="true" :inactive-value="false" v-model="form.enable_clipboard" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('FileTransfer') }}</span>
+                </settings-row>
+                <settings-row :label="T('FileTransfer')">
                   <el-switch :aria-label="T('FileTransfer')" :active-value="true" :inactive-value="false" v-model="form.enable_file_transfer" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('Audio') }}</span>
+                </settings-row>
+                <settings-row :label="T('Audio')">
                   <el-switch :aria-label="T('Audio')" :active-value="true" :inactive-value="false" v-model="form.enable_audio" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('TCPTunneling') }}</span>
+                </settings-row>
+                <settings-row :label="T('TCPTunneling')">
                   <el-switch :aria-label="T('TCPTunneling')" :active-value="true" :inactive-value="false" v-model="form.enable_tcp" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('RemoteRestart') }}</span>
+                </settings-row>
+                <settings-row :label="T('RemoteRestart')">
                   <el-switch :aria-label="T('RemoteRestart')" :active-value="true" :inactive-value="false" v-model="form.enable_remote_restart" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('Recording') }}</span>
+                </settings-row>
+                <settings-row :label="T('Recording')">
                   <el-switch :aria-label="T('Recording')" :active-value="true" :inactive-value="false" v-model="form.enable_recording" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BlockingInput') }}</span>
+                </settings-row>
+                <settings-row :label="T('BlockingInput')">
                   <el-switch :aria-label="T('BlockingInput')" :active-value="true" :inactive-value="false" v-model="form.enable_blocking_input" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('RemoteModification') }}</span>
+                </settings-row>
+                <settings-row :label="T('RemoteModification')">
                   <el-switch :aria-label="T('RemoteModification')" :active-value="true" :inactive-value="false" v-model="form.enable_remote_modi" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('Printer') }}</span>
+                </settings-row>
+                <settings-row :label="T('Printer')">
                   <el-switch :aria-label="T('Printer')" :active-value="true" :inactive-value="false" v-model="form.enable_printer" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('Camera') }}</span>
+                </settings-row>
+                <settings-row :label="T('Camera')">
                   <el-switch :aria-label="T('Camera')" :active-value="true" :inactive-value="false" v-model="form.enable_camera" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('Terminal') }}</span>
+                </settings-row>
+                <settings-row :label="T('Terminal')">
                   <el-switch :aria-label="T('Terminal')" :active-value="true" :inactive-value="false" v-model="form.enable_terminal" />
-                </div>
-              </div>
+                </settings-row>
+              </settings-list>
             </form-section>
             <form-section>
               <template #header>
@@ -527,50 +505,30 @@
                   <p class="builder-subgroup-hint">{{ T('BuilderTransferDirectionHint') }}</p>
                 </div>
               </template>
-              <div class="builder-fields">
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">
-                    {{ T('BuilderOneWayClipboardRedirection') }}
-                    <info-hint :label="T('BuilderOneWayClipboardRedirection')">{{ T('BuilderOneWayClipboardRedirectionHint') }}</info-hint>
-                  </span>
+              <settings-list>
+                <settings-row :label="T('BuilderOneWayClipboardRedirection')" :hint="T('BuilderOneWayClipboardRedirectionHint')">
                   <el-switch :aria-label="T('BuilderOneWayClipboardRedirection')" :active-value="true" :inactive-value="false" v-model="form.one_way_clipboard_redirection" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">
-                    {{ T('BuilderOneWayFileTransfer') }}
-                    <info-hint :label="T('BuilderOneWayFileTransfer')">{{ T('BuilderOneWayFileTransferHint') }}</info-hint>
-                  </span>
+                </settings-row>
+                <settings-row :label="T('BuilderOneWayFileTransfer')" :hint="T('BuilderOneWayFileTransferHint')">
                   <el-switch :aria-label="T('BuilderOneWayFileTransfer')" :active-value="true" :inactive-value="false" v-model="form.one_way_file_transfer" />
-                </div>
-              </div>
+                </settings-row>
+              </settings-list>
             </form-section>
             <form-section>
               <template #header>
                 <h2 class="builder-section-title">{{ T('BuilderSectionAccessRestrictions') }}</h2>
               </template>
-              <div class="builder-fields">
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">
-                    {{ T('BuilderAllowLogonScreenPassword') }}
-                    <info-hint :label="T('BuilderAllowLogonScreenPassword')">{{ T('BuilderAllowLogonScreenPasswordHint') }}</info-hint>
-                  </span>
+              <settings-list>
+                <settings-row :label="T('BuilderAllowLogonScreenPassword')" :hint="T('BuilderAllowLogonScreenPasswordHint')">
                   <el-switch :aria-label="T('BuilderAllowLogonScreenPassword')" :active-value="true" :inactive-value="false" v-model="form.allow_logon_screen_password" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">
-                    {{ T('BuilderDisableChangeId') }}
-                    <info-hint :label="T('BuilderDisableChangeId')">{{ T('BuilderDisableChangeIdHint') }}</info-hint>
-                  </span>
+                </settings-row>
+                <settings-row :label="T('BuilderDisableChangeId')" :hint="T('BuilderDisableChangeIdHint')">
                   <el-switch :aria-label="T('BuilderDisableChangeId')" :active-value="true" :inactive-value="false" v-model="form.disable_change_id" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">
-                    {{ T('BuilderDisableChangePermanentPassword') }}
-                    <info-hint :label="T('BuilderDisableChangePermanentPassword')">{{ T('BuilderDisableChangePermanentPasswordHint') }}</info-hint>
-                  </span>
+                </settings-row>
+                <settings-row :label="T('BuilderDisableChangePermanentPassword')" :hint="T('BuilderDisableChangePermanentPasswordHint')">
                   <el-switch :aria-label="T('BuilderDisableChangePermanentPassword')" :active-value="true" :inactive-value="false" v-model="form.disable_change_permanent_password" />
-                </div>
-              </div>
+                </settings-row>
+              </settings-list>
             </form-section>
           </el-tab-pane>
 
@@ -580,44 +538,38 @@
                 <h2 class="builder-section-title">{{ T('BuilderSectionAppearance') }}</h2>
               </template>
               <div class="builder-fields">
-                <el-form-item :label="T('Theme')" :for="fieldInputId('theme')">
-                  <el-select v-model="form.theme" :id="fieldInputId('theme')" style="width:100%">
+                <el-form-item class="builder-field--short" :label="T('Theme')" :for="fieldInputId('theme')">
+                  <el-select v-model="form.theme" :id="fieldInputId('theme')">
                     <el-option :label="T('Light')" value="light" />
                     <el-option :label="T('Dark')" value="dark" />
                     <el-option :label="T('FollowSystem')" value="system" />
                   </el-select>
                 </el-form-item>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('RemoveWallpaper') }}</span>
-                  <el-switch :aria-label="T('RemoveWallpaper')" :active-value="true" :inactive-value="false" v-model="form.remove_wallpaper" />
-                </div>
               </div>
+              <settings-list>
+                <settings-row :label="T('RemoveWallpaper')">
+                  <el-switch :aria-label="T('RemoveWallpaper')" :active-value="true" :inactive-value="false" v-model="form.remove_wallpaper" />
+                </settings-row>
+              </settings-list>
             </form-section>
             <form-section>
               <template #header>
                 <h2 class="builder-section-title">{{ T('BuilderSectionMainWindow') }}</h2>
               </template>
-              <div class="builder-fields">
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BuilderHidePoweredBy') }}</span>
+              <settings-list>
+                <settings-row :label="T('BuilderHidePoweredBy')">
                   <el-switch :aria-label="T('BuilderHidePoweredBy')" :active-value="true" :inactive-value="false" v-model="form.hide_powered_by" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BuilderHideHelpCards') }}</span>
+                </settings-row>
+                <settings-row :label="T('BuilderHideHelpCards')">
                   <el-switch :aria-label="T('BuilderHideHelpCards')" :active-value="true" :inactive-value="false" v-model="form.hide_help_cards" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BuilderHideUsernameOnCard') }}</span>
+                </settings-row>
+                <settings-row :label="T('BuilderHideUsernameOnCard')">
                   <el-switch :aria-label="T('BuilderHideUsernameOnCard')" :active-value="true" :inactive-value="false" v-model="form.hide_username_on_card" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">
-                    {{ T('BuilderMainWindowAlwaysOnTop') }}
-                    <info-hint :label="T('BuilderMainWindowAlwaysOnTop')">{{ T('BuilderMainWindowAlwaysOnTopHint') }}</info-hint>
-                  </span>
+                </settings-row>
+                <settings-row :label="T('BuilderMainWindowAlwaysOnTop')" :hint="T('BuilderMainWindowAlwaysOnTopHint')">
                   <el-switch :aria-label="T('BuilderMainWindowAlwaysOnTop')" :active-value="true" :inactive-value="false" v-model="form.main_window_always_on_top" />
-                </div>
-              </div>
+                </settings-row>
+              </settings-list>
             </form-section>
             <form-section>
               <template #header>
@@ -626,74 +578,52 @@
                   <info-hint :label="T('BuilderGroupSettingsAccess')">{{ T('BuilderSettingsAccessHint') }}</info-hint>
                 </div>
               </template>
-              <div class="builder-fields">
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BuilderHideAccountPasswordLogin') }}</span>
+              <settings-list>
+                <settings-row :label="T('BuilderHideAccountPasswordLogin')">
                   <el-switch :aria-label="T('BuilderHideAccountPasswordLogin')" :active-value="true" :inactive-value="false" v-model="form.hide_account_password_login" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BuilderHideGeneralSettings') }}</span>
+                </settings-row>
+                <settings-row :label="T('BuilderHideGeneralSettings')">
                   <el-switch :aria-label="T('BuilderHideGeneralSettings')" :active-value="true" :inactive-value="false" v-model="form.hide_general_settings" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BuilderHideSecuritySettings') }}</span>
+                </settings-row>
+                <settings-row :label="T('BuilderHideSecuritySettings')">
                   <el-switch :aria-label="T('BuilderHideSecuritySettings')" :active-value="true" :inactive-value="false" v-model="form.hide_security_settings" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BuilderHideNetworkSettings') }}</span>
+                </settings-row>
+                <settings-row :label="T('BuilderHideNetworkSettings')">
                   <el-switch :aria-label="T('BuilderHideNetworkSettings')" :active-value="true" :inactive-value="false" v-model="form.hide_network_settings" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BuilderHideServerSettings') }}</span>
+                </settings-row>
+                <settings-row :label="T('BuilderHideServerSettings')">
                   <el-switch :aria-label="T('BuilderHideServerSettings')" :active-value="true" :inactive-value="false" v-model="form.hide_server_settings" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BuilderHideProxySettings') }}</span>
+                </settings-row>
+                <settings-row :label="T('BuilderHideProxySettings')">
                   <el-switch :aria-label="T('BuilderHideProxySettings')" :active-value="true" :inactive-value="false" v-model="form.hide_proxy_settings" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BuilderHideRemotePrinterSettings') }}</span>
+                </settings-row>
+                <settings-row :label="T('BuilderHideRemotePrinterSettings')">
                   <el-switch :aria-label="T('BuilderHideRemotePrinterSettings')" :active-value="true" :inactive-value="false" v-model="form.hide_remote_printer_settings" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">{{ T('BuilderHideWebsocketSettings') }}</span>
+                </settings-row>
+                <settings-row :label="T('BuilderHideWebsocketSettings')">
                   <el-switch :aria-label="T('BuilderHideWebsocketSettings')" :active-value="true" :inactive-value="false" v-model="form.hide_websocket_settings" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">
-                    {{ T('BuilderHideStopService') }}
-                    <info-hint :label="T('BuilderHideStopService')">{{ T('BuilderHideStopServiceHint') }}</info-hint>
-                  </span>
+                </settings-row>
+                <settings-row :label="T('BuilderHideStopService')" :hint="T('BuilderHideStopServiceHint')">
                   <el-switch :aria-label="T('BuilderHideStopService')" :active-value="true" :inactive-value="false" v-model="form.hide_stop_service" />
-                </div>
-              </div>
+                </settings-row>
+              </settings-list>
             </form-section>
             <form-section>
               <template #header>
                 <h2 class="builder-section-title">{{ T('BuilderSectionAdvanced') }}</h2>
               </template>
-              <div class="builder-fields">
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">
-                    {{ T('CycleMonitor') }}
-                    <info-hint :label="T('CycleMonitor')">{{ T('BuilderCycleMonitorHint') }}</info-hint>
-                  </span>
+              <settings-list>
+                <settings-row :label="T('CycleMonitor')" :hint="T('BuilderCycleMonitorHint')">
                   <el-switch :aria-label="T('CycleMonitor')" :active-value="true" :inactive-value="false" v-model="form.cycle_monitor" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">
-                    {{ T('XOffline') }}
-                    <info-hint :label="T('XOffline')">{{ T('BuilderXOfflineHint') }}</info-hint>
-                  </span>
+                </settings-row>
+                <settings-row :label="T('XOffline')" :hint="T('BuilderXOfflineHint')">
                   <el-switch :aria-label="T('XOffline')" :active-value="true" :inactive-value="false" v-model="form.x_offline" />
-                </div>
-                <div class="builder-setting-row">
-                  <span class="builder-setting-row__label">
-                    {{ T('RemoveNewVersionNotif') }}
-                    <info-hint :label="T('RemoveNewVersionNotif')">{{ T('BuilderUpdateNotificationHint') }}</info-hint>
-                  </span>
+                </settings-row>
+                <settings-row :label="T('RemoveNewVersionNotif')" :hint="T('BuilderUpdateNotificationHint')">
                   <el-switch :aria-label="T('RemoveNewVersionNotif')" :active-value="true" :inactive-value="false" v-model="form.remove_new_version_notif" />
-                </div>
+                </settings-row>
+              </settings-list>
+              <div class="builder-fields">
                 <el-form-item :label="T('AndroidAppId')" :for="fieldInputId('android_app_id')">
                   <div class="builder-control-with-hint">
                     <el-input v-model="form.android_app_id" :id="fieldInputId('android_app_id')" placeholder="com.carriez.flutter_hbb" />
@@ -915,6 +845,8 @@ import ImageAttachField from '@/components/ui/ImageAttachField.vue'
 import AppTabs from '@/components/ui/AppTabs.vue'
 import FormSection from '@/components/ui/FormSection.vue'
 import InfoHint from '@/components/ui/InfoHint.vue'
+import SettingsList from '@/components/ui/SettingsList.vue'
+import SettingsRow from '@/components/ui/SettingsRow.vue'
 
 // Версии загружаются с API (GET /admin/custom_build/versions) при монтировании.
 // Список формируется из GitHub-релизов форка с тегами offline-assets-*.
@@ -934,7 +866,7 @@ const extractApiError = (error, fallbackKey) => {
 
 export default defineComponent({
   name: 'CustomClientBuilds',
-  components: { PageHeader, PageSection, DataTable, RowActions, ImageAttachField, AppTabs, FormSection, InfoHint, InfoFilled, Key, Loading, Location },
+  components: { PageHeader, PageSection, DataTable, RowActions, ImageAttachField, AppTabs, FormSection, InfoHint, SettingsList, SettingsRow, InfoFilled, Key, Loading, Location },
   setup () {
     const formRef = ref(null)
     const actionBarRef = ref(null)
@@ -2198,8 +2130,7 @@ export default defineComponent({
 // header and action bar when scrolled into view (focus, Tab, scrollToField).
 // The bar height is measured live, so a wrapped bar at 400% zoom stays correct.
 .custom-client :deep(.new-build :is(input, select, textarea, button, a[href], [tabindex], [role='combobox'], [role='switch'], [role='tab'])),
-.custom-client :deep(.el-form-item),
-.builder-setting-row {
+.custom-client :deep(.el-form-item) {
   scroll-margin-top: calc(var(--app-header-height, 64px) + var(--builder-action-bar-height, 72px) + 16px);
 }
 
@@ -2207,17 +2138,40 @@ export default defineComponent({
   margin-bottom: 20px;
 }
 
-// Intrinsic responsive field grid; replaces the former el-row/el-col layout.
-// min() keeps a single usable column on narrow viewports.
+// Intrinsic responsive field grid for independent short fields only; settings
+// rows live in their own divided lists (UI-16/UI-17). min() keeps a single
+// usable column on narrow viewports.
 .builder-fields {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: 0 20px;
+  max-width: var(--measure-form);
 
   :deep(.el-input),
   :deep(.el-select) {
-    max-width: 520px;
+    max-width: var(--measure-form-control);
   }
+}
+
+// Short enumerations stay as narrow as their longest value (UIC-11) instead of
+// filling the grid cell.
+.builder-field--short :deep(.el-select) {
+  --el-select-width: max-content;
+  width: max-content;
+  min-width: min(12rem, 100%);
+  max-width: min(100%, var(--measure-form-control));
+}
+
+.builder-field--short :deep(.el-select__placeholder) {
+  position: static;
+  width: auto;
+  overflow: visible;
+  text-overflow: clip;
+  transform: none;
+}
+
+.builder-field--short :deep(.el-select__selected-item) {
+  white-space: nowrap;
 }
 
 // A field that owns a whole row: long inputs and the branding image editors.
@@ -2225,8 +2179,8 @@ export default defineComponent({
   grid-column: 1 / -1;
 }
 
-// Full-width rows are not re-capped by the generic 520px control limit, so the
-// branding image fields can use their 760px row.
+// Full-width rows are not re-capped by the generic control measure, so the
+// branding image fields can use their bounded row.
 .builder-field--full :deep(.el-input),
 .builder-field--full :deep(.el-select) {
   max-width: 100%;
@@ -2234,7 +2188,7 @@ export default defineComponent({
 
 // Branding image editors read as one-up rows with a bounded width.
 .builder-field--image {
-  max-width: 760px;
+  max-width: var(--measure-form);
 }
 
 // Sticky build action bar: stays at the top of the New Build card while the
@@ -2249,6 +2203,7 @@ export default defineComponent({
   align-items: center;
   gap: 8px 16px;
   min-height: 72px;
+  max-width: var(--measure-form);
   margin-bottom: 12px;
   padding: 8px 0;
   border-bottom: 1px solid var(--color-border);
@@ -2305,12 +2260,12 @@ export default defineComponent({
   margin-left: 0;
 }
 
+// Primary action stays at the start edge of the fields (UI-18).
 .builder-action-bar__actions {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
 }
 
 // Label stays on the form item; contextual help sits beside the control so it
@@ -2322,9 +2277,14 @@ export default defineComponent({
   width: 100%;
 }
 
-.builder-control-with-hint :deep(.el-input),
-.builder-control-with-hint :deep(.el-select) {
+.builder-control-with-hint :deep(.el-input) {
   flex: 1 1 auto;
+  min-width: 0;
+}
+
+// A short select keeps its content width so its hint stays beside it.
+.builder-control-with-hint :deep(.el-select) {
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -2332,26 +2292,6 @@ export default defineComponent({
 // next row down instead of overlapping it.
 .custom-client :deep(.el-form-item__error) {
   position: static;
-}
-
-// Label-left / control-right setting rows; the fixed label column is gone.
-.builder-setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  min-height: var(--control-size-default);
-  margin-bottom: 16px;
-}
-
-.builder-setting-row__label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  color: var(--color-text);
-  font-size: var(--font-size-body);
-  line-height: var(--line-height-body);
 }
 
 .builder-section-title {
@@ -2428,6 +2368,7 @@ export default defineComponent({
   gap: 8px;
   width: 100%;
   min-width: 0;
+  max-width: var(--measure-form);
 }
 
 .preset-select {

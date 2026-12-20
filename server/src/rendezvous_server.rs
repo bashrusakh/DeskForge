@@ -214,9 +214,10 @@ fn is_same_intranet(
 // Upper bound on UDP RegisterPk registrations in flight at once. Registrations
 // are short and mostly wait on SQLite, whose pool defaults to one connection
 // (MAX_DATABASE_CONNECTIONS), so a larger in-flight set only queues: 64 leaves
-// headroom for bursts while the IP limiter (30 registrations/min per IP) and
-// the database stay the real throughput limits. Over the bound the client is
-// answered immediately with TOO_FREQUENT instead of another queued task.
+// headroom for bursts while the IP limiter (MAX_REGISTER_BURST_PER_IP, 30 by
+// default, per IP) and the database stay the real throughput limits. Over the
+// bound the client is answered immediately with TOO_FREQUENT instead of
+// another queued task.
 const DEFAULT_MAX_CONCURRENT_REGISTRATIONS: usize = 64;
 const WS_RENDEZVOUS_QUEUE: usize = 32;
 const WS_RENDEZVOUS_SEND_TIMEOUT_MS: u64 = 3_000;
@@ -253,7 +254,6 @@ struct WebRtcRoute {
 
 type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
 type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
-/// Reply queue of a WebSocket connection; its task owns the writer.
 type WsRoute = mpsc::Sender<RendezvousMessage>;
 /// Native TCP signaling sink shared between its connection task and the
 /// rendezvous routes that answer it later.
@@ -1028,10 +1028,21 @@ impl RendezvousServer {
                                 ..Default::default()
                             });
                             if let Some(tx) = ws_tx {
-                                // The connection task keeps the writer and
-                                // drains the reply queue.
-                                self.publish_ws_route(addr, tx).await;
-                                return Self::send_to_sink(sink, msg_out).await;
+                                let Some(writer) = sink.as_ref() else {
+                                    return false;
+                                };
+                                self.ws_map
+                                    .lock()
+                                    .await
+                                    .insert(try_into_v4(addr), tx.clone());
+                                return matches!(
+                                    timeout(WS_RENDEZVOUS_SEND_TIMEOUT_MS, async {
+                                        let mut writer = writer.lock().await;
+                                        writer.send_checked(&msg_out).await
+                                    })
+                                    .await,
+                                    Ok(Ok(()))
+                                );
                             }
                             Self::send_to_sink(sink, msg_out).await;
                             return true;
@@ -1968,81 +1979,9 @@ impl RendezvousServer {
         if let Some(tx) = route {
             return Self::queue_to_ws(tx, msg, addr);
         }
-        let sink = self.tcp_punch.lock().await.remove(&try_into_v4(addr));
-        if let Some(sink) = sink {
-            if !Self::send_to_shared_sink(sink, msg).await {
-                bail!("native TCP signaling sink {addr} write failed");
-            }
-        }
+        let mut sink = self.tcp_punch.lock().await.remove(&try_into_v4(addr));
+        Self::send_to_sink(&mut sink, msg).await;
         Ok(())
-    }
-
-    /// Deliver to a retained signaling sink without consuming it: WebRTC
-    /// answers and trickled ICE must reuse the original connection.
-    async fn send_to_tcp_keep(&self, msg: RendezvousMessage, addr: SocketAddr) -> bool {
-        let key = try_into_v4(addr);
-        let route = self.ws_map.lock().await.get(&key).cloned();
-        if let Some(tx) = route {
-            return Self::queue_to_ws(tx, msg, addr).is_ok();
-        }
-        let sink = self.tcp_punch.lock().await.get(&key).cloned();
-        match sink {
-            Some(sink) => Self::send_to_shared_sink(sink, msg).await,
-            None => false,
-        }
-    }
-
-    /// Hand a WebRTC answer to its retained signaling writer from the UDP loop.
-    ///
-    /// The UDP loop is one task for the whole server, so it never awaits a
-    /// socket write: a peer that stops reading must not stall every peer. The
-    /// sink is taken without waiting and one bounded write is offloaded; a busy
-    /// sink already has a write in flight, so this answer is dropped with a log
-    /// instead of queueing work without limit.
-    async fn handoff_webrtc_answer(&self, msg: RendezvousMessage, addr: SocketAddr) {
-        let key = try_into_v4(addr);
-        let route = self.ws_map.lock().await.get(&key).cloned();
-        if let Some(tx) = route {
-            if let Err(err) = Self::queue_to_ws(tx, msg, addr) {
-                log::debug!("dropping WebRTC answer for {addr}: {err}");
-            }
-            return;
-        }
-        let sink = self.tcp_punch.lock().await.get(&key).cloned();
-        let Some(sink) = sink else {
-            log::debug!(
-                "dropping WebRTC answer for {addr} because its TCP signaling connection is gone"
-            );
-            return;
-        };
-        let mut sink = match sink.try_lock_owned() {
-            Ok(sink) => sink,
-            Err(_) => {
-                log::debug!(
-                    "dropping WebRTC answer for {addr}: a signaling write is still pending"
-                );
-                return;
-            }
-        };
-        tokio::spawn(async move {
-            match timeout(TCP_SIGNALING_SEND_TIMEOUT_MS, sink.send_checked(&msg)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(err)) => {
-                    log::debug!("dropping WebRTC answer for {addr}: signaling write failed: {err}")
-                }
-                Err(_) => {
-                    log::debug!("dropping WebRTC answer for {addr}: signaling write timed out")
-                }
-            }
-        });
-    }
-
-    async fn sink_is_encrypted(sink: &Option<SharedSink>) -> bool {
-        let Some(sink) = sink.as_ref() else {
-            return false;
-        };
-        let sink = sink.lock().await;
-        matches!(&*sink, Sink::Tss(stream) if stream.encrypt.is_some())
     }
 
     /// A WebSocket writer is owned by its connection task, so a peer response
@@ -2090,6 +2029,65 @@ impl RendezvousServer {
         drop(routes);
         self.tx.send(Data::Msg(msg.into(), addr))?;
         Ok(())
+    }
+
+    async fn send_to_tcp_keep(&self, msg: RendezvousMessage, addr: SocketAddr) -> bool {
+        let key = try_into_v4(addr);
+        let route = self.ws_map.lock().await.get(&key).cloned();
+        if let Some(tx) = route {
+            return Self::queue_to_ws(tx, msg, addr).is_ok();
+        }
+        let sink = self.tcp_punch.lock().await.get(&key).cloned();
+        match sink {
+            Some(sink) => Self::send_to_shared_sink(sink, msg).await,
+            None => false,
+        }
+    }
+
+    async fn handoff_webrtc_answer(&self, msg: RendezvousMessage, addr: SocketAddr) {
+        let key = try_into_v4(addr);
+        let route = self.ws_map.lock().await.get(&key).cloned();
+        if let Some(tx) = route {
+            if let Err(err) = Self::queue_to_ws(tx, msg, addr) {
+                log::debug!("dropping WebRTC answer for {addr}: {err}");
+            }
+            return;
+        }
+        let sink = self.tcp_punch.lock().await.get(&key).cloned();
+        let Some(sink) = sink else {
+            log::debug!(
+                "dropping WebRTC answer for {addr} because its TCP signaling connection is gone"
+            );
+            return;
+        };
+        let mut sink = match sink.try_lock_owned() {
+            Ok(sink) => sink,
+            Err(_) => {
+                log::debug!(
+                    "dropping WebRTC answer for {addr}: a signaling write is still pending"
+                );
+                return;
+            }
+        };
+        tokio::spawn(async move {
+            match timeout(TCP_SIGNALING_SEND_TIMEOUT_MS, sink.send_checked(&msg)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    log::debug!("dropping WebRTC answer for {addr}: signaling write failed: {err}")
+                }
+                Err(_) => {
+                    log::debug!("dropping WebRTC answer for {addr}: signaling write timed out")
+                }
+            }
+        });
+    }
+
+    async fn sink_is_encrypted(sink: &Option<SharedSink>) -> bool {
+        let Some(sink) = sink.as_ref() else {
+            return false;
+        };
+        let sink = sink.lock().await;
+        matches!(&*sink, Sink::Tss(stream) if stream.encrypt.is_some())
     }
 
     #[inline]
@@ -6238,6 +6236,22 @@ mod tests {
         ));
     }
 
+    /// Restores `ALWAYS_USE_RELAY` on drop, so a panic cannot leak the
+    /// process-global flag into other tests.
+    struct AlwaysUseRelayGuard(bool);
+
+    impl AlwaysUseRelayGuard {
+        fn set(value: bool) -> Self {
+            Self(ALWAYS_USE_RELAY.swap(value, Ordering::SeqCst))
+        }
+    }
+
+    impl Drop for AlwaysUseRelayGuard {
+        fn drop(&mut self) {
+            ALWAYS_USE_RELAY.store(self.0, Ordering::SeqCst);
+        }
+    }
+
     #[tokio::test]
     async fn punch_hole_request_honors_forced_relay() {
         let path = temp_db_path("forced-relay");
@@ -6284,11 +6298,12 @@ mod tests {
         }
 
         // ALWAYS_USE_RELAY takes the same path.
-        ALWAYS_USE_RELAY.store(true, Ordering::SeqCst);
-        let result = server
-            .handle_punch_hole_request(addr, request(false), "", false, false)
-            .await;
-        ALWAYS_USE_RELAY.store(false, Ordering::SeqCst);
+        let result = {
+            let _guard = AlwaysUseRelayGuard::set(true);
+            server
+                .handle_punch_hole_request(addr, request(false), "", false, false)
+                .await
+        };
         let (msg, _) = result.unwrap();
         assert!(matches!(
             msg.union,
