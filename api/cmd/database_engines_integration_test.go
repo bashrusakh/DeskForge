@@ -348,6 +348,82 @@ func TestDatabaseEnginesBoundedQueries(t *testing.T) {
 					t.Fatalf("%s rows after retention = %d, want %d (old rows purged, recent and cutoff kept)", label, count, check.want)
 				}
 			}
+
+			// Peer projection sync: the batched presence write is a CASE over
+			// row_id, so it must produce the changed values on every engine.
+			// Several rows with distinct expected values (both directions of
+			// the online flag) make a mis-paired CASE branch fail, which one
+			// row could not.
+			presenceChecks := []struct {
+				id     string
+				guid   string
+				uuid   string
+				online bool
+				seen   int64
+			}{
+				{id: "sync-peer-a", guid: fmt.Sprintf("%032x", 0x51), uuid: fmt.Sprintf("%032x", 0x1501), online: true, seen: 42},
+				{id: "sync-peer-b", guid: fmt.Sprintf("%032x", 0x52), uuid: fmt.Sprintf("%032x", 0x1502), online: false, seen: 7},
+				{id: "sync-peer-c", guid: fmt.Sprintf("%032x", 0x53), uuid: fmt.Sprintf("%032x", 0x1503), online: true, seen: 1_700_000_123},
+			}
+			registrations := make(engineRegistrationSource, 0, len(presenceChecks))
+			for _, check := range presenceChecks {
+				guid := check.guid
+				peer := model.Peer{
+					Id: check.id, Uuid: check.uuid,
+					Guid: &guid, MatchState: model.PeerMatchStateMatched,
+					// Opposite of the registration so every row changes.
+					HbbsOnline: !check.online,
+					HbbsStatus: statusPtr(0), HbbsStatusAt: 1_700_000_000,
+				}
+				if err := db.Create(&peer).Error; err != nil {
+					t.Fatalf("seed sync peer %s: %v", check.id, err)
+				}
+				registrations = append(registrations, service.PeerRegistration{
+					Guid: check.guid, Id: check.id, Uuid: check.uuid,
+					Online: check.online, LastSeen: check.seen,
+				})
+			}
+			report, err := service.SyncPeerProjection(db, registrations)
+			if err != nil {
+				t.Fatalf("peer projection sync: %v", err)
+			}
+			if report.Presence != len(presenceChecks) || report.Updated != 0 {
+				t.Fatalf("sync report = %+v, want %d batched presence changes", report, len(presenceChecks))
+			}
+			for _, check := range presenceChecks {
+				var saved model.Peer
+				if err := db.Where("id = ?", check.id).First(&saved).Error; err != nil {
+					t.Fatalf("reload sync peer %s: %v", check.id, err)
+				}
+				if saved.LastHbbsSeen != check.seen || saved.HbbsOnline != check.online {
+					t.Fatalf(
+						"peer %s presence = seen %d online %v, want the batched values %d/%v",
+						check.id, saved.LastHbbsSeen, saved.HbbsOnline, check.seen, check.online,
+					)
+				}
+			}
 		})
 	}
+}
+
+// engineRegistrationSource is the minimal RegistrationSource and
+// RegistrationLookup the cross-engine sync check needs.
+type engineRegistrationSource []service.PeerRegistration
+
+func (s engineRegistrationSource) ListRegistrations() ([]service.PeerRegistration, error) {
+	return s, nil
+}
+
+func (s engineRegistrationSource) GetRegistration(guid string) (*service.PeerRegistration, error) {
+	for _, registration := range s {
+		if registration.Guid == guid {
+			found := registration
+			return &found, nil
+		}
+	}
+	return nil, service.ErrPeerNotFound
+}
+
+func statusPtr(status int) *int {
+	return &status
 }

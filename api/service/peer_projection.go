@@ -305,7 +305,9 @@ func peerAssignmentState(row model.Peer) int {
 // forEachPeerProjectionBatch streams peers ordered by row_id in bounded
 // batches. The callback must not change row_id; projection writes do not, so
 // the cursor stays stable. The selected columns are the ones the projection
-// and the ongoing sync classify and preserve.
+// and the ongoing sync classify and preserve. A short page ends the stream
+// without one more empty read; a row inserted concurrently beyond the cursor
+// is left to the next run, as it was when the stream ended on an empty page.
 func forEachPeerProjectionBatch(db *gorm.DB, visit func([]model.Peer) error) error {
 	lastRowId := uint(0)
 	for {
@@ -326,6 +328,9 @@ func forEachPeerProjectionBatch(db *gorm.DB, visit func([]model.Peer) error) err
 		}
 		if err := visit(rows); err != nil {
 			return err
+		}
+		if len(rows) < peerProjectionBatchSize {
+			return nil
 		}
 		lastRowId = rows[len(rows)-1].RowId
 	}

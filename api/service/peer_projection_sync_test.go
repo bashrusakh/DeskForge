@@ -613,11 +613,12 @@ func TestSyncPeerProjectionRetriesConcurrentInsert(t *testing.T) {
 	db := newPeerProjectionDB(t)
 	registration := PeerRegistration{Guid: projectionGuid(0x6b), Id: "100", Uuid: projectionHexUuid(71)}
 	// Simulate a concurrent writer that inserts the same unique GUID after
-	// this sync's lookup missed it but before its own insert: the first
-	// create must fail and the update must be retried.
+	// this sync's table pass read its page but before its own insert: the
+	// first create must fail on the unique GUID and the update must be retried
+	// against the conflicting row.
 	fired := false
 	if err := db.Callback().Query().After("gorm:query").Register("test:simulate_concurrent_insert", func(tx *gorm.DB) {
-		if fired || !strings.Contains(tx.Statement.SQL.String(), "WHERE guid = ") {
+		if fired || !strings.Contains(tx.Statement.SQL.String(), "WHERE row_id > ") {
 			return
 		}
 		fired = true
@@ -920,5 +921,198 @@ func TestSyncPeerProjectionReport(t *testing.T) {
 		if strings.Contains(report.Log, value) {
 			t.Fatalf("log leaks a registration value: %q", report.Log)
 		}
+	}
+}
+
+// countPeerSelects registers a counter for SELECT statements on the peers
+// table and returns a reader for it.
+func countPeerSelects(t *testing.T, db *gorm.DB) func() int {
+	t.Helper()
+	selects := 0
+	if err := db.Callback().Query().Before("gorm:query").Register("test:count_peer_selects", func(tx *gorm.DB) {
+		table := tx.Statement.Table
+		if tx.Statement.Schema != nil {
+			table = tx.Statement.Schema.Table
+		}
+		if table == "peers" {
+			selects++
+		}
+	}); err != nil {
+		t.Fatalf("register select counter: %v", err)
+	}
+	return func() int { return selects }
+}
+
+// countingRegistrationSource is pageable and can confirm a point read. It
+// counts both surfaces so a test can prove how many HBBS commands one sync
+// spent.
+type countingRegistrationSource struct {
+	registrations []PeerRegistration
+	pages         int
+	pointReads    int
+}
+
+func (c *countingRegistrationSource) ListRegistrations() ([]PeerRegistration, error) {
+	return nil, errors.New("ListRegistrations must not be called for a pageable source")
+}
+
+func (c *countingRegistrationSource) listRegistrationPage(offset, limit int) (*PeerRegistrationPage, error) {
+	c.pages++
+	end := offset + limit
+	if end > len(c.registrations) {
+		end = len(c.registrations)
+	}
+	items := []PeerRegistration{}
+	if offset < len(c.registrations) {
+		items = c.registrations[offset:end]
+	}
+	return &PeerRegistrationPage{Total: len(c.registrations), Offset: offset, Limit: limit, Items: items}, nil
+}
+
+func (c *countingRegistrationSource) GetRegistration(guid string) (*PeerRegistration, error) {
+	c.pointReads++
+	for _, registration := range c.registrations {
+		if registration.Guid == guid {
+			found := registration
+			return &found, nil
+		}
+	}
+	return nil, ErrPeerNotFound
+}
+
+// projectionScaleFixtures builds total distinct registrations and the matching
+// pre-projected API rows. Every row carries a confirmed enabled status and the
+// presence baseline (offline, last_hbbs_seen 0) so a run writes only what the
+// test changes.
+func projectionScaleFixtures(t *testing.T, db *gorm.DB, total int, lastSeen func(i int) int64) []PeerRegistration {
+	t.Helper()
+	registrations := make([]PeerRegistration, 0, total)
+	rows := make([]*model.Peer, 0, total)
+	for i := 0; i < total; i++ {
+		guid := fmt.Sprintf("%032x", i+1)
+		uuid := projectionHexUuid(byte(i % 200))
+		id := fmt.Sprintf("id-%d", i)
+		seen := int64(0)
+		if lastSeen != nil {
+			seen = lastSeen(i)
+		}
+		registrations = append(registrations, PeerRegistration{Guid: guid, Id: id, Uuid: uuid, LastSeen: seen})
+		rows = append(rows, &model.Peer{
+			Id: id, Uuid: uuid, Guid: guidPtr(guid),
+			MatchState: model.PeerMatchStateMatched,
+			HbbsStatus: statusPtr(0), HbbsStatusAt: testPeerSnapshot,
+		})
+	}
+	if err := db.CreateInBatches(rows, peerProjectionBatchSize).Error; err != nil {
+		t.Fatalf("seed %d peers: %v", total, err)
+	}
+	return registrations
+}
+
+// streamSelects is the number of bounded SELECTs one stream of total rows
+// needs: a short page ends the stream, an exact multiple needs one empty page.
+func streamSelects(total int) int {
+	if total == 0 || total%peerProjectionBatchSize == 0 {
+		return total/peerProjectionBatchSize + 1
+	}
+	return (total + peerProjectionBatchSize - 1) / peerProjectionBatchSize
+}
+
+// One sync reads the API peer table once, in bounded pages, instead of one
+// SELECT per registration, and spends exactly one peer-list command per HBBS
+// page.
+func TestSyncPeerProjectionReadsInBatches(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	const total = 1200 // three read batches of 500, twelve HBBS pages of 100
+	registrations := projectionScaleFixtures(t, db, total, nil)
+	source := &countingRegistrationSource{registrations: registrations}
+	selects := countPeerSelects(t, db)
+	report := runPeerSync(t, db, source)
+
+	if want := (total + peerRegistrationPageSize - 1) / peerRegistrationPageSize; source.pages != want {
+		t.Fatalf("peer-list pages = %d, want %d", source.pages, want)
+	}
+	if source.pointReads != 0 {
+		t.Fatalf("point reads = %d, want none when every row is in the snapshot", source.pointReads)
+	}
+	if want := streamSelects(total); selects() != want {
+		t.Fatalf("peer SELECTs = %d, want %d (one pass, not one per registration)", selects(), want)
+	}
+	if report.Unchanged != total ||
+		report.Created+report.Updated+report.Gone+report.Presence != 0 {
+		t.Fatalf("report = %+v, want every row unchanged", report)
+	}
+}
+
+// Presence changes are written by one statement per bounded chunk, not one
+// UPDATE per row, and a repeated run at the same snapshot writes nothing.
+func TestSyncPeerProjectionBatchesPresenceWrites(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	const total = 600 // two chunks of peerProjectionBatchSize
+	registrations := projectionScaleFixtures(t, db, total, func(i int) int64 { return int64(i + 1) })
+	for i := range registrations {
+		registrations[i].Online = true
+	}
+	writes := countPeerWrites(t, db)
+	report := runPeerSync(t, db, fakeRegistrationSource{registrations: registrations})
+	if report.Presence != total || report.Updated != 0 || report.Created != 0 || report.Gone != 0 {
+		t.Fatalf("report = %+v, want %d batched presence changes", report, total)
+	}
+	if _, updates := writes(); updates != 2 {
+		t.Fatalf("peer UPDATE statements = %d, want 2 batches for %d changed rows", updates, total)
+	}
+	// Reload every row, not just the first: each chunk's CASE pairs each
+	// row_id with its own values, so a mis-paired branch would pass a
+	// first-row-only check. Expected values are unique per row.
+	var saved []model.Peer
+	if err := db.Order("row_id").Find(&saved).Error; err != nil {
+		t.Fatalf("load peers: %v", err)
+	}
+	if len(saved) != total {
+		t.Fatalf("rows = %d, want %d", len(saved), total)
+	}
+	wantSeen := make(map[string]int64, len(registrations))
+	for _, registration := range registrations {
+		wantSeen[registration.Id] = registration.LastSeen
+	}
+	for _, row := range saved {
+		seen, ok := wantSeen[row.Id]
+		if !ok || row.LastHbbsSeen != seen || !row.HbbsOnline {
+			t.Fatalf("row %s presence = seen %d online %v, want %d/true", row.Id, row.LastHbbsSeen, row.HbbsOnline, seen)
+		}
+	}
+
+	_, before := writes()
+	second := runPeerSync(t, db, fakeRegistrationSource{registrations: registrations})
+	if _, after := writes(); after != before || second.Presence != 0 {
+		t.Fatalf("second run wrote presence again: report = %+v, updates %d -> %d", second, before, after)
+	}
+}
+
+// Ten thousand devices is the sizing target: one tick spends 100 peer-list
+// pages, reads the peer table in bounded pages (one empty page extra on an
+// exact multiple) and writes the changed presence as one statement per
+// 500-row page that has changes, not one per device.
+func TestSyncPeerProjectionTenThousandDevices(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	const total = 10000
+	registrations := projectionScaleFixtures(t, db, total, func(i int) int64 { return int64(i + 1) })
+	source := &countingRegistrationSource{registrations: registrations}
+	selects := countPeerSelects(t, db)
+	writes := countPeerWrites(t, db)
+	report := runPeerSync(t, db, source)
+
+	if want := (total + peerRegistrationPageSize - 1) / peerRegistrationPageSize; source.pages != want {
+		t.Fatalf("peer-list pages = %d, want %d", source.pages, want)
+	}
+	if want := streamSelects(total); selects() != want {
+		t.Fatalf("peer SELECTs = %d, want %d", selects(), want)
+	}
+	wantUpdates := (total + peerProjectionBatchSize - 1) / peerProjectionBatchSize
+	if _, updates := writes(); updates != wantUpdates {
+		t.Fatalf("peer UPDATE statements = %d, want %d batched presence statements", updates, wantUpdates)
+	}
+	if report.Presence != total || report.Unchanged != 0 {
+		t.Fatalf("report = %+v, want every presence row batched", report)
 	}
 }

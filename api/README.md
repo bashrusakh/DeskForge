@@ -436,10 +436,14 @@ The projection sync keeps one singleton snapshot record (`presence_snapshots`
 row 1, `synced_at`) and only `hbbs_online`, `last_hbbs_seen` and the registration
 status projection (`hbbs_status`, `hbbs_status_at`) on each peer row. It updates
 the singleton once per complete run and writes a peer row only when one of
-those values needs confirmation, so a steady-state tick writes zero peer rows
-and one singleton update. `hbbs_status` is NULL when unknown, 0 when enabled and
-1 when disabled: clients must treat NULL or `hbbs_status_at = 0` as unknown,
-never as enabled. The status and its confirming instant are written together
+those values needs confirmation. HBBS advances `last_seen` for online
+registrations, so a steady-state tick normally does change presence: roughly a
+third of the rows get a new `last_hbbs_seen` every 10 s. Those changes are
+written in batched statements (one per 500-row page that has changes, so about
+20 per tick at 10k devices), never one UPDATE per device; identity and status
+columns are written only when they actually change. `hbbs_status` is NULL
+when unknown, 0 when enabled and 1 when disabled: clients must treat NULL or
+`hbbs_status_at = 0` as unknown, never as enabled. The status and its confirming instant are written together
 when the marker was unknown or changed, and never over a status confirmed at or
 after the snapshot instant (`hbbs_status_at > snapshot`). Every row's staleness
 follows the singleton, not the row: one old snapshot makes the whole catalog
@@ -878,7 +882,11 @@ shift a window; affected rows are only quarantined, never falsely matched.
 `assignment_state` is 0 = none (no assigned user), 1 = unverified legacy assignment
 (not a permission), 2 = verified (only an explicit authoritative action sets it).
 After startup the projection is synchronized from HBBS every 10 seconds, so the
-catalog projection may lag HBBS by up to one interval. The sync stores `uuid` in
+catalog projection may lag HBBS by up to one interval. One tick reads the API
+peer table once, in bounded pages, and resolves each row against the single
+in-memory HBBS snapshot (no query per registration); changed presence columns
+of a page are written as one batched statement per 500 rows. The sync stores
+`uuid` in
 the client JSON representation (standard padded base64 of the UUID bytes, the
 same form `/api/sysinfo` and login store in `device_uuid`): HBBS hex is normalized
 only for comparison, an existing value whose bytes already agree is left

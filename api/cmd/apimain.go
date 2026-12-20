@@ -831,8 +831,10 @@ func syncPeerProjectionOnce() {
 		global.Logger.Error("peer projection sync failed", "error", err)
 		return
 	}
-	// A steady state tick performs one presence-snapshot update and no
-	// peer-row writes; keep it out of the info log.
+	// A steady-state tick always writes the presence-snapshot singleton and,
+	// for rows whose HBBS last_seen/online/status advanced, batches presence
+	// updates; that churn stays in the debug log. Creating, re-identifying or
+	// marking rows gone is worth an info line.
 	if report.Created+report.Updated+report.Gone > 0 {
 		global.Logger.Info("peer projection sync", "report", report.Log)
 		return

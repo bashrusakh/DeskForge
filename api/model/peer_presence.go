@@ -27,7 +27,8 @@ const PresenceSnapshotID uint = 1
 // only row: SyncedAt is the unix second of the last complete registration
 // snapshot applied by the projection sync, 0 before the first run. Presence is
 // classified against this one record, so every row's staleness follows the
-// snapshot, not the row; a steady-state sync updates only this row.
+// snapshot, not the row; a steady-state sync still writes this row once per
+// run and batches the per-row presence columns that changed.
 type PresenceSnapshot struct {
 	Id       uint  `json:"id" gorm:"primaryKey;autoIncrement:false"`
 	SyncedAt int64 `json:"synced_at" gorm:"not null;default:0"`

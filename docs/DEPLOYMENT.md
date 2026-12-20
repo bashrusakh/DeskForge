@@ -542,6 +542,49 @@ entries.
 These defaults are protective starting values, not final commercial quotas;
 tune them to the expected number of devices.
 
+### HBBS database
+
+HBBS keeps its peer registry in a file-backed SQLite database (`DB_URL`,
+default `db_v2.sqlite3`). It runs in WAL journal mode: while the server is
+running, `db_v2.sqlite3-wal` and `db_v2.sqlite3-shm` sit next to the main file
+and hold the newest committed registrations. A backup that copies only the
+main file can therefore miss recent writes. Stop the server and copy all
+three files together, or take a consistent copy of a live database with
+SQLite's backup API or `VACUUM INTO`. Checkpointing on close is best effort:
+another connection or reader can keep `-wal`/`-shm` present after shutdown,
+even when the main file was checkpointed. Durability is SQLite's
+`synchronous=FULL`; WAL is not an operator trade-off.
+
+`MAX_DATABASE_CONNECTIONS` (default 1) bounds the sqlx connection pool. WAL
+lets readers proceed while one writer commits, so a small value above 1 helps
+when many punch-hole lookups and registrations overlap; every connection keeps
+its own page cache, so keep it small.
+
+### Peer projection sync
+
+The API mirrors the HBBS registration table into its own peer rows every 10
+seconds. Only one tick runs at a time: a tick that is still running when the
+next one is due is skipped, never queued. A tick reads the whole HBBS
+registration list in pages of 100 over the loopback command port, then reads
+the API peer table once, in pages of 500, and resolves every row against that
+one in-memory snapshot. On a 10k-device install that is about 100 loopback
+`peer-list` commands and 21 peer-table reads per tick, instead of one query per
+registration.
+
+Steady-state writes are bounded. Identity, quarantine and HBBS status columns
+are written only for rows that change. `hbbs_online` and `last_hbbs_seen`
+follow HBBS, which advances `last_seen` for online devices at most every 30 s,
+and are flushed once per page of 500 rows as one batched statement per page
+that has any changed row: at 10k online devices about 3.3k rows change per
+tick, spread over 20 pages, so expect about 20 statements per tick. The
+`presence_snapshots` singleton is updated once per complete tick. A tick that
+finds nothing to change writes only that singleton.
+
+The sync fails closed. An unreachable or malformed HBBS answer aborts the tick
+without marking any row gone, and the previous snapshot stays in place, so
+presence ages to `unknown`, never `offline`. A failed tick is logged and
+retried at the next interval; it never stops the API.
+
 ## Server metrics (admin CLI)
 
 Both servers expose aggregate runtime metrics as one line of JSON on their
@@ -1638,6 +1681,12 @@ The published image supports Linux amd64 and arm64. Before updating, back up:
 - Any external database.
 
 Stop the service or use a consistent database backup. Keep backups private.
+HBBS's SQLite database runs in WAL mode: copy `db_v2.sqlite3` together with
+its `db_v2.sqlite3-wal` and `db_v2.sqlite3-shm` companions when they exist, or
+use SQLite's backup API / `VACUUM INTO` for a live database. Stopping the
+service usually checkpoints them into the main file, but that is best effort
+while other connections or readers are open, so keep the companions if they
+remain.
 
 From the existing Compose directory, using the existing project name (add
 `-f compose.standalone.yaml` to each command for standalone HTTPS):
