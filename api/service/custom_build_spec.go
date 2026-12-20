@@ -1648,12 +1648,68 @@ func isWindowsReservedDeviceName(value string) bool {
 	return false
 }
 
+// errIPv6EndpointForm is the shared ID/relay endpoint rule for IPv6 literals.
+// The RustDesk client decides whether a port is present by checking for ':',
+// so a bare IPv6 literal never gets the default port appended and cannot
+// connect. IPv6 is always written as [address]:port.
+var errIPv6EndpointForm = errors.New("IPv6 must be written as [address]:port")
+
+// isIPv6Literal reports whether value is an unbracketed IPv6 literal, ignoring
+// an optional zone identifier. IPv4 addresses and ordinary host names report
+// false.
+func isIPv6Literal(value string) bool {
+	if zone := strings.IndexByte(value, '%'); zone >= 0 {
+		value = value[:zone]
+	}
+	return strings.Contains(value, ":") && net.ParseIP(value) != nil
+}
+
+// validateIPv6EndpointForm enforces the shared ID/relay endpoint rule that an
+// IPv6 literal always carries brackets and a port. It returns nil for
+// non-IPv6 values and for [address]:port, leaving the remaining endpoint
+// validation to the caller's existing checks.
+func validateIPv6EndpointForm(value string) error {
+	if strings.HasPrefix(value, "[") {
+		if host, port, err := net.SplitHostPort(value); err == nil {
+			if port == "" && isIPv6Literal(host) {
+				return errIPv6EndpointForm
+			}
+			return nil
+		}
+		if strings.HasSuffix(value, "]") && isIPv6Literal(value[1:len(value)-1]) {
+			return errIPv6EndpointForm
+		}
+		return nil
+	}
+	if !strings.Contains(value, ":") {
+		return nil
+	}
+	if isIPv6Literal(value) {
+		return errIPv6EndpointForm
+	}
+	// An unbracketed IPv6 literal followed by a numeric group is ambiguous:
+	// the client reads the last ':' as the port separator while the host part
+	// is still an IPv6 literal.
+	if i := strings.LastIndexByte(value, ':'); i >= 0 {
+		host, port := value[:i], value[i+1:]
+		if isIPv6Literal(host) {
+			if _, err := strconv.Atoi(port); err == nil || port == "" {
+				return errIPv6EndpointForm
+			}
+		}
+	}
+	return nil
+}
+
 func validateEndpoint(name, value string) error {
 	if value == "" {
 		return nil
 	}
 	if strings.TrimSpace(value) != value {
 		return fmt.Errorf("%s must not contain surrounding whitespace", name)
+	}
+	if err := validateIPv6EndpointForm(value); err != nil {
+		return fmt.Errorf("%s has invalid endpoint %q: %w", name, value, err)
 	}
 	if net.ParseIP(value) != nil {
 		return nil

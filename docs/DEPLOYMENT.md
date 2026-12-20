@@ -113,6 +113,26 @@ denies the pair (or HBBS refuses the attempt when no local command port is
 reachable). A split relay deployment is a proven boundary, not a silently
 broken configuration, and correlating it would need a wire/contract change.
 
+### Server address formats
+
+ID and relay addresses (`RUSTDESK_API_RUSTDESK_ID_SERVER`,
+`RUSTDESK_API_RUSTDESK_RELAY_SERVER`, `RELAY` and the public builder prefills)
+accept `host` or `host:port`. Omit the port when it is the default: 21116 for
+the ID server and 21117 for the relay; write `host:port` only for a
+non-default port. IPv6 literals must always be `[addr]:port`, because the
+client cannot append a default port to a value containing `:`.
+
+The API server is a URL, so keep its port unless the scheme default applies
+(80 for HTTP, 443 for HTTPS). A standard HTTP deployment uses
+`http://host:21114`; standalone HTTPS uses `https://domain`.
+
+A previously saved ID or relay product override containing a bare IPv6
+literal (for example `2001:db8::1`) is no longer accepted after upgrading.
+Stored overrides are validated at API startup, so such a value blocks startup
+until it is removed with `/app/apimain reset-product-setting <name>` (or
+`all`) in the API container and the API is restarted. See [Product
+configuration storage](../api/README.md#product-configuration-storage).
+
 ### Requiring key exchange v1
 
 `REQUIRE_KX_V1` controls whether HBBS offers key exchange v1 on native TCP

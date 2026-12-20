@@ -728,7 +728,6 @@ func TestNormalizeCustomBuildEndpointPreservation(t *testing.T) {
 		"relay.example:21117",
 		"192.0.2.10",
 		"192.0.2.10:21117",
-		"2001:db8::10",
 		"[2001:db8::10]:21117",
 	} {
 		t.Run(endpoint, func(t *testing.T) {
@@ -746,6 +745,73 @@ func TestNormalizeCustomBuildEndpointPreservation(t *testing.T) {
 			settings := nestedSettings(t, decodeCustomTxt(t, got.CustomTxt), "default-settings")
 			if settings["relay-server"] != endpoint {
 				t.Errorf("relay-server = %v, want literal %q", settings["relay-server"], endpoint)
+			}
+		})
+	}
+}
+
+func TestValidateEndpointRequiresBracketedIPv6Port(t *testing.T) {
+	const ipv6Message = "IPv6 must be written as [address]:port"
+	cases := []struct {
+		name     string
+		value    string
+		wantErr  bool
+		wantIPv6 bool
+	}{
+		{name: "empty", value: ""},
+		{name: "host", value: "relay.example"},
+		{name: "host and port", value: "relay.example:21117"},
+		{name: "ipv4", value: "192.0.2.10"},
+		{name: "ipv4 and port", value: "192.0.2.10:21117"},
+		{name: "bracketed ipv6 and port", value: "[2001:db8::1]:21116"},
+		{name: "bracketed loopback and port", value: "[::1]:21117"},
+		{name: "bare loopback ipv6", value: "::1", wantErr: true, wantIPv6: true},
+		{name: "bare ipv6", value: "2001:db8::1", wantErr: true, wantIPv6: true},
+		{name: "bare ipv6 with ambiguous port", value: "2001:db8::1:21116", wantErr: true, wantIPv6: true},
+		{name: "ipv4 mapped ipv6", value: "::ffff:192.0.2.1", wantErr: true, wantIPv6: true},
+		{name: "bracketed ipv6 without port", value: "[2001:db8::1]", wantErr: true, wantIPv6: true},
+		{name: "bracketed ipv6 with empty port", value: "[2001:db8::1]:", wantErr: true, wantIPv6: true},
+		{name: "bracketed zoned ipv6 without port", value: "[fe80::1%25eth0]", wantErr: true, wantIPv6: true},
+		{name: "bracketed non-ip host", value: "[relay.example]:21116", wantErr: true},
+		{name: "invalid port", value: "[2001:db8::1]:70000", wantErr: true},
+		{name: "zero port", value: "[2001:db8::1]:0", wantErr: true},
+		{name: "path", value: "relay.example/desk", wantErr: true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateEndpoint("server_ip", test.value)
+			if !test.wantErr {
+				if err != nil {
+					t.Fatalf("validateEndpoint(%q) error = %v, want accepted", test.value, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("validateEndpoint(%q) accepted, want error", test.value)
+			}
+			if test.wantIPv6 && !strings.Contains(err.Error(), ipv6Message) {
+				t.Fatalf("validateEndpoint(%q) error = %v, want message containing %q", test.value, err, ipv6Message)
+			}
+		})
+	}
+}
+
+func TestNormalizeCustomBuildRejectsBareIPv6Endpoint(t *testing.T) {
+	for _, value := range []string{"::1", "2001:db8::1", "[2001:db8::1]"} {
+		t.Run(value, func(t *testing.T) {
+			_, err := NormalizeCustomBuild(map[string]any{
+				"server_ip": value,
+				"key":       validRustDeskPublicKey,
+			}, BuildRecordContext{Platform: "linux", AppName: "rustqs"})
+			if err == nil {
+				t.Fatalf("NormalizeCustomBuild() accepted bare IPv6 endpoint %q", value)
+			}
+			field, code, ok := FieldErrorMetadata(err)
+			if !ok || field != "server_ip" || code != FieldCodeInvalidEndpoint {
+				t.Fatalf("field/code = %s/%s ok=%v, want server_ip/%s (err=%v)", field, code, ok, FieldCodeInvalidEndpoint, err)
+			}
+			if !strings.Contains(err.Error(), "IPv6 must be written as [address]:port") {
+				t.Fatalf("NormalizeCustomBuild() error = %v, want the IPv6 endpoint rule", err)
 			}
 		})
 	}

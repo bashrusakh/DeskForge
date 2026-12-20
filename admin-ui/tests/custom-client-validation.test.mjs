@@ -1085,10 +1085,15 @@ test('server still rejects/accepts the #69 IPv6 and URL cases (Go authority)', (
     assert.ok(match, `missing Go function ${name}`)
     return match[0]
   }
+  const ipv6Rule = service.match(/var errIPv6EndpointForm = [^\n]*/)
+  assert.ok(ipv6Rule, 'missing Go IPv6 endpoint rule')
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'deskforge-validator-'))
   try {
     writeFileSync(join(dir, 'main.go'), `package main
-import ("encoding/json"; "fmt"; "net"; "net/url"; "strconv"; "strings"; "os")
+import ("encoding/json"; "errors"; "fmt"; "net"; "net/url"; "strconv"; "strings"; "os")
+${ipv6Rule[0]}
+${goFunction(service, 'isIPv6Literal')}
+${goFunction(service, 'validateIPv6EndpointForm')}
 ${goFunction(service, 'validateEndpoint')}
 ${goFunction(service, 'validateHost')}
 ${goFunction(service, 'validateAPIURL')}
@@ -1118,10 +1123,11 @@ func main() {
     })
     assert.equal(result.status, 0, result.stderr)
     const go = JSON.parse(result.stdout)
-    // These are the exact #69 divergent inputs. The UI no longer produces its own
+    // These are the exact #69 inputs. The UI no longer produces its own
     // verdict for them; the server (Go) is the contract, and the UI only renders
-    // the field it reports.
-    assert.deepEqual(go.endpoints, [false, false, true])
+    // the field it reports. The last value is a valid IPv6 literal, so it is
+    // rejected like any other bare IPv6: IPv6 must be written as [addr]:port.
+    assert.deepEqual(go.endpoints, [false, false, false])
     assert.deepEqual(go.urls, [false, false, false, true, true, true, true])
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -1334,7 +1340,9 @@ test('Host and Relay Local-IP replacement preserves valid custom ports', () => {
     ['192.0.2.10:21117', '21117'],
     ['[2001:db8::1]:8443', '8443'],
   ]
-  const withoutPort = ['relay.example.com', '192.0.2.10', '2001:db8::1']
+  // Bare IPv6 is no longer a server-accepted original, so it is exercised
+  // separately below rather than fed to the validator oracle.
+  const withoutPort = ['relay.example.com', '192.0.2.10']
   const candidates = ['10.0.0.5', 'fd00::5']
 
   for (const field of fields) {
@@ -1353,10 +1361,21 @@ test('Host and Relay Local-IP replacement preserves valid custom ports', () => {
       for (const address of candidates) {
         ctx.form[field] = original
         const actual = ctx.api.localAddressPrefillValue(field, { address })
-        assert.equal(actual, address, `${field}: no port in ${original} must stay bare`)
+        const expected = address.includes(':')
+          ? `[${address}]:${field === 'relay_server' ? 21117 : 21116}`
+          : address
+        assert.equal(actual, expected, `${field}: no port in ${original} -> ${address}`)
         cases.push({ field, original, actual })
       }
     }
+
+    // Even an already-invalid bare IPv6 current value must not yield another
+    // ambiguous literal: the IPv6 candidate gets the field default port.
+    ctx.form[field] = '2001:db8::1'
+    assert.equal(
+      ctx.api.localAddressPrefillValue(field, { address: 'fd00::5' }),
+      `[fd00::5]:${field === 'relay_server' ? 21117 : 21116}`,
+    )
   }
 
   // Use the production Go endpoint validator as the oracle for both the
@@ -1365,12 +1384,21 @@ test('Host and Relay Local-IP replacement preserves valid custom ports', () => {
   const service = readFileSync(new URL('../../api/service/custom_build_spec.go', import.meta.url), 'utf8')
   const endpoint = service.match(/func validateEndpoint\([^]*?\n\}/)
   const hostValidator = service.match(/func validateHost\([^]*?\n\}/)
+  const ipv6Rule = service.match(/var errIPv6EndpointForm = [^\n]*/)
+  const ipv6Literal = service.match(/func isIPv6Literal\([^]*?\n\}/)
+  const ipv6Form = service.match(/func validateIPv6EndpointForm\([^]*?\n\}/)
   assert.ok(endpoint, 'actual server endpoint validator must be extracted')
   assert.ok(hostValidator, 'actual server host validator must be extracted')
+  assert.ok(ipv6Rule, 'actual IPv6 endpoint rule must be extracted')
+  assert.ok(ipv6Literal, 'actual IPv6 literal detector must be extracted')
+  assert.ok(ipv6Form, 'actual IPv6 endpoint validator must be extracted')
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'deskforge-endpoint-prefill-'))
   try {
     writeFileSync(join(dir, 'main.go'), `package main
-import ("encoding/json"; "fmt"; "net"; "net/url"; "os"; "strconv"; "strings")
+import ("encoding/json"; "errors"; "fmt"; "net"; "net/url"; "os"; "strconv"; "strings")
+${ipv6Rule[0]}
+${ipv6Literal[0]}
+${ipv6Form[0]}
 ${endpoint[0]}
 ${hostValidator[0]}
 type Input struct { Field string; Value string }
@@ -1477,7 +1505,10 @@ func main() {
       assert.equal(after.Hostname, c.address)
       assert.equal(after.Port, before.Port)
       for (const field of ['server_ip', 'relay_server']) {
-        assert.equal(ctx.api.localAddressPrefillValue(field, { address: c.address }), c.address)
+        const expected = c.address.includes(':')
+          ? `[${c.address}]:${field === 'relay_server' ? 21117 : 21116}`
+          : c.address
+        assert.equal(ctx.api.localAddressPrefillValue(field, { address: c.address }), expected)
       }
     }
   } finally {
@@ -1501,10 +1532,11 @@ test('api_server prefill brackets IPv6 literals so the composed URL passes serve
   await ctx.api.openLocalAddressPicker('api_server')
   await ctx.api.useLocalAddress(candidate)
   assert.equal(ctx.form.api_server, 'http://[fd00::1]:21114/rustdesk')
-  // Host/Relay keep the bare address contract for the same IPv6 candidate.
+  // Host/Relay pair the same IPv6 candidate with the field's default port so
+  // the prefilled value stays server-valid.
   await ctx.api.openLocalAddressPicker('server_ip')
   await ctx.api.useLocalAddress(ctx.api.localAddressPicker.addresses[0])
-  assert.equal(ctx.form.server_ip, 'fd00::1')
+  assert.equal(ctx.form.server_ip, '[fd00::1]:21116')
 })
 
 test('overlapping picker opens: the newest request wins and stale responses are ignored', async () => {

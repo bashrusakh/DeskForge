@@ -83,6 +83,52 @@ func TestProductSettingsRejectInvalidAndLockStandalone(t *testing.T) {
 	if err := s.Apply(&cfg); err != nil { t.Fatal(err) }
 }
 
+func TestEndpointValidatorRequiresBracketedIPv6Port(t *testing.T) {
+	const ipv6Message = "IPv6 must be written as [address]:port"
+	cases := []struct {
+		name     string
+		value    string
+		wantErr  bool
+		wantIPv6 bool
+	}{
+		{name: "host", value: "id.example.org"},
+		{name: "host and port", value: "id.example.org:21116"},
+		{name: "ipv4", value: "192.0.2.10"},
+		{name: "ipv4 and port", value: "192.0.2.10:21116"},
+		{name: "bracketed ipv6 and port", value: "[2001:db8::1]:21116"},
+		{name: "bracketed loopback and port", value: "[::1]:21117"},
+		{name: "bare loopback ipv6", value: "::1", wantErr: true, wantIPv6: true},
+		{name: "bare ipv6", value: "2001:db8::1", wantErr: true, wantIPv6: true},
+		{name: "bare ipv6 with ambiguous port", value: "2001:db8::1:21116", wantErr: true, wantIPv6: true},
+		{name: "bracketed ipv6 without port", value: "[2001:db8::1]", wantErr: true, wantIPv6: true},
+		{name: "bracketed ipv6 with empty port", value: "[2001:db8::1]:", wantErr: true, wantIPv6: true},
+		{name: "bracketed zoned ipv6 without port", value: "[fe80::1%25eth0]", wantErr: true, wantIPv6: true},
+		{name: "invalid port", value: "[2001:db8::1]:70000", wantErr: true},
+		{name: "path", value: "id.example.org/desk", wantErr: true},
+	}
+	validate := endpoint(false)
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			err := validate(test.value)
+			if !test.wantErr {
+				if err != nil { t.Fatalf("endpoint(%q) error = %v, want accepted", test.value, err) }
+				return
+			}
+			if err == nil { t.Fatalf("endpoint(%q) accepted, want error", test.value) }
+			if test.wantIPv6 && !strings.Contains(err.Error(), ipv6Message) {
+				t.Fatalf("endpoint(%q) error = %v, want message containing %q", test.value, err, ipv6Message)
+			}
+		})
+	}
+	if err := endpoint(true)(""); err != nil { t.Fatalf("optional endpoint rejected empty value: %v", err) }
+	// Scheme-owned endpoints keep their existing URL contract: an IPv6 host
+	// without an explicit port is valid there, so the ID/relay rule must not
+	// leak into them.
+	if err := endpoint(false, "http", "https")("http://[::1]"); err != nil {
+		t.Fatalf("scheme endpoint rejected bracketed IPv6 without a port: %v", err)
+	}
+}
+
 func TestSwaggerProductSettingEnvironmentFallback(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil { t.Fatal(err) }

@@ -73,6 +73,9 @@ func endpoint(optional bool, schemes ...string) func(string) error {
 		if optional && v == "" { return nil }
 		if err := plainText(1024, false)(v); err != nil { return err }
 		if strings.IndexFunc(v, unicode.IsSpace) >= 0 || strings.Contains(v, "\\") { return errors.New("invalid endpoint") }
+		if len(schemes) == 0 {
+			if err := validateIPv6EndpointForm(v); err != nil { return err }
+		}
 		input := v
 		if len(schemes) == 0 { input = "tcp://" + v }
 		u, err := url.Parse(input)
