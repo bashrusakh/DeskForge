@@ -1,6 +1,10 @@
 package admin
 
 import (
+	"errors"
+	"net/http"
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -8,14 +12,12 @@ import (
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	"strconv"
-	"time"
 )
 
-type Peer struct {
-}
+type Peer struct{}
 
-// Detail
+// Detail returns one device row with its computed presence state and the HBBS
+// snapshot time used to classify it.
 // @Tags
 // @Summary
 // @Description
@@ -29,23 +31,44 @@ type Peer struct {
 func (ct *Peer) Detail(c *gin.Context) {
 	id := c.Param("id")
 	iid, _ := strconv.Atoi(id)
-	u := service.AllService.PeerService.InfoByRowId(uint(iid))
-	if u.RowId > 0 {
-		response.Success(c, u)
+	peerService := service.AllService.PeerService
+	u := peerService.InfoByRowId(uint(iid))
+	if u.RowId == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-	return
+	snapshot, err := model.PresenceSyncedAt(global.DB)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load device")
+		return
+	}
+	// Memory is authoritative for the live diagnostic; opening one device
+	// detail lazily persists that single row. The write is best-effort: a
+	// failed persistence must not fail the read.
+	if peerService.OverlayHeartbeatPresence(u) {
+		if err := peerService.PersistHeartbeatPresence(u); err != nil && global.Logger != nil {
+			global.Logger.Warn("failed to persist heartbeat presence", "peer_id", u.Id, "error", err)
+		}
+	}
+	u.Presence = model.PeerPresenceAt(*u, snapshot, model.PeerPresenceNow())
+	u.PresenceSnapshotAt = snapshot
+	response.Success(c, u)
 }
 
-// Create
+// Create is deprecated: it is the single-row, update-only alias of Import for
+// the legacy admin UI CSV flow. It resolves one existing HBBS registration and
+// updates the projection metadata; it never creates an HBBS registration or a
+// device identity, though the derived projection row of that known
+// registration may be created. group_id, row_id and uuid are ignored. The
+// legacy form has no "omitted" state, so every other field is applied as sent
+// (an empty value clears). Unknown ids keep the legacy error envelope.
 // @Tags
 // @Summary
-// @Description
+// @Description Deprecated: update-only alias of /admin/peer/import for one existing HBBS registration. Never creates an HBBS registration or device identity (the derived projection of a known registration may be created); row_id, uuid and group_id are ignored and empty form fields clear their column.
 // @Accept  json
 // @Produce  json
 // @Param body body admin.PeerForm true "Peer form payload"
-// @Success 200 {object} response.Response{data=model.Peer}
+// @Success 200 {object} response.Response{data=service.PeerImportResult}
 // @Failure 500 {object} response.Response
 // @Router /admin/peer/create [post]
 // @Security token
@@ -60,13 +83,28 @@ func (ct *Peer) Create(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	p := f.ToPeer()
-	err := service.AllService.PeerService.Create(p)
-	if err != nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+	if f.Id == "" {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	response.Success(c, nil)
+	results, err := service.AllService.PeerService.ImportPeerRegistrations([]service.PeerImportRowInput{{
+		Id: f.Id, Alias: &f.Alias,
+		Hostname: &f.Hostname, Username: &f.Username, Cpu: &f.Cpu,
+		Memory: &f.Memory, Os: &f.Os, Version: &f.Version, Uuid: &f.Uuid,
+	}})
+	if err != nil {
+		importFailed(c, err)
+		return
+	}
+	result := results[0]
+	switch result.Result {
+	case service.PeerImportResultUpdated:
+		response.Success(c, result)
+	case service.PeerImportResultNotFound:
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	default:
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+result.Reason)
+	}
 }
 
 // List
@@ -78,11 +116,13 @@ func (ct *Peer) Create(c *gin.Context) {
 // @Param page query int false "Page number for the peer list"
 // @Param page_size query int false "Number of peers per page"
 // @Param time_ago query int false "Last-online time offset filter"
-// @Param presence query string false "Heartbeat status: online, offline, unknown"
+// @Param presence query string false "HBBS presence state: online, offline, unknown"
 // @Param id query string false "ID"
 // @Param hostname query string false "Hostname filter"
 // @Param alias query string false "Alias filter"
 // @Param group_id query int false "Device group ID; 0 means ungrouped"
+// @Param match_state query int false "Projection match state: 0 unreconciled, 1 matched, 2 quarantined, 3 registration_gone (HBBS no longer has the registration)"
+// @Param assignment_state query int false "Assignment state: 0 none, 1 unverified legacy assignment (not a permission), 2 verified"
 // @Param uuids query string false "uuids "
 // @Param sort_by query string false "Sort field: id, hostname, last_online_time, created_at"
 // @Param sort_order query string false "Sort direction: asc (default), desc"
@@ -101,15 +141,27 @@ func (ct *Peer) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	snapshot := time.Now().Unix()
+	snapshot, err := model.PresenceSyncedAt(global.DB)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
+	now := model.PeerPresenceNow()
 	res, err := service.AllService.PeerService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
-		query.ApplyPresence(tx, snapshot)
+		// All Devices is the catalog: only matched registrations, unless an
+		// operator asks for one explicit match state to resolve rows.
+		if query.MatchState != nil {
+			tx.Where("match_state = ?", *query.MatchState)
+		} else {
+			model.PeerCatalogScope()(tx)
+		}
+		query.ApplyPresence(tx, snapshot, now)
 		if query.TimeAgo > 0 {
-			lt := snapshot - int64(query.TimeAgo)
+			lt := now - int64(query.TimeAgo)
 			tx.Where("last_online_time < ?", lt)
 		}
 		if query.TimeAgo < 0 {
-			lt := snapshot + int64(query.TimeAgo)
+			lt := now + int64(query.TimeAgo)
 			tx.Where("last_online_time > ?", lt)
 		}
 		if query.Id != "" {
@@ -133,11 +185,21 @@ func (ct *Peer) List(c *gin.Context) {
 		if query.GroupId != nil {
 			tx.Where("group_id = ?", *query.GroupId)
 		}
+		if query.AssignmentState != nil {
+			tx.Where("assignment_state = ?", *query.AssignmentState)
+		}
 		tx.Clauses(order)
 	})
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
+	}
+	for _, peer := range res.Peers {
+		// The heartbeat overlay is response-only: sorting, filtering and
+		// paging above ran in SQL against the persisted values, and the list
+		// path never writes.
+		service.AllService.PeerService.OverlayHeartbeatPresence(peer)
+		peer.Presence = model.PeerPresenceAt(*peer, snapshot, now)
 	}
 	res.SnapshotAt = snapshot
 	res.PresenceWindowSeconds = model.PeerPresenceWindowSeconds
@@ -150,7 +212,7 @@ func (ct *Peer) List(c *gin.Context) {
 // @Description
 // @Accept  json
 // @Produce  json
-// @Param body body admin.PeerForm true "Peer update form payload"
+// @Param body body admin.PeerUpdateForm true "Peer update form payload"
 // @Success 200 {object} response.Response{data=model.Peer}
 // @Failure 500 {object} response.Response
 // @Router /admin/peer/update [post]
@@ -170,8 +232,8 @@ func (ct *Peer) Update(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := f.PeerForm.ToPeer()
-	err := service.AllService.PeerService.UpdateAdmin(u, f.Hostname, f.Username, f.Alias)
+	u := f.ToPeer()
+	err := service.AllService.PeerService.UpdateAdmin(u, f.Hostname, f.Username, f.Alias, f.Note, service.AllService.UserService.CurUser(c))
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -179,7 +241,144 @@ func (ct *Peer) Update(c *gin.Context) {
 	response.Success(c, nil)
 }
 
-// Delete
+// Assign sets or clears one matched device's administrative owner and device
+// group. Omitted fields keep their value; explicit 0 clears. assignment_state
+// changes only when user_id is explicit: non-zero verifies it (even when it
+// names the current owner), 0 sets none, and an omitted user_id preserves the
+// stored state exactly. A no-op request succeeds without writing a duplicate
+// audit entry.
+// @Tags
+// @Summary
+// @Description
+// @Accept  json
+// @Produce  json
+// @Param body body admin.PeerAssignForm true "Peer assignment form payload"
+// @Success 200 {object} response.Response{data=service.PeerAssignResult}
+// @Failure 500 {object} response.Response
+// @Router /admin/peer/assign [post]
+// @Security token
+func (ct *Peer) Assign(c *gin.Context) {
+	f := &admin.PeerAssignForm{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if f.RowId == 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	result, err := service.AllService.PeerService.AssignDevice(
+		f.RowId, f.UserId, f.GroupId, service.AllService.UserService.CurUser(c),
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrPeerNotMatched),
+			errors.Is(err, service.ErrPeerAssignUserNotFound),
+			errors.Is(err, service.ErrPeerAssignGroupNotFound),
+			errors.Is(err, gorm.ErrRecordNotFound):
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		default:
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		}
+		return
+	}
+	response.Success(c, result)
+}
+
+// Import applies one bounded batch of registration-bound metadata rows. The id
+// of each row is resolved against HBBS; unknown ids are per-row not_found. It
+// never creates an HBBS registration or device identity (the derived projection
+// of a known registration may be created). HBBS unavailable, or the 30 s read
+// deadline exceeded, returns 503 with no writes at all. group_id is ignored.
+// @Tags
+// @Summary
+// @Description
+// @Accept  json
+// @Produce  json
+// @Param body body admin.PeerImportForm true "Peer import payload"
+// @Success 200 {object} response.Response{data=[]service.PeerImportResult}
+// @Failure 500 {object} response.Response
+// @Failure 503 {object} response.Response "HBBS registration lookup is unavailable or the read deadline expired"
+// @Router /admin/peer/import [post]
+// @Security token
+func (ct *Peer) Import(c *gin.Context) {
+	f := &admin.PeerImportForm{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if len(f.Rows) == 0 || len(f.Rows) > service.PeerImportMaxRows {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	rows := make([]service.PeerImportRowInput, len(f.Rows))
+	for i, row := range f.Rows {
+		rows[i] = service.PeerImportRowInput{
+			Id: row.Id, Alias: row.Alias, GroupId: row.GroupId,
+			Hostname: row.Hostname, Username: row.Username, Cpu: row.Cpu,
+			Memory: row.Memory, Os: row.Os, Version: row.Version, Uuid: row.Uuid,
+		}
+	}
+	results, err := service.AllService.PeerService.ImportPeerRegistrations(rows)
+	if err != nil {
+		importFailed(c, err)
+		return
+	}
+	response.Success(c, results)
+}
+
+// importFailed maps a request-level import error to the response contract.
+func importFailed(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrPeerImportUnavailable):
+		response.FailStatus(c, http.StatusServiceUnavailable, 101, "HBBS registration lookup is unavailable")
+	case errors.Is(err, service.ErrPeerImportStore):
+		response.FailStatus(c, http.StatusInternalServerError, 101, "failed to load device directory")
+	default:
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+	}
+}
+
+// Status enables or disables one matched device registration. The HBBS
+// command is applied first and read back; the projection and the success audit
+// entry are written only for a confirmed state. An unconfirmed outcome is
+// audited as unknown and returns an error without changing the projection.
+// @Tags
+// @Summary
+// @Description
+// @Accept  json
+// @Produce  json
+// @Param body body admin.PeerStatusForm true "Peer status form payload"
+// @Success 200 {object} response.Response
+// @Failure 500 {object} response.Response
+// @Router /admin/peer/status [post]
+// @Security token
+func (ct *Peer) Status(c *gin.Context) {
+	f := &admin.PeerStatusForm{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if f.RowId == 0 || f.Status == nil || (*f.Status != 0 && *f.Status != 1) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	operator := service.AllService.UserService.CurUser(c)
+	if err := service.AllService.PeerService.SetHbbsStatus(f.RowId, *f.Status, operator); err != nil {
+		if errors.Is(err, service.ErrPeerNotMatched) || errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		return
+	}
+	response.Success(c, nil)
+}
+
+// Delete removes one device registration through HBBS and reconciles its
+// projection row: the row is kept as history with its owner, group and
+// assignment cleared and its presence fields reset. An unconfirmed deletion
+// keeps the row unchanged and returns an error.
 // @Tags
 // @Summary
 // @Description
@@ -202,20 +401,20 @@ func (ct *Peer) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	u := service.AllService.PeerService.InfoByRowId(f.RowId)
-	if u.RowId > 0 {
-		err := service.AllService.PeerService.Delete(u)
-		if err == nil {
-			response.Success(c, nil)
+	outcome, err := service.AllService.PeerService.DeleteDevice(f.RowId, service.AllService.UserService.CurUser(c))
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	response.Success(c, outcome)
 }
 
-// BatchDelete
+// BatchDelete removes the requested device registrations independently and
+// reports one outcome per unique row: deleted, unknown (kept) or not_found.
 // @Tags
 // @Summary
 // @Description
@@ -236,12 +435,8 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	err := service.AllService.PeerService.BatchDelete(f.RowIds)
-	if err != nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
-		return
-	}
-	response.Success(c, nil)
+	outcomes := service.AllService.PeerService.BatchDeleteDevices(f.RowIds, service.AllService.UserService.CurUser(c))
+	response.Success(c, outcomes)
 }
 
 // SimpleData returns the requested peer IDs and versions for authenticated clients.

@@ -20,9 +20,10 @@ import (
 
 type Dashboard struct{}
 
-const onlinePeerWindow = 5 * time.Minute
-
 // Stats returns aggregate counters for the authenticated admin dashboard.
+// The peer aggregates use the same catalog scope and presence contract as the
+// admin peer list at the same snapshot instant, so each aggregate equals the
+// corresponding list filter total.
 // @Tags Dashboard
 // @Summary Get dashboard statistics
 // @Description Authenticated dashboard counters for users, peers, groups, and logins.
@@ -33,57 +34,45 @@ const onlinePeerWindow = 5 * time.Minute
 // @Security token
 func (ct *Dashboard) Stats(c *gin.Context) {
 	var totalUsers int64
-	var totalPeers int64
 	var totalGroups int64
 	var totalLoginLogs int64
-	var onlinePeers int64
 	var recentLogins int64
 
-	onlineSince := time.Now().Add(-onlinePeerWindow).Unix()
+	snapshot, err := model.PresenceSyncedAt(global.DB)
+	if err != nil {
+		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load dashboard statistics")
+		return
+	}
+	now := model.PeerPresenceNow()
 	recentSince := time.Now().UTC().Add(-24 * time.Hour)
 	if global.DB.Model(&model.User{}).Count(&totalUsers).Error != nil ||
-		global.DB.Model(&model.Peer{}).Count(&totalPeers).Error != nil ||
 		global.DB.Model(&model.Group{}).Count(&totalGroups).Error != nil ||
 		global.DB.Model(&model.LoginLog{}).Count(&totalLoginLogs).Error != nil ||
-		global.DB.Model(&model.Peer{}).Where("last_online_time > ?", onlineSince).Count(&onlinePeers).Error != nil ||
 		global.DB.Model(&model.LoginLog{}).Where("created_at > ?", recentSince).Count(&recentLogins).Error != nil {
 		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load dashboard statistics")
 		return
 	}
 
-	// HBBS registrations are independent of API inventory and user login.
-	var registeredIDs, onlineIDs *int64
-	if raw, err := service.AllService.ServerCmdService.SendCmd(global.Config.Admin.IdServerPort-1, "peer-counts", ""); err == nil {
-		registeredIDs, onlineIDs = parsePeerCounts(raw)
+	// One aggregate statement for the whole presence partition: a sync
+	// commit cannot land between the counts, so total is always the sum.
+	counts, err := model.CountPeerPresence(global.DB, snapshot, now)
+	if err != nil {
+		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load dashboard statistics")
+		return
 	}
 
 	response.Success(c, gin.H{
-		"registered_ids": registeredIDs,
-		"online_ids":     onlineIDs,
-		"total_users":   totalUsers,
-		"total_peers":   totalPeers,
-		"total_groups":  totalGroups,
-		"online_peers":  onlinePeers,
-		"total_logins":  totalLoginLogs,
-		"recent_logins": recentLogins,
+		"snapshot_at":             snapshot,
+		"presence_window_seconds": model.PeerPresenceWindowSeconds,
+		"total_users":             totalUsers,
+		"total_peers":             counts.Total,
+		"online_peers":            counts.Online,
+		"offline_peers":           counts.Offline,
+		"unknown_peers":           counts.Unknown,
+		"total_groups":            totalGroups,
+		"total_logins":            totalLoginLogs,
+		"recent_logins":           recentLogins,
 	})
-}
-
-// A failed or unsupported HBBS command is unknown, not zero devices.
-func parsePeerCounts(raw string) (*int64, *int64) {
-	parts := strings.Fields(raw)
-	if len(parts) != 2 {
-		return nil, nil
-	}
-	registered, err := strconv.ParseInt(parts[0], 10, 64)
-	if err != nil || registered < 0 {
-		return nil, nil
-	}
-	online, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil || online < 0 || online > registered {
-		return nil, nil
-	}
-	return &registered, &online
 }
 
 // Unknown or malformed telemetry must never be reported as a measured zero.
@@ -174,16 +163,16 @@ func (ct *Dashboard) Health(c *gin.Context) {
 	svc := service.AllService.ServerCmdService
 
 	var (
-		wg                                            sync.WaitGroup
+		wg                                             sync.WaitGroup
 		idOnline, relayOnline, usageOK, databaseOnline bool
-		usageRaw, totalBWRaw, singleBWRaw, limitRaw     string
+		usageRaw, totalBWRaw, singleBWRaw, limitRaw    string
 	)
 
-	run := func(port int, cmd string, ok *bool, out *string) {
+	run := func(port int, command service.ServerCommand, ok *bool, out *string) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			res, err := svc.SendCmd(port, cmd, "")
+			res, err := svc.SendCmd(port, command)
 			if ok != nil {
 				*ok = err == nil
 			}
@@ -199,12 +188,12 @@ func (ct *Dashboard) Health(c *gin.Context) {
 		databaseOnline = databaseReachable(c.Request.Context(), global.DB)
 	}()
 
-	run(idPort, "h", &idOnline, nil)
-	run(relayPort, "h", &relayOnline, nil)
-	run(relayPort, "u", &usageOK, &usageRaw)
-	run(relayPort, "total-bandwidth", nil, &totalBWRaw)
-	run(relayPort, "single-bandwidth", nil, &singleBWRaw)
-	run(relayPort, "limit-speed", nil, &limitRaw)
+	run(idPort, service.IdHelpCommand(), &idOnline, nil)
+	run(relayPort, service.RelayHelpCommand(), &relayOnline, nil)
+	run(relayPort, service.RelayUsageCommand(), &usageOK, &usageRaw)
+	run(relayPort, service.RelayTotalBandwidthCommand(), nil, &totalBWRaw)
+	run(relayPort, service.RelaySingleBandwidthCommand(), nil, &singleBWRaw)
+	run(relayPort, service.RelayLimitSpeedCommand(), nil, &limitRaw)
 
 	wg.Wait()
 

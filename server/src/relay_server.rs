@@ -1,3 +1,4 @@
+use crate::command_line::{parse_relay_command_bytes, RelayCommand};
 use crate::common::{
     accept_or_pending, forwarded_client_addr, get_arg, get_arg_or, listen_ws,
     parse_trusted_proxies, parse_ws_only, with_write_stall_timeout, write_console_reply,
@@ -36,6 +37,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
+    time::Instant,
 };
 use tokio_tungstenite::tungstenite;
 
@@ -96,6 +98,120 @@ fn parse_max_relay_connections(value: &str) -> ResultType<usize> {
     }
 }
 
+/// How long an HBBS-issued relay grant stays usable, and the longest a first
+/// relay leg is parked waiting for its peer. HBBS records the authorized
+/// attempt for the same 30 seconds and HBBR parks a leg for at most the
+/// grant's remaining lifetime, so pairing cannot outlive the authorization it
+/// came from.
+const GRANT_TTL: Duration = Duration::from_secs(30);
+
+/// Upper bound of stored grants. Each entry is a uuid and a few small fields;
+/// the cap keeps a flood of pushes from growing the map without limit.
+/// Expired entries are purged on every access, and at the cap the entry
+/// closest to expiry is evicted.
+const MAX_GRANTS: usize = 4096;
+
+/// One relay authorization pushed by HBBS: which target registration and
+/// subject the session was admitted for, and when it stops being valid. The
+/// target and subject are audit context: the stock relay wire carries no
+/// verifiable identifier to check them against the legs.
+struct RelayGrant {
+    target_guid: [u8; 16],
+    subject_id: u32,
+    expires: Instant,
+}
+
+/// Outcome of one grant push. Grants are create-once: an existing live grant
+/// is never overwritten, so a repeated push can neither extend its TTL nor
+/// swap its target.
+#[derive(Debug, PartialEq, Eq)]
+enum GrantInsert {
+    Created,
+    /// Same uuid and target: no-op, the original expiry stands.
+    Duplicate,
+    /// Same uuid, different target: refused.
+    Conflict {
+        existing_subject: u32,
+    },
+}
+
+/// Bounded, expiring relay grants keyed by the client-supplied relay uuid.
+/// The uuid alone decides which two legs pair (as before); the grant decides
+/// whether they may pair at all. No id, GUID or key is trusted from the legs
+/// themselves.
+#[derive(Default)]
+struct RelayGrants {
+    entries: HashMap<String, RelayGrant>,
+}
+
+impl RelayGrants {
+    fn purge(&mut self, now: Instant) {
+        self.entries.retain(|_, grant| grant.expires > now);
+    }
+
+    fn insert(
+        &mut self,
+        uuid: &str,
+        target_guid: [u8; 16],
+        subject_id: u32,
+        now: Instant,
+    ) -> GrantInsert {
+        self.purge(now);
+        if let Some(existing) = self.entries.get(uuid) {
+            return if existing.target_guid == target_guid {
+                GrantInsert::Duplicate
+            } else {
+                GrantInsert::Conflict {
+                    existing_subject: existing.subject_id,
+                }
+            };
+        }
+        if self.entries.len() >= MAX_GRANTS {
+            if let Some(key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, grant)| grant.expires)
+                .map(|(key, _)| key.clone())
+            {
+                self.entries.remove(&key);
+            }
+        }
+        self.entries.insert(
+            uuid.to_owned(),
+            RelayGrant {
+                target_guid,
+                subject_id,
+                expires: now + GRANT_TTL,
+            },
+        );
+        GrantInsert::Created
+    }
+
+    /// Time left on the grant for `uuid`, or `None` when it is absent or
+    /// expired. A first leg is parked for at most this long.
+    fn remaining(&mut self, uuid: &str, now: Instant) -> Option<Duration> {
+        self.purge(now);
+        self.entries
+            .get(uuid)
+            .map(|grant| grant.expires.saturating_duration_since(now))
+    }
+
+    /// Take the live grant for `uuid`. The caller holds the grants lock, so
+    /// two legs cannot both consume it.
+    fn consume(&mut self, uuid: &str, now: Instant) -> Option<RelayGrant> {
+        self.purge(now);
+        self.entries.remove(uuid)
+    }
+}
+
+/// A first relay leg parked waiting for its peer. The generation names this
+/// exact park so its expiry sleeper removes only its own leg, never a newer
+/// leg that took the same uuid after the grant was re-issued.
+struct ParkedLeg {
+    stream: Box<dyn StreamTrait>,
+    generation: u64,
+}
+
 lazy_static::lazy_static! {
     // Waiting relay streams keyed by uuid: the stream plus the token of the
     // registration that inserted it.
@@ -103,6 +219,7 @@ lazy_static::lazy_static! {
     static ref USAGE: RwLock<HashMap<String, Usage>> = Default::default();
     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
+    static ref GRANTS: Mutex<RelayGrants> = Default::default();
 }
 
 // Distinguishes waiter registrations for one uuid, so a waiter that times out
@@ -322,7 +439,7 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
                 | "tb"
                 | "single-bandwidth"
                 | "sb" => {
-                    check_cmd(&format!("{cmd} {arg}"), limiter.clone(), false).await;
+                    check_cmd(format!("{cmd} {arg}").as_bytes(), limiter.clone(), false).await;
                 }
                 _ => {}
             }
@@ -430,15 +547,27 @@ fn check_params() {
     )
 }
 
-async fn check_cmd(cmd: &str, limiter: Limiter, persist_lists: bool) -> String {
+async fn check_cmd(cmd: &[u8], limiter: Limiter, persist_lists: bool) -> String {
     use std::fmt::Write;
 
-    let mut res = "".to_owned();
-    let mut fds = cmd.trim().split(' ');
-    match fds.next() {
-        Some("h") => {
+    let command = match parse_relay_command_bytes(cmd) {
+        Ok(command) => command,
+        Err(_) => {
+            // A malformed relay-grant is answered explicitly so HBBS can tell
+            // a rejected push from an unknown command. Everything else keeps
+            // the historical empty answer.
+            return if is_relay_grant_command(cmd) {
+                "ERROR".to_owned()
+            } else {
+                String::new()
+            };
+        }
+    };
+    let mut res = String::new();
+    match command {
+        RelayCommand::Help => {
             res = format!(
-                "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+                "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
                 "blacklist-add(ba) <ip>",
                 "blacklist-remove(br) <ip>",
                 "blacklist(b) <ip>",
@@ -450,118 +579,116 @@ async fn check_cmd(cmd: &str, limiter: Limiter, persist_lists: bool) -> String {
                 "limit-speed(ls) [value(Mb/s)]",
                 "total-bandwidth(tb) [value(Mb/s)]",
                 "single-bandwidth(sb) [value(Mb/s)]",
-                "usage(u)"
+                "usage(u)",
+                "relay-grant <uuid> <guid> <subject-id>"
             )
         }
-        Some("blacklist-add" | "ba") => {
-            if let Some(ip) = fds.next() {
-                set_insert(BLACKLIST_FILE, &BLACKLIST, ip, persist_lists).await;
+        RelayCommand::BlacklistAdd(arg) => {
+            if let Some(ips) = arg {
+                set_insert(BLACKLIST_FILE, &BLACKLIST, ips, persist_lists).await;
             }
         }
-        Some("blacklist-remove" | "br") => {
-            if let Some(ip) = fds.next() {
-                set_remove(BLACKLIST_FILE, &BLACKLIST, ip, persist_lists).await;
+        RelayCommand::BlacklistRemove(arg) => {
+            if let Some(ips) = arg {
+                set_remove(BLACKLIST_FILE, &BLACKLIST, ips, persist_lists).await;
             }
         }
-        Some("blacklist" | "b") => {
-            if let Some(ip) = fds.next() {
+        RelayCommand::Blacklist(arg) => match arg {
+            Some(ip) => {
                 let ip = normalize_relay_ip(ip);
                 res = format!("{}\n", BLACKLIST.read().await.contains(&ip));
-            } else {
+            }
+            None => {
                 for ip in BLACKLIST.read().await.clone().into_iter() {
                     let _ = writeln!(res, "{ip}");
                 }
             }
-        }
-        Some("blocklist-add" | "Ba") => {
-            if let Some(ip) = fds.next() {
-                set_insert(BLOCKLIST_FILE, &BLOCKLIST, ip, persist_lists).await;
+        },
+        RelayCommand::BlocklistAdd(arg) => {
+            if let Some(ips) = arg {
+                set_insert(BLOCKLIST_FILE, &BLOCKLIST, ips, persist_lists).await;
             }
         }
-        Some("blocklist-remove" | "Br") => {
-            if let Some(ip) = fds.next() {
-                set_remove(BLOCKLIST_FILE, &BLOCKLIST, ip, persist_lists).await;
+        RelayCommand::BlocklistRemove(arg) => {
+            if let Some(ips) = arg {
+                set_remove(BLOCKLIST_FILE, &BLOCKLIST, ips, persist_lists).await;
             }
         }
-        Some("blocklist" | "B") => {
-            if let Some(ip) = fds.next() {
+        RelayCommand::Blocklist(arg) => match arg {
+            Some(ip) => {
                 let ip = normalize_relay_ip(ip);
                 res = format!("{}\n", BLOCKLIST.read().await.contains(&ip));
-            } else {
+            }
+            None => {
                 for ip in BLOCKLIST.read().await.clone().into_iter() {
                     let _ = writeln!(res, "{ip}");
                 }
             }
-        }
-        Some("downgrade-threshold" | "dt") => {
-            if let Some(v) = fds.next() {
-                if let Ok(v) = v.parse::<f64>() {
-                    if v > 0. {
-                        DOWNGRADE_THRESHOLD_100.store((v * 100.) as _, Ordering::SeqCst);
-                    }
+        },
+        RelayCommand::DowngradeThreshold(arg) => match arg {
+            Some(v) => {
+                if v > 0. {
+                    DOWNGRADE_THRESHOLD_100.store((v * 100.) as _, Ordering::SeqCst);
                 }
-            } else {
+            }
+            None => {
                 res = format!(
                     "{}\n",
                     DOWNGRADE_THRESHOLD_100.load(Ordering::SeqCst) as f64 / 100.
                 );
             }
-        }
-        Some("downgrade-start-check" | "t") => {
-            if let Some(v) = fds.next() {
-                if let Ok(v) = v.parse::<usize>() {
-                    if v > 0 {
-                        DOWNGRADE_START_CHECK.store(v * 1000, Ordering::SeqCst);
-                    }
+        },
+        RelayCommand::DowngradeStartCheck(arg) => match arg {
+            Some(v) => {
+                if v > 0 {
+                    DOWNGRADE_START_CHECK.store(v as usize * 1000, Ordering::SeqCst);
                 }
-            } else {
+            }
+            None => {
                 res = format!("{}s\n", DOWNGRADE_START_CHECK.load(Ordering::SeqCst) / 1000);
             }
-        }
-        Some("limit-speed" | "ls") => {
-            if let Some(v) = fds.next() {
-                if let Ok(v) = v.parse::<f64>() {
-                    if v > 0. {
-                        LIMIT_SPEED.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
-                    }
+        },
+        RelayCommand::LimitSpeed(arg) => match arg {
+            Some(v) => {
+                if v > 0. {
+                    LIMIT_SPEED.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
                 }
-            } else {
+            }
+            None => {
                 res = format!(
                     "{}Mb/s\n",
                     LIMIT_SPEED.load(Ordering::SeqCst) as f64 / 1024. / 1024.
                 );
             }
-        }
-        Some("total-bandwidth" | "tb") => {
-            if let Some(v) = fds.next() {
-                if let Ok(v) = v.parse::<f64>() {
-                    if v > 0. {
-                        TOTAL_BANDWIDTH.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
-                        limiter.set_speed_limit(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
-                    }
+        },
+        RelayCommand::TotalBandwidth(arg) => match arg {
+            Some(v) => {
+                if v > 0. {
+                    TOTAL_BANDWIDTH.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
+                    limiter.set_speed_limit(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
                 }
-            } else {
+            }
+            None => {
                 res = format!(
                     "{}Mb/s\n",
                     TOTAL_BANDWIDTH.load(Ordering::SeqCst) as f64 / 1024. / 1024.
                 );
             }
-        }
-        Some("single-bandwidth" | "sb") => {
-            if let Some(v) = fds.next() {
-                if let Ok(v) = v.parse::<f64>() {
-                    if v > 0. {
-                        SINGLE_BANDWIDTH.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
-                    }
+        },
+        RelayCommand::SingleBandwidth(arg) => match arg {
+            Some(v) => {
+                if v > 0. {
+                    SINGLE_BANDWIDTH.store((v * 1024. * 1024.) as _, Ordering::SeqCst);
                 }
-            } else {
+            }
+            None => {
                 res = format!(
                     "{}Mb/s\n",
                     SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64 / 1024. / 1024.
                 );
             }
-        }
-        Some("usage" | "u") => {
+        },
+        RelayCommand::Usage => {
             let mut tmp: Vec<(String, Usage)> = USAGE
                 .read()
                 .await
@@ -585,9 +712,53 @@ async fn check_cmd(cmd: &str, limiter: Limiter, persist_lists: bool) -> String {
                 );
             }
         }
-        _ => {}
+        RelayCommand::RelayGrant {
+            uuid,
+            target_guid,
+            subject_id,
+        } => {
+            // Local control message: the loopback command interface already
+            // trusts local processes (it can reconfigure limits and
+            // blacklists), so the grant is an unauthenticated local push, not
+            // a remote API. Create-once keeps a repeated push from extending
+            // the TTL or swapping the target.
+            match GRANTS
+                .lock()
+                .await
+                .insert(uuid, target_guid, subject_id, Instant::now())
+            {
+                GrantInsert::Created | GrantInsert::Duplicate => res = "OK".to_owned(),
+                GrantInsert::Conflict { existing_subject } => {
+                    log::warn!(
+                        "relay grant for {} refused: already granted for another target (subject {}; requested {})",
+                        uuid,
+                        existing_subject,
+                        subject_id
+                    );
+                    res = "ERROR".to_owned();
+                }
+            }
+        }
     }
     res
+}
+
+/// Whether `cmd` is the relay-grant command even when its arguments are
+/// malformed. Byte-level so invalid UTF-8 cannot hide the command name; used
+/// only to answer `ERROR` instead of silence. The name ends at any ASCII
+/// whitespace the typed parser can lex (it trims ASCII whitespace and rejects
+/// other separators), so a tab-separated malformed line is still recognized.
+fn is_relay_grant_command(cmd: &[u8]) -> bool {
+    let start = cmd
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(cmd.len());
+    let rest = &cmd[start..];
+    let end = rest
+        .iter()
+        .position(|b| b.is_ascii_whitespace())
+        .unwrap_or(rest.len());
+    &rest[..end] == b"relay-grant"
 }
 
 async fn io_loop(
@@ -648,11 +819,9 @@ async fn handle_connection(
             let mut stream = stream;
             let mut buffer = [0; 1024];
             if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
-                if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
-                    let res = check_cmd(data, limiter, true).await;
-                    if let Err(e) = write_console_reply(stream, res.as_bytes()).await {
-                        log::warn!("Failed to write relay command response: {}", e);
-                    }
+                let res = check_cmd(&buffer[..n], limiter, true).await;
+                if let Err(e) = write_console_reply(stream, res.as_bytes()).await {
+                    log::warn!("Failed to write relay command response: {}", e);
                 }
             }
         });
@@ -813,12 +982,35 @@ async fn make_pair_(
                     // acquisitions: two near-simultaneous connections with the same
                     // uuid both missed and the second insert overwrote the first,
                     // leaving it unpaired until its timeout.
+                    //
+                    // Both legs need a live HBBS grant for this uuid. The grants
+                    // lock is taken before the peer map (the only order used here),
+                    // and the second leg consumes the grant in the same critical
+                    // section as the peer lookup, so two legs cannot pair on one
+                    // grant.
+                    let mut grants = GRANTS.lock().await;
+                    let now = Instant::now();
                     let token = PEER_SEQ.fetch_add(1, Ordering::Relaxed);
                     let (paired_tx, paired_rx) = oneshot::channel();
-                    let registration = {
+                    let (registration, remaining) = {
                         let mut peers = PEERS.lock().await;
+                        let remaining = grants.remaining(&rf.uuid, now);
+                        if peers.contains_key(&rf.uuid) && grants.consume(&rf.uuid, now).is_none() {
+                            // The grant expired between the legs: close both
+                            // instead of relaying unauthorized. Dropping the
+                            // parked value closes its wait.
+                            peers.remove(&rf.uuid);
+                            drop(peers);
+                            drop(grants);
+                            log::debug!(
+                                "Relay request {} from {} denied: no live grant",
+                                rf.uuid,
+                                addr
+                            );
+                            return;
+                        }
                         let registration =
-                            register_peer(&mut *peers, &rf.uuid, stream, token, |stream| {
+                            register_peer(&mut peers, &rf.uuid, stream, token, |stream| {
                                 // Reserve both session slots at the first registration.
                                 // The partner consumes no additional session capacity.
                                 sessions
@@ -836,8 +1028,9 @@ async fn make_pair_(
                         // Store under the same lock that produced the length so
                         // concurrent tasks cannot overwrite it out of order.
                         metrics::METRICS.hbbr.waiting_peers.set(peers.len() as u64);
-                        registration
+                        (registration, remaining)
                     };
+                    drop(grants);
                     drop(handshake);
                     match registration {
                         PeerRegistration::Paired((mut peer, _permit, paired), mut stream) => {
@@ -845,7 +1038,7 @@ async fn make_pair_(
                             let _ = paired.send(());
                             peer.set_max_packet_length(MAX_RELAY_SESSION_LEN);
                             stream.set_max_packet_length(MAX_RELAY_SESSION_LEN);
-                            log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
+                            log::debug!("Relayrequest {} from {} got paired", rf.uuid, addr);
                             let id = format!("{}:{}", addr.ip(), addr.port());
                             USAGE.write().await.insert(id.clone(), Default::default());
                             let raw = !stream.is_ws() && !peer.is_ws();
@@ -861,15 +1054,36 @@ async fn make_pair_(
                             }
                             USAGE.write().await.remove(&id);
                         }
-                        PeerRegistration::Waiting(token) => {
-                            log::info!("New relay request {} from {}", rf.uuid, addr);
-                            // The first task ends as soon as the second takes ownership.
-                            if timeout(30_000, paired_rx).await.is_err() {
+                        PeerRegistration::Waiting(token) => match remaining {
+                            Some(remaining) => {
+                                log::debug!("New relay request {} from {}", rf.uuid, addr);
+                                // The first task ends as soon as the second
+                                // takes ownership. A parked leg never outlives
+                                // the authorization that admitted it, so it
+                                // cannot leave a controller parked with no peer.
+                                if timeout(remaining.as_millis() as u64, paired_rx)
+                                    .await
+                                    .is_err()
+                                {
+                                    // Remove only this park: a retry may have
+                                    // parked a newer leg under the same uuid.
+                                    let mut peers = PEERS.lock().await;
+                                    unregister_peer(&mut peers, &rf.uuid, token);
+                                    metrics::METRICS.hbbr.waiting_peers.set(peers.len() as u64);
+                                }
+                            }
+                            None => {
+                                // No live grant: do not park.
                                 let mut peers = PEERS.lock().await;
                                 unregister_peer(&mut peers, &rf.uuid, token);
                                 metrics::METRICS.hbbr.waiting_peers.set(peers.len() as u64);
+                                log::debug!(
+                                    "Relay request {} from {} denied: no live grant",
+                                    rf.uuid,
+                                    addr
+                                );
                             }
-                        }
+                        },
                         PeerRegistration::Rejected => {
                             metrics::METRICS.hbbr.rejections_total.inc();
                         }
@@ -1529,7 +1743,7 @@ mod tests {
             }
         }
         let limiter = Limiter::new(1024. * 1024. * 1024.);
-        let expected = check_cmd("usage", limiter.clone(), false).await.len();
+        let expected = check_cmd(b"usage", limiter.clone(), false).await.len();
         assert!(expected > 8 << 20);
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1630,6 +1844,9 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let limiter = Limiter::new(1024. * 1024. * 1024.);
         let uuid = uuid::Uuid::new_v4().to_string();
+        // Both legs need a live HBBS grant for this uuid; issue it through the
+        // real relay command path, as HBBS would before forwarding.
+        grant(&uuid, [0u8; 16], 0).await;
         let mut request = RendezvousMessage::new();
         request.set_request_relay(RequestRelay {
             uuid: uuid.clone(),
@@ -1741,6 +1958,8 @@ mod tests {
             uuid: uuid.clone(),
             ..Default::default()
         });
+        // Every relay pair needs a live HBBS grant.
+        assert_eq!(grant(&uuid, [0xab; 16], 1).await, "OK");
         tcp.send(&request).await.unwrap();
         timeout(5000, async {
             while !PEERS.lock().await.contains_key(&uuid) {
@@ -1838,10 +2057,13 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let limiter = Limiter::new(1024. * 1024. * 1024.);
         let mut request = RendezvousMessage::new();
+        let uuid = uuid::Uuid::new_v4().to_string();
         request.set_request_relay(RequestRelay {
-            uuid: uuid::Uuid::new_v4().to_string(),
+            uuid: uuid.clone(),
             ..Default::default()
         });
+        // Every relay pair needs a live HBBS grant.
+        assert_eq!(grant(&uuid, [0xab; 16], 1).await, "OK");
         let mut first = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
         let (socket, peer_addr) = listener.accept().await.unwrap();
         let first_task = tokio::spawn(make_pair(
@@ -2864,6 +3086,9 @@ mod tests {
         let handshakes = Arc::new(Semaphore::new(4));
         let limiter = Limiter::new(1024. * 1024. * 1024.);
         let uuid = uuid::Uuid::new_v4().to_string();
+        // Both legs need a live HBBS grant for this uuid; issue it through the
+        // real relay command path, as HBBS would before forwarding.
+        grant(&uuid, [0u8; 16], 0).await;
         let mut tasks = Vec::new();
         let mut clients = Vec::new();
         for (index, header) in [None, header].into_iter().enumerate() {
@@ -3046,5 +3271,17 @@ mod tests {
         }
         assert_eq!(normalize_relay_ip("::"), "0.0.0.0");
         assert_eq!(normalize_relay_ip("not-an-ip"), "not-an-ip");
+    }
+    fn limiter() -> Limiter {
+        <Limiter>::new(1_000_000_000 as _)
+    }
+
+    /// Issue a relay grant through the real command path, as HBBS would.
+    async fn grant(uuid: &str, target: [u8; 16], subject: u32) -> String {
+        let line = format!(
+            "relay-grant {uuid} {} {subject}",
+            libsodium_rs::utils::bin2hex(&target)
+        );
+        check_cmd(line.as_bytes(), limiter(), false).await
     }
 }

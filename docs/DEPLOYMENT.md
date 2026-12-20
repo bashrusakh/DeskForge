@@ -93,6 +93,26 @@ Persistent storage: `data/server`, `data/api`, `data/uploads`, and the named
 The installer creates directories with mode 770, Compose with 640, and
 `.env` with 600; when using sudo, new files belong to the invoking user/group.
 
+Relay authorization is delivered locally: HBBS pushes a short-lived grant to
+the local HBBR command port over loopback before a relay can pair. `HBBR_PORT`
+is the single owner of that local port (default 21117): hbbr listens on it,
+HBBS delivers grants to `127.0.0.1:HBBR_PORT`, and the API derives its relay
+command/WebSocket port from it, overriding `admin.relay-server-port`. The
+advertised relay address (`RELAY`, `RUSTDESK_API_RUSTDESK_RELAY_SERVER`) is
+only what clients are told; its hostname/port is never used for local grant
+delivery. An invalid `HBBR_PORT` is never silently defaulted: hbbs refuses
+relay grants (fail closed, fixed log line), while the API logs it and keeps the
+configured/default relay port.
+Grants are create-once and expire after 30 seconds; a parked relay leg is
+bounded by the same lifetime.
+
+The supported topology for relay admission is HBBS and HBBR sharing a host and
+loopback namespace, as in the shipped single-image deployment. With HBBR on
+another node the grant reaches only the local command port, so the remote HBBR
+denies the pair (or HBBS refuses the attempt when no local command port is
+reachable). A split relay deployment is a proven boundary, not a silently
+broken configuration, and correlating it would need a wire/contract change.
+
 ### Requiring key exchange v1
 
 `REQUIRE_KX_V1` controls whether HBBS offers key exchange v1 on native TCP
@@ -832,6 +852,85 @@ during upgrades.
   values. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` also supplies the public HTTP(S)
   origin used by the build runner to fetch branding assets; it must be reachable by that
   runner and has no operational-address fallback.
+- `RUSTDESK_API_ADMIN_INTERNAL_PORT` (default `21120`): loopback-only internal
+  command channel between hbbs and the API in the same container/host, used for
+  the `peer-policy`, `admission` and `deploy-policy` queries from hbbs (not only
+  registration continuity). It binds `127.0.0.1` only; never publish or
+  port-map it. This setting is deployment-env-only for both processes: it has
+  no config-file representation. A malformed or out-of-range value stops the
+  API at startup; hbbs treats the same value as unavailable, logs it and fails
+  closed. If the port cannot be bound, the API keeps running and HBBS policy
+  queries fail closed.
+- `HBBR_PORT` (default `21117`): single owner of HBBR's local port. hbbr
+  listens on it, HBBS delivers relay grants to `127.0.0.1:HBBR_PORT`, and the
+  API resolves its local relay command/WebSocket port from it with precedence
+  `HBBR_PORT` > `RUSTDESK_API_ADMIN_RELAY_SERVER_PORT` (or
+  `admin.relay-server-port`) > `21117`. It must be a TCP port: an invalid
+  value is never silently defaulted (hbbs refuses relay grants and fails
+  closed; the API logs it and keeps the configured/default relay port). The
+  advertised relay address is separate and is never used for local grant
+  delivery.
+- `RUSTDESK_API_GIN_TRUST_PROXY`: comma-separated proxy IPs/CIDRs Gin trusts for
+  `ClientIP`. Unset or empty trusts no proxy, so `X-Forwarded-For` is ignored and
+  the client IP is the direct connection address. A deployment behind a reverse
+  proxy must set it to that proxy's address; otherwise every client shares one
+  address for rate limiting and audit. That also merges the login limiter's
+  per-IP state: with a ban threshold configured (for example 5), five failed
+  logins from anyone can ban the shared proxy address for the 30-minute ban
+  window and lock out every user behind it (the default `ban-threshold` is 0,
+  which disables banning, but captcha still applies to all of them at 3
+  attempts). Invalid entries stop the API at startup. Standalone HTTPS
+  terminates TLS in the API and ignores the setting. The login limiter's
+  per-IP attempts, captchas and bans live in memory only: restarting the API
+  clears them, which is also the recovery path after an accidental mass ban.
+- `RUSTDESK_API_APP_REPORT_RATE_PER_MINUTE` (default `300`) and
+  `RUSTDESK_API_APP_SWITCH_GRANT_RATE_PER_MINUTE` (default `60`): per-client-IP
+  token-bucket budgets for the unauthenticated report endpoints
+  (`/api/sysinfo`, `/api/audit/conn`, `/api/audit/file`; `/api/switch-grant`).
+  Exceeding a budget answers HTTP 429 with `Retry-After` before any database
+  write, so a limited switch-grant never reaches its loopback HBBS
+  registration read. The classes are independent. An explicitly configured
+  value (config file or environment) must be positive: `0` or a negative value
+  stops the API at startup instead of silently selecting the default; an unset
+  value selects the default. A budget never disables the limiter. At the
+  defaults, 300 report/min covers the far rarer sysinfo/audit reports, and 60
+  switch-grant/min covers many devices behind one NAT because a grant is
+  registered only when a switch session starts; raise them for larger shared
+  NATs. Each class tracks at most 10000 IPs. While full, active entries are
+  kept and new IPs are denied until idle entries are reclaimed, so a sustained
+  flood can answer 429 to legitimate new IPs: that is an availability limit,
+  not an authentication bypass. Values are defaults derived from documented
+  client intervals, not measured throughput.
+- `POST /api/heartbeat` has no per-IP budget. The handler validates the claimed
+  id/UUID shape and records the observation in a bounded in-memory plane (16
+  shards, 32768 entries; per-entry size is bounded by the claim grammar and a
+  64-byte address cap). It performs no HBBS lookup and no database I/O and keeps
+  the stock empty `200 {}` answer. The plane is authoritative for the live
+  value: the admin device list, device detail and personal device list overlay
+  `last_online_time` and `last_online_ip` when the plane entry's normalized
+  UUID matches the row's and its time is newer, and keep the persisted value
+  on a UUID mismatch, an older observation, eviction or restart. Opening one device detail lazily persists that single
+  row, guarded by row id, stored UUID, GUID and a monotonic 60-second window;
+  list responses never write. It never inserts a row and never writes identity,
+  owner, group, alias, note, projection state, HBBS status or HBBS presence. It
+  is a diagnostic that presence classification and authorization never read.
+
+  At 100k-1M devices a periodic per-device write is O(N) per interval no
+  matter how it is throttled, so the plane now holds only recent activity:
+  sorting, filtering and paging run in SQL against the persisted values, and
+  rows beyond the plane's capacity show their last persisted history. An API
+  restart loses the live overlay, not the history, and the plane is per API
+  process: with several replicas a request sees only the heartbeats that
+  reached that replica. The earlier per-IP
+  heartbeat budget was removed because it gated request volume at the API
+  rather than the resource it was meant to bound. The load report recorded for
+  that change estimated that, in a shared NAT with about 1000 devices,
+  ordinary client traffic would receive roughly 70% false 429 answers at the
+  1200/min default; treat that as a scenario estimate, not a measured
+  production figure. This does not bound a network-level flood: connection
+  handling, TLS, JSON parsing and request logging still cost work per request,
+  so an edge rate limit or reverse-proxy protection remains the control for
+  volumetric abuse.
 
 ### Credential migration
 
@@ -897,6 +996,7 @@ deployment configuration backed up.
 | `ldap.tls-verify` / `RUSTDESK_API_LDAP_TLS_VERIFY` | `ldap.tls-skip-verify` / `RUSTDESK_API_LDAP_TLS_SKIP_VERIFY` | If the preferred setting is absent, invert the explicit legacy boolean at startup; remove the old input after conversion. |
 | `gin.admin-addr` / `RUSTDESK_API_GIN_ADMIN_ADDR` | `gin.api-addr` for the shared HTTP listener | The old field was unused; remove it from custom configuration. |
 | `app.api-base` / `RUSTDESK_API_APP_API_BASE` | `rustdesk.public-api-server` / `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` for runner-fetched branding assets | The old field was unused; non-strict YAML loading ignores it, and it should be removed from custom configuration. |
+| `app.heartbeat-rate-per-minute` / `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` | None: HTTP heartbeats are recorded in a bounded in-memory plane; the endpoint has no per-IP budget | The value is ignored; a startup warning names it. Remove it from custom configuration. |
 
 For a bundled deployment, compare the old raw public key with the existing
 `data/server/id_ed25519.pub`; restore the original **pair** if needed. Do not

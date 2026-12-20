@@ -18,8 +18,13 @@ func ApiInit() {
 	gin.SetMode(global.Config.Gin.Mode)
 	g := gin.New()
 
+	// Trust no proxy unless the operator names the reverse proxy that forwards
+	// requests. With no trusted proxy Gin's ClientIP is RemoteAddr, so a client
+	// cannot spoof its address through X-Forwarded-For. Standalone HTTPS
+	// terminates TLS in this process, so forwarding headers are never trusted
+	// there. A malformed list stops startup instead of silently disabling trust.
 	if err := configureTrustedProxies(g, os.Getenv("DESKFORGE_DOMAIN"), global.Config.Gin.TrustProxy); err != nil {
-		panic(err)
+		panic(fmt.Errorf("invalid RUSTDESK_API_GIN_TRUST_PROXY %q: %w", global.Config.Gin.TrustProxy, err))
 	}
 
 	if global.Config.Gin.Mode == gin.ReleaseMode {
@@ -56,18 +61,34 @@ func ApiInit() {
 	Run(g, global.Config.Gin.ApiAddr)
 }
 
-// configureTrustedProxies disables forwarded-header trust unless the operator
-// explicitly configures proxies. Standalone TLS always uses the peer address.
+// configureTrustedProxies applies the ClientIP proxy policy: an empty list
+// trusts no proxy, otherwise entries are comma-separated IPs or CIDRs.
 func configureTrustedProxies(g *gin.Engine, domain, configured string) error {
-	if domain != "" || strings.TrimSpace(configured) == "" {
-		return g.SetTrustedProxies(nil)
-	}
-	proxies := strings.Split(configured, ",")
-	for i := range proxies {
-		proxies[i] = strings.TrimSpace(proxies[i])
+	proxies, err := parseTrustedProxies(configured, domain != "")
+	if err != nil {
+		return fmt.Errorf("invalid RUSTDESK_API_GIN_TRUST_PROXY: %w", err)
 	}
 	if err := g.SetTrustedProxies(proxies); err != nil {
 		return fmt.Errorf("invalid RUSTDESK_API_GIN_TRUST_PROXY: %w", err)
 	}
 	return nil
+}
+
+// parseTrustedProxies normalizes RUSTDESK_API_GIN_TRUST_PROXY. Whitespace
+// around entries is ignored; an empty entry is malformed rather than silently
+// skipped. Standalone TLS ignores the setting because no proxy exists.
+func parseTrustedProxies(configured string, standaloneTLS bool) ([]string, error) {
+	if standaloneTLS || strings.TrimSpace(configured) == "" {
+		return nil, nil
+	}
+	parts := strings.Split(configured, ",")
+	proxies := make([]string, 0, len(parts))
+	for i, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, fmt.Errorf("empty entry at position %d in trusted proxy list", i+1)
+		}
+		proxies = append(proxies, part)
+	}
+	return proxies, nil
 }

@@ -159,12 +159,12 @@
         },
         "/ab/peers": {
             "post": {
-                "description": "Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.",
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
+                "description": "Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.",
                 "consumes": [
                     "application/json"
                 ],
@@ -548,6 +548,7 @@
         },
         "/audit/conn": {
             "post": {
+                "description": "Client-reported connection audit. The report is correlated with the HBBS registration for id/uuid; nonce and conn_audit_ref are optional printable ASCII references of at most 128 bytes. A stored event and an already-recorded duplicate return an empty 200 body. An unknown registration or an unreachable HBBS returns 503 for retry; a mismatched UUID or malformed claim/reference is 400. A nonce makes a \"new\" event idempotent; close/update affect only the single open row matching the resolved GUID, conn_id and payload UUID bytes. A non-empty payload session id is required to match that row: when no open row carries it the event is stale and answers 404, never a fallback to another row. No match is 404, an ambiguous match is 409, a store failure is 500.",
                 "consumes": [
                     "application/json"
                 ],
@@ -575,10 +576,34 @@
                             "type": "string"
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/response.Response"
+                            "type": "string"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -586,6 +611,7 @@
         },
         "/audit/file": {
             "post": {
+                "description": "Client-reported file audit. Correlation, reference bounds, deduplication and response mapping follow /audit/conn: the row is stored under the resolved registration GUID with a client source marker and the client conn_id, which is always part of the dedup key (zero included). A stored event and an already-recorded duplicate return an empty 200 body; an unknown registration or unreachable HBBS returns 503; a mismatched UUID, malformed claim/reference or negative conn_id is 400.",
                 "consumes": [
                     "application/json"
                 ],
@@ -613,10 +639,22 @@
                             "type": "string"
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/response.Response"
+                            "type": "string"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -714,8 +752,111 @@
                 }
             }
         },
+        "/devices/cli": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The stock client's --assign flow, authenticated by a device API token with devices:write. Resolves the id/uuid claim against the HBBS registration and applies user_name (exact account; empty unassigns), device_group_name (exact device group; empty clears), device_name (administrator display name), note and device_username in one transaction. strategy_name, address_book_* and any other parameter are answered as not supported, never as applied. The answer is plain text, one line per requested field; unknown user/group or an invalid value aborts the whole transaction.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "Device"
+                ],
+                "summary": "Assign a device from the stock client CLI",
+                "parameters": [
+                    {
+                        "description": "Device CLI assignment",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.DeviceCliForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Per-field plain-text result",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or unusable device API token",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "403": {
+                        "description": "Token lacks devices:write",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/devices/deploy": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Announces the UUID and public key a stock client is about to register, authenticated by a device API token with devices:write. Answers exactly {\"result\":\"\u003cCODE\u003e\"} with OK (matching registration or stored deployment), NOT_ENABLED (RequireDeployment off), INVALID_INPUT, ID_TAKEN (the id is bound to another identity) or SERVER_ERROR. It never creates an HBBS registration.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Device"
+                ],
+                "summary": "Deploy a device identity",
+                "parameters": [
+                    {
+                        "description": "Device identity",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.DeviceDeployForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.DeviceDeployAnswer"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or unusable device API token",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "403": {
+                        "description": "Token lacks devices:write",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/heartbeat": {
             "post": {
+                "description": "The request body is limited to 64 KiB.",
                 "consumes": [
                     "application/json"
                 ],
@@ -728,6 +869,12 @@
                 "responses": {
                     "200": {
                         "description": "OK"
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "type": "string"
+                        }
                     },
                     "500": {
                         "description": "Internal Server Error",
@@ -1090,8 +1237,48 @@
                 }
             }
         },
+        "/switch-grant": {
+            "post": {
+                "description": "Answers {\"accepted\":true} on success, {\"accepted\":false} for an unknown id, unusable key, bad signature or malformed field, and {\"accepted\":false,\"server_time\":\u003cnow\u003e} when the timestamp is outside the 300 s window. The verifier is kept in memory for 10 minutes and never persisted.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "System"
+                ],
+                "parameters": [
+                    {
+                        "description": "Switch grant registration",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SwitchGrantForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SwitchGrantAnswer"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded; Retry-After carries the wait",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/sysinfo": {
             "post": {
+                "description": "Inventory fields are bounded in bytes: hostname, username and os at most 255, cpu and memory at most 128, version at most 64. Over-cap values and NUL/control characters are rejected, never truncated. The request body is limited to 64 KiB.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1119,10 +1306,34 @@
                             "type": "string"
                         }
                     },
+                    "400": {
+                        "description": "ErrorResponse when the JSON body cannot be bound; empty body when the device claim or inventory is invalid",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/response.ErrorResponse"
+                            "type": "string"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -1263,6 +1474,9 @@
                 "action": {
                     "type": "string"
                 },
+                "conn_audit_ref": {
+                    "type": "string"
+                },
                 "conn_id": {
                     "type": "integer"
                 },
@@ -1270,6 +1484,9 @@
                     "type": "string"
                 },
                 "ip": {
+                    "type": "string"
+                },
+                "nonce": {
                     "type": "string"
                 },
                 "peer": {
@@ -1292,6 +1509,12 @@
         "api.AuditFileForm": {
             "type": "object",
             "properties": {
+                "conn_audit_ref": {
+                    "type": "string"
+                },
+                "conn_id": {
+                    "type": "integer"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -1301,6 +1524,9 @@
                 "is_file": {
                     "type": "boolean"
                 },
+                "nonce": {
+                    "type": "string"
+                },
                 "path": {
                     "type": "string"
                 },
@@ -1309,6 +1535,49 @@
                 },
                 "type": {
                     "type": "integer"
+                },
+                "uuid": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.DeviceCliForm": {
+            "type": "object",
+            "properties": {
+                "device_group_name": {
+                    "type": "string"
+                },
+                "device_name": {
+                    "type": "string"
+                },
+                "device_username": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "strategy_name": {
+                    "type": "string"
+                },
+                "user_name": {
+                    "type": "string"
+                },
+                "uuid": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.DeviceDeployForm": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "pk": {
+                    "type": "string"
                 },
                 "uuid": {
                     "type": "string"
@@ -1419,6 +1688,34 @@
                 }
             }
         },
+        "api.SwitchGrantAnswer": {
+            "type": "object",
+            "properties": {
+                "accepted": {
+                    "type": "boolean"
+                },
+                "server_time": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.SwitchGrantForm": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "signature": {
+                    "type": "string"
+                },
+                "switch_code_verifier": {
+                    "type": "string"
+                },
+                "timestamp": {
+                    "type": "string"
+                }
+            }
+        },
         "api.UserPayload": {
             "type": "object",
             "properties": {
@@ -1463,6 +1760,14 @@
                 },
                 "user_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "model.DeviceDeployAnswer": {
+            "type": "object",
+            "properties": {
+                "result": {
+                    "type": "string"
                 }
             }
         },

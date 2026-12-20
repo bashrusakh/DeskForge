@@ -1,0 +1,77 @@
+{
+  "db": "SQLite",
+  "066c785019c89ef94cd6390be832c0d1223cf8a4b3bb3238b9d8a3aa57df1a8f": {
+    "describe": {
+      "columns": [],
+      "nullable": [],
+      "parameters": {
+        "Right": 5
+      }
+    },
+    "query": "insert into peer(guid, id, uuid, pk, info) values(?, ?, ?, ?, ?)"
+  },
+  "ee49c9f9b7195ecbd4ae35430b804d4db71a6232977674854b7cf18d7dc4565a": {
+    "describe": {
+      "columns": [
+        {
+          "name": "guid",
+          "ordinal": 0,
+          "type_info": "Blob"
+        },
+        {
+          "name": "id",
+          "ordinal": 1,
+          "type_info": "Text"
+        },
+        {
+          "name": "uuid",
+          "ordinal": 2,
+          "type_info": "Blob"
+        },
+        {
+          "name": "pk",
+          "ordinal": 3,
+          "type_info": "Blob"
+        },
+        {
+          "name": "user",
+          "ordinal": 4,
+          "type_info": "Blob"
+        },
+        {
+          "name": "status",
+          "ordinal": 5,
+          "type_info": "Int64"
+        },
+        {
+          "name": "info",
+          "ordinal": 6,
+          "type_info": "Text"
+        }
+      ],
+      "nullable": [
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        false
+      ],
+      "parameters": {
+        "Right": 1
+      }
+    },
+    "query": "select guid, id, uuid, pk, user, status, info from peer where id = ?"
+  },
+  "905b1486599c3225df9f4100fd36c5837de41e49dd7dc0b16281a17c21774d8d": {
+    "describe": {
+      "columns": [],
+      "nullable": [],
+      "parameters": {
+        "Right": 4
+      }
+    },
+    "query": "update peer set pk=?, info=? where guid=? and id=?"
+  }
+}

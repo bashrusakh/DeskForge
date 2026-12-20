@@ -25,7 +25,11 @@ type Config struct {
 // RelayEndpoint keeps the single-endpoint response separate from native routing.
 func (co *Config) relayEndpoint() string {
 	return service.ConfiguredRelayEndpoint(global.Config.Rustdesk.RelayServer, os.Getenv, func() (string, error) {
-		return (&service.ServerCmdService{}).SendCmd(global.Config.Admin.IdServerPort-1, "rsc", "")
+		command, err := service.ParseServerCommand(model.ServerCmdTargetIdServer, "rsc", "")
+		if err != nil {
+			return "", err
+		}
+		return (&service.ServerCmdService{}).SendCmd(global.Config.Admin.IdServerPort-1, command)
 	})
 }
 

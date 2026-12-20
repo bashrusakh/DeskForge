@@ -27,15 +27,18 @@ func Init(g *gin.Engine) {
 	OauthBind(adg)
 	LoginLogBind(adg)
 	AuditBind(adg)
+	ServerAuditBind(adg)
 	AddressBookCollectionBind(adg)
 	AddressBookCollectionRuleBind(adg)
 	UserTokenBind(adg)
+	DeviceTokenBind(adg)
 
 	ShareRecordBind(adg)
 	MyBind(adg)
 
 	RustdeskCmdBind(adg)
 	DeviceGroupBind(adg)
+	AccessBind(adg)
 	CustomBuildBind(adg)
 	CustomPresetBind(adg)
 	GithubBuildConfigBind(adg)
@@ -135,6 +138,25 @@ func DeviceGroupBind(rg *gin.RouterGroup) {
 	}
 }
 
+// AccessBind exposes the access-control administration. Every route is
+// administrator-only, including the read-only policy and report views.
+func AccessBind(rg *gin.RouterGroup) {
+	aR := rg.Group("/access").Use(middleware.AdminPrivilege())
+	{
+		cont := &admin.Access{}
+		aR.GET("/policy", cont.Policy)
+		aR.POST("/policy", cont.UpdatePolicy)
+		aR.POST("/policy/reset", cont.ResetPolicy)
+		aR.GET("/user_group_rule/list", cont.UserGroupRuleList)
+		aR.POST("/user_group_rule/create", cont.UserGroupRuleCreate)
+		aR.POST("/user_group_rule/delete", cont.UserGroupRuleDelete)
+		aR.GET("/device_group_grant/list", cont.DeviceGroupGrantList)
+		aR.POST("/device_group_grant/create", cont.DeviceGroupGrantCreate)
+		aR.POST("/device_group_grant/delete", cont.DeviceGroupGrantDelete)
+		aR.GET("/report", cont.Report)
+	}
+}
+
 func TagBind(rg *gin.RouterGroup) {
 	aR := rg.Group("/tag").Use(middleware.AdminPrivilege())
 	{
@@ -173,6 +195,9 @@ func PeerBind(rg *gin.RouterGroup) {
 		aR.GET("/detail/:id", cont.Detail)
 		aR.POST("/create", cont.Create)
 		aR.POST("/update", cont.Update)
+		aR.POST("/assign", cont.Assign)
+		aR.POST("/import", cont.Import)
+		aR.POST("/status", cont.Status)
 		aR.POST("/delete", cont.Delete)
 		aR.POST("/batchDelete", cont.BatchDelete)
 	}
@@ -218,6 +243,16 @@ func AuditBind(rg *gin.RouterGroup) {
 	afR.POST("/delete", cont.FileDelete)
 	afR.POST("/batchDelete", cont.BatchFileDelete)
 }
+
+// ServerAuditBind exposes the server-observed audit history to administrators
+// only. There is no personal route: deleting rows is the retention mechanism.
+func ServerAuditBind(rg *gin.RouterGroup) {
+	cont := &admin.ServerAudit{}
+	aR := rg.Group("/server_audit").Use(middleware.AdminPrivilege())
+	aR.GET("/list", cont.List)
+	aR.POST("/delete", cont.Delete)
+	aR.POST("/batchDelete", cont.BatchDelete)
+}
 func AddressBookCollectionBind(rg *gin.RouterGroup) {
 	aR := rg.Group("/address_book_collection").Use(middleware.AdminPrivilege())
 	{
@@ -247,6 +282,17 @@ func UserTokenBind(rg *gin.RouterGroup) {
 	aR.GET("/list", cont.List)
 	aR.POST("/delete", cont.Delete)
 	aR.POST("/batchDelete", cont.BatchDelete)
+}
+
+// DeviceTokenBind exposes device API token administration. The tokens are the
+// separate credential of the device management endpoints, so managing them is
+// administrator-only and separate from user sessions.
+func DeviceTokenBind(rg *gin.RouterGroup) {
+	aR := rg.Group("/device_token").Use(middleware.AdminPrivilege())
+	cont := &admin.DeviceToken{}
+	aR.GET("/list", cont.List)
+	aR.POST("/create", cont.Create)
+	aR.POST("/revoke", cont.Revoke)
 }
 func ConfigBind(rg *gin.RouterGroup) {
 	aR := rg.Group("/config")

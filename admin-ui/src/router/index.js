@@ -161,6 +161,18 @@ export const asyncRoutes = [
         meta: { title: 'APITokens', icon: 'Ticket' },
         component: () => import('@/views/user/token.vue'),
       },
+      {
+        path: '/admin/access',
+        name: 'AccessControl',
+        meta: { title: 'AccessControl', icon: 'Lock' },
+        component: () => import('@/views/access/index.vue'),
+      },
+      {
+        path: '/admin/device-tokens',
+        name: 'DeviceToken',
+        meta: { title: 'DeviceTokens', icon: 'Key' },
+        component: () => import('@/views/device-token/index.vue'),
+      },
     ],
   },
   // === Monitoring (admin) ===

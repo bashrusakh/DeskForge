@@ -1,11 +1,328 @@
-﻿package service
+package service
 
 import (
-	"rustdesk-server/api/model"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
 	"gorm.io/gorm"
+
+	"rustdesk-server/api/model"
 )
 
 type AuditService struct {
+}
+
+// Audit reference caps, in bytes. They match the model column sizes. A value
+// is rejected, never truncated.
+const (
+	AuditNonceMaxBytes        = 128
+	AuditConnAuditRefMaxBytes = 128
+)
+
+// ErrAuditRefInvalid rejects a client audit reference (nonce or
+// conn_audit_ref) that is over its cap or contains a byte outside printable
+// ASCII, or a negative connection id. Its text never includes the submitted
+// value.
+var ErrAuditRefInvalid = errors.New("audit reference invalid")
+
+// ErrAuditNoMatch means a close/update event matched no open audit row. The
+// HTTP boundary maps it to 404: a 4xx is final for the stock client, so it
+// stops retrying an event that can never apply.
+var ErrAuditNoMatch = errors.New("audit: no matching row")
+
+// ErrAuditAmbiguous means a close/update event matched more than one open row.
+// Nothing is written; the HTTP boundary maps it to 409.
+var ErrAuditAmbiguous = errors.New("audit: ambiguous match")
+
+// ValidateAuditConnId rejects a negative connection id. Zero means the client
+// sent none and stays valid.
+func ValidateAuditConnId(connId int64) error {
+	if connId < 0 {
+		return fmt.Errorf("%w: conn_id is negative", ErrAuditRefInvalid)
+	}
+	return nil
+}
+
+// ValidateAuditRefs bounds the optional client event references. Both may be
+// empty; a present value is printable ASCII (0x20..0x7e) up to its cap, which
+// excludes NUL and every other control character.
+func ValidateAuditRefs(nonce, connAuditRef string) error {
+	for _, field := range []struct {
+		name  string
+		value string
+		max   int
+	}{
+		{"nonce", nonce, AuditNonceMaxBytes},
+		{"conn_audit_ref", connAuditRef, AuditConnAuditRefMaxBytes},
+	} {
+		if len(field.value) > field.max {
+			return fmt.Errorf("%w: %s exceeds %d bytes", ErrAuditRefInvalid, field.name, field.max)
+		}
+		for i := 0; i < len(field.value); i++ {
+			if b := field.value[i]; b < 0x20 || b > 0x7e {
+				return fmt.Errorf("%w: %s contains an unsupported character", ErrAuditRefInvalid, field.name)
+			}
+		}
+	}
+	return nil
+}
+
+// auditGuid returns the stored registration GUID or the empty string for an
+// uncorrelated row. A NULL GUID is never treated as a wildcard.
+func auditGuid(guid *string) string {
+	if guid == nil {
+		return ""
+	}
+	return *guid
+}
+
+// auditConnDedupKey is the stable identity of one client connection event:
+// registration GUID, connection id and nonce. It is NULL when the event has no
+// stable key, so no deduplication is claimed for it.
+func auditConnDedupKey(guid *string, connId int64, nonce string) *string {
+	registration := auditGuid(guid)
+	if registration == "" || nonce == "" {
+		return nil
+	}
+	key := registration + ":" + strconv.FormatInt(connId, 10) + ":" + nonce
+	return &key
+}
+
+// auditFileDedupKey is the stable identity of one client file event:
+// registration GUID, connection id and nonce. The connection id is always
+// included, even when it is zero: omitting it would make conn_id=0,
+// nonce="7:x" collide with conn_id=7, nonce="x" (both "<guid>:7:x"), so one
+// event could be silently dropped as a duplicate of another.
+func auditFileDedupKey(guid *string, connId int64, nonce string) *string {
+	registration := auditGuid(guid)
+	if registration == "" || nonce == "" {
+		return nil
+	}
+	key := registration + ":" + strconv.FormatInt(connId, 10) + ":" + nonce
+	return &key
+}
+
+// logAuditAmbiguous records an ambiguous correlation without any identifier.
+func logAuditAmbiguous() {
+	if Logger != nil {
+		Logger.Debug("audit: ambiguous conn_id match; no write")
+	}
+}
+
+// RecordAuditConn stores one client-reported connection audit event that the
+// HTTP boundary has already correlated with an HBBS registration GUID.
+//
+// "new" inserts once; a unique-key conflict means the event is already
+// recorded and is an idempotent success. "close" and the empty action update
+// only open rows carrying the same registration GUID, connection id and
+// payload UUID, and only when exactly one row matches; an ambiguous match is
+// ErrAuditAmbiguous, never a guess, and a missing row is ErrAuditNoMatch. Rows
+// with a NULL GUID and already closed rows are never matched.
+func (as *AuditService) RecordAuditConn(u *model.AuditConn) error {
+	if u == nil {
+		return errors.New("audit conn: nil record")
+	}
+	if err := ValidateAuditRefs(u.Nonce, u.ConnAuditRef); err != nil {
+		return err
+	}
+	if err := ValidateAuditConnId(u.ConnId); err != nil {
+		return err
+	}
+	switch u.Action {
+	case model.AuditActionNew:
+		return insertAuditConnOnce(u)
+	case model.AuditActionClose:
+		return closeAuditConn(u)
+	case "":
+		return updateAuditConnFields(u)
+	default:
+		// Unknown actions keep the historical no-op behavior.
+		return nil
+	}
+}
+
+// insertAuditConnOnce inserts a new event. The unique dedup key makes a
+// retried report idempotent: the losing insert is already recorded.
+func insertAuditConnOnce(u *model.AuditConn) error {
+	u.DedupKey = auditConnDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
+	err := DB.Create(u).Error
+	if err != nil && isDuplicateKeyError(err) {
+		return nil
+	}
+	return err
+}
+
+// matchingAuditConns returns up to two open rows for the correlation key. The
+// caller decides: zero is a no-op, one is unambiguous, two means ambiguous.
+//
+// Candidates are loaded by registration GUID and connection id only, and the
+// payload UUID is compared in Go by normalized bytes (normalizePeerUuid) rather
+// than as a raw string: a client that changes its UUID representation still
+// matches the row it created, and a different UUID never does.
+//
+// Closed rows (close_time != 0) are not candidates: a conn_id can be reused
+// after its historical row was closed, and a later event must neither rewrite
+// that row nor become ambiguous because of it.
+//
+// A payload session id is a requirement, not a preference: when it is present,
+// only open rows carrying it are candidates. No such row means the event is
+// stale (the caller answers no-match) and it never falls back to a different
+// row carrying the same UUID. Without a payload session id the unique open row
+// is the fallback.
+func matchingAuditConns(tx *gorm.DB, u *model.AuditConn) ([]model.AuditConn, error) {
+	var rows []model.AuditConn
+	if err := tx.Select("id", "uuid", "session_id", "from_peer", "from_name", "type").
+		Where(
+			"registration_guid = ? AND conn_id = ? AND close_time = 0",
+			auditGuid(u.RegistrationGuid), u.ConnId,
+		).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	payloadUuid, err := normalizePeerUuid(u.Uuid)
+	if err != nil || payloadUuid == "" {
+		// An undecodable payload UUID matches nothing; it is never guessed.
+		return nil, nil
+	}
+	matched := make([]model.AuditConn, 0, 2)
+	for _, row := range rows {
+		storedUuid, err := normalizePeerUuid(row.Uuid)
+		if err != nil || storedUuid != payloadUuid {
+			continue
+		}
+		if u.SessionId != "" && row.SessionId != u.SessionId {
+			continue
+		}
+		matched = append(matched, row)
+		if len(matched) == 2 {
+			break
+		}
+	}
+	return matched, nil
+}
+
+// auditConnUpdateStored reports whether every requested field already equals
+// the stored value. Such an update needs no write: reporting it as applied is
+// accurate, and it avoids a zero-affected-row answer on engines (MySQL) that
+// count changed rows instead of matched rows.
+func auditConnUpdateStored(fields map[string]any, row model.AuditConn) bool {
+	for column, value := range fields {
+		switch column {
+		case "from_peer":
+			if row.FromPeer != value.(string) {
+				return false
+			}
+		case "from_name":
+			if row.FromName != value.(string) {
+				return false
+			}
+		case "session_id":
+			if row.SessionId != value.(string) {
+				return false
+			}
+		case "type":
+			if row.Type != value.(int) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// closeAuditConn closes the single correlated open row. close_time is written
+// by one conditional UPDATE guarded by the same identity and by close_time = 0,
+// so an already closed row keeps its first close time. No open row is
+// ErrAuditNoMatch; more than one is ErrAuditAmbiguous and writes nothing. A
+// concurrent close that wins the guard leaves zero affected rows, which is
+// reported as ErrAuditNoMatch instead of a false success.
+func closeAuditConn(u *model.AuditConn) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		rows, err := matchingAuditConns(tx, u)
+		if err != nil {
+			return err
+		}
+		switch len(rows) {
+		case 0:
+			return ErrAuditNoMatch
+		case 1:
+		default:
+			logAuditAmbiguous()
+			return ErrAuditAmbiguous
+		}
+		res := tx.Model(&model.AuditConn{}).
+			Where(
+				"id = ? AND registration_guid = ? AND conn_id = ? AND close_time = 0",
+				rows[0].Id, auditGuid(u.RegistrationGuid), u.ConnId,
+			).
+			Update("close_time", time.Now().Unix())
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrAuditNoMatch
+		}
+		return nil
+	})
+}
+
+// updateAuditConnFields writes only non-empty payload fields to the single
+// correlated open row. Empty payload values are never written, so a stored
+// non-empty value cannot be overwritten by an empty one. The candidate
+// selection and the UPDATE both require close_time = 0, so a reused conn_id
+// never rewrites a closed historical row. The UPDATE repeats the identity
+// conditions so a concurrent close cannot be clobbered. No open row is
+// ErrAuditNoMatch; more than one is ErrAuditAmbiguous and writes nothing.
+func updateAuditConnFields(u *model.AuditConn) error {
+	fields := map[string]any{}
+	if u.FromPeer != "" {
+		fields["from_peer"] = u.FromPeer
+	}
+	if u.FromName != "" {
+		fields["from_name"] = u.FromName
+	}
+	if u.SessionId != "" {
+		fields["session_id"] = u.SessionId
+	}
+	if u.Type != 0 {
+		fields["type"] = u.Type
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		rows, err := matchingAuditConns(tx, u)
+		if err != nil {
+			return err
+		}
+		switch len(rows) {
+		case 0:
+			return ErrAuditNoMatch
+		case 1:
+		default:
+			logAuditAmbiguous()
+			return ErrAuditAmbiguous
+		}
+		if len(fields) == 0 || auditConnUpdateStored(fields, rows[0]) {
+			return nil
+		}
+		res := tx.Model(&model.AuditConn{}).
+			Where(
+				"id = ? AND registration_guid = ? AND conn_id = ? AND close_time = 0",
+				rows[0].Id, auditGuid(u.RegistrationGuid), u.ConnId,
+			).
+			Updates(fields)
+		if res.Error != nil {
+			return res.Error
+		}
+		// A zero-affected-row answer here means the guard lost: the values were
+		// not already stored (checked above) and a concurrent close/delete
+		// changed the row. Never confirm an unsaved write.
+		if res.RowsAffected == 0 {
+			return ErrAuditNoMatch
+		}
+		return nil
+	})
 }
 
 func (as *AuditService) AuditConnList(page, pageSize uint, where func(tx *gorm.DB)) *model.AuditConnList {
@@ -31,25 +348,8 @@ func (as *AuditService) AuditConnListChecked(page, pageSize uint, where func(tx 
 	return res, nil
 }
 
-// Create 
-func (as *AuditService) CreateAuditConn(u *model.AuditConn) error {
-	res := DB.Create(u).Error
-	return res
-}
 func (as *AuditService) DeleteAuditConn(u *model.AuditConn) error {
 	return DB.Delete(u).Error
-}
-
-// Update 
-func (as *AuditService) UpdateAuditConn(u *model.AuditConn) error {
-	return DB.Model(u).Updates(u).Error
-}
-
-// InfoByPeerIdAndConnId
-func (as *AuditService) InfoByPeerIdAndConnId(peerId string, connId int64) (res *model.AuditConn) {
-	res = &model.AuditConn{}
-	DB.Where("peer_id = ? and conn_id = ?", peerId, connId).First(res)
-	return
 }
 
 // ConnInfoById
@@ -89,11 +389,29 @@ func (as *AuditService) AuditFileListChecked(page, pageSize uint, where func(tx 
 	return res, nil
 }
 
-// CreateAuditFile
-func (as *AuditService) CreateAuditFile(u *model.AuditFile) error {
-	res := DB.Create(u).Error
-	return res
+// RecordAuditFile stores one client-reported file audit event. Correlation
+// and deduplication follow RecordAuditConn: the row carries the resolved
+// registration GUID, the client source marker and a dedup key only when the
+// event has a stable one. The connection id, when the client sent one, is part
+// of that key.
+func (as *AuditService) RecordAuditFile(u *model.AuditFile) error {
+	if u == nil {
+		return errors.New("audit file: nil record")
+	}
+	if err := ValidateAuditRefs(u.Nonce, u.ConnAuditRef); err != nil {
+		return err
+	}
+	if err := ValidateAuditConnId(u.ConnId); err != nil {
+		return err
+	}
+	u.DedupKey = auditFileDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
+	err := DB.Create(u).Error
+	if err != nil && isDuplicateKeyError(err) {
+		return nil
+	}
+	return err
 }
+
 func (as *AuditService) DeleteAuditFile(u *model.AuditFile) error {
 	return DB.Delete(u).Error
 }

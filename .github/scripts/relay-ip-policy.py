@@ -26,9 +26,10 @@ def frame(data):
 
 
 def relay_request():
-    peer_id = str(uuid.uuid4()).encode()
+    relay_uuid = str(uuid.uuid4())
+    peer_id = relay_uuid.encode()
     inner = bytes([0x12, len(peer_id)]) + peer_id
-    return bytes([0x92, 0x01, len(inner)]) + inner
+    return bytes([0x92, 0x01, len(inner)]) + inner, relay_uuid
 
 
 class Peer:
@@ -113,9 +114,10 @@ async def open_peer(kind, host, headers=None):
 
 
 async def pair(kind, host, headers=None):
+    request, relay_uuid = relay_request()
+    await push_grant(relay_uuid)
     peers = [await open_peer(kind, host, headers), await open_peer(kind, host, headers)]
     try:
-        request = relay_request()
         await peers[0].send(request)
         await peers[1].send(request)
         probe = b"ip-policy-pair"
@@ -139,6 +141,13 @@ async def command(value):
             await writer.wait_closed()
 
 
+async def push_grant(relay_uuid):
+    # HBBR pairs two legs only while a create-once grant for their uuid is live;
+    # the parked first leg is bounded by the grant lifetime.
+    answer = await command(f"relay-grant {relay_uuid} {uuid.UUID(relay_uuid).hex} 0")
+    assert answer == "OK", answer
+
+
 async def assert_blocklist(kind, host, headers, add_ip, query_ip, remove_ip):
     peers = await pair(kind, host, headers)
     try:
@@ -146,10 +155,12 @@ async def assert_blocklist(kind, host, headers, add_ip, query_ip, remove_ip):
         assert await command("B " + query_ip) == "true"
         await asyncio.gather(*(peer.wait_closed() for peer in peers))
 
+        request, relay_uuid = relay_request()
+        await push_grant(relay_uuid)
         blocked = await open_peer(kind, host, headers)
         try:
             with contextlib.suppress(ConnectionError, OSError, ConnectionClosed):
-                await blocked.send(relay_request())
+                await blocked.send(request)
             await blocked.wait_closed()
         finally:
             await blocked.close()
