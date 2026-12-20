@@ -135,6 +135,21 @@ once connected, the API does not replay a failed exchange because a mutation
 may already have been applied. Inspect the current server state before retrying
 an operation with an unknown outcome.
 
+The projection sync pages HBBS registrations with
+`peer-list-lean <offset> <limit>`. The answer is one JSON object ordered by
+GUID:
+
+```json
+{"offset":0,"limit":100,"items":[{"guid":"0123456789abcdef0123456789abcdef","id":"123456789","uuid":"0011","status":0,"online":true,"last_seen":1700000042}]}
+```
+
+`offset` and `limit` are echoed and must equal the request, `items` has at most
+`limit` entries, and a page shorter than `limit` ends the listing. Each item
+carries exactly the fields the sync consumes: `guid`, `id`, `uuid`, `status`,
+`online` and `last_seen` (no `created_at`). Unlike `peer-list`, the answer has
+no `total` and no page-wide `online` count, and HBBS computes presence only for
+the returned items. `peer-list` keeps its existing page for other consumers.
+
 ## Internal policy channel
 
 HBBS asks the API for registration-continuity policy over a loopback-only
@@ -467,9 +482,11 @@ one-directional (a stale online, never an invented one), and without a new
 snapshot the state becomes `unknown`, not `offline`.
 
 Mixed versions: the API requires `last_seen` in every `peer-get`/`peer-list`
-answer. An older HBBS that does not send it makes the projection sync fail
-closed: the answer is malformed, no row is written, and presence ages to
-`unknown` within 30 s (never `offline`). Upgrade HBBS and the API together.
+answer and a working `peer-list-lean` for the projection sync. An older HBBS
+that does not send `last_seen` or does not know `peer-list-lean` (an unknown
+command answers empty) makes the projection sync fail closed: the answer is
+malformed, no row is written, and presence ages to `unknown` within 30 s
+(never `offline`). Upgrade HBBS and the API together.
 
 The admin All Devices list is the device catalog: without an explicit
 `match_state` filter it lists only matched registrations (`match_state=1`).

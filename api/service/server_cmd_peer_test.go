@@ -23,6 +23,30 @@ func peerJSONLastSeen(guid, id, uuid string, status int, online bool, createdAt,
 	)
 }
 
+// peerLeanJSON is one peer-list-lean item: no created_at.
+func peerLeanJSON(guid, id, uuid string, status int, online bool, lastSeen int64) string {
+	return fmt.Sprintf(
+		`{"guid":%q,"id":%q,"uuid":%q,"status":%d,"online":%t,"last_seen":%d}`,
+		guid, id, uuid, status, online, lastSeen,
+	)
+}
+
+// leanPageJSON renders one peer-list-lean answer for the given window.
+func leanPageJSON(registrations []PeerRegistration, offset, limit int) string {
+	items := make([]string, 0, len(registrations))
+	for _, registration := range registrations {
+		items = append(items, peerLeanJSON(
+			registration.Guid,
+			registration.Id,
+			registration.Uuid,
+			registration.Status,
+			registration.Online,
+			registration.LastSeen,
+		))
+	}
+	return fmt.Sprintf(`{"offset":%d,"limit":%d,"items":[%s]}`, offset, limit, strings.Join(items, ","))
+}
+
 // commandListener serves one loopback connection with response and reports the
 // exact command it received.
 func commandListener(t *testing.T, response string) (int, <-chan string) {
@@ -46,6 +70,36 @@ func commandListener(t *testing.T, response string) (int, <-chan string) {
 		}
 		commands <- string(buf[:n])
 		_, _ = io.WriteString(conn, response)
+	}()
+	return listener.Addr().(*net.TCPAddr).Port, commands
+}
+
+// commandScriptListener serves one loopback connection per response, in order,
+// and reports each exact command it received.
+func commandScriptListener(t *testing.T, responses []string) (int, <-chan string) {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	commands := make(chan string, len(responses))
+	go func() {
+		for _, response := range responses {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			buf := make([]byte, maxServerCommandLineBytes)
+			n, err := conn.Read(buf)
+			if err != nil {
+				_ = conn.Close()
+				return
+			}
+			commands <- string(buf[:n])
+			_, _ = io.WriteString(conn, response)
+			_ = conn.Close()
+		}
 	}()
 	return listener.Addr().(*net.TCPAddr).Port, commands
 }
@@ -295,6 +349,127 @@ func TestPeerListResponses(t *testing.T) {
 	}
 }
 
+func TestPeerListLeanResponses(t *testing.T) {
+	item := func(guid string) string {
+		return peerLeanJSON(guid, "123456789", "", 0, true, 7)
+	}
+	page := func(offset, limit int, items ...string) string {
+		return fmt.Sprintf(
+			`{"offset":%d,"limit":%d,"items":[%s]}`,
+			offset, limit, strings.Join(items, ","),
+		)
+	}
+	tests := []struct {
+		name      string
+		response  string
+		offset    int
+		limit     int
+		wantItems int
+		wantErr   error
+	}{
+		{
+			name:      "success",
+			response:  page(5, 2, item(strings.Repeat("a", 32)), item(strings.Repeat("b", 32))),
+			offset:    5,
+			limit:     2,
+			wantItems: 2,
+		},
+		{name: "empty page", response: page(0, 100), offset: 0, limit: 100},
+		{
+			name:     "wrong item count",
+			response: page(0, 2, item("a"), item("b"), item("c")),
+			offset:   0,
+			limit:    2,
+			wantErr:  ErrPeerResponseMalformed,
+		},
+		{
+			name:     "limit mismatch",
+			response: page(0, 3, item("a")),
+			offset:   0,
+			limit:    2,
+			wantErr:  ErrPeerResponseMalformed,
+		},
+		{
+			name:     "offset mismatch",
+			response: page(1, 2),
+			offset:   0,
+			limit:    2,
+			wantErr:  ErrPeerResponseMalformed,
+		},
+		{
+			name:     "missing items",
+			response: `{"offset":0,"limit":2}`,
+			offset:   0,
+			limit:    2,
+			wantErr:  ErrPeerResponseMalformed,
+		},
+		{
+			name:     "null items",
+			response: `{"offset":0,"limit":2,"items":null}`,
+			offset:   0,
+			limit:    2,
+			wantErr:  ErrPeerResponseMalformed,
+		},
+		{
+			// The lean page has no whole-table facts; a producer that adds
+			// them is not the lean contract.
+			name:     "page carries total",
+			response: `{"total":0,"offset":0,"limit":2,"items":[]}`,
+			offset:   0,
+			limit:    2,
+			wantErr:  ErrPeerResponseMalformed,
+		},
+		{
+			name:     "page carries online",
+			response: `{"online":0,"offset":0,"limit":2,"items":[]}`,
+			offset:   0,
+			limit:    2,
+			wantErr:  ErrPeerResponseMalformed,
+		},
+		{
+			name:     "bad item",
+			response: page(0, 2, `{"guid":"short"}`),
+			offset:   0,
+			limit:    2,
+			wantErr:  ErrPeerResponseMalformed,
+		},
+		{
+			name:     "item carries created_at",
+			response: page(0, 2, strings.TrimSuffix(item(strings.Repeat("a", 32)), "}")+`,"created_at":0}`),
+			offset:   0,
+			limit:    2,
+			wantErr:  ErrPeerResponseMalformed,
+		},
+		{name: "server error", response: "SERVER_ERROR", offset: 0, limit: 2, wantErr: ErrPeerCommandFailed},
+		{name: "empty response", response: "", offset: 0, limit: 2, wantErr: ErrPeerResponseMalformed},
+		{name: "not found", response: "NOT_FOUND", offset: 0, limit: 2, wantErr: ErrPeerResponseMalformed},
+		{name: "malformed json", response: `{"offset":`, offset: 0, limit: 2, wantErr: ErrPeerResponseMalformed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			port, commands := commandListener(t, tt.response)
+			useIDServerPort(t, port)
+			svc := &ServerCmdService{}
+			got, err := svc.PeerListLeanPage(tt.offset, tt.limit)
+			assertPeerError(t, err, tt.wantErr)
+			if tt.wantErr == nil {
+				if got == nil {
+					t.Fatal("no page returned")
+				}
+				if len(got.Items) != tt.wantItems {
+					t.Fatalf("page = %+v, want %d items", got, tt.wantItems)
+				}
+				if got.Offset != tt.offset || got.Limit != tt.limit {
+					t.Fatalf("paging window = %d/%d, want %d/%d", got.Offset, got.Limit, tt.offset, tt.limit)
+				}
+			} else if got != nil {
+				t.Fatalf("error case returned data: %+v", got)
+			}
+			assertWireCommand(t, commands, fmt.Sprintf("peer-list-lean %d %d", tt.offset, tt.limit))
+		})
+	}
+}
+
 func TestPeerMutationResponses(t *testing.T) {
 	guid := strings.Repeat("a", 32)
 	tests := []struct {
@@ -405,6 +580,7 @@ func TestPeerCommandTransportFailure(t *testing.T) {
 		{"get by id", func() error { _, err := svc.PeerGetById("123456789"); return err }},
 		{"get by guid", func() error { _, err := svc.PeerGetByGuid(strings.Repeat("a", 32)); return err }},
 		{"list", func() error { _, err := svc.PeerListPage(0, 10); return err }},
+		{"list lean", func() error { _, err := svc.PeerListLeanPage(0, 10); return err }},
 		{"status", func() error { _, err := svc.PeerStatus(strings.Repeat("a", 32), true); return err }},
 		{"delete", func() error { _, err := svc.PeerDelete(strings.Repeat("a", 32)); return err }},
 	}
@@ -435,6 +611,10 @@ func TestPeerCommandsValidateBeforeDial(t *testing.T) {
 		func() (ServerCommand, error) { return PeerListCommand(0, 0) },
 		func() (ServerCommand, error) { return PeerListCommand(0, 101) },
 		func() (ServerCommand, error) { return PeerListCommand(1_000_000_001, 10) },
+		func() (ServerCommand, error) { return PeerListLeanCommand(-1, 10) },
+		func() (ServerCommand, error) { return PeerListLeanCommand(0, 0) },
+		func() (ServerCommand, error) { return PeerListLeanCommand(0, 101) },
+		func() (ServerCommand, error) { return PeerListLeanCommand(1_000_000_001, 10) },
 	}
 	for i, call := range invalid {
 		if command, err := call(); err == nil {
@@ -458,6 +638,10 @@ func TestPeerCommandsValidateBeforeDial(t *testing.T) {
 			func() (ServerCommand, error) { return PeerListCommand(0, 100) },
 			"peer-list 0 100",
 		},
+		{
+			func() (ServerCommand, error) { return PeerListLeanCommand(0, 100) },
+			"peer-list-lean 0 100",
+		},
 	}
 	for _, tt := range valid {
 		command, err := tt.call()
@@ -479,6 +663,7 @@ func TestPeerCommandsValidateBeforeDial(t *testing.T) {
 		{target: idTarget, name: "peer-get", arg: "guid zz"},
 		{target: idTarget, name: "peer-get", arg: "name 123456789"},
 		{target: idTarget, name: "peer-list", arg: "0 101"},
+		{target: idTarget, name: "peer-list-lean", arg: "0 101"},
 		{target: idTarget, name: "peer-status", arg: strings.Repeat("a", 32)},
 		{target: idTarget, name: "peer-status", arg: strings.Repeat("a", 32) + " 2"},
 		{target: idTarget, name: "peer-status", arg: "zz 1"},

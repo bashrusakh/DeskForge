@@ -77,10 +77,11 @@ func preparePeerRegistration(registration PeerRegistration, at int64) (preparedP
 // SyncPeerProjection reconciles the derived HBBS GUID projection with one
 // complete HBBS registration snapshot.
 //
-// The snapshot is collected with the shared complete-snapshot rules
-// (collectPeerRegistrations for a pageable source, total stability included)
-// and validated for canonical, unique GUIDs before anything is written. Any
-// source or validation error returns without touching the database.
+// The snapshot is collected from the source's lean page when it has one (a
+// short page ends the collection, so no registration total is read; otherwise
+// the shared complete-snapshot rules apply) and validated for canonical,
+// unique GUIDs before anything is written. Any source or validation error
+// returns without touching the database.
 //
 // For every registration the row carrying that GUID is updated in place with
 // the HBBS-owned identity fields only: Id, Uuid, MatchState matched and an
@@ -149,7 +150,7 @@ func syncPeerProjectionAt(db *gorm.DB, source RegistrationSource, snapshot int64
 	if source == nil {
 		return PeerSyncReport{}, errors.New("peer projection sync: no registration source")
 	}
-	registrations, err := collectRegistrationSnapshot(source)
+	registrations, err := collectRegistrationSnapshotLean(source)
 	if err != nil {
 		return PeerSyncReport{}, fmt.Errorf("list HBBS registrations: %w", err)
 	}

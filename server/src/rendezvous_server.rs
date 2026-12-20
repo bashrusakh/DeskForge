@@ -2955,6 +2955,18 @@ impl RendezvousServer {
                     }
                 }
             }
+            IdCommand::PeerListLean(command) => {
+                res = match self
+                    .peer_list_lean_page(command.offset, command.limit)
+                    .await
+                {
+                    Ok(page) => page,
+                    Err(err) => {
+                        log::error!("peer-list-lean: {}", err);
+                        "SERVER_ERROR".to_owned()
+                    }
+                }
+            }
             IdCommand::PeerStatus { guid, disabled } => {
                 res = self.peer_set_status(&guid, disabled).await;
             }
@@ -3053,6 +3065,27 @@ impl RendezvousServer {
         Ok(serde_json::to_string(&PeerRegistrationPageJson {
             total,
             online,
+            offset,
+            limit,
+            items,
+        })?)
+    }
+
+    /// One page of registrations without the whole-table facts `peer_list_page`
+    /// reports: no `COUNT(*)`, no scan of the whole peer map and no page total.
+    /// Presence is resolved only for the page's records, so the cost is one
+    /// bounded SELECT plus one presence lock per returned item.
+    async fn peer_list_lean_page(&self, offset: u32, limit: u32) -> ResultType<String> {
+        let records = self.pm.db.list_peer_records(offset, limit).await?;
+        let mut items = Vec::with_capacity(records.len());
+        for record in records {
+            let is_online = self
+                .pm
+                .is_peer_online(&record.id, REG_TIMEOUT as u128)
+                .await;
+            items.push(peer_registration_lean_json(&record, is_online));
+        }
+        Ok(serde_json::to_string(&PeerRegistrationLeanPageJson {
             offset,
             limit,
             items,
@@ -3579,6 +3612,27 @@ struct PeerRegistrationPageJson {
     items: Vec<PeerRegistrationJson>,
 }
 
+/// One `peer-list-lean` item: exactly the fields the projection sync consumes
+/// (identity, status marker and presence). `created_at` is not part of it.
+#[derive(serde_derive::Serialize)]
+struct PeerRegistrationLeanJson {
+    guid: String,
+    id: String,
+    uuid: String,
+    status: i64,
+    online: bool,
+    last_seen: i64,
+}
+
+/// One `peer-list-lean` page. It deliberately has no `total` or page-wide
+/// `online` count: the caller stops on a short page.
+#[derive(serde_derive::Serialize)]
+struct PeerRegistrationLeanPageJson {
+    offset: u32,
+    limit: u32,
+    items: Vec<PeerRegistrationLeanJson>,
+}
+
 /// Longest peer id echoed in a registration item. Registration itself does
 /// not enforce the command grammar's limit, so cap the field to keep one page
 /// bounded.
@@ -3605,6 +3659,18 @@ fn peer_registration_json(record: &PeerRecord, online: bool) -> PeerRegistration
         status: peer_status(record.status),
         online,
         created_at: record.created_at,
+        last_seen: record.last_seen,
+    }
+}
+
+fn peer_registration_lean_json(record: &PeerRecord, online: bool) -> PeerRegistrationLeanJson {
+    let uuid = &record.uuid[..record.uuid.len().min(MAX_RESPONSE_UUID_BYTES)];
+    PeerRegistrationLeanJson {
+        guid: bin2hex(&record.guid),
+        id: truncate_utf8(&record.id, MAX_RESPONSE_PEER_ID_BYTES).to_owned(),
+        uuid: bin2hex(uuid),
+        status: peer_status(record.status),
+        online,
         last_seen: record.last_seen,
     }
 }
@@ -3815,6 +3881,65 @@ mod tests {
         assert_eq!(value["guid"], "");
         assert_eq!(value["created_at"], 0);
         assert_eq!(value["last_seen"], 0);
+    }
+
+    #[tokio::test]
+    async fn peer_list_lean_page_matches_the_regular_page_without_a_full_scan() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server().await;
+        let addr: SocketAddr = "127.0.0.13:5000".parse().unwrap();
+        for (index, id) in ["111111111", "222222222", "333333333"].iter().enumerate() {
+            let uuid = Bytes::from(format!("uuid-{index}"));
+            assert_eq!(
+                register(
+                    &mut ts.server,
+                    addr,
+                    register_pk_msg(id, "", &uuid, &Bytes::from_static(b"pk"))
+                )
+                .await,
+                OK
+            );
+        }
+
+        // Same items in the same order for the same window, but the lean page
+        // carries no whole-table total or online count and no created_at.
+        for (offset, limit) in [(0, 2), (1, 2), (3, 2)] {
+            let regular: serde_json::Value =
+                serde_json::from_str(&ts.server.peer_list_page(offset, limit).await.unwrap())
+                    .unwrap();
+            let lean: serde_json::Value =
+                serde_json::from_str(&ts.server.peer_list_lean_page(offset, limit).await.unwrap())
+                    .unwrap();
+            assert!(lean.get("total").is_none());
+            assert!(lean.get("online").is_none());
+            // The regular command still reports the whole-table facts.
+            assert_eq!(regular["total"], 3);
+            assert_eq!(regular["online"], 3);
+            assert_eq!(lean["offset"], regular["offset"]);
+            assert_eq!(lean["limit"], regular["limit"]);
+            let regular_items = regular["items"].as_array().unwrap();
+            let lean_items = lean["items"].as_array().unwrap();
+            assert_eq!(lean_items.len(), regular_items.len());
+            for (lean_item, regular_item) in lean_items.iter().zip(regular_items) {
+                let mut expected = regular_item.clone();
+                expected.as_object_mut().unwrap().remove("created_at");
+                assert_eq!(lean_item, &expected);
+                for field in ["guid", "id", "uuid", "status", "online", "last_seen"] {
+                    assert!(lean_item.get(field).is_some(), "missing {field}");
+                }
+            }
+        }
+
+        // A lean page resolves presence only for its own records: with three
+        // peers in the map a two-item page takes two presence locks, while the
+        // regular page scans the whole map and then the page.
+        ts.server.pm.reset_presence_locks();
+        let _ = ts.server.peer_list_lean_page(0, 2).await.unwrap();
+        assert_eq!(ts.server.pm.presence_locks(), 2);
+        ts.server.pm.reset_presence_locks();
+        let _ = ts.server.peer_list_page(0, 2).await.unwrap();
+        assert_eq!(ts.server.pm.presence_locks(), 3 + 2);
     }
 
     struct TestServer {

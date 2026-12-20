@@ -651,11 +651,22 @@ its own page cache, so keep it small.
 The API mirrors the HBBS registration table into its own peer rows every 10
 seconds. Only one tick runs at a time: a tick that is still running when the
 next one is due is skipped, never queued. A tick reads the whole HBBS
-registration list in pages of 100 over the loopback command port, then reads
-the API peer table once, in pages of 500, and resolves every row against that
-one in-memory snapshot. On a 10k-device install that is about 100 loopback
-`peer-list` commands and 21 peer-table reads per tick, instead of one query per
-registration.
+registration list in pages of 100 over the loopback command port with
+`peer-list-lean`, then reads the API peer table once, in pages of 500, and
+resolves every row against that one in-memory snapshot. On a 10k-device
+install that is about 100 loopback `peer-list-lean` commands and 21 peer-table
+reads per tick, instead of one query per registration.
+
+`peer-list-lean <offset> <limit>` is the projection sync's page, not a
+replacement for the administrative `peer-list`: it keeps the same GUID order
+and offset window, but its answer carries no registration total and no
+page-wide online count, and HBBS resolves `online`/`last_seen` only for the
+records it returns. One page therefore costs one bounded registration read and
+at most one presence lock per returned item, instead of a `COUNT(*)`, a scan of
+the whole in-memory peer map (one presence lock per cached peer) and the page's
+own presence locks. At 10k devices one tick drops from roughly 1.01M peer
+presence locks to 10k (100 pages x 100 items), and the 100 per-page counts
+disappear. The sync stops on a short page, so no total is needed.
 
 Steady-state writes are bounded. Identity, quarantine and HBBS status columns
 are written only for rows that change. `hbbs_online` and `last_hbbs_seen`

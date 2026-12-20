@@ -253,6 +253,10 @@ pub(crate) struct PeerMap {
     sweep_interval: Duration,
     /// `last_seen` marks waiting for the next batched flush.
     last_seen: Arc<LastSeenPending>,
+    /// Test-only count of peer-presence locks taken by online listings, so a
+    /// test can prove a page touches only its own records.
+    #[cfg(test)]
+    presence_locks: Arc<AtomicUsize>,
     pub(crate) db: database::Database,
 }
 
@@ -315,6 +319,8 @@ impl PeerMap {
             last_sweep: Default::default(),
             sweep_interval: SWEEP_INTERVAL,
             last_seen: Default::default(),
+            #[cfg(test)]
+            presence_locks: Default::default(),
             db: database::Database::new(&db).await?,
         };
         Ok(pm)
@@ -342,6 +348,8 @@ impl PeerMap {
             // Tests must not depend on wall-clock time between operations.
             sweep_interval: Duration::ZERO,
             last_seen: Default::default(),
+            #[cfg(test)]
+            presence_locks: Default::default(),
             db,
         }
     }
@@ -1277,6 +1285,8 @@ impl PeerMap {
         let peers: Vec<_> = self.map.read().await.values().cloned().collect();
         let mut count = 0;
         for peer in peers {
+            #[cfg(test)]
+            self.presence_locks.fetch_add(1, Ordering::Relaxed);
             if is_online(&*peer.read().await, timeout_ms) {
                 count += 1;
             }
@@ -1290,9 +1300,25 @@ impl PeerMap {
     pub(crate) async fn is_peer_online(&self, id: &str, timeout_ms: u128) -> bool {
         let peer = self.map.read().await.get(id).cloned();
         match peer {
-            Some(peer) => is_online(&*peer.read().await, timeout_ms),
+            Some(peer) => {
+                #[cfg(test)]
+                self.presence_locks.fetch_add(1, Ordering::Relaxed);
+                is_online(&*peer.read().await, timeout_ms)
+            }
             None => false,
         }
+    }
+
+    /// Test-only: reset the presence-lock counter.
+    #[cfg(test)]
+    pub(crate) fn reset_presence_locks(&self) {
+        self.presence_locks.store(0, Ordering::Relaxed);
+    }
+
+    /// Test-only: presence locks taken since the last reset.
+    #[cfg(test)]
+    pub(crate) fn presence_locks(&self) -> usize {
+        self.presence_locks.load(Ordering::Relaxed)
     }
 
     #[inline]

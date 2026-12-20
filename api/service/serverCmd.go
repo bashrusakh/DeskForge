@@ -271,6 +271,7 @@ const (
 //
 // hbbs (ID server): h | peer-counts | peer-get id <peer-id> |
 // peer-get guid <guid> | peer-list <offset> <limit> |
+// peer-list-lean <offset> <limit> |
 // peer-status <guid> <status> | peer-delete <guid> |
 // relay-servers|rs [host-list] | ip-blocker|ib [index|IP] [-] |
 // ip-changes|ic [index|peer-id] [-] | always-use-relay|aur [Y|N] |
@@ -372,6 +373,16 @@ func PeerListCommand(offset, limit int) (ServerCommand, error) {
 	return ParseServerCommand(
 		model.ServerCmdTargetIdServer,
 		"peer-list",
+		strconv.Itoa(offset)+" "+strconv.Itoa(limit),
+	)
+}
+
+// PeerListLeanCommand reads one bounded page of HBBS registrations ordered by
+// GUID without the whole-table total and online count.
+func PeerListLeanCommand(offset, limit int) (ServerCommand, error) {
+	return ParseServerCommand(
+		model.ServerCmdTargetIdServer,
+		"peer-list-lean",
 		strconv.Itoa(offset)+" "+strconv.Itoa(limit),
 	)
 }
@@ -581,6 +592,11 @@ var idServerCommandRules = map[string]commandRule{
 		checkArgs: checkServerPeerGetArgs,
 	},
 	"peer-list": {
+		minArgs: 2,
+		maxArgs: 2,
+		rules:   []argumentRule{ruleServerPeerListOffset, ruleServerPeerListLimit},
+	},
+	"peer-list-lean": {
 		minArgs: 2,
 		maxArgs: 2,
 		rules:   []argumentRule{ruleServerPeerListOffset, ruleServerPeerListLimit},
@@ -1046,6 +1062,15 @@ type PeerRegistrationPage struct {
 	Items  []PeerRegistration `json:"items"`
 }
 
+// PeerRegistrationLeanPage is one bounded page ordered by GUID without the
+// registration total or the online count of the whole peer map. A caller
+// detects the last page by a short Items list.
+type PeerRegistrationLeanPage struct {
+	Offset int
+	Limit  int
+	Items  []PeerRegistration
+}
+
 const (
 	peerGuidHexChars    = 32
 	maxPeerUuidHexBytes = 128
@@ -1103,6 +1128,22 @@ func (is *ServerCmdService) PeerListPage(offset, limit int) (*PeerRegistrationPa
 		return nil, peerCommandError(err)
 	}
 	return parsePeerListResponse(raw, offset, limit)
+}
+
+// PeerListLeanPage reads one page of registrations ordered by GUID. Unlike
+// PeerListPage the answer carries neither the registration total nor the
+// online count of the whole peer map: HBBS resolves presence only for the
+// returned items, so a caller stops on a short page.
+func (is *ServerCmdService) PeerListLeanPage(offset, limit int) (*PeerRegistrationLeanPage, error) {
+	command, err := PeerListLeanCommand(offset, limit)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := is.SendCmd(idServerCommandPort(), command)
+	if err != nil {
+		return nil, peerCommandError(err)
+	}
+	return parsePeerListLeanResponse(raw, offset, limit)
 }
 
 // PeerMutationResult is the typed answer of a peer lifecycle command. The
@@ -1234,6 +1275,47 @@ func parsePeerListResponse(raw string, offset, limit int) (*PeerRegistrationPage
 	}, nil
 }
 
+// parsePeerListLeanResponse validates one peer-list-lean answer. It has no
+// total and no page-wide online count to validate; the echoed window and the
+// per-item fields are checked exactly like the regular page.
+func parsePeerListLeanResponse(raw string, offset, limit int) (*PeerRegistrationLeanPage, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "SERVER_ERROR" {
+		return nil, fmt.Errorf("%w: server returned SERVER_ERROR", ErrPeerCommandFailed)
+	}
+	if trimmed == "" {
+		return nil, fmt.Errorf("%w: empty response", ErrPeerResponseMalformed)
+	}
+	var wire peerRegistrationLeanPageWire
+	if err := decodePeerJSON([]byte(trimmed), &wire); err != nil {
+		return nil, err
+	}
+	if wire.Offset == nil || wire.Limit == nil || wire.Items == nil {
+		return nil, fmt.Errorf("%w: missing lean page field", ErrPeerResponseMalformed)
+	}
+	if *wire.Offset != offset || *wire.Limit != limit {
+		return nil, fmt.Errorf(
+			"%w: paging window %d/%d, want %d/%d",
+			ErrPeerResponseMalformed, *wire.Offset, *wire.Limit, offset, limit,
+		)
+	}
+	if len(wire.Items) > limit {
+		return nil, fmt.Errorf(
+			"%w: %d items exceed limit %d",
+			ErrPeerResponseMalformed, len(wire.Items), limit,
+		)
+	}
+	items := make([]PeerRegistration, 0, len(wire.Items))
+	for _, rawItem := range wire.Items {
+		item, err := decodePeerRegistrationLean(rawItem)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return &PeerRegistrationLeanPage{Offset: *wire.Offset, Limit: *wire.Limit, Items: items}, nil
+}
+
 type peerRegistrationWire struct {
 	Guid      *string `json:"guid"`
 	Id        *string `json:"id"`
@@ -1250,6 +1332,25 @@ type peerRegistrationPageWire struct {
 	Offset *int              `json:"offset"`
 	Limit  *int              `json:"limit"`
 	Items  []json.RawMessage `json:"items"`
+}
+
+// peerRegistrationLeanPageWire is the peer-list-lean answer: no total and no
+// page-wide online count.
+type peerRegistrationLeanPageWire struct {
+	Offset *int              `json:"offset"`
+	Limit  *int              `json:"limit"`
+	Items  []json.RawMessage `json:"items"`
+}
+
+// peerRegistrationLeanWire is one peer-list-lean item: exactly the fields the
+// projection sync consumes, without created_at.
+type peerRegistrationLeanWire struct {
+	Guid     *string `json:"guid"`
+	Id       *string `json:"id"`
+	Uuid     *string `json:"uuid"`
+	Status   *int    `json:"status"`
+	Online   *bool   `json:"online"`
+	LastSeen *int64  `json:"last_seen"`
 }
 
 func decodePeerRegistration(data []byte) (PeerRegistration, error) {
@@ -1297,6 +1398,31 @@ func (p PeerRegistration) validate() error {
 		return fmt.Errorf("%w: invalid last_seen %d", ErrPeerResponseMalformed, p.LastSeen)
 	}
 	return nil
+}
+
+// decodePeerRegistrationLean decodes one peer-list-lean item: the fields the
+// projection sync consumes, without created_at.
+func decodePeerRegistrationLean(data []byte) (PeerRegistration, error) {
+	var wire peerRegistrationLeanWire
+	if err := decodePeerJSON(data, &wire); err != nil {
+		return PeerRegistration{}, err
+	}
+	if wire.Guid == nil || wire.Id == nil || wire.Uuid == nil ||
+		wire.Status == nil || wire.Online == nil || wire.LastSeen == nil {
+		return PeerRegistration{}, fmt.Errorf("%w: missing registration field", ErrPeerResponseMalformed)
+	}
+	registration := PeerRegistration{
+		Guid:     *wire.Guid,
+		Id:       *wire.Id,
+		Uuid:     *wire.Uuid,
+		Status:   *wire.Status,
+		Online:   *wire.Online,
+		LastSeen: *wire.LastSeen,
+	}
+	if err := registration.validate(); err != nil {
+		return PeerRegistration{}, err
+	}
+	return registration, nil
 }
 
 // decodePeerJSON decodes exactly one JSON value, rejecting unknown, missing

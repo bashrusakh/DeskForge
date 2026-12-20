@@ -49,6 +49,7 @@
 //! peer-counts
 //! peer-get id <peer-id> | peer-get guid <guid>
 //! peer-list <offset> <limit>
+//! peer-list-lean <offset> <limit>
 //! peer-status <guid> <0|1>
 //! peer-delete <guid>
 //! relay-servers | rs                     [host-list]
@@ -114,9 +115,9 @@ pub const MAX_RELAY_BANDWIDTH_KBPS: u32 = 1_000_000_000;
 pub const MAX_INDEX: u32 = 10_000_000;
 /// Length of a textual GUID: 16 bytes as hexadecimal.
 pub const PEER_GUID_CHARS: usize = 32;
-/// Largest accepted `peer-list` offset.
+/// Largest accepted `peer-list`/`peer-list-lean` offset.
 pub const MAX_PEER_LIST_OFFSET: u32 = 1_000_000_000;
-/// Largest accepted `peer-list` limit; keeps one page small.
+/// Largest accepted `peer-list`/`peer-list-lean` limit; keeps one page small.
 pub const MAX_PEER_LIST_LIMIT: u32 = 100;
 /// Largest accepted rate or threshold in Mb/s.
 pub const MAX_RATE: f64 = 1_000_000.0;
@@ -400,7 +401,8 @@ pub fn parse_peer_status_flag(value: &str) -> Result<bool, ParseError> {
     }
 }
 
-/// Parse a `peer-list` offset: decimal digits at most [`MAX_PEER_LIST_OFFSET`].
+/// Parse a `peer-list`/`peer-list-lean` offset: decimal digits at most
+/// [`MAX_PEER_LIST_OFFSET`].
 pub fn parse_peer_list_offset(value: &str) -> Result<u32, ParseError> {
     let offset = parse_u32_digits(value)?;
     if offset > MAX_PEER_LIST_OFFSET {
@@ -409,7 +411,8 @@ pub fn parse_peer_list_offset(value: &str) -> Result<u32, ParseError> {
     Ok(offset)
 }
 
-/// Parse a `peer-list` limit: decimal digits 1..=[`MAX_PEER_LIST_LIMIT`].
+/// Parse a `peer-list`/`peer-list-lean` limit: decimal digits
+/// 1..=[`MAX_PEER_LIST_LIMIT`].
 pub fn parse_peer_list_limit(value: &str) -> Result<u32, ParseError> {
     let limit = parse_u32_digits(value)?;
     if limit == 0 || limit > MAX_PEER_LIST_LIMIT {
@@ -476,6 +479,8 @@ pub enum IdCommand<'a> {
     Limits,
     PeerGet(PeerGetCommand<'a>),
     PeerList(PeerListCommand),
+    /// One page without the whole-table total and online count.
+    PeerListLean(PeerListCommand),
     /// Persisted registration status change: `disabled` is the new marker.
     PeerStatus {
         guid: [u8; 16],
@@ -494,7 +499,7 @@ pub enum PeerGetCommand<'a> {
     Guid([u8; 16]),
 }
 
-/// Parsed `peer-list` paging window.
+/// Parsed `peer-list`/`peer-list-lean` paging window.
 #[derive(Debug, PartialEq)]
 pub struct PeerListCommand {
     pub offset: u32,
@@ -551,6 +556,13 @@ pub fn parse_id_command(line: &str) -> Result<IdCommand<'_>, ParseError> {
         "peer-list" => {
             let args = line.expect_args(2, 2)?;
             IdCommand::PeerList(PeerListCommand {
+                offset: parse_peer_list_offset(args[0])?,
+                limit: parse_peer_list_limit(args[1])?,
+            })
+        }
+        "peer-list-lean" => {
+            let args = line.expect_args(2, 2)?;
+            IdCommand::PeerListLean(PeerListCommand {
                 offset: parse_peer_list_offset(args[0])?,
                 limit: parse_peer_list_limit(args[1])?,
             })
@@ -1186,6 +1198,23 @@ mod tests {
                 limit: 100
             })
         );
+        // peer-list-lean shares the peer-list window grammar. The cases here and
+        // in rejects_malformed_id_commands are the shared fixture mirrored by
+        // api/service/server_cmd_grammar_test.go.
+        assert_eq!(
+            parse_id_command("peer-list-lean 10 50").unwrap(),
+            IdCommand::PeerListLean(PeerListCommand {
+                offset: 10,
+                limit: 50
+            })
+        );
+        assert_eq!(
+            parse_id_command("peer-list-lean 1000000000 100").unwrap(),
+            IdCommand::PeerListLean(PeerListCommand {
+                offset: 1_000_000_000,
+                limit: 100
+            })
+        );
         assert_eq!(
             parse_id_command("peer-status 0123456789abcdef0123456789abcdef 1").unwrap(),
             IdCommand::PeerStatus {
@@ -1245,6 +1274,17 @@ mod tests {
             "peer-list 0 10 extra",
             "peer-list 0 10;drop",
             "peer-list 0 10' OR '1'='1",
+            "peer-list-lean",
+            "peer-list-lean 0",
+            "peer-list-lean 0 0",
+            "peer-list-lean 0 101",
+            "peer-list-lean -1 10",
+            "peer-list-lean +1 10",
+            "peer-list-lean 1.5 10",
+            "peer-list-lean 1000000001 10",
+            "peer-list-lean 0 10 extra",
+            "peer-list-lean 0 10;drop",
+            "peer-list-lean 0 10' OR '1'='1",
             "peer-status",
             "peer-status 0123456789abcdef0123456789abcdef",
             "peer-status 0123456789abcdef0123456789abcdef 2",

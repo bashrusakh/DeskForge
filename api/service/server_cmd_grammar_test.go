@@ -32,6 +32,11 @@ func TestParseServerCommandAcceptsGrammar(t *testing.T) {
 		{"id peer get guid upper", idTarget, "peer-get", "guid 0123456789ABCDEF0123456789ABCDEF", "peer-get guid 0123456789ABCDEF0123456789ABCDEF"},
 		{"id peer list", idTarget, "peer-list", "0 100", "peer-list 0 100"},
 		{"id peer list bounds", idTarget, "peer-list", "1000000000 1", "peer-list 1000000000 1"},
+		// Shared fixture with the Rust grammar tests in
+		// server/src/command_line.rs: peer-list-lean accepts exactly the
+		// peer-list window.
+		{"id peer list lean", idTarget, "peer-list-lean", "0 100", "peer-list-lean 0 100"},
+		{"id peer list lean bounds", idTarget, "peer-list-lean", "1000000000 1", "peer-list-lean 1000000000 1"},
 		{"id relay servers read", idTarget, "relay-servers", "", "relay-servers"},
 		{"id relay servers set", idTarget, "rs", "a.example.com,b.example.com:21117", "rs a.example.com,b.example.com:21117"},
 		{"id relay servers ipv6", idTarget, "rs", "[::1]:21117", "rs [::1]:21117"},
@@ -125,6 +130,14 @@ func TestParseServerCommandRejectsMalformedInput(t *testing.T) {
 		{"peer list fraction", idTarget, "peer-list", "1.5 10"},
 		{"peer list extra", idTarget, "peer-list", "0 10 extra"},
 		{"peer list injection", idTarget, "peer-list", "0 10;drop"},
+		{"peer list lean missing limit", idTarget, "peer-list-lean", "0"},
+		{"peer list lean zero limit", idTarget, "peer-list-lean", "0 0"},
+		{"peer list lean limit bound", idTarget, "peer-list-lean", "0 101"},
+		{"peer list lean offset bound", idTarget, "peer-list-lean", "1000000001 10"},
+		{"peer list lean negative offset", idTarget, "peer-list-lean", "-1 10"},
+		{"peer list lean fraction", idTarget, "peer-list-lean", "1.5 10"},
+		{"peer list lean extra", idTarget, "peer-list-lean", "0 10 extra"},
+		{"peer list lean injection", idTarget, "peer-list-lean", "0 10;drop"},
 		{"relay servers extra", idTarget, "rs", "a b"},
 		{"relay servers empty entry", idTarget, "rs", "a,,b"},
 		{"ip blocker dash only", idTarget, "ib", "-"},

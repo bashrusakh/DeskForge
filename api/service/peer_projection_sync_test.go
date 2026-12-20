@@ -26,6 +26,39 @@ func (p pagingRegistrationSource) listRegistrationPage(offset, limit int) (*Peer
 	return p.page(offset, limit)
 }
 
+// leanPagingSource offers both page forms: the sync must use the lean one.
+type leanPagingSource struct {
+	registrations []PeerRegistration
+	leanOffsets   *[]int
+}
+
+func (s leanPagingSource) ListRegistrations() ([]PeerRegistration, error) {
+	return nil, errors.New("ListRegistrations must not be called for a lean pageable source")
+}
+
+func (s leanPagingSource) listRegistrationPage(offset, limit int) (*PeerRegistrationPage, error) {
+	return nil, errors.New("the full page must not be used by the sync")
+}
+
+func (s leanPagingSource) listRegistrationPageLean(offset, limit int) (*PeerRegistrationLeanPage, error) {
+	if s.leanOffsets != nil {
+		*s.leanOffsets = append(*s.leanOffsets, offset)
+	}
+	end := offset + limit
+	if end > len(s.registrations) {
+		end = len(s.registrations)
+	}
+	items := []PeerRegistration{}
+	if offset < len(s.registrations) {
+		items = s.registrations[offset:end]
+	}
+	return &PeerRegistrationLeanPage{Offset: offset, Limit: limit, Items: items}, nil
+}
+
+func (s leanPagingSource) GetRegistration(guid string) (*PeerRegistration, error) {
+	return nil, errors.New("point read must not be needed for a complete lean snapshot")
+}
+
 // confirmingRegistrationSource controls the point read independently of the
 // paged snapshot, which is what a shifted HBBS window (or an unreachable HBBS)
 // looks like.
@@ -658,6 +691,9 @@ func TestServerCmdRegistrationSourceRequiresService(t *testing.T) {
 	if _, err := source.listRegistrationPage(0, peerRegistrationPageSize); err == nil {
 		t.Fatal("listRegistrationPage accepted a missing server command service")
 	}
+	if _, err := source.listRegistrationPageLean(0, peerRegistrationPageSize); err == nil {
+		t.Fatal("listRegistrationPageLean accepted a missing server command service")
+	}
 	if _, err := source.GetRegistration(projectionGuid(1)); err == nil {
 		t.Fatal("GetRegistration accepted a missing server command service")
 	}
@@ -1115,4 +1151,39 @@ func TestSyncPeerProjectionTenThousandDevices(t *testing.T) {
 	if report.Presence != total || report.Unchanged != 0 {
 		t.Fatalf("report = %+v, want every presence row batched", report)
 	}
+}
+
+// The ongoing sync collects through the lean page when the source offers it:
+// no full page (and so no registration total) is requested.
+func TestSyncPeerProjectionUsesLeanPage(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	const total = 250
+	registrations := projectionScaleFixtures(t, db, total, nil)
+	var offsets []int
+	report := runPeerSync(t, db, leanPagingSource{registrations: registrations, leanOffsets: &offsets})
+	if len(offsets) != 3 || offsets[0] != 0 || offsets[1] != 100 || offsets[2] != 200 {
+		t.Fatalf("lean page offsets = %v, want [0 100 200]", offsets)
+	}
+	if report.Registrations != total || report.Unchanged != total {
+		t.Fatalf("report = %+v, want %d unchanged registrations", report, total)
+	}
+}
+
+// The production source sends peer-list-lean, not peer-list, and stops on the
+// short page without asking for a registration total.
+func TestSyncPeerProjectionSendsLeanCommands(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	const total = 110
+	registrations := projectionScaleFixtures(t, db, total, nil)
+	port, commands := commandScriptListener(t, []string{
+		leanPageJSON(registrations[:100], 0, peerRegistrationPageSize),
+		leanPageJSON(registrations[100:], 100, peerRegistrationPageSize),
+	})
+	useIDServerPort(t, port)
+	report := runPeerSync(t, db, ServerCmdRegistrationSource{Cmd: &ServerCmdService{}})
+	if report.Registrations != total || report.Unchanged != total {
+		t.Fatalf("report = %+v, want %d unchanged registrations", report, total)
+	}
+	assertWireCommand(t, commands, "peer-list-lean 0 100")
+	assertWireCommand(t, commands, "peer-list-lean 100 100")
 }

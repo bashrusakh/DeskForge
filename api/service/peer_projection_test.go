@@ -509,6 +509,94 @@ func TestNormalizePeerUuid(t *testing.T) {
 	}
 }
 
+func TestCollectPeerRegistrationsLean(t *testing.T) {
+	all := make([]PeerRegistration, 250)
+	for i := range all {
+		all[i] = PeerRegistration{Guid: fmt.Sprintf("%032x", i), Id: fmt.Sprintf("id-%d", i)}
+	}
+	pageSource := func(items []PeerRegistration) func(offset, limit int) (*PeerRegistrationLeanPage, error) {
+		return func(offset, limit int) (*PeerRegistrationLeanPage, error) {
+			end := offset + limit
+			if end > len(items) {
+				end = len(items)
+			}
+			window := []PeerRegistration{}
+			if offset < len(items) {
+				window = items[offset:end]
+			}
+			return &PeerRegistrationLeanPage{Offset: offset, Limit: limit, Items: window}, nil
+		}
+	}
+
+	t.Run("pages to completion on a short page", func(t *testing.T) {
+		var offsets []int
+		page := pageSource(all)
+		got, err := collectPeerRegistrationsLean(func(offset, limit int) (*PeerRegistrationLeanPage, error) {
+			offsets = append(offsets, offset)
+			return page(offset, limit)
+		})
+		if err != nil {
+			t.Fatalf("collect: %v", err)
+		}
+		if !reflect.DeepEqual(got, all) {
+			t.Fatalf("collected %d registrations, want %d", len(got), len(all))
+		}
+		if !reflect.DeepEqual(offsets, []int{0, 100, 200}) {
+			t.Fatalf("offsets = %v", offsets)
+		}
+	})
+
+	t.Run("exact page multiple reads one empty page", func(t *testing.T) {
+		var offsets []int
+		page := pageSource(all[:200])
+		got, err := collectPeerRegistrationsLean(func(offset, limit int) (*PeerRegistrationLeanPage, error) {
+			offsets = append(offsets, offset)
+			return page(offset, limit)
+		})
+		if err != nil || len(got) != 200 {
+			t.Fatalf("collect = %d registrations, %v; want 200", len(got), err)
+		}
+		if !reflect.DeepEqual(offsets, []int{0, 100, 200}) {
+			t.Fatalf("offsets = %v", offsets)
+		}
+	})
+
+	t.Run("empty registry", func(t *testing.T) {
+		got, err := collectPeerRegistrationsLean(pageSource(nil))
+		if err != nil || len(got) != 0 {
+			t.Fatalf("collect = %v, %v; want empty", got, err)
+		}
+	})
+
+	t.Run("wrong paging window", func(t *testing.T) {
+		_, err := collectPeerRegistrationsLean(func(offset, limit int) (*PeerRegistrationLeanPage, error) {
+			return &PeerRegistrationLeanPage{Offset: offset + 1, Limit: limit}, nil
+		})
+		if !errors.Is(err, ErrPeerResponseMalformed) {
+			t.Fatalf("error = %v, want ErrPeerResponseMalformed", err)
+		}
+	})
+
+	t.Run("nil page", func(t *testing.T) {
+		_, err := collectPeerRegistrationsLean(func(offset, limit int) (*PeerRegistrationLeanPage, error) {
+			return nil, nil
+		})
+		if !errors.Is(err, ErrPeerResponseMalformed) {
+			t.Fatalf("error = %v, want ErrPeerResponseMalformed", err)
+		}
+	})
+
+	t.Run("source error", func(t *testing.T) {
+		wantErr := errors.New("transport")
+		_, err := collectPeerRegistrationsLean(func(offset, limit int) (*PeerRegistrationLeanPage, error) {
+			return nil, wantErr
+		})
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("error = %v, want %v", err, wantErr)
+		}
+	})
+}
+
 func TestCollectPeerRegistrations(t *testing.T) {
 	all := make([]PeerRegistration, 250)
 	for i := range all {

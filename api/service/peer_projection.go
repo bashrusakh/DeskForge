@@ -41,10 +41,27 @@ func (s ServerCmdRegistrationSource) listRegistrationPage(offset, limit int) (*P
 	return s.Cmd.PeerListPage(offset, limit)
 }
 
+// leanRegistrationPageSource is optionally implemented by a RegistrationSource
+// that can page without the registration total. The sync uses it and stops on
+// a short page; the one-shot projection keeps the total-stability rules of
+// collectRegistrationSnapshot.
+type leanRegistrationPageSource interface {
+	listRegistrationPageLean(offset, limit int) (*PeerRegistrationLeanPage, error)
+}
+
+// listRegistrationPageLean exposes the lean page to the projection sync.
+func (s ServerCmdRegistrationSource) listRegistrationPageLean(offset, limit int) (*PeerRegistrationLeanPage, error) {
+	if s.Cmd == nil {
+		return nil, errors.New("peer registration source: server command service is not configured")
+	}
+	return s.Cmd.PeerListLeanPage(offset, limit)
+}
+
 // registrationPageSource is optionally implemented by a RegistrationSource
-// that can page directly. SyncPeerProjection collects through it so the shared
-// complete-snapshot rules (total stability, non-advancing pages) apply to
-// every pageable source instead of only to ServerCmdRegistrationSource.
+// that can page directly. collectRegistrationSnapshot collects through it so
+// the shared complete-snapshot rules (total stability, non-advancing pages)
+// apply to every pageable source instead of only to
+// ServerCmdRegistrationSource; the sync prefers the lean page when available.
 type registrationPageSource interface {
 	listRegistrationPage(offset, limit int) (*PeerRegistrationPage, error)
 }
@@ -83,6 +100,17 @@ func collectRegistrationSnapshot(source RegistrationSource) ([]PeerRegistration,
 		return collectPeerRegistrations(pager.listRegistrationPage)
 	}
 	return source.ListRegistrations()
+}
+
+// collectRegistrationSnapshotLean returns the complete registration snapshot
+// for the ongoing sync. A source that offers the lean page is collected with a
+// short-page stop, so no registration total is read; every other source keeps
+// the complete-snapshot rules of collectRegistrationSnapshot.
+func collectRegistrationSnapshotLean(source RegistrationSource) ([]PeerRegistration, error) {
+	if pager, ok := source.(leanRegistrationPageSource); ok {
+		return collectPeerRegistrationsLean(pager.listRegistrationPageLean)
+	}
+	return collectRegistrationSnapshot(source)
 }
 
 // validatePeerRegistrations rejects a snapshot that cannot be applied
@@ -468,6 +496,38 @@ func collectPeerRegistrations(page func(offset, limit int) (*PeerRegistrationPag
 		if offset >= current.Total {
 			return registrations, nil
 		}
+	}
+	return nil, fmt.Errorf("%w: registration paging exceeded %d pages", ErrPeerResponseMalformed, maxPeerRegistrationPages)
+}
+
+// collectPeerRegistrationsLean pages a lean registration source to completion.
+// The lean page carries no registration total, so the end is a short page:
+// fewer items than the requested limit (an exact multiple costs one empty
+// page). The echoed window is checked on every page. HBBS paging is not a
+// snapshot, so a concurrent insert or delete can still shift a window; the
+// caller's point-read absence confirmation keeps that fail-closed.
+func collectPeerRegistrationsLean(page func(offset, limit int) (*PeerRegistrationLeanPage, error)) ([]PeerRegistration, error) {
+	var registrations []PeerRegistration
+	offset := 0
+	for pages := 0; pages < maxPeerRegistrationPages; pages++ {
+		current, err := page(offset, peerRegistrationPageSize)
+		if err != nil {
+			return nil, err
+		}
+		if current == nil {
+			return nil, fmt.Errorf("%w: nil registration page", ErrPeerResponseMalformed)
+		}
+		if current.Offset != offset || current.Limit != peerRegistrationPageSize {
+			return nil, fmt.Errorf(
+				"%w: paging window %d/%d, want %d/%d",
+				ErrPeerResponseMalformed, current.Offset, current.Limit, offset, peerRegistrationPageSize,
+			)
+		}
+		registrations = append(registrations, current.Items...)
+		if len(current.Items) < peerRegistrationPageSize {
+			return registrations, nil
+		}
+		offset += len(current.Items)
 	}
 	return nil, fmt.Errorf("%w: registration paging exceeded %d pages", ErrPeerResponseMalformed, maxPeerRegistrationPages)
 }
