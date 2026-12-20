@@ -54,7 +54,7 @@ use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-    sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock},
+    sync::{Arc, Mutex as StdMutex},
     time::Instant,
 };
 use tokio_tungstenite::tungstenite;
@@ -289,8 +289,6 @@ lazy_static::lazy_static! {
     static ref ADMISSION: Arc<Admission> = Arc::new(Admission::new(AdmissionLimits::default()));
     /// TCP peers whose forwarded client-IP headers are trusted. Loopback by
     /// default so an existing local reverse proxy keeps working.
-    static ref HBBS_TRUSTED_PROXIES: StdRwLock<Vec<IpNetwork>> =
-        StdRwLock::new(default_trusted_proxies());
     static ref PUNCH_GATE: PunchGate = PunchGate::new(MAX_CONCURRENT_PUNCH_TASKS);
 }
 
@@ -512,13 +510,6 @@ impl PunchGate {
 }
 
 /// Resolve a forwarded client IP only when the TCP peer is a configured
-/// trusted proxy. Remote peers always keep their real socket address.
-fn forwarded_client_ip(peer_ip: IpAddr, headers: &tungstenite::http::HeaderMap) -> Option<IpAddr> {
-    let trusted = HBBS_TRUSTED_PROXIES
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    crate::common::forwarded_client_ip(peer_ip, headers, trusted.as_slice())
-}
 
 /// Accept a WebSocket upgrade within `timeout_ms`, bounding a peer message and
 /// frame to `max_message_bytes`. Returns `None` when the peer did not complete
@@ -593,21 +584,6 @@ fn configure_limits() {
         limits.max_connections_per_ip
     );
     admission().set_limits(limits);
-    let trusted_proxies = match env_with_dash_alias("HBBS_TRUSTED_PROXIES") {
-        Some(raw) => parse_trusted_proxies("HBBS_TRUSTED_PROXIES", &raw),
-        None => default_trusted_proxies(),
-    };
-    log::info!(
-        "HBBS_TRUSTED_PROXIES: [{}]",
-        trusted_proxies
-            .iter()
-            .map(|network| network.to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    *HBBS_TRUSTED_PROXIES
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = trusted_proxies;
     let max_tracked_ips = hbbs_env_usize("HBBS_MAX_TRACKED_IPS", DEFAULT_MAX_TRACKED_IPS);
     log::info!("HBBS_MAX_TRACKED_IPS: {}", max_tracked_ips);
     set_max_tracked_ips(max_tracked_ips);
@@ -797,9 +773,8 @@ fn punch_not_permitted() -> RendezvousMessage {
 }
 
 // A saved relay-servers policy overrides the env/CLI baseline; malformed
-// command arguments fail closed instead of silently falling back. Host
-// formatting and resolution stay delegated to get_servers, matching the Go
-// validator and preserving legacy hostname behavior.
+// command arguments fail closed instead of silently falling back. Host syntax
+// validation stays delegated to get_servers, matching the Go validator.
 fn resolve_startup_relay_servers(
     baseline: &str,
     commands: &[String],
@@ -844,6 +819,9 @@ pub struct RendezvousServer {
     inner: Arc<Inner>,
     ws_map: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
     policy: Arc<dyn RegistrationPolicy>,
+    // Direct peers allowed to supply X-Real-IP/X-Forwarded-For. Empty by
+    // default: forwarded client addresses are ignored.
+    trusted_proxies: Arc<Vec<IpNetwork>>,
     // Registration work allowed at once, across UDP, TCP and WS; see
     // handle_register_pk.
     registration_slots: Arc<Semaphore>,
@@ -873,6 +851,8 @@ impl RendezvousServer {
         // Fail before creating any state or listener on an invalid value.
         let require_kx_v1 = parse_require_kx_v1(&get_arg("require-kx-v1"))?;
         log::info!("REQUIRE_KX_V1={}", if require_kx_v1 { "Y" } else { "N" });
+        let trusted_proxies = Arc::new(parse_trusted_proxies(&get_arg("trusted-proxies"))?);
+        log::info!("TRUSTED_PROXIES: {:?}", trusted_proxies);
         let (configured_relay_servers, startup_relay_servers) = resolve_startup_relay_servers(
             &get_arg("relay-servers"),
             startup_commands.as_deref().unwrap_or(&[]),
@@ -930,6 +910,7 @@ impl RendezvousServer {
             }),
             ws_map: Arc::new(Mutex::new(HashMap::new())),
             policy: Arc::new(TcpRegistrationPolicy::from_env()),
+            trusted_proxies,
             registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
             max_message,
         };
@@ -1418,6 +1399,9 @@ impl RendezvousServer {
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
                         rf.relay_server = relay_server;
+                        // Permissions are granted by the server, never forwarded
+                        // from whatever a client put in its relay request.
+                        rf.control_permissions = MessageField::none();
                         msg_out.set_request_relay(rf);
                         self.send_data(Data::Msg(msg_out.into(), peer_addr)).await;
                     } else {
@@ -2967,6 +2951,8 @@ impl RendezvousServer {
                 if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                     if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
                         let res = rs.check_cmd(data.as_bytes()).await;
+                        let mut stream =
+                            with_write_stall_timeout(stream, CONSOLE_WRITE_STALL_TIMEOUT);
                         if let Err(e) = stream.write_all(res.as_bytes()).await {
                             log::warn!("Failed to write ID server command response: {}", e);
                         }
@@ -3071,14 +3057,12 @@ impl RendezvousServer {
         let mut sink;
         if ws {
             use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
-            let peer_ip = try_into_v4(addr).ip();
+            let trusted_proxies = self.trusted_proxies.clone();
             // The callback mutably borrows `addr`, so log through a copy.
             let upgrade_addr = addr;
             let callback = |req: &Request, response: Response| {
                 // Only a configured reverse proxy may speak for the client.
-                if let Some(ip) = forwarded_client_ip(peer_ip, req.headers()) {
-                    addr.set_ip(ip);
-                }
+                addr = forwarded_client_addr(addr, req.headers(), &trusted_proxies);
                 Ok(response)
             };
             let ws_stream = match accept_ws_upgrade(
@@ -3518,14 +3502,23 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
     &value[..end]
 }
 
+// Bare IPv6 must be bracketed before a port is appended; `[addr]:port` and
+// host:port forms already carry one.
+fn relay_check_addr(host: &str) -> String {
+    if host.parse::<Ipv6Addr>().is_ok() {
+        format!("[{host}]:{}", config::RELAY_PORT)
+    } else if !host.contains(':') {
+        format!("{host}:{}", config::RELAY_PORT)
+    } else {
+        host.to_owned()
+    }
+}
+
 async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     let mut futs = Vec::new();
     let rs = Arc::new(Mutex::new(Vec::new()));
     for x in rs0.iter() {
-        let mut host = x.to_owned();
-        if !host.contains(':') {
-            host = format!("{}:{}", host, config::RELAY_PORT);
-        }
+        let host = relay_check_addr(x);
         let rs = rs.clone();
         let x = x.clone();
         futs.push(tokio::spawn(async move {
@@ -3760,6 +3753,7 @@ mod tests {
                 }),
                 ws_map: Arc::new(Mutex::new(HashMap::new())),
                 policy,
+                trusted_proxies: Default::default(),
                 registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
                 max_message: DEFAULT_MAX_MESSAGE_KB << 10,
                 relay_servers_configured: String::new(),
@@ -7149,5 +7143,23 @@ mod tests {
                 "unclear error: {err}"
             );
         }
+    }
+    #[test]
+    fn relay_check_addr_brackets_bare_ipv6() {
+        let port = config::RELAY_PORT;
+        assert_eq!(
+            relay_check_addr("2001:db8::1"),
+            format!("[2001:db8::1]:{port}")
+        );
+        assert_eq!(
+            relay_check_addr("[2001:db8::1]:21117"),
+            "[2001:db8::1]:21117"
+        );
+        assert_eq!(
+            relay_check_addr("relay.example.invalid"),
+            format!("relay.example.invalid:{port}")
+        );
+        assert_eq!(relay_check_addr("192.0.2.1"), format!("192.0.2.1:{port}"));
+        assert_eq!(relay_check_addr("192.0.2.1:21117"), "192.0.2.1:21117");
     }
 }

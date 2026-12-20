@@ -1,6 +1,10 @@
 use crate::command_line::{
     parse_relay_command_bytes, RelayCommand, RelayGrantClass, RelayGrantContext,
 };
+use crate::common::{
+    forwarded_client_addr, get_arg, parse_trusted_proxies, with_write_stall_timeout,
+    CONSOLE_WRITE_STALL_TIMEOUT,
+};
 use async_speed_limit::Limiter;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -33,11 +37,10 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        Arc, Mutex as StdMutex, RwLock as StdRwLock,
+        Arc, Mutex as StdMutex,
     },
     time::Instant,
 };
-use tokio_io_timeout::TimeoutWriter;
 use tokio_tungstenite::tungstenite;
 
 type Usage = (usize, usize, usize, usize);
@@ -289,10 +292,6 @@ lazy_static::lazy_static! {
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
     static ref GRANTS: Mutex<RelayGrants> = Default::default();
     static ref ADMISSION: Arc<Admission> = Arc::new(Admission::new(AdmissionLimits::default()));
-    /// TCP peers whose forwarded client-IP headers are trusted. Loopback by
-    /// default so an existing local reverse proxy keeps working.
-    static ref TRUSTED_PROXIES: StdRwLock<Vec<IpNetwork>> =
-        StdRwLock::new(crate::common::default_trusted_proxies());
 }
 
 /// Source of each parked leg's generation: every park takes a fresh value, so
@@ -342,15 +341,6 @@ const RELAY_WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 // Relay payload after pairing, for the framed TCP side. 64 MiB matches
 // tungstenite's default WebSocket message bound; raw mode is unaffected.
 const RELAY_DATA_MAX_BYTES: usize = 64 * 1024 * 1024;
-
-fn with_write_stall_timeout<S: AsyncWrite>(
-    stream: S,
-    duration: Duration,
-) -> Pin<Box<TimeoutWriter<S>>> {
-    let mut stream = TimeoutWriter::new(stream);
-    stream.set_timeout(Some(duration));
-    Box::pin(stream)
-}
 
 fn parse_max_relay_connections(name: &str, value: &str) -> ResultType<usize> {
     match value.parse::<usize>() {
@@ -1093,15 +1083,6 @@ fn transfer_ip_reservation(
     admission.try_ip(ip)
 }
 
-/// Resolve a forwarded client IP only when the TCP peer is a configured
-/// trusted proxy. Remote peers always keep their real socket address.
-fn forwarded_client_ip(peer_ip: IpAddr, headers: &tungstenite::http::HeaderMap) -> Option<IpAddr> {
-    let trusted = TRUSTED_PROXIES
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    crate::common::forwarded_client_ip(peer_ip, headers, trusted.as_slice())
-}
-
 // Serializes blacklist/blocklist disk writes so a slow write cannot be overwritten
 // by a newer concurrent snapshot. Cheap: only held across the brief spawn_blocking
 // rename call, and admin commands are rare.
@@ -1238,6 +1219,10 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     // Validate limits before opening listeners or touching key state: an
     // invalid value must abort startup with its own diagnostic.
     check_params()?;
+    // Fail before opening listeners on an invalid proxy list. Entries are IP
+    // addresses or CIDR networks; empty trusts no peer.
+    let trusted_proxies = Arc::new(parse_trusted_proxies(&get_arg("trusted-proxies"))?);
+    log::info!("TRUSTED_PROXIES: {:?}", trusted_proxies);
     let key = get_server_sk(key)?;
     let limiter = <Limiter>::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
     initialize_relay_lists(
@@ -1291,6 +1276,7 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
                 listen_any(port2).await?,
                 &key,
                 &limiter,
+                &trusted_proxies,
             )
             .await;
         }
@@ -1412,21 +1398,6 @@ fn check_params() -> ResultType<()> {
     fair_share().lock().max_reserved_share = reserved_share;
     log::info!("RELAY_PRO_RESERVED_SHARE: {}", reserved_share);
     fair_share_recompute(true);
-    let trusted_proxies = match std::env::var("RELAY_TRUSTED_PROXIES") {
-        Ok(raw) => crate::common::parse_trusted_proxies("RELAY_TRUSTED_PROXIES", &raw),
-        Err(_) => crate::common::default_trusted_proxies(),
-    };
-    log::info!(
-        "RELAY_TRUSTED_PROXIES: [{}]",
-        trusted_proxies
-            .iter()
-            .map(|network| network.to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    *TRUSTED_PROXIES
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = trusted_proxies;
     Ok(())
 }
 
@@ -1827,14 +1798,20 @@ fn is_relay_grant_command(cmd: &[u8]) -> bool {
     &rest[..end] == b"relay-grant"
 }
 
-async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str, limiter: &Limiter) {
+async fn io_loop(
+    listener: TcpListener,
+    listener2: TcpListener,
+    key: &str,
+    limiter: &Limiter,
+    trusted_proxies: &Arc<Vec<IpNetwork>>,
+) {
     loop {
         tokio::select! {
             res = listener.accept() => {
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
-                        handle_connection(stream, addr, limiter, key, false).await;
+                        handle_connection(stream, addr, limiter, key, false, trusted_proxies).await;
                     }
                     Err(err) => {
                        log::error!("listener.accept failed: {}", err);
@@ -1846,7 +1823,7 @@ async fn io_loop(listener: TcpListener, listener2: TcpListener, key: &str, limit
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
-                        handle_connection(stream, addr, limiter, key, true).await;
+                        handle_connection(stream, addr, limiter, key, true, trusted_proxies).await;
                     }
                     Err(err) => {
                        log::error!("listener2.accept failed: {}", err);
@@ -1864,6 +1841,7 @@ async fn handle_connection(
     limiter: &Limiter,
     key: &str,
     ws: bool,
+    trusted_proxies: &Arc<Vec<IpNetwork>>,
 ) {
     let peer_addr = hbb_common::try_into_v4(addr);
     if !ws && peer_addr.ip().is_loopback() {
@@ -1873,6 +1851,7 @@ async fn handle_connection(
             let mut buffer = [0; 1024];
             if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                 let res = check_cmd(&buffer[..n], limiter).await;
+                let mut stream = with_write_stall_timeout(stream, CONSOLE_WRITE_STALL_TIMEOUT);
                 if let Err(e) = stream.write_all(res.as_bytes()).await {
                     log::warn!("Failed to write relay command response: {}", e);
                 }
@@ -1895,6 +1874,7 @@ async fn handle_connection(
     };
     let key = key.to_owned();
     let limiter = limiter.clone();
+    let trusted_proxies = trusted_proxies.clone();
     tokio::spawn(async move {
         allow_err!(
             make_pair(
@@ -1904,7 +1884,8 @@ async fn handle_connection(
                 limiter,
                 ws,
                 admission,
-                connection_admission
+                connection_admission,
+                trusted_proxies,
             )
             .await
         );
@@ -1919,18 +1900,15 @@ async fn make_pair(
     ws: bool,
     admission: Arc<Admission>,
     connection_admission: ConnectionAdmission,
+    trusted_proxies: Arc<Vec<IpNetwork>>,
 ) -> ResultType<()> {
     // A stalled peer write must not hold the pair, its limiter or its socket
     // forever; the timeout applies to writes only.
     let stream = with_write_stall_timeout(stream, RELAY_WRITE_STALL_TIMEOUT);
     if ws {
         use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
-        let peer_ip = hbb_common::try_into_v4(addr).ip();
         let callback = |req: &Request, response: Response| {
-            // Only a configured reverse proxy may speak for the client.
-            if let Some(ip) = forwarded_client_ip(peer_ip, req.headers()) {
-                addr.set_ip(ip);
-            }
+            addr = forwarded_client_addr(addr, req.headers(), &trusted_proxies);
             Ok(response)
         };
         let ws_stream = crate::common::accept_websocket(
@@ -4264,25 +4242,6 @@ mod tests {
         assert!(admission.snapshot().per_ip.is_empty());
     }
 
-    #[test]
-    fn forwarded_header_honored_only_for_trusted_proxies() {
-        let mut headers = tungstenite::http::HeaderMap::new();
-        headers.insert(
-            "X-Real-IP",
-            tungstenite::http::HeaderValue::from_static("203.0.113.9"),
-        );
-        // The default trusted set is loopback, where the reverse proxy runs.
-        assert_eq!(
-            forwarded_client_ip(ip("127.0.0.1"), &headers),
-            Some(ip("203.0.113.9"))
-        );
-        assert_eq!(
-            forwarded_client_ip(ip("192.0.2.10"), &headers),
-            None,
-            "a remote peer must not be able to spoof its source"
-        );
-    }
-
     /// A stalled WebSocket upgrade still holds its connection and per-IP
     /// reservations, so the caps bound how many can be open at once.
     #[tokio::test]
@@ -4304,6 +4263,7 @@ mod tests {
             true,
             admission.clone(),
             connection,
+            Default::default(),
         ));
         // The client sends nothing: the upgrade is stalled, not complete.
         assert_eq!(admission.snapshot().connections, 1);
@@ -4338,14 +4298,14 @@ mod tests {
             max_connections_per_ip: 1,
         });
         let (server, client, addr) = tcp_pair().await;
-        handle_connection(server, addr, &limiter(), "", true).await;
+        handle_connection(server, addr, &limiter(), "", true, &Default::default()).await;
         wait_until(&admission, "the accept-path reservation", |snapshot| {
             snapshot.connections == 1 && snapshot.per_ip == vec![(addr.ip(), 1)]
         })
         .await;
 
         let (server2, mut client2, addr2) = tcp_pair().await;
-        handle_connection(server2, addr2, &limiter(), "", true).await;
+        handle_connection(server2, addr2, &limiter(), "", true, &Default::default()).await;
         // Refused before any upgrade: the peer sees its socket closed.
         let mut buf = [0u8; 1];
         assert_eq!(
@@ -4376,6 +4336,7 @@ mod tests {
         let socket_ip = addr.ip();
         let client_ip = ip("203.0.113.30");
         let connection = reserve(&admission, socket_ip);
+        let trusted = Arc::new(vec![IpNetwork::from(ip("127.0.0.1"))]);
         let task = tokio::spawn(make_pair(
             server,
             addr,
@@ -4384,6 +4345,7 @@ mod tests {
             true,
             admission.clone(),
             connection,
+            trusted,
         ));
 
         let mut request = format!("ws://{addr}").into_client_request().unwrap();
@@ -5447,5 +5409,57 @@ mod tests {
         }
         assert_eq!(normalize_relay_ip("::"), "0.0.0.0");
         assert_eq!(normalize_relay_ip("not-an-ip"), "not-an-ip");
+    }
+    #[tokio::test]
+    async fn console_reply_write_times_out_for_stalled_client() {
+        // A reply far larger than the socket buffers, with a client that never
+        // reads: the handler must give up at the console deadline and close.
+        let prefix = format!("console-stall-{}", uuid::Uuid::new_v4());
+        {
+            let mut usage = USAGE.write().await;
+            for i in 0..60_000 {
+                let entry = UsageEntry::default();
+                entry.store((1000, i, 1, 1));
+                usage.insert(
+                    format!("{prefix}-{i:06}-{}", "x".repeat(200)),
+                    Arc::new(entry),
+                );
+            }
+        }
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let expected = check_cmd(b"usage", limiter.clone()).await.len();
+        assert!(expected > 8 << 20);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        let mut client = socket.connect(addr).await.unwrap();
+        let (stream, peer_addr) = listener.accept().await.unwrap();
+        handle_connection(stream, peer_addr, &limiter, "", false, &Default::default()).await;
+        client.write_all(b"usage").await.unwrap();
+        // Do not read: let the write deadline expire.
+        tokio::time::sleep(CONSOLE_WRITE_STALL_TIMEOUT + Duration::from_secs(1)).await;
+
+        let mut received = 0;
+        let mut buf = [0u8; 64 << 10];
+        let closed = timeout(5000, async {
+            loop {
+                match client.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => received += n,
+                }
+            }
+        })
+        .await;
+        assert!(
+            closed.is_ok(),
+            "console connection did not close after the deadline"
+        );
+        assert!(
+            received < expected,
+            "console reply completed despite the stalled client: {received} >= {expected}"
+        );
+        USAGE.write().await.retain(|id, _| !id.starts_with(&prefix));
     }
 }
