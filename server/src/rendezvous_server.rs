@@ -34,7 +34,7 @@ use hbb_common::{
     udp::FramedSocket,
     AddrMangle, ResultType,
 };
-use ipnetwork::Ipv4Network;
+use ipnetwork::{IpNetwork, Ipv4Network};
 use libsodium_rs::{
     crypto_box::{self as box_, PublicKey, SecretKey},
     crypto_sign as sign,
@@ -217,6 +217,9 @@ pub struct RendezvousServer {
     rendezvous_servers: Arc<Vec<String>>,
     inner: Arc<Inner>,
     ws_map: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
+    // Direct peers allowed to supply X-Real-IP/X-Forwarded-For. Empty by
+    // default: forwarded client addresses are ignored.
+    trusted_proxies: Arc<Vec<IpNetwork>>,
     // Registration work allowed at once, across UDP, TCP and WS; see
     // handle_register_pk.
     registration_slots: Arc<Semaphore>,
@@ -245,6 +248,8 @@ impl RendezvousServer {
         // Fail before creating any state or listener on an invalid value.
         let require_kx_v1 = parse_require_kx_v1(&get_arg("require-kx-v1"))?;
         log::info!("REQUIRE_KX_V1={}", if require_kx_v1 { "Y" } else { "N" });
+        let trusted_proxies = Arc::new(parse_trusted_proxies(&get_arg("trusted-proxies"))?);
+        log::info!("TRUSTED_PROXIES: {:?}", trusted_proxies);
         let (configured_relay_servers, startup_relay_servers) = resolve_startup_relay_servers(
             &get_arg("relay-servers"),
             startup_commands.as_deref().unwrap_or(&[]),
@@ -299,6 +304,7 @@ impl RendezvousServer {
                 secure_tcp_sk_b,
             }),
             ws_map: Arc::new(Mutex::new(HashMap::new())),
+            trusted_proxies,
             registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
             max_message,
         };
@@ -1738,15 +1744,9 @@ impl RendezvousServer {
         let mut sink;
         if ws {
             use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+            let trusted_proxies = self.trusted_proxies.clone();
             let callback = |req: &Request, response: Response| {
-                let headers = req.headers();
-                let real_ip = headers
-                    .get("X-Real-IP")
-                    .or_else(|| headers.get("X-Forwarded-For"))
-                    .and_then(|header_value| header_value.to_str().ok());
-                if let Some(ip) = real_ip.and_then(|ip| ip.parse().ok()) {
-                    addr.set_ip(ip);
-                }
+                addr = forwarded_client_addr(addr, req.headers(), &trusted_proxies);
                 Ok(response)
             };
             let ws_stream = crate::common::accept_websocket(
@@ -2503,6 +2503,97 @@ mod tests {
         }
     }
 
+    /// Run `handle_listener_inner` in WebSocket mode with the given trusted
+    /// proxies and a client that sends a forwarded header. Keeps a handle to
+    /// the shared state for assertions and returns the real peer address and
+    /// the forwarded address the header claims.
+    async fn start_ws_forwarded_server(
+        name: &str,
+        trusted_proxies: Vec<IpNetwork>,
+    ) -> (WsTestConn, RendezvousServer, SocketAddr, SocketAddr) {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+        let path = temp_db_path(name);
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        server.trusted_proxies = Arc::new(trusted_proxies);
+        let probe = server.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let client_port = client.local_addr().unwrap().port();
+        let (socket, addr) = listener.accept().await.unwrap();
+        let task = tokio::spawn(async move {
+            server
+                .handle_listener_inner(socket, addr, "server-key", true)
+                .await
+                .unwrap();
+        });
+        let mut request = "ws://localhost/".into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("X-Real-IP", "203.0.113.9".parse().unwrap());
+        let (ws, _) = client_async(request, client).await.unwrap();
+        let forwarded = SocketAddr::new("203.0.113.9".parse().unwrap(), client_port);
+        (
+            WsTestConn {
+                ws,
+                client_port,
+                server_pk: Default::default(),
+                task,
+                path,
+            },
+            probe,
+            addr,
+            forwarded,
+        )
+    }
+
+    async fn register_and_expect_addr(
+        conn: &mut WsTestConn,
+        probe: &RendezvousServer,
+        id: &str,
+        expected: SocketAddr,
+    ) {
+        let mut request = RendezvousMessage::new();
+        request.set_register_pk(register_pk_with(id, b"uuid", b"pk"));
+        conn.ws
+            .send(tungstenite::Message::Binary(
+                request.write_to_bytes().unwrap().into(),
+            ))
+            .await
+            .unwrap();
+        let msg = timeout(5000, conn.ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let response = RendezvousMessage::parse_from_bytes(msg.into_data().as_ref()).unwrap();
+        assert!(response.has_register_pk_response());
+        // Registration publishes the confirmed address before answering.
+        let peer = probe.pm.get(id).await.unwrap().expect("peer registered");
+        assert_eq!(peer.read().await.socket_addr, expected);
+    }
+
+    #[tokio::test]
+    async fn ws_forwarded_header_is_ignored_from_untrusted_peer() {
+        let (mut conn, probe, peer, forwarded) =
+            start_ws_forwarded_server("ws-untrusted-forwarded", Vec::new()).await;
+        assert_ne!(peer.ip(), forwarded.ip());
+        register_and_expect_addr(&mut conn, &probe, "547000010", peer).await;
+        conn.finish().await;
+    }
+
+    #[tokio::test]
+    async fn ws_forwarded_header_is_honored_from_trusted_proxy() {
+        let trusted = parse_trusted_proxies("127.0.0.1").unwrap();
+        let (mut conn, probe, _peer, forwarded) =
+            start_ws_forwarded_server("ws-trusted-forwarded", trusted).await;
+        register_and_expect_addr(&mut conn, &probe, "547000011", forwarded).await;
+        conn.finish().await;
+    }
+
     #[tokio::test]
     async fn websocket_without_key_exchange_still_serves() {
         let mut conn = start_ws_server("ws-no-kx").await;
@@ -2654,6 +2745,7 @@ mod tests {
                 secure_tcp_sk_b,
             }),
             ws_map: Default::default(),
+            trusted_proxies: Default::default(),
             registration_slots: Arc::new(Semaphore::new(limit)),
             max_message: DEFAULT_MAX_MESSAGE_KB << 10,
         };

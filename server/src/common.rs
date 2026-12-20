@@ -9,20 +9,22 @@ use base64::{
 use clap::{parser::ValueSource, Arg, Command};
 use hbb_common::{
     anyhow::{Context, Result},
-    log,
+    bail, log,
     tokio::io::AsyncWrite,
     ResultType,
 };
 use ini::Ini;
+use ipnetwork::IpNetwork;
 use libsodium_rs::crypto_sign as sign;
 use std::{
     io::prelude::*,
     io::Read,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     pin::Pin,
     time::{Duration, Instant, SystemTime},
 };
 use tokio_io_timeout::TimeoutWriter;
+use tokio_tungstenite::tungstenite::http::HeaderMap;
 
 /// Deadline for a loopback console reply. It matches the console read deadline:
 /// a local client that stops reading must not pin the handler task or its socket.
@@ -136,6 +138,7 @@ fn resolve_arg(name: &str, default: String, lookup: impl Fn(&str) -> Option<Stri
         "SOFTWARE-URL" => Some("SOFTWARE_URL"),
         "MAX-MESSAGE-KB" => Some("MAX_MESSAGE_KB"),
         "REQUIRE-KX-V1" => Some("REQUIRE_KX_V1"),
+        "TRUSTED-PROXIES" => Some("TRUSTED_PROXIES"),
         _ => None,
     };
     lookup(&canonical)
@@ -159,6 +162,7 @@ mod arg_env_tests {
             ("software-url", "SOFTWARE-URL", "SOFTWARE_URL"),
             ("max-message-kb", "MAX-MESSAGE-KB", "MAX_MESSAGE_KB"),
             ("require-kx-v1", "REQUIRE-KX-V1", "REQUIRE_KX_V1"),
+            ("trusted-proxies", "TRUSTED-PROXIES", "TRUSTED_PROXIES"),
         ] {
             let from_alias = resolve_arg(name, "default".into(), |key| {
                 (key == alias).then(|| "alias".into())
@@ -291,6 +295,66 @@ pub async fn listen_signal() -> Result<()> {
 pub async fn listen_signal() -> Result<()> {
     let () = std::future::pending().await;
     unreachable!();
+}
+
+/// Parse a comma-separated list of proxy IP addresses or CIDR networks.
+///
+/// The list decides which direct WebSocket peers may supply a forwarded
+/// client address. An empty value trusts no peer, so the headers are ignored.
+pub(crate) fn parse_trusted_proxies(value: &str) -> ResultType<Vec<IpNetwork>> {
+    let mut proxies = Vec::new();
+    for item in value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+    {
+        let network = match item.parse::<IpAddr>() {
+            Ok(ip) => IpNetwork::from(ip),
+            Err(_) => match item.parse::<IpNetwork>() {
+                Ok(network) => network,
+                Err(_) => {
+                    bail!("TRUSTED_PROXIES expects IP addresses or CIDR networks, got {item:?}")
+                }
+            },
+        };
+        if network.prefix() == 0 {
+            bail!("TRUSTED_PROXIES must not trust every address: {item:?}");
+        }
+        proxies.push(network);
+    }
+    Ok(proxies)
+}
+
+fn is_trusted_proxy(ip: IpAddr, trusted_proxies: &[IpNetwork]) -> bool {
+    // Compare canonical forms so an IPv4-mapped peer matches an IPv4 entry.
+    let ip = ip.to_canonical();
+    trusted_proxies.iter().any(|network| network.contains(ip))
+}
+
+/// Client address of a WebSocket connection.
+///
+/// `X-Real-IP` (then `X-Forwarded-For`) is honored only when the direct peer
+/// is a configured trusted proxy: any client can send those headers, so an
+/// unlisted peer keeps its real address. The connection port is retained;
+/// only the IP is replaced.
+pub(crate) fn forwarded_client_addr(
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    trusted_proxies: &[IpNetwork],
+) -> SocketAddr {
+    let mut addr = peer;
+    if !is_trusted_proxy(peer.ip(), trusted_proxies) {
+        return addr;
+    }
+    let forwarded = headers
+        .get("X-Real-IP")
+        .or_else(|| headers.get("X-Forwarded-For"))
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok());
+    if let Some(ip) = forwarded {
+        addr.set_ip(ip);
+    }
+    addr
 }
 
 // Shared WebSocket handshake deadline; message limits belong to each server.
@@ -502,5 +566,118 @@ mod signing_key_tests {
         assert_eq!(decode_key_b64(&padded).unwrap(), sk.as_bytes().to_vec());
         assert_eq!(decode_key_b64(unpadded).unwrap(), sk.as_bytes().to_vec());
         assert!(decode_key_b64("not a valid key!").is_err());
+    }
+}
+
+#[cfg(test)]
+mod forwarded_addr_tests {
+    use super::*;
+    use tokio_tungstenite::tungstenite::http::{HeaderMap, HeaderName, HeaderValue};
+
+    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.insert(
+                HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        headers
+    }
+
+    fn ip(value: &str) -> IpAddr {
+        value.parse().unwrap()
+    }
+
+    fn socket(value: &str) -> SocketAddr {
+        value.parse().unwrap()
+    }
+
+    #[test]
+    fn parses_proxy_lists_and_rejects_invalid_entries() {
+        assert!(parse_trusted_proxies("").unwrap().is_empty());
+        assert!(parse_trusted_proxies(" , ").unwrap().is_empty());
+        let proxies = parse_trusted_proxies("127.0.0.1, 10.0.0.0/8,2001:db8::/32").unwrap();
+        assert_eq!(proxies.len(), 3);
+        assert_eq!(proxies[0], IpNetwork::from(ip("127.0.0.1")));
+        assert!(proxies[1].contains(ip("10.1.2.3")));
+        assert!(proxies[2].contains(ip("2001:db8::1")));
+        for invalid in ["not-an-ip", "10.0.0.0/33", "0.0.0.0/0", "::/0"] {
+            assert!(
+                parse_trusted_proxies(invalid).is_err(),
+                "accepted {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn untrusted_peer_keeps_its_address() {
+        let peer = socket("198.51.100.7:4567");
+        let headers = headers(&[("X-Real-IP", "203.0.113.9")]);
+        assert_eq!(forwarded_client_addr(peer, &headers, &[]), peer);
+        let trusted = parse_trusted_proxies("10.0.0.0/8").unwrap();
+        assert_eq!(forwarded_client_addr(peer, &headers, &trusted), peer);
+    }
+
+    #[test]
+    fn trusted_proxy_supplies_the_client_ip_and_keeps_the_port() {
+        let peer = socket("127.0.0.1:4567");
+        let trusted = parse_trusted_proxies("127.0.0.1").unwrap();
+        for (header, value) in [
+            ("X-Real-IP", "203.0.113.9"),
+            ("X-Forwarded-For", "203.0.113.10"),
+        ] {
+            let headers = headers(&[(header, value)]);
+            assert_eq!(
+                forwarded_client_addr(peer, &headers, &trusted),
+                socket(&format!("{value}:4567"))
+            );
+        }
+        // X-Real-IP wins over X-Forwarded-For, as before the trust check.
+        let headers = headers(&[
+            ("X-Real-IP", "203.0.113.9"),
+            ("X-Forwarded-For", "203.0.113.10"),
+        ]);
+        assert_eq!(
+            forwarded_client_addr(peer, &headers, &trusted),
+            socket("203.0.113.9:4567")
+        );
+    }
+
+    #[test]
+    fn trusted_proxy_matches_cidr_and_mapped_peer() {
+        let trusted = parse_trusted_proxies("192.0.2.0/24").unwrap();
+        let headers = headers(&[("X-Real-IP", "203.0.113.9")]);
+        let peer = socket("192.0.2.55:1000");
+        assert_eq!(
+            forwarded_client_addr(peer, &headers, &trusted),
+            socket("203.0.113.9:1000")
+        );
+        // An IPv4-mapped IPv6 peer is the same proxy as its IPv4 form.
+        let mapped = socket("[::ffff:192.0.2.55]:1000");
+        assert_eq!(
+            forwarded_client_addr(mapped, &headers, &trusted),
+            socket("203.0.113.9:1000")
+        );
+        let outside = socket("192.0.3.55:1000");
+        assert_eq!(forwarded_client_addr(outside, &headers, &trusted), outside);
+    }
+
+    #[test]
+    fn malformed_forwarded_values_keep_the_peer_address() {
+        let peer = socket("127.0.0.1:4567");
+        let trusted = parse_trusted_proxies("127.0.0.1").unwrap();
+        for value in ["", "not-an-ip", "203.0.113.9, 10.0.0.1"] {
+            let headers = headers(&[("X-Real-IP", value)]);
+            assert_eq!(
+                forwarded_client_addr(peer, &headers, &trusted),
+                peer,
+                "{value:?}"
+            );
+        }
+        assert_eq!(
+            forwarded_client_addr(peer, &HeaderMap::new(), &trusted),
+            peer
+        );
     }
 }
