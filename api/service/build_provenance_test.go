@@ -148,7 +148,7 @@ func TestCreateNormalizedWithIdentityPersistsWriteOnceVersionFields(t *testing.T
 		DisplayVersion: "1.4.8",
 		BuildRef:       strings.Repeat("a", 40),
 		SourceTag:      "1.4.8",
-		WorkflowRef:    defaultWorkflowExecutionRef,
+		WorkflowRef:    legacyWorkflowExecutionRef,
 		WorkflowSHA:    strings.Repeat("b", 40),
 		AssetsRelease:  AssetsRelease{ID: 48, TagName: "offline-assets-1.4.8", Assets: testReleaseAssets()},
 	}
@@ -191,16 +191,20 @@ func TestCatalogResolvedIdentityDispatchesAndRejectsMismatchedRepo(t *testing.T)
 	if err := db.AutoMigrate(&model.GithubBuildConfig{}); err != nil {
 		t.Fatalf("migrate GitHub config: %v", err)
 	}
-	if err := db.Create(&model.GithubBuildConfig{IdModel: model.IdModel{Id: 1}, Repo: "owner/repo"}).Error; err != nil {
+	if err := db.Create(&model.GithubBuildConfig{
+		IdModel:                     model.IdModel{Id: 1},
+		Repo:                        "owner/repo",
+		Branch:                      versionCatalogWorkflowRef,
+		WorkflowRefApproved:         true,
+		WorkflowRefProviderVerified: true,
+		WorkflowRefApprovalSHA:      versionCatalogWorkflowSHA,
+	}).Error; err != nil {
 		t.Fatalf("create GitHub config: %v", err)
 	}
 	resetVersionCatalogCache()
 	t.Cleanup(resetVersionCatalogCache)
 	buildRef := strings.Repeat("a", 40)
-	withGithubTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.URL.Path == "/repos/owner/repo/git/ref/heads/rustqs/workflows" {
-			return githubResponse(http.StatusOK, `{"ref":"refs/heads/rustqs/workflows","object":{"sha":"`+strings.Repeat("b", 40)+`","type":"commit"}}`, nil), nil
-		}
+	withVersionCatalogTransport(t, githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(req.URL.Path, "/releases") {
 			return githubResponse(http.StatusOK, `[{"id":48,"tag_name":"offline-assets-1.4.8"}]`, nil), nil
 		}
@@ -301,7 +305,7 @@ func TestCreateNormalizedWithIdentityRejectsIncompleteProductionBuildBeforeDBCre
 		DisplayVersion: "1.4.8",
 		BuildRef:       strings.Repeat("a", 40),
 		SourceTag:      "1.4.8",
-		WorkflowRef:    defaultWorkflowExecutionRef,
+		WorkflowRef:    legacyWorkflowExecutionRef,
 		WorkflowSHA:    strings.Repeat("b", 40),
 		AssetsRelease:  AssetsRelease{ID: 48, TagName: "offline-assets-1.4.8", Assets: testReleaseAssets()},
 	}
@@ -739,7 +743,7 @@ func testBuildProvenance(runID int64, repo, workflow, ref, artifact string) Buil
 		GithubProvider:      "github",
 		GithubRepo:          repo,
 		GithubWorkflow:      workflow,
-		WorkflowRef:         defaultWorkflowExecutionRef,
+		WorkflowRef:         legacyWorkflowExecutionRef,
 		WorkflowSHA:         fmt.Sprintf("%040x", runID+1000),
 		GithubRef:           fmt.Sprintf("%040x", runID+1000),
 		GithubArtifactName:  artifact,

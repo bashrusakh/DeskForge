@@ -926,7 +926,7 @@ func TestRecordPublishedOutputValidatesContentAndWritesMarkerOnce(t *testing.T) 
 		GithubProvider:      "github",
 		GithubRepo:          "owner/repo",
 		GithubWorkflow:      "workflow.yml",
-		WorkflowSelector:    defaultWorkflowExecutionRef,
+		WorkflowSelector:    legacyWorkflowExecutionRef,
 		GithubRef:           strings.Repeat("a", 40),
 		GithubArtifactName:  "artifact",
 		GithubArtifactID:    42,
@@ -1033,7 +1033,7 @@ func TestPublishedOutputDigestMismatchFailsClosed(t *testing.T) {
 		GithubProvider:      "github",
 		GithubRepo:          "owner/repo",
 		GithubWorkflow:      "workflow.yml",
-		WorkflowSelector:    defaultWorkflowExecutionRef,
+		WorkflowSelector:    legacyWorkflowExecutionRef,
 		GithubRef:           strings.Repeat("a", 40),
 		GithubArtifactName:  "artifact",
 		GithubArtifactID:    42,
@@ -1085,7 +1085,7 @@ func TestPublishedOutputDigestBindsImmutablePublicationIdentity(t *testing.T) {
 		GithubProvider:      "github",
 		GithubRepo:          "owner/repo",
 		GithubWorkflow:      "workflow.yml",
-		WorkflowSelector:    defaultWorkflowExecutionRef,
+		WorkflowSelector:    legacyWorkflowExecutionRef,
 		GithubRef:           strings.Repeat("a", 40),
 		GithubArtifactName:  "artifact",
 		GithubArtifactID:    42,
@@ -1234,7 +1234,7 @@ func TestProviderPublicationProofRequiresStoredManifestAndExactOutput(t *testing
 				GithubProvider:      "github",
 				GithubRepo:          "owner/repo",
 				GithubWorkflow:      "workflow.yml",
-				WorkflowSelector:    defaultWorkflowExecutionRef,
+				WorkflowSelector:    legacyWorkflowExecutionRef,
 				GithubRef:           strings.Repeat("a", 40),
 				GithubArtifactName:  "artifact",
 				GithubArtifactID:    42,
@@ -1988,7 +1988,7 @@ func recordValidPublication(t *testing.T, build *model.CustomBuild) {
 		build.GithubWorkflow = "workflow.yml"
 	}
 	if build.WorkflowSelector == "" {
-		build.WorkflowSelector = defaultWorkflowExecutionRef
+		build.WorkflowSelector = legacyWorkflowExecutionRef
 	}
 	if build.GithubRef == "" {
 		build.GithubRef = build.BuildRef

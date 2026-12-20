@@ -536,7 +536,7 @@ func (ct *CustomBuild) Versions(c *gin.Context) {
 	versions, err := service.AllService.GithubBuildConfigService.GetAvailableVersions(ctx)
 	if err != nil {
 		global.Logger.Warn(fmt.Sprintf("GetAvailableVersions failed: %s", service.GithubErrorDetail(err)))
-		response.Success(c, versionsResponse{Versions: []versionOption{}, Error: true, Message: service.GithubSafeErrorMessage(err)})
+		response.Success(c, versionsResponse{Versions: []versionOption{}, Error: true, Message: githubAdminErrorMessage(c, err)})
 		return
 	}
 	options := make([]versionOption, 0, len(versions))
@@ -741,7 +741,7 @@ func (ct *CustomBuild) Create(c *gin.Context) {
 		}
 		var approvalErr *service.WorkflowRefApprovalError
 		if errors.As(err, &approvalErr) {
-			response.FailStatus(c, http.StatusPreconditionFailed, 101, "workflow reference approval is required")
+			failGithubConfigError(c, err)
 			return
 		}
 		failGithubConfigError(c, err)

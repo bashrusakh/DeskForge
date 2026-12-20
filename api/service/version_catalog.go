@@ -330,12 +330,25 @@ func (s *GithubBuildConfigService) getAvailableVersionsWithConfig(ctx context.Co
 	if gcfg == nil {
 		return nil, errors.New("GitHub build config is missing")
 	}
+	if strings.TrimSpace(gcfg.Repo) == "" {
+		return nil, &GithubBuildRepositoryNotConfiguredError{}
+	}
 	if err := validateGithubRepo(gcfg.Repo); err != nil {
+		return nil, err
+	}
+	if err := s.RequireWorkflowRefApproval(gcfg); err != nil {
 		return nil, err
 	}
 	workflowIdentity, err := s.resolveWorkflowExecution(ctx, gcfg)
 	if err != nil {
+		var approvalErr *WorkflowRefApprovalError
+		if gcfg.Token == "" && errors.As(err, &approvalErr) {
+			return nil, &GithubBuildPATNotConfiguredError{}
+		}
 		return nil, err
+	}
+	if !strings.EqualFold(workflowIdentity.SHA, gcfg.WorkflowRefApprovalSHA) {
+		return nil, workflowApprovalSetupError(gcfg, "provider workflow tag no longer resolves to the approved commit")
 	}
 	return s.getAvailableVersionsWithWorkflowIdentity(ctx, gcfg, workflowIdentity)
 }

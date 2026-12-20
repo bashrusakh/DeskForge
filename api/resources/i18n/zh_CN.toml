@@ -176,3 +176,18 @@ other = "无法读取已保存的客户端密钥。请检查安装时使用的�
 [OAuthInstallationKeyMissing]
 one = "缺少安装加密密钥。请在保存前恢复原始密钥。"
 other = "缺少安装加密密钥。请在保存前恢复原始密钥。"
+
+[WorkflowApprovalRequired]
+description = "尚未明确批准 workflow 标签时显示的操作说明。"
+one = "请在 GitHub Build 设置中选择并批准经过验证且受保护的 workflow 标签。旧版分支选择器不再受支持。"
+other = "请在 GitHub Build 设置中选择并批准经过验证且受保护的 workflow 标签。旧版分支选择器不再受支持。"
+
+[GithubBuildRepositoryNotConfigured]
+description = "尚未配置自定义客户端构建仓库时显示的操作说明。"
+one = "加载客户端版本前，请在 GitHub Build 设置中配置 GitHub 仓库和 PAT。"
+other = "加载客户端版本前，请在 GitHub Build 设置中配置 GitHub 仓库和 PAT。"
+
+[GithubBuildPATNotConfigured]
+description = "工作流标签设置需要保存 PAT 时显示的操作说明。"
+one = "请在 GitHub Build 设置中保存细粒度 PAT，然后明确选择并批准一个经过验证且受保护的 workflow 标签。"
+other = "请在 GitHub Build 设置中保存细粒度 PAT，然后明确选择并批准一个经过验证且受保护的 workflow 标签。"

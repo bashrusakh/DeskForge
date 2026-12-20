@@ -315,8 +315,8 @@ func TestListWorkflowTagOptionsDoesNotRepeatRulesetOrTagRefWork(t *testing.T) {
 }
 
 // TestListWorkflowTagOptionsConcurrencyIsBoundedAndOrderIsStable proves the
-// candidate window is capped and that completion order does not reorder
-// successful labels.
+// candidate window is capped and that completion order does not affect the
+// deterministic version-descending label order.
 func TestListWorkflowTagOptionsConcurrencyIsBoundedAndOrderIsStable(t *testing.T) {
 	const candidateCount = 6
 	refs := make([]string, 0, candidateCount)
@@ -372,12 +372,47 @@ func TestListWorkflowTagOptionsConcurrencyIsBoundedAndOrderIsStable(t *testing.T
 		t.Fatalf("options = %#v, want %d", got.options, candidateCount)
 	}
 	for i, option := range got.options {
-		if want := fmt.Sprintf("workflow-v%d", i); option.Tag != want {
-			t.Fatalf("options[%d] = %q, want stable listing order %q", i, option.Tag, want)
+		if want := fmt.Sprintf("workflow-v%d", candidateCount-1-i); option.Tag != want {
+			t.Fatalf("options[%d] = %q, want version-descending order %q", i, option.Tag, want)
 		}
 	}
 	if got := h.maxConcurrent(); got > maxWorkflowTagCandidateConcurrency {
 		t.Fatalf("max concurrent candidate I/O = %d, want <= %d", got, maxWorkflowTagCandidateConcurrency)
+	}
+}
+
+// TestListWorkflowTagOptionsReturnsNewestVersionFirst is the failing
+// regression behind the admin dropdown order: provider listing order is
+// arbitrary, so the catalogue must compare the numeric version core rather
+// than rely on it (workflow-v1.3.10 is newer than workflow-v1.3.9).
+func TestListWorkflowTagOptionsReturnsNewestVersionFirst(t *testing.T) {
+	listed := []string{"workflow-v1.2.1", "workflow-v1.3.7", "workflow-v1.3.8", "workflow-v1.3.9", "workflow-v1.3.10"}
+	want := []string{"workflow-v1.3.10", "workflow-v1.3.9", "workflow-v1.3.8", "workflow-v1.3.7", "workflow-v1.2.1"}
+
+	h := newWorkflowTagCatalogHarness()
+	refs := make([]string, 0, len(listed))
+	for i, tag := range listed {
+		objectSHA := hexSHA(rune('a' + i))
+		commitSHA := hexSHA(rune('1' + i))
+		refs = append(refs, workflowTagRef(tag, objectSHA, "tag"))
+		h.tagObjects[objectSHA] = workflowTagObjectBody(objectSHA, commitSHA, true, "valid")
+		h.contents[commitSHA] = testWorkflowFileResponse(windowsWorkflowFilename)
+	}
+	h.tagRefPages[1] = workflowTagCatalogPage{body: workflowTagRefList(refs...)}
+	h.rulesetPages[1] = workflowTagCatalogPage{body: workflowTagRulesetSummary(1)}
+	h.details[1] = protectedRuleset(1, "workflow-")
+	h.use(t)
+
+	options, err := (&GithubBuildConfigService{}).ListWorkflowTagOptions(context.Background(), &model.GithubBuildConfig{Repo: "owner/repo"})
+	if err != nil {
+		t.Fatalf("ListWorkflowTagOptions() error = %v", err)
+	}
+	got := make([]string, 0, len(options))
+	for _, option := range options {
+		got = append(got, option.Tag)
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("workflow tag order = %v, want newest version first %v", got, want)
 	}
 }
 
@@ -609,8 +644,9 @@ func TestListWorkflowTagOptionsRulesetPageLimitStillBounded(t *testing.T) {
 
 // TestListWorkflowTagOptionsPreservesDisabledAndNonMatchingPayloads proves a
 // disabled or non-matching ruleset with malformed payload does not newly reject
-// an otherwise eligible tag. Applicable malformed bypass/visibility metadata
-// still aborts the catalogue, matching the pre-fix stage semantics.
+// an otherwise eligible tag. Applicable malformed metadata remains a provider
+// contract failure; only missing bypass visibility with no saved PAT is routed
+// to the existing PAT-first setup guidance.
 func TestListWorkflowTagOptionsPreservesDisabledAndNonMatchingPayloads(t *testing.T) {
 	objectSHA := hexSHA('a')
 	commitSHA := hexSHA('1')
@@ -618,7 +654,9 @@ func TestListWorkflowTagOptionsPreservesDisabledAndNonMatchingPayloads(t *testin
 	tests := []struct {
 		name        string
 		detail      string
+		token       string
 		wantAbort   bool
+		wantPAT     bool
 		wantOptions int
 	}{
 		{
@@ -644,15 +682,30 @@ func TestListWorkflowTagOptionsPreservesDisabledAndNonMatchingPayloads(t *testin
 			wantAbort: true,
 		},
 		{
-			name: "applicable ruleset with missing visibility aborts",
+			name: "applicable ruleset with missing visibility requests PAT",
 			detail: strings.Replace(protectedRuleset(1, "workflow-"),
 				`"bypass_actors":[],`, "", 1),
-			wantAbort: true,
+			wantPAT: true,
 		},
 		{
-			name: "missing current-user bypass aborts",
+			name: "applicable ruleset with missing current-user bypass requests PAT",
 			detail: strings.Replace(protectedRuleset(1, "workflow-"),
 				`"current_user_can_bypass":"never",`, "", 1),
+			wantPAT: true,
+		},
+		{
+			name: "anonymous applicable ruleset omits both bypass visibility fields",
+			detail: strings.Replace(
+				strings.Replace(protectedRuleset(1, "workflow-"), `"bypass_actors":[],`, "", 1),
+				`"current_user_can_bypass":"never",`, "", 1),
+			wantPAT: true,
+		},
+		{
+			name: "saved PAT with omitted bypass visibility remains a contract failure",
+			detail: strings.Replace(
+				strings.Replace(protectedRuleset(1, "workflow-"), `"bypass_actors":[],`, "", 1),
+				`"current_user_can_bypass":"never",`, "", 1),
+			token:     "github_pat_catalog_test",
 			wantAbort: true,
 		},
 	}
@@ -667,14 +720,34 @@ func TestListWorkflowTagOptionsPreservesDisabledAndNonMatchingPayloads(t *testin
 			h.contents[commitSHA] = testWorkflowFileResponse(windowsWorkflowFilename)
 			h.use(t)
 
-			options, err := (&GithubBuildConfigService{}).ListWorkflowTagOptions(context.Background(), &model.GithubBuildConfig{Repo: "owner/repo"})
+			options, err := (&GithubBuildConfigService{}).ListWorkflowTagOptions(context.Background(), &model.GithubBuildConfig{
+				Repo:  "owner/repo",
+				Token: test.token,
+			})
+			if test.wantPAT {
+				var patErr *GithubBuildPATNotConfiguredError
+				if !errors.As(err, &patErr) || options != nil {
+					t.Fatalf("ListWorkflowTagOptions() = %#v, %T %v, want PAT-first recovery", options, err, err)
+				}
+				if message := GithubSafeErrorMessage(err); !strings.Contains(message, "Save the fine-grained PAT") {
+					t.Fatalf("safe setup message = %q, want actionable PAT-first guidance", message)
+				}
+				return
+			}
 			if test.wantAbort {
 				if err == nil {
 					t.Fatalf("options = %#v, want catalogue abort on applicable malformed ruleset", options)
 				}
 				var contractErr *GithubContractError
-				if !errors.As(err, &contractErr) {
+				var patErr *GithubBuildPATNotConfiguredError
+				if !errors.As(err, &contractErr) || errors.As(err, &patErr) {
 					t.Fatalf("ListWorkflowTagOptions() error = %T %v, want contract abort", err, err)
+				}
+				if test.token != "" {
+					message := GithubSafeErrorMessage(err)
+					if !strings.Contains(message, "Administration: write") || strings.Contains(message, "Save the fine-grained PAT") {
+						t.Fatalf("saved-PAT visibility message = %q, want permission guidance rather than missing-PAT setup", message)
+					}
 				}
 				return
 			}
@@ -849,13 +922,15 @@ func TestWorkflowTagPolicyIsReReadFreshPerBoundary(t *testing.T) {
 // signature/object/target failure semantics.
 func TestListWorkflowTagOptionsPreservesBranchCollisionAndSignatureRejection(t *testing.T) {
 	tests := []struct {
-		name       string
-		objectBody string
-		branch     *workflowTagCatalogBranch
+		name          string
+		objectBody    string
+		branch        *workflowTagCatalogBranch
+		wantTransport bool
 	}{
 		{name: "verified tag with branch collision", objectBody: workflowTagObjectBody(hexSHA('a'), hexSHA('1'), true, "valid"),
 			branch: &workflowTagCatalogBranch{status: http.StatusOK, body: `{"ref":"refs/heads/workflow-v1","object":{"sha":"` + hexSHA('d') + `","type":"commit"}}`}},
 		{name: "unverified signature", objectBody: workflowTagObjectBody(hexSHA('a'), hexSHA('1'), false, "unsigned")},
+		{name: "temporary signature verifier failure", objectBody: workflowTagObjectBody(hexSHA('a'), hexSHA('1'), false, "gpgverify_unavailable"), wantTransport: true},
 		{name: "wrong verification reason", objectBody: workflowTagObjectBody(hexSHA('a'), hexSHA('1'), true, "unknown_signature_type")},
 		{name: "nested object is not a commit", objectBody: `{"sha":"` + hexSHA('a') + `","object":{"sha":"` + hexSHA('1') + `","type":"tag"},"verification":{"verified":true,"reason":"valid"}}`},
 		{name: "object SHA mismatch", objectBody: workflowTagObjectBody(hexSHA('b'), hexSHA('1'), true, "valid")},
@@ -874,6 +949,13 @@ func TestListWorkflowTagOptionsPreservesBranchCollisionAndSignatureRejection(t *
 			h.use(t)
 
 			options, err := (&GithubBuildConfigService{}).ListWorkflowTagOptions(context.Background(), &model.GithubBuildConfig{Repo: "owner/repo"})
+			if test.wantTransport {
+				var transportErr *GithubTransportError
+				if options != nil || !errors.As(err, &transportErr) || !IsGithubRetryable(err) {
+					t.Fatalf("ListWorkflowTagOptions() = %#v, %T %v; want retryable verifier failure", options, err, err)
+				}
+				return
+			}
 			// A malformed tag object or signature is a non-abort candidate
 			// failure: the candidate is skipped, the catalogue still succeeds.
 			if err != nil {
