@@ -158,9 +158,10 @@ fn is_same_intranet(
 // Upper bound on UDP RegisterPk registrations in flight at once. Registrations
 // are short and mostly wait on SQLite, whose pool defaults to one connection
 // (MAX_DATABASE_CONNECTIONS), so a larger in-flight set only queues: 64 leaves
-// headroom for bursts while the IP limiter (30 registrations/min per IP) and
-// the database stay the real throughput limits. Over the bound the client is
-// answered immediately with TOO_FREQUENT instead of another queued task.
+// headroom for bursts while the IP limiter (MAX_REGISTER_BURST_PER_IP, 30 by
+// default, per IP) and the database stay the real throughput limits. Over the
+// bound the client is answered immediately with TOO_FREQUENT instead of
+// another queued task.
 const DEFAULT_MAX_CONCURRENT_REGISTRATIONS: usize = 64;
 type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
 type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
@@ -7132,6 +7133,22 @@ mod tests {
         let accept = listener.accept();
         let (accepted, client) = tokio::join!(accept, connect);
         (accepted.unwrap().0, client.unwrap(), addr)
+    }
+
+    /// Restores `ALWAYS_USE_RELAY` on drop, so a panic cannot leak the
+    /// process-global flag into other tests.
+    struct AlwaysUseRelayGuard(bool);
+
+    impl AlwaysUseRelayGuard {
+        fn set(value: bool) -> Self {
+            Self(ALWAYS_USE_RELAY.swap(value, Ordering::SeqCst))
+        }
+    }
+
+    impl Drop for AlwaysUseRelayGuard {
+        fn drop(&mut self) {
+            ALWAYS_USE_RELAY.store(self.0, Ordering::SeqCst);
+        }
     }
 
     #[tokio::test]

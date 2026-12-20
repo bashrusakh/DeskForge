@@ -1046,9 +1046,13 @@ mod console_reply_tests {
         // write stalls until the console deadline drops it.
         let (stream, _reader) = tokio::io::duplex(64);
         let started = tokio::time::Instant::now();
-        let err = write_console_reply(stream, &vec![0u8; 1 << 20])
-            .await
-            .unwrap_err();
+        let err = tokio::time::timeout(
+            CONSOLE_WRITE_STALL_TIMEOUT * 3,
+            write_console_reply(stream, &vec![0u8; 1 << 20]),
+        )
+        .await
+        .expect("console reply write did not return within three stall timeouts")
+        .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
         assert!(started.elapsed() >= CONSOLE_WRITE_STALL_TIMEOUT);
     }
