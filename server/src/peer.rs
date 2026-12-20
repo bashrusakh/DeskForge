@@ -261,6 +261,32 @@ struct SweepCandidate {
     generation: u64,
 }
 
+/// Tunables of one eviction sweep. Production uses [`SweepLimits::default`],
+/// which is the constants above; tests and the memory measurement inject
+/// shorter TTLs or smaller bounds without changing those defaults.
+#[derive(Clone, Copy)]
+pub(crate) struct SweepLimits {
+    /// Most candidates one sweep processes.
+    pub(crate) batch: usize,
+    /// Most map entries one sweep inspects.
+    pub(crate) scan: usize,
+    /// Minimum idle age of a cached registration.
+    pub(crate) ttl: Duration,
+    /// Minimum idle age of an empty placeholder.
+    pub(crate) placeholder_ttl: Duration,
+}
+
+impl Default for SweepLimits {
+    fn default() -> Self {
+        Self {
+            batch: PEER_SWEEP_BATCH,
+            scan: PEER_SWEEP_SCAN_BUDGET,
+            ttl: PEER_TTL,
+            placeholder_ttl: PEER_PLACEHOLDER_TTL,
+        }
+    }
+}
+
 impl PeerMap {
     #[cfg(test)]
     pub(crate) fn with_db(db: database::Database) -> Self {
@@ -460,9 +486,10 @@ impl PeerMap {
         peer.touch_access();
     }
 
-    /// Evict up to `batch` cached peers that are offline and have been unused
-    /// for their TTL ([`PEER_TTL`], or [`PEER_PLACEHOLDER_TTL`] for a peer with
-    /// no persisted identity). Returns how many entries were removed.
+    /// Evict up to `limits.batch` cached peers that are offline and have been
+    /// unused for their TTL ([`SweepLimits::ttl`], or
+    /// [`SweepLimits::placeholder_ttl`] for a peer with no persisted
+    /// identity). Returns how many entries were removed.
     ///
     /// The map lock is never held while a peer lock is awaited: the candidate
     /// window is snapshotted under the read lock and released first, so a peer
@@ -471,19 +498,17 @@ impl PeerMap {
     /// (`Arc::ptr_eq`) and its state stamp is unchanged, so a peer reloaded,
     /// renamed or re-registered in place meanwhile is not removed.
     ///
-    /// The window rotates across sweeps and is capped by
-    /// [`PEER_SWEEP_SCAN_BUDGET`], so a permanently online population in front
-    /// of the map cannot starve the rest of the cache and the read lock is
-    /// never held over an unbounded scan.
-    pub(crate) async fn sweep(&self, online_timeout_ms: u128, batch: usize) -> usize {
-        let stale = self
-            .sweep_candidates(online_timeout_ms, batch, PEER_SWEEP_SCAN_BUDGET)
-            .await;
+    /// The window rotates across sweeps and is capped by `limits.scan`, so a
+    /// permanently online population in front of the map cannot starve the
+    /// rest of the cache and the read lock is never held over an unbounded
+    /// scan.
+    pub(crate) async fn sweep(&self, online_timeout_ms: u128, limits: SweepLimits) -> usize {
+        let stale = self.sweep_candidates(online_timeout_ms, limits).await;
         self.evict_candidates(stale).await
     }
 
-    /// Select up to `batch` eviction candidates by scanning at most
-    /// `scan_budget` map entries from the rotation cursor (wrapping once).
+    /// Select up to `limits.batch` eviction candidates by scanning at most
+    /// `limits.scan` map entries from the rotation cursor (wrapping once).
     ///
     /// `last_access` is read atomically first, so only entries idle for at
     /// least the shortest TTL take a peer read lock. The state stamp is read
@@ -491,19 +516,18 @@ impl PeerMap {
     async fn sweep_candidates(
         &self,
         online_timeout_ms: u128,
-        batch: usize,
-        scan_budget: usize,
+        limits: SweepLimits,
     ) -> Vec<SweepCandidate> {
         let now = unix_seconds();
         let mut snapshot = Vec::new();
         {
             let map = self.map.read().await;
             let len = map.len();
-            if len == 0 || batch == 0 || scan_budget == 0 {
+            if len == 0 || limits.batch == 0 || limits.scan == 0 {
                 return Vec::new();
             }
-            let batch = batch.min(len);
-            let scan = scan_budget.min(len);
+            let batch = limits.batch.min(len);
+            let scan = limits.scan.min(len);
             // A partial window advances by its whole span; a full window
             // advances by the processed batch so the selection still rotates.
             let step = if scan < len { scan } else { batch };
@@ -517,7 +541,7 @@ impl PeerMap {
                     break;
                 }
                 if now.saturating_sub(peer.stamp.last_access.load(Ordering::Relaxed))
-                    < PEER_PLACEHOLDER_TTL.as_secs()
+                    < limits.placeholder_ttl.as_secs()
                 {
                     continue;
                 }
@@ -530,9 +554,9 @@ impl PeerMap {
             let (expired, generation) = {
                 let p = peer.read().await;
                 let ttl = if p.guid.is_empty() {
-                    PEER_PLACEHOLDER_TTL
+                    limits.placeholder_ttl
                 } else {
-                    PEER_TTL
+                    limits.ttl
                 };
                 (
                     !is_online(&p, online_timeout_ms)
@@ -2244,7 +2268,7 @@ mod tests {
             Duration::from_secs(31),
         )
         .await;
-        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 1);
+        assert_eq!(pm.sweep(30_000, SweepLimits::default()).await, 1);
         assert!(pm.get_in_memory("123456789").await.is_none());
         drop(pm);
         let _ = std::fs::remove_file(path);
@@ -2262,7 +2286,7 @@ mod tests {
             unix_seconds().saturating_sub((PEER_TTL + Duration::from_secs(1)).as_secs()),
             Ordering::Relaxed,
         );
-        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 0);
+        assert_eq!(pm.sweep(30_000, SweepLimits::default()).await, 0);
         assert!(pm.get_in_memory("123456789").await.is_some());
         drop(pm);
         let _ = std::fs::remove_file(path);
@@ -2282,7 +2306,7 @@ mod tests {
         )
         .await;
         pm.touch(&peer);
-        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 0);
+        assert_eq!(pm.sweep(30_000, SweepLimits::default()).await, 0);
         assert!(pm.get_in_memory("123456789").await.is_some());
         // Once the touch ages out the entry is evicted.
         age_peer(
@@ -2291,7 +2315,7 @@ mod tests {
             Duration::from_secs(31),
         )
         .await;
-        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 1);
+        assert_eq!(pm.sweep(30_000, SweepLimits::default()).await, 1);
         assert!(pm.get_in_memory("123456789").await.is_none());
         drop(pm);
         let _ = std::fs::remove_file(path);
@@ -2317,7 +2341,7 @@ mod tests {
             Duration::from_secs(31),
         )
         .await;
-        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 1);
+        assert_eq!(pm.sweep(30_000, SweepLimits::default()).await, 1);
         assert!(pm.get_in_memory("987654321").await.is_none());
         assert!(pm.get_in_memory("123456789").await.is_some());
         drop(pm);
@@ -2338,7 +2362,7 @@ mod tests {
             Duration::from_secs(31),
         )
         .await;
-        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 1);
+        assert_eq!(pm.sweep(30_000, SweepLimits::default()).await, 1);
         assert!(pm.get_in_memory("123456789").await.is_none());
         // A later get reloads the persisted registration instead of losing it.
         let reloaded = pm.get("123456789").await.unwrap().unwrap();
@@ -2387,7 +2411,7 @@ mod tests {
         )
         .await;
         let held = first.write().await;
-        let mut sweep = Box::pin(pm.sweep(30_000, PEER_SWEEP_BATCH));
+        let mut sweep = Box::pin(pm.sweep(30_000, SweepLimits::default()));
         // Let the sweep reach the peer-lock wait while we still hold it.
         assert!(timeout(Duration::from_millis(200), &mut sweep)
             .await
@@ -2424,7 +2448,7 @@ mod tests {
         )
         .await;
         let held = old.write().await;
-        let mut sweep = Box::pin(pm.sweep(30_000, PEER_SWEEP_BATCH));
+        let mut sweep = Box::pin(pm.sweep(30_000, SweepLimits::default()));
         assert!(timeout(Duration::from_millis(200), &mut sweep)
             .await
             .is_err());
@@ -2462,12 +2486,42 @@ mod tests {
             );
         }
         // One sweep inspects a bounded window, not the whole map.
-        assert_eq!(pm.sweep(30_000, 2).await, 2);
+        assert_eq!(
+            pm.sweep(
+                30_000,
+                SweepLimits {
+                    batch: 2,
+                    ..Default::default()
+                }
+            )
+            .await,
+            2
+        );
         assert_eq!(pm.map.read().await.len(), 3);
         // The window advances, so later sweeps reach the remaining entries.
-        assert_eq!(pm.sweep(30_000, 2).await, 2);
+        assert_eq!(
+            pm.sweep(
+                30_000,
+                SweepLimits {
+                    batch: 2,
+                    ..Default::default()
+                }
+            )
+            .await,
+            2
+        );
         assert_eq!(pm.map.read().await.len(), 1);
-        assert_eq!(pm.sweep(30_000, 2).await, 1);
+        assert_eq!(
+            pm.sweep(
+                30_000,
+                SweepLimits {
+                    batch: 2,
+                    ..Default::default()
+                }
+            )
+            .await,
+            1
+        );
         assert!(pm.map.read().await.is_empty());
         drop(pm);
         let _ = std::fs::remove_file(path);
@@ -2477,7 +2531,7 @@ mod tests {
     async fn sweep_keeps_a_fresh_placeholder() {
         let (pm, path) = test_peer_map().await;
         let placeholder = pm.get_or("987654321").await.unwrap();
-        assert_eq!(pm.sweep(30_000, PEER_SWEEP_BATCH).await, 0);
+        assert_eq!(pm.sweep(30_000, SweepLimits::default()).await, 0);
         assert!(pm
             .get_in_memory("987654321")
             .await
@@ -2503,9 +2557,7 @@ mod tests {
         )
         .await;
         // The scan reads the candidate and its stamp ...
-        let stale = pm
-            .sweep_candidates(30_000, PEER_SWEEP_BATCH, PEER_SWEEP_SCAN_BUDGET)
-            .await;
+        let stale = pm.sweep_candidates(30_000, SweepLimits::default()).await;
         assert_eq!(stale.len(), 1);
         let generation = stale[0].generation;
         // ... a registration refreshes the same allocation in place ...
@@ -2546,12 +2598,131 @@ mod tests {
         );
         // A two-entry scan window is far smaller than the map.
         for _ in 0..25 {
-            let stale = pm.sweep_candidates(30_000, 1, 2).await;
+            let stale = pm
+                .sweep_candidates(
+                    30_000,
+                    SweepLimits {
+                        batch: 1,
+                        scan: 2,
+                        ..Default::default()
+                    },
+                )
+                .await;
             pm.evict_candidates(stale).await;
         }
         assert!(pm.get_in_memory("stale-id").await.is_none());
         // The fresh entries are still within their TTL.
         assert_eq!(pm.map.read().await.len(), 10);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Process RSS in KiB from `/proc/self/status` (0 where unavailable).
+    fn rss_kb() -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))
+            .and_then(|value| value.split_whitespace().next())
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// Measurement, not part of the normal suite: memory held by the peer
+    /// cache before and after eviction, and the growth side with the TTL out
+    /// of reach.
+    ///
+    /// Run with `cargo test --offline memory -- --ignored --nocapture`.
+    /// RSS is a whole-process upper bound: the SQLite page cache and
+    /// allocator retention are included, so `rss_per_entry_bytes` bounds the
+    /// retained per-entry cost from above, it is not an exact allocation
+    /// size. Requires `/proc` (Linux) for the RSS figures.
+    #[tokio::test]
+    #[ignore = "measurement, not part of the normal suite"]
+    async fn eviction_memory_measurement() {
+        const COUNT: usize = 100_000;
+        const ONLINE: usize = 5;
+        let (pm, path) = test_peer_map().await;
+
+        // One transaction for the bulk load: 100k autocommits would dominate.
+        let mut tx = pm.db.pool.begin().await.unwrap();
+        for i in 0..COUNT {
+            sqlx::query("insert into peer(guid, id, uuid, pk, info) values(?, ?, ?, ?, '{}')")
+                .bind(uuid::Uuid::new_v4().as_bytes().to_vec())
+                .bind(format!("peer-{i:06}"))
+                .bind(vec![0u8; 16])
+                .bind(vec![1u8; 32])
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        // Load every registration into the cache.
+        for i in 0..COUNT {
+            assert!(pm.get(&format!("peer-{i:06}")).await.unwrap().is_some());
+        }
+        // A handful stay online for the whole measurement.
+        let online: Vec<String> = (0..ONLINE).map(|i| format!("peer-{i:06}")).collect();
+        for id in &online {
+            let peer = pm.get_in_memory(id).await.unwrap();
+            peer.write().await.last_reg_time = Instant::now();
+            peer.touch_access();
+        }
+
+        let entries_before = pm.map.read().await.len();
+        let rss_before = rss_kb();
+
+        // Growth side: with the TTL out of reach nothing is evicted.
+        let keep = SweepLimits {
+            ttl: Duration::from_secs(86_400),
+            placeholder_ttl: Duration::from_secs(86_400),
+            ..Default::default()
+        };
+        for _ in 0..4 {
+            assert_eq!(pm.sweep(30_000, keep).await, 0);
+        }
+        assert_eq!(
+            pm.map.read().await.len(),
+            COUNT,
+            "a TTL-disabled sweep evicted entries"
+        );
+
+        // Keep the online entries inside the online window while sweeping.
+        for id in &online {
+            let peer = pm.get_in_memory(id).await.unwrap();
+            peer.write().await.last_reg_time = Instant::now();
+            peer.touch_access();
+        }
+        // Eviction side: every idle registration goes, online ones stay.
+        let short = SweepLimits {
+            ttl: Duration::ZERO,
+            placeholder_ttl: Duration::ZERO,
+            ..Default::default()
+        };
+        let mut evicted = 0;
+        loop {
+            let removed = pm.sweep(30_000, short).await;
+            if removed == 0 {
+                break;
+            }
+            evicted += removed;
+        }
+
+        let entries_after = pm.map.read().await.len();
+        let rss_after = rss_kb();
+        for id in &online {
+            assert!(
+                pm.get_in_memory(id).await.is_some(),
+                "online peer {id} was evicted"
+            );
+        }
+        assert_eq!(entries_after, ONLINE);
+        assert_eq!(evicted, COUNT - ONLINE);
+        let rss_per_entry_bytes = rss_before.saturating_sub(rss_after) * 1024 / evicted as u64;
+        println!(
+            "EVICTION_MEASUREMENT entries_before={entries_before} rss_before_kb={rss_before} entries_after={entries_after} rss_after_kb={rss_after} evicted={evicted} rss_per_entry_bytes={rss_per_entry_bytes}"
+        );
         drop(pm);
         let _ = std::fs::remove_file(path);
     }

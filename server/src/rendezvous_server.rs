@@ -2958,7 +2958,7 @@ fn spawn_peer_sweeper_with_interval(pm: PeerMap, period: Duration) -> tokio::tas
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            let removed = pm.sweep(REG_TIMEOUT as u128, PEER_SWEEP_BATCH).await;
+            let removed = pm.sweep(REG_TIMEOUT as u128, SweepLimits::default()).await;
             if removed > 0 {
                 log::debug!("peer sweep evicted {} cached entries", removed);
             }
