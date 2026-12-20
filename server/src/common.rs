@@ -9,7 +9,9 @@ use base64::{
 use clap::{parser::ValueSource, Arg, Command};
 use hbb_common::{
     anyhow::{Context, Result},
-    log, ResultType,
+    log,
+    tokio::io::AsyncWrite,
+    ResultType,
 };
 use ini::Ini;
 use libsodium_rs::crypto_sign as sign;
@@ -17,8 +19,25 @@ use std::{
     io::prelude::*,
     io::Read,
     net::SocketAddr,
-    time::{Instant, SystemTime},
+    pin::Pin,
+    time::{Duration, Instant, SystemTime},
 };
+use tokio_io_timeout::TimeoutWriter;
+
+/// Deadline for a loopback console reply. It matches the console read deadline:
+/// a local client that stops reading must not pin the handler task or its socket.
+pub(crate) const CONSOLE_WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Bound a write by inactivity, not by total duration: a slow but progressing
+/// transfer is allowed to finish, while a stalled peer is dropped.
+pub(crate) fn with_write_stall_timeout<S: AsyncWrite>(
+    stream: S,
+    duration: Duration,
+) -> Pin<Box<TimeoutWriter<S>>> {
+    let mut stream = TimeoutWriter::new(stream);
+    stream.set_timeout(Some(duration));
+    Box::pin(stream)
+}
 
 #[allow(dead_code)]
 pub(crate) fn get_expired_time() -> Instant {

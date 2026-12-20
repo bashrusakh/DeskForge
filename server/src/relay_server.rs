@@ -1,3 +1,4 @@
+use crate::common::{with_write_stall_timeout, CONSOLE_WRITE_STALL_TIMEOUT};
 use async_speed_limit::Limiter;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -31,7 +32,6 @@ use std::{
         Arc,
     },
 };
-use tokio_io_timeout::TimeoutWriter;
 use tokio_tungstenite::tungstenite;
 
 type Usage = (usize, usize, usize, usize);
@@ -44,20 +44,14 @@ type WaitingPeer = (
 // Match the upstream pre-pair TCP request limit. Active sessions retain the
 // original framing and payload limits, including mixed TCP/WS sessions.
 const MAX_RELAY_REQUEST_LEN: usize = 128 << 10;
+// Paired framed legs keep a session bound instead of lifting the decoder to
+// usize::MAX. 64 MiB matches the WebSocket message cap (tungstenite default).
+const MAX_RELAY_SESSION_LEN: usize = 64 << 20;
 const RELAY_WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_MAX_RELAY_CONNECTIONS: usize = 4096;
 // Match the native listener backlog. Handshakes must have independent capacity
 // to finish pairs whose session slots have already been reserved.
 const MAX_RELAY_HANDSHAKES: usize = 128;
-
-fn with_write_stall_timeout<S: AsyncWrite>(
-    stream: S,
-    duration: Duration,
-) -> Pin<Box<TimeoutWriter<S>>> {
-    let mut stream = TimeoutWriter::new(stream);
-    stream.set_timeout(Some(duration));
-    Box::pin(stream)
-}
 
 fn parse_max_relay_connections(value: &str) -> ResultType<usize> {
     match value.parse::<usize>() {
@@ -583,6 +577,7 @@ async fn handle_connection(
             if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                 if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
                     let res = check_cmd(data, limiter, true).await;
+                    let mut stream = with_write_stall_timeout(stream, CONSOLE_WRITE_STALL_TIMEOUT);
                     if let Err(e) = stream.write_all(res.as_bytes()).await {
                         log::warn!("Failed to write relay command response: {}", e);
                     }
@@ -757,8 +752,8 @@ async fn make_pair_(
                     match registration {
                         PeerRegistration::Paired((mut peer, _permit, paired), mut stream) => {
                             let _ = paired.send(());
-                            peer.set_max_packet_length(usize::MAX);
-                            stream.set_max_packet_length(usize::MAX);
+                            peer.set_max_packet_length(MAX_RELAY_SESSION_LEN);
+                            stream.set_max_packet_length(MAX_RELAY_SESSION_LEN);
                             log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
                             let id = format!("{}:{}", addr.ip(), addr.port());
                             USAGE.write().await.insert(id.clone(), Default::default());
@@ -1420,7 +1415,69 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_tcp_registration_limit_is_lifted_for_session() {
+    async fn console_reply_write_times_out_for_stalled_client() {
+        // A reply far larger than the socket buffers, with a client that never
+        // reads: the handler must give up at the console deadline and close.
+        let prefix = format!("console-stall-{}", uuid::Uuid::new_v4());
+        {
+            let mut usage = USAGE.write().await;
+            for i in 0..60_000 {
+                usage.insert(
+                    format!("{prefix}-{i:06}-{}", "x".repeat(200)),
+                    (1000, i, 1, 1),
+                );
+            }
+        }
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let expected = check_cmd("usage", limiter.clone(), false).await.len();
+        assert!(expected > 8 << 20);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        let mut client = socket.connect(addr).await.unwrap();
+        let (stream, peer_addr) = listener.accept().await.unwrap();
+        let handshakes = Arc::new(Semaphore::new(1));
+        let sessions = Arc::new(Semaphore::new(1));
+        handle_connection(
+            stream,
+            peer_addr,
+            &limiter,
+            "",
+            false,
+            &handshakes,
+            &sessions,
+        )
+        .await;
+        client.write_all(b"usage").await.unwrap();
+        // Do not read: let the write deadline expire.
+        tokio::time::sleep(CONSOLE_WRITE_STALL_TIMEOUT + Duration::from_secs(1)).await;
+
+        let mut received = 0;
+        let mut buf = [0u8; 64 << 10];
+        let closed = timeout(5000, async {
+            loop {
+                match client.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => received += n,
+                }
+            }
+        })
+        .await;
+        assert!(
+            closed.is_ok(),
+            "console connection did not close after the deadline"
+        );
+        assert!(
+            received < expected,
+            "console reply completed despite the stalled client: {received} >= {expected}"
+        );
+        USAGE.write().await.retain(|id, _| !id.starts_with(&prefix));
+    }
+
+    #[tokio::test]
+    async fn relay_tcp_session_bound_replaces_registration_limit() {
         use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1440,7 +1497,9 @@ mod tests {
         sent.unwrap();
         assert_eq!(received.unwrap().unwrap().len(), MAX_RELAY_REQUEST_LEN);
 
-        stream.set_max_packet_length(usize::MAX);
+        // The session bound is above the registration limit, but it is a real
+        // cap: a frame larger than the request limit still passes...
+        stream.set_max_packet_length(MAX_RELAY_SESSION_LEN);
         frame.clear();
         BytesCodec::new()
             .encode(Bytes::from(vec![0; MAX_RELAY_REQUEST_LEN + 1]), &mut frame)
@@ -1448,6 +1507,108 @@ mod tests {
         let (sent, received) = tokio::join!(client.write_all(&frame), stream.recv());
         sent.unwrap();
         assert_eq!(received.unwrap().unwrap().len(), MAX_RELAY_REQUEST_LEN + 1);
+
+        // ...while a header above it is refused before the payload is read.
+        let (header, len) = BytesCodec::encode_header(MAX_RELAY_SESSION_LEN + 1).unwrap();
+        client.write_all(&header[..len]).await.unwrap();
+        assert!(timeout(1000, stream.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn relay_pair_rejects_oversized_framed_header() {
+        use hbb_common::bytes_codec::BytesCodec;
+
+        let slots = Arc::new(Semaphore::new(2));
+        let handshakes = Arc::new(Semaphore::new(2));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let uuid = uuid::Uuid::new_v4().to_string();
+        let mut request = RendezvousMessage::new();
+        request.set_request_relay(RequestRelay {
+            uuid: uuid.clone(),
+            ..Default::default()
+        });
+
+        // First leg waits for its partner.
+        let mut tcp = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let first = tokio::spawn(make_pair(
+            socket,
+            peer_addr,
+            "",
+            limiter.clone(),
+            false,
+            handshakes.clone().try_acquire_owned().unwrap(),
+            slots.clone(),
+        ));
+        tcp.send(&request).await.unwrap();
+        timeout(5000, async {
+            while !PEERS.lock().await.contains_key(&uuid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // Second leg is a WebSocket, so the pair stays framed: raw forwarding
+        // applies only when both legs are plain TCP.
+        let ws = TcpStream::connect(addr).await.unwrap();
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let second = tokio::spawn(make_pair(
+            socket,
+            peer_addr,
+            "",
+            limiter,
+            true,
+            handshakes.clone().try_acquire_owned().unwrap(),
+            slots.clone(),
+        ));
+        let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/", ws)
+            .await
+            .unwrap();
+        ws.send(tungstenite::Message::Binary(
+            request.write_to_bytes().unwrap().into(),
+        ))
+        .await
+        .unwrap();
+        timeout(5000, async {
+            while PEERS.lock().await.contains_key(&uuid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // Declare a frame above the session bound without sending its payload.
+        let (header, len) = BytesCodec::encode_header(MAX_RELAY_SESSION_LEN + 1).unwrap();
+        tcp.get_mut().write_all(&header[..len]).await.unwrap();
+
+        // The framed leg refuses the header and tears the pair down instead of
+        // waiting for the payload; nothing reaches the WebSocket peer.
+        let closed = timeout(5000, async {
+            loop {
+                match ws.next().await {
+                    Some(Ok(tungstenite::Message::Binary(_))) => {
+                        panic!("oversized frame was forwarded")
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) | None => break,
+                }
+            }
+        })
+        .await;
+        assert!(
+            closed.is_ok(),
+            "relay pair stayed open after an oversized frame header"
+        );
+        timeout(5000, first).await.unwrap().unwrap().unwrap();
+        timeout(5000, second).await.unwrap().unwrap().unwrap();
+        assert_eq!(slots.available_permits(), 2);
     }
 
     #[tokio::test]
