@@ -84,6 +84,18 @@ fn command() -> Command {
                 .value_name("LIST")
                 .help("Trust X-Real-IP/X-Forwarded-For only from these proxy IPs or CIDRs, separated by comma (default: none)"),
         )
+        .arg(
+            Arg::new("ws-socket")
+                .long("ws-socket")
+                .value_name("PATH")
+                .help("Serves the WebSocket endpoint on a unix socket instead of TCP"),
+        )
+        .arg(
+            Arg::new("ws-only")
+                .long("ws-only")
+                .value_name("Y|N")
+                .help("Opens only the WebSocket endpoint, without the native relay listener"),
+        )
 }
 
 #[cfg(test)]
@@ -103,6 +115,8 @@ mod tests {
                 "--metrics-addr",
                 "127.0.0.1",
                 "--trusted-proxies=127.0.0.1",
+                "--ws-socket=/run/hbbr/ws.sock",
+                "--ws-only=Y",
             ])
             .unwrap();
         assert_eq!(
@@ -131,6 +145,14 @@ mod tests {
                 .map(String::as_str),
             Some("127.0.0.1")
         );
+        assert_eq!(
+            matches.get_one::<String>("ws-socket").map(String::as_str),
+            Some("/run/hbbr/ws.sock")
+        );
+        assert_eq!(
+            matches.get_one::<String>("ws-only").map(String::as_str),
+            Some("Y")
+        );
     }
 
     #[test]
@@ -141,6 +163,8 @@ mod tests {
         assert!(matches.get_one::<String>("hbbr-metrics-port").is_none());
         assert!(matches.get_one::<String>("metrics-addr").is_none());
         assert!(matches.get_one::<String>("trusted-proxies").is_none());
+        assert!(matches.get_one::<String>("ws-socket").is_none());
+        assert!(matches.get_one::<String>("ws-only").is_none());
     }
 
     #[test]
