@@ -164,8 +164,7 @@ func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB)) *model
 // ListChecked distinguishes database errors from an empty directory.
 func (us *UserService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.UserList, error) {
 	res := &model.UserList{Users: []*model.User{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.User{})
 	if where != nil {
 		where(tx)

@@ -250,6 +250,10 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	if err := admin.CheckBatchIDs(len(f.PeerIds)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	pl := int64(len(f.PeerIds))
 	peers := service.AllService.PeerService.List(1, uint(pl), func(tx *gorm.DB) {
 		tx.Where("row_id in ?", f.PeerIds)
@@ -307,7 +311,11 @@ func (ct *AddressBook) BatchUpdateTags(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 
-	abs := service.AllService.AddressBookService.List(1, 999, func(tx *gorm.DB) {
+	if err := admin.CheckBatchIDs(len(f.RowIds)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	abs := service.AllService.AddressBookService.List(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
 		tx.Where("row_id in ?", f.RowIds)
 		tx.Where("user_id = ?", u.Id)
 	})

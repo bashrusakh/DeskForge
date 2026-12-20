@@ -62,8 +62,7 @@ func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) 
 // ListChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookList, error) {
 	res := &model.AddressBookList{AddressBooks: []*model.AddressBook{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.AddressBook{})
 	if where != nil {
 		where(tx)
@@ -257,8 +256,7 @@ func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *
 // ListCollectionChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListCollectionChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookCollectionList, error) {
 	res := &model.AddressBookCollectionList{AddressBookCollection: []*model.AddressBookCollection{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.AddressBookCollection{})
 	if where != nil {
 		where(tx)
@@ -376,8 +374,7 @@ func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) erro
 
 func (s *AddressBookService) ListRulesChecked(page, size uint, f func(tx *gorm.DB)) (*model.AddressBookCollectionRuleList, error) {
 	res := &model.AddressBookCollectionRuleList{AddressBookCollectionRule: []*model.AddressBookCollectionRule{}}
-	res.Page = int64(page)
-	res.PageSize = int64(size)
+	res.SetRequest(page, size)
 	tx := DB.Model(&model.AddressBookCollectionRule{})
 	if f != nil {
 		f(tx)

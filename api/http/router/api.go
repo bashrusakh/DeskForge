@@ -16,6 +16,9 @@ func ApiInit(g *gin.Engine) {
 	g.LoadHTMLGlob("resources/templates/*")
 
 	frg := g.Group("/api")
+	// Unauthenticated/public entry class; authenticated routes add the user
+	// class below, so each request is bounded at every boundary it crosses.
+	frg.Use(middleware.RateLimit(utils.RateClassPublic))
 
 	{
 		i := &api.Index{}
@@ -77,6 +80,7 @@ func ApiInit(g *gin.Engine) {
 	DeviceBind(frg)
 
 	frg.Use(middleware.RustAuth())
+	frg.Use(middleware.RateLimit(utils.RateClassUser))
 	{
 		u := &api.User{}
 		frg.POST("/currentUser", u.Info)

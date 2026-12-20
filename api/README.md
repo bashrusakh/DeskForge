@@ -121,6 +121,24 @@ credential bytes, token or expiry. Previously valid links continue to work.
 Older links created with an ordinary password but treated as a hash were
 already broken and must be recreated; their format cannot be inferred safely.
 
+## Request protection
+
+The API bounds request bodies (1 MiB default; 6 MiB for the admin PNG upload),
+rate-limits requests per source IP, per authenticated account and process-wide
+by endpoint class (public, user, admin, sensitive), caps list pages at 10000
+rows (the admin UI warns when an export is truncated) and batch ID operations
+at 1000 IDs, and trusts no reverse proxy unless `RUSTDESK_API_GIN_TRUST_PROXY`
+is set. Audit fields are bounded per field and the audit-file columns are
+sized (`text`) to hold those bounds. Audit/login retention is opt-in via
+`RUSTDESK_API_AUDIT_RETENTION_DAYS` (0 keeps history forever). These are
+protective infrastructure bounds, not commercial quotas. See
+[Deployment](../docs/DEPLOYMENT.md#api-request-protection) for every setting,
+default and rationale.
+
+Infrastructure and diagnostics administration is deliberately never feature
+gated: `/api/admin/server_audit/*`, `/api/admin/metrics` and
+`/api/admin/device_token/*` stay available at every activation profile. They
+remain administrator-only and rate limited.
 
 ## Internal policy channel
 

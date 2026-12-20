@@ -3824,6 +3824,144 @@
   "LicenseResetClockDone": {
     "One": "时钟标记已重置。"
   },
+  "Metrics": {
+    "One": "指标"
+  },
+  "MetricsPageHelp": {
+    "One": "API 防护计数器与 ID/中继服务器自身指标的即时快照。服务器未上报的值会被省略，绝不显示为零。"
+  },
+  "MetricsAutoRefresh": {
+    "One": "每 {seconds} 秒自动刷新"
+  },
+  "MetricsPaused": {
+    "One": "自动刷新已暂停"
+  },
+  "MetricsPause": {
+    "One": "暂停"
+  },
+  "MetricsResume": {
+    "One": "继续"
+  },
+  "MetricsUpdatedAt": {
+    "One": "更新于 {time}"
+  },
+  "MetricsAPITitle": {
+    "One": "API 防护"
+  },
+  "MetricsAPIHelp": {
+    "One": "API 的限流与请求体大小限制计数器，以及服务器提供时的数据库连接池状态。"
+  },
+  "MetricsRateLimitDenials": {
+    "One": "限流拒绝"
+  },
+  "MetricsClass": {
+    "One": "类别"
+  },
+  "MetricsScope": {
+    "One": "范围"
+  },
+  "MetricsCount": {
+    "One": "次数"
+  },
+  "MetricsNoDenials": {
+    "One": "暂无限流拒绝记录。"
+  },
+  "MetricsBodyLimitRejections": {
+    "One": "请求体超限拒绝"
+  },
+  "MetricsBannedSources": {
+    "One": "被封禁来源"
+  },
+  "MetricsDatabasePool": {
+    "One": "数据库连接池"
+  },
+  "MetricsUptime": {
+    "One": "运行时间"
+  },
+  "MetricsPort": {
+    "One": "端口"
+  },
+  "MetricsIDServer": {
+    "One": "ID 服务器"
+  },
+  "MetricsRelayServer": {
+    "One": "中继服务器"
+  },
+  "MetricsServerHelp": {
+    "One": "来自服务器 metrics 命令。不可用表示未知，而不是零。"
+  },
+  "MetricsServerUnavailable": {
+    "One": "指标不可用"
+  },
+  "MetricsServerError": {
+    "One": "服务器未返回可读的指标文档。"
+  },
+  "MetricsNoMetrics": {
+    "One": "服务器未上报任何指标。"
+  },
+  "MetricsGroupAdmission": {
+    "One": "准入与丢弃"
+  },
+  "MetricsGroupCapacity": {
+    "One": "容量与连接"
+  },
+  "MetricsGroupBandwidth": {
+    "One": "带宽与公平分配"
+  },
+  "MetricsGroupAccounting": {
+    "One": "统计"
+  },
+  "MetricsGroupOther": {
+    "One": "其他"
+  },
+  "MetricsTrue": {
+    "One": "是"
+  },
+  "MetricsFalse": {
+    "One": "否"
+  },
+  "MetricsDurationDay": {
+    "One": "{count}天"
+  },
+  "MetricsDurationHour": {
+    "One": "{count}小时"
+  },
+  "MetricsDurationMinute": {
+    "One": "{count}分"
+  },
+  "MetricsDurationSecond": {
+    "One": "{count}秒"
+  },
+  "MetricsDBMaxOpen": {
+    "One": "最大打开连接数"
+  },
+  "MetricsDBOpen": {
+    "One": "已打开连接"
+  },
+  "MetricsDBInUse": {
+    "One": "使用中"
+  },
+  "MetricsDBIdle": {
+    "One": "空闲"
+  },
+  "MetricsDBWaitCount": {
+    "One": "等待次数"
+  },
+  "MetricsDBWaitDuration": {
+    "One": "等待时长（毫秒）"
+  },
+  "MetricsDBMaxIdleClosed": {
+    "One": "因空闲上限关闭"
+  },
+  "MetricsDBMaxIdleTimeClosed": {
+    "One": "因空闲时长关闭"
+  },
+  "MetricsDBMaxLifetimeClosed": {
+    "One": "因生命周期关闭"
+  },
+  "ServerMetrics": {
+    "One": "指标"
+  },
   "ServerLicense": {
     "One": "许可证"
   }

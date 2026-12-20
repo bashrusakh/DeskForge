@@ -69,6 +69,7 @@ const (
 	deviceCliCauseUnavailable          = "unavailable"
 	deviceCliCauseStore                = "store"
 	deviceCliCauseRowMissing           = "row_missing"
+	deviceCliCauseQuota                = "quota"
 	deviceCliCauseUnknown              = "unknown"
 )
 
@@ -417,138 +418,158 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 	// writeAttempted separates a transaction that failed before the update
 	// (nothing to roll back) from one that may have written the row.
 	writeAttempted := false
-	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("row_id = ?", claim.Peer.RowId).First(&before).Error; err != nil {
+	var outcome serverAuditTxResult
+	// The assignment quotas (managed_devices, assignments) are checked under
+	// the quota lock before the transaction, and the lock is held until it
+	// ends, so two concurrent assignments cannot both pass a check that only
+	// one fits. The check runs before the transaction because counting through
+	// the global pool while the transaction holds a single-connection pool
+	// would deadlock. Resolution stays in the transaction: the pre-check only
+	// reads the target identity to compute the quota delta.
+	sectionErr := license().WithQuotaLock(func(check func(name string, additional uint64) error) error {
+		if err := checkDeviceCliAssignmentQuota(a, claim, check); err != nil {
 			return err
 		}
-		if before.Guid == nil || *before.Guid != claim.Registration.Guid ||
-			before.MatchState != model.PeerMatchStateMatched {
-			return ErrDeviceCliNotMatched
-		}
-		target := before
-		if a.UserName != nil {
-			if *a.UserName == "" {
-				target.UserId = 0
-				target.AssignmentState = model.PeerAssignmentStateNone
-			} else {
-				var user model.User
-				err := tx.Where("username = ?", *a.UserName).First(&user).Error
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return ErrDeviceCliUserNotFound
-				}
-				if err != nil {
-					return err
-				}
-				target.UserId = user.Id
-				target.AssignmentState = model.PeerAssignmentStateVerified
+		outcome = serverAuditTransaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("row_id = ?", claim.Peer.RowId).First(&before).Error; err != nil {
+				return err
 			}
-		}
-		if a.DeviceGroupName != nil {
-			if *a.DeviceGroupName == "" {
-				target.GroupId = 0
-			} else {
-				var groups []model.DeviceGroup
-				if err := tx.Where("name = ?", *a.DeviceGroupName).
-					Order("id asc").Limit(2).Find(&groups).Error; err != nil {
-					return err
-				}
-				if len(groups) == 0 {
-					return ErrDeviceCliGroupNotFound
-				}
-				if len(groups) > 1 {
-					return ErrDeviceCliGroupAmbiguous
-				}
-				target.GroupId = groups[0].Id
+			if before.Guid == nil || *before.Guid != claim.Registration.Guid ||
+				before.MatchState != model.PeerMatchStateMatched {
+				return ErrDeviceCliNotMatched
 			}
-		}
-		if a.DeviceName != nil {
-			target.Alias = *a.DeviceName
-		}
-		if a.Note != nil {
-			target.Note = *a.Note
-		}
-		if a.DeviceUsername != nil {
-			target.Username = *a.DeviceUsername
-		}
+			target := before
+			if a.UserName != nil {
+				if *a.UserName == "" {
+					target.UserId = 0
+					target.AssignmentState = model.PeerAssignmentStateNone
+				} else {
+					var user model.User
+					err := tx.Where("username = ?", *a.UserName).First(&user).Error
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrDeviceCliUserNotFound
+					}
+					if err != nil {
+						return err
+					}
+					target.UserId = user.Id
+					target.AssignmentState = model.PeerAssignmentStateVerified
+				}
+			}
+			if a.DeviceGroupName != nil {
+				if *a.DeviceGroupName == "" {
+					target.GroupId = 0
+				} else {
+					var groups []model.DeviceGroup
+					if err := tx.Where("name = ?", *a.DeviceGroupName).
+						Order("id asc").Limit(2).Find(&groups).Error; err != nil {
+						return err
+					}
+					if len(groups) == 0 {
+						return ErrDeviceCliGroupNotFound
+					}
+					if len(groups) > 1 {
+						return ErrDeviceCliGroupAmbiguous
+					}
+					target.GroupId = groups[0].Id
+				}
+			}
+			if a.DeviceName != nil {
+				target.Alias = *a.DeviceName
+			}
+			if a.Note != nil {
+				target.Note = *a.Note
+			}
+			if a.DeviceUsername != nil {
+				target.Username = *a.DeviceUsername
+			}
 
-		if a.UserName != nil {
-			switch {
-			case target.UserId == before.UserId && target.AssignmentState == before.AssignmentState:
-				fieldLines["user_name"] = "user_name: " + deviceCliUnchanged
-			case target.UserId == 0:
-				fieldLines["user_name"] = "user_name: " + deviceCliCleared
-				applied = append(applied, "user_name")
-			default:
-				fieldLines["user_name"] = "user_name: " + deviceCliAssigned
-				applied = append(applied, "user_name")
+			if a.UserName != nil {
+				switch {
+				case target.UserId == before.UserId && target.AssignmentState == before.AssignmentState:
+					fieldLines["user_name"] = "user_name: " + deviceCliUnchanged
+				case target.UserId == 0:
+					fieldLines["user_name"] = "user_name: " + deviceCliCleared
+					applied = append(applied, "user_name")
+				default:
+					fieldLines["user_name"] = "user_name: " + deviceCliAssigned
+					applied = append(applied, "user_name")
+				}
 			}
-		}
-		if a.DeviceGroupName != nil {
-			switch {
-			case target.GroupId == before.GroupId:
-				fieldLines["device_group_name"] = "device_group_name: " + deviceCliUnchanged
-			case target.GroupId == 0:
-				fieldLines["device_group_name"] = "device_group_name: " + deviceCliCleared
-				applied = append(applied, "device_group_name")
-			default:
-				fieldLines["device_group_name"] = "device_group_name: " + deviceCliAssigned
-				applied = append(applied, "device_group_name")
+			if a.DeviceGroupName != nil {
+				switch {
+				case target.GroupId == before.GroupId:
+					fieldLines["device_group_name"] = "device_group_name: " + deviceCliUnchanged
+				case target.GroupId == 0:
+					fieldLines["device_group_name"] = "device_group_name: " + deviceCliCleared
+					applied = append(applied, "device_group_name")
+				default:
+					fieldLines["device_group_name"] = "device_group_name: " + deviceCliAssigned
+					applied = append(applied, "device_group_name")
+				}
 			}
-		}
-		for _, metadata := range []struct {
-			name          string
-			target, prior string
-		}{
-			{"device_name", target.Alias, before.Alias},
-			{"note", target.Note, before.Note},
-			{"device_username", target.Username, before.Username},
-		} {
-			switch {
-			case metadata.target == metadata.prior:
-				fieldLines[metadata.name] = metadata.name + ": " + deviceCliUnchanged
-			case metadata.target == "":
-				fieldLines[metadata.name] = metadata.name + ": " + deviceCliCleared
-				applied = append(applied, metadata.name)
-			default:
-				fieldLines[metadata.name] = metadata.name + ": " + deviceCliApplied
-				applied = append(applied, metadata.name)
+			for _, metadata := range []struct {
+				name          string
+				target, prior string
+			}{
+				{"device_name", target.Alias, before.Alias},
+				{"note", target.Note, before.Note},
+				{"device_username", target.Username, before.Username},
+			} {
+				switch {
+				case metadata.target == metadata.prior:
+					fieldLines[metadata.name] = metadata.name + ": " + deviceCliUnchanged
+				case metadata.target == "":
+					fieldLines[metadata.name] = metadata.name + ": " + deviceCliCleared
+					applied = append(applied, metadata.name)
+				default:
+					fieldLines[metadata.name] = metadata.name + ": " + deviceCliApplied
+					applied = append(applied, metadata.name)
+				}
 			}
-		}
 
-		changed := target.UserId != before.UserId || target.GroupId != before.GroupId ||
-			target.AssignmentState != before.AssignmentState || target.Alias != before.Alias ||
-			target.Note != before.Note || target.Username != before.Username
-		switch {
-		case changed:
-			resultClass = deviceCliResultApplied
-			writeAttempted = true
-			res := tx.Model(&model.Peer{}).
-				Where("row_id = ? AND guid = ? AND match_state = ?",
-					before.RowId, claim.Registration.Guid, model.PeerMatchStateMatched).
-				UpdateColumns(map[string]any{
-					"user_id":          target.UserId,
-					"group_id":         target.GroupId,
-					"assignment_state": target.AssignmentState,
-					"alias":            target.Alias,
-					"note":             target.Note,
-					"username":         target.Username,
-				})
-			if res.Error != nil {
-				return res.Error
+			changed := target.UserId != before.UserId || target.GroupId != before.GroupId ||
+				target.AssignmentState != before.AssignmentState || target.Alias != before.Alias ||
+				target.Note != before.Note || target.Username != before.Username
+			switch {
+			case changed:
+				resultClass = deviceCliResultApplied
+				writeAttempted = true
+				res := tx.Model(&model.Peer{}).
+					Where("row_id = ? AND guid = ? AND match_state = ?",
+						before.RowId, claim.Registration.Guid, model.PeerMatchStateMatched).
+					UpdateColumns(map[string]any{
+						"user_id":          target.UserId,
+						"group_id":         target.GroupId,
+						"assignment_state": target.AssignmentState,
+						"alias":            target.Alias,
+						"note":             target.Note,
+						"username":         target.Username,
+					})
+				if res.Error != nil {
+					return res.Error
+				}
+				if res.RowsAffected == 0 {
+					return gorm.ErrRecordNotFound
+				}
+			case len(a.unsupportedNames()) > 0:
+				resultClass = deviceCliResultNotSupported
 			}
-			if res.RowsAffected == 0 {
-				return gorm.ErrRecordNotFound
+			entry := deviceCliAuditEntry(a, tokenId, &before, resultClass, applied)
+			if resultClass == deviceCliResultNotSupported {
+				entry.Result = model.ServerAuditResultFailure
 			}
-		case len(a.unsupportedNames()) > 0:
-			resultClass = deviceCliResultNotSupported
-		}
-		entry := deviceCliAuditEntry(a, tokenId, &before, resultClass, applied)
-		if resultClass == deviceCliResultNotSupported {
-			entry.Result = model.ServerAuditResultFailure
-		}
-		return recordServerAudit(tx, entry)
+			return recordServerAudit(tx, entry)
+		})
+		return nil
 	})
+	if sectionErr != nil {
+		// Quota rejection before any write: nothing to roll back, and no
+		// field status may be reported as applied.
+		recordDeviceCliRejectedAudit(tokenId, a, deviceCliCauseQuota)
+		return DeviceCliResult{Lines: a.responseLines([]string{"device: quota exceeded"}, nil, true)}
+	}
 	if outcome.txErr == nil {
 		return DeviceCliResult{Lines: a.responseLines(nil, fieldLines, false)}
 	}
@@ -605,4 +626,50 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 		errorLines = append(errorLines, "device: assignment failed")
 	}
 	return DeviceCliResult{Lines: a.responseLines(errorLines, fieldLines, true)}
+}
+
+// checkDeviceCliAssignmentQuota charges the quotas this CLI request would
+// newly consume. It runs under the quota lock but before the assignment
+// transaction (see assignResolvedDeviceCli). The target identity is read here
+// only to compute the delta; the transaction re-resolves it and owns the
+// answer, so a concurrently changed name cannot change the CLI semantics: an
+// unresolvable name is left to the transaction's own error and a failed
+// pre-read skips the check instead of pre-empting it.
+func checkDeviceCliAssignmentQuota(a DeviceCliAssignment, claim *PeerClaim, check func(name string, additional uint64) error) error {
+	var current model.Peer
+	if claim != nil {
+		current.RowId = claim.Peer.RowId
+	}
+	if err := DB.Select("row_id", "user_id", "group_id").
+		Where("row_id = ?", current.RowId).First(&current).Error; err != nil {
+		return nil
+	}
+	targetUserId, targetGroupId := current.UserId, current.GroupId
+	if a.UserName != nil {
+		if *a.UserName == "" {
+			targetUserId = 0
+		} else {
+			var user model.User
+			if err := DB.Select("id").Where("username = ?", *a.UserName).First(&user).Error; err == nil {
+				targetUserId = user.Id
+			}
+		}
+	}
+	if a.DeviceGroupName != nil {
+		if *a.DeviceGroupName == "" {
+			targetGroupId = 0
+		} else {
+			var groups []model.DeviceGroup
+			if err := DB.Select("id").Where("name = ?", *a.DeviceGroupName).
+				Order("id asc").Limit(2).Find(&groups).Error; err == nil && len(groups) == 1 {
+				targetGroupId = groups[0].Id
+			}
+		}
+	}
+	for _, name := range PeerQuotaDeltaNames(&current, targetUserId, targetGroupId) {
+		if err := check(name, 1); err != nil {
+			return err
+		}
+	}
+	return nil
 }

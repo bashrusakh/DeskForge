@@ -818,6 +818,180 @@ Verify service health and `data/server/id_ed25519.pub`. For rollback, stop DeskF
 and restart with the original project name, Compose file and pre-upgrade data
 backup if the database was migrated.
 
+## API request protection
+
+The Go API bounds request bodies and request rates, and trusts no proxy by
+default. These are protective infrastructure bounds, not final commercial
+quotas; every value below is a per-deployment setting (`api/conf/config.yaml`
+or the environment).
+
+### Request body limits
+
+`app.request-body-limit` (default 1048576 = 1 MiB) caps every API request
+body. Oversized requests are rejected with HTTP 413 and the standard response
+envelope before handlers run, so no downstream reader (including the
+server-command audit middleware) can consume an unbounded body. A declared
+`Content-Length` is checked first; chunked bodies are bounded while reading.
+
+Explicit route overrides:
+
+| Route | Bound | Reason |
+| --- | --- | --- |
+| `POST /api/admin/file/upload` | `app.request-body-limit-upload` (default 6291456 = 6 MiB) | 5 MiB PNG limit plus multipart overhead |
+
+The server-command audit middleware additionally caps its own buffered copy at
+1 MiB.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RUSTDESK_API_APP_REQUEST_BODY_LIMIT` | 1048576 | Default request body bound in bytes |
+| `RUSTDESK_API_APP_REQUEST_BODY_LIMIT_UPLOAD` | 6291456 | Bound for the admin PNG upload route |
+
+### Endpoint-class rate limits
+
+Each request is checked against every class boundary it crosses: public for all
+`/api` and `/api/admin` entry, user after authentication, admin on privileged
+admin groups, sensitive on selected expensive routes. Each class keeps its own
+bounded sliding window (two adjacent fixed windows, weighted) in three
+dimensions:
+
+- **per source IP** for every request;
+- **per authenticated account**, keyed by the stable user id, for the user,
+  admin and sensitive classes; anonymous requests have no account budget;
+- **process-wide**, one window per class shared by every source.
+
+The account budget is charged in addition to the per-IP one: two accounts
+behind one NAT do not share it, and one account cannot escape it by changing
+source address. The process-wide cap bounds address spraying or a distributed
+flood that would otherwise multiply the per-IP budget by the number of
+addresses. Each window is bounded by `max-entries` and periodically cleaned up.
+Rejections are HTTP 429 with `Retry-After` and the standard response envelope;
+the throttled log line names the reason (`ip`, `user` or `global`).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RUSTDESK_API_APP_RATE_LIMIT_WINDOW` | `1m` | Window for every class and dimension |
+| `RUSTDESK_API_APP_RATE_LIMIT_MAX_ENTRIES` | 10000 | Hard cap on distinct keys in each per-IP and per-user class window; new keys are rejected while full |
+| `RUSTDESK_API_APP_RATE_LIMIT_DISABLE` | false | Disable the class limits |
+
+Per-class per-IP budgets (every request):
+
+| Variable | Default | Class |
+| --- | --- | --- |
+| `RUSTDESK_API_APP_RATE_LIMIT_PUBLIC` | 6000 | Unauthenticated native/public API |
+| `RUSTDESK_API_APP_RATE_LIMIT_USER` | 3000 | Authenticated user API |
+| `RUSTDESK_API_APP_RATE_LIMIT_ADMIN` | 600 | Privileged administrator API |
+| `RUSTDESK_API_APP_RATE_LIMIT_SENSITIVE` | 120 | File upload, server-command send, GitHub provider calls, license mutations, capability ZIP download |
+
+Per-class per-account budgets (authenticated requests only):
+
+| Variable | Default | Class |
+| --- | --- | --- |
+| `RUSTDESK_API_APP_RATE_LIMIT_PER_USER_USER` | 1200 | One account across all its addresses |
+| `RUSTDESK_API_APP_RATE_LIMIT_PER_USER_ADMIN` | 300 | One administrator account |
+| `RUSTDESK_API_APP_RATE_LIMIT_PER_USER_SENSITIVE` | 60 | One account's uploads, commands and provider calls |
+
+Per-class process-wide caps (all sources together):
+
+| Variable | Default | Class |
+| --- | --- | --- |
+| `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_PUBLIC` | 60000 | Unauthenticated native/public API |
+| `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_USER` | 30000 | Authenticated user API |
+| `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_ADMIN` | 6000 | Privileged administrator API |
+| `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_SENSITIVE` | 1200 | Sensitive operations |
+
+Default justification:
+
+- public 6000/min: a RustDesk client heartbeats about every 40 s (1.5/min), so
+  2000 devices behind one NAT produce ~3000/min, leaving room for logins,
+  audit writes and panel traffic. Raise it for larger NAT aggregates.
+- user 3000/min: several hundred authenticated devices or admin panel
+  sessions behind one NAT.
+- admin 600/min: privileged operations are operator-driven.
+- sensitive 120/min: uploads, server commands and outbound provider calls are
+  expensive or abuse-prone; keep this strictest.
+- per-user values stay below their per-IP budget (1200 user, 300 admin,
+  60 sensitive per minute): one account is one identity whatever address it
+  uses, while a NAT still gets the aggregate per-IP budget.
+- global caps are ten times one saturated per-IP budget. A legitimate large
+  self-hosted fleet spread over several NAT aggregates stays below them, while
+  a spray is capped at what ten saturated aggregates imply. Confirm with load
+  tests before tightening.
+
+The existing login captcha/ban limiter (`captcha-threshold`, `ban-threshold`)
+and the pre-login report budgets (`report-rate-per-minute`,
+`switch-grant-rate-per-minute`) are unchanged and independent; they key on the
+same resolved client IP.
+
+### API metrics endpoint
+
+`GET /api/admin/metrics` (administrator session required) exposes the
+observability surface for these limits: rate-limit denials by class and scope,
+body-limit rejections, the login-limiter ban count, database pool statistics
+and the HBBS/HBBR `metrics` documents from
+[Metrics and health endpoint](#metrics-and-health-endpoint). Add
+`?format=prometheus` for the Prometheus text exposition. The response carries
+aggregate counters only - no per-IP or per-user labels, peer ids or addresses -
+so its cardinality stays bounded. The admin UI page is Server > Metrics.
+
+### Data growth bounds and retention
+
+List and batch endpoints are bounded so one request cannot materialize or
+mutate an unbounded set:
+
+- Every list query serves at most **10000 rows per page** (`page_size` is
+  clamped, `page` is capped so the OFFSET cannot overflow). The echoed
+  pagination reflects the clamped values. Admin UI option lists request 9999
+  rows and are served in full; export helpers request far more, so an export
+  larger than the cap is a partial CSV and the UI warns when it is truncated.
+- Batch delete/update/create endpoints accept at most **1000 identifiers**.
+  A larger list is rejected with the standard envelope
+  (`code: 101`, message stating the maximum); it is never truncated.
+
+Audit rows written by unauthenticated endpoints are also bounded per field
+(independently of the request-body limit): peer IDs 128 bytes, names 255, IPs
+64, session IDs 64, UUIDs 128, file paths 1024, file-info JSON 4096 (trimmed to
+the longest valid prefix of its file list). Values are cut on UTF-8
+boundaries.
+
+The stored columns hold those bounds: `audit_file.info` and `audit_file.path`
+are `text`. MySQL maps untagged strings to `varchar(256)` (the ORM's
+`DefaultStringSize`), which strict mode would reject for a legitimate bounded
+row. PostgreSQL already stored these as `text`, and SQLite does not enforce
+widths, so the database-version 307 migration (295 on the licensing line,
+originally 288) only widens MySQL storage; it preserves existing rows. The
+startup migration and the bounded audit queries are exercised on SQLite by
+default.
+
+Audit/login history is kept forever by default. Setting a positive
+`audit.retention-days` (`RUSTDESK_API_AUDIT_RETENTION_DAYS`) enables a daily
+maintenance pass that deletes older `audit_conn`, `audit_file`, `login_log`
+and `server_cmd_audit` rows in batches of 1000, at most 100 batches per table
+per run. The pass does not cover the server-observed audit table
+(`server_audits`): an administrator deletes those rows explicitly in the
+admin console. Enabling retention is an **operator decision**: it permanently
+deletes history. The pass runs once at startup and then daily (containers
+often restart more often than that, so a ticker-only schedule would never
+run); each purge is logged, and hitting the batch cap is logged as a warning.
+
+The same pass always removes rows that can no longer be used: `user_token`
+rows whose `expired_at` is in the past (including legacy zero expiry, which
+the authentication check already rejects) and `mfa_challenge` rows whose
+`expires_at` is in the past. This needs no opt-in because no authentication
+path can accept those rows; it is bounded and logged the same way.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RUSTDESK_API_AUDIT_RETENTION_DAYS` | 0 | Days to keep audit/login history; 0 = forever, positive = daily bounded purge |
+
+### HTTP server timeouts
+
+The API sets `ReadHeaderTimeout` 10 s (slow-header/Slowloris bound),
+`IdleTimeout` 120 s (keep-alive reuse across ~40 s client heartbeats and admin
+polling) and `MaxHeaderBytes` 1 MiB on the plain, managed and ACME listeners.
+It deliberately sets no `ReadTimeout` or `WriteTimeout`: those would abort
+legitimate large uploads and long-running build/download responses.
+
 ## Source build
 
 Prepare the environment as in [Manual setup](#manual-setup) without starting

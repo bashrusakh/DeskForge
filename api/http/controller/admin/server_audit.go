@@ -122,6 +122,10 @@ func (ct *ServerAudit) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	if err := admin.CheckBatchIDs(len(f.Ids)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	if err := service.AllService.ServerAuditService.BatchDelete(f.Ids); err != nil {
 		response.Fail(c, 101, err.Error())
 		return

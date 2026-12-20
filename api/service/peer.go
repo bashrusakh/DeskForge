@@ -68,8 +68,7 @@ func (ps *PeerService) InfoByRowId(id uint) *model.Peer {
 // resolution rows, not devices.
 func (ps *PeerService) ListByUserIds(userIds []uint, page, pageSize uint) (res *model.PeerList) {
 	res = &model.PeerList{}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.Peer{}).Scopes(model.PeerCatalogScope())
 	tx.Where("user_id in (?)", userIds)
 	tx.Count(&res.Total)
@@ -86,8 +85,7 @@ func (ps *PeerService) List(page, pageSize uint, where func(tx *gorm.DB)) *model
 // ListChecked distinguishes database errors from an empty directory.
 func (ps *PeerService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.PeerList, error) {
 	res := &model.PeerList{Peers: []*model.Peer{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.Peer{})
 	if where != nil {
 		where(tx)

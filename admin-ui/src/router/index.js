@@ -243,6 +243,12 @@ export const asyncRoutes = [
         component: () => import('@/views/server/license.vue'),
       },
       {
+        path: 'metrics',
+        name: 'ServerMetrics',
+        meta: { title: 'Metrics', icon: 'TrendCharts' },
+        component: () => import('@/views/server/metrics.vue'),
+      },
+      {
         path: 'config',
         name: 'ServerConfig',
         meta: { title: 'ServerConfig', icon: 'Setting' },

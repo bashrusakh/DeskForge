@@ -7,6 +7,7 @@ import (
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
+	"rustdesk-server/api/model"
 )
 
 type Service struct {
@@ -50,14 +51,12 @@ func New(c *config.Config, g *gorm.DB, l *slog.Logger, j *jwt.Jwt, lo lock.Locke
 	return AllService
 }
 
+// Paginate bounds every list query: page 1 and 10 rows by default, at most
+// model.MaxPageSize rows, and an offset that cannot overflow (see
+// model.NormalizePagination).
 func Paginate(page, pageSize uint) func(db *gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
-		if page == 0 {
-			page = 1
-		}
-		if pageSize == 0 {
-			pageSize = 10
-		}
+		page, pageSize = model.NormalizePagination(page, pageSize)
 		offset := (page - 1) * pageSize
 		return db.Offset(int(offset)).Limit(int(pageSize))
 	}

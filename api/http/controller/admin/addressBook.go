@@ -91,6 +91,10 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	if err := admin.CheckBatchIDs(ul); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	if ul > 1 {
 
 		f.Tags = []string{}
@@ -363,6 +367,10 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 	pl := int64(len(f.PeerIds))
 	if pl == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	if err := admin.CheckBatchIDs(len(f.PeerIds)); err != nil {
+		response.Fail(c, 101, err.Error())
 		return
 	}
 	peers := service.AllService.PeerService.List(1, uint(pl), func(tx *gorm.DB) {

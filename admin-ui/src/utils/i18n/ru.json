@@ -3864,6 +3864,144 @@
   "LicenseResetClockDone": {
     "One": "Отметка часов сброшена."
   },
+  "Metrics": {
+    "One": "Метрики"
+  },
+  "MetricsPageHelp": {
+    "One": "Снимок счётчиков защиты API и собственных метрик серверов ID/релея на момент запроса. Значения, которые сервер не сообщает, опускаются и никогда не показываются как ноль."
+  },
+  "MetricsAutoRefresh": {
+    "One": "Автообновление каждые {seconds} с"
+  },
+  "MetricsPaused": {
+    "One": "Автообновление приостановлено"
+  },
+  "MetricsPause": {
+    "One": "Пауза"
+  },
+  "MetricsResume": {
+    "One": "Продолжить"
+  },
+  "MetricsUpdatedAt": {
+    "One": "Обновлено {time}"
+  },
+  "MetricsAPITitle": {
+    "One": "Защита API"
+  },
+  "MetricsAPIHelp": {
+    "One": "Счётчики ограничения частоты и размера тела запросов API, а также состояние пула базы данных, если сервер его предоставляет."
+  },
+  "MetricsRateLimitDenials": {
+    "One": "Отказы по ограничению частоты"
+  },
+  "MetricsClass": {
+    "One": "Класс"
+  },
+  "MetricsScope": {
+    "One": "Область"
+  },
+  "MetricsCount": {
+    "One": "Количество"
+  },
+  "MetricsNoDenials": {
+    "One": "Отказов по ограничению частоты не зафиксировано."
+  },
+  "MetricsBodyLimitRejections": {
+    "One": "Отклонено по лимиту тела"
+  },
+  "MetricsBannedSources": {
+    "One": "Заблокированные источники"
+  },
+  "MetricsDatabasePool": {
+    "One": "Пул базы данных"
+  },
+  "MetricsUptime": {
+    "One": "Время работы"
+  },
+  "MetricsPort": {
+    "One": "Порт"
+  },
+  "MetricsIDServer": {
+    "One": "Сервер ID"
+  },
+  "MetricsRelayServer": {
+    "One": "Сервер релея"
+  },
+  "MetricsServerHelp": {
+    "One": "Данные команды metrics сервера. «Недоступно» означает неизвестно, а не ноль."
+  },
+  "MetricsServerUnavailable": {
+    "One": "Метрики недоступны"
+  },
+  "MetricsServerError": {
+    "One": "Сервер не вернул читаемый документ метрик."
+  },
+  "MetricsNoMetrics": {
+    "One": "Сервер не сообщил метрик."
+  },
+  "MetricsGroupAdmission": {
+    "One": "Допуск и отбрасывания"
+  },
+  "MetricsGroupCapacity": {
+    "One": "Ёмкость и соединения"
+  },
+  "MetricsGroupBandwidth": {
+    "One": "Пропускная способность и fair share"
+  },
+  "MetricsGroupAccounting": {
+    "One": "Учёт"
+  },
+  "MetricsGroupOther": {
+    "One": "Прочее"
+  },
+  "MetricsTrue": {
+    "One": "Да"
+  },
+  "MetricsFalse": {
+    "One": "Нет"
+  },
+  "MetricsDurationDay": {
+    "One": "{count} д"
+  },
+  "MetricsDurationHour": {
+    "One": "{count} ч"
+  },
+  "MetricsDurationMinute": {
+    "One": "{count} мин"
+  },
+  "MetricsDurationSecond": {
+    "One": "{count} с"
+  },
+  "MetricsDBMaxOpen": {
+    "One": "Максимум открытых соединений"
+  },
+  "MetricsDBOpen": {
+    "One": "Открытые соединения"
+  },
+  "MetricsDBInUse": {
+    "One": "Используется"
+  },
+  "MetricsDBIdle": {
+    "One": "Простаивает"
+  },
+  "MetricsDBWaitCount": {
+    "One": "Ожиданий соединения"
+  },
+  "MetricsDBWaitDuration": {
+    "One": "Длительность ожидания (мс)"
+  },
+  "MetricsDBMaxIdleClosed": {
+    "One": "Закрыто по лимиту простоя"
+  },
+  "MetricsDBMaxIdleTimeClosed": {
+    "One": "Закрыто по времени простоя"
+  },
+  "MetricsDBMaxLifetimeClosed": {
+    "One": "Закрыто по времени жизни"
+  },
+  "ServerMetrics": {
+    "One": "Метрики"
+  },
   "ServerLicense": {
     "One": "Лицензия"
   }

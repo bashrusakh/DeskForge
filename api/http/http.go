@@ -36,7 +36,12 @@ func ApiInit() {
 	g.NoRoute(func(c *gin.Context) {
 		c.String(http.StatusNotFound, "404 not found")
 	})
-	g.Use(middleware.Logger(), middleware.Limiter(), gin.Recovery())
+	g.Use(
+		middleware.Logger(),
+		middleware.Limiter(),
+		gin.Recovery(),
+		middleware.BodyLimit(bodyLimitConfig()),
+	)
 	router.WebInit(g)
 	router.Init(g)
 	router.ApiInit(g)
@@ -59,6 +64,23 @@ func ApiInit() {
 		return
 	}
 	Run(g, global.Config.Gin.ApiAddr)
+}
+
+// bodyLimitConfig resolves the global request-body bounds and their route
+// overrides. A missing or non-positive upload limit must not silently drop the
+// upload rule: the admin upload would then inherit the 1 MiB global default
+// and reject legitimate PNG uploads up to the controller's 5 MiB cap.
+func bodyLimitConfig() middleware.BodyLimitConfig {
+	uploadLimit := global.Config.App.RequestBodyLimitUpload
+	if uploadLimit <= 0 {
+		uploadLimit = middleware.DefaultRequestBodyLimitUpload
+	}
+	return middleware.BodyLimitConfig{
+		Default: global.Config.App.RequestBodyLimit,
+		Rules: []middleware.BodyLimitRule{
+			{Method: http.MethodPost, Path: "/api/admin/file/upload", Limit: uploadLimit},
+		},
+	}
 }
 
 // configureTrustedProxies applies the ClientIP proxy policy: an empty list

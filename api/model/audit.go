@@ -84,9 +84,16 @@ func (l *AuditConnList) History() *AuditConnHistoryList {
 type AuditFile struct {
 	IdModel
 	FromPeer string `json:"from_peer" gorm:"default:'';not null;index"`
-	Info     string `json:"info" gorm:"default:'';not null;"`
+	// Stored values are bounded by the request layer (request/api
+	// AuditInfoMaxLen = 4096 bytes of file-list JSON, AuditPathMaxLen = 1024
+	// bytes). MySQL maps untagged strings to varchar(256) via
+	// DefaultStringSize, which strict mode rejects for legitimate rows, so
+	// these two columns are text: 64 KiB on MySQL, plain text on PostgreSQL
+	// and unconstrained on SQLite. No default is declared because MySQL does
+	// not accept a literal default on TEXT; every insert supplies the field.
+	Info     string `json:"info" gorm:"type:text;not null;"`
 	IsFile   bool   `json:"is_file" gorm:"default:0;not null;"`
-	Path     string `json:"path" gorm:"default:'';not null;"`
+	Path     string `json:"path" gorm:"type:text;not null;"`
 	PeerId   string `json:"peer_id" gorm:"default:'';not null;index"`
 	Type     int    `json:"type" gorm:"default:0;not null;"`
 	Uuid     string `json:"uuid" gorm:"default:'';not null;"`

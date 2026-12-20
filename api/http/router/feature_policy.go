@@ -52,6 +52,13 @@ type FeatureGate struct {
 // administration is commercial. The public custom-build capability URLs
 // (/api/admin/custom_build/public/*) are deliberately outside the guard too:
 // a link already handed to a client keeps working after a downgrade.
+//
+// Infrastructure and diagnostics administration stays ungated as well:
+// /api/admin/server_audit/* (server-observed audit history),
+// /api/admin/metrics (the API's own observability snapshot) and
+// /api/admin/device_token/* (the device API credential). They are operator
+// infrastructure, not commercial features; they remain administrator-only and
+// rate limited.
 var FeatureGatePolicy = []FeatureGate{
 	{Feature: model.LicenseFeatureSSO, RouteGroups: []string{"/api/admin/oauth/* (provider management only)"}},
 	{Feature: model.LicenseFeatureAudit, RouteGroups: []string{"/api/admin/audit_conn/*", "/api/admin/audit_file/*"}},
