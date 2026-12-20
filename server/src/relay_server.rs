@@ -275,6 +275,10 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     };
     let sessions = Arc::new(Semaphore::new(max_connections));
     let handshakes = Arc::new(Semaphore::new(max_connections.min(MAX_RELAY_HANDSHAKES)));
+    metrics::METRICS
+        .hbbr
+        .handshake_slots_available
+        .set(handshakes.available_permits() as u64);
     log::info!("MAX_RELAY_CONNECTIONS={max_connections}");
     let metrics_config = metrics::MetricsConfig::parse(
         "HBBR_METRICS_PORT",
