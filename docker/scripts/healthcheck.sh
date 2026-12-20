@@ -40,8 +40,10 @@ if [ -n "${DESKFORGE_DOMAIN:-}" ]; then
     probe_port 127.0.0.1 80 acme-http
     # A bare TCP connection to HTTPS causes a TLS handshake EOF. Checking
     # the listener also avoids initiating ACME issuance from the healthcheck.
-    if ! netstat -lnt | awk '$1 ~ /^tcp/ && $4 ~ /:443$/ && $6 == "LISTEN" { found = 1 } END { exit !found }'; then
-        echo "healthcheck: api-https not listening on port 443" >&2
+    if ! netstat -lnt | awk '
+        $1 ~ /^tcp/ && $6 == "LISTEN" && ($4 == "0.0.0.0:443" || $4 == "127.0.0.1:443" || $4 == ":::443" || $4 == "::ffff:127.0.0.1:443") { found = 1 }
+        END { exit !found }'; then
+        echo "healthcheck: api-https not listening on 127.0.0.1:443" >&2
         exit 1
     fi
 else

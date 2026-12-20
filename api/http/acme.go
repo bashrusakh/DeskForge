@@ -3,9 +3,12 @@ package http
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -62,6 +65,78 @@ func (c loggedACMECache) Put(ctx context.Context, key string, data []byte) error
 	return err
 }
 
+type loggedACMETransport struct {
+	next   http.RoundTripper
+	domain string
+	logger *slog.Logger
+}
+
+func (t loggedACMETransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	start := time.Now()
+	t.logger.Info("ACME CA request started", "domain", t.domain, "method", req.Method)
+	res, err := t.next.RoundTrip(req)
+	if err != nil {
+		t.logger.Warn("ACME CA request failed", "domain", t.domain, "error", err, "duration", time.Since(start))
+		return res, err
+	}
+	if res.StatusCode >= http.StatusBadRequest {
+		t.logger.Warn("ACME CA returned HTTP error", "domain", t.domain, "status", res.StatusCode, "duration", time.Since(start))
+	}
+	mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if res.Body != nil {
+		res.Body = &loggedACMEResponse{ReadCloser: res.Body, domain: t.domain, logger: t.logger, inspectJSON: mediaType == "application/json" || mediaType == "application/problem+json"}
+	}
+	return res, nil
+}
+
+const acmeLogResponseLimit = 32 * 1024
+
+// ACME can report an invalid order or authorization in an HTTP 200 response.
+// Observe only bounded JSON already consumed by autocert, never its raw body.
+type loggedACMEResponse struct {
+	io.ReadCloser
+	domain      string
+	logger      *slog.Logger
+	inspectJSON bool
+	data        []byte
+	truncated   bool
+}
+
+func (r *loggedACMEResponse) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if r.inspectJSON && !r.truncated {
+		if n > acmeLogResponseLimit-len(r.data) {
+			r.data = nil
+			r.truncated = true
+		} else {
+			r.data = append(r.data, p[:n]...)
+		}
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.logger.Warn("ACME CA response read failed", "domain", r.domain, "error", err)
+	}
+	return n, err
+}
+
+func (r *loggedACMEResponse) Close() error {
+	var result struct{ Status string }
+	if r.inspectJSON && !r.truncated && json.Unmarshal(r.data, &result) == nil && result.Status == acme.StatusInvalid {
+		r.logger.Warn("ACME CA reported invalid status", "domain", r.domain, "status", result.Status)
+	}
+	r.data = nil
+	return r.ReadCloser.Close()
+}
+
+func newLoggedACMEClient(domain string, logger *slog.Logger, base *http.Client) *acme.Client {
+	client := *base
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	client.Transport = loggedACMETransport{next: transport, domain: domain, logger: logger}
+	return &acme.Client{DirectoryURL: autocert.DefaultACMEDirectory, HTTPClient: &client}
+}
+
 func acmeDomain(raw string) (string, error) {
 	domain := strings.ToLower(strings.TrimSpace(raw))
 	if len(domain) > 253 || !strings.Contains(domain, ".") || net.ParseIP(domain) != nil {
@@ -97,6 +172,7 @@ func runACME(handler http.Handler, rawDomain string, restart <-chan struct{}) er
 		Prompt:     autocert.AcceptTOS,
 		HostPolicy: autocert.HostWhitelist(domain),
 		Cache:      loggedACMECache{Cache: autocert.DirCache(acmeCacheDir), domain: domain, logger: global.Logger},
+		Client:     newLoggedACMEClient(domain, global.Logger, http.DefaultClient),
 	}
 	httpServer := &http.Server{
 		Handler:           manager.HTTPHandler(httpsRedirect(domain)),
