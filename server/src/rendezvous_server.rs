@@ -32,7 +32,7 @@ use hbb_common::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
         sync::{mpsc, Mutex, OwnedSemaphorePermit, Semaphore},
-        time::{interval, Duration},
+        time::{interval, Duration, MissedTickBehavior},
     },
     tokio_util::codec::Framed,
     try_into_v4,
@@ -797,6 +797,11 @@ impl RendezvousServer {
                 }
             });
         };
+        // The database is authoritative: evict idle entries so the in-memory
+        // map stays bounded by recent activity instead of every id ever seen.
+        // Spawned after every fallible startup step and aborted below, so a
+        // failed startup or shutdown cannot leak the task.
+        let sweep_task = spawn_peer_sweeper(rs.pm.clone());
         let main_task = async move {
             loop {
                 log::info!("Start");
@@ -836,10 +841,12 @@ impl RendezvousServer {
             }
         };
         let listen_signal = listen_signal();
-        tokio::select!(
+        let result = tokio::select!(
             res = main_task => res,
             res = listen_signal => res,
-        )
+        );
+        sweep_task.abort();
+        result
     }
 
     async fn io_loop(
@@ -2017,6 +2024,9 @@ impl RendezvousServer {
     async fn update_addr(&mut self, id: String, socket_addr: SocketAddr) -> bool {
         let (request_pk, ip_change) = if let Some(old) = self.pm.get_in_memory(&id).await {
             let mut old = old.write().await;
+            // A registration contact keeps the entry out of the eviction
+            // sweep's reach.
+            old.stamp.touch_access();
             // A persisted Disable/Enable must reach the cached registration
             // within the bound, without a query per registration packet.
             self.pm.refresh_status_locked(&id, &mut old).await;
@@ -2076,6 +2086,9 @@ impl RendezvousServer {
             }
         }?;
         self.pm.refresh_status(id, &peer).await;
+        // Resolving the target is an access: keep it cached for its TTL even
+        // when the answer below is a refusal.
+        self.pm.touch(&peer);
         if is_online(&*peer.read().await, REG_TIMEOUT as u128) {
             Some(peer)
         } else {
@@ -2314,6 +2327,8 @@ impl RendezvousServer {
             // A persisted Disable/Enable must reach this cached registration
             // within the bound before deciding to punch or relay.
             self.pm.refresh_status(&id, &peer).await;
+            // Resolving the target is an access: keep it cached for its TTL.
+            self.pm.touch(&peer);
             let (online, disabled, peer_addr, guid) = {
                 let r = peer.read().await;
                 (
@@ -3691,6 +3706,28 @@ fn relay_check_addr(host: &str) -> String {
     } else {
         host.to_owned()
     }
+}
+
+/// Spawn the peer-cache eviction task. The caller keeps the handle so
+/// shutdown can abort it.
+fn spawn_peer_sweeper(pm: PeerMap) -> tokio::task::JoinHandle<()> {
+    spawn_peer_sweeper_with_interval(pm, PEER_SWEEP_INTERVAL)
+}
+
+/// [`spawn_peer_sweeper`] with an explicit period, for tests.
+fn spawn_peer_sweeper_with_interval(pm: PeerMap, period: Duration) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = interval(period);
+        // An overrunning sweep delays the next one instead of bursting.
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            let removed = pm.sweep(REG_TIMEOUT as u128, SweepLimits::default()).await;
+            if removed > 0 {
+                log::debug!("peer sweep evicted {} cached entries", removed);
+            }
+        }
+    })
 }
 
 async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
@@ -10599,5 +10636,40 @@ mod tests {
 
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sweeper_task_evicts_idle_entries_and_stops_on_abort() {
+        let ts = test_server_policy().await;
+        let pm = ts.server.pm.clone();
+        let placeholder = pm.get_or("987654321").await.unwrap();
+        placeholder.stamp.last_access.store(
+            ((hbb_common::get_time() / 1000) as u64)
+                .saturating_sub(PEER_PLACEHOLDER_TTL.as_secs() + 1),
+            Ordering::Relaxed,
+        );
+        // A short period keeps the test fast; production uses
+        // PEER_SWEEP_INTERVAL.
+        let task = spawn_peer_sweeper_with_interval(pm.clone(), Duration::from_millis(10));
+        let mut evicted = false;
+        for _ in 0..200 {
+            if pm.get_in_memory("987654321").await.is_none() {
+                evicted = true;
+                break;
+            }
+            hbb_common::tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        task.abort();
+        let _ = task.await;
+        assert!(evicted, "the sweeper task never ran a sweep");
+        // The aborted task performs no further sweeps.
+        let placeholder = pm.get_or("987654322").await.unwrap();
+        placeholder.stamp.last_access.store(
+            ((hbb_common::get_time() / 1000) as u64)
+                .saturating_sub(PEER_PLACEHOLDER_TTL.as_secs() + 1),
+            Ordering::Relaxed,
+        );
+        hbb_common::tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(pm.get_in_memory("987654322").await.is_some());
     }
 }
