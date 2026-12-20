@@ -665,16 +665,22 @@ impl RendezvousServer {
                 }
                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                     // there maybe several attempt, so sink can be none
-                    if let Some(sink) = sink.take() {
-                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
+                    // A WebSocket connection keeps its writer: tcp_punch holds
+                    // native TCP sinks only.
+                    if ws_tx.is_none() {
+                        if let Some(sink) = sink.take() {
+                            self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
+                        }
                     }
                     allow_err!(self.handle_tcp_punch_hole_request(addr, ph, key, ws).await);
                     return true;
                 }
                 Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
                     // there maybe several attempt, so sink can be none
-                    if let Some(sink) = sink.take() {
-                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
+                    if ws_tx.is_none() {
+                        if let Some(sink) = sink.take() {
+                            self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
+                        }
                     }
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                         let mut msg_out = RendezvousMessage::new();
@@ -1392,6 +1398,11 @@ impl RendezvousServer {
 
     #[inline]
     async fn send_to_tcp(&mut self, msg: RendezvousMessage, addr: SocketAddr) {
+        let route = self.ws_map.lock().await.get(&try_into_v4(addr)).cloned();
+        if let Some(tx) = route {
+            allow_err!(Self::queue_to_ws(tx, msg, addr));
+            return;
+        }
         let mut tcp = self.tcp_punch.lock().await.remove(&try_into_v4(addr));
         tokio::spawn(async move {
             Self::send_to_sink(&mut tcp, msg).await;
@@ -1411,9 +1422,22 @@ impl RendezvousServer {
         msg: RendezvousMessage,
         addr: SocketAddr,
     ) -> ResultType<()> {
+        let route = self.ws_map.lock().await.get(&try_into_v4(addr)).cloned();
+        if let Some(tx) = route {
+            return Self::queue_to_ws(tx, msg, addr);
+        }
         let mut sink = self.tcp_punch.lock().await.remove(&try_into_v4(addr));
         Self::send_to_sink(&mut sink, msg).await;
         Ok(())
+    }
+
+    /// A WebSocket writer is owned by its connection task, so a peer response
+    /// can only be queued for it.
+    fn queue_to_ws(tx: WsRoute, msg: RendezvousMessage, addr: SocketAddr) -> ResultType<()> {
+        match tx.try_send(msg) {
+            Ok(()) => Ok(()),
+            Err(err) => bail!("WebSocket peer {addr} queue: {err}"),
+        }
     }
 
     async fn remove_ws_route(&self, addr: SocketAddr, owner: &WsRoute) {
@@ -2282,6 +2306,141 @@ mod tests {
             assert_eq!(AddrMangle::decode(&punch.socket_addr), initiator);
             assert!(udp_rx.try_recv().is_err());
         }
+
+        client.close(None).await.unwrap();
+        timeout(1000, task).await.unwrap().unwrap();
+        assert!(!server.ws_map.lock().await.contains_key(&forwarded_addr));
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn registered_websocket_keeps_writer_after_its_own_punch_request() {
+        use tungstenite::client::IntoClientRequest;
+
+        let path = temp_db_path("registered-ws-punch-owner");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, mut udp_rx) = test_server(db).await;
+        server.trusted_proxies = Arc::new(parse_trusted_proxies("127.0.0.1").unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listen_addr = listener.local_addr().unwrap();
+        let mut task_server = server.clone();
+        let task = tokio::spawn(async move {
+            let (socket, addr) = listener.accept().await.unwrap();
+            task_server
+                .handle_listener_inner(socket, addr, "", true)
+                .await
+                .unwrap();
+        });
+
+        let stream = TcpStream::connect(listen_addr).await.unwrap();
+        let forwarded_addr = SocketAddr::new(
+            "192.0.2.80".parse().unwrap(),
+            stream.local_addr().unwrap().port(),
+        );
+        let mut request = format!("ws://{listen_addr}").into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("X-Real-IP", "192.0.2.80".parse().unwrap());
+        let (mut client, _) = tokio_tungstenite::client_async(request, stream)
+            .await
+            .unwrap();
+        let mut register = RendezvousMessage::new();
+        register.set_register_pk(register_pk("464000010", b"pk-ws-owner"));
+        client
+            .send(tungstenite::Message::Binary(
+                register.write_to_bytes().unwrap().into(),
+            ))
+            .await
+            .unwrap();
+        let response = timeout(5000, client.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let response = RendezvousMessage::parse_from_bytes(&response.into_data()).unwrap();
+        assert_eq!(
+            register_pk_result(Box::new(response)),
+            register_pk_response::Result::OK
+        );
+        assert!(server.ws_map.lock().await.contains_key(&forwarded_addr));
+
+        // The peer's own PunchHoleRequest must not move its writer out of the
+        // WebSocket task: the response to the requester still arrives.
+        let mut punch = RendezvousMessage::new();
+        punch.set_punch_hole_request(PunchHoleRequest {
+            id: "464000099".to_owned(),
+            ..Default::default()
+        });
+        client
+            .send(tungstenite::Message::Binary(
+                punch.write_to_bytes().unwrap().into(),
+            ))
+            .await
+            .unwrap();
+        let response = timeout(5000, client.next())
+            .await
+            .expect("no response to the PunchHoleRequest")
+            .expect("the WebSocket connection closed after the PunchHoleRequest")
+            .expect("WebSocket error");
+        let response = RendezvousMessage::parse_from_bytes(&response.into_data()).unwrap();
+        let Some(rendezvous_message::Union::PunchHoleResponse(p)) = response.union else {
+            panic!("expected PunchHoleResponse")
+        };
+        assert_eq!(
+            p.failure.enum_value(),
+            Ok(punch_hole_response::Failure::ID_NOT_EXIST)
+        );
+
+        // A punch routed to the peer through ws_map is the next queued
+        // message: it must be delivered instead of ending the connection.
+        let mut punch = RendezvousMessage::new();
+        punch.set_punch_hole_request(PunchHoleRequest {
+            id: "464000010".to_owned(),
+            ..Default::default()
+        });
+        client
+            .send(tungstenite::Message::Binary(
+                punch.write_to_bytes().unwrap().into(),
+            ))
+            .await
+            .unwrap();
+        let response = timeout(5000, client.next())
+            .await
+            .expect("the queued punch was not delivered")
+            .expect("the WebSocket connection closed instead of delivering the queued punch")
+            .expect("WebSocket error");
+        let response = RendezvousMessage::parse_from_bytes(&response.into_data()).unwrap();
+        assert!(matches!(
+            response.union,
+            Some(rendezvous_message::Union::PunchHole(_))
+        ));
+
+        // The connection is still registered and serving.
+        let initiator: SocketAddr = "192.0.2.12:12347".parse().unwrap();
+        server
+            .handle_tcp_punch_hole_request(
+                initiator,
+                PunchHoleRequest {
+                    id: "464000010".to_owned(),
+                    ..Default::default()
+                },
+                "",
+                true,
+            )
+            .await
+            .unwrap();
+        let response = timeout(1000, client.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let response = RendezvousMessage::parse_from_bytes(&response.into_data()).unwrap();
+        let Some(rendezvous_message::Union::PunchHole(punch)) = response.union else {
+            panic!("expected PunchHole")
+        };
+        assert_eq!(AddrMangle::decode(&punch.socket_addr), initiator);
+        assert!(udp_rx.try_recv().is_err());
 
         client.close(None).await.unwrap();
         timeout(1000, task).await.unwrap().unwrap();
