@@ -23,7 +23,7 @@ func ApiInit(g *gin.Engine) {
 		frg.GET("/version", i.Version)
 
 		// No per-IP budget here: the handler only records a bounded in-memory
-		// observation drained by one coalescing writer (service.HeartbeatPlane).
+		// observation (service.HeartbeatPlane) that the admin surfaces overlay.
 		frg.POST("/heartbeat", i.Heartbeat)
 	}
 

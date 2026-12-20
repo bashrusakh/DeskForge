@@ -234,8 +234,8 @@ func TestSysInfoEndpointRejectsMalformedClaim(t *testing.T) {
 }
 
 // The heartbeat path validates and records in memory: no HBBS lookup and no
-// database I/O, and always the stock empty 200. Only the coalescing writer
-// touches the database, and it is covered by the service tests.
+// database I/O, and always the stock empty 200. Lazy persistence is driven by
+// the admin detail view, covered by the service and admin tests.
 func TestHeartbeatEndpointRecordsWithoutOriginOrStore(t *testing.T) {
 	db, lookup := setupPeerClaimController(t)
 	lookup.registrations["100"] = service.PeerRegistration{
@@ -251,6 +251,8 @@ func TestHeartbeatEndpointRecordsWithoutOriginOrStore(t *testing.T) {
 		t.Fatalf("seed peer: %v", err)
 	}
 	plane := service.NewHeartbeatPlane(service.HeartbeatPlaneConfig{})
+	previousPlane := service.AllService.PeerService.Heartbeats
+	t.Cleanup(func() { service.AllService.PeerService.Heartbeats = previousPlane })
 	service.AllService.PeerService.Heartbeats = plane
 
 	queries, updates := 0, 0
@@ -281,7 +283,7 @@ func TestHeartbeatEndpointRecordsWithoutOriginOrStore(t *testing.T) {
 	if len(statements.statements) != 0 {
 		t.Fatalf("heartbeat executed SQL: %v", statements.statements)
 	}
-	observation, recorded := plane.Drain()["100"]
+	observation, recorded := plane.Lookup("100")
 	if !recorded || observation.Uuid != claimHexUuid(7) ||
 		observation.Ip != "192.0.2.55" || observation.Observed == 0 {
 		t.Fatalf("recorded observation = %+v, %v", observation, recorded)

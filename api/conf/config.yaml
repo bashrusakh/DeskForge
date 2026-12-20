@@ -15,7 +15,7 @@ app:
   # Separate classes keep one flood from starving the other. An explicit value
   # must be positive (0 or negative stops startup); unset selects the default.
   # POST /api/heartbeat has no per-IP budget: it records a bounded in-memory
-  # observation drained by one coalescing writer.
+  # observation that the admin surfaces overlay on their responses.
   report-rate-per-minute: 300 # POST /api/sysinfo, /api/audit/conn, /api/audit/file
   switch-grant-rate-per-minute: 60 # POST /api/switch-grant (HBBS lookup before signature check)
 

@@ -31,7 +31,8 @@ type Peer struct{}
 func (ct *Peer) Detail(c *gin.Context) {
 	id := c.Param("id")
 	iid, _ := strconv.Atoi(id)
-	u := service.AllService.PeerService.InfoByRowId(uint(iid))
+	peerService := service.AllService.PeerService
+	u := peerService.InfoByRowId(uint(iid))
 	if u.RowId == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
@@ -40,6 +41,14 @@ func (ct *Peer) Detail(c *gin.Context) {
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load device")
 		return
+	}
+	// Memory is authoritative for the live diagnostic; opening one device
+	// detail lazily persists that single row. The write is best-effort: a
+	// failed persistence must not fail the read.
+	if peerService.OverlayHeartbeatPresence(u) {
+		if err := peerService.PersistHeartbeatPresence(u); err != nil && global.Logger != nil {
+			global.Logger.Warn("failed to persist heartbeat presence", "peer_id", u.Id, "error", err)
+		}
 	}
 	u.Presence = model.PeerPresenceAt(*u, snapshot, model.PeerPresenceNow())
 	u.PresenceSnapshotAt = snapshot
@@ -186,6 +195,10 @@ func (ct *Peer) List(c *gin.Context) {
 		return
 	}
 	for _, peer := range res.Peers {
+		// The heartbeat overlay is response-only: sorting, filtering and
+		// paging above ran in SQL against the persisted values, and the list
+		// path never writes.
+		service.AllService.PeerService.OverlayHeartbeatPresence(peer)
 		peer.Presence = model.PeerPresenceAt(*peer, snapshot, now)
 	}
 	res.SnapshotAt = snapshot

@@ -936,25 +936,33 @@ owner, alias and note are never written by these endpoints: identity comes from
 the HBBS registration, owner from assignment, and alias/note are
 administrator-owned.
 
-Heartbeat is a coalesced diagnostic. `POST /api/heartbeat` validates the
+Heartbeat is a memory-first diagnostic. `POST /api/heartbeat` validates the
 claimed id/UUID shape and records `(id, normalized UUID, client IP, server
 time)` in a bounded in-process plane (16 shards, 32768 entries); the request
 path performs no HBBS lookup and no database I/O, and it always answers the
-stock empty `200 {}` (the shared 64 KiB body limit aside). One background
-writer, started only in server mode, drains the plane every 30 seconds in
-batches of at most 500 ids, reads the matching projection rows with one query
-per batch and, in one transaction per batch, writes only `last_online_time` and
-`last_online_ip` on rows whose stored UUID equals the observation (normalized
-bytes) and whose stored time is older. It never inserts a row and never writes
-identity, owner, group, alias, note, match/assignment state, HBBS status or
-presence. HTTP activity is visible within one flush interval plus batch time at
-best; a crash loses at most one interval, and a database outage drops
-observations after a bounded number of retries. It is a diagnostic only:
-`PeerPresenceAt` and authorization never read it. Because correlation uses the
-synced projection rows, a just-registered device can be missed for one
-projection sync interval. There is no per-IP heartbeat budget: the bounded
-plane and the single writer bound memory and write amplification, while
-network-level flooding remains an edge/reverse-proxy concern.
+stock empty `200 {}` (the shared 64 KiB body limit aside). The plane is
+authoritative for the live value: the admin device list, device detail and the
+personal device list overlay `last_online_time` and `last_online_ip` from the
+plane by device id, and only when the plane entry's normalized UUID equals the
+row's normalized UUID and its time is newer. A UUID mismatch, an older
+observation, an evicted entry or an API restart keeps the persisted row as
+history, and the plane is per API process: with
+several replicas a request sees only the heartbeats that reached that replica.
+Opening one device detail lazily persists
+that single overlaid row with guards on row id, stored UUID, GUID and a
+monotonic 60-second window; the list path never writes. A heartbeat never
+inserts a row and never writes identity, owner, group, alias, note,
+match/assignment state, HBBS status or presence. `PeerPresenceAt` and
+authorization never read these diagnostics.
+
+Two limits follow from that model. Sorting, filtering (including `time_ago`
+and the IP filter) and paging run in SQL against the persisted values, so a
+device whose live value has not been persisted is ordered or filtered by its
+history until an administrator opens its detail. And the plane is bounded: at
+100k-1M devices only the most recent 32768 observations are live, while older
+rows show their last persisted history. There is no per-IP heartbeat budget:
+the bounded plane bounds memory, while network-level flooding remains an
+edge/reverse-proxy concern.
 
 User setup: [Client Builder](../github-build/README.md).
 

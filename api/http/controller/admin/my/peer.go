@@ -84,6 +84,10 @@ func (ct *Peer) List(c *gin.Context) {
 		return
 	}
 	for _, peer := range res.Peers {
+		// The heartbeat overlay is response-only: sorting, filtering and
+		// paging above ran in SQL against the persisted values, and the list
+		// path never writes.
+		service.AllService.PeerService.OverlayHeartbeatPresence(peer)
 		peer.Presence = model.PeerPresenceAt(*peer, snapshot, now)
 	}
 	res.SnapshotAt = snapshot

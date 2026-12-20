@@ -51,8 +51,8 @@ func (i *Index) Heartbeat(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{})
 		return
 	}
-	// The observation is coalesced and written by the background writer, so
-	// every failure path keeps the stock empty answer.
+	// The observation is coalesced in memory and persisted lazily from the
+	// admin detail view, so every failure path keeps the stock empty answer.
 	_ = service.AllService.PeerService.ObserveHeartbeat(
 		info.Id,
 		info.Uuid,

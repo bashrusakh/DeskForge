@@ -11,8 +11,8 @@ import (
 const legacyPublicKey = "rustdesk.key"
 
 // warnRetiredHeartbeatRate reports the removed per-IP HTTP heartbeat budget.
-// HTTP heartbeats are coalesced in memory and drained by one writer, so the
-// endpoint has no per-IP budget and the value is ignored.
+// HTTP heartbeats are coalesced in a bounded in-memory plane, so the endpoint
+// has no per-IP budget and the value is ignored.
 func warnRetiredHeartbeatRate(v *viper.Viper) {
 	const key = "app.heartbeat-rate-per-minute"
 	if !v.IsSet(key) {

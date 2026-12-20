@@ -718,27 +718,32 @@ during upgrades.
   id/UUID shape and records the observation in a bounded in-memory plane (16
   shards, 32768 entries; per-entry size is bounded by the claim grammar and a
   64-byte address cap). It performs no HBBS lookup and no database I/O and keeps
-  the stock empty `200 {}` answer. One background writer, started only by the
-  serving API, drains the plane every 30 seconds in batches of at most 500 ids:
-  it reads the matching projection rows with one query per batch and, in one
-  transaction per batch, writes only `last_online_time` and `last_online_ip`
-  on rows whose stored UUID matches the observation (normalized bytes) and
-  whose stored time is older. It never inserts a row and never writes identity,
-  owner, group, alias, note, projection state, HBBS status or HBBS presence.
-  HTTP activity becomes visible within one flush interval plus batch time; it
+  the stock empty `200 {}` answer. The plane is authoritative for the live
+  value: the admin device list, device detail and personal device list overlay
+  `last_online_time` and `last_online_ip` when the plane entry's normalized
+  UUID matches the row's and its time is newer, and keep the persisted value
+  on a UUID mismatch, an older observation, eviction or restart. Opening one device detail lazily persists that single
+  row, guarded by row id, stored UUID, GUID and a monotonic 60-second window;
+  list responses never write. It never inserts a row and never writes identity,
+  owner, group, alias, note, projection state, HBBS status or HBBS presence. It
   is a diagnostic that presence classification and authorization never read.
-  A crash loses at most one interval of observations. Failed batches are
-  retried a bounded number of times (five attempts) before they are dropped.
-  Correlation uses the synced projection rows, so a just-registered device can
-  be missed for one projection sync interval. The earlier per-IP heartbeat
-  budget was removed because it gated request volume at the API rather than the
-  resource it was meant to bound. The load report recorded for that change
-  estimated that, in a shared NAT with about 1000 devices, ordinary client
-  traffic would receive roughly 70% false 429 answers at the 1200/min default;
-  treat that as a scenario estimate, not a measured production figure. This
-  does not bound a network-level flood: connection handling, TLS, JSON parsing
-  and request logging still cost work per request, so an edge rate limit or
-  reverse-proxy protection remains the control for volumetric abuse.
+
+  At 100k-1M devices a periodic per-device write is O(N) per interval no
+  matter how it is throttled, so the plane now holds only recent activity:
+  sorting, filtering and paging run in SQL against the persisted values, and
+  rows beyond the plane's capacity show their last persisted history. An API
+  restart loses the live overlay, not the history, and the plane is per API
+  process: with several replicas a request sees only the heartbeats that
+  reached that replica. The earlier per-IP
+  heartbeat budget was removed because it gated request volume at the API
+  rather than the resource it was meant to bound. The load report recorded for
+  that change estimated that, in a shared NAT with about 1000 devices,
+  ordinary client traffic would receive roughly 70% false 429 answers at the
+  1200/min default; treat that as a scenario estimate, not a measured
+  production figure. This does not bound a network-level flood: connection
+  handling, TLS, JSON parsing and request logging still cost work per request,
+  so an edge rate limit or reverse-proxy protection remains the control for
+  volumetric abuse.
 
 ### Credential migration
 
@@ -804,7 +809,7 @@ deployment configuration backed up.
 | `ldap.tls-verify` / `RUSTDESK_API_LDAP_TLS_VERIFY` | `ldap.tls-skip-verify` / `RUSTDESK_API_LDAP_TLS_SKIP_VERIFY` | If the preferred setting is absent, invert the explicit legacy boolean at startup; remove the old input after conversion. |
 | `gin.admin-addr` / `RUSTDESK_API_GIN_ADMIN_ADDR` | `gin.api-addr` for the shared HTTP listener | The old field was unused; remove it from custom configuration. |
 | `app.api-base` / `RUSTDESK_API_APP_API_BASE` | `rustdesk.public-api-server` / `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` for runner-fetched branding assets | The old field was unused; non-strict YAML loading ignores it, and it should be removed from custom configuration. |
-| `app.heartbeat-rate-per-minute` / `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` | None: HTTP heartbeats are coalesced in memory and drained by one writer; the endpoint has no per-IP budget | The value is ignored; a startup warning names it. Remove it from custom configuration. |
+| `app.heartbeat-rate-per-minute` / `RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE` | None: HTTP heartbeats are recorded in a bounded in-memory plane; the endpoint has no per-IP budget | The value is ignored; a startup warning names it. Remove it from custom configuration. |
 
 For a bundled deployment, compare the old raw public key with the existing
 `data/server/id_ed25519.pub`; restore the original **pair** if needed. Do not
