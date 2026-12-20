@@ -208,10 +208,14 @@ async def assert_active_blacklist(kind, host, headers, add_ip, query_ip, remove_
         await asyncio.gather(*(peer.close() for peer in peers), return_exceptions=True)
 
 @contextlib.asynccontextmanager
-async def server(binary):
+async def server(binary, trusted_proxies=None):
     with tempfile.TemporaryDirectory() as tmp, open(os.path.join(tmp, "log"), "w+") as log:
         env = dict(os.environ, RUST_LOG="warn", SINGLE_BANDWIDTH="8", TOTAL_BANDWIDTH="10000", LIMIT_SPEED="2", KEY="")
         env.pop("DESKFORGE_NATIVE_STATE_FILE", None)
+        if trusted_proxies is None:
+            env.pop("TRUSTED_PROXIES", None)
+        else:
+            env["TRUSTED_PROXIES"] = ",".join(trusted_proxies)
         proc = subprocess.Popen([binary, "-p", str(PORT), "-k", ""], cwd=tmp, env=env, stdout=log, stderr=log)
         try:
             for _ in range(100):
@@ -240,8 +244,33 @@ async def server(binary):
                 print("HBBR log:", tail, flush=True)
 
 
+async def assert_forwarded_ignored(kind, host, headers, forwarded_ip):
+    """Without trusted proxies a forwarded header must not change identity."""
+    peers = await pair(kind, host, headers)
+    try:
+        await command("Ba " + forwarded_ip)
+        assert await command("B " + forwarded_ip) == "true"
+        # Blocking the forwarded address must not close a session whose real
+        # peer is unblocked: the header was ignored. Cover the relay's ~1s
+        # blocklist enforcement cadence.
+        probe = b"forwarded-ignored"
+        for _ in range(3):
+            await peers[0].send(probe)
+            assert await asyncio.wait_for(peers[1].recv(len(probe)), 5) == probe
+            await asyncio.sleep(1)
+        await command("Br " + forwarded_ip)
+        assert await command("B " + forwarded_ip) == "false"
+        print(json.dumps({"test": "untrusted_forwarded_ignored", "transport": kind, "host": host}), flush=True)
+    finally:
+        await asyncio.gather(*(peer.close() for peer in peers), return_exceptions=True)
+
+
 async def main():
+    # No trusted proxies by default: forwarded headers are ignored.
     async with server(sys.argv[1]):
+        await assert_forwarded_ignored("ws", HOST6, {"X-Real-IP": "::ffff:" + HOST}, HOST)
+    # Forwarded addresses drive policy only for configured proxy peers.
+    async with server(sys.argv[1], [HOST, HOST6]):
         await assert_active_blacklist("tcp", HOST, None, HOST, "::ffff:" + HOST, "::ffff:" + HOST)
         await assert_active_blacklist(
             "tcp", HOST6, None, "2001:0DB8:0:0:0:0:0:1", "2001:db8::1", "2001:db8::1"

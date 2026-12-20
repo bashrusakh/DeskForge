@@ -31,6 +31,11 @@ fn main() -> ResultType<()> {
             std::env::set_var(name.to_uppercase().replace('-', "_"), value);
         }
     }
+    // The ID server maps CLI arguments to the environment in init_args; keep
+    // the same precedence for the relay's shared option after loading .env.
+    if let Some(value) = matches.get_one::<String>("trusted-proxies") {
+        std::env::set_var("TRUSTED_PROXIES", value);
+    }
     let mut port = RELAY_PORT;
     if let Ok(v) = std::env::var("PORT") {
         let v: i32 = v.parse().unwrap_or_default();
@@ -82,6 +87,12 @@ fn command() -> Command {
                 .value_name("IP")
                 .help("Sets the metrics listen address (default: 0.0.0.0 when enabled)"),
         )
+        .arg(
+            Arg::new("trusted-proxies")
+                .long("trusted-proxies")
+                .value_name("LIST")
+                .help("Trust X-Real-IP/X-Forwarded-For only from these proxy IPs or CIDRs, separated by comma (default: none)"),
+        )
 }
 
 #[cfg(test)]
@@ -100,6 +111,7 @@ mod tests {
                 "9100",
                 "--metrics-addr",
                 "127.0.0.1",
+                "--trusted-proxies=127.0.0.1",
             ])
             .unwrap();
         assert_eq!(
@@ -122,6 +134,12 @@ mod tests {
                 .map(String::as_str),
             Some("127.0.0.1")
         );
+        assert_eq!(
+            matches
+                .get_one::<String>("trusted-proxies")
+                .map(String::as_str),
+            Some("127.0.0.1")
+        );
     }
 
     #[test]
@@ -131,5 +149,6 @@ mod tests {
         assert!(matches.get_one::<String>("key").is_none());
         assert!(matches.get_one::<String>("hbbr-metrics-port").is_none());
         assert!(matches.get_one::<String>("metrics-addr").is_none());
+        assert!(matches.get_one::<String>("trusted-proxies").is_none());
     }
 }

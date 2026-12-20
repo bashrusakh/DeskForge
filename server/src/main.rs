@@ -25,7 +25,7 @@ fn main() -> ResultType<()> {
     Ok(())
 }
 
-fn args() -> [Arg; 14] {
+fn args() -> [Arg; 15] {
     [
         Arg::new("config")
             .short('c')
@@ -91,6 +91,10 @@ fn args() -> [Arg; 14] {
             .long("metrics-addr")
             .value_name("IP")
             .help("Sets the metrics listen address (default: 0.0.0.0 when enabled)"),
+        Arg::new("trusted-proxies")
+            .long("trusted-proxies")
+            .value_name("LIST")
+            .help("Trust X-Real-IP/X-Forwarded-For only from these proxy IPs or CIDRs, separated by comma (default: none)"),
     ]
 }
 
@@ -130,6 +134,7 @@ mod tests {
                 "9100",
                 "--metrics-addr",
                 "127.0.0.1",
+                "--trusted-proxies=127.0.0.1,10.0.0.0/8",
             ])
             .unwrap();
         for (name, value) in [
@@ -147,6 +152,7 @@ mod tests {
             ("stun", "Y"),
             ("hbbs-metrics-port", "9100"),
             ("metrics-addr", "127.0.0.1"),
+            ("trusted-proxies", "127.0.0.1,10.0.0.0/8"),
         ] {
             assert_eq!(
                 matches.get_one::<String>(name).map(String::as_str),
