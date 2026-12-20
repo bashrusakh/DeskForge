@@ -591,12 +591,37 @@ fn is_trusted_proxy(ip: IpAddr, trusted_proxies: &[IpNetwork]) -> bool {
         .any(|network| network_contains(network, ip))
 }
 
+/// Rightmost `X-Forwarded-For` address that is not itself a trusted proxy.
+///
+/// Proxies append to the chain, so a client-supplied prefix must not win: scan
+/// each field right-to-left, skip trusted proxy hops, ignore malformed
+/// entries, and take the first remaining address. Later fields are newer, so
+/// they override earlier ones; a field without a usable address leaves the
+/// previous field's result in place.
+fn forwarded_chain_client(headers: &HeaderMap, trusted_proxies: &[IpNetwork]) -> Option<IpAddr> {
+    let mut client = None;
+    for value in headers.get_all("X-Forwarded-For") {
+        let Ok(value) = value.to_str() else {
+            continue;
+        };
+        if let Some(ip) = value
+            .rsplit(',')
+            .filter_map(|item| item.trim().parse::<IpAddr>().ok())
+            .find(|ip| !is_trusted_proxy(*ip, trusted_proxies))
+        {
+            client = Some(ip);
+        }
+    }
+    client
+}
+
 /// Client address of a WebSocket connection.
 ///
 /// `X-Real-IP` (then `X-Forwarded-For`) is honored only when the direct peer
 /// is a configured trusted proxy: any client can send those headers, so an
-/// unlisted peer keeps its real address. The connection port is retained;
-/// only the IP is replaced.
+/// unlisted peer keeps its real address. `X-Forwarded-For` is a chain, so its
+/// rightmost untrusted address is used. The connection port is retained; only
+/// the IP is replaced.
 pub(crate) fn forwarded_client_addr(
     peer: SocketAddr,
     headers: &HeaderMap,
@@ -606,13 +631,19 @@ pub(crate) fn forwarded_client_addr(
     if !is_trusted_proxy(peer.ip(), trusted_proxies) {
         return addr;
     }
-    let forwarded = headers
-        .get("X-Real-IP")
-        .or_else(|| headers.get("X-Forwarded-For"))
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse().ok());
-    if let Some(ip) = forwarded {
-        addr.set_ip(ip);
+    match headers.get("X-Real-IP") {
+        // X-Real-IP is a single address and wins over X-Forwarded-For; a
+        // malformed value keeps the peer instead of falling through.
+        Some(value) => {
+            if let Some(ip) = value.to_str().ok().and_then(|value| value.parse().ok()) {
+                addr.set_ip(ip);
+            }
+        }
+        None => {
+            if let Some(ip) = forwarded_chain_client(headers, trusted_proxies) {
+                addr.set_ip(ip);
+            }
+        }
     }
     addr
 }
@@ -1129,7 +1160,8 @@ mod forwarded_addr_tests {
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
         let mut headers = HeaderMap::new();
         for (name, value) in pairs {
-            headers.insert(
+            // Append (not insert) so a test can model repeated header fields.
+            headers.append(
                 HeaderName::from_bytes(name.as_bytes()).unwrap(),
                 HeaderValue::from_str(value).unwrap(),
             );
@@ -1243,6 +1275,100 @@ mod forwarded_addr_tests {
     }
 
     #[test]
+    fn forwarded_chain_ignores_a_client_supplied_prefix() {
+        let peer = socket("127.0.0.1:4567");
+        let trusted = parse_trusted_proxies("127.0.0.1").unwrap();
+        let headers = headers(&[("X-Forwarded-For", "1.2.3.4, 203.0.113.9")]);
+        assert_eq!(
+            forwarded_client_addr(peer, &headers, &trusted),
+            socket("203.0.113.9:4567")
+        );
+    }
+
+    #[test]
+    fn forwarded_chain_skips_trusted_proxy_hops() {
+        let peer = socket("127.0.0.1:4567");
+        let trusted = parse_trusted_proxies("127.0.0.1, 10.0.0.0/8").unwrap();
+        // The rightmost entries are the proxies closest to us, including the
+        // direct peer itself; the client is the first address left of them.
+        let headers = headers(&[(
+            "X-Forwarded-For",
+            "1.2.3.4, 203.0.113.9, 10.0.0.5, 10.0.0.6, 127.0.0.1",
+        )]);
+        assert_eq!(
+            forwarded_client_addr(peer, &headers, &trusted),
+            socket("203.0.113.9:4567")
+        );
+    }
+
+    #[test]
+    fn forwarded_chain_skips_mapped_trusted_proxies() {
+        let peer = socket("127.0.0.1:4567");
+        let trusted = parse_trusted_proxies("127.0.0.1, 10.0.0.0/8").unwrap();
+        let headers = headers(&[("X-Forwarded-For", "203.0.113.9, ::ffff:10.0.0.5")]);
+        assert_eq!(
+            forwarded_client_addr(peer, &headers, &trusted),
+            socket("203.0.113.9:4567")
+        );
+    }
+
+    #[test]
+    fn forwarded_chain_ignores_malformed_entries() {
+        let peer = socket("127.0.0.1:4567");
+        let trusted = parse_trusted_proxies("127.0.0.1").unwrap();
+        for value in [
+            "1.2.3.4, garbage, 203.0.113.9, not-an-ip",
+            ",1.2.3.4,,203.0.113.9,,",
+        ] {
+            let headers = headers(&[("X-Forwarded-For", value)]);
+            assert_eq!(
+                forwarded_client_addr(peer, &headers, &trusted),
+                socket("203.0.113.9:4567"),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn forwarded_chain_without_trusted_proxies_is_ignored() {
+        let peer = socket("127.0.0.1:4567");
+        let headers = headers(&[("X-Forwarded-For", "1.2.3.4, 203.0.113.9")]);
+        assert_eq!(forwarded_client_addr(peer, &headers, &[]), peer);
+    }
+
+    #[test]
+    fn all_trusted_forwarded_chain_keeps_the_peer() {
+        let peer = socket("127.0.0.1:4567");
+        let trusted = parse_trusted_proxies("127.0.0.1, 10.0.0.0/8").unwrap();
+        let headers = headers(&[("X-Forwarded-For", "10.0.0.5, 10.0.0.6, 127.0.0.1")]);
+        assert_eq!(forwarded_client_addr(peer, &headers, &trusted), peer);
+    }
+
+    #[test]
+    fn later_forwarded_fields_override_earlier_ones() {
+        let peer = socket("127.0.0.1:4567");
+        let trusted = parse_trusted_proxies("127.0.0.1, 10.0.0.0/8").unwrap();
+        // Each proxy hop appends its own field; the newest field is rightmost.
+        let newest_field = headers(&[
+            ("X-Forwarded-For", "198.51.100.1"),
+            ("X-Forwarded-For", "198.51.100.2, 203.0.113.9"),
+        ]);
+        assert_eq!(
+            forwarded_client_addr(peer, &newest_field, &trusted),
+            socket("203.0.113.9:4567")
+        );
+        // A later field holding only trusted hops falls back to the earlier one.
+        let trusted_only_field = headers(&[
+            ("X-Forwarded-For", "198.51.100.1"),
+            ("X-Forwarded-For", "10.0.0.9"),
+        ]);
+        assert_eq!(
+            forwarded_client_addr(peer, &trusted_only_field, &trusted),
+            socket("198.51.100.1:4567")
+        );
+    }
+
+    #[test]
     fn malformed_forwarded_values_keep_the_peer_address() {
         let peer = socket("127.0.0.1:4567");
         let trusted = parse_trusted_proxies("127.0.0.1").unwrap();
@@ -1258,6 +1384,12 @@ mod forwarded_addr_tests {
             forwarded_client_addr(peer, &HeaderMap::new(), &trusted),
             peer
         );
+        // A malformed X-Real-IP does not fall through to X-Forwarded-For.
+        let headers = headers(&[
+            ("X-Real-IP", "not-an-ip"),
+            ("X-Forwarded-For", "203.0.113.9"),
+        ]);
+        assert_eq!(forwarded_client_addr(peer, &headers, &trusted), peer);
     }
 }
 

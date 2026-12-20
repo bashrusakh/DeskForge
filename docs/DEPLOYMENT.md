@@ -170,11 +170,17 @@ length 0 (`0.0.0.0/0`, `::/0`), abort native startup instead of silently
 trusting nothing or everything. IPv4-mapped IPv6 peers and entries match their
 IPv4 form. HBBS and HBBR log the effective list at startup.
 
-Header handling is otherwise unchanged: `X-Real-IP` wins over
-`X-Forwarded-For`, and the selected value must parse as a single IP address;
-otherwise the peer address is kept. Configure only proxies that overwrite
-these headers correctly. A proxy that appends a comma-separated
-`X-Forwarded-For` chain should set `X-Real-IP` or overwrite the header instead.
+`X-Real-IP` wins over `X-Forwarded-For` and must contain a single IP address:
+when it is present it alone decides the client address, and a malformed value
+keeps the peer address instead of falling through. When `X-Real-IP` is absent,
+`X-Forwarded-For` is read as a chain: entries are scanned right to left (later
+header fields are newer than earlier ones), addresses that match
+`TRUSTED_PROXIES` are skipped, malformed entries are ignored, and the first
+untrusted valid address is the client. If the chain has no such address, the
+peer address is kept. `X-Forwarded-For` entries must be bare IP addresses; an
+entry with a port is ignored as malformed. Configure only proxies that append
+the actual connecting peer to `X-Forwarded-For` or overwrite the headers:
+`X-Real-IP` must be overwritten, because only its first field is read.
 
 Deployments using the bundled same-origin WebSocket gateway reach HBBS/HBBR
 from loopback and forward the client address in `X-Real-IP`; the bundled
