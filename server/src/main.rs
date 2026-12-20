@@ -25,7 +25,7 @@ fn main() -> ResultType<()> {
     Ok(())
 }
 
-fn args() -> [Arg; 12] {
+fn args() -> [Arg; 17] {
     [
         Arg::new("config")
             .short('c')
@@ -79,10 +79,30 @@ fn args() -> [Arg; 12] {
             .long("require-kx-v1")
             .value_name("Y|N")
             .help("Refuse legacy key-exchange v0 and require clients that support v1"),
+        Arg::new("stun")
+            .long("stun")
+            .value_name("Y|N")
+            .help("Answer STUN Binding requests on the UDP port"),
+        Arg::new("hbbs-metrics-port")
+            .long("metrics-port")
+            .value_name("NUMBER")
+            .help("Sets the Prometheus metrics and health endpoint port (default: disabled)"),
+        Arg::new("metrics-addr")
+            .long("metrics-addr")
+            .value_name("IP")
+            .help("Sets the metrics listen address (default: 0.0.0.0 when enabled)"),
         Arg::new("trusted-proxies")
             .long("trusted-proxies")
             .value_name("LIST")
             .help("Trust X-Real-IP/X-Forwarded-For only from these proxy IPs or CIDRs, separated by comma (default: none)"),
+        Arg::new("ws-socket")
+            .long("ws-socket")
+            .value_name("PATH")
+            .help("Serves the WebSocket endpoint on a unix socket instead of TCP"),
+        Arg::new("ws-only")
+            .long("ws-only")
+            .value_name("Y|N")
+            .help("Opens only the WebSocket endpoint, without native TCP/UDP listeners"),
     ]
 }
 
@@ -117,7 +137,14 @@ mod tests {
                 "-",
                 "--must-login=Y",
                 "--require-kx-v1=Y",
+                "--stun=Y",
+                "--metrics-port",
+                "9100",
+                "--metrics-addr",
+                "127.0.0.1",
                 "--trusted-proxies=127.0.0.1,10.0.0.0/8",
+                "--ws-socket=/run/hbbs/ws.sock",
+                "--ws-only=Y",
             ])
             .unwrap();
         for (name, value) in [
@@ -132,7 +159,12 @@ mod tests {
             ("key", "-"),
             ("must-login", "Y"),
             ("require-kx-v1", "Y"),
+            ("stun", "Y"),
+            ("hbbs-metrics-port", "9100"),
+            ("metrics-addr", "127.0.0.1"),
             ("trusted-proxies", "127.0.0.1,10.0.0.0/8"),
+            ("ws-socket", "/run/hbbs/ws.sock"),
+            ("ws-only", "Y"),
         ] {
             assert_eq!(
                 matches.get_one::<String>(name).map(String::as_str),

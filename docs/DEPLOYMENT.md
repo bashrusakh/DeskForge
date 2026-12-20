@@ -82,6 +82,7 @@ for requests within the limit.
 | NAT test | TCP 21115 |
 | ID server | TCP/UDP 21116 |
 | Relay | TCP 21117 |
+| Metrics / health (optional) | TCP `<HBBS_METRICS_PORT>` / `<HBBR_METRICS_PORT>` (operator-chosen; off by default) |
 
 Open required ports at the host and upstream firewall. The standard Compose
 keeps WS 21118/21119 internal. For public access, configure [standalone HTTPS](#standalone-https)
@@ -149,6 +150,30 @@ Compose files used for deployment; restarting a container does not reload
 or INI value. To roll back, set `REQUIRE_KX_V1=N` and restart; older clients
 can then connect again. Removing the setting restores the default `Y`.
 
+### STUN responder
+
+HBBS can answer STUN Binding requests on its existing UDP port, so clients
+can learn their public transport address from the ID server host. The
+responder is off by default. Set `STUN=Y` in the deployment environment or
+pass `--stun Y` to enable it; `STUN=N`, unset, or empty keeps it off. Values
+are case-insensitive and surrounding whitespace is ignored, and any other
+value aborts HBBS startup. HBBS logs the effective value at startup as
+`STUN=Y` or `STUN=N`; an explicit CLI/INI value wins over the environment.
+
+No new port or firewall entry is needed: the responder reuses the HBBS UDP
+listener on port 21116, so point clients or ICE agents at the HBBS host and
+that UDP port. It implements RFC 8489 Binding only, with no authentication,
+no `SOFTWARE` attribute, and no `FINGERPRINT` or `MESSAGE-INTEGRITY`
+validation or echo. IPv4 and IPv6 peers are answered with
+`XOR-MAPPED-ADDRESS`, and each valid request produces at most one response,
+which bounds amplification. Malformed messages are ignored silently.
+
+This is a deployment setting, not an admin-panel setting. For the bundled
+Compose deployment, change `.env` and run `docker compose up -d` with the
+same Compose files used for deployment; restarting a container does not
+reload `.env`. For direct binary deployments, restart HBBS with the new
+environment or INI value.
+
 ### Trusted proxy headers
 
 HBBS and HBBR accept `X-Real-IP` (then `X-Forwarded-For`) on WebSocket
@@ -186,15 +211,70 @@ the environment, the hyphenated `TRUSTED-PROXIES` name wins over the
 `TRUSTED_PROXIES` alias. For the bundled Compose deployment, change `.env` and
 run `docker compose up -d`; direct binary deployments restart HBBS/HBBR.
 
+### Unix socket WebSocket endpoint and WS-only mode
+
+`WS_SOCKET` serves the WebSocket endpoint on a unix socket instead of TCP:
+HBBS normally listens on the ID port + 2 (21118) and HBBR on the relay port + 2
+(21119). This suits a reverse proxy or sandboxed packaging that reaches the
+server over a local socket. Empty (the default) keeps the TCP listener; on
+non-unix platforms a nonempty path stops startup.
+
+The process creates the socket file with its umask (commonly `0755`) and does
+not remove it on exit. At startup a stale socket with no live listener is
+replaced, while a live socket or an existing non-socket file stops startup and
+is left untouched. The directory must be writable by the server process, and a
+reverse proxy running as another user needs matching ownership, mode or group
+on the socket file: connecting requires write permission on it.
+
+Connections accepted on a unix socket have no client IP: `TRUSTED_PROXIES`
+cannot match them, so `X-Real-IP`/`X-Forwarded-For` are ignored there, and each
+connection receives a synthetic address for internal bookkeeping (distinct for
+up to 65,535 concurrent unix connections). Because they share the `0.0.0.0`
+identity, HBBS's `MAX_REGISTER_BURST_PER_IP` and `MAX_NEW_IDS_PER_IP` apply to
+the whole unix-socket deployment as one source; raise them for large
+deployments. Admin views show `0.0.0.0` for these peers.
+
+`WS_ONLY=Y` opens no native TCP/UDP ports at all: HBBS keeps only the
+WebSocket endpoint (no UDP, ID TCP or NAT-test port), and HBBR keeps only its
+WebSocket endpoint (no relay TCP port, so its loopback management console is
+unavailable too). Use it only when every client reaches the server over
+WebSocket: native clients that need TCP/UDP cannot connect. Server messages
+delivered over the UDP socket (for example relay coordination messages to a
+WebSocket peer) are not delivered in WS-only mode; WebSocket clients receive
+messages only through their registered WebSocket sink. `WS_ONLY` accepts `Y`
+or `N` (default `N`), case-insensitive and trimmed; any other value stops
+startup. It is independent of `WS_SOCKET`: without a socket path the WS
+endpoint is the usual TCP port.
+
+Both options target deployments where clients or a reverse proxy reach
+HBBS/HBBR directly; the bundled deployment keeps the TCP WS ports.
+`WS_SOCKET` moves the endpoint away from the port + 2 that the same-origin
+gateway in the API proxies to (`/ws/id`, `/ws/relay`), so the gateway cannot
+reach HBBS/HBBR. `WS_ONLY` also closes the ports the container healthcheck
+probes and the dashboard/server commands use (the NAT-test/console port, ID
+port - 1, and the relay port), so the bundled container becomes unhealthy and
+loses peer counts and server commands.
+
+Precedence follows the other native options: an explicit CLI value
+(`--ws-socket`, `--ws-only`) and, for HBBS, an INI value win over the
+environment; in the environment the hyphenated `WS-SOCKET`/`WS-ONLY` names win
+over the `WS_SOCKET`/`WS_ONLY` aliases. In the bundled single-container
+deployment HBBS and HBBR read the same environment, so one `WS_SOCKET` value
+cannot serve both: set a distinct path per process where it is launched (or
+enable the unix socket for only one of them).
+
 ### Per-IP registration limits
 
 HBBS bounds key registrations per source IP. `MAX_REGISTER_BURST_PER_IP`
 (default 30) is the number of consecutive registrations allowed without a
 60-second pause, and `MAX_NEW_IDS_PER_IP` (default 300) is the number of
-distinct IDs allowed within a day. A request beyond either limit is answered
+distinct IDs allowed per 24-hour window that restarts after the last accepted
+registration below the ID limit. A request beyond either limit is answered
 `TOO_FREQUENT`; the ID limit refuses only new IDs, so IDs already registered
 from that IP keep working. The defaults match the values HBBS previously
-hard-coded. Raise them when many machines
+hard-coded. The limits are exact: the check counts the first registration and
+refuses at the limit, so the configured value is the number admitted, where the
+previous check admitted registrations past it. Raise them when many machines
 share one public IP, such as an office behind NAT or a test floor that boots
 hundreds of machines.
 
@@ -500,6 +580,48 @@ backoff (both bundled Compose files use `restart: unless-stopped`); a standalone
 the database or configuration. Docker restart policies react to container exit,
 not to healthcheck `unhealthy`; after startup, native longrun services retry
 independently.
+
+### Metrics and health endpoint
+
+HBBS and HBBR can each expose an optional Prometheus metrics and health
+endpoint. Both are off by default: set `HBBS_METRICS_PORT` for the ID server
+and/or `HBBR_METRICS_PORT` for the relay server to a free TCP port
+(1..65535). `METRICS_ADDR` selects the shared bind IP address (default
+`0.0.0.0` when at least one exporter is enabled). Example ports are 21120 for
+HBBS and 21121 for HBBR. An invalid explicit port or address aborts that
+native process startup instead of silently falling back, with an error naming
+the setting, and the effective listen address is logged when an endpoint
+starts. `METRICS_ADDR` is ignored while both ports are unset.
+
+- `GET /metrics` returns the Prometheus text exposition format
+  (`text/plain; version=0.0.4; charset=utf-8`) with `deskforge_hbbs_*` or
+  `deskforge_hbbr_*` families: connections, active connections or relay
+  sessions, registrations or relay sessions, rejections, and the observable
+  response-queue, waiting-peer and slot gauges. Counters end in `_total`;
+  values are process-local, in memory only, and reset when the native service
+  restarts.
+- `GET /health` returns `200 OK` with a short plain-text body.
+- Unknown paths return 404 and non-GET methods return 405.
+
+Precedence follows the other native options. HBBS checks an explicit
+CLI/INI value (`--metrics-port`, `--metrics-addr`) first, then the hyphenated
+`HBBS-METRICS-PORT`/`METRICS-ADDR` environment names, then the portable
+`HBBS_METRICS_PORT`/`METRICS_ADDR` spellings. HBBR reads
+`HBBR_METRICS_PORT`/`METRICS_ADDR` from the environment (the `.env` file is
+loaded into it), and `--metrics-port`/`--metrics-addr` win over both.
+
+Each endpoint listens inside the container. Compose publishes no metrics
+port, so add mappings for the ports you enable and open them at the host and
+upstream firewall, for example:
+
+```yaml
+ports:
+  - 21120:21120
+  - 21121:21121
+```
+
+Keep the endpoints private or restrict them at the firewall or reverse
+proxy: they have no authentication and expose operational counts.
 
 ### Internal environment variables
 

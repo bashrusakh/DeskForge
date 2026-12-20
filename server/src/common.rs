@@ -7,20 +7,29 @@ use base64::{
     Engine as _,
 };
 use clap::{parser::ValueSource, Arg, ArgMatches, Command};
+#[cfg(unix)]
+use hbb_common::tokio::net::{UnixListener, UnixStream};
 use hbb_common::{
     anyhow::{bail, Context, Result},
     log,
-    tokio::io::{AsyncWrite, AsyncWriteExt},
+    tcp::listen_any,
+    tokio::{
+        io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf},
+        net::{TcpListener, TcpStream},
+    },
     ResultType,
 };
 use ini::Ini;
 use ipnetwork::IpNetwork;
 use libsodium_rs::crypto_sign as sign;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::{
     io::prelude::*,
     io::Read,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
+    task::{Context as TaskContext, Poll},
     time::{Duration, Instant, SystemTime},
 };
 use tokio_io_timeout::TimeoutWriter;
@@ -320,12 +329,27 @@ pub(crate) fn resolve_arg(
         "MAX-NEW-IDS-PER-IP" => Some("MAX_NEW_IDS_PER_IP"),
         "MAX-REGISTER-BURST-PER-IP" => Some("MAX_REGISTER_BURST_PER_IP"),
         "REQUIRE-KX-V1" => Some("REQUIRE_KX_V1"),
+        "HBBS-METRICS-PORT" => Some("HBBS_METRICS_PORT"),
+        "HBBR-METRICS-PORT" => Some("HBBR_METRICS_PORT"),
+        "METRICS-ADDR" => Some("METRICS_ADDR"),
         "TRUSTED-PROXIES" => Some("TRUSTED_PROXIES"),
+        "WS-SOCKET" => Some("WS_SOCKET"),
+        "WS-ONLY" => Some("WS_ONLY"),
         _ => None,
     };
     lookup(&canonical)
         .or_else(|| alias.and_then(lookup))
         .unwrap_or(default)
+}
+
+/// Parse the WS_ONLY switch: N (default) keeps the native listeners, Y serves
+/// only the WebSocket endpoint.
+pub(crate) fn parse_ws_only(value: &str) -> ResultType<bool> {
+    match value.trim().to_ascii_uppercase().as_str() {
+        "" | "N" => Ok(false),
+        "Y" => Ok(true),
+        other => bail!("WS_ONLY must be Y/N, got {other:?}"),
+    }
 }
 
 #[cfg(test)]
@@ -354,7 +378,20 @@ mod arg_env_tests {
                 "MAX_REGISTER_BURST_PER_IP",
             ),
             ("require-kx-v1", "REQUIRE-KX-V1", "REQUIRE_KX_V1"),
+            (
+                "hbbs-metrics-port",
+                "HBBS-METRICS-PORT",
+                "HBBS_METRICS_PORT",
+            ),
+            (
+                "hbbr-metrics-port",
+                "HBBR-METRICS-PORT",
+                "HBBR_METRICS_PORT",
+            ),
+            ("metrics-addr", "METRICS-ADDR", "METRICS_ADDR"),
             ("trusted-proxies", "TRUSTED-PROXIES", "TRUSTED_PROXIES"),
+            ("ws-socket", "WS-SOCKET", "WS_SOCKET"),
+            ("ws-only", "WS-ONLY", "WS_ONLY"),
         ] {
             let from_alias = resolve_arg(name, "default".into(), |key| {
                 (key == alias).then(|| "alias".into())
@@ -367,6 +404,23 @@ mod arg_env_tests {
             });
             assert_eq!(from_canonical, "");
             assert_eq!(resolve_arg(name, "default".into(), |_| None), "default");
+        }
+    }
+
+    #[test]
+    fn ws_only_parses_strictly() {
+        for value in ["", " ", "N", "n", " N "] {
+            assert!(!parse_ws_only(value).unwrap(), "accepted {value:?} as off");
+        }
+        for value in ["Y", "y", " Y "] {
+            assert!(parse_ws_only(value).unwrap(), "accepted {value:?} as on");
+        }
+        for invalid in ["maybe", "2", "true"] {
+            let err = parse_ws_only(invalid).unwrap_err().to_string();
+            assert!(
+                err.contains("WS_ONLY") && err.contains("Y/N"),
+                "unclear error for {invalid:?}: {err}"
+            );
         }
     }
 }
@@ -583,6 +637,182 @@ where
     .await??)
 }
 
+/// Listening end of the WebSocket endpoint: TCP by default, or a unix socket
+/// when `WS_SOCKET` is set.
+pub(crate) enum WsListener {
+    Tcp(TcpListener),
+    #[cfg(unix)]
+    Unix(UnixListener),
+}
+
+impl WsListener {
+    pub(crate) async fn accept(&self) -> std::io::Result<(WsStream, SocketAddr)> {
+        match self {
+            Self::Tcp(listener) => {
+                let (stream, addr) = listener.accept().await?;
+                Ok((WsStream::Tcp(stream), addr))
+            }
+            #[cfg(unix)]
+            Self::Unix(listener) => {
+                let (stream, _) = listener.accept().await?;
+                Ok((WsStream::Unix(stream), unix_peer_addr()))
+            }
+        }
+    }
+}
+
+/// Accept from an optional listener: a disabled listener never resolves, so
+/// the surrounding `select!` keeps its other branches.
+pub(crate) async fn accept_or_pending(
+    listener: Option<&TcpListener>,
+) -> std::io::Result<(TcpStream, SocketAddr)> {
+    match listener {
+        Some(listener) => listener.accept().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// An accepted WebSocket transport. `Tcp` keeps the native path unchanged;
+/// `Unix` serves deployments where the endpoint is a unix socket.
+pub(crate) enum WsStream {
+    Tcp(TcpStream),
+    #[cfg(unix)]
+    Unix(UnixStream),
+}
+
+impl WsStream {
+    pub(crate) fn set_nodelay(&self, nodelay: bool) -> std::io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.set_nodelay(nodelay),
+            #[cfg(unix)]
+            Self::Unix(_) => Ok(()),
+        }
+    }
+}
+
+impl AsyncRead for WsStream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Tcp(stream) => Pin::new(stream).poll_read(cx, buf),
+            #[cfg(unix)]
+            Self::Unix(stream) => Pin::new(stream).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for WsStream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            Self::Tcp(stream) => Pin::new(stream).poll_write(cx, buf),
+            #[cfg(unix)]
+            Self::Unix(stream) => Pin::new(stream).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Tcp(stream) => Pin::new(stream).poll_flush(cx),
+            #[cfg(unix)]
+            Self::Unix(stream) => Pin::new(stream).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Tcp(stream) => Pin::new(stream).poll_shutdown(cx),
+            #[cfg(unix)]
+            Self::Unix(stream) => Pin::new(stream).poll_shutdown(cx),
+        }
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            Self::Tcp(stream) => Pin::new(stream).poll_write_vectored(cx, bufs),
+            #[cfg(unix)]
+            Self::Unix(stream) => Pin::new(stream).poll_write_vectored(cx, bufs),
+        }
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        match self {
+            Self::Tcp(stream) => stream.is_write_vectored(),
+            #[cfg(unix)]
+            Self::Unix(stream) => stream.is_write_vectored(),
+        }
+    }
+}
+
+/// Open the WebSocket endpoint: a unix socket at `ws_socket` when set,
+/// otherwise TCP on `port`.
+pub(crate) async fn listen_ws(ws_socket: &str, port: u16) -> ResultType<WsListener> {
+    if ws_socket.is_empty() {
+        return Ok(WsListener::Tcp(listen_any(port).await?));
+    }
+    #[cfg(unix)]
+    {
+        Ok(WsListener::Unix(listen_unix(ws_socket).await?))
+    }
+    #[cfg(not(unix))]
+    {
+        bail!("ws-socket is only supported on unix")
+    }
+}
+
+// Process-wide so concurrent unix connections never share a synthetic address.
+#[cfg(unix)]
+static UNIX_PEER_PORT: AtomicU32 = AtomicU32::new(0);
+
+/// Synthetic peer address for a unix connection.
+///
+/// A unix peer has no IP, but both servers key per-connection maps by
+/// `SocketAddr`; concurrent peers need distinct addresses or they overwrite
+/// each other. `0.0.0.0` can never be a real peer source address. The u16 port
+/// space bounds uniqueness to 65,535 concurrent unix connections; beyond that
+/// the counter wraps and addresses repeat.
+#[cfg(unix)]
+fn unix_peer_addr() -> SocketAddr {
+    // Always 1..=65535, including after the counter wraps.
+    let port = (UNIX_PEER_PORT.fetch_add(1, Ordering::Relaxed) % u16::MAX as u32) + 1;
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port as u16)
+}
+
+#[cfg(unix)]
+async fn listen_unix(path: &str) -> ResultType<UnixListener> {
+    use std::os::unix::fs::FileTypeExt;
+
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if !metadata.file_type().is_socket() {
+                bail!("ws-socket path exists and is not a socket: {path}");
+            }
+            match UnixStream::connect(path).await {
+                // A live listener owns the path: never unlink it.
+                Ok(_) => bail!("ws-socket is already in use: {path}"),
+                Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => {
+                    std::fs::remove_file(path)
+                        .with_context(|| format!("cannot remove stale ws-socket {path}"))?;
+                }
+                Err(err) => bail!("cannot probe ws-socket {path}: {err}"),
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => bail!("cannot inspect ws-socket {path}: {err}"),
+    }
+    UnixListener::bind(path).with_context(|| format!("cannot bind ws-socket {path}"))
+}
+
 #[cfg(test)]
 mod websocket_tests {
     use super::*;
@@ -738,6 +968,122 @@ mod websocket_tests {
         assert!(err
             .downcast_ref::<tokio_tungstenite::tungstenite::Error>()
             .is_some());
+    }
+
+    #[tokio::test]
+    async fn empty_ws_socket_keeps_the_tcp_listener() {
+        assert!(matches!(
+            listen_ws("", 0).await.unwrap(),
+            WsListener::Tcp(_)
+        ));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_ws_tests {
+    use super::*;
+    use hbb_common::{
+        futures_util::{SinkExt, StreamExt},
+        tokio::{self, net::UnixStream},
+    };
+    use tokio_tungstenite::{
+        client_async,
+        tungstenite::{
+            handshake::server::{Request, Response},
+            protocol::WebSocketConfig,
+            Message,
+        },
+    };
+
+    fn temp_socket(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("deskforge-ws-{name}-{}.sock", uuid::Uuid::new_v4()))
+    }
+
+    #[tokio::test]
+    async fn listen_ws_unix_handles_live_stale_and_non_socket_paths() {
+        let path = temp_socket("lifecycle");
+        let path_str = path.to_str().unwrap();
+
+        let first = listen_ws(path_str, 0).await.unwrap();
+        assert!(matches!(&first, WsListener::Unix(_)));
+        let err = listen_ws(path_str, 0)
+            .await
+            .err()
+            .expect("a live socket must be refused");
+        assert!(err.to_string().contains("already in use"), "{err}");
+        drop(first);
+
+        // Nothing listens on the leftover file now: it is stale and replaced.
+        let second = listen_ws(path_str, 0).await.unwrap();
+        assert!(matches!(&second, WsListener::Unix(_)));
+        drop(second);
+        std::fs::remove_file(&path).unwrap();
+
+        // A non-socket file is refused and must stay untouched.
+        std::fs::write(&path, b"keep me").unwrap();
+        let err = listen_ws(path_str, 0)
+            .await
+            .err()
+            .expect("a regular file must be refused");
+        assert!(err.to_string().contains("not a socket"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"keep me");
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn unix_connections_get_distinct_peer_addresses() {
+        let path = temp_socket("peers");
+        let path_str = path.to_str().unwrap();
+        let listener = listen_ws(path_str, 0).await.unwrap();
+        let _clients = tokio::join!(UnixStream::connect(path_str), UnixStream::connect(path_str));
+        let (_a, addr_a) = listener.accept().await.unwrap();
+        let (_b, addr_b) = listener.accept().await.unwrap();
+        for addr in [addr_a, addr_b] {
+            assert_eq!(addr.ip(), IpAddr::V4(Ipv4Addr::UNSPECIFIED), "{addr}");
+        }
+        assert_ne!(addr_a, addr_b);
+        drop(listener);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn websocket_round_trip_over_unix_socket() {
+        let path = temp_socket("roundtrip");
+        let path_str = path.to_str().unwrap();
+        let listener = listen_ws(path_str, 0).await.unwrap();
+        let client = UnixStream::connect(path_str).await.unwrap();
+        let (accepted, connected) = tokio::join!(
+            async {
+                let (stream, _) = listener.accept().await.unwrap();
+                assert!(matches!(&stream, WsStream::Unix(_)));
+                accept_websocket(
+                    stream,
+                    |_: &Request, response: Response| Ok(response),
+                    WebSocketConfig::default(),
+                    5_000,
+                )
+                .await
+            },
+            client_async("ws://localhost/", client)
+        );
+        let mut server = accepted.unwrap();
+        let (mut client, _) = connected.unwrap();
+        client
+            .send(Message::Binary(vec![1, 2, 3].into()))
+            .await
+            .unwrap();
+        assert!(
+            matches!(server.next().await, Some(Ok(Message::Binary(b))) if &b[..] == &[1, 2, 3][..])
+        );
+        server
+            .send(Message::Binary(vec![4, 5].into()))
+            .await
+            .unwrap();
+        assert!(
+            matches!(client.next().await, Some(Ok(Message::Binary(b))) if &b[..] == &[4, 5][..])
+        );
+        drop(listener);
+        std::fs::remove_file(&path).unwrap();
     }
 }
 
@@ -926,9 +1272,13 @@ mod console_reply_tests {
         // write stalls until the console deadline drops it.
         let (stream, _reader) = tokio::io::duplex(64);
         let started = tokio::time::Instant::now();
-        let err = write_console_reply(stream, &vec![0u8; 1 << 20])
-            .await
-            .unwrap_err();
+        let err = tokio::time::timeout(
+            CONSOLE_WRITE_STALL_TIMEOUT * 3,
+            write_console_reply(stream, &vec![0u8; 1 << 20]),
+        )
+        .await
+        .expect("console reply write did not return within three stall timeouts")
+        .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
         assert!(started.elapsed() >= CONSOLE_WRITE_STALL_TIMEOUT);
     }

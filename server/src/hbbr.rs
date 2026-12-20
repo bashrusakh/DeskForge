@@ -1,6 +1,7 @@
 use clap::{Arg, Command};
 pub mod command_line;
 mod common;
+mod metrics;
 mod relay_server;
 mod startup;
 use flexi_logger::*;
@@ -67,10 +68,34 @@ fn command() -> Command {
                 .help("Only allow the client with the same key"),
         )
         .arg(
+            Arg::new("hbbr-metrics-port")
+                .long("metrics-port")
+                .value_name("NUMBER")
+                .help("Sets the Prometheus metrics and health endpoint port (default: disabled)"),
+        )
+        .arg(
+            Arg::new("metrics-addr")
+                .long("metrics-addr")
+                .value_name("IP")
+                .help("Sets the metrics listen address (default: 0.0.0.0 when enabled)"),
+        )
+        .arg(
             Arg::new("trusted-proxies")
                 .long("trusted-proxies")
                 .value_name("LIST")
                 .help("Trust X-Real-IP/X-Forwarded-For only from these proxy IPs or CIDRs, separated by comma (default: none)"),
+        )
+        .arg(
+            Arg::new("ws-socket")
+                .long("ws-socket")
+                .value_name("PATH")
+                .help("Serves the WebSocket endpoint on a unix socket instead of TCP"),
+        )
+        .arg(
+            Arg::new("ws-only")
+                .long("ws-only")
+                .value_name("Y|N")
+                .help("Opens only the WebSocket endpoint, without the native relay listener"),
         )
 }
 
@@ -86,7 +111,13 @@ mod tests {
                 "-p",
                 "21127",
                 "--key=-",
+                "--metrics-port",
+                "9100",
+                "--metrics-addr",
+                "127.0.0.1",
                 "--trusted-proxies=127.0.0.1",
+                "--ws-socket=/run/hbbr/ws.sock",
+                "--ws-only=Y",
             ])
             .unwrap();
         assert_eq!(
@@ -99,9 +130,29 @@ mod tests {
         );
         assert_eq!(
             matches
+                .get_one::<String>("hbbr-metrics-port")
+                .map(String::as_str),
+            Some("9100")
+        );
+        assert_eq!(
+            matches
+                .get_one::<String>("metrics-addr")
+                .map(String::as_str),
+            Some("127.0.0.1")
+        );
+        assert_eq!(
+            matches
                 .get_one::<String>("trusted-proxies")
                 .map(String::as_str),
             Some("127.0.0.1")
+        );
+        assert_eq!(
+            matches.get_one::<String>("ws-socket").map(String::as_str),
+            Some("/run/hbbr/ws.sock")
+        );
+        assert_eq!(
+            matches.get_one::<String>("ws-only").map(String::as_str),
+            Some("Y")
         );
     }
 
@@ -110,7 +161,11 @@ mod tests {
         let matches = command().try_get_matches_from(["hbbr"]).unwrap();
         assert!(matches.get_one::<String>("port").is_none());
         assert!(matches.get_one::<String>("key").is_none());
+        assert!(matches.get_one::<String>("hbbr-metrics-port").is_none());
+        assert!(matches.get_one::<String>("metrics-addr").is_none());
         assert!(matches.get_one::<String>("trusted-proxies").is_none());
+        assert!(matches.get_one::<String>("ws-socket").is_none());
+        assert!(matches.get_one::<String>("ws-only").is_none());
     }
 
     #[test]
