@@ -148,6 +148,14 @@ type PeerProjectionReport struct {
 // metadata. It is idempotent; a row quarantined by one run can become matched
 // by a later run once the source data is unambiguous.
 func MigratePeerProjection(db *gorm.DB, source RegistrationSource) (PeerProjectionReport, error) {
+	return migratePeerProjection(db, source, nil)
+}
+
+// migratePeerProjection applies the projection. complete, when non-nil, runs
+// inside the projection transaction after the row writes; its error rolls the
+// projection back too. The one-shot startup migration records its completion
+// marker through it so the marker commits with the projected data.
+func migratePeerProjection(db *gorm.DB, source RegistrationSource, complete func(*gorm.DB) error) (PeerProjectionReport, error) {
 	report := PeerProjectionReport{QuarantineReasons: map[string]int{}}
 	if db == nil {
 		return report, errors.New("peer projection: no database")
@@ -196,7 +204,7 @@ func MigratePeerProjection(db *gorm.DB, source RegistrationSource) (PeerProjecti
 			return err
 		}
 		// Second bounded pass: classify and write one row at a time.
-		return forEachPeerProjectionBatch(tx, peerMigrationSelectColumns, func(rows []model.Peer) error {
+		if err := forEachPeerProjectionBatch(tx, peerMigrationSelectColumns, func(rows []model.Peer) error {
 			for _, row := range rows {
 				disposition := classifyPeerProjection(row, idCounts, uuidCounts, registrationsById)
 				assignmentState := peerAssignmentState(row)
@@ -229,7 +237,13 @@ func MigratePeerProjection(db *gorm.DB, source RegistrationSource) (PeerProjecti
 				}
 			}
 			return nil
-		})
+		}); err != nil {
+			return err
+		}
+		if complete != nil {
+			return complete(tx)
+		}
+		return nil
 	})
 	if err != nil {
 		return report, fmt.Errorf("apply peer projection: %w", err)

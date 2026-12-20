@@ -4,9 +4,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -21,11 +23,19 @@ import (
 type fakePeerRegistrationSource struct {
 	registrations []service.PeerRegistration
 	err           error
-	calls         int
+	// failures makes the first calls fail, simulating an HBBS that becomes
+	// reachable while startup is waiting for it.
+	failures []error
+	calls    int
 }
 
 func (f *fakePeerRegistrationSource) ListRegistrations() ([]service.PeerRegistration, error) {
 	f.calls++
+	if len(f.failures) > 0 {
+		err := f.failures[0]
+		f.failures = f.failures[1:]
+		return nil, err
+	}
 	return f.registrations, f.err
 }
 
@@ -65,105 +75,62 @@ func TestDatabaseVersionIncludesPeerProjection(t *testing.T) {
 	}
 }
 
-// A fresh install has an empty peer table: the projection must not contact
-// HBBS at all and the version is recorded normally.
-func TestDatabaseAutoUpdatePeerProjectionSkipsEmptyPeerTable(t *testing.T) {
+// dataMigrationRecorded reports whether the named durable marker exists.
+func dataMigrationRecorded(t *testing.T, db *gorm.DB, name string) bool {
+	t.Helper()
+	var count int64
+	if err := db.Model(&model.DataMigration{}).Where("name = ?", name).Count(&count).Error; err != nil {
+		t.Fatalf("count migration marker %q: %v", name, err)
+	}
+	return count > 0
+}
+
+// runPeerProjectionGate runs the real serving startup gate with a short bound.
+func runPeerProjectionGate(t *testing.T, db *gorm.DB, timeout time.Duration) error {
+	t.Helper()
+	return runPeerProjectionStartupMigration(db, timeout, time.Millisecond)
+}
+
+// Crossing 295 records pending state without contacting HBBS: config-init runs
+// before HBBS exists, so the schema migration must never need it.
+func TestDatabaseAutoUpdateDefersPeerProjectionWithoutHBBS(t *testing.T) {
 	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
 	usePeerProjectionSource(t, source)
 
 	var db *gorm.DB
+	var peer model.Peer
 	err := runStartupGate(t, func(seeded *gorm.DB) {
 		db = seeded
 		if err := seeded.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
 			t.Fatalf("create install tables: %v", err)
 		}
-		if err := seeded.Create(&model.Version{Version: 287}).Error; err != nil {
+		if err := seeded.Create(&model.Version{Version: 294}).Error; err != nil {
 			t.Fatalf("seed version: %v", err)
+		}
+		peer = model.Peer{Id: "100", Uuid: base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 4}), UserId: 4}
+		if err := seeded.Create(&peer).Error; err != nil {
+			t.Fatalf("seed peer: %v", err)
 		}
 	})
 	if err != nil {
-		t.Fatalf("DatabaseAutoUpdate() error = %v, want skipped projection", err)
+		t.Fatalf("DatabaseAutoUpdate() error = %v, want a projection-free upgrade", err)
 	}
 	if source.calls != 0 {
-		t.Fatalf("registration source called %d times for an empty peer table", source.calls)
+		t.Fatalf("registration source called %d times during schema migration", source.calls)
 	}
 	if got := latestVersion(t, db); got != DatabaseVersion {
 		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)
 	}
-}
-
-// An unreachable or malformed HBBS answer must leave the recorded version
-// below 295 so the migration is retried, and the peer row must stay
-// unreconciled.
-func TestDatabaseAutoUpdatePeerProjectionFailureDoesNotRecordVersion(t *testing.T) {
-	usePeerProjectionSource(t, &fakePeerRegistrationSource{err: errors.New("hbbs unreachable")})
-
-	var db *gorm.DB
-	var peer model.Peer
-	err := runStartupGate(t, func(seeded *gorm.DB) {
-		db = seeded
-		if err := seeded.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
-			t.Fatalf("create install tables: %v", err)
-		}
-		if err := seeded.Create(&model.Version{Version: 287}).Error; err != nil {
-			t.Fatalf("seed version: %v", err)
-		}
-		peer = model.Peer{Id: "100", Uuid: base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 4})}
-		if err := seeded.Create(&peer).Error; err != nil {
-			t.Fatalf("seed peer: %v", err)
-		}
-	})
-	if err == nil || !strings.Contains(err.Error(), "peer GUID projection") || !strings.Contains(err.Error(), "not recorded") {
-		t.Fatalf("DatabaseAutoUpdate() error = %v, want a peer projection diagnostic", err)
-	}
-	if got := latestVersion(t, db); got != 287 {
-		t.Fatalf("latest database version = %d, want 287 (retryable)", got)
+	if !dataMigrationRecorded(t, db, service.PeerProjectionPendingMarker) ||
+		dataMigrationRecorded(t, db, service.PeerProjectionCompletedMarker) {
+		t.Fatal("crossing 295 did not record exactly the pending peer projection state")
 	}
 	var saved model.Peer
 	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
 		t.Fatalf("load peer: %v", err)
 	}
-	if saved.MatchState != model.PeerMatchStateUnreconciled || saved.Guid != nil {
-		t.Fatalf("peer changed after failed projection: %+v", saved)
-	}
-}
-
-// A reachable, unambiguous HBBS answer records the projection together with
-// version 295.
-func TestDatabaseAutoUpdatePeerProjectionSuccess(t *testing.T) {
-	rawUuid := []byte{9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6}
-	guid := strings.Repeat("a", 32)
-	usePeerProjectionSource(t, &fakePeerRegistrationSource{registrations: []service.PeerRegistration{
-		{Guid: guid, Id: "100", Uuid: hex.EncodeToString(rawUuid)},
-	}})
-
-	var db *gorm.DB
-	var peer model.Peer
-	err := runStartupGate(t, func(seeded *gorm.DB) {
-		db = seeded
-		if err := seeded.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
-			t.Fatalf("create install tables: %v", err)
-		}
-		if err := seeded.Create(&model.Version{Version: 287}).Error; err != nil {
-			t.Fatalf("seed version: %v", err)
-		}
-		peer = model.Peer{Id: "100", Uuid: base64.StdEncoding.EncodeToString(rawUuid)}
-		if err := seeded.Create(&peer).Error; err != nil {
-			t.Fatalf("seed peer: %v", err)
-		}
-	})
-	if err != nil {
-		t.Fatalf("DatabaseAutoUpdate() error = %v", err)
-	}
-	if got := latestVersion(t, db); got != DatabaseVersion {
-		t.Fatalf("latest database version = %d, want %d", got, DatabaseVersion)
-	}
-	var saved model.Peer
-	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
-		t.Fatalf("load peer: %v", err)
-	}
-	if saved.Guid == nil || *saved.Guid != guid || saved.MatchState != model.PeerMatchStateMatched {
-		t.Fatalf("peer projection = %+v, want guid %q matched", saved, guid)
+	if saved.Guid != nil || saved.MatchState != model.PeerMatchStateUnreconciled {
+		t.Fatalf("peer changed during schema migration: %+v", saved)
 	}
 }
 
@@ -227,7 +194,7 @@ func TestSyncPeerProjectionOnceSurvivesSourceFailure(t *testing.T) {
 // An install already at 295 must not rerun the one-shot projection on a later
 // schema bump: no HBBS call, no GUID/assignment rewrite, and only version 296
 // is recorded.
-func TestPeerProjectionDoesNotRerunAfterVersion288(t *testing.T) {
+func TestPeerProjectionDoesNotRerunAfter295(t *testing.T) {
 	source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
 	usePeerProjectionSource(t, source)
 
@@ -498,72 +465,190 @@ func TestMigration293AddsHbbsStatusOnUpgradeFrom292(t *testing.T) {
 	}
 }
 
-// An interrupted run leaves the schema and possibly some derived GUIDs behind
-// without a version row. A failed run must record no version, and the next
-// successful run must reconcile to the final state.
-func TestPeerProjectionResumesAfterInterruptedRun(t *testing.T) {
-	rawUuid := []byte{9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6}
-	guid := strings.Repeat("c", 32)
-	usePeerProjectionSource(t, &fakePeerRegistrationSource{err: errors.New("hbbs unreachable")})
-
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "interrupted.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+// seedPeerInstall294 creates the pre-upgrade shape: recorded schema 294 with
+// one peer row. peers.note (schema 303) is dropped so the real AutoMigrate path
+// has to re-create it during the upgrade.
+func seedPeerInstall294(t *testing.T, db *gorm.DB, peer *model.Peer) {
+	t.Helper()
 	if err := db.AutoMigrate(&model.Version{}, &model.Peer{}); err != nil {
 		t.Fatalf("create install tables: %v", err)
 	}
-	if err := db.Create(&model.Version{Version: 287}).Error; err != nil {
+	if err := db.Create(&model.Version{Version: 294}).Error; err != nil {
 		t.Fatalf("seed version: %v", err)
-	}
-	// State after AutoMigrate and a committed projection whose version row
-	// was never written: columns exist and a derived GUID is already stored.
-	staleGuid := strings.Repeat("d", 32)
-	peer := model.Peer{
-		Id: "100", Uuid: base64.StdEncoding.EncodeToString(rawUuid), UserId: 4,
-		Guid: &staleGuid, MatchState: model.PeerMatchStateMatched,
-		AssignmentState: model.PeerAssignmentStateUnverified,
 	}
 	if err := db.Create(&peer).Error; err != nil {
 		t.Fatalf("seed peer: %v", err)
 	}
+	if err := db.Migrator().DropColumn(&model.Peer{}, "note"); err != nil {
+		t.Fatalf("simulate the 294 schema: %v", err)
+	}
+	if db.Migrator().HasColumn(&model.Peer{}, "note") {
+		t.Fatal("note still present after drop; the test would not prove the schema upgrade")
+	}
+}
 
-	if err := runDatabaseAutoUpdateOn(t, db); err == nil {
-		t.Fatal("DatabaseAutoUpdate() succeeded with an unreachable HBBS, want retryable failure")
-	}
-	if got := latestVersion(t, db); got != 287 {
-		t.Fatalf("latest database version after failed run = %d, want 287", got)
-	}
-	var versionCount int64
-	if err := db.Model(&model.Version{}).Count(&versionCount).Error; err != nil {
-		t.Fatalf("count versions: %v", err)
-	}
-	if versionCount != 1 {
-		t.Fatalf("version rows after failed run = %d, want the single 287 row", versionCount)
-	}
-	var interrupted model.Peer
-	if err := db.Where("row_id = ?", peer.RowId).First(&interrupted).Error; err != nil {
-		t.Fatalf("load peer: %v", err)
-	}
-	if interrupted.Guid == nil || *interrupted.Guid != staleGuid || interrupted.MatchState != model.PeerMatchStateMatched {
-		t.Fatalf("failed run changed the interrupted state: %+v", interrupted)
-	}
+// The upgrade that matters: a 294 install with peer rows goes through the real
+// schema migration and then the serving startup gate. The schema migration
+// must not need HBBS; the gate waits for it (bounded), projects once and
+// records completion, and never reruns an install that already crossed 295.
+func TestPeerProjectionUpgradeFrom294(t *testing.T) {
+	rawUuid := []byte{9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6}
+	storedUuid := base64.StdEncoding.EncodeToString(rawUuid)
+	guid := strings.Repeat("a", 32)
+	registration := service.PeerRegistration{Guid: guid, Id: "100", Uuid: hex.EncodeToString(rawUuid)}
 
-	usePeerProjectionSource(t, &fakePeerRegistrationSource{registrations: []service.PeerRegistration{
-		{Guid: guid, Id: "100", Uuid: hex.EncodeToString(rawUuid)},
-	}})
-	if err := runDatabaseAutoUpdateOn(t, db); err != nil {
-		t.Fatalf("DatabaseAutoUpdate() retry error = %v", err)
-	}
-	if got := latestVersion(t, db); got != DatabaseVersion {
-		t.Fatalf("latest database version after retry = %d, want %d", got, DatabaseVersion)
-	}
-	var saved model.Peer
-	if err := db.Where("row_id = ?", peer.RowId).First(&saved).Error; err != nil {
-		t.Fatalf("load peer: %v", err)
-	}
-	if saved.Guid == nil || *saved.Guid != guid || saved.MatchState != model.PeerMatchStateMatched ||
-		saved.AssignmentState != model.PeerAssignmentStateUnverified || saved.UserId != 4 {
-		t.Fatalf("peer projection after retry = %+v, want guid %q matched with the legacy owner preserved", saved, guid)
-	}
+	t.Run("hbbs reachable applies the projection once", func(t *testing.T) {
+		source := &fakePeerRegistrationSource{registrations: []service.PeerRegistration{registration}}
+		usePeerProjectionSource(t, source)
+
+		var db *gorm.DB
+		peer := model.Peer{Id: "100", Uuid: storedUuid, UserId: 4}
+		mustNoError(t, runStartupGate(t, func(seeded *gorm.DB) {
+			db = seeded
+			seedPeerInstall294(t, seeded, &peer)
+		}))
+		mustNoError(t, runPeerProjectionGate(t, db, time.Second))
+
+		var saved model.Peer
+		mustNoError(t, db.Where("row_id = ?", peer.RowId).First(&saved).Error)
+		if saved.Guid == nil || *saved.Guid != guid || saved.MatchState != model.PeerMatchStateMatched ||
+			saved.AssignmentState != model.PeerAssignmentStateUnverified || saved.UserId != 4 {
+			t.Fatalf("peer projection = %+v, want guid %q matched with the legacy owner preserved", saved, guid)
+		}
+		if source.calls != 1 {
+			t.Fatalf("registration source called %d times, want exactly once", source.calls)
+		}
+		if !dataMigrationRecorded(t, db, service.PeerProjectionCompletedMarker) ||
+			dataMigrationRecorded(t, db, service.PeerProjectionPendingMarker) {
+			t.Fatal("the applied projection did not record exactly the completed state")
+		}
+	})
+
+	t.Run("hbbs unreachable fails closed and a later retry succeeds", func(t *testing.T) {
+		source := &fakePeerRegistrationSource{err: errors.New("hbbs unreachable")}
+		usePeerProjectionSource(t, source)
+
+		var db *gorm.DB
+		staleGuid := strings.Repeat("d", 32)
+		peer := model.Peer{
+			Id: "100", Uuid: storedUuid, UserId: 4,
+			Guid: &staleGuid, MatchState: model.PeerMatchStateMatched,
+			AssignmentState: model.PeerAssignmentStateUnverified,
+		}
+		mustNoError(t, runStartupGate(t, func(seeded *gorm.DB) {
+			db = seeded
+			seedPeerInstall294(t, seeded, &peer)
+		}))
+
+		err := runPeerProjectionGate(t, db, 10*time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "peer GUID projection did not complete") {
+			t.Fatalf("startup gate error = %v, want a bounded projection failure", err)
+		}
+		if dataMigrationRecorded(t, db, service.PeerProjectionCompletedMarker) {
+			t.Fatal("failed projection recorded completion")
+		}
+		if !dataMigrationRecorded(t, db, service.PeerProjectionPendingMarker) {
+			t.Fatal("failed projection lost the pending state needed for retry")
+		}
+		var interrupted model.Peer
+		mustNoError(t, db.Where("row_id = ?", peer.RowId).First(&interrupted).Error)
+		if interrupted.Guid == nil || *interrupted.Guid != staleGuid ||
+			interrupted.MatchState != model.PeerMatchStateMatched {
+			t.Fatalf("failed projection changed the peer: %+v", interrupted)
+		}
+		if got := latestVersion(t, db); got != DatabaseVersion {
+			t.Fatalf("latest database version after failed gate = %d, want %d", got, DatabaseVersion)
+		}
+
+		source.err = nil
+		source.registrations = []service.PeerRegistration{registration}
+		mustNoError(t, runPeerProjectionGate(t, db, time.Second))
+		var saved model.Peer
+		mustNoError(t, db.Where("row_id = ?", peer.RowId).First(&saved).Error)
+		if saved.Guid == nil || *saved.Guid != guid || saved.MatchState != model.PeerMatchStateMatched {
+			t.Fatalf("peer projection after retry = %+v, want guid %q matched", saved, guid)
+		}
+		if !dataMigrationRecorded(t, db, service.PeerProjectionCompletedMarker) ||
+			dataMigrationRecorded(t, db, service.PeerProjectionPendingMarker) {
+			t.Fatal("the retried projection did not record exactly the completed state")
+		}
+	})
+
+	t.Run("waits while hbbs is not yet reachable", func(t *testing.T) {
+		source := &fakePeerRegistrationSource{
+			registrations: []service.PeerRegistration{registration},
+			failures:      []error{errors.New("connect: connection refused"), errors.New("connect: connection refused")},
+		}
+		usePeerProjectionSource(t, source)
+
+		var db *gorm.DB
+		mustNoError(t, runStartupGate(t, func(seeded *gorm.DB) {
+			db = seeded
+			seedPeerInstall294(t, seeded, &model.Peer{Id: "100", Uuid: storedUuid, UserId: 4})
+		}))
+		mustNoError(t, runPeerProjectionGate(t, db, time.Second))
+		if source.calls != 3 {
+			t.Fatalf("registration source called %d times, want 3 (two waits then success)", source.calls)
+		}
+	})
+
+	t.Run("install already at or above 295 is not rerun", func(t *testing.T) {
+		// 295 exercises the migration-time decision. DatabaseVersion exercises
+		// the trap: DatabaseAutoUpdate does not run when the recorded version is
+		// already current, so the gate alone must recognize the missing marker
+		// as an install that crossed 295 before the markers existed.
+		for _, seedVersion := range []uint{295, DatabaseVersion} {
+			t.Run(fmt.Sprint("schema-", seedVersion), func(t *testing.T) {
+				source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
+				usePeerProjectionSource(t, source)
+
+				existingGuid := strings.Repeat("c", 32)
+				var db *gorm.DB
+				peer := model.Peer{
+					Id: "100", Uuid: storedUuid, UserId: 4,
+					Guid: &existingGuid, MatchState: model.PeerMatchStateMatched,
+					AssignmentState: model.PeerAssignmentStateUnverified,
+				}
+				mustNoError(t, runStartupGate(t, func(seeded *gorm.DB) {
+					db = seeded
+					mustNoError(t, seeded.AutoMigrate(&model.Version{}, &model.Peer{}, &model.DataMigration{}))
+					mustNoError(t, seeded.Create(&model.Version{Version: seedVersion}).Error)
+					mustNoError(t, seeded.Create(&peer).Error)
+				}))
+				mustNoError(t, runPeerProjectionGate(t, db, time.Second))
+
+				if source.calls != 0 {
+					t.Fatalf("registration source called %d times for an install already at %d", source.calls, seedVersion)
+				}
+				var saved model.Peer
+				mustNoError(t, db.Where("row_id = ?", peer.RowId).First(&saved).Error)
+				if saved.Guid == nil || *saved.Guid != existingGuid ||
+					saved.AssignmentState != model.PeerAssignmentStateUnverified {
+					t.Fatalf("peer projection rewritten on an install already at %d: %+v", seedVersion, saved)
+				}
+				if !dataMigrationRecorded(t, db, service.PeerProjectionCompletedMarker) {
+					t.Fatalf("an install already at %d did not record completion", seedVersion)
+				}
+			})
+		}
+	})
+
+	t.Run("fresh empty install completes trivially", func(t *testing.T) {
+		source := &fakePeerRegistrationSource{err: errors.New("must not be called")}
+		usePeerProjectionSource(t, source)
+
+		// The true fresh-install path needs the full process initialization
+		// (the first migration creates the default groups and admin), so use
+		// the isolated startup helper rather than a bare in-memory seed.
+		global.ConfigPath = prepareIsolatedStartup(t, nil)
+		mustNoError(t, InitGlobal(false))
+		mustNoError(t, runPeerProjectionStartupMigration(global.DB, time.Second, time.Millisecond))
+
+		if source.calls != 0 {
+			t.Fatalf("registration source called %d times for an empty peer table", source.calls)
+		}
+		if !dataMigrationRecorded(t, global.DB, service.PeerProjectionCompletedMarker) {
+			t.Fatal("a fresh install did not record completion")
+		}
+	})
 }
