@@ -23,12 +23,13 @@ fn main() -> ResultType<()> {
         }
     }
     // CLI values win over the .env file and the environment, like hbbs
-    // init_args. The clap ids map to the documented environment names
-    // (hbbr-metrics-port -> HBBR_METRICS_PORT, metrics-addr -> METRICS_ADDR),
-    // so both sources resolve through one path.
+    // init_args. The clap ids map to the canonical hyphenated environment
+    // names (hbbr-metrics-port -> HBBR-METRICS-PORT, metrics-addr ->
+    // METRICS-ADDR), which resolution checks before the underscore aliases,
+    // so a CLI value cannot be overridden by an alias spelling.
     for name in ["hbbr-metrics-port", "metrics-addr"] {
         if let Some(value) = matches.get_one::<String>(name) {
-            std::env::set_var(name.to_uppercase().replace('-', "_"), value);
+            std::env::set_var(name.to_uppercase().replace('_', "-"), value);
         }
     }
     // The ID server maps CLI arguments to the environment in init_args; keep

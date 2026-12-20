@@ -73,8 +73,13 @@ impl Gauge {
         self.0.load(Ordering::Relaxed)
     }
 
+    /// Count one more active item.
+    pub fn inc(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Count one less active item, saturating at zero.
-    fn dec(&self) {
+    pub fn dec(&self) {
         let _ = self
             .0
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {

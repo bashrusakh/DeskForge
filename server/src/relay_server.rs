@@ -1,5 +1,5 @@
 use crate::common::{
-    forwarded_client_addr, get_arg, parse_trusted_proxies, with_write_stall_timeout,
+    forwarded_client_addr, get_arg, get_arg_or, parse_trusted_proxies, with_write_stall_timeout,
     CONSOLE_WRITE_STALL_TIMEOUT,
 };
 use async_speed_limit::Limiter;
@@ -59,23 +59,20 @@ const DEFAULT_MAX_RELAY_CONNECTIONS: usize = 4096;
 // to finish pairs whose session slots have already been reserved.
 const MAX_RELAY_HANDSHAKES: usize = 128;
 
-/// A handshake slot that refreshes the exported gauge when released.
+/// A handshake slot that maintains the exported gauge atomically.
 ///
 /// The slot is dropped once the relay request is registered, long before a
 /// session ends, so the gauge cannot be updated only when the task finishes.
+/// Increments and decrements avoid a read-then-store race between concurrent
+/// tasks; the gauge is initialized to the full permit count at startup.
 struct HandshakePermit {
-    semaphore: Arc<Semaphore>,
     permit: Option<OwnedSemaphorePermit>,
 }
 
 impl HandshakePermit {
-    fn new(semaphore: Arc<Semaphore>, permit: OwnedSemaphorePermit) -> Self {
-        metrics::METRICS
-            .hbbr
-            .handshake_slots_available
-            .set(semaphore.available_permits() as u64);
+    fn new(permit: OwnedSemaphorePermit) -> Self {
+        metrics::METRICS.hbbr.handshake_slots_available.dec();
         Self {
-            semaphore,
             permit: Some(permit),
         }
     }
@@ -84,10 +81,7 @@ impl HandshakePermit {
 impl Drop for HandshakePermit {
     fn drop(&mut self) {
         drop(self.permit.take());
-        metrics::METRICS
-            .hbbr
-            .handshake_slots_available
-            .set(self.semaphore.available_permits() as u64);
+        metrics::METRICS.hbbr.handshake_slots_available.inc();
     }
 }
 
@@ -286,8 +280,8 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     log::info!("MAX_RELAY_CONNECTIONS={max_connections}");
     let metrics_config = metrics::MetricsConfig::parse(
         "HBBR_METRICS_PORT",
-        &std::env::var("HBBR_METRICS_PORT").unwrap_or_default(),
-        &std::env::var("METRICS_ADDR").unwrap_or_default(),
+        &get_arg_or("hbbr-metrics-port", String::new()),
+        &get_arg_or("metrics-addr", String::new()),
     )?;
     // Fail before opening listeners on an invalid proxy list. Entries are IP
     // addresses or CIDR networks; empty trusts no peer.
@@ -657,7 +651,7 @@ async fn handle_connection(
         metrics::METRICS.hbbr.rejections_total.inc();
         return;
     };
-    let handshake = HandshakePermit::new(handshakes.clone(), handshake);
+    let handshake = HandshakePermit::new(handshake);
     let key = key.to_owned();
     let limiter = limiter.clone();
     let sessions = sessions.clone();
@@ -802,7 +796,7 @@ async fn make_pair_(
                     // leaving it unpaired until its timeout.
                     let token = PEER_SEQ.fetch_add(1, Ordering::Relaxed);
                     let (paired_tx, paired_rx) = oneshot::channel();
-                    let (registration, waiting) = {
+                    let registration = {
                         let mut peers = PEERS.lock().await;
                         let registration =
                             register_peer(&mut *peers, &rf.uuid, stream, token, |stream| {
@@ -820,9 +814,11 @@ async fn make_pair_(
                                         )
                                     })
                             });
-                        (registration, peers.len())
+                        // Store under the same lock that produced the length so
+                        // concurrent tasks cannot overwrite it out of order.
+                        metrics::METRICS.hbbr.waiting_peers.set(peers.len() as u64);
+                        registration
                     };
-                    metrics::METRICS.hbbr.waiting_peers.set(waiting as u64);
                     drop(handshake);
                     match registration {
                         PeerRegistration::Paired((mut peer, _permit, paired), mut stream) => {
@@ -1272,10 +1268,7 @@ mod tests {
     }
 
     fn handshake(handshakes: &Arc<Semaphore>) -> HandshakePermit {
-        HandshakePermit::new(
-            handshakes.clone(),
-            handshakes.clone().try_acquire_owned().unwrap(),
-        )
+        HandshakePermit::new(handshakes.clone().try_acquire_owned().unwrap())
     }
 
     struct EnvGuard {
