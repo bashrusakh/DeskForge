@@ -12,6 +12,7 @@ Follow [PROJECT_RULES.md](rules/PROJECT_RULES.md) for all contributions and [CON
 - env-var table → [`.env.example`](.env.example); env semantics → [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 - monorepo layout → [AGENTS.md](AGENTS.md)
 - schema/migration and dispatch contract → [API README](api/README.md); client builds → [Client Builder](github-build/README.md)
+- client ref and release lifecycle → [Client workflow lifecycle](docs/CLIENT-WORKFLOWS.md)
 - fork maintenance → [docs/FORKS-AND-PINS.md](docs/FORKS-AND-PINS.md); pin and patch record → [`libs/hbb_common/UPSTREAM.md`](libs/hbb_common/UPSTREAM.md)
 
 ## Branch Model

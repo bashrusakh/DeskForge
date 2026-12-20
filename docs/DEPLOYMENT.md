@@ -149,6 +149,64 @@ Compose files used for deployment; restarting a container does not reload
 or INI value. To roll back, set `REQUIRE_KX_V1=N` and restart; older clients
 can then connect again. Removing the setting restores the default `Y`.
 
+### Trusted proxy headers
+
+HBBS and HBBR accept `X-Real-IP` (then `X-Forwarded-For`) on WebSocket
+connections only when the connecting peer is a configured trusted proxy. Any
+client can send those headers, so an unlisted peer keeps its real address
+instead of claiming another one. When the peer matches, the header replaces
+only the IP; the connection port is retained.
+
+`TRUSTED_PROXIES` is a comma-separated list of proxy IP addresses or CIDR
+networks, for example `127.0.0.1` or `10.0.0.0/8`. Items are trimmed and empty
+items are ignored; unset or empty (the option's default) trusts no proxy, so the
+headers are ignored everywhere. Invalid entries, and networks with prefix
+length 0 (`0.0.0.0/0`, `::/0`), abort native startup instead of silently
+trusting nothing or everything. IPv4-mapped IPv6 peers and entries match their
+IPv4 form. HBBS and HBBR log the effective list at startup.
+
+Header handling is otherwise unchanged: `X-Real-IP` wins over
+`X-Forwarded-For`, and the selected value must parse as a single IP address;
+otherwise the peer address is kept. Configure only proxies that overwrite
+these headers correctly. A proxy that appends a comma-separated
+`X-Forwarded-For` chain should set `X-Real-IP` or overwrite the header instead.
+
+Deployments using the bundled same-origin WebSocket gateway reach HBBS/HBBR
+from loopback and forward the client address in `X-Real-IP`; the bundled
+deployment template therefore sets `TRUSTED_PROXIES=127.0.0.1` to preserve
+real client addresses. The Go API resolves that address first, according to
+`RUSTDESK_API_GIN_TRUST_PROXY`. Deployments with another proxy in front of the
+native WebSocket ports must add its actual IPs/CIDRs. Existing reverse-proxy
+deployments that relied on the previously unconditional headers must configure
+this list after upgrading.
+
+Precedence follows the other native options: an explicit CLI value
+(`--trusted-proxies`) and, for HBBS, an INI value win over the environment. In
+the environment, the hyphenated `TRUSTED-PROXIES` name wins over the
+`TRUSTED_PROXIES` alias. For the bundled Compose deployment, change `.env` and
+run `docker compose up -d`; direct binary deployments restart HBBS/HBBR.
+
+### Per-IP registration limits
+
+HBBS bounds key registrations per source IP. `MAX_REGISTER_BURST_PER_IP`
+(default 30) is the number of consecutive registrations allowed without a
+60-second pause, and `MAX_NEW_IDS_PER_IP` (default 300) is the number of
+distinct IDs allowed within a day. A request beyond either limit is answered
+`TOO_FREQUENT`; the ID limit refuses only new IDs, so IDs already registered
+from that IP keep working. The defaults match the values HBBS previously
+hard-coded. Raise them when many machines
+share one public IP, such as an office behind NAT or a test floor that boots
+hundreds of machines.
+
+Both settings take positive integers. Unset or empty keeps the default, while
+an invalid explicit value aborts HBBS startup instead of silently falling back.
+They are read at startup from the environment or an INI file, with the same
+precedence as the other native options: the hyphenated `MAX-REGISTER-BURST-PER-IP`
+/ `MAX-NEW-IDS-PER-IP` names win over the documented underscore spellings. The
+loopback console's `ip-blocker <ip> [-]` command shows or clears one IP's
+tracked state. For the bundled Compose deployment, change `.env` and run
+`docker compose up -d`; direct binary deployments restart HBBS.
+
 ### Logging
 
 The Go API writes standard slog text records with a timestamp including
@@ -549,7 +607,8 @@ the previous image. Do not assume the previous binary can read a newer schema.
 ## Client Builder
 
 See [Client Builder](../github-build/README.md) for GitHub setup, workflow
-approval, first build and downloads.
+approval, first build and downloads. The [Client workflow lifecycle](CLIENT-WORKFLOWS.md)
+defines source/workflow tag roles, release preparation and the approval sequence.
 
 ## Moving an existing installation
 

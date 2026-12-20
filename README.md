@@ -64,7 +64,9 @@ The same builder also produces a QuickSupport-style support client (the TeamView
 | Windows x64 | ✅ Available |
 | Linux x64 | ✅ Available |
 
-Builds use your own compatible RustDesk fork, approved protected and signed workflow tags, and matching client source and asset versions.
+Builds use your own compatible RustDesk fork, approved protected and signed workflow
+tags, and matching client source and asset versions. See the
+[Client workflow lifecycle](docs/CLIENT-WORKFLOWS.md) for the ref and release roles.
 
 📖 [Configure your Client Builder](github-build/README.md)
 

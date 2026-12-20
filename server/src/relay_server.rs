@@ -1,4 +1,8 @@
 use crate::command_line::{parse_relay_command_bytes, RelayCommand};
+use crate::common::{
+    forwarded_client_addr, get_arg, parse_trusted_proxies, with_write_stall_timeout,
+    write_console_reply,
+};
 use async_speed_limit::Limiter;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -20,6 +24,7 @@ use hbb_common::{
     },
     ResultType,
 };
+use ipnetwork::IpNetwork;
 use libsodium_rs::crypto_sign as sign;
 use std::{
     collections::{hash_map::Entry, HashMap, HashSet},
@@ -33,7 +38,6 @@ use std::{
     },
     time::Instant,
 };
-use tokio_io_timeout::TimeoutWriter;
 use tokio_tungstenite::tungstenite;
 
 type Usage = (usize, usize, usize, usize);
@@ -46,20 +50,14 @@ type WaitingPeer = (
 // Match the upstream pre-pair TCP request limit. Active sessions retain the
 // original framing and payload limits, including mixed TCP/WS sessions.
 const MAX_RELAY_REQUEST_LEN: usize = 128 << 10;
+// Paired framed legs keep a session bound instead of lifting the decoder to
+// usize::MAX. 64 MiB matches the WebSocket message cap (tungstenite default).
+const MAX_RELAY_SESSION_LEN: usize = 64 << 20;
 const RELAY_WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_MAX_RELAY_CONNECTIONS: usize = 4096;
 // Match the native listener backlog. Handshakes must have independent capacity
 // to finish pairs whose session slots have already been reserved.
 const MAX_RELAY_HANDSHAKES: usize = 128;
-
-fn with_write_stall_timeout<S: AsyncWrite>(
-    stream: S,
-    duration: Duration,
-) -> Pin<Box<TimeoutWriter<S>>> {
-    let mut stream = TimeoutWriter::new(stream);
-    stream.set_timeout(Some(duration));
-    Box::pin(stream)
-}
 
 fn parse_max_relay_connections(value: &str) -> ResultType<usize> {
     match value.parse::<usize>() {
@@ -365,6 +363,10 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
     let sessions = Arc::new(Semaphore::new(max_connections));
     let handshakes = Arc::new(Semaphore::new(max_connections.min(MAX_RELAY_HANDSHAKES)));
     log::info!("MAX_RELAY_CONNECTIONS={max_connections}");
+    // Fail before opening listeners on an invalid proxy list. Entries are IP
+    // addresses or CIDR networks; empty trusts no peer.
+    let trusted_proxies = Arc::new(parse_trusted_proxies(&get_arg("trusted-proxies"))?);
+    log::info!("TRUSTED_PROXIES: {:?}", trusted_proxies);
     let key = get_server_sk(key)?;
     check_params();
     let limiter = <Limiter>::new(TOTAL_BANDWIDTH.load(Ordering::SeqCst) as _);
@@ -419,6 +421,7 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
                 limiter.clone(),
                 &handshakes,
                 &sessions,
+                &trusted_proxies,
             )
             .await;
         }
@@ -705,6 +708,7 @@ async fn io_loop(
     limiter: Limiter,
     handshakes: &Arc<Semaphore>,
     sessions: &Arc<Semaphore>,
+    trusted_proxies: &Arc<Vec<IpNetwork>>,
 ) {
     loop {
         tokio::select! {
@@ -712,7 +716,7 @@ async fn io_loop(
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
-                        handle_connection(stream, addr, &limiter, key, false, handshakes, sessions).await;
+                        handle_connection(stream, addr, &limiter, key, false, handshakes, sessions, trusted_proxies).await;
                     }
                     Err(err) => {
                        log::error!("listener.accept failed: {}", err);
@@ -724,7 +728,7 @@ async fn io_loop(
                 match res {
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
-                        handle_connection(stream, addr, &limiter, key, true, handshakes, sessions).await;
+                        handle_connection(stream, addr, &limiter, key, true, handshakes, sessions, trusted_proxies).await;
                     }
                     Err(err) => {
                        log::error!("listener2.accept failed: {}", err);
@@ -744,6 +748,7 @@ async fn handle_connection(
     ws: bool,
     handshakes: &Arc<Semaphore>,
     sessions: &Arc<Semaphore>,
+    trusted_proxies: &Arc<Vec<IpNetwork>>,
 ) {
     let peer_addr = hbb_common::try_into_v4(addr);
     if !ws && peer_addr.ip().is_loopback() {
@@ -753,7 +758,7 @@ async fn handle_connection(
             let mut buffer = [0; 1024];
             if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
                 let res = check_cmd(&buffer[..n], limiter, true).await;
-                if let Err(e) = stream.write_all(res.as_bytes()).await {
+                if let Err(e) = write_console_reply(stream, res.as_bytes()).await {
                     log::warn!("Failed to write relay command response: {}", e);
                 }
             }
@@ -773,8 +778,21 @@ async fn handle_connection(
     let key = key.to_owned();
     let limiter = limiter.clone();
     let sessions = sessions.clone();
+    let trusted_proxies = trusted_proxies.clone();
     tokio::spawn(async move {
-        allow_err!(make_pair(stream, addr, &key, limiter, ws, handshake, sessions).await);
+        allow_err!(
+            make_pair(
+                stream,
+                addr,
+                &key,
+                limiter,
+                ws,
+                handshake,
+                sessions,
+                trusted_proxies
+            )
+            .await
+        );
     });
 }
 
@@ -829,19 +847,13 @@ async fn make_pair(
     ws: bool,
     handshake: OwnedSemaphorePermit,
     sessions: Arc<Semaphore>,
+    trusted_proxies: Arc<Vec<IpNetwork>>,
 ) -> ResultType<()> {
     let stream = with_write_stall_timeout(stream, RELAY_WRITE_STALL_TIMEOUT);
     if ws {
         use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
         let callback = |req: &Request, response: Response| {
-            let headers = req.headers();
-            let real_ip = headers
-                .get("X-Real-IP")
-                .or_else(|| headers.get("X-Forwarded-For"))
-                .and_then(|header_value| header_value.to_str().ok());
-            if let Some(ip) = real_ip.and_then(|ip| ip.parse().ok()) {
-                addr.set_ip(ip);
-            }
+            addr = forwarded_client_addr(addr, req.headers(), &trusted_proxies);
             Ok(response)
         };
         let ws_stream = crate::common::accept_websocket(
@@ -953,8 +965,8 @@ async fn make_pair_(
                     match registration {
                         PeerRegistration::Paired((mut peer, _permit, paired), mut stream) => {
                             let _ = paired.send(());
-                            peer.set_max_packet_length(usize::MAX);
-                            stream.set_max_packet_length(usize::MAX);
+                            peer.set_max_packet_length(MAX_RELAY_SESSION_LEN);
+                            stream.set_max_packet_length(MAX_RELAY_SESSION_LEN);
                             log::debug!("Relayrequest {} from {} got paired", rf.uuid, addr);
                             let id = format!("{}:{}", addr.ip(), addr.port());
                             USAGE.write().await.insert(id.clone(), Default::default());
@@ -1635,7 +1647,71 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_tcp_registration_limit_is_lifted_for_session() {
+    async fn console_reply_write_times_out_for_stalled_client() {
+        // A reply far larger than the socket buffers, with a client that never
+        // reads: the handler must give up at the console deadline and close.
+        let prefix = format!("console-stall-{}", uuid::Uuid::new_v4());
+        {
+            let mut usage = USAGE.write().await;
+            for i in 0..60_000 {
+                usage.insert(
+                    format!("{prefix}-{i:06}-{}", "x".repeat(200)),
+                    (1000, i, 1, 1),
+                );
+            }
+        }
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let expected = check_cmd(b"usage", limiter.clone(), false).await.len();
+        assert!(expected > 8 << 20);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        let mut client = socket.connect(addr).await.unwrap();
+        let (stream, peer_addr) = listener.accept().await.unwrap();
+        let handshakes = Arc::new(Semaphore::new(1));
+        let sessions = Arc::new(Semaphore::new(1));
+        handle_connection(
+            stream,
+            peer_addr,
+            &limiter,
+            "",
+            false,
+            &handshakes,
+            &sessions,
+            &Default::default(),
+        )
+        .await;
+        client.write_all(b"usage").await.unwrap();
+        // Do not read: let the write deadline expire.
+        tokio::time::sleep(crate::common::CONSOLE_WRITE_STALL_TIMEOUT + Duration::from_secs(1))
+            .await;
+
+        let mut received = 0;
+        let mut buf = [0u8; 64 << 10];
+        let closed = timeout(5000, async {
+            loop {
+                match client.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => received += n,
+                }
+            }
+        })
+        .await;
+        assert!(
+            closed.is_ok(),
+            "console connection did not close after the deadline"
+        );
+        assert!(
+            received < expected,
+            "console reply completed despite the stalled client: {received} >= {expected}"
+        );
+        USAGE.write().await.retain(|id, _| !id.starts_with(&prefix));
+    }
+
+    #[tokio::test]
+    async fn relay_tcp_session_bound_replaces_registration_limit() {
         use hbb_common::{bytes_codec::BytesCodec, tokio_util::codec::Encoder};
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1655,7 +1731,9 @@ mod tests {
         sent.unwrap();
         assert_eq!(received.unwrap().unwrap().len(), MAX_RELAY_REQUEST_LEN);
 
-        stream.set_max_packet_length(usize::MAX);
+        // The session bound is above the registration limit, but it is a real
+        // cap: a frame larger than the request limit still passes...
+        stream.set_max_packet_length(MAX_RELAY_SESSION_LEN);
         frame.clear();
         BytesCodec::new()
             .encode(Bytes::from(vec![0; MAX_RELAY_REQUEST_LEN + 1]), &mut frame)
@@ -1663,6 +1741,113 @@ mod tests {
         let (sent, received) = tokio::join!(client.write_all(&frame), stream.recv());
         sent.unwrap();
         assert_eq!(received.unwrap().unwrap().len(), MAX_RELAY_REQUEST_LEN + 1);
+
+        // ...while a header above it is refused before the payload is read.
+        let (header, len) = BytesCodec::encode_header(MAX_RELAY_SESSION_LEN + 1).unwrap();
+        client.write_all(&header[..len]).await.unwrap();
+        assert!(timeout(1000, stream.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn relay_pair_rejects_oversized_framed_header() {
+        use hbb_common::bytes_codec::BytesCodec;
+
+        let slots = Arc::new(Semaphore::new(2));
+        let handshakes = Arc::new(Semaphore::new(2));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let uuid = uuid::Uuid::new_v4().to_string();
+        // Both legs need a live HBBS grant for this uuid; issue it through the
+        // real relay command path, as HBBS would before forwarding.
+        grant(&uuid, [0u8; 16], 0).await;
+        let mut request = RendezvousMessage::new();
+        request.set_request_relay(RequestRelay {
+            uuid: uuid.clone(),
+            ..Default::default()
+        });
+
+        // First leg waits for its partner.
+        let mut tcp = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let first = tokio::spawn(make_pair(
+            socket,
+            peer_addr,
+            "",
+            limiter.clone(),
+            false,
+            handshakes.clone().try_acquire_owned().unwrap(),
+            slots.clone(),
+            Default::default(),
+        ));
+        tcp.send(&request).await.unwrap();
+        timeout(5000, async {
+            while !PEERS.lock().await.contains_key(&uuid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // Second leg is a WebSocket, so the pair stays framed: raw forwarding
+        // applies only when both legs are plain TCP.
+        let ws = TcpStream::connect(addr).await.unwrap();
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let second = tokio::spawn(make_pair(
+            socket,
+            peer_addr,
+            "",
+            limiter,
+            true,
+            handshakes.clone().try_acquire_owned().unwrap(),
+            slots.clone(),
+            Default::default(),
+        ));
+        let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/", ws)
+            .await
+            .unwrap();
+        ws.send(tungstenite::Message::Binary(
+            request.write_to_bytes().unwrap().into(),
+        ))
+        .await
+        .unwrap();
+        timeout(5000, async {
+            while PEERS.lock().await.contains_key(&uuid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // Declare a frame above the session bound without sending its payload.
+        let (header, len) = BytesCodec::encode_header(MAX_RELAY_SESSION_LEN + 1).unwrap();
+        tcp.get_mut().write_all(&header[..len]).await.unwrap();
+
+        // The framed leg refuses the header and tears the pair down instead of
+        // waiting for the payload; nothing reaches the WebSocket peer.
+        let closed = timeout(5000, async {
+            loop {
+                match ws.next().await {
+                    Some(Ok(tungstenite::Message::Binary(_))) => {
+                        panic!("oversized frame was forwarded")
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) | None => break,
+                }
+            }
+        })
+        .await;
+        assert!(
+            closed.is_ok(),
+            "relay pair stayed open after an oversized frame header"
+        );
+        timeout(5000, first).await.unwrap().unwrap().unwrap();
+        timeout(5000, second).await.unwrap().unwrap().unwrap();
+        assert_eq!(slots.available_permits(), 2);
     }
 
     #[tokio::test]
@@ -1682,6 +1867,7 @@ mod tests {
             false,
             handshakes.clone().try_acquire_owned().unwrap(),
             slots.clone(),
+            Default::default(),
         ));
         let mut tcp = FramedStream::from(tcp, addr);
         let mut request = RendezvousMessage::new();
@@ -1714,6 +1900,7 @@ mod tests {
             false,
             handshakes.clone().try_acquire_owned().unwrap(),
             slots.clone(),
+            Default::default(),
         ));
         let mut unrelated_request = RendezvousMessage::new();
         unrelated_request.set_request_relay(RequestRelay {
@@ -1738,6 +1925,7 @@ mod tests {
             true,
             handshakes.clone().try_acquire_owned().unwrap(),
             slots.clone(),
+            Default::default(),
         ));
         let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/", ws)
             .await
@@ -1804,6 +1992,7 @@ mod tests {
             false,
             handshakes.clone().try_acquire_owned().unwrap(),
             sessions.clone(),
+            Default::default(),
         ));
         first.send(&request).await.unwrap();
         first.set_raw();
@@ -1822,6 +2011,7 @@ mod tests {
             false,
             handshakes.clone().try_acquire_owned().unwrap(),
             sessions.clone(),
+            Default::default(),
         ));
         second.send(&request).await.unwrap();
         second.set_raw();
@@ -2795,6 +2985,122 @@ mod tests {
             Some(Ok(tungstenite::Message::Close(None)))
         ));
         timeout(5000, task).await.unwrap().unwrap().unwrap();
+    }
+
+    /// Pair two WebSocket relay clients through `make_pair` and return the
+    /// `USAGE` id recorded for the second (pairing) connection.
+    ///
+    /// The synthetic peer address carries a distinct port per connection so
+    /// the recorded id shows which IP the relay actually used.
+    async fn paired_usage_id(
+        peer: SocketAddr,
+        header: Option<&str>,
+        trusted_proxies: Vec<IpNetwork>,
+    ) -> String {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+        let trusted_proxies = Arc::new(trusted_proxies);
+        let sessions = Arc::new(Semaphore::new(4));
+        let handshakes = Arc::new(Semaphore::new(4));
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let uuid = uuid::Uuid::new_v4().to_string();
+        // Both legs need a live HBBS grant for this uuid; issue it through the
+        // real relay command path, as HBBS would before forwarding.
+        grant(&uuid, [0u8; 16], 0).await;
+        let mut tasks = Vec::new();
+        let mut clients = Vec::new();
+        for (index, header) in [None, header].into_iter().enumerate() {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (server, _) = listener.accept().await.unwrap();
+            let permit = handshakes.clone().try_acquire_owned().unwrap();
+            let peer = SocketAddr::new(peer.ip(), peer.port() + index as u16);
+            let trusted = trusted_proxies.clone();
+            let sessions = sessions.clone();
+            let limiter = limiter.clone();
+            let uuid = uuid.clone();
+            tasks.push(tokio::spawn(async move {
+                make_pair(server, peer, "", limiter, true, permit, sessions, trusted)
+                    .await
+                    .unwrap();
+            }));
+            let mut request = "ws://localhost/".into_client_request().unwrap();
+            if let Some(header) = header {
+                request
+                    .headers_mut()
+                    .insert("X-Real-IP", header.parse().unwrap());
+            }
+            let (mut ws, _) = tokio_tungstenite::client_async(request, client)
+                .await
+                .unwrap();
+            let mut msg = RendezvousMessage::new();
+            msg.set_request_relay(RequestRelay {
+                uuid: uuid.clone(),
+                ..Default::default()
+            });
+            ws.send(tungstenite::Message::Binary(
+                msg.write_to_bytes().unwrap().into(),
+            ))
+            .await
+            .unwrap();
+            clients.push(ws);
+            if index == 0 {
+                // The second leg only pairs with the first if the first is
+                // already waiting; otherwise it would wait itself and the
+                // pairing address would be reversed.
+                timeout(5000, async {
+                    while !PEERS.lock().await.contains_key(&uuid) {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap();
+            }
+        }
+        // The pairing connection records its resolved address in USAGE.
+        let port = peer.port() + 1;
+        let id = timeout(5000, async {
+            loop {
+                if let Some(id) = USAGE
+                    .read()
+                    .await
+                    .keys()
+                    .find(|id| id.ends_with(&format!(":{port}")))
+                    .cloned()
+                {
+                    break id;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("relay pair did not start");
+        drop(clients);
+        for task in tasks {
+            timeout(5000, task).await.unwrap().unwrap();
+        }
+        id
+    }
+
+    #[tokio::test]
+    async fn ws_forwarded_header_is_ignored_from_untrusted_peer() {
+        let peer: SocketAddr = "192.0.2.10:41001".parse().unwrap();
+        assert_eq!(
+            paired_usage_id(peer, Some("203.0.113.9"), Vec::new()).await,
+            "192.0.2.10:41002"
+        );
+    }
+
+    #[tokio::test]
+    async fn ws_forwarded_header_is_honored_from_trusted_proxy() {
+        let peer: SocketAddr = "192.0.2.10:42001".parse().unwrap();
+        let trusted = parse_trusted_proxies("192.0.2.0/24").unwrap();
+        assert_eq!(
+            paired_usage_id(peer, Some("203.0.113.9"), trusted).await,
+            "203.0.113.9:42002"
+        );
     }
 
     #[test]

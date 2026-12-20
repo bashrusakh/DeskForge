@@ -14,12 +14,8 @@ result to your server.
 
 Use a fork of [the DeskForge-compatible RustDesk client](https://github.com/bashrusakh/rustdesk),
 not an unmodified upstream RustDesk repository. Enable Actions in your fork.
-
-The fork needs compatible build workflows (`rustqs-windows.yml`, `rustqs-linux.yml`
-and their reusable workflows) under `.github/workflows/`, a protected signed workflow
-tag, and a client source tag with a matching `offline-assets-<version>` release.
-If these refs or release assets are missing, prepare them as described in
-[Maintaining the build repository](#maintaining-the-build-repository).
+Prepare the platform workflows and their refs/releases using the
+[Client workflow lifecycle](../docs/CLIENT-WORKFLOWS.md).
 
 Create a fine-grained GitHub personal access token for **your client fork only**:
 
@@ -43,7 +39,8 @@ not because DeskForge changes rulesets. Keep the token private.
 4. Click **Generate new key** if a payload key has not been configured.
    Click **Push to GitHub Secrets** to synchronize it as `WORKFLOW_PAYLOAD_KEY`.
 5. Click **Test connection**. Select a verified workflow tag from the workflow approval
-   section and approve it. A branch name or raw commit SHA is not a valid build selector.
+   section and approve it. The [lifecycle guide](../docs/CLIENT-WORKFLOWS.md) explains
+   the required tag protection and why branch names or raw commit SHAs are not selectors.
 
 The payload key and the server's database encryption key are different secrets.
 The optional **Trigger test build** starts a real Windows Actions run and consumes build minutes;
@@ -69,9 +66,9 @@ Built executables may contain configured access credentials; distribute them
 only to intended recipients. GitHub artifacts and downloaded ZIP archives are
 not digital signatures.
 
-Version choices come from matching source tags and asset releases in your configured
-repository, not from its current default-branch version. A workflow tag selects
-the build machinery; the client version selects the client source and assets.
+Version choices use source tags and matching offline-assets releases in your configured
+repository, not the current default-branch version. See the
+[Client workflow lifecycle](../docs/CLIENT-WORKFLOWS.md) for each ref's role.
 
 For local branding uploads referenced by the build, configure the public API origin
 (`RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER`) so GitHub runners can reach it.
@@ -82,16 +79,19 @@ See [Deployment](../docs/DEPLOYMENT.md#environment-notes).
 | Problem | Check |
 | --- | --- |
 | Cannot save GitHub settings | `SECRET_ENCRYPTION_KEY`, repository name and PAT |
-| No workflow tags / approval rejected | Signed annotated tag, workflow files and active tag protection |
-| No client versions | Matching source tags and complete asset releases; allow up to five minutes for catalog refresh |
+| GitHub repository field is empty | Configure the client repository (`owner/name`) and PAT in **GitHub Build** before loading versions |
+| Configured repository has no saved PAT | Save the fine-grained PAT in **GitHub Build** to enable workflow-tag approval; then explicitly approve an eligible tag if no current approval is available |
+| Configured repository has no approved workflow tag | Select and explicitly approve an eligible signed, protected tag in **GitHub Build**; if none is listed, check its signature/protection and the default-branch/tagged-workflow readiness in the lifecycle guide |
+| Version catalog reports missing or stale approval, but the status badge says **Approved** | The badge reflects stored approval metadata, not a live provider check. Save the fine-grained PAT if it is missing, reload **GitHub Build**, select an eligible tag and explicitly click **Approve** again |
+| No client versions after approval | Check matching source tags and `offline-assets-<version>` releases, including all required files and provider digests, in the configured repository; allow up to five minutes for catalog refresh |
 | Workflow fails to decrypt | Push the saved payload key to GitHub Secrets again |
 | Branding fetch fails | Public asset URL reachable from GitHub runners |
 | Build fails or download unavailable | Open the build log and corresponding Actions run; check the artifact and publication result |
 
 ## Maintaining the build repository
 
-See [Maintaining the build repository](../docs/FORKS-AND-PINS.md#maintaining-the-build-repository)
-for preparing signed workflow tags, source tags, protected refs and asset releases.
+See the [Client workflow lifecycle](../docs/CLIENT-WORKFLOWS.md) for preparing,
+protecting and approving workflow tags, source tags and asset releases.
 
 Technical API and approval contract: [API README](../api/README.md).
 Project fork and shared-library maintenance: [Maintaining the forks](../docs/FORKS-AND-PINS.md).

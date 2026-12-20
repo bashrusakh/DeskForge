@@ -26,12 +26,10 @@ and `.github/workflows/sync-upstream.yml` when resolving conflicts. Do not force
 2. Keep the `libs/hbb_common` submodule URL on the owned mirror. Fetch and check out the
    intended full commit SHA in the submodule, then stage the submodule gitlink and any
    changed `.gitmodules` entry. A tag name alone is not a source identity.
-3. Adapt and verify the fork's own workflows and required build assets. Publish new
-   client source/asset releases and a reviewed, protected, signed workflow tag using
-   the [build repository maintainer steps](#maintaining-the-build-repository).
-4. Never overwrite an already-published source or workflow tag. If an upstream tag
-   collides with an existing fork tag, record both commits and use a distinct name.
-5. Verify the supported platforms through DeskForge before distributing new clients.
+3. Adapt and review the fork's enabled client workflows and required build assets.
+   Use the [Client workflow lifecycle](CLIENT-WORKFLOWS.md) to publish, protect and
+   approve refs without replacing an existing source or workflow tag.
+4. Verify the supported platforms through DeskForge before distributing new clients.
    Review the [browser protocol](#updating-the-browser-protocol) when the supported
    native release changes.
 
@@ -77,49 +75,10 @@ moving upstream branch in a production build.
 
 ## Maintaining the build repository
 
-- Keep executable workflows in the client fork. Review the workflow version you intend
-  to trust; the workflow must declare `workflow_dispatch` and contain the
-  `# deskforge-workflow-identity-guard: v1` marker.
-- Publish a **signed annotated tag** (for example `workflow-v1.2.3`) pointing at that
-  reviewed workflow commit. GitHub must report the tag signature as verified and valid.
-  If importing an existing trusted signed tag, preserve the original tag object rather than re-creating it.
-  Do not reuse the same name for a branch. If using a configured Git signing key:
-  `git tag -s workflow-v1.2.3 <reviewed-commit>`, then
-  `git push origin refs/tags/workflow-v1.2.3`. Use a new tag for each workflow revision.
-- In the fork's GitHub Settings → Rules → Rulesets, create an active tag ruleset
-  matching the workflow tag(s), with **Restrict updates**, **Restrict deletions**,
-  and no bypass actors. The token must be subject to the rules. Select and approve
-  the new tag in DeskForge after publishing it.
-- Publish the client source tag and a matching `offline-assets-<version>` release
-  with these exact files (and provider SHA-256 digests):
-  `windows-x64-release.zip`, `usbmmidd_v2.zip`,
-  `rustdesk_printer_driver_v4-1.4.zip`, `printer_driver_adapter.zip`.
-  [Existing asset releases](https://github.com/bashrusakh/rustdesk/releases) show the
-  expected layout. Copy only trusted, version-matched assets into your own repository.
-  Releases are repository-specific: copying a Git tag alone does not copy its assets.
-- Validate a Windows and Linux build through DeskForge and test their outputs before
-  distributing them.
-
-### Import existing refs and assets
-
-From a local clone of your own client fork, with `origin` pointing at that fork and
-an authenticated `gh` CLI, the following example imports existing refs without changing
-the signed workflow tag. Replace `owner/rustdesk` with your fork. Choose matching, trusted versions; the values below are placeholders.
-
-```bash
-src=https://github.com/bashrusakh/rustdesk.git
-for tag in workflow-vX.Y.Z X.Y.Z offline-assets-X.Y.Z; do
-  git fetch "$src" "refs/tags/$tag:refs/tags/$tag" || exit 1
-  git push origin "refs/tags/$tag" || exit 1
-done
-
-gh release download offline-assets-X.Y.Z -R bashrusakh/rustdesk --pattern '*.zip' -D assets
-# Verify the downloaded files against the source release's digests before upload.
-gh release create offline-assets-X.Y.Z -R owner/rustdesk --verify-tag assets/*.zip
-```
-
-Apply the tag protection described above, then approve the workflow in DeskForge.
-Do not overwrite existing tags/releases; use this example only for missing refs/assets.
+Use the [Client workflow lifecycle](CLIENT-WORKFLOWS.md) as the single ref/release
+procedure. It covers the source and asset identities, exact-SHA workflow review,
+effective tag protection, preserving signed tag objects on import, DeskForge
+approval and Windows/Linux validation.
 
 The mirror covers the shared library, not the complete external build dependency inventory.
 
