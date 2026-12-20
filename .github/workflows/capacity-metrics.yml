@@ -114,6 +114,9 @@ jobs:
           LOG_DIR: ${{ runner.temp }}/capacity-metrics
         run: |
           set -uo pipefail
+          # The runner shell starts with -e; a criterion failure must not stop
+          # the remaining repetitions. Build errors are checked separately.
+          set +e
           if ! [[ "$RUNS" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::runs must be a positive integer"
             exit 1
@@ -151,8 +154,9 @@ jobs:
           for log in "$LOG_DIR"/rust-run-*.log; do
             run="${log##*rust-run-}"
             run="${run%.log}"
+            rc=$(sed -n 's/^run [0-9]* exit code: \([0-9]*\)$/\1/p' "$log" | tail -n 1)
             {
-              echo "### rust-load - ref $REF - run $run"
+              echo "### rust-load - ref $REF - run $run - exit ${rc:-unknown}"
               echo '```'
               section=$(awk '/^## Load harness results/{show=1; next} show' "$log")
               if [ -n "$section" ]; then
@@ -197,7 +201,8 @@ jobs:
           RUNS: ${{ inputs.runs || '5' }}
           LOG_DIR: ${{ runner.temp }}/capacity-metrics
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          set +e
           if ! [[ "$RUNS" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::runs must be a positive integer"
             exit 1
@@ -207,6 +212,11 @@ jobs:
           go test ./service -run '^$' -bench BenchmarkPeerProjection10k \
             -benchtime 1x -count "$RUNS" -timeout 30m 2>&1 \
             | tee "$LOG_DIR/go-run.log"
+          rc=${PIPESTATUS[0]}
+          echo "go-projection exit code: $rc" | tee -a "$LOG_DIR/go-run.log"
+          # Unlike the load harness bounds, a benchmark failure is a
+          # correctness signal, so keep the job's conclusion.
+          exit "$rc"
       - name: Upload go-projection log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -223,8 +233,9 @@ jobs:
           set -uo pipefail
           log="$LOG_DIR/go-run.log"
           [ -f "$log" ] || exit 0
+          rc=$(sed -n 's/^go-projection exit code: \([0-9]*\)$/\1/p' "$log" | tail -n 1)
           {
-            echo "### go-projection - ref $REF - BenchmarkPeerProjection10k"
+            echo "### go-projection - ref $REF - BenchmarkPeerProjection10k - exit ${rc:-unknown}"
             echo '```'
             grep -E '^(goos|goarch|pkg|cpu|Benchmark|PASS|FAIL|ok |exit status|--- FAIL)|_test\.go:' "$log" \
               || tail -n 50 "$log"
