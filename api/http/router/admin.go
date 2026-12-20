@@ -5,6 +5,7 @@ import (
 	"rustdesk-server/api/http/controller/admin"
 	"rustdesk-server/api/http/controller/admin/my"
 	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/model"
 )
 
 func Init(g *gin.Engine) {
@@ -37,6 +38,7 @@ func Init(g *gin.Engine) {
 	MyBind(adg)
 
 	RustdeskCmdBind(adg)
+	LicenseBind(adg)
 	DeviceGroupBind(adg)
 	AccessBind(adg)
 	CustomBuildBind(adg)
@@ -62,6 +64,20 @@ func RustdeskCmdBind(adg *gin.RouterGroup) {
 	rg.POST("/cmdUpdate", audit, cont.CmdUpdate)
 	rg.GET("/cmdAuditList", cont.CmdAuditList)
 }
+
+// LicenseBind exposes the commercial activation surface. Every route is
+// admin-only; the license is never a tariff feature itself, so no feature
+// guard runs here.
+func LicenseBind(adg *gin.RouterGroup) {
+	cont := &admin.License{}
+	rg := adg.Group("/license").Use(middleware.AdminPrivilege())
+	rg.GET("/status", cont.Status)
+	rg.POST("/import", cont.Import)
+	rg.POST("/profile", cont.Profile)
+	rg.POST("/revoke", cont.Revoke)
+	rg.POST("/reset-clock", cont.ResetClock)
+}
+
 func LoginBind(rg *gin.RouterGroup) {
 	cont := &admin.Login{}
 	rg.POST("/login", cont.Login)
@@ -100,7 +116,8 @@ func UserBind(rg *gin.RouterGroup) {
 		aR.POST("/updateCurrent", cont.UpdateCurrent)
 		aR.POST("/myOauth", cont.MyOauth)
 	}
-	aRP := rg.Group("/user").Use(middleware.AdminPrivilege())
+	// Directory administration is the multi-user feature.
+	aRP := rg.Group("/user").Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureMultiUser))
 	{
 		cont := &admin.User{}
 		aRP.GET("/list", cont.List)
@@ -115,7 +132,7 @@ func UserBind(rg *gin.RouterGroup) {
 }
 
 func GroupBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/group").Use(middleware.AdminPrivilege())
+	aR := rg.Group("/group").Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureDeviceGroups))
 	{
 		cont := &admin.Group{}
 		aR.GET("/list", cont.List)
@@ -127,7 +144,7 @@ func GroupBind(rg *gin.RouterGroup) {
 }
 
 func DeviceGroupBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/device_group").Use(middleware.AdminPrivilege())
+	aR := rg.Group("/device_group").Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureDeviceGroups))
 	{
 		cont := &admin.DeviceGroup{}
 		aR.GET("/list", cont.List)
@@ -173,7 +190,9 @@ func AddressBookBind(rg *gin.RouterGroup) {
 	aR := rg.Group("/address_book")
 	{
 		cont := &admin.AddressBook{}
-		aR.POST("/shareByWebClient", cont.ShareByWebClient)
+		// Sharing a peer through the web client is part of that commercial
+		// feature; the ordinary address-book routes below are separate.
+		aR.POST("/shareByWebClient", featureGuard(model.LicenseFeatureWebClient), cont.ShareByWebClient)
 
 		arp := aR.Use(middleware.AdminPrivilege())
 		arp.GET("/list", cont.List)
@@ -213,7 +232,7 @@ func OauthBind(rg *gin.RouterGroup) {
 		aR.POST("/unbind", cont.Unbind)
 		aR.GET("/info", cont.Info)
 	}
-	arp := aR.Use(middleware.AdminPrivilege())
+	arp := aR.Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureSSO))
 	{
 		cont := &admin.Oauth{}
 		arp.GET("/list", cont.List)
@@ -234,11 +253,11 @@ func LoginLogBind(rg *gin.RouterGroup) {
 }
 func AuditBind(rg *gin.RouterGroup) {
 	cont := &admin.Audit{}
-	aR := rg.Group("/audit_conn").Use(middleware.AdminPrivilege())
+	aR := rg.Group("/audit_conn").Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureAudit))
 	aR.GET("/list", cont.ConnList)
 	aR.POST("/delete", cont.ConnDelete)
 	aR.POST("/batchDelete", cont.BatchConnDelete)
-	afR := rg.Group("/audit_file").Use(middleware.AdminPrivilege())
+	afR := rg.Group("/audit_file").Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureAudit))
 	afR.GET("/list", cont.FileList)
 	afR.POST("/delete", cont.FileDelete)
 	afR.POST("/batchDelete", cont.BatchFileDelete)
@@ -254,7 +273,7 @@ func ServerAuditBind(rg *gin.RouterGroup) {
 	aR.POST("/batchDelete", cont.BatchDelete)
 }
 func AddressBookCollectionBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/address_book_collection").Use(middleware.AdminPrivilege())
+	aR := rg.Group("/address_book_collection").Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureAddressBook))
 	{
 		cont := &admin.AddressBookCollection{}
 		aR.GET("/list", cont.List)
@@ -266,7 +285,7 @@ func AddressBookCollectionBind(rg *gin.RouterGroup) {
 
 }
 func AddressBookCollectionRuleBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/address_book_collection_rule").Use(middleware.AdminPrivilege())
+	aR := rg.Group("/address_book_collection_rule").Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureAddressBook))
 	{
 		cont := &admin.AddressBookCollectionRule{}
 		aR.GET("/list", cont.List)
@@ -277,7 +296,7 @@ func AddressBookCollectionRuleBind(rg *gin.RouterGroup) {
 	}
 }
 func UserTokenBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/user_token").Use(middleware.AdminPrivilege())
+	aR := rg.Group("/user_token").Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureAPITokens))
 	cont := &admin.UserToken{}
 	aR.GET("/list", cont.List)
 	aR.POST("/delete", cont.Delete)
@@ -356,19 +375,22 @@ func MyBind(rg *gin.RouterGroup) {
 
 	{
 		cont := &my.AddressBookCollection{}
-		rg.GET("/my/address_book_collection/list", cont.List)
-		rg.POST("/my/address_book_collection/create", cont.Create)
-		rg.POST("/my/address_book_collection/update", cont.Update)
-		rg.POST("/my/address_book_collection/delete", cont.Delete)
+		myCollection := rg.Group("/my/address_book_collection").Use(featureGuard(model.LicenseFeatureAddressBook))
+		myCollection.GET("/list", cont.List)
+		myCollection.POST("/create", cont.Create)
+		myCollection.POST("/update", cont.Update)
+		myCollection.POST("/delete", cont.Delete)
 	}
 
 	{
 		cont := &my.AddressBookCollectionRule{}
-		rg.GET("/my/address_book_collection_rule/list", cont.List)
-		rg.POST("/my/address_book_collection_rule/create", cont.Create)
-		rg.POST("/my/address_book_collection_rule/update", cont.Update)
-		rg.POST("/my/address_book_collection_rule/delete", cont.Delete)
+		myRule := rg.Group("/my/address_book_collection_rule").Use(featureGuard(model.LicenseFeatureAddressBook))
+		myRule.GET("/list", cont.List)
+		myRule.POST("/create", cont.Create)
+		myRule.POST("/update", cont.Update)
+		myRule.POST("/delete", cont.Delete)
 	}
+
 	{
 		cont := &my.Peer{}
 		rg.GET("/my/peer/list", cont.List)
@@ -405,7 +427,7 @@ func ShareRecordBind(rg *gin.RouterGroup) {
 
 func CustomBuildBind(rg *gin.RouterGroup) {
 	cont := &admin.CustomBuild{}
-	aR := rg.Group("/custom_build").Use(middleware.AdminPrivilege())
+	aR := rg.Group("/custom_build").Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureCustomClientBuilder))
 	aR.GET("/list", cont.List)
 	aR.GET("/manifest/:id", cont.Manifest)
 	aR.GET("/download/:id", cont.DownloadByID)
@@ -417,7 +439,7 @@ func CustomBuildBind(rg *gin.RouterGroup) {
 
 func CustomPresetBind(rg *gin.RouterGroup) {
 	cont := &admin.CustomPreset{}
-	aR := rg.Group("/custom_preset").Use(middleware.AdminPrivilege())
+	aR := rg.Group("/custom_preset").Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureCustomClientBuilder))
 	aR.GET("/list", cont.List)
 	aR.GET("/detail/:id", cont.Detail)
 	aR.POST("/create", cont.Create)
@@ -427,7 +449,7 @@ func CustomPresetBind(rg *gin.RouterGroup) {
 
 func GithubBuildConfigBind(rg *gin.RouterGroup) {
 	cont := &admin.GithubBuildConfig{}
-	aR := rg.Group("/github_build_config").Use(middleware.AdminPrivilege())
+	aR := rg.Group("/github_build_config").Use(middleware.AdminPrivilege()).Use(featureGuard(model.LicenseFeatureCustomClientBuilder))
 	aR.GET("/get", cont.Get)
 	aR.POST("/save", cont.Save)
 	aR.GET("/workflow_tags", cont.WorkflowTags)

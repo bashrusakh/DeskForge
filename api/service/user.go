@@ -219,8 +219,11 @@ func (us *UserService) Create(u *model.User) error {
 			return err
 		}
 	}
-	res := DB.Create(u).Error
-	return res
+	// Quota applies only to the creation of a new account; login, updates
+	// and deletion of existing accounts are never blocked.
+	return license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
+		return DB.Create(u).Error
+	})
 }
 
 // Logout revokes only the presented token of this user. It never touches a
@@ -582,30 +585,37 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		}
 	}
 
-	tx := DB.Begin()
-	ut = &model.UserThird{}
-	ut.FromOauthUser(0, oauthUser, oauthType, op)
-	// The initial username should be formatted
-	username := us.formatUsername(oauthUser.Username)
-	usernameUnique := us.GenerateUsernameByOauth(username)
-	user := &model.User{
-		Username: usernameUnique,
-		GroupId:  AllService.GroupService.DefaultGroupId(),
-	}
-	oauthUser.ToUser(user, false)
-	if tx.Error != nil {
-		return tx.Error, nil
-	}
-	if err := tx.Create(user).Error; err != nil || user.Id == 0 {
-		tx.Rollback()
-		return errors.New("OauthRegisterFailed"), nil
-	}
-	ut.UserId = user.Id
-	if err := tx.Create(ut).Error; err != nil {
-		tx.Rollback()
-		return err, nil
-	}
-	if err := tx.Commit().Error; err != nil {
+	// A new SSO account is subject to the users quota; an existing account
+	// above still signs in normally. The check and the insert share the quota
+	// lock so two concurrent first logins cannot both pass it.
+	var user *model.User
+	err = license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
+		tx := DB.Begin()
+		ut = &model.UserThird{}
+		ut.FromOauthUser(0, oauthUser, oauthType, op)
+		// The initial username should be formatted
+		username := us.formatUsername(oauthUser.Username)
+		usernameUnique := us.GenerateUsernameByOauth(username)
+		user = &model.User{
+			Username: usernameUnique,
+			GroupId:  AllService.GroupService.DefaultGroupId(),
+		}
+		oauthUser.ToUser(user, false)
+		if tx.Error != nil {
+			return tx.Error
+		}
+		if err := tx.Create(user).Error; err != nil || user.Id == 0 {
+			tx.Rollback()
+			return errors.New("OauthRegisterFailed")
+		}
+		ut.UserId = user.Id
+		if err := tx.Create(ut).Error; err != nil {
+			tx.Rollback()
+			return err
+		}
+		return tx.Commit().Error
+	})
+	if err != nil {
 		return err, nil
 	}
 	return nil, user

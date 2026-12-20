@@ -101,10 +101,12 @@ func (ps *PeerService) ListChecked(page, pageSize uint, where func(tx *gorm.DB))
 	return res, nil
 }
 
-// Create
+// Create inserts a peer row, enforcing the quotas the row consumes (see
+// PeerQuotaNames). An unmanaged row consumes none.
 func (ps *PeerService) Create(u *model.Peer) error {
-	res := DB.Create(u).Error
-	return res
+	return license().WithQuotas(PeerQuotaNames(u.UserId, u.GroupId), func() error {
+		return DB.Create(u).Error
+	})
 }
 
 // peerAuditEntry snapshots a peer row for one server audit entry. The device id

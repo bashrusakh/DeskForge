@@ -87,18 +87,20 @@ func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 	return a
 }
 
-// Create
+// Create inserts one address-book entry under the address_book_entries quota.
 func (s *AddressBookService) Create(u *model.AddressBook) error {
-	stored, err := encryptedAddressBook(u)
-	if err != nil {
-		return err
-	}
-	if err := DB.Create(stored).Error; err != nil {
-		return errors.New("failed to create address book entry")
-	}
-	u.RowId = stored.RowId
-	u.TimeModel = stored.TimeModel
-	return nil
+	return license().WithQuotas([]string{model.LicenseQuotaAddressBookEntries}, func() error {
+		stored, err := encryptedAddressBook(u)
+		if err != nil {
+			return err
+		}
+		if err := DB.Create(stored).Error; err != nil {
+			return errors.New("failed to create address book entry")
+		}
+		u.RowId = stored.RowId
+		u.TimeModel = stored.TimeModel
+		return nil
+	})
 }
 
 // encryptedAddressBook copies the write input; only ciphertext reaches GORM.

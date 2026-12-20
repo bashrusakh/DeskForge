@@ -7,6 +7,7 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
 
@@ -110,6 +111,9 @@ func (ct *AddressBook) Create(c *gin.Context) {
 
 	err := service.AllService.AddressBookService.Create(t)
 	if err != nil {
+		if response.FailEntitlement(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -257,6 +261,7 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 	}
 
 	tags, _ := json.Marshal(f.Tags)
+	candidates := make([]*model.AddressBook, 0, len(peers.Peers))
 	for _, peer := range peers.Peers {
 		ab := service.AllService.AddressBookService.FromPeer(peer)
 		ab.Tags = tags
@@ -265,7 +270,17 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		if ex.RowId != 0 {
 			continue
 		}
+		candidates = append(candidates, ab)
+	}
+	if err := service.AllService.LicenseService.CheckQuotaAdditional(model.LicenseQuotaAddressBookEntries, uint64(len(candidates))); err != nil {
+		response.FailEntitlementOrInternal(c, err)
+		return
+	}
+	for _, ab := range candidates {
 		if err := service.AllService.AddressBookService.Create(ab); err != nil {
+			if response.FailEntitlement(c, err) {
+				return
+			}
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
 			return
 		}

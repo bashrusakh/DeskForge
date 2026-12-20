@@ -264,6 +264,7 @@ var rootCmd = &cobra.Command{
 		if err := service.AllService.LicenseService.Recover(); err != nil {
 			global.Logger.Error("license recovery failed", "error", err)
 		}
+		service.WarnFreeQuotaConfig()
 		logMFAPolicy()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()

@@ -277,6 +277,8 @@ func (ct *Peer) Assign(c *gin.Context) {
 			errors.Is(err, service.ErrPeerAssignGroupNotFound),
 			errors.Is(err, gorm.ErrRecordNotFound):
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		case service.IsEntitlementError(err):
+			response.FailEntitlement(c, err)
 		default:
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		}

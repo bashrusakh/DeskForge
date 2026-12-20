@@ -234,6 +234,28 @@ func findProductField(name string) (productField, bool) {
 	return productField{}, false
 }
 
+// ldapSettingName reports whether name belongs to LDAP administration.
+func ldapSettingName(name string) bool {
+	return strings.HasPrefix(name, "ldap.")
+}
+
+// ldapAdministrationEnabled reports whether the commercial ldap feature is
+// available. A nil license service (test wiring) is the unrestricted default.
+func ldapAdministrationEnabled() bool {
+	return license().FeatureEnabled(model.LicenseFeatureLDAP)
+}
+
+// requireLDAPAdministration rejects LDAP product administration when the
+// commercial ldap feature is not enabled. LDAP sign-in is a login entry and is
+// never gated: stored and deployment LDAP configuration still applies at
+// startup and local login keeps working.
+func requireLDAPAdministration(name string) error {
+	if !ldapSettingName(name) || ldapAdministrationEnabled() {
+		return nil
+	}
+	return newFeatureEntitlementError(model.LicenseFeatureLDAP)
+}
+
 func (s *ProductSettings) resolve() (config.Config, map[string]string, map[string]string, error) {
 	return s.resolveWithDB(s.db)
 }
@@ -284,6 +306,12 @@ func (s *ProductSettings) Status() ([]ProductSettingStatus, error) {
 	if err != nil { return nil, err }
 	out := make([]ProductSettingStatus, 0, len(productCatalog))
 	for _, f := range productCatalog {
+		// LDAP administration is the commercial ldap feature; with it off the
+		// keys are neither exposed nor writable. Applied LDAP configuration is
+		// unaffected: resolve() still applies stored values for sign-in.
+		if ldapSettingName(f.name) && !ldapAdministrationEnabled() {
+			continue
+		}
 		active, next := f.get(&s.active), f.get(&desired)
 		_, hasSaved := saved[f.name]
 		fallback := f.get(&s.base)
@@ -313,6 +341,7 @@ func (s *ProductSettings) saveWithDB(db *gorm.DB, name string, value json.RawMes
 	f, ok := findProductField(name)
 	if !ok { return errors.New("unknown product setting") }
 	if s.isLocked(f) { return errors.New("setting is deployment-managed") }
+	if err := requireLDAPAdministration(name); err != nil { return err }
 	next := s.base
 	if err := f.set(&next, value); err != nil { return err }
 	canonical, err := json.Marshal(f.get(&next))
@@ -332,5 +361,6 @@ func (s *ProductSettings) Reset(name string) error {
 		return s.db.Where("1 = 1").Delete(&model.ProductSetting{}).Error
 	}
 	if _, ok := findProductField(name); !ok { return errors.New("unknown product setting") }
+	if err := requireLDAPAdministration(name); err != nil { return err }
 	return s.db.Where("name = ?", name).Delete(&model.ProductSetting{}).Error
 }

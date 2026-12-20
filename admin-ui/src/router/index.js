@@ -237,6 +237,12 @@ export const asyncRoutes = [
         component: () => import('@/views/rustdesk/control.vue'),
       },
       {
+        path: 'license',
+        name: 'ServerLicense',
+        meta: { title: 'License', icon: 'Key' },
+        component: () => import('@/views/server/license.vue'),
+      },
+      {
         path: 'config',
         name: 'ServerConfig',
         meta: { title: 'ServerConfig', icon: 'Setting' },

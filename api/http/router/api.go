@@ -141,13 +141,19 @@ func PersonalRoutes(frg *gin.RouterGroup) {
 
 }
 
+// WebClientRoutes registers the API side of the optional web client. The
+// whole group is the commercial web_client feature; the static assets are
+// guarded in WebInit.
 func WebClientRoutes(frg *gin.RouterGroup) {
 	w := &api.WebClient{}
+	// Native client routes: a rejection keeps the native {"error": ...} shape.
+	wc := frg.Group("").Use(featureGuardNative(model.LicenseFeatureWebClient))
 	{
-		frg.POST("/shared-peer", w.SharedPeer)
+		wc.POST("/shared-peer", w.SharedPeer)
 	}
-	{
-		frg.POST("/server-config", middleware.RustAuth(), w.ServerConfig)
-	}
-
+	// /server-config authenticates before it checks the feature: registered
+	// outside the guarded group so an unauthenticated request fails as an auth
+	// error instead of a license rejection.
+	frg.POST("/server-config",
+		middleware.RustAuth(), featureGuardNative(model.LicenseFeatureWebClient), w.ServerConfig)
 }
