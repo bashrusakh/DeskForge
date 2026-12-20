@@ -6,11 +6,11 @@ use base64::{
     },
     Engine as _,
 };
-use clap::{parser::ValueSource, Arg, Command};
+use clap::{parser::ValueSource, Arg, ArgMatches, Command};
 use hbb_common::{
     anyhow::{bail, Context, Result},
     log,
-    tokio::io::AsyncWrite,
+    tokio::io::{AsyncWrite, AsyncWriteExt},
     ResultType,
 };
 use ini::Ini;
@@ -39,6 +39,18 @@ pub(crate) fn with_write_stall_timeout<S: AsyncWrite>(
     let mut stream = TimeoutWriter::new(stream);
     stream.set_timeout(Some(duration));
     Box::pin(stream)
+}
+
+/// Write a loopback console reply under the console stall deadline.
+///
+/// Both native servers use this for their management console, so the deadline
+/// exists once.
+pub(crate) async fn write_console_reply<S: AsyncWrite>(
+    stream: S,
+    reply: &[u8],
+) -> std::io::Result<()> {
+    let mut stream = with_write_stall_timeout(stream, CONSOLE_WRITE_STALL_TIMEOUT);
+    stream.write_all(reply).await
 }
 
 #[allow(dead_code)]
@@ -233,6 +245,24 @@ fn arg_name(name: &str) -> String {
     name.to_uppercase().replace('_', "-")
 }
 
+/// Environment entries contributed by command-line options, keyed by their
+/// canonical argument name.
+///
+/// Applying these after `.env`/INI keeps the command line authoritative no
+/// matter which spelling the file used, because canonical names win in
+/// [`resolve_arg`].
+pub(crate) fn cli_env_overrides(matches: &ArgMatches) -> Vec<(String, String)> {
+    matches
+        .ids()
+        .filter(|id| matches.value_source(id.as_str()) == Some(ValueSource::CommandLine))
+        .filter_map(|id| {
+            matches
+                .get_one::<String>(id.as_str())
+                .map(|value| (arg_name(id.as_str()), value.clone()))
+        })
+        .collect()
+}
+
 #[allow(dead_code)]
 pub fn init_args(args: impl IntoIterator<Item = Arg>, name: &'static str, about: &'static str) {
     let matches = Command::new(name)
@@ -257,13 +287,8 @@ pub fn init_args(args: impl IntoIterator<Item = Arg>, name: &'static str, about:
             }
         }
     }
-    for id in matches.ids() {
-        let name = id.as_str();
-        if matches.value_source(name) == Some(ValueSource::CommandLine) {
-            if let Some(value) = matches.get_one::<String>(name) {
-                std::env::set_var(arg_name(name), value);
-            }
-        }
+    for (name, value) in cli_env_overrides(&matches) {
+        std::env::set_var(name, value);
     }
 }
 
@@ -281,7 +306,11 @@ pub fn get_arg_or(name: &str, default: String) -> String {
 
 // Preserve CLI/INI and existing hyphenated environment names. The portable
 // underscore spellings are fallbacks for the documented deployment options.
-fn resolve_arg(name: &str, default: String, lookup: impl Fn(&str) -> Option<String>) -> String {
+pub(crate) fn resolve_arg(
+    name: &str,
+    default: String,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> String {
     let canonical = arg_name(name);
     let alias = match canonical.as_str() {
         "RELAY-SERVERS" => Some("RELAY_SERVERS"),
@@ -502,10 +531,24 @@ pub(crate) fn parse_trusted_proxies(value: &str) -> ResultType<Vec<IpNetwork>> {
     Ok(proxies)
 }
 
+fn network_contains(network: &IpNetwork, ip: IpAddr) -> bool {
+    if network.contains(ip) {
+        return true;
+    }
+    // A dual-stack peer may arrive as an IPv4-mapped IPv6 address, so an IPv4
+    // peer must also match a network written in that mapped form.
+    match (network, ip) {
+        (IpNetwork::V6(network), IpAddr::V4(ip)) => network.contains(ip.to_ipv6_mapped()),
+        _ => false,
+    }
+}
+
 fn is_trusted_proxy(ip: IpAddr, trusted_proxies: &[IpNetwork]) -> bool {
     // Compare canonical forms so an IPv4-mapped peer matches an IPv4 entry.
     let ip = ip.to_canonical();
-    trusted_proxies.iter().any(|network| network.contains(ip))
+    trusted_proxies
+        .iter()
+        .any(|network| network_contains(network, ip))
 }
 
 /// Client address of a WebSocket connection.
@@ -841,6 +884,33 @@ mod forwarded_addr_tests {
     }
 
     #[test]
+    fn mapped_proxy_entries_match_both_peer_forms() {
+        let headers = headers(&[("X-Real-IP", "203.0.113.9")]);
+        for entry in ["::ffff:192.0.2.55", "::ffff:192.0.2.0/120"] {
+            let trusted = parse_trusted_proxies(entry).unwrap();
+            for peer in ["192.0.2.55:1000", "[::ffff:192.0.2.55]:1000"] {
+                assert_eq!(
+                    forwarded_client_addr(socket(peer), &headers, &trusted),
+                    socket("203.0.113.9:1000"),
+                    "{entry} must trust {peer}"
+                );
+            }
+            let outside = socket("192.0.3.55:1000");
+            assert_eq!(
+                forwarded_client_addr(outside, &headers, &trusted),
+                outside,
+                "{entry} must not trust {outside}"
+            );
+        }
+        // The documented plain-IPv4 direction keeps matching mapped peers.
+        let trusted = parse_trusted_proxies("192.0.2.55").unwrap();
+        assert_eq!(
+            forwarded_client_addr(socket("[::ffff:192.0.2.55]:1000"), &headers, &trusted),
+            socket("203.0.113.9:1000")
+        );
+    }
+
+    #[test]
     fn malformed_forwarded_values_keep_the_peer_address() {
         let peer = socket("127.0.0.1:4567");
         let trusted = parse_trusted_proxies("127.0.0.1").unwrap();
@@ -856,5 +926,24 @@ mod forwarded_addr_tests {
             forwarded_client_addr(peer, &HeaderMap::new(), &trusted),
             peer
         );
+    }
+}
+
+#[cfg(test)]
+mod console_reply_tests {
+    use super::*;
+    use hbb_common::tokio;
+
+    #[tokio::test]
+    async fn console_reply_write_times_out_for_stalled_client() {
+        // The reader never reads, so the reply fills the duplex buffer and the
+        // write stalls until the console deadline drops it.
+        let (stream, _reader) = tokio::io::duplex(64);
+        let started = tokio::time::Instant::now();
+        let err = write_console_reply(stream, &vec![0u8; 1 << 20])
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() >= CONSOLE_WRITE_STALL_TIMEOUT);
     }
 }
