@@ -510,7 +510,7 @@ func TestNormalizePeerUuid(t *testing.T) {
 }
 
 func TestCollectPeerRegistrations(t *testing.T) {
-	all := make([]PeerRegistration, 250)
+	all := make([]PeerRegistration, 1250)
 	for i := range all {
 		all[i] = PeerRegistration{Guid: fmt.Sprintf("%032x", i), Id: fmt.Sprintf("id-%d", i)}
 	}
@@ -532,7 +532,7 @@ func TestCollectPeerRegistrations(t *testing.T) {
 		if !reflect.DeepEqual(got, all) {
 			t.Fatalf("collected %d registrations, want %d", len(got), len(all))
 		}
-		if !reflect.DeepEqual(offsets, []int{0, 100, 200}) {
+		if !reflect.DeepEqual(offsets, []int{0, 500, 1000}) {
 			t.Fatalf("offsets = %v", offsets)
 		}
 	})

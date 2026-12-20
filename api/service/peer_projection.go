@@ -103,9 +103,10 @@ func validatePeerRegistrations(registrations []PeerRegistration) (map[string]str
 }
 
 const (
-	// peerRegistrationPageSize keeps each HBBS answer small; the command
-	// grammar accepts at most 100 items per page.
-	peerRegistrationPageSize = 100
+	// peerRegistrationPageSize keeps each HBBS answer bounded; it must not
+	// exceed the peer-list grammar's maximum page (500 items in the Rust
+	// command parser).
+	peerRegistrationPageSize = 500
 	// maxPeerRegistrationPages bounds the paging loop even if a source keeps
 	// answering without advancing.
 	maxPeerRegistrationPages = 100000

@@ -258,7 +258,7 @@ const (
 //	guid      exactly 32 hexadecimal characters (16 bytes)
 //	status    0 (enabled) or 1 (disabled)
 //	offset    decimal digits, at most 1000000000
-//	limit     decimal digits, 1..100
+//	limit     decimal digits, 1..500
 //	host-list comma-separated entries, each 1..253 characters from
 //	          A-Z a-z 0-9 . _ : - [ ]
 //	rate      non-negative decimal, at most 16 characters and 1000000 Mb/s
@@ -289,7 +289,7 @@ const (
 	maxServerHostBytes        = 253
 	maxServerIndex            = 10_000_000
 	maxServerPeerListOffset   = 1_000_000_000
-	maxServerPeerListLimit    = 100
+	maxServerPeerListLimit    = 500
 	maxServerRate             = 1_000_000.0
 	maxServerSeconds          = 1_000_000
 	maxServerIPBytes          = 64

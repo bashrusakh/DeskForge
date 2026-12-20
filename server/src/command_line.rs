@@ -98,8 +98,9 @@ pub const MAX_INDEX: u32 = 10_000_000;
 pub const PEER_GUID_CHARS: usize = 32;
 /// Largest accepted `peer-list` offset.
 pub const MAX_PEER_LIST_OFFSET: u32 = 1_000_000_000;
-/// Largest accepted `peer-list` limit; keeps one page small.
-pub const MAX_PEER_LIST_LIMIT: u32 = 100;
+/// Largest accepted `peer-list` limit; one page of bounded items stays far
+/// below the 1 MiB command-response cap.
+pub const MAX_PEER_LIST_LIMIT: u32 = 500;
 /// Largest accepted rate or threshold in Mb/s.
 pub const MAX_RATE: f64 = 1_000_000.0;
 /// Largest accepted duration in seconds.
@@ -909,10 +910,10 @@ mod tests {
                 "{value:?} accepted"
             );
         }
-        for value in ["1", "50", "100"] {
+        for value in ["1", "50", "100", "500"] {
             assert!(parse_peer_list_limit(value).is_ok(), "{value:?} rejected");
         }
-        for value in ["", "0", "101", "-1", "1.5", "99999999999999999999"] {
+        for value in ["", "0", "501", "-1", "1.5", "99999999999999999999"] {
             assert_eq!(
                 parse_peer_list_limit(value).unwrap_err(),
                 ParseError::InvalidNumber,
@@ -1032,10 +1033,10 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_id_command("peer-list 1000000000 100").unwrap(),
+            parse_id_command("peer-list 1000000000 500").unwrap(),
             IdCommand::PeerList(PeerListCommand {
                 offset: 1_000_000_000,
-                limit: 100
+                limit: 500
             })
         );
         assert_eq!(
@@ -1089,7 +1090,7 @@ mod tests {
             "peer-list",
             "peer-list 0",
             "peer-list 0 0",
-            "peer-list 0 101",
+            "peer-list 0 501",
             "peer-list -1 10",
             "peer-list +1 10",
             "peer-list 1.5 10",

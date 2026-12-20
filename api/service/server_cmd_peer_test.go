@@ -534,7 +534,7 @@ func TestPeerCommandsValidateBeforeDial(t *testing.T) {
 		func() (ServerCommand, error) { return PeerGetByGuidCommand(strings.Repeat("g", 32)) },
 		func() (ServerCommand, error) { return PeerListCommand(-1, 10) },
 		func() (ServerCommand, error) { return PeerListCommand(0, 0) },
-		func() (ServerCommand, error) { return PeerListCommand(0, 101) },
+		func() (ServerCommand, error) { return PeerListCommand(0, 501) },
 		func() (ServerCommand, error) { return PeerListCommand(1_000_000_001, 10) },
 	}
 	for i, call := range invalid {
@@ -556,8 +556,8 @@ func TestPeerCommandsValidateBeforeDial(t *testing.T) {
 			"peer-get guid " + strings.Repeat("a", 32),
 		},
 		{
-			func() (ServerCommand, error) { return PeerListCommand(0, 100) },
-			"peer-list 0 100",
+			func() (ServerCommand, error) { return PeerListCommand(0, 500) },
+			"peer-list 0 500",
 		},
 	}
 	for _, tt := range valid {
@@ -580,7 +580,7 @@ func TestPeerCommandsValidateBeforeDial(t *testing.T) {
 		{target: idTarget, name: "peer-get", arg: "id устройство-1"},
 		{target: idTarget, name: "peer-get", arg: "guid zz"},
 		{target: idTarget, name: "peer-get", arg: "name 123456789"},
-		{target: idTarget, name: "peer-list", arg: "0 101"},
+		{target: idTarget, name: "peer-list", arg: "0 501"},
 		{target: idTarget, name: "peer-status", arg: strings.Repeat("a", 32)},
 		{target: idTarget, name: "peer-status", arg: strings.Repeat("a", 32) + " 2"},
 		{target: idTarget, name: "peer-status", arg: "zz 1"},

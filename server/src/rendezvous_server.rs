@@ -3014,6 +3014,37 @@ mod tests {
         assert_eq!(value["guid"], "");
         assert_eq!(value["created_at"], 0);
         assert_eq!(value["last_seen"], 0);
+
+        // A full page of maximum-size items stays far below the Go API's 1 MiB
+        // loopback command-response cap (`maxCommandResponseSize` in
+        // api/service/serverCmd.go). Worst case for the byte bounds: a control
+        // character expands to six JSON bytes, the uuid is 128 hex characters,
+        // and every integer is at its maximum.
+        let worst = PeerRecord {
+            guid: vec![0xab; 16],
+            id: "\u{1}".repeat(MAX_RESPONSE_PEER_ID_BYTES),
+            uuid: vec![0xff; MAX_RESPONSE_UUID_BYTES],
+            status: Some(i64::MAX),
+            created_at: i64::MAX,
+            last_seen: i64::MAX,
+            pk: vec![0xcd; ED25519_PK_BYTES],
+        };
+        let items = (0..crate::command_line::MAX_PEER_LIST_LIMIT)
+            .map(|_| peer_registration_json(&worst, true))
+            .collect();
+        let page = serde_json::to_string(&PeerRegistrationPageJson {
+            total: i64::MAX,
+            online: usize::MAX,
+            offset: u32::MAX,
+            limit: crate::command_line::MAX_PEER_LIST_LIMIT,
+            items,
+        })
+        .unwrap();
+        assert!(
+            page.len() < 1 << 20,
+            "a full page serialized to {} bytes",
+            page.len()
+        );
     }
 
     /// A stored key is echoed only when it is exactly one Ed25519 key: the API

@@ -480,7 +480,7 @@ func TestSyncPeerProjectionAcceptsTheBoundedRegistrationKey(t *testing.T) {
 	}
 	mustCreatePeer(t, db, peer)
 
-	listResponse := `{"total":0,"online":0,"offset":0,"limit":100,"items":[]}`
+	listResponse := `{"total":0,"online":0,"offset":0,"limit":500,"items":[]}`
 	getResponse := fmt.Sprintf(
 		`{"guid":%q,"id":"100","uuid":%q,"pk":%q,"status":0,"online":true,"created_at":0,"last_seen":0}`,
 		guid, projectionHexUuid(87), strings.Repeat("ab", 32),
@@ -492,7 +492,7 @@ func TestSyncPeerProjectionAcceptsTheBoundedRegistrationKey(t *testing.T) {
 	if report.Gone != 0 {
 		t.Fatalf("report = %+v, want the live registration kept", report)
 	}
-	assertWireCommand(t, commands, "peer-list 0 100")
+	assertWireCommand(t, commands, "peer-list 0 500")
 	assertWireCommand(t, commands, "peer-get guid "+guid)
 	if got := loadPeer(t, db, peer.RowId); got.MatchState != model.PeerMatchStateMatched {
 		t.Fatalf("row marked gone after a bounded peer-get answer: %+v", got)
