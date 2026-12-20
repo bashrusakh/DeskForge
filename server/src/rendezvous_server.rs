@@ -1675,6 +1675,12 @@ impl RendezvousServer {
         // even when the answerer returned the answer over UDP. Prefer that retained
         // channel so subsequent trickled ICE arrives on the same signaling session.
         if has_webrtc_answer {
+            if socket.is_some() {
+                // This runs in the central UDP loop, which serves every peer:
+                // never await a TCP write here.
+                self.handoff_webrtc_answer(msg_out, addr_a).await;
+                return Ok(());
+            }
             if self.send_to_tcp_keep(msg_out, addr_a).await {
                 return Ok(());
             }
@@ -1984,6 +1990,51 @@ impl RendezvousServer {
             Some(sink) => Self::send_to_shared_sink(sink, msg).await,
             None => false,
         }
+    }
+
+    /// Hand a WebRTC answer to its retained signaling writer from the UDP loop.
+    ///
+    /// The UDP loop is one task for the whole server, so it never awaits a
+    /// socket write: a peer that stops reading must not stall every peer. The
+    /// sink is taken without waiting and one bounded write is offloaded; a busy
+    /// sink already has a write in flight, so this answer is dropped with a log
+    /// instead of queueing work without limit.
+    async fn handoff_webrtc_answer(&self, msg: RendezvousMessage, addr: SocketAddr) {
+        let key = try_into_v4(addr);
+        let route = self.ws_map.lock().await.get(&key).cloned();
+        if let Some(tx) = route {
+            if let Err(err) = Self::queue_to_ws(tx, msg, addr) {
+                log::debug!("dropping WebRTC answer for {addr}: {err}");
+            }
+            return;
+        }
+        let sink = self.tcp_punch.lock().await.get(&key).cloned();
+        let Some(sink) = sink else {
+            log::debug!(
+                "dropping WebRTC answer for {addr} because its TCP signaling connection is gone"
+            );
+            return;
+        };
+        let mut sink = match sink.try_lock_owned() {
+            Ok(sink) => sink,
+            Err(_) => {
+                log::debug!(
+                    "dropping WebRTC answer for {addr}: a signaling write is still pending"
+                );
+                return;
+            }
+        };
+        tokio::spawn(async move {
+            match timeout(TCP_SIGNALING_SEND_TIMEOUT_MS, sink.send_checked(&msg)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    log::debug!("dropping WebRTC answer for {addr}: signaling write failed: {err}")
+                }
+                Err(_) => {
+                    log::debug!("dropping WebRTC answer for {addr}: signaling write timed out")
+                }
+            }
+        });
     }
 
     async fn sink_is_encrypted(sink: &Option<SharedSink>) -> bool {
@@ -5536,6 +5587,83 @@ mod tests {
             RendezvousMessage::parse_from_bytes(&bytes).unwrap().union,
             Some(rendezvous_message::Union::IceCandidate(_))
         ));
+
+        server.pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn udp_webrtc_answer_does_not_wait_for_a_blocked_tcp_signaling_write() {
+        let path = temp_db_path("webrtc-udp-answer-nonblocking");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (mut server, _rx) = test_server(db).await;
+        let (initiator_addr, mut receiver, _read_half) = tcp_sink_pair(&server).await;
+        let mut udp_socket = FramedSocket::new("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+            .await
+            .unwrap();
+        let peer_addr: SocketAddr = "203.0.113.20:21116".parse().unwrap();
+        let session_key = "sha-256 A0:A1:A2:A3:A4:A5:A6:A7:A8:A9:AA:AB:AC:AD:AE:AF:B0:B1:B2:B3:B4:B5:B6:B7:B8:B9:BA:BB:BC:BD:BE:BF";
+        assert!(
+            server
+                .register_webrtc_route(session_key, "123456789", initiator_addr, peer_addr)
+                .await
+        );
+
+        // A peer that stopped reading holds its signaling sink exactly like this.
+        let sink = server
+            .tcp_punch
+            .lock()
+            .await
+            .get(&try_into_v4(initiator_addr))
+            .cloned()
+            .unwrap();
+        let held = sink.lock().await;
+
+        let answer = |answer: &str| PunchHoleSent {
+            socket_addr: AddrMangle::encode(initiator_addr).into(),
+            id: "123456789".to_owned(),
+            version: "test".to_owned(),
+            webrtc_sdp_answer: answer.to_owned(),
+            ..Default::default()
+        };
+        let endpoint = test_webrtc_answer_endpoint();
+        for _ in 0..3 {
+            timeout(
+                500,
+                server.handle_hole_sent(answer(&endpoint), peer_addr, Some(&mut udp_socket), false),
+            )
+            .await
+            .expect("the UDP loop waited for a blocked TCP signaling write")
+            .unwrap();
+        }
+
+        // Releasing the sink restores delivery: the answers were dropped, not queued.
+        drop(held);
+        server
+            .handle_hole_sent(
+                answer(&test_webrtc_answer_endpoint()),
+                peer_addr,
+                Some(&mut udp_socket),
+                false,
+            )
+            .await
+            .unwrap();
+        let bytes = timeout(1000, receiver.next())
+            .await
+            .expect("timed out waiting for the WebRTC answer")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            RendezvousMessage::parse_from_bytes(&bytes)
+                .unwrap()
+                .punch_hole_response()
+                .webrtc_sdp_answer,
+            test_webrtc_answer_endpoint()
+        );
+        assert!(
+            timeout(100, receiver.next()).await.is_err(),
+            "answers sent while the sink was busy must be dropped, not queued"
+        );
 
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
