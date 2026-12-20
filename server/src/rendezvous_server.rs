@@ -3354,8 +3354,13 @@ impl RendezvousServer {
                 }
             }
             while let Ok(Some(Ok(mut bytes))) = timeout(30_000, b.next()).await {
-                // log::debug!("receive tcp data from {:?} {:?}", addr, bytes);
-                if let Some(sink) = sink.as_ref() {
+                // A one-shot punch moves the writer into tcp_punch. Read through
+                // this connection's weak handle while its reply is pending, so
+                // retries use the same receive state without retaining the writer.
+                {
+                    let Some(sink) = connection_sink.as_ref().and_then(Weak::upgrade) else {
+                        break;
+                    };
                     let mut sink = sink.lock().await;
                     if let Sink::Tss(s) = &mut *sink {
                         if let Some(key) = s.encrypt.as_mut() {
@@ -7262,13 +7267,21 @@ mod tests {
     /// Run `handle_listener_inner` on a loopback TCP pair with a signing key
     /// and the requested gate setting.
     async fn start_kx_server(name: &str, require_kx_v1: bool) -> KxTestConn {
+        start_kx_server_with_routes(name, require_kx_v1).await.0
+    }
+
+    async fn start_kx_server_with_routes(
+        name: &str,
+        require_kx_v1: bool,
+    ) -> (KxTestConn, RendezvousServer, Receiver) {
         let path = temp_db_path(name);
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
-        let (mut server, _rx) = test_server(db).await;
+        let (mut server, rx) = test_server(db).await;
         let (sign_pk, sign_sk) = sign::KeyPair::generate().unwrap().into_tuple();
         let inner = Arc::make_mut(&mut server.inner);
         inner.sk = Some(sign_sk);
         inner.require_kx_v1 = require_kx_v1;
+        let routes = server.clone();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap())
             .await
@@ -7280,13 +7293,14 @@ mod tests {
                 .await
                 .unwrap();
         });
-        KxTestConn {
+        let conn = KxTestConn {
             client: FramedStream::from(client, addr),
             server_addr: addr,
             server_pk: sign_pk,
             task,
             path,
-        }
+        };
+        (conn, routes, rx)
     }
 
     /// Read the server's v1 offer and verify it like the merged client: the
@@ -7366,10 +7380,8 @@ mod tests {
         assert!(closed.is_ok(), "connection was not closed");
     }
 
-    #[tokio::test]
-    async fn require_kx_v1_accepts_split_handshake() {
-        let mut conn = start_kx_server("require-kx-v1-accept", true).await;
-        let (marked, advertised) = read_v1_offer(&mut conn).await;
+    async fn complete_v1_handshake(conn: &mut KxTestConn) {
+        let (marked, advertised) = read_v1_offer(conn).await;
         let (reply, key, client_pk) = v1_reply(&marked, KX_VERSION_LATEST);
         conn.client.send(&key_exchange_msg(reply)).await.unwrap();
         conn.client
@@ -7384,6 +7396,72 @@ mod tests {
                 },
             )
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn encrypted_tcp_punch_retries_share_one_reply_route() {
+        let _serial = TEST_SERIAL.lock().await;
+        let (mut conn, mut server, mut rx) =
+            start_kx_server_with_routes("encrypted-punch-retries", true).await;
+        complete_v1_handshake(&mut conn).await;
+        let id = "123456789";
+        let target: SocketAddr = "203.0.113.20:21116".parse().unwrap();
+        server
+            .pm
+            .db
+            .insert_peer(id, b"uuid", b"pk", "{\"ip\":\"203.0.113.20\"}")
+            .await
+            .unwrap();
+        let peer = server.pm.get_or(id).await.unwrap();
+        {
+            let mut peer = peer.write().await;
+            peer.socket_addr = target;
+            peer.last_reg_time = Instant::now();
+        }
+
+        let mut request = RendezvousMessage::new();
+        request.set_punch_hole_request(PunchHoleRequest {
+            id: id.to_owned(),
+            licence_key: "server-key".to_owned(),
+            ..Default::default()
+        });
+        // Withhold the peer's answer until all three client attempts arrive.
+        for _ in 0..3 {
+            conn.client.send(&request).await.unwrap();
+            let Some(Data::Msg(msg, addr)) = timeout(5000, rx.recv()).await.unwrap() else {
+                panic!("expected a forwarded punch");
+            };
+            assert_eq!(addr, target);
+            assert!(msg.has_punch_hole());
+            assert_eq!(
+                AddrMangle::decode(&msg.punch_hole().socket_addr),
+                conn.server_addr
+            );
+        }
+        let mut reply = RendezvousMessage::new();
+        reply.set_punch_hole_response(PunchHoleResponse {
+            socket_addr: AddrMangle::encode(target).into(),
+            ..Default::default()
+        });
+        server
+            .send_to_tcp_sync(reply, conn.server_addr)
+            .await
+            .unwrap();
+        let bytes = conn.client.next_timeout(5000).await.unwrap().unwrap();
+        let response = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+        assert_eq!(
+            AddrMangle::decode(&response.punch_hole_response().socket_addr),
+            target
+        );
+        assert!(server.tcp_punch.lock().await.is_empty());
+        drop(server);
+        conn.finish().await;
+    }
+
+    #[tokio::test]
+    async fn require_kx_v1_accepts_split_handshake() {
+        let mut conn = start_kx_server("require-kx-v1-accept", true).await;
+        complete_v1_handshake(&mut conn).await;
         // Two encrypted request/response rounds exercise the send and receive
         // counters. RegisterPk is the only answered request that keeps the
         // connection open (a TestNatRequest closes it after its response).
