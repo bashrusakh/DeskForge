@@ -36,10 +36,12 @@ export async function waitFor(predicate, label = 'condition') {
 }
 
 // Track mock timer handles so a test can assert that nothing survives.
-export function trackTimers(t) {
+// `apis` extends the mocked clock (e.g. Date) when a deadline is checked
+// against it rather than only against a timer firing.
+export function trackTimers(t, apis = ['setTimeout']) {
   const originalSet = globalThis.setTimeout
   const originalClear = globalThis.clearTimeout
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable({ apis })
   const mockSet = globalThis.setTimeout
   const mockClear = globalThis.clearTimeout
   const pending = new Set()
