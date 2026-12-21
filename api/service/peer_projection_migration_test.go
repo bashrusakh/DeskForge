@@ -66,6 +66,33 @@ func TestCompletePeerProjectionMigrationFailsClosedWithoutHBBS(t *testing.T) {
 	}
 }
 
+// Completed is terminal: neither preparation flag reopens the projection, and
+// the serving gate skips it even when HBBS is unreachable.
+func TestPeerProjectionCompletedStateIsTerminal(t *testing.T) {
+	db := newPeerProjectionMigrationDB(t)
+	mustCreatePeer(t, db, &model.Peer{Id: "100", Uuid: projectionBase64Uuid(1)})
+	if err := PreparePeerProjectionMigration(db, true); err != nil {
+		t.Fatalf("PreparePeerProjectionMigration() error = %v", err)
+	}
+
+	for _, alreadyProjected := range []bool{true, false} {
+		if err := PreparePeerProjectionMigration(db, alreadyProjected); err != nil {
+			t.Fatalf("PreparePeerProjectionMigration(%v) error = %v", alreadyProjected, err)
+		}
+		if pending, completed := readPeerProjectionMarkers(t, db); !completed || pending {
+			t.Fatalf("state after PreparePeerProjectionMigration(%v) = pending %v completed %v, want completed only", alreadyProjected, pending, completed)
+		}
+	}
+
+	source := fakeRegistrationSource{err: errors.New("hbbs unreachable")}
+	if _, err := CompletePeerProjectionMigration(db, source, 0, time.Millisecond); err != nil {
+		t.Fatalf("CompletePeerProjectionMigration() with completed state error = %v, want nil", err)
+	}
+	if pending, completed := readPeerProjectionMarkers(t, db); !completed || pending {
+		t.Fatalf("state after CompletePeerProjectionMigration() = pending %v completed %v, want completed only", pending, completed)
+	}
+}
+
 // A completion-marker failure rolls the projection writes back: the marker is
 // never durable without the data it describes.
 func TestMigratePeerProjectionCompletionRollsBackWithData(t *testing.T) {
