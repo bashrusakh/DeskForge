@@ -398,6 +398,8 @@ mod tests {
 
     #[test]
     fn fingerprinting_info_refreshes_system_data() {
+        let _guard = crate::config::lock_config_test_state();
+        let _file_guard = crate::config::ConfigFileRestoreGuard::new(crate::config::Config::file());
         let Ok(mut system) = System::new() else {
             return;
         };

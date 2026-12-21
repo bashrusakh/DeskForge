@@ -14,14 +14,28 @@ import { encodeWebRtcEndpoint } from '../../api/resources/web/js/src/webrtc.ts'
 
 globalThis.localStorage = { getItem: () => null, setItem() {} }
 globalThis.location = { protocol: 'https:', hostname: 'example.test', host: 'example.test' }
-globalThis.window = { ArrayBuffer }
+// Minimal OGV decoder source for attempts that load a real video decoder;
+// tests that assert loader behavior install their own.
+globalThis.window = {
+  ArrayBuffer,
+  OGVLoader: {
+    loadClass: (name, receive) => receive(() => Promise.resolve({
+      init(done) { done() },
+      processFrame() {},
+      close() {},
+    })),
+  },
+}
 
 const dir = mkdtempSync(join(tmpdir(), 'connection-fixtures-'))
-const outfile = join(dir, 'connection.mjs')
-const bundle = await rolldown({ input: fileURLToPath(new URL('../../api/resources/web/js/src/connection.ts', import.meta.url)) })
-try { await bundle.write({ file: outfile, format: 'esm' }) }
+const bundle = await rolldown({ input: {
+  connection: fileURLToPath(new URL('../../api/resources/web/js/src/connection.ts', import.meta.url)),
+  cycle: fileURLToPath(new URL('../../api/resources/web/js/src/connection-cycle.ts', import.meta.url)),
+} })
+try { await bundle.write({ dir, format: 'esm', entryFileNames: '[name].mjs', chunkFileNames: '[name]-[hash].mjs' }) }
 finally { await bundle.close() }
-export const Connection = (await import(pathToFileURL(outfile).href)).default
+export const Connection = (await import(pathToFileURL(join(dir, 'connection.mjs')).href)).default
+export const ConnectionCycle = (await import(pathToFileURL(join(dir, 'cycle.mjs')).href)).default
 export function removeConnectionBundle() { rmSync(dir, { recursive: true, force: true }) }
 
 export const flush = async (rounds = 20) => {
@@ -185,27 +199,50 @@ export async function fixture(t) {
   return f
 }
 
+// One session context shared by the attempts a test creates, plus the sink's
+// recorded events. Tests that exercise retries share one context across
+// Connection instances instead of reopening a closed attempt.
+export function makeContext(overrides = {}) {
+  const events = []
+  const context = {
+    id: 'peer',
+    options: {},
+    sink: { emit: event => events.push(event), msgbox: (...args) => events.push(args) },
+    secure: false,
+    established: false,
+    ...overrides,
+  }
+  return { context, events }
+}
+
 export function setup() {
   FakeWebSocket.instances = []
   FakePeer.instances = []
-  const events = []
-  const c = new Connection({ emit: event => events.push(event), msgbox: (...args) => events.push(args) })
-  c._options = {}
+  const { context, events } = makeContext()
+  const c = new Connection(context)
   c.loadVideoDecoder = () => {}
-  return { c, events }
+  return { c, context, events }
+}
+
+export function setupCycle(overrides = {}) {
+  FakeWebSocket.instances = []
+  FakePeer.instances = []
+  const { context, events } = makeContext(overrides)
+  const cycle = new ConnectionCycle(context)
+  return { cycle, context, events }
 }
 
 // Start a connection and drive the rendezvous socket to the first response.
 export async function rendezvousStart(t, f, response) {
-  const { c, events } = setup()
-  const done = c.start('peer')
+  const { c, context, events } = setup()
+  const done = c.start()
   await waitFor(() => FakeWebSocket.instances.length === 1, 'rendezvous socket')
   const raw = FakeWebSocket.instances[0]
   raw.open()
   await flush()
   raw.deliverRendezvous(response)
   await flush()
-  return { c, events, done, raw }
+  return { c, context, events, done, raw }
 }
 
 export const punchResponse = f => ({

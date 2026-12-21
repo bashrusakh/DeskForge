@@ -107,8 +107,26 @@ ID and relay addresses (`RUSTDESK_API_RUSTDESK_ID_SERVER`,
 `RUSTDESK_API_RUSTDESK_RELAY_SERVER`, `RELAY` and the public builder prefills)
 accept `host` or `host:port`. Omit the port when it is the default: 21116 for
 the ID server and 21117 for the relay; write `host:port` only for a
-non-default port. For IPv6, write `[addr]:port`; the direct browser
-WebSocket mode does not parse IPv6 addresses.
+non-default port. IPv6 is accepted bare, and the client appends the default
+port. When a port is given, prefer `[addr]:port`: the browser/WebSocket client
+requires the brackets. An unbracketed `IPv6:port` is accepted for native
+compatibility, except values matching the native client's loose IPv6-literal
+shape (1-4 hex digits per colon-separated group) that are not a valid IPv6
+address, such as `2001:db8:0:0:0:0:0:1:8080` or the hex-only host:port
+`dead:8080`, because the native client brackets those values whole. For
+stored ID or relay product overrides, a bracketed address without a port, an
+empty port (`host:`), a non-IPv6 value in the loose IPv6-literal shape, and
+zone identifiers (`%eth0`) are rejected; environment values are not
+re-validated at startup.
+
+Upgrade note: a stored ID or relay product override in a now-rejected form
+(`host:`, `[v6]` without a port, a zoned IPv6 address, or a non-IPv6 value in
+the loose IPv6-literal shape) fails API startup validation. Reset it with
+`reset-product-setting` as described under
+[Product configuration storage](../api/README.md#product-configuration-storage).
+Existing Custom Client Builder presets or builds that store such values fail
+validation when saved or built; update their ID/relay server fields to a valid
+canonical form (`[addr]:port` or `host:port`).
 
 The API server is a URL. Use `http://host:21114` for plain HTTP or
 `https://host` for HTTPS. The shipped client drops a trailing `:21114` from
