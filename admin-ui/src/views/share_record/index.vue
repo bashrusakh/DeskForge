@@ -69,7 +69,7 @@
   import { onActivated, onMounted, ref, watch, reactive, computed } from 'vue'
   import { loadAllUsers } from '@/global'
   import { T } from '@/utils/i18n'
-import { historyRangeField } from '@/utils/historyRange.mjs'
+import { historyRangeField } from '@/utils/historyRange'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { useRepositories } from '@/views/share_record/index'
   import PageHeader from '@/components/ui/PageHeader.vue'

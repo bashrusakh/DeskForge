@@ -9,7 +9,7 @@ import { getToken, removeToken } from '@/utils/auth'
 import { useUserStore } from '@/store/user'
 import { pinia } from '@/store'
 import { useAppStore } from '@/store/app'
-import { historyRangeParams } from '@/utils/historyRange.mjs'
+import { historyRangeParams } from '@/utils/historyRange'
 
 // VITE_SERVER_API is the API origin (/api); every generated admin path already
 // starts with /admin. The production build is served at /admin/ by the same API.

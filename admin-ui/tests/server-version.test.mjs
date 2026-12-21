@@ -43,7 +43,7 @@ test('loading, unknown and unavailable states stay distinct', () => {
 })
 
 test('the store fills identity from the existing admin config request and keeps it on refresh failure', () => {
-  const store = src('store/app.js')
+  const store = src('store/app.ts')
   assert.match(store, /serverIdentity: \{\s*version: '',\s*commit: '',\s*beta: false,\s*state: 'loading',?\s*\}/)
   assert.match(store, /this\.setting\.serverIdentity = readServerIdentity\(res\.data\)/)
   assert.match(store, /if \(identity && identity\.state !== 'ready'\) identity\.state = 'error'/)

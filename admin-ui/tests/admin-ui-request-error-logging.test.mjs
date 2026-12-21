@@ -411,17 +411,18 @@ function serverConfigFixture (fetchAllConfig) {
   return context
 }
 
-// src/store/app.js — the getAdminConfig action.
-const appStoreSource = readSource('../src/store/app.js')
+// src/store/app.ts — the getAdminConfig action.
+const appStoreSource = readSource('../src/store/app.ts')
 const appStoreSlice = between(appStoreSource,
-  '    getAdminConfig () {', '\n    replaceAdminTitle (newTitle) {')
+  '    getAdminConfig () {', '\n    replaceAdminTitle (')
 
 function appStoreFixture (adminConfig) {
   const { calls, console } = makeConsole()
   const context = { console, calls, adminConfig }
   vm.createContext(context)
   vm.runInContext(
-    `const __store = { ${appStoreSlice} };\n    globalThis.api = __store;`, context)
+    new Bun.Transpiler({ loader: 'ts' }).transformSync(
+      `const __store = { ${appStoreSlice} };\n    globalThis.api = __store;`), context)
   return context
 }
 

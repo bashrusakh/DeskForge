@@ -5,6 +5,7 @@ import en from 'element-plus/es/locale/lang/en'
 import ruBase from 'element-plus/es/locale/lang/ru'
 import { adminConfig, appConfig, serverConfig } from '@/api/client'
 import { readServerIdentity } from '@/utils/serverIdentity.mjs'
+import type { AdminConfig, AppConfig, RustdeskConfig, ServerIdentity } from '@/types/api'
 
 const SIDEBAR_WIDTH = '240px'
 const RU_SIDEBAR_WIDTH = '264px'
@@ -17,13 +18,14 @@ const ru = {
     messagebox: { ...ruBase.el.messagebox, close: 'Закрыть это диалоговое окно' },
   },
 }
-const langs = {
+type LangEntry = { name: string; value: unknown; sideBarWidth: string }
+const langs: Record<string, LangEntry> = {
   'zh-CN': { name: '中文', value: zhCn, sideBarWidth: SIDEBAR_WIDTH },
   'en': { name: 'English', value: en, sideBarWidth: SIDEBAR_WIDTH },
   'ru': { name: 'Русский', value: ru, sideBarWidth: RU_SIDEBAR_WIDTH },
 }
 
-function applyDocumentLang (lang) {
+function applyDocumentLang (lang: string) {
   if (typeof document === 'undefined') return
   document.documentElement.lang = langs[lang] ? lang : 'en'
 }
@@ -32,18 +34,36 @@ const defaultThemeMode = localStorage.getItem('theme-mode') || 'auto'
 const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
 const mobileViewport = window.matchMedia('(max-width: 768px)')
 
-function resolveTheme (mode) {
+function resolveTheme (mode: string) {
   return mode === 'auto' ? (systemTheme.matches ? 'dark' : 'light') : mode
 }
 
-function applyTheme (mode) {
+function applyTheme (mode: string) {
   const theme = resolveTheme(mode)
   document.documentElement.dataset.theme = mode
   document.documentElement.classList.toggle('dark', theme === 'dark')
 }
 
+type AppSetting = {
+  title: string
+  hello: string
+  sideIsCollapse: boolean
+  isMobile: boolean
+  mobileMenuOpen: boolean
+  themeMode: string
+  logo: string
+  langs: Record<string, LangEntry>
+  lang: string
+  locale: LangEntry
+  appConfig: AppConfig
+  serverIdentity: ServerIdentity
+  rustdeskConfig: RustdeskConfig
+}
+
+type AppState = { setting: AppSetting }
+
 export const useAppStore = defineStore('App', {
-  state: () => ({
+  state: (): AppState => ({
     setting: {
       title: 'DeskForge Admin',
       hello: '',
@@ -93,7 +113,7 @@ export const useAppStore = defineStore('App', {
         }
       })
     },
-    setThemeMode (mode) {
+    setThemeMode (mode: string) {
       this.setting.themeMode = mode
       localStorage.setItem('theme-mode', mode)
       applyTheme(mode)
@@ -114,13 +134,13 @@ export const useAppStore = defineStore('App', {
     initLang () {
       applyDocumentLang(this.setting.lang)
     },
-    setLang (lang) {
+    setLang (lang: string) {
       this.setting.lang = lang
       this.setting.locale = langs[lang]
       localStorage.setItem('lang', lang)
       applyDocumentLang(lang)
     },
-    changeLang (v) {
+    changeLang (v: string) {
       this.setLang(v)
     },
     loadConfig () {
@@ -131,15 +151,16 @@ export const useAppStore = defineStore('App', {
     getAppConfig () {
       this.setting.appConfig.show_swagger = 0
       return appConfig().then(res => {
-        this.setting.appConfig = res.data || { web_client: null, show_swagger: 0 }
+        this.setting.appConfig = (res.data as AppConfig) || { web_client: null, show_swagger: 0 }
       }).catch(() => {
         this.setting.appConfig = { web_client: null, show_swagger: 0 }
       })
     },
     getAdminConfig () {
       return adminConfig().then(res => {
-        this.replaceAdminTitle(res.data.title)
-        this.setting.hello = res.data.hello
+        const data = res.data as AdminConfig
+        this.replaceAdminTitle(data.title)
+        this.setting.hello = data.hello
         this.setting.serverIdentity = readServerIdentity(res.data)
       }).catch(err => {
         // Keep a previously loaded identity; only report a failure while unknown.
@@ -149,14 +170,14 @@ export const useAppStore = defineStore('App', {
         console.warn('Failed to load admin config:', err?.message || String(err))
       })
     },
-    replaceAdminTitle (newTitle) {
+    replaceAdminTitle (newTitle: string) {
       document.title = document.title.replace(`- ${this.setting.title}`, `- ${newTitle}`)
       this.setting.title = newTitle
     },
     async loadRustdeskConfig () {
-      const res = await serverConfig().catch(_ => false)
+      const res = await serverConfig().catch((): false => false)
       if (!res || !res.data) return
-      this.setting.rustdeskConfig = res.data
+      this.setting.rustdeskConfig = res.data as RustdeskConfig
     },
   },
 })

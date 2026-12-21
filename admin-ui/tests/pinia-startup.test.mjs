@@ -14,16 +14,18 @@ test('all admin stores initialize with the installed Pinia API', () => {
     localStorage: { getItem: () => null },
     window: { matchMedia: () => ({ matches: false }) },
   })
+  const transpiler = new Bun.Transpiler({ loader: 'ts' })
   for (const [file, name, id, key] of [
-    ['app', 'useAppStore', 'App', 'setting'],
-    ['router', 'useRouteStore', 'router', 'routes'],
-    ['tags', 'useTagsStore', 'tags', 'tags'],
-    ['user', 'useUserStore', 'user', 'route_names'],
+    ['app.ts', 'useAppStore', 'App', 'setting'],
+    ['router.js', 'useRouteStore', 'router', 'routes'],
+    ['tags.js', 'useTagsStore', 'tags', 'tags'],
+    ['user.ts', 'useUserStore', 'user', 'route_names'],
   ]) {
-    const source = readFileSync(new URL('../src/store/' + file + '.js', import.meta.url), 'utf8')
-      .replace(/^import .*$/gm, '')
-      .replace(/export const /g, 'const ')
-      .split('if (import.meta.hot)')[0]
+    const source = transpiler.transformSync(
+      readFileSync(new URL('../src/store/' + file, import.meta.url), 'utf8')
+        .replace(/^import .*$/gm, '')
+        .split('if (import.meta.hot)')[0],
+    ).replace(/export const /g, 'const ')
     const useStore = vm.runInContext(source + '\n' + name, ctx)
     const store = useStore(pinia)
     assert.equal(store.$id, id)

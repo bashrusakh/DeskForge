@@ -46,7 +46,7 @@ test('cancelling MFA leaves single-provider OIDC login available without restart
 })
 
 test('blocked OIDC exchange preserves the error and disables only automatic retry', async () => {
-  const storeSource = readFileSync(new URL('../src/store/user.js', import.meta.url), 'utf8')
+  const storeSource = readFileSync(new URL('../src/store/user.ts', import.meta.url), 'utf8')
   const query = storeSource.slice(storeSource.indexOf('    async query (code)'), storeSource.indexOf('\n  },\n})'))
   const blocked = { code: 423, message: 'MFA temporarily blocked' }
   const storeContext = { oidcQuery: async () => { throw blocked } }
@@ -78,7 +78,7 @@ test('blocked OIDC exchange preserves the error and disables only automatic retr
 
 
 test('enrollment completion returns recovery codes without persisting an access token', async () => {
-  const storeSource = readFileSync(new URL('../src/store/user.js', import.meta.url), 'utf8')
+  const storeSource = readFileSync(new URL('../src/store/user.ts', import.meta.url), 'utf8')
   const verify = storeSource.slice(storeSource.indexOf('    async verifyMFA ('), storeSource.indexOf('    async info ('))
   const recovery = Array.from({ length: 10 }, (_, i) => 'recovery-' + i)
   const calls = []

@@ -119,7 +119,7 @@
   import { onActivated, onMounted, ref, watch, computed } from 'vue'
   import { useFileRepositories } from '@/views/audit/reponsitories'
   import { T } from '@/utils/i18n'
-import { historyRangeField } from '@/utils/historyRange.mjs'
+import { historyRangeField } from '@/utils/historyRange'
   import { sizeFormat } from '@/utils/file'
   import { Right } from '@element-plus/icons-vue'
 import PageHeader from '@/components/ui/PageHeader.vue'

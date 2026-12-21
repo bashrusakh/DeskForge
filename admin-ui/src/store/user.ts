@@ -4,11 +4,24 @@ import { getToken, setToken, removeToken, setCode, removeCode } from '@/utils/au
 import { useRouteStore } from '@/store/router'
 import { useAppStore } from '@/store/app'
 import { oidcAuth, oidcQuery, verifyMFA } from '@/api/client'
+import type { CurrentUser, LoginBody } from '@/types/api'
 
-let pendingLogout = null
+type UserState = {
+  id: number
+  has_local_password: boolean | null
+  nickname: string
+  username: string
+  email: string
+  token: string
+  role: string
+  avatar: string
+  route_names: string[]
+}
+
+let pendingLogout: Promise<boolean> | null = null
 
 export const useUserStore = defineStore('user', {
-  state: () => ({
+  state: (): UserState => ({
     id: 0,
     has_local_password: null,
     nickname: '',
@@ -21,7 +34,7 @@ export const useUserStore = defineStore('user', {
   }),
 
   actions: {
-    async logout () {
+    async logout (): Promise<boolean> {
       if (pendingLogout) {
         return pendingLogout
       }
@@ -49,7 +62,7 @@ export const useUserStore = defineStore('user', {
       return pendingLogout
     },
 
-    saveUserData (userData) {
+    saveUserData (userData: CurrentUser) {
       // useAppStore().getAppConfig()
       setToken(userData.token)
       //
@@ -62,7 +75,7 @@ export const useUserStore = defineStore('user', {
       }
     },
 
-    async login (form) {
+    async login (form: LoginBody) {
       const res = await login(form).catch(e => e)
       if (!res.code) {
         const userData = res.data
@@ -89,7 +102,7 @@ export const useUserStore = defineStore('user', {
       return res.data
     },
     async info () {
-      const res = await current().catch(_ => false)
+      const res = await current().catch((): false => false)
       if (res) {
         useAppStore().loadConfig()
         const userData = res.data
@@ -102,7 +115,7 @@ export const useUserStore = defineStore('user', {
       }
       return false
     },
-    async oidc (provider, platform, browser) {
+    async oidc (provider: string, platform: string, browser: string) {
       // oidc data need to be implement
       const data = {
         deviceInfo: {
@@ -114,7 +127,7 @@ export const useUserStore = defineStore('user', {
         op: provider, // 传入的 provider
         uuid: '',//crypto.randomUUID(), // 自动生成 UUID
       }
-      const res = await oidcAuth(data).catch(_ => false)
+      const res = await oidcAuth(data).catch((): false => false)
       if (res) {
         const { code, url } = res.data
         setCode(code)
@@ -127,10 +140,13 @@ export const useUserStore = defineStore('user', {
     },
     async query (code) {
       const params = { 'code': code, uuid: '' }
-      const res = await oidcQuery(params).catch(error => {
+      let res
+      try {
+        res = await oidcQuery(params)
+      } catch (error) {
         if (error?.code === 423) throw error
         return false
-      })
+      }
       if (res) {
         removeCode()
         const userData = res.data

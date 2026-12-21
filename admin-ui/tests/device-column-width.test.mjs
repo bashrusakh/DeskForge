@@ -72,7 +72,7 @@ test('default seven device columns exactly fill the 1280px table budget and comp
   const budget = sidebar => 1280 - sidebar - mainPadding - cardBorder - cardPadding
   // Matches both SIDEBAR_WIDTH and RU_SIDEBAR_WIDTH; the Russian width only
   // exists on the later sidebar stage, so this stays stage-independent.
-  const sidebarWidths = [...src('store/app.js').matchAll(/SIDEBAR_WIDTH = '(\d+)px'/g)].map(match => Number(match[1]))
+  const sidebarWidths = [...src('store/app.ts').matchAll(/SIDEBAR_WIDTH = '(\d+)px'/g)].map(match => Number(match[1]))
   for (const sidebar of sidebarWidths) assert.ok(sum <= budget(sidebar), `sum fits a ${sidebar}px sidebar`)
   assert.equal(budget(240), 950)
 

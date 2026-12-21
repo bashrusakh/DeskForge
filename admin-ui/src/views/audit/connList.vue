@@ -65,7 +65,7 @@
 import { onActivated, onMounted, ref, watch, computed } from 'vue'
 import { useRepositories } from '@/views/audit/reponsitories'
 import { T } from '@/utils/i18n'
-import { historyRangeField } from '@/utils/historyRange.mjs'
+import { historyRangeField } from '@/utils/historyRange'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import FilterBar from '@/components/ui/FilterBar.vue'

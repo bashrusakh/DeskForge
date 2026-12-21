@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "checkJs": true
+  },
+  "include": ["src/api/**/*", "src/store/**/*", "types/vue-shim.d.ts"]
+}

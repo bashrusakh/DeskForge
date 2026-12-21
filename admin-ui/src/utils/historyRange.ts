@@ -1,6 +1,8 @@
 // Date-picker values use the browser timezone; send unambiguous UTC instants.
-export function historyRangeParams(query) {
-  const { createdRange, ...params } = query
+export function historyRangeParams<T extends object> (
+  query: T,
+): Omit<T, 'createdRange'> & { created_from?: string; created_to?: string } {
+  const { createdRange, ...params } = query as T & { createdRange?: unknown }
   if (createdRange == null || (Array.isArray(createdRange) && createdRange.length === 0)) return params
   if (!Array.isArray(createdRange) || createdRange.length !== 2 ||
       createdRange.some(value => value == null || value === '')) throw new Error('Invalid history range')
@@ -11,7 +13,7 @@ export function historyRangeParams(query) {
   return { ...params, created_from: from.toISOString(), created_to: to.toISOString() }
 }
 
-export function historyRangeField(T) {
+export function historyRangeField (T: (key: string) => string) {
   return {
     key: 'createdRange',
     get label() { return T('HistoryCreatedRange') },
