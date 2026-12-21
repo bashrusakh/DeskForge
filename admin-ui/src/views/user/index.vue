@@ -13,7 +13,7 @@
       <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
       <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
-          <el-button type="danger" :disabled="disabled || selected.some(canManage)" @click="removeSelected">
+          <el-button type="danger" :disabled="disabled || selected.some(row => !canManage(row))" @click="removeSelected">
             {{ T('DeleteSelected') }}
           </el-button>
           <span class="account-action-hint">{{ T('AccountSelfProtection') }}</span>
