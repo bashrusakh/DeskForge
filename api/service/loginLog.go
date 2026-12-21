@@ -19,8 +19,7 @@ func (us *LoginLogService) InfoById(id uint) *model.LoginLog {
 // database failure from an empty login history.
 func (us *LoginLogService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.LoginLogList, error) {
 	res := &model.LoginLogList{LoginLogs: []*model.LoginLog{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.LoginLog{})
 	if where != nil {
 		where(tx)

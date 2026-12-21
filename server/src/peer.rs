@@ -5,7 +5,10 @@ use hbb_common::{
     bytes::Bytes,
     log,
     rendezvous_proto::*,
-    tokio::sync::{Mutex, OwnedMutexGuard, RwLock},
+    tokio::{
+        sync::{Mutex, OwnedMutexGuard, RwLock},
+        time::{interval, MissedTickBehavior},
+    },
     ResultType,
 };
 use libsodium_rs::utils::bin2hex;
@@ -17,7 +20,7 @@ use std::{
     ops::Deref,
     sync::{
         atomic::{AtomicU64, AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex as StdMutex,
     },
     time::{Duration, Instant},
 };
@@ -32,6 +35,221 @@ pub const IP_CHANGE_DUR: u64 = 180;
 pub const IP_CHANGE_DUR_X2: u64 = IP_CHANGE_DUR * 2;
 pub const DAY_SECONDS: u64 = 3600 * 24;
 pub const IP_BLOCK_DUR: u64 = 60;
+
+// Registration field bounds. They are protective infrastructure limits, not
+// commercial quotas, and are checked before anything is stored.
+
+/// Shortest accepted peer id; the server has always required at least this.
+pub(crate) const MIN_ID_BYTES: usize = 6;
+/// Longest accepted peer id. Auto-generated ids are at most 10 digits, but
+/// hbb_common uses the hostname as the id when `allow-hostname-as-id` is set,
+/// and an OS hostname can be up to 255 bytes (the DNS hostname limit on macOS
+/// and Windows; Linux caps it at 64). The peer table's declared
+/// `id varchar(100)` is not enforced by SQLite, so 255 keeps real clients
+/// accepted while still bounding the value. The id must remain printable
+/// ASCII; a longer or binary id is refused.
+pub(crate) const MAX_ID_BYTES: usize = 255;
+/// Machine UIDs are at most ~36 bytes on the platforms hbb_common supports
+/// (32-hex machine-id, 36-char MachineGuid/IOPlatformUUID, 32-byte key-pair
+/// fallback). 64 leaves headroom and is the one bound shared with the loopback
+/// policy channel (`api_policy::MAX_UUID_BYTES`, raw bytes) and the Go
+/// projection (`maxPeerUuidHexBytes = 128`, the hex form): a UUID accepted at
+/// registration is always queryable and representable downstream.
+pub(crate) const MAX_UUID_BYTES: usize = 64;
+/// A RustDesk pk is a 32-byte curve25519 public key; 64 leaves room for an
+/// alternate key encoding while refusing unbounded blobs.
+pub(crate) const MAX_PK_BYTES: usize = 64;
+/// `PeerInfo` is written by the server itself and holds only the source IP
+/// (at most 45 bytes of text); 256 bounds it against a corrupted database row.
+pub(crate) const MAX_PEER_INFO_BYTES: usize = 256;
+
+/// Default cap on `IP_BLOCKER`/`IP_CHANGES` entries. Each entry is one source
+/// IP or one peer id active inside the 24 h / 6 min windows; 100000 covers a
+/// large fleet and its NAT addresses with headroom.
+pub(crate) const DEFAULT_MAX_TRACKED_IPS: usize = 100_000;
+
+/// Default cap on `PeerMap` entries. A normal fleet only keeps online peers
+/// plus peers touched since they went offline; 100000 leaves an order of
+/// magnitude of headroom over the thousands of devices a self-hosted
+/// deployment serves while bounding the map to a few tens of MiB.
+pub(crate) const DEFAULT_MAX_PEERS_IN_MEMORY: usize = 100_000;
+
+/// Minimum interval between two cap-triggered sweeps of `PeerMap`, so a flood
+/// of registrations at the cap cannot turn every attempt into an O(cap) scan.
+const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
+
+/// A registration is live for this long; the same window decides when a cached
+/// peer may be evicted from memory. The rendezvous server derives its
+/// `REG_TIMEOUT` from it.
+pub(crate) const REG_TIMEOUT_MS: u128 = 30_000;
+
+/// Cadence of the background sweep of the IP tracking maps.
+pub(crate) const IP_TRACKING_SWEEP_SECS: u64 = 60;
+
+/// Most distinct IPs remembered per peer id in `IP_CHANGES` within one change
+/// window. The map is diagnostic input, not a full history.
+const MAX_IPS_PER_ID: usize = 64;
+
+/// Cap on tracked source IPs / peer ids for `IP_BLOCKER` and `IP_CHANGES`,
+/// set once from the environment at startup.
+static MAX_TRACKED_IPS: AtomicUsize = AtomicUsize::new(DEFAULT_MAX_TRACKED_IPS);
+
+pub(crate) fn set_max_tracked_ips(cap: usize) {
+    MAX_TRACKED_IPS.store(cap, Ordering::Relaxed);
+}
+
+pub(crate) fn max_tracked_ips() -> usize {
+    MAX_TRACKED_IPS.load(Ordering::Relaxed)
+}
+
+fn secs_since(now: Instant, time: Instant) -> u64 {
+    now.saturating_duration_since(time).as_secs()
+}
+
+/// Drop `IP_BLOCKER` entries whose 60 s attempt window and 24 h id-set window
+/// are both over. An entry stays while either window is still open.
+pub(crate) fn prune_ip_blocker(map: &mut IpBlockMap, now: Instant) {
+    map.retain(|_, (attempt, ids)| {
+        secs_since(now, attempt.1) <= IP_BLOCK_DUR || secs_since(now, ids.1) <= DAY_SECONDS
+    });
+}
+
+/// Evict the least recently active `IP_BLOCKER` entries until at most `cap`
+/// remain.
+pub(crate) fn enforce_ip_blocker_cap(map: &mut IpBlockMap, cap: usize) {
+    while map.len() > cap {
+        let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, (attempt, ids))| attempt.1.max(ids.1))
+            .map(|(ip, _)| ip.clone())
+        else {
+            break;
+        };
+        map.remove(&oldest);
+    }
+}
+
+/// Drop `IP_CHANGES` entries whose last change is older than
+/// `IP_CHANGE_DUR_X2`.
+pub(crate) fn prune_ip_changes(map: &mut IpChangesMap, now: Instant) {
+    map.retain(|_, (changed, _)| secs_since(now, *changed) < IP_CHANGE_DUR_X2);
+}
+
+/// Evict the least recently changed `IP_CHANGES` entries until at most `cap`
+/// remain.
+pub(crate) fn enforce_ip_changes_cap(map: &mut IpChangesMap, cap: usize) {
+    while map.len() > cap {
+        let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, (changed, _))| *changed)
+            .map(|(id, _)| id.clone())
+        else {
+            break;
+        };
+        map.remove(&oldest);
+    }
+}
+
+/// Periodic maintenance for the IP tracking maps: drop entries whose windows
+/// are over and keep both maps under their cap.
+pub(crate) async fn sweep_ip_tracking() {
+    let now = Instant::now();
+    let cap = max_tracked_ips();
+    {
+        let mut blocker = IP_BLOCKER.lock().await;
+        prune_ip_blocker(&mut blocker, now);
+        enforce_ip_blocker_cap(&mut blocker, cap);
+    }
+    {
+        let mut changes = IP_CHANGES.lock().await;
+        prune_ip_changes(&mut changes, now);
+        enforce_ip_changes_cap(&mut changes, cap);
+    }
+}
+
+/// Apply the per-source-IP registration limit to `ip`/`id`, pruning and
+/// bounding the map on first sight of a new source. Returns false when the
+/// source is over its limit.
+pub(crate) fn ip_blocker_allow(
+    map: &mut IpBlockMap,
+    ip: &str,
+    id: &str,
+    now: Instant,
+    cap: usize,
+    max_burst: u32,
+    max_ids: usize,
+) -> bool {
+    if let Some(old) = map.get_mut(ip) {
+        let counter = &mut old.0;
+        if secs_since(now, counter.1) > IP_BLOCK_DUR {
+            counter.0 = 0;
+        }
+        // The limit is the number of registrations allowed, so the check
+        // runs against the count already made.
+        if counter.0 >= max_burst {
+            return false;
+        }
+        counter.0 += 1;
+        counter.1 = now;
+
+        let counter = &mut old.1;
+        let is_new = counter.0.get(id).is_none();
+        if secs_since(now, counter.1) > DAY_SECONDS {
+            counter.0.clear();
+        } else if counter.0.len() >= max_ids {
+            return !is_new;
+        }
+        if is_new {
+            counter.0.insert(id.to_owned());
+        }
+        counter.1 = now;
+        true
+    } else {
+        // The first attempt counts too, like every later one: burst 1 and
+        // the id already in its set, so the limit is exact.
+        map.insert(
+            ip.to_owned(),
+            ((1, now), (HashSet::from([id.to_owned()]), now)),
+        );
+        if map.len() > cap {
+            prune_ip_blocker(map, now);
+            enforce_ip_blocker_cap(map, cap);
+        }
+        true
+    }
+}
+
+/// Track one IP change of `id` in `IP_CHANGES`, pruning and bounding the map.
+pub(crate) fn record_ip_change_locked(
+    map: &mut IpChangesMap,
+    id: &str,
+    ip: &str,
+    now: Instant,
+    cap: usize,
+) {
+    if let Some((tm, ips)) = map.get_mut(id) {
+        if secs_since(now, *tm) > IP_CHANGE_DUR {
+            *tm = now;
+            ips.clear();
+            ips.insert(ip.to_owned(), 1);
+        } else if let Some(v) = ips.get_mut(ip) {
+            *v += 1;
+        } else if ips.len() < MAX_IPS_PER_ID {
+            ips.insert(ip.to_owned(), 1);
+        }
+    } else {
+        map.insert(id.to_owned(), (now, HashMap::from([(ip.to_owned(), 1)])));
+        if map.len() > cap {
+            prune_ip_changes(map, now);
+            enforce_ip_changes_cap(map, cap);
+        }
+    }
+}
+
+pub(crate) async fn record_ip_change(id: &str, ip: &str) {
+    let mut lock = IP_CHANGES.lock().await;
+    record_ip_change_locked(&mut lock, id, ip, Instant::now(), max_tracked_ips());
+}
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone)]
 pub(crate) struct PeerInfo {
@@ -187,6 +405,44 @@ impl PeerEntry {
 
 pub(crate) type LockPeer = Arc<PeerEntry>;
 
+/// Cadence of the batched `last_seen` flush. With the 30 s per-device write
+/// interval, a persisted `last_seen` is at most the write interval plus this
+/// flush interval behind a device that keeps registering, and a restart
+/// between two flushes loses at most that same window.
+pub(crate) const LAST_SEEN_FLUSH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Registrations whose `last_seen` is marked but not yet persisted. Bounded by
+/// the registrations that can hold a peer entry: one entry per id, and a later
+/// mark overwrites the instant.
+#[derive(Default)]
+pub(crate) struct LastSeenPending {
+    entries: StdMutex<HashMap<String, i64>>,
+}
+
+impl LastSeenPending {
+    fn mark(&self, id: &str, now: i64) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        entries.insert(id.to_owned(), now);
+    }
+
+    /// Take the pending marks, leaving the map empty.
+    fn take(&self) -> Vec<(String, i64)> {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut *entries).into_iter().collect()
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.lock().unwrap().len()
+    }
+}
+
 /// Test-only pause between the persisted pre-read and the insert of a new
 /// registration. It lets a test interleave an administrative lifecycle
 /// command exactly inside the window the peer write lock closes.
@@ -213,6 +469,43 @@ struct RegistrationLocks {
     since_prune: usize,
 }
 
+/// Why [`PeerMap::get_or`] could not hand out a registration slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GetOrError {
+    /// The map is at its entry cap and holds nothing evictable.
+    AtCapacity,
+    /// The persisted registration could not be read. The id's state is
+    /// unknown: it must not be treated as unregistered.
+    Database,
+}
+
+/// Marker for an in-flight registration: its peer-map entry is never evicted
+/// until the guard is dropped. Pins are reference counted because two
+/// registrations for the same id may overlap.
+pub(crate) struct RegistrationPin {
+    pinned: Arc<StdMutex<HashMap<String, usize>>>,
+    id: String,
+}
+
+impl Drop for RegistrationPin {
+    fn drop(&mut self) {
+        let mut pinned = self
+            .pinned
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(count) = pinned.get_mut(&self.id) {
+            *count -= 1;
+            if *count == 0 {
+                pinned.remove(&self.id);
+            }
+        }
+    }
+}
+
+pub(crate) static PEER_MAP_REJECTIONS: DropCounter =
+    DropCounter::new("peer map (nothing evictable at the cap)");
+pub(crate) static REGISTERED_PEER_REJECTIONS: DropCounter = DropCounter::new("registered peer cap");
+
 #[derive(Clone)]
 pub(crate) struct PeerMap {
     map: Arc<RwLock<HashMap<String, LockPeer>>>,
@@ -220,6 +513,21 @@ pub(crate) struct PeerMap {
     registration_locks: Arc<Mutex<RegistrationLocks>>,
     // Rotating start of the eviction sweep window; see `sweep`.
     sweep_cursor: Arc<AtomicUsize>,
+    /// Ids with a registration in flight. Such an entry is never evicted:
+    /// dropping it would make a successful registration unreachable.
+    pinned: Arc<StdMutex<HashMap<String, usize>>>,
+    max_peers: usize,
+    /// 0 means unlimited. An operator policy, not a commercial quota.
+    max_registered_peers: usize,
+    /// Last cap-triggered sweep, to keep sweeps at the cap from amplifying load.
+    last_cap_sweep: Arc<StdMutex<Option<Instant>>>,
+    cap_sweep_interval: Duration,
+    /// `last_seen` marks waiting for the next batched flush.
+    last_seen: Arc<LastSeenPending>,
+    /// Test-only count of peer-presence locks taken by online listings, so a
+    /// test can prove a page touches only its own records.
+    #[cfg(test)]
+    presence_locks: Arc<AtomicUsize>,
     pub(crate) db: database::Database,
     #[cfg(test)]
     pre_read_pause: Arc<std::sync::Mutex<Option<PreReadPause>>>,
@@ -287,16 +595,32 @@ impl Default for SweepLimits {
     }
 }
 
+/// Parse the optional persisted-registration cap.
+///
+/// Unset or empty means unlimited (`0`). An explicitly invalid value aborts
+/// startup instead of silently becoming unlimited: an operator who set a cap
+/// must never end up with none.
+fn registered_peer_limit(raw: Option<String>) -> ResultType<usize> {
+    match raw {
+        None => Ok(0),
+        Some(raw) => {
+            let value = raw.trim();
+            if value.is_empty() {
+                return Ok(0);
+            }
+            value.parse::<usize>().map_err(|_| {
+                hbb_common::anyhow::anyhow!(
+                    "Invalid HBBS_MAX_REGISTERED_PEERS={raw:?}: use 0 for unlimited or a positive integer"
+                )
+            })
+        }
+    }
+}
+
 impl PeerMap {
     #[cfg(test)]
     pub(crate) fn with_db(db: database::Database) -> Self {
-        Self {
-            map: Default::default(),
-            registration_locks: Default::default(),
-            sweep_cursor: Default::default(),
-            db,
-            pre_read_pause: Default::default(),
-        }
+        Self::for_test(db, DEFAULT_MAX_PEERS_IN_MEMORY, 0)
     }
 
     /// Number of registration-lock entries, for tests of the prune bound.
@@ -334,6 +658,126 @@ impl PeerMap {
         lock.lock_owned().await
     }
 
+    /// Pin `id` for the duration of an in-flight registration. Pinned entries
+    /// are never evicted from the peer map.
+    ///
+    /// The map read lock is taken while the pin is recorded, in the same
+    /// map-then-pinned order the eviction path uses. That closes the window in
+    /// which a sweep could have decided to evict an entry just before its
+    /// registration pinned it: a sweep needs the map write lock.
+    pub(crate) async fn pin_registration(&self, id: &str) -> RegistrationPin {
+        let pinned = {
+            let _map = self.map.read().await;
+            let mut pinned = self
+                .pinned
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *pinned.entry(id.to_owned()).or_insert(0) += 1;
+            pinned
+        };
+        drop(pinned);
+        RegistrationPin {
+            pinned: self.pinned.clone(),
+            id: id.to_owned(),
+        }
+    }
+
+    /// Whether a registration for `id` is in flight.
+    fn is_pinned(&self, id: &str) -> bool {
+        self.pinned
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(id)
+            .copied()
+            .unwrap_or(0)
+            > 0
+    }
+
+    /// Whether an entry can be dropped without making a reachable peer
+    /// vanish. A fresh registration is live; a placeholder is kept while a
+    /// registration attempt (successful or not) is recent; a cached database
+    /// peer is authoritative in the database and reloads on demand.
+    fn evictable(peer: &Peer) -> bool {
+        let stale = |time: Instant| time.elapsed().as_millis() >= REG_TIMEOUT_MS;
+        if !stale(peer.last_reg_time) {
+            return false;
+        }
+        if peer.guid.is_empty() {
+            stale(peer.reg_pk.1)
+        } else {
+            true
+        }
+    }
+
+    /// Drop stale entries to make room at the cap. Called with the map write
+    /// lock held; the pinned map and the sweep mark are short-lived standard
+    /// mutexes, never held across an await.
+    fn sweep_capacity_locked(&self, map: &mut HashMap<String, LockPeer>) {
+        {
+            let mut last = self
+                .last_cap_sweep
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if last
+                .map(|time| time.elapsed() < self.cap_sweep_interval)
+                .unwrap_or(false)
+            {
+                return;
+            }
+            *last = Some(Instant::now());
+        }
+        let pinned = self
+            .pinned
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stale: Vec<String> = map
+            .iter()
+            .filter(|(id, peer)| {
+                pinned.get(*id).copied().unwrap_or(0) == 0
+                    && peer
+                        .try_read()
+                        .map(|peer| Self::evictable(&peer))
+                        .unwrap_or(false)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            // Re-check under the write lock: a registration may have refreshed
+            // the entry after the read-only check above. `try_write` fails
+            // instead of waiting when someone is using the entry, and a failed
+            // acquire keeps it.
+            let Some(peer) = map.get(&id).cloned() else {
+                continue;
+            };
+            if pinned.get(&id).copied().unwrap_or(0) > 0 {
+                continue;
+            }
+            let Ok(peer) = peer.try_write() else {
+                continue;
+            };
+            if Self::evictable(&peer) {
+                map.remove(&id);
+            }
+        }
+    }
+
+    /// Insert `id` unless the map is full of entries that must be kept.
+    /// Stale entries are swept first; returns false when nothing is evictable.
+    fn insert_locked(&self, map: &mut HashMap<String, LockPeer>, id: &str, peer: LockPeer) -> bool {
+        if map.contains_key(id) {
+            map.insert(id.to_owned(), peer);
+            return true;
+        }
+        if map.len() >= self.max_peers {
+            self.sweep_capacity_locked(map);
+            if map.len() >= self.max_peers {
+                return false;
+            }
+        }
+        map.insert(id.to_owned(), peer);
+        true
+    }
+
     pub(crate) async fn new() -> ResultType<Self> {
         let db = std::env::var("DB_URL").unwrap_or({
             let mut db = "db_v2.sqlite3".to_owned();
@@ -350,10 +794,30 @@ impl PeerMap {
             db
         });
         log::info!("DB_URL={}", db);
+        let max_peers = positive_usize_or_default(
+            "HBBS_MAX_PEERS_IN_MEMORY",
+            env_with_dash_alias("HBBS_MAX_PEERS_IN_MEMORY"),
+            DEFAULT_MAX_PEERS_IN_MEMORY,
+        );
+        let max_registered_peers =
+            registered_peer_limit(env_with_dash_alias("HBBS_MAX_REGISTERED_PEERS"))?;
+        log::info!(
+            "HBBS_MAX_PEERS_IN_MEMORY={}, HBBS_MAX_REGISTERED_PEERS={}",
+            max_peers,
+            max_registered_peers
+        );
         let pm = Self {
             map: Default::default(),
             registration_locks: Default::default(),
             sweep_cursor: Default::default(),
+            pinned: Default::default(),
+            max_peers,
+            max_registered_peers,
+            last_cap_sweep: Default::default(),
+            cap_sweep_interval: SWEEP_INTERVAL,
+            last_seen: Default::default(),
+            #[cfg(test)]
+            presence_locks: Default::default(),
             db: database::Database::new(&db).await?,
             #[cfg(test)]
             pre_read_pause: Default::default(),
@@ -361,13 +825,32 @@ impl PeerMap {
         Ok(pm)
     }
 
-    /// Build a map around an already opened database. Test-only.
+    /// Construct a map around an existing database with the default caps.
     #[cfg(test)]
     pub(crate) fn with_database(db: database::Database) -> Self {
+        Self::for_test(db, DEFAULT_MAX_PEERS_IN_MEMORY, 0)
+    }
+
+    /// Construct a map around an existing database with explicit caps.
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        db: database::Database,
+        max_peers: usize,
+        max_registered_peers: usize,
+    ) -> Self {
         Self {
             map: Default::default(),
             registration_locks: Default::default(),
             sweep_cursor: Default::default(),
+            pinned: Default::default(),
+            max_peers,
+            max_registered_peers,
+            last_cap_sweep: Default::default(),
+            // Tests must not depend on wall-clock time between operations.
+            cap_sweep_interval: Duration::ZERO,
+            last_seen: Default::default(),
+            #[cfg(test)]
+            presence_locks: Default::default(),
             db,
             pre_read_pause: Default::default(),
         }
@@ -551,6 +1034,11 @@ impl PeerMap {
         // Peer locks are taken with the map lock released.
         let mut stale = Vec::new();
         for (id, peer) in snapshot {
+            // A registration in flight must never be evicted: dropping its
+            // entry would make a successful registration unreachable.
+            if self.is_pinned(&id) {
+                continue;
+            }
             let (expired, generation) = {
                 let p = peer.read().await;
                 let ttl = if p.guid.is_empty() {
@@ -586,6 +1074,11 @@ impl PeerMap {
         let mut removed = 0;
         let mut map = self.map.write().await;
         for candidate in stale {
+            // Re-check the pin under the map write lock: a registration that
+            // pinned after the candidate was selected must keep its entry.
+            if self.is_pinned(&candidate.id) {
+                continue;
+            }
             let unchanged = map.get(&candidate.id).is_some_and(|current| {
                 Arc::ptr_eq(current, &candidate.peer)
                     && current.stamp.generation.load(Ordering::Acquire) == candidate.generation
@@ -598,55 +1091,73 @@ impl PeerMap {
         removed
     }
 
-    /// Record `last_seen` for a persisted registration at the current time.
-    /// The caller holds the peer write lock.
-    pub(crate) async fn touch_last_seen(&self, id: &str, peer: &mut Peer) -> bool {
+    /// Mark `last_seen` for a persisted registration at the current time.
+    /// The caller holds the peer write lock; this only touches memory, the
+    /// next [`PeerMap::flush_last_seen`] persists the marks in one batch.
+    pub(crate) fn touch_last_seen(&self, id: &str, peer: &mut Peer) -> bool {
         self.touch_last_seen_at(id, peer, hbb_common::get_time() / 1000)
-            .await
     }
 
-    /// Record `last_seen` for a persisted registration at `now` (unix
-    /// seconds). The database statement is conditional, so this writes at most
-    /// once per [`database::LAST_SEEN_WRITE_INTERVAL_SECONDS`] per device; the
-    /// cached instant only avoids running it per packet. Returns whether the
-    /// row was written.
-    pub(crate) async fn touch_last_seen_at(&self, id: &str, peer: &mut Peer, now: i64) -> bool {
+    /// Mark `last_seen` for a persisted registration at `now` (unix seconds).
+    /// The persisted value is written at most once per
+    /// [`database::LAST_SEEN_WRITE_INTERVAL_SECONDS`] per device (the database
+    /// statement also enforces that condition), and the mark is flushed within
+    /// [`LAST_SEEN_FLUSH_INTERVAL`]. Returns whether a mark was queued.
+    pub(crate) fn touch_last_seen_at(&self, id: &str, peer: &mut Peer, now: i64) -> bool {
         if peer.guid.is_empty()
             || peer.last_seen_written.elapsed()
                 < Duration::from_secs(database::LAST_SEEN_WRITE_INTERVAL_SECONDS as u64)
         {
             return false;
         }
-        // Advance before the write so a failing database is retried at the
-        // same bounded rate instead of on every packet.
+        // Advance before queuing so a failing database is retried at the same
+        // bounded rate instead of on every packet.
         peer.last_seen_written = Instant::now();
-        match self.db.touch_peer_last_seen(id, now).await {
+        self.last_seen.mark(id, now);
+        true
+    }
+
+    /// Persist the queued `last_seen` marks in as few transactions as their
+    /// count requires. Returns the number of rows actually written. A failed
+    /// flush drops the batch and is logged: the next mark for a device comes
+    /// after the write interval, exactly like a synchronous retry.
+    pub(crate) async fn flush_last_seen(&self) -> usize {
+        let batch = self.last_seen.take();
+        if batch.is_empty() {
+            return 0;
+        }
+        match self.db.touch_peers_last_seen(&batch).await {
             Ok(written) => written,
             Err(err) => {
-                log::error!("db.touch_peer_last_seen({}) failed: {}", id, err);
-                false
+                log::error!(
+                    "db.touch_peers_last_seen failed for {} registrations: {}",
+                    batch.len(),
+                    err
+                );
+                0
             }
         }
+    }
+
+    /// Flush queued `last_seen` marks once per [`LAST_SEEN_FLUSH_INTERVAL`] on
+    /// a background task, off the rendezvous loop.
+    pub(crate) fn spawn_last_seen_flusher(&self) -> hbb_common::tokio::task::JoinHandle<()> {
+        let pm = self.clone();
+        hbb_common::tokio::spawn(async move {
+            let mut timer = interval(LAST_SEEN_FLUSH_INTERVAL);
+            // A slow database delays the next flush instead of bursting.
+            timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            loop {
+                timer.tick().await;
+                pm.flush_last_seen().await;
+            }
+        })
     }
 
     /// Insert a new registration for `id` and publish it in memory. The
     /// caller holds the peer write lock and has cleared any inherited
     /// identity, so a deleted registration is not resurrected with its old
     /// GUID or assignments.
-    /// Decide whether a last-seen write is due and reserve it. The caller
-    /// performs the database write after releasing the peer lock, so the lock
-    /// is never held across a database await.
-    fn reserve_last_seen(peer: &mut Peer) -> Option<i64> {
-        if peer.guid.is_empty()
-            || peer.last_seen_written.elapsed()
-                < Duration::from_secs(database::LAST_SEEN_WRITE_INTERVAL_SECONDS as u64)
-        {
-            return None;
-        }
-        peer.last_seen_written = Instant::now();
-        Some(hbb_common::get_time() / 1000)
-    }
-
     async fn insert_registration(
         &self,
         id: &str,
@@ -701,9 +1212,13 @@ impl PeerMap {
             }
         }
 
-        match self.db.insert_peer(id, &uuid, &pk, &info_str).await {
+        match self
+            .db
+            .insert_peer_bounded(id, &uuid, &pk, &info_str, self.max_registered_peers)
+            .await
+        {
             Ok(database::InsertPeerOutcome::Inserted(guid)) => {
-                let touch = {
+                {
                     let mut w = peer.write().await;
                     w.guid = guid;
                     w.uuid = uuid;
@@ -714,12 +1229,7 @@ impl PeerMap {
                     w.socket_addr = addr;
                     w.last_reg_time = Instant::now();
                     w.stamp.touch_access();
-                    Self::reserve_last_seen(&mut w)
-                };
-                if let Some(now) = touch {
-                    if let Err(err) = self.db.touch_peer_last_seen(id, now).await {
-                        log::error!("db.touch_peer_last_seen({}) failed: {}", id, err);
-                    }
+                    self.touch_last_seen(id, &mut w);
                 }
                 OK
             }
@@ -757,8 +1267,7 @@ impl PeerMap {
                 {
                     return NOT_SUPPORT;
                 }
-                let persisted_info =
-                    serde_json::from_str::<PeerInfo>(&persisted.info).unwrap_or_default();
+                let persisted_info = parse_peer_info(&persisted.info);
                 if persisted_info.ip != info.ip && key_change {
                     return UUID_MISMATCH;
                 }
@@ -779,7 +1288,7 @@ impl PeerMap {
                                 )
                                 .await;
                         }
-                        let touch = {
+                        {
                             let mut w = peer.write().await;
                             // The cached peer for this id may be a placeholder
                             // or the losing registration; publish the adopted
@@ -793,12 +1302,7 @@ impl PeerMap {
                             w.socket_addr = addr;
                             w.last_reg_time = Instant::now();
                             w.stamp.touch_access();
-                            Self::reserve_last_seen(&mut w)
-                        };
-                        if let Some(now) = touch {
-                            if let Err(err) = self.db.touch_peer_last_seen(id, now).await {
-                                log::error!("db.touch_peer_last_seen({}) failed: {}", id, err);
-                            }
+                            self.touch_last_seen(id, &mut w);
                         }
                         OK
                     }
@@ -809,6 +1313,15 @@ impl PeerMap {
                         SERVER_ERROR
                     }
                 }
+            }
+            Ok(database::InsertPeerOutcome::Full) => {
+                REGISTERED_PEER_REJECTIONS.record_with(|total| {
+                    format!(
+                        "registered peer cap {} reached, rejecting new registration of {}, {} so far",
+                        self.max_registered_peers, id, total
+                    )
+                });
+                register_pk_response::Result::TOO_FREQUENT
             }
             Err(err) => {
                 log::error!("db.insert_peer failed: {}", err);
@@ -841,7 +1354,7 @@ impl PeerMap {
         prev_socket_addr: SocketAddr,
     ) -> register_pk_response::Result {
         use register_pk_response::Result::{
-            ID_EXISTS, NOT_SUPPORT, OK, SERVER_ERROR, UUID_MISMATCH,
+            ID_EXISTS, INVALID_ID_FORMAT, NOT_SUPPORT, OK, SERVER_ERROR, UUID_MISMATCH,
         };
 
         log::info!("update_pk {} {:?} {:?} {:?}", id, addr, uuid, pk);
@@ -852,6 +1365,14 @@ impl PeerMap {
         let mut info = cur_info.clone();
         info.ip = ip.clone();
         let info_str = serde_json::to_string(&info).unwrap_or_default();
+        if info_str.len() > MAX_PEER_INFO_BYTES {
+            log::warn!(
+                "Peer {} registration info is too large ({} bytes)",
+                id,
+                info_str.len()
+            );
+            return INVALID_ID_FORMAT;
+        }
         if guid.is_empty() {
             return self
                 .insert_registration(&id, peer, addr, uuid, pk, info, info_str, policy)
@@ -885,7 +1406,7 @@ impl PeerMap {
                         .revalidate_key_write(&id, &guid, &cur_pk, &cur_info, &pk, &info, peer)
                         .await;
                 }
-                let touch = {
+                {
                     let mut w = peer.write().await;
                     // A RegisterPeer may have refreshed the address while the
                     // write was in flight. Keep that newer address only when it
@@ -905,12 +1426,7 @@ impl PeerMap {
                     w.info = info;
                     w.last_reg_time = Instant::now();
                     w.stamp.touch_access();
-                    Self::reserve_last_seen(&mut w)
-                };
-                if let Some(now) = touch {
-                    if let Err(err) = self.db.touch_peer_last_seen(&id, now).await {
-                        log::error!("db.touch_peer_last_seen({}) failed: {}", id, err);
-                    }
+                    self.touch_last_seen(&id, &mut w);
                 }
                 OK
             }
@@ -1245,7 +1761,7 @@ impl PeerMap {
                 status: v.status,
                 status_checked: Instant::now(),
                 stamp: stamp.clone(),
-                info: serde_json::from_str::<PeerInfo>(&v.info).unwrap_or_default(),
+                info: parse_peer_info(&v.info),
                 ..Default::default()
             }),
             stamp,
@@ -1288,7 +1804,9 @@ impl PeerMap {
                     hbb_common::tokio::task::yield_now().await;
                 }
                 Ok(Some(_)) => {
-                    map.insert(id.to_owned(), peer.clone());
+                    if !self.insert_locked(&mut map, id, peer.clone()) {
+                        log::debug!("peer map at capacity, {} not cached", id);
+                    }
                     return Some(peer);
                 }
                 Ok(None) => return None,
@@ -1305,16 +1823,30 @@ impl PeerMap {
     }
 
     #[inline]
-    pub(crate) async fn get_or(&self, id: &str) -> ResultType<LockPeer> {
-        if let Some(p) = self.get(id).await? {
-            return Ok(p);
+    pub(crate) async fn get_or(&self, id: &str) -> Result<LockPeer, GetOrError> {
+        match self.get(id).await {
+            Ok(Some(p)) => return Ok(p),
+            Ok(None) => {}
+            Err(err) => {
+                // A failed read does not prove the id is unregistered.
+                log::error!("db.get_peer({}) failed: {}", id, err);
+                return Err(GetOrError::Database);
+            }
         }
         let mut w = self.map.write().await;
         if let Some(p) = w.get(id) {
             return Ok(p.clone());
         }
         let tmp = LockPeer::default();
-        w.insert(id.to_owned(), tmp.clone());
+        if !self.insert_locked(&mut w, id, tmp.clone()) {
+            PEER_MAP_REJECTIONS.record_with(|total| {
+                format!(
+                    "peer map at its {}-entry cap with nothing evictable, rejecting {}, {} so far",
+                    self.max_peers, id, total
+                )
+            });
+            return Err(GetOrError::AtCapacity);
+        }
         Ok(tmp)
     }
 
@@ -1326,6 +1858,8 @@ impl PeerMap {
         let peers: Vec<_> = self.map.read().await.values().cloned().collect();
         let mut count = 0;
         for peer in peers {
+            #[cfg(test)]
+            self.presence_locks.fetch_add(1, Ordering::Relaxed);
             if is_online(&*peer.read().await, timeout_ms) {
                 count += 1;
             }
@@ -1339,9 +1873,25 @@ impl PeerMap {
     pub(crate) async fn is_peer_online(&self, id: &str, timeout_ms: u128) -> bool {
         let peer = self.map.read().await.get(id).cloned();
         match peer {
-            Some(peer) => is_online(&*peer.read().await, timeout_ms),
+            Some(peer) => {
+                #[cfg(test)]
+                self.presence_locks.fetch_add(1, Ordering::Relaxed);
+                is_online(&*peer.read().await, timeout_ms)
+            }
             None => false,
         }
+    }
+
+    /// Test-only: reset the presence-lock counter.
+    #[cfg(test)]
+    pub(crate) fn reset_presence_locks(&self) {
+        self.presence_locks.store(0, Ordering::Relaxed);
+    }
+
+    /// Test-only: presence locks taken since the last reset.
+    #[cfg(test)]
+    pub(crate) fn presence_locks(&self) -> usize {
+        self.presence_locks.load(Ordering::Relaxed)
     }
 
     #[inline]
@@ -1353,6 +1903,21 @@ impl PeerMap {
     pub(crate) async fn is_in_memory(&self, id: &str) -> bool {
         self.map.read().await.contains_key(id)
     }
+
+    /// Number of cached peer entries (registrations and placeholders).
+    pub(crate) async fn in_memory_count(&self) -> usize {
+        self.map.read().await.len()
+    }
+
+    /// The configured cap on in-memory peer-cache entries.
+    pub(crate) fn max_peers(&self) -> usize {
+        self.max_peers
+    }
+
+    /// The configured cap on persisted registrations; 0 is unlimited.
+    pub(crate) fn max_registered_peers(&self) -> usize {
+        self.max_registered_peers
+    }
 }
 
 /// The single admission/reachability predicate: a persisted, fresh, enabled
@@ -1362,6 +1927,14 @@ pub(crate) fn is_online(peer: &Peer, timeout_ms: u128) -> bool {
         && !peer.guid.is_empty()
         && !peer.pk.is_empty()
         && peer.last_reg_time.elapsed().as_millis() < timeout_ms
+}
+
+fn parse_peer_info(info: &str) -> PeerInfo {
+    if info.len() > MAX_PEER_INFO_BYTES {
+        log::warn!("Ignoring oversized peer info ({} bytes)", info.len());
+        return Default::default();
+    }
+    serde_json::from_str::<PeerInfo>(info).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -1385,6 +1958,14 @@ mod tests {
             map: Default::default(),
             registration_locks: Default::default(),
             sweep_cursor: Default::default(),
+            pinned: Default::default(),
+            max_peers: DEFAULT_MAX_PEERS_IN_MEMORY,
+            max_registered_peers: 0,
+            last_cap_sweep: Default::default(),
+            cap_sweep_interval: Duration::ZERO,
+            last_seen: Default::default(),
+            #[cfg(test)]
+            presence_locks: Default::default(),
             db,
             pre_read_pause: Default::default(),
         };
@@ -2009,59 +2590,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn last_seen_is_written_on_registration_paths_and_bounded() {
+    async fn last_seen_is_marked_on_registration_paths_and_flushed_in_a_batch() {
         let (pm, path) = test_peer_map().await;
         let uuid = Bytes::from_static(b"uuid-a");
         let pk = Bytes::from_static(b"pk");
         register(&pm, "123456789", &uuid, &pk, "127.0.0.1:1000", "127.0.0.1").await;
+        // Registration only marks; the batched flush persists it.
+        assert_eq!(pm.flush_last_seen().await, 1);
         let stored = stored_last_seen(&pm).await;
         assert!(stored > 0);
 
-        // The cached instant keeps a second registration from running the
-        // statement at all.
+        // The cached instant keeps a second registration from queuing a mark.
         let peer = pm.get_in_memory("123456789").await.unwrap();
         {
             let mut p = peer.write().await;
-            assert!(
-                !pm.touch_last_seen_at("123456789", &mut p, stored + 31)
-                    .await
-            );
+            assert!(!pm.touch_last_seen_at("123456789", &mut p, stored + 31));
         }
+        assert_eq!(pm.flush_last_seen().await, 0);
         assert_eq!(stored_last_seen(&pm).await, stored);
 
-        // The database condition bounds the write even when the cached
-        // instant is old: inside the interval nothing is written ...
+        // The database condition bounds the write even when a mark is queued:
+        // inside the interval the flush writes nothing ...
         {
             let mut p = peer.write().await;
             p.last_seen_written = get_expired_time();
-            assert!(
-                !pm.touch_last_seen_at("123456789", &mut p, stored + 10)
-                    .await
-            );
+            assert!(pm.touch_last_seen_at("123456789", &mut p, stored + 10));
         }
+        assert_eq!(pm.flush_last_seen().await, 0);
         assert_eq!(stored_last_seen(&pm).await, stored);
         // ... and past it the row is written once.
         {
             let mut p = peer.write().await;
             p.last_seen_written = get_expired_time();
-            assert!(
-                pm.touch_last_seen_at("123456789", &mut p, stored + 31)
-                    .await
-            );
+            assert!(pm.touch_last_seen_at("123456789", &mut p, stored + 31));
         }
+        assert_eq!(pm.flush_last_seen().await, 1);
         assert_eq!(stored_last_seen(&pm).await, stored + 31);
 
         // A placeholder has no persisted registration to touch.
         let placeholder = pm.get_or("987654321").await.unwrap();
         {
             let mut p = placeholder.write().await;
-            assert!(
-                !pm.touch_last_seen_at("987654321", &mut p, stored + 100)
-                    .await
-            );
+            assert!(!pm.touch_last_seen_at("987654321", &mut p, stored + 100));
         }
 
-        // The RegisterPk update path touches as well.
+        // The RegisterPk update path marks as well.
         pm.db
             .set_peer_last_seen_for_test("123456789", 0)
             .await
@@ -2084,7 +2657,58 @@ mod tests {
             .await,
             register_pk_response::Result::OK
         );
+        assert_eq!(pm.flush_last_seen().await, 1);
         assert!(stored_last_seen(&pm).await > 0);
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn one_flush_writes_every_marked_registration() {
+        let (pm, path) = test_peer_map().await;
+        let pk = Bytes::from_static(b"pk");
+        for id in ["111111111", "222222222", "333333333"] {
+            register(
+                &pm,
+                id,
+                &Bytes::from(id.as_bytes()),
+                &pk,
+                "127.0.0.1:1000",
+                "127.0.0.1",
+            )
+            .await;
+        }
+        assert_eq!(pm.last_seen.len(), 3);
+        // One transaction writes all three rows.
+        assert_eq!(pm.flush_last_seen().await, 3);
+        assert_eq!(pm.last_seen.len(), 0);
+        for id in ["111111111", "222222222", "333333333"] {
+            let record = pm.db.get_peer_record(id).await.unwrap().unwrap();
+            assert!(record.last_seen > 0, "{id} was not persisted");
+        }
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A flush that cannot reach the database drops its batch (the next mark
+    /// comes after the write interval) instead of retrying every second.
+    #[tokio::test]
+    async fn a_failed_flush_drops_the_batch_without_retrying() {
+        let (pm, path) = test_peer_map().await;
+        register(
+            &pm,
+            "123456789",
+            &Bytes::from_static(b"uuid-a"),
+            &Bytes::from_static(b"pk"),
+            "127.0.0.1:1000",
+            "127.0.0.1",
+        )
+        .await;
+        assert_eq!(pm.last_seen.len(), 1);
+        pm.db.close_for_test();
+        assert_eq!(pm.flush_last_seen().await, 0);
+        // Drained, not kept: no unbounded retry queue.
+        assert_eq!(pm.last_seen.len(), 0);
         drop(pm);
         let _ = std::fs::remove_file(path);
     }
@@ -3442,7 +4066,7 @@ mod tests {
             _route: crate::api_policy::AdmissionRoute,
             _token: Option<&str>,
             _switch_code: Option<&str>,
-        ) -> Option<bool> {
+        ) -> Option<crate::api_policy::AdmissionDecision> {
             None
         }
 
@@ -3619,7 +4243,7 @@ mod tests {
             _route: crate::api_policy::AdmissionRoute,
             _token: Option<&str>,
             _switch_code: Option<&str>,
-        ) -> Option<bool> {
+        ) -> Option<crate::api_policy::AdmissionDecision> {
             None
         }
 
@@ -3727,7 +4351,7 @@ mod tests {
             _route: crate::api_policy::AdmissionRoute,
             _token: Option<&str>,
             _switch_code: Option<&str>,
-        ) -> Option<bool> {
+        ) -> Option<crate::api_policy::AdmissionDecision> {
             None
         }
 
@@ -3780,6 +4404,184 @@ mod tests {
     }
     use hbb_common::{futures::poll, tokio};
 
+    fn ids(values: &[&str]) -> HashSet<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn ip_blocker_prune_keeps_an_entry_while_either_window_is_open() {
+        let base = Instant::now();
+        let now = base + Duration::from_secs(DAY_SECONDS + 120);
+        let mut map = IpBlockMap::new();
+        // The 60 s attempt window is exactly at its boundary: still kept.
+        map.insert(
+            "attempt".into(),
+            (
+                (1, base + Duration::from_secs(DAY_SECONDS + 60)),
+                (ids(&["a"]), base),
+            ),
+        );
+        // The 24 h id window is open although the attempt window is long over.
+        map.insert(
+            "ids".into(),
+            (
+                (1, base),
+                (ids(&["a"]), base + Duration::from_secs(DAY_SECONDS)),
+            ),
+        );
+        // Both windows are over: removable.
+        map.insert("expired".into(), ((1, base), (ids(&["a"]), base)));
+        prune_ip_blocker(&mut map, now);
+        assert!(map.contains_key("attempt"));
+        assert!(map.contains_key("ids"));
+        assert!(!map.contains_key("expired"));
+    }
+
+    #[test]
+    fn ip_blocker_cap_evicts_oldest_first() {
+        let base = Instant::now();
+        let at = |secs| base + Duration::from_secs(secs);
+        let mut map = IpBlockMap::new();
+        for (ip, age) in [("old", 0), ("mid", 10), ("new", 20)] {
+            map.insert(ip.into(), ((1, at(age)), (ids(&["a"]), at(age))));
+        }
+        enforce_ip_blocker_cap(&mut map, 2);
+        assert!(!map.contains_key("old"));
+        assert!(map.contains_key("mid"));
+        assert!(map.contains_key("new"));
+    }
+
+    #[test]
+    fn ip_changes_prune_at_the_double_window_boundary() {
+        let base = Instant::now();
+        let now = base + Duration::from_secs(IP_CHANGE_DUR_X2);
+        let mut map = IpChangesMap::new();
+        // Exactly two windows old: removed (matches the admin CLI's `<` keep).
+        map.insert(
+            "expired".into(),
+            (base, HashMap::from([("a".to_owned(), 1)])),
+        );
+        map.insert(
+            "kept".into(),
+            (
+                base + Duration::from_secs(1),
+                HashMap::from([("a".to_owned(), 1)]),
+            ),
+        );
+        prune_ip_changes(&mut map, now);
+        assert!(!map.contains_key("expired"));
+        assert!(map.contains_key("kept"));
+    }
+
+    #[test]
+    fn ip_changes_cap_evicts_oldest_first() {
+        let base = Instant::now();
+        let at = |secs| base + Duration::from_secs(secs);
+        let mut map = IpChangesMap::new();
+        for (id, age) in [("old", 0), ("mid", 10), ("new", 20)] {
+            map.insert(id.into(), (at(age), HashMap::from([("a".to_owned(), 1)])));
+        }
+        enforce_ip_changes_cap(&mut map, 2);
+        assert!(!map.contains_key("old"));
+        assert!(map.contains_key("mid"));
+        assert!(map.contains_key("new"));
+    }
+
+    #[test]
+    fn ip_blocker_access_keeps_the_map_at_its_cap() {
+        let mut map = IpBlockMap::new();
+        let base = Instant::now();
+        for i in 0..5 {
+            assert!(ip_blocker_allow(
+                &mut map,
+                &format!("192.0.2.{}", i + 1),
+                "123456",
+                base + Duration::from_secs(i),
+                2,
+                30,
+                300
+            ));
+        }
+        assert_eq!(map.len(), 2);
+        assert!(map.contains_key("192.0.2.4"));
+        assert!(map.contains_key("192.0.2.5"));
+    }
+
+    #[test]
+    fn ip_blocker_still_blocks_after_the_attempt_limit() {
+        let mut map = IpBlockMap::new();
+        let now = Instant::now();
+        let mut allowed = 0;
+        while ip_blocker_allow(&mut map, "192.0.2.1", "123456", now, 100, 30, 300) {
+            allowed += 1;
+            assert!(allowed < 100, "the attempt limit must block");
+        }
+        // The configured burst is the number of registrations allowed.
+        assert_eq!(allowed, 30);
+        // The 60 s window resets the attempt counter.
+        assert!(ip_blocker_allow(
+            &mut map,
+            "192.0.2.1",
+            "123456",
+            now + Duration::from_secs(IP_BLOCK_DUR + 1),
+            100,
+            30,
+            300
+        ));
+    }
+
+    #[test]
+    fn ip_change_tracking_bounds_the_ips_per_id() {
+        let mut map = IpChangesMap::new();
+        let now = Instant::now();
+        for i in 0..(MAX_IPS_PER_ID + 10) {
+            record_ip_change_locked(
+                &mut map,
+                "id",
+                &format!("198.51.{}.{}", i / 250, i % 250 + 1),
+                now,
+                1000,
+            );
+        }
+        assert_eq!(map.get("id").unwrap().1.len(), MAX_IPS_PER_ID);
+    }
+
+    #[test]
+    fn ip_change_tracking_keeps_the_map_at_its_cap() {
+        let mut map = IpChangesMap::new();
+        let base = Instant::now();
+        for i in 0..5 {
+            record_ip_change_locked(
+                &mut map,
+                &format!("id{}", i),
+                "198.51.100.1",
+                base + Duration::from_secs(i),
+                2,
+            );
+        }
+        assert_eq!(map.len(), 2);
+        assert!(map.contains_key("id3"));
+        assert!(map.contains_key("id4"));
+    }
+
+    #[tokio::test]
+    async fn oversized_stored_peer_info_is_ignored_on_load() {
+        let (pm, path) = test_peer_map().await;
+        pm.db
+            .insert_peer(
+                "111111",
+                b"uuid",
+                b"pk",
+                &"x".repeat(MAX_PEER_INFO_BYTES + 1),
+            )
+            .await
+            .unwrap();
+        let peer = pm.get("111111").await.unwrap().unwrap();
+        assert!(peer.read().await.info.ip.is_empty());
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
     #[tokio::test]
     async fn concurrent_load_returns_the_same_cached_peer() {
         let path = std::env::temp_dir().join(format!(
@@ -3796,6 +4598,14 @@ mod tests {
             map: Default::default(),
             registration_locks: Default::default(),
             sweep_cursor: Default::default(),
+            pinned: Default::default(),
+            max_peers: DEFAULT_MAX_PEERS_IN_MEMORY,
+            max_registered_peers: 0,
+            last_cap_sweep: Default::default(),
+            cap_sweep_interval: Duration::ZERO,
+            last_seen: Default::default(),
+            #[cfg(test)]
+            presence_locks: Default::default(),
             db,
             pre_read_pause: Default::default(),
         };
@@ -3833,6 +4643,14 @@ mod tests {
             map: Default::default(),
             registration_locks: Default::default(),
             sweep_cursor: Default::default(),
+            pinned: Default::default(),
+            max_peers: DEFAULT_MAX_PEERS_IN_MEMORY,
+            max_registered_peers: 0,
+            last_cap_sweep: Default::default(),
+            cap_sweep_interval: Duration::ZERO,
+            last_seen: Default::default(),
+            #[cfg(test)]
+            presence_locks: Default::default(),
             db,
             pre_read_pause: Default::default(),
         };
@@ -3940,5 +4758,245 @@ mod tests {
         drop(fresh.await);
         pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
+    }
+
+    // ---- In-memory residency cap ----
+
+    async fn capped_peer_map(
+        max_peers: usize,
+        max_registered: usize,
+    ) -> (PeerMap, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-peer-cap-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        (PeerMap::for_test(db, max_peers, max_registered), path)
+    }
+
+    async fn make_online(peer: &LockPeer) {
+        let mut peer = peer.write().await;
+        peer.guid = vec![1];
+        peer.pk = Bytes::from_static(b"pk");
+        peer.last_reg_time = Instant::now();
+        peer.stamp.mark_changed();
+    }
+
+    async fn insert_peer_row(
+        pm: &PeerMap,
+        id: &str,
+        uuid: &[u8],
+        pk: &[u8],
+        info: &str,
+    ) -> Vec<u8> {
+        match pm.db.insert_peer(id, uuid, pk, info).await.unwrap() {
+            database::InsertPeerOutcome::Inserted(guid) => guid,
+            _ => panic!("insert_peer did not insert"),
+        }
+    }
+
+    #[tokio::test]
+    async fn peer_map_evicts_a_stale_placeholder_to_make_room() {
+        let (pm, path) = capped_peer_map(2, 0).await;
+        let _first = pm.get_or("111111").await.unwrap();
+        let second = pm.get_or("222222").await.unwrap();
+        make_online(&second).await;
+
+        assert!(pm.get_or("333333").await.is_ok());
+        assert!(!pm.is_in_memory("111111").await);
+        assert!(pm.is_in_memory("222222").await);
+        assert!(pm.is_in_memory("333333").await);
+        pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn peer_map_rejects_when_every_entry_is_online() {
+        let (pm, path) = capped_peer_map(1, 0).await;
+        let online = pm.get_or("111111").await.unwrap();
+        make_online(&online).await;
+
+        assert!(matches!(
+            pm.get_or("222222").await,
+            Err(GetOrError::AtCapacity)
+        ));
+        // The live entry is untouched and still usable.
+        assert!(pm.is_in_memory("111111").await);
+        assert_eq!(pm.online_count(REG_TIMEOUT_MS).await, 1);
+        pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn peer_map_cap_serves_an_existing_registration_instead_of_rejecting() {
+        let (pm, path) = capped_peer_map(1, 0).await;
+        // A live entry occupies the only slot, so nothing is evictable.
+        let live = pm.get_or("111111").await.unwrap();
+        make_online(&live).await;
+        // The peer is already registered in the database.
+        insert_peer_row(&pm, "222222", b"uuid", b"pk", "{\"ip\":\"127.0.0.1\"}").await;
+        let peer = pm
+            .get_or("222222")
+            .await
+            .expect("an existing registration must not be rejected at the cap");
+        {
+            let peer = peer.read().await;
+            // The database row, not a default placeholder.
+            assert!(!peer.guid.is_empty());
+            assert_eq!(peer.uuid, Bytes::from_static(b"uuid"));
+        }
+        // No room to cache it, and the live entry is untouched.
+        assert!(!pm.is_in_memory("222222").await);
+        assert!(pm.is_in_memory("111111").await);
+        // Completing the registration updates the existing row instead of
+        // inserting a duplicate id, which would fail with a UNIQUE violation.
+        let prev_socket_addr = peer.read().await.socket_addr;
+        assert_eq!(
+            pm.update_pk(
+                "222222".to_owned(),
+                &peer,
+                "127.0.0.1:12345".parse().unwrap(),
+                Bytes::from_static(b"uuid"),
+                Bytes::from_static(b"pk2"),
+                "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
+                prev_socket_addr,
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn pinned_registration_is_never_evicted() {
+        let (pm, path) = capped_peer_map(1, 0).await;
+        let _peer = pm.get_or("111111").await.unwrap();
+        let pin = pm.pin_registration("111111").await;
+        assert!(matches!(
+            pm.get_or("222222").await,
+            Err(GetOrError::AtCapacity)
+        ));
+        drop(pin);
+        // Unpinned and stale, it makes room for the next registration.
+        assert!(pm.get_or("222222").await.is_ok());
+        pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn registered_peer_cap_rejects_new_ids_but_updates_existing_ones() {
+        let (pm, path) = capped_peer_map(100, 1).await;
+        let peer = pm.get_or("111111").await.unwrap();
+        let addr = "127.0.0.1:12345".parse().unwrap();
+        let prev = peer.read().await.socket_addr;
+        assert_eq!(
+            pm.update_pk(
+                "111111".to_owned(),
+                &peer,
+                addr,
+                Bytes::from_static(b"uuid"),
+                Bytes::from_static(b"pk"),
+                "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
+                prev,
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        let other = pm.get_or("222222").await.unwrap();
+        let prev = other.read().await.socket_addr;
+        assert_eq!(
+            pm.update_pk(
+                "222222".to_owned(),
+                &other,
+                addr,
+                Bytes::from_static(b"uuid2"),
+                Bytes::from_static(b"pk2"),
+                "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
+                prev,
+            )
+            .await,
+            register_pk_response::Result::TOO_FREQUENT
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        // Updating the existing registration still works at the cap.
+        let prev = peer.read().await.socket_addr;
+        assert_eq!(
+            pm.update_pk(
+                "111111".to_owned(),
+                &peer,
+                addr,
+                Bytes::from_static(b"uuid"),
+                Bytes::from_static(b"pk2"),
+                "127.0.0.1".to_owned(),
+                &FakePolicy::unmanaged(),
+                prev,
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert_eq!(pm.db.count_peers().await.unwrap(), 1);
+        pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sweep_does_not_remove_an_entry_that_is_concurrently_locked() {
+        let (pm, path) = capped_peer_map(1, 0).await;
+        let first = pm.get_or("111111").await.unwrap();
+        // An unregistered placeholder is evictable once its attempt is stale.
+        first.write().await.reg_pk.1 = Instant::now() - Duration::from_secs(31);
+        // A concurrent reader holds the entry while the sweep runs.
+        let guard = first.read().await;
+        assert!(matches!(
+            pm.get_or("222222").await,
+            Err(GetOrError::AtCapacity)
+        ));
+        assert!(pm.is_in_memory("111111").await);
+        drop(guard);
+        // Released, it is evictable again.
+        assert!(pm.get_or("222222").await.is_ok());
+        assert!(!pm.is_in_memory("111111").await);
+        pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn peer_map_evicts_an_offline_cached_peer_and_reloads_it() {
+        let (pm, path) = capped_peer_map(1, 0).await;
+        pm.db
+            .insert_peer("111111", b"uuid", b"pk", "{}")
+            .await
+            .unwrap();
+        let cached = pm.get("111111").await.unwrap().unwrap();
+        assert!(pm.is_in_memory("111111").await);
+
+        assert!(pm.get_or("222222").await.is_ok());
+        assert!(!pm.is_in_memory("111111").await);
+        // The peer is still persisted and is re-read on demand.
+        assert!(!cached.read().await.guid.is_empty());
+        assert!(pm.get("111111").await.unwrap().is_some());
+        pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn registered_peer_limit_never_turns_an_explicit_value_into_unlimited() {
+        assert_eq!(registered_peer_limit(None).unwrap(), 0);
+        assert_eq!(registered_peer_limit(Some("".into())).unwrap(), 0);
+        assert_eq!(registered_peer_limit(Some(" 0 ".into())).unwrap(), 0);
+        assert_eq!(registered_peer_limit(Some("12".into())).unwrap(), 12);
+        for raw in ["-1", "abc", "1.5"] {
+            assert!(
+                registered_peer_limit(Some(raw.into())).is_err(),
+                "{raw} must abort startup"
+            );
+        }
     }
 }

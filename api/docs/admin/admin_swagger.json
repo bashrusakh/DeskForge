@@ -4147,6 +4147,301 @@
                 }
             }
         },
+        "/admin/license/import": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only import of a signed offline license file. Only payload-derived fields and the payload hash are stored; the file and signature are discarded.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Import an offline license",
+                "parameters": [
+                    {
+                        "description": "Signed license artifact",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.LicenseImportForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.LicenseStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/license/profile": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only activation profile change. \"off\" preserves existing behavior; \"self_hosted\" and \"cloud\" enforce the imported license and require confirmation.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Set the activation profile",
+                "parameters": [
+                    {
+                        "description": "Activation profile",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.LicenseProfileForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.LicenseStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/license/reset-clock": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only recovery from a forward clock error. Requires confirmation; lowers only the watermark and recomputes the state.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Reset the license clock watermark",
+                "parameters": [
+                    {
+                        "description": "Clock reset confirmation",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.LicenseResetClockForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.LicenseStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/license/revoke": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only local revocation. Effective state becomes \"revoked\" and no commercial feature is granted until a new license is imported.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Revoke the applied license",
+                "parameters": [
+                    {
+                        "description": "Revocation confirmation",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.LicenseRevokeForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.LicenseStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/license/status": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only secret-free license status. Commercial mode is opt-in; profile \"off\" preserves an unrestricted installation.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Commercial license status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.LicenseStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/login": {
             "post": {
                 "description": "Returns a session when no factor is required, or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof. Complete at /admin/login/2fa.",
@@ -4472,6 +4767,57 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/metrics": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only observability snapshot: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Dashboard"
+                ],
+                "summary": "Get protection and server metrics",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Response format: json (default) or prometheus",
+                        "name": "format",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.MetricsSnapshot"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
                         }
@@ -9458,6 +9804,47 @@
                 }
             }
         },
+        "admin.LicenseImportForm": {
+            "type": "object",
+            "required": [
+                "artifact"
+            ],
+            "properties": {
+                "artifact": {
+                    "type": "string"
+                }
+            }
+        },
+        "admin.LicenseProfileForm": {
+            "type": "object",
+            "required": [
+                "profile"
+            ],
+            "properties": {
+                "confirm": {
+                    "type": "boolean"
+                },
+                "profile": {
+                    "type": "string"
+                }
+            }
+        },
+        "admin.LicenseResetClockForm": {
+            "type": "object",
+            "properties": {
+                "confirm": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "admin.LicenseRevokeForm": {
+            "type": "object",
+            "properties": {
+                "confirm": {
+                    "type": "boolean"
+                }
+            }
+        },
         "admin.LoginLogIds": {
             "type": "object",
             "required": [
@@ -10559,6 +10946,7 @@
                     "type": "integer"
                 },
                 "info": {
+                    "description": "Stored values are bounded by the request layer (request/api\nAuditInfoMaxLen = 4096 bytes of file-list JSON, AuditPathMaxLen = 1024\nbytes). MySQL maps untagged strings to varchar(256) via\nDefaultStringSize, which strict mode rejects for legitimate rows, so\nthese two columns are text: 64 KiB on MySQL, plain text on PostgreSQL\nand unconstrained on SQLite. No default is declared because MySQL does\nnot accept a literal default on TEXT; every insert supplies the field.",
                     "type": "string"
                 },
                 "ip": {
@@ -11753,6 +12141,40 @@
                 }
             }
         },
+        "service.APIMetrics": {
+            "type": "object",
+            "properties": {
+                "banned_sources": {
+                    "description": "BannedSources is the login-limiter ban count; omitted when the limiter\ndoes not exist. Only the count is exported, never an address.",
+                    "type": "integer"
+                },
+                "body_limit_rejections": {
+                    "type": "integer"
+                },
+                "database": {
+                    "description": "Database is omitted when no database handle is available.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/service.DatabasePoolMetrics"
+                        }
+                    ]
+                },
+                "rate_limit_denials": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.RateLimitDenialMetric"
+                    }
+                },
+                "uptime_seconds": {
+                    "description": "UptimeSeconds is omitted when the process start time is unknown: an\nunknown uptime must never be rendered as a measured zero.",
+                    "type": "integer"
+                },
+                "version": {
+                    "description": "Version is omitted when the version resource could not be read.",
+                    "type": "string"
+                }
+            }
+        },
         "service.AccessPolicyView": {
             "type": "object",
             "properties": {
@@ -12053,6 +12475,178 @@
                 }
             }
         },
+        "service.DatabasePoolMetrics": {
+            "type": "object",
+            "properties": {
+                "idle": {
+                    "type": "integer"
+                },
+                "in_use": {
+                    "type": "integer"
+                },
+                "max_idle_closed": {
+                    "type": "integer"
+                },
+                "max_idle_time_closed": {
+                    "type": "integer"
+                },
+                "max_lifetime_closed": {
+                    "type": "integer"
+                },
+                "max_open_connections": {
+                    "type": "integer"
+                },
+                "open_connections": {
+                    "type": "integer"
+                },
+                "wait_count": {
+                    "type": "integer"
+                },
+                "wait_duration_ms": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.LicenseRelayCaps": {
+            "type": "object",
+            "properties": {
+                "free_bandwidth_mbps": {
+                    "type": "number"
+                },
+                "free_channels": {
+                    "type": "integer"
+                },
+                "pro_bandwidth_mbps": {
+                    "type": "number"
+                }
+            }
+        },
+        "service.LicenseStatus": {
+            "type": "object",
+            "properties": {
+                "artifact_hash": {
+                    "type": "string"
+                },
+                "denied_features": {
+                    "description": "DeniedFeatures are the known features the effective entitlements do not\ninclude. It is empty with the profile off and lets the UI show what a\ndowngrade removed without inventing a marketing screen.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "enforced": {
+                    "type": "boolean"
+                },
+                "expires_at": {
+                    "type": "integer"
+                },
+                "features": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "grace_period_seconds": {
+                    "type": "integer"
+                },
+                "grace_until": {
+                    "type": "integer"
+                },
+                "imported_at": {
+                    "type": "integer"
+                },
+                "issued_at": {
+                    "type": "integer"
+                },
+                "last_seen_at": {
+                    "type": "integer"
+                },
+                "license_id": {
+                    "type": "string"
+                },
+                "not_before": {
+                    "type": "integer"
+                },
+                "now": {
+                    "type": "integer"
+                },
+                "over_quota": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "policy_version": {
+                    "type": "string"
+                },
+                "pro": {
+                    "type": "boolean"
+                },
+                "profile": {
+                    "type": "string"
+                },
+                "public_keys_configured": {
+                    "type": "integer"
+                },
+                "quotas": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                },
+                "relay_caps": {
+                    "$ref": "#/definitions/service.LicenseRelayCaps"
+                },
+                "scope_identifier": {
+                    "type": "string"
+                },
+                "scope_type": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "state_reason": {
+                    "type": "string"
+                },
+                "usage": {
+                    "description": "Usage is the current usage of every quota that has an effective limit,\nand OverQuota names those already above it. Over-quota state blocks only\nnew operations: existing rows stay listable and manageable.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.LicenseWarning"
+                    }
+                }
+            }
+        },
+        "service.LicenseWarning": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "days_left": {
+                    "type": "integer"
+                },
+                "severity": {
+                    "description": "info | warning | error",
+                    "type": "string"
+                },
+                "threshold": {
+                    "type": "integer"
+                }
+            }
+        },
         "service.MFAEnrollment": {
             "type": "object",
             "properties": {
@@ -12063,6 +12657,23 @@
                     "type": "string"
                 },
                 "secret": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.MetricsSnapshot": {
+            "type": "object",
+            "properties": {
+                "api": {
+                    "$ref": "#/definitions/service.APIMetrics"
+                },
+                "id_server": {
+                    "$ref": "#/definitions/service.ServerMetrics"
+                },
+                "relay_server": {
+                    "$ref": "#/definitions/service.ServerMetrics"
+                },
+                "timestamp": {
                     "type": "string"
                 }
             }
@@ -12098,6 +12709,38 @@
                 },
                 "result": {
                     "type": "string"
+                }
+            }
+        },
+        "service.RateLimitDenialMetric": {
+            "type": "object",
+            "properties": {
+                "class": {
+                    "type": "string"
+                },
+                "count": {
+                    "type": "integer"
+                },
+                "scope": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.ServerMetrics": {
+            "type": "object",
+            "properties": {
+                "available": {
+                    "type": "boolean"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "metrics": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "port": {
+                    "type": "integer"
                 }
             }
         },

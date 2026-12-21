@@ -338,6 +338,12 @@ func ReplayServerCmds() <-chan struct{} {
 			if os.Getenv("DESKFORGE_DOMAIN") != "" && st.Target == model.ServerCmdTargetIdServer && (st.Cmd == "rs" || st.Cmd == "relay-servers") {
 				continue
 			}
+			// relay-grant is internal to HBBS and never admin-sendable; a row
+			// persisted by an older version must not be replayed into HBBR.
+			if st.Cmd == "relay-grant" {
+				global.Logger.Warn("ReplayServerCmds: skipping relay-grant")
+				continue
+			}
 			port := 0
 			switch st.Target {
 			case model.ServerCmdTargetIdServer:

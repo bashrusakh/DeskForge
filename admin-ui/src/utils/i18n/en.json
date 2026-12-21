@@ -3483,5 +3483,500 @@
   },
   "ServerVersionUnavailable": {
     "One": "Unavailable"
+  },
+  "License": {
+    "One": "License"
+  },
+  "LicensePageHelp": {
+    "One": "Commercial mode is opt-in. With the activation profile off this installation keeps every feature. An offline license is a signed file verified with the server's configured public key."
+  },
+  "LicenseStatusTitle": {
+    "One": "License status"
+  },
+  "LicenseStatusHelp": {
+    "One": "Evaluated from the stored license, the activation profile and the system clock. The stored state is a snapshot; the effective state is recomputed."
+  },
+  "LicenseProfile": {
+    "One": "Activation profile"
+  },
+  "LicenseProfileOff": {
+    "One": "Off (no restrictions)"
+  },
+  "LicenseProfileSelfHosted": {
+    "One": "Self-hosted"
+  },
+  "LicenseProfileCloud": {
+    "One": "Cloud account"
+  },
+  "LicenseProfileUnknown": {
+    "One": "Unknown"
+  },
+  "LicenseState": {
+    "One": "State"
+  },
+  "LicenseStateNotActivated": {
+    "One": "Not activated"
+  },
+  "LicenseStateValid": {
+    "One": "Valid"
+  },
+  "LicenseStateGrace": {
+    "One": "Grace period"
+  },
+  "LicenseStateExpired": {
+    "One": "Expired"
+  },
+  "LicenseStateInvalid": {
+    "One": "Invalid"
+  },
+  "LicenseStateRevoked": {
+    "One": "Revoked"
+  },
+  "LicenseStateClockRollback": {
+    "One": "Clock rollback detected"
+  },
+  "LicenseStateUnknown": {
+    "One": "Unknown"
+  },
+  "LicenseStateReasonNoLicense": {
+    "One": "No license is applied."
+  },
+  "LicenseStateReasonValid": {
+    "One": "The license is valid."
+  },
+  "LicenseStateReasonGrace": {
+    "One": "Within the grace period after expiry."
+  },
+  "LicenseStateReasonExpired": {
+    "One": "The license has expired."
+  },
+  "LicenseStateReasonRevoked": {
+    "One": "The license was revoked."
+  },
+  "LicenseStateReasonClockRollback": {
+    "One": "The system clock moved backwards."
+  },
+  "LicenseStateReasonScopeMismatch": {
+    "One": "The license scope does not match the activation profile."
+  },
+  "LicenseStateReasonInvalidClaims": {
+    "One": "The license claims are invalid."
+  },
+  "LicenseStateReasonNotYetValid": {
+    "One": "The license is not valid yet."
+  },
+  "LicenseStateReasonUnknownProfile": {
+    "One": "The activation profile is unknown."
+  },
+  "LicenseStateReasonInvalidQuotas": {
+    "One": "The stored license quotas are unreadable; the license is treated as invalid."
+  },
+  "LicenseSource": {
+    "One": "Source"
+  },
+  "LicenseSourceOfflineFile": {
+    "One": "Offline license file"
+  },
+  "LicenseSourceCloud": {
+    "One": "Cloud account"
+  },
+  "LicenseFeatures": {
+    "One": "Granted features"
+  },
+  "LicenseNoFeatures": {
+    "One": "No commercial feature is granted."
+  },
+  "LicenseQuotas": {
+    "One": "Quotas"
+  },
+  "LicenseQuotasUnset": {
+    "One": "No quotas are set (unlimited)."
+  },
+  "LicenseRelayCaps": {
+    "One": "Effective relay caps"
+  },
+  "LicenseRelayFreeCaps": {
+    "One": "Free: {channels} channels, {bandwidth} Mb/s per pair"
+  },
+  "LicenseRelayProCaps": {
+    "One": "Pro: {bandwidth} Mb/s per pair"
+  },
+  "LicenseNoCap": {
+    "One": "no cap"
+  },
+  "LicenseExpiresAt": {
+    "One": "Expires at"
+  },
+  "LicenseIssuedAt": {
+    "One": "Issued at"
+  },
+  "LicenseNotBefore": {
+    "One": "Valid from"
+  },
+  "LicenseGraceUntil": {
+    "One": "Grace until"
+  },
+  "LicenseDaysLeft": {
+    "One": "{count} day(s) left"
+  },
+  "LicenseGracePeriod": {
+    "One": "{days} day grace period"
+  },
+  "LicenseScope": {
+    "One": "Scope"
+  },
+  "LicenseId": {
+    "One": "License ID"
+  },
+  "LicensePolicyVersion": {
+    "One": "Policy version"
+  },
+  "LicenseArtifactHash": {
+    "One": "Applied artifact hash (SHA-256)"
+  },
+  "LicenseImportedAt": {
+    "One": "Imported at"
+  },
+  "LicenseLastSeenAt": {
+    "One": "Clock watermark"
+  },
+  "LicenseServerTime": {
+    "One": "Server time"
+  },
+  "LicensePublicKeys": {
+    "One": "Verification keys"
+  },
+  "LicensePublicKeysConfigured": {
+    "One": "{count} configured"
+  },
+  "LicenseOffNotice": {
+    "One": "Commercial mode is off: no feature or quota is restricted."
+  },
+  "LicenseImportTitle": {
+    "One": "Import license"
+  },
+  "LicenseImportHelp": {
+    "One": "Select or paste the signed offline license file. The file and its signature are verified and then discarded; only the payload fields and its hash are stored."
+  },
+  "LicenseChooseFile": {
+    "One": "Choose file"
+  },
+  "LicenseArtifactPlaceholder": {
+    "One": "Paste the license artifact JSON here"
+  },
+  "LicenseImportAction": {
+    "One": "Import"
+  },
+  "LicenseImported": {
+    "One": "License imported."
+  },
+  "LicenseFileTooLarge": {
+    "One": "The license file exceeds the 64 KiB limit."
+  },
+  "LicenseFileReadFailed": {
+    "One": "The license file could not be read."
+  },
+  "LicenseProfileTitle": {
+    "One": "Activation"
+  },
+  "LicenseProfileHelp": {
+    "One": "Choose whether commercial licensing is enforced. Off keeps the current unrestricted behavior; changing away from off requires confirmation."
+  },
+  "LicenseProfileConfirm": {
+    "One": "Activate the {profile} profile and start enforcing the imported license?"
+  },
+  "LicenseProfileSaved": {
+    "One": "Activation profile saved."
+  },
+  "LicenseConfirmTitle": {
+    "One": "Confirm action"
+  },
+  "LicenseRevokeTitle": {
+    "One": "Revoke license"
+  },
+  "LicenseRevokeHelp": {
+    "One": "Revocation keeps the license record as evidence and drops the installation to Free until a new license is imported."
+  },
+  "LicenseRevokeAction": {
+    "One": "Revoke license"
+  },
+  "LicenseRevokeConfirm": {
+    "One": "Revoke the applied license? Commercial features stop until a new license is imported."
+  },
+  "LicenseRevoked": {
+    "One": "License revoked."
+  },
+  "LicenseOperationFailed": {
+    "One": "The license operation failed."
+  },
+  "LicenseWarningExpiring": {
+    "One": "The license expires in {count} day(s)."
+  },
+  "LicenseWarningGrace": {
+    "One": "The license expired; the grace period ends in {count} day(s)."
+  },
+  "LicenseWarningExpired": {
+    "One": "The license has expired."
+  },
+  "LicenseWarningRevoked": {
+    "One": "The license has been revoked."
+  },
+  "LicenseWarningClockRollback": {
+    "One": "The system clock moved backwards; commercial features are disabled until it catches up."
+  },
+  "LicenseWarningInvalid": {
+    "One": "The license is invalid."
+  },
+  "LicenseWarningQuotasInvalid": {
+    "One": "The stored license quotas are unreadable; the license is treated as invalid."
+  },
+  "LicenseWarningNotActivated": {
+    "One": "Commercial mode is active but no license has been imported."
+  },
+  "LicenseWarningProfileUnknown": {
+    "One": "The stored activation profile is unknown; commercial features are disabled."
+  },
+  "LicenseWarningSSOLoginEntry": {
+    "One": "Password login is disabled: SSO sign-in stays available as the login entry even when the license does not include the sso feature. Only SSO administration is gated."
+  },
+  "LicenseFeatureSSO": {
+    "One": "SSO"
+  },
+  "LicenseFeatureLDAP": {
+    "One": "LDAP"
+  },
+  "LicenseFeatureAudit": {
+    "One": "Audit log"
+  },
+  "LicenseFeatureWebClient": {
+    "One": "Web client"
+  },
+  "LicenseFeatureCustomClientBuilder": {
+    "One": "Custom client builder"
+  },
+  "LicenseFeatureAddressBook": {
+    "One": "Address book"
+  },
+  "LicenseFeatureDeviceGroups": {
+    "One": "Device groups"
+  },
+  "LicenseFeatureAPITokens": {
+    "One": "API tokens"
+  },
+  "LicenseFeatureMultiUser": {
+    "One": "Multiple users"
+  },
+  "LicenseFeatureConcurrentRelayLimit": {
+    "One": "Concurrent relay limit"
+  },
+  "LicenseFeatureRelayBandwidthLimit": {
+    "One": "Relay bandwidth limit"
+  },
+  "LicenseQuotaUsers": {
+    "One": "Users"
+  },
+  "LicenseQuotaManagedDevices": {
+    "One": "Managed devices"
+  },
+  "LicenseQuotaRelayChannels": {
+    "One": "Relay channels"
+  },
+  "LicenseQuotaAddressBookEntries": {
+    "One": "Address book entries"
+  },
+  "LicenseQuotaAssignments": {
+    "One": "Assignments"
+  },
+  "LicenseArtifactLabel": {
+    "One": "License artifact"
+  },
+  "LicenseDeniedFeatures": {
+    "One": "Not included"
+  },
+  "LicenseNoDeniedFeatures": {
+    "One": "No known feature is excluded."
+  },
+  "LicenseQuotaUsage": {
+    "One": "{used} of {limit} used"
+  },
+  "LicenseOverQuotaTitle": {
+    "One": "Over quota"
+  },
+  "LicenseOverQuotaHelp": {
+    "One": "Existing data is kept and stays manageable; only new operations above the limit are blocked."
+  },
+  "LicenseOverQuotaEntry": {
+    "One": "{name}: {used} of {limit} used"
+  },
+  "LicenseImportConfirmTitle": {
+    "One": "Import this license?"
+  },
+  "LicenseImportConfirmExpired": {
+    "One": "This license is already expired (expires {time}). It will not enable commercial features now."
+  },
+  "LicenseImportConfirmNotYetValid": {
+    "One": "This license is not valid yet (starts {time}). It will not enable commercial features now."
+  },
+  "LicenseImportConfirmScope": {
+    "One": "This license is for scope \"{scope}\" but the active profile is \"{profile}\". The server will reject it."
+  },
+  "LicenseImportConfirmContinue": {
+    "One": "Import anyway"
+  },
+  "LicenseResetClockTitle": {
+    "One": "Clock watermark"
+  },
+  "LicenseResetClockHelp": {
+    "One": "After a forward clock error the saved watermark can block a valid license. Resetting lowers only the watermark; the license is kept."
+  },
+  "LicenseResetClockAction": {
+    "One": "Reset clock watermark"
+  },
+  "LicenseResetClockConfirm": {
+    "One": "Lower the saved clock watermark to the current time? Do this only after fixing the system clock."
+  },
+  "LicenseResetClockDone": {
+    "One": "Clock watermark reset."
+  },
+  "Metrics": {
+    "One": "Metrics"
+  },
+  "MetricsPageHelp": {
+    "One": "Point-in-time snapshot of API protection counters and the ID/relay servers' own metrics. Values a server does not report are omitted, never shown as zero."
+  },
+  "MetricsAutoRefresh": {
+    "One": "Auto-refresh every {seconds} s"
+  },
+  "MetricsPaused": {
+    "One": "Auto-refresh paused"
+  },
+  "MetricsPause": {
+    "One": "Pause"
+  },
+  "MetricsResume": {
+    "One": "Resume"
+  },
+  "MetricsUpdatedAt": {
+    "One": "Updated {time}"
+  },
+  "MetricsAPITitle": {
+    "One": "API protection"
+  },
+  "MetricsAPIHelp": {
+    "One": "Rate-limit and body-limit counters of the API, plus database pool state when the server exposes it."
+  },
+  "MetricsRateLimitDenials": {
+    "One": "Rate-limit denials"
+  },
+  "MetricsClass": {
+    "One": "Class"
+  },
+  "MetricsScope": {
+    "One": "Scope"
+  },
+  "MetricsCount": {
+    "One": "Count"
+  },
+  "MetricsNoDenials": {
+    "One": "No rate-limit denials recorded."
+  },
+  "MetricsBodyLimitRejections": {
+    "One": "Body-limit rejections"
+  },
+  "MetricsBannedSources": {
+    "One": "Banned sources"
+  },
+  "MetricsDatabasePool": {
+    "One": "Database pool"
+  },
+  "MetricsUptime": {
+    "One": "Uptime"
+  },
+  "MetricsPort": {
+    "One": "Port"
+  },
+  "MetricsIDServer": {
+    "One": "ID server"
+  },
+  "MetricsRelayServer": {
+    "One": "Relay server"
+  },
+  "MetricsServerHelp": {
+    "One": "Reported by the server's metrics command. Not available means unknown, not zero."
+  },
+  "MetricsServerUnavailable": {
+    "One": "Metrics not available"
+  },
+  "MetricsServerError": {
+    "One": "The server did not return a readable metrics document."
+  },
+  "MetricsNoMetrics": {
+    "One": "The server reported no metrics."
+  },
+  "MetricsGroupAdmission": {
+    "One": "Admission and drops"
+  },
+  "MetricsGroupCapacity": {
+    "One": "Capacity and connections"
+  },
+  "MetricsGroupBandwidth": {
+    "One": "Bandwidth and fair share"
+  },
+  "MetricsGroupAccounting": {
+    "One": "Accounting"
+  },
+  "MetricsGroupOther": {
+    "One": "Other"
+  },
+  "MetricsTrue": {
+    "One": "Yes"
+  },
+  "MetricsFalse": {
+    "One": "No"
+  },
+  "MetricsDurationDay": {
+    "One": "{count}d"
+  },
+  "MetricsDurationHour": {
+    "One": "{count}h"
+  },
+  "MetricsDurationMinute": {
+    "One": "{count}m"
+  },
+  "MetricsDurationSecond": {
+    "One": "{count}s"
+  },
+  "MetricsDBMaxOpen": {
+    "One": "Max open connections"
+  },
+  "MetricsDBOpen": {
+    "One": "Open connections"
+  },
+  "MetricsDBInUse": {
+    "One": "In use"
+  },
+  "MetricsDBIdle": {
+    "One": "Idle"
+  },
+  "MetricsDBWaitCount": {
+    "One": "Wait count"
+  },
+  "MetricsDBWaitDuration": {
+    "One": "Wait duration (ms)"
+  },
+  "MetricsDBMaxIdleClosed": {
+    "One": "Closed by idle cap"
+  },
+  "MetricsDBMaxIdleTimeClosed": {
+    "One": "Closed by idle time cap"
+  },
+  "MetricsDBMaxLifetimeClosed": {
+    "One": "Closed by lifetime cap"
+  },
+  "ServerMetrics": {
+    "One": "Metrics"
+  },
+  "ServerLicense": {
+    "One": "License"
   }
 }

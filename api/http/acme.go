@@ -176,13 +176,17 @@ func runACME(handler http.Handler, rawDomain string, restart <-chan struct{}) er
 	}
 	httpServer := &http.Server{
 		Handler:           manager.HTTPHandler(httpsRedirect(domain)),
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: ReadHeaderTimeout,
+		IdleTimeout:       IdleTimeout,
+		MaxHeaderBytes:    MaxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(global.Logger.Handler(), slog.LevelError),
 	}
 	tlsServer := &http.Server{
 		Handler:           handler,
 		TLSConfig:         manager.TLSConfig(),
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: ReadHeaderTimeout,
+		IdleTimeout:       IdleTimeout,
+		MaxHeaderBytes:    MaxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(global.Logger.Handler(), slog.LevelError),
 	}
 	tlsServer.TLSConfig.MinVersion = tls.VersionTLS12

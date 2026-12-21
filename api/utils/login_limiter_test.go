@@ -181,6 +181,26 @@ func TestBanFlow(t *testing.T) {
 		t.Error("should be banned")
 	}
 }
+// TestBannedCount reports only the number of active bans and drops expired
+// records instead of counting them.
+func TestBannedCount(t *testing.T) {
+	limiter := NewLoginLimiter(SecurityPolicy{BanThreshold: 2, BanDuration: 50 * time.Millisecond})
+	if got := limiter.BannedCount(); got != 0 {
+		t.Fatalf("fresh limiter banned count = %d, want 0", got)
+	}
+	for _, ip := range []string{"10.0.0.1", "10.0.0.2"} {
+		limiter.RecordFailedAttempt(ip)
+		limiter.RecordFailedAttempt(ip)
+	}
+	if got := limiter.BannedCount(); got != 2 {
+		t.Fatalf("banned count = %d, want 2", got)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := limiter.BannedCount(); got != 0 {
+		t.Fatalf("expired bans still counted: %d", got)
+	}
+}
+
 func TestBanDisableFlow(t *testing.T) {
 	policy := SecurityPolicy{BanThreshold: 0}
 	limiter := NewLoginLimiter(policy)

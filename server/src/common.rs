@@ -434,6 +434,93 @@ pub fn now() -> u64 {
         .unwrap_or_default()
 }
 
+/// Read a positive integer setting, warning and using `default` for a zero,
+/// negative, non-numeric or unset value.
+#[allow(dead_code)] // used by hbbs only; common is shared with hbbr
+/// Read a setting under its documented underscore name, falling back to the
+/// hyphenated spelling the `.env` loader produces: hbbs rewrites `A_B` keys to
+/// `A-B` environment names while Docker passes the variables verbatim.
+#[allow(dead_code)] // used by hbbs only
+pub(crate) fn env_with_dash_alias(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .or_else(|| std::env::var(name.replace('_', "-")).ok())
+}
+
+pub(crate) fn positive_usize_or_default(name: &str, raw: Option<String>, default: usize) -> usize {
+    match raw {
+        Some(raw) => match raw.trim().parse::<usize>() {
+            Ok(value) if value > 0 => value,
+            _ => {
+                log::warn!("Invalid {}={:?}, using default {}", name, raw, default);
+                default
+            }
+        },
+        None => default,
+    }
+}
+
+/// Log every Nth dropped or rejected item after the first so a flood cannot
+/// flood the log.
+pub(crate) const DROP_LOG_EVERY: usize = 1000;
+
+pub(crate) fn should_log_drop(total: usize) -> bool {
+    total == 1 || total % DROP_LOG_EVERY == 0
+}
+
+/// Counts dropped or rejected work items and logs only the first plus every
+/// `DROP_LOG_EVERY`th one, so a flood is visible without flooding the log.
+#[allow(dead_code)] // some binaries (and tests) use only part of the API
+pub(crate) struct DropCounter {
+    dropped: std::sync::atomic::AtomicUsize,
+    #[allow(dead_code)] // some binaries only use `record_with`
+    what: &'static str,
+}
+
+#[allow(dead_code)] // some binaries (and tests) use only part of the API
+impl DropCounter {
+    pub const fn new(what: &'static str) -> Self {
+        Self {
+            dropped: std::sync::atomic::AtomicUsize::new(0),
+            what,
+        }
+    }
+
+    /// Count one event, returning the running total when it should be logged.
+    pub fn tick(&self) -> Option<usize> {
+        let total = self
+            .dropped
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        if should_log_drop(total) {
+            Some(total)
+        } else {
+            None
+        }
+    }
+
+    /// Count one event and log a generic message when the rate limit allows.
+    #[allow(dead_code)] // some binaries only use `record_with`
+    pub fn record(&self) {
+        if let Some(total) = self.tick() {
+            log::warn!("{} dropped ({} so far)", self.what, total);
+        }
+    }
+
+    /// Count one event and, when the rate limit allows, log the detail built
+    /// from the running total. The closure runs only for logged events.
+    pub fn record_with(&self, detail: impl FnOnce(usize) -> String) {
+        if let Some(total) = self.tick() {
+            log::warn!("{}", detail(total));
+        }
+    }
+
+    /// The running total, exposed by the `metrics` admin command.
+    pub fn total(&self) -> usize {
+        self.dropped.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// Decoder for operator-supplied base64 keys.
 ///
 /// Older releases used base64 0.13, which accepted unpadded input, while
@@ -1413,5 +1500,23 @@ mod console_reply_tests {
         .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
         assert!(started.elapsed() >= CONSOLE_WRITE_STALL_TIMEOUT);
+    }
+}
+
+#[cfg(test)]
+mod setting_tests {
+    use super::*;
+
+    #[test]
+    fn positive_usize_or_default_keeps_only_positive_values() {
+        assert_eq!(positive_usize_or_default("X", None, 7), 7);
+        assert_eq!(positive_usize_or_default("X", Some(" 3 ".into()), 7), 3);
+        for invalid in ["0", "-1", "1.5", "abc", ""] {
+            assert_eq!(
+                positive_usize_or_default("X", Some(invalid.into()), 7),
+                7,
+                "{invalid:?}"
+            );
+        }
     }
 }

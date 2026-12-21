@@ -26,6 +26,20 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 307 widens the stored audit file columns (path, info) to
+// text so MySQL holds the bounded request-side values (path up to 1024 bytes,
+// info up to 4096 bytes) that strict mode rejects on varchar(256). It is a
+// column-type widening only with no data transform; existing rows are kept.
+// It was 295 before the Device Management integration and is renumbered here
+// after main's 306.
+//
+// DatabaseVersion 306 adds the offline license and activation-profile tables
+// for the commercial layer: License (the single applied license row with its
+// evaluated state snapshot and clock watermark) and LicenseActivation (the
+// explicit activation profile). It is a new-table addition only with no data
+// transform; the default profile is "off", so an existing installation keeps
+// its behavior.
+//
 // DatabaseVersion 305 adds DeviceDeployment, the pending identity deployment of
 // one peer id (one row per id, consumed once by the deploy-policy registration
 // check), and AccessPolicy.RequireDeployment, the gate that requires it for NEW
@@ -157,7 +171,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 305
+	DatabaseVersion                         = 307
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	peerProjectionMigrationVersion          = 295
@@ -240,6 +254,27 @@ var rootCmd = &cobra.Command{
 			BanDuration:      30 * time.Minute,
 		})
 		global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
+		// Endpoint-class request limits (keyed by IP, separately by
+		// authenticated account and capped process-wide; separate from the
+		// login captcha/ban limiter above). Zero config values select
+		// protective defaults; see docs/DEPLOYMENT.md. Initialized here, after
+		// product settings are applied, so saved overrides take effect.
+		global.RateLimiter = utils.NewRateLimiter(utils.RateLimitConfig{
+			Disable:          global.Config.App.RateLimit.Disable,
+			Window:           global.Config.App.RateLimit.Window,
+			MaxEntries:       global.Config.App.RateLimit.MaxEntries,
+			Public:           global.Config.App.RateLimit.Public,
+			User:             global.Config.App.RateLimit.User,
+			Admin:            global.Config.App.RateLimit.Admin,
+			Sensitive:        global.Config.App.RateLimit.Sensitive,
+			UserPerUser:      global.Config.App.RateLimit.PerUser.User,
+			AdminPerUser:     global.Config.App.RateLimit.PerUser.Admin,
+			SensitivePerUser: global.Config.App.RateLimit.PerUser.Sensitive,
+			GlobalPublic:     global.Config.App.RateLimit.Global.Public,
+			GlobalUser:       global.Config.App.RateLimit.Global.User,
+			GlobalAdmin:      global.Config.App.RateLimit.Global.Admin,
+			GlobalSensitive:  global.Config.App.RateLimit.Global.Sensitive,
+		})
 		// Возобновить поллинг in-flight GitHub-сборок после рестарта.
 		// Запускается ПОСЛЕ AutoMigrate — иначе колонки github_run_id может ещё не быть.
 		admin.ResumePendingPolls()
@@ -259,7 +294,22 @@ var rootCmd = &cobra.Command{
 		if err := startInternalCmdListener(); err != nil {
 			return err
 		}
+		// Rebuild the license state from stored fields (never from memory):
+		// raise the clock watermark, recompute the state snapshot and prime
+		// the entitlement cache. A failure must not stop the server; the
+		// evaluator then fails closed on its own.
+		if err := service.AllService.LicenseService.Recover(); err != nil {
+			global.Logger.Error("license recovery failed", "error", err)
+		}
+		service.WarnFreeQuotaConfig()
 		logMFAPolicy()
+		// Bounded audit retention and dead-row purge. Retention is disabled
+		// unless audit.retention-days is explicitly positive. Keep the handle
+		// so shutdown drains an in-flight purge instead of abandoning it.
+		maintenance := service.StartMaintenance(service.MaintenanceOptions{
+			AuditRetentionDays: global.Config.Audit.RetentionDays,
+		})
+		defer maintenance.Stop()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
 		return nil
@@ -991,6 +1041,8 @@ func Migrate(version uint) error {
 			&model.ServerCmdState{},
 			&model.PresenceSnapshot{},
 			&model.ProductSetting{},
+			&model.License{},
+			&model.LicenseActivation{},
 		); err != nil {
 			return err
 		}

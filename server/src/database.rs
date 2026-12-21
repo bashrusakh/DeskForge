@@ -61,12 +61,35 @@ fn peer_record(row: PeerRecordRow) -> PeerRecord {
 /// keeps the statement from running per packet.
 pub const LAST_SEEN_WRITE_INTERVAL_SECONDS: i64 = 30;
 
+/// Most `last_seen` rows one flush transaction writes. A flush normally holds
+/// a second of marks; the chunk keeps a burst from holding one write
+/// transaction (and its connection) for an unbounded time.
+pub const LAST_SEEN_FLUSH_CHUNK: usize = 1024;
+
+/// Record that `id` was seen at `now`: one conditional statement shared by the
+/// single and batched writes. The condition is the per-device write bound, so
+/// no caller can write more often than [`LAST_SEEN_WRITE_INTERVAL_SECONDS`].
+async fn touch_last_seen_on<'e, E>(executor: E, id: &str, now: i64) -> ResultType<bool>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let done = sqlx::query("update peer set last_seen=? where id=? and last_seen < ?")
+        .bind(now)
+        .bind(id)
+        .bind(now - LAST_SEEN_WRITE_INTERVAL_SECONDS)
+        .execute(executor)
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
 /// Outcome of inserting one registration row.
 pub enum InsertPeerOutcome {
     /// The row was inserted under this GUID.
     Inserted(Vec<u8>),
     /// The unique `peer.id` index already holds a registration for the id.
     IdExists,
+    /// The registration cap refused a new id; nothing was written.
+    Full,
 }
 
 /// Outcome of renaming one registration row.
@@ -248,16 +271,35 @@ impl Database {
     /// [`LAST_SEEN_WRITE_INTERVAL_SECONDS`] per registration. The bound is a
     /// condition of the statement, so a restart or two concurrent registration
     /// paths cannot write more often. Returns whether the row was written.
+    /// Test-only: production writes go through [`Database::touch_peers_last_seen`].
+    #[cfg(test)]
     pub async fn touch_peer_last_seen(&self, id: &str, now: i64) -> ResultType<bool> {
-        let done = sqlx::query("update peer set last_seen=? where id=? and last_seen < ?")
-            .bind(now)
-            .bind(id)
-            .bind(now - LAST_SEEN_WRITE_INTERVAL_SECONDS)
-            .execute(&mut *self.pool.acquire().await?)
-            .await?;
-        Ok(done.rows_affected() > 0)
+        let mut conn = self.pool.acquire().await?;
+        touch_last_seen_on(&mut *conn, id, now).await
     }
 
+    /// The batched form of the conditional last-seen touch: many registrations
+    /// in one transaction per [`LAST_SEEN_FLUSH_CHUNK`] entries, with the same
+    /// conditional statements and the same per-device bound, but one commit
+    /// (one fsync) per chunk instead of one per device. Returns the number of
+    /// rows written.
+    pub async fn touch_peers_last_seen(&self, entries: &[(String, i64)]) -> ResultType<usize> {
+        let mut written = 0usize;
+        for chunk in entries.chunks(LAST_SEEN_FLUSH_CHUNK) {
+            let mut tx = self.pool.begin().await?;
+            for (id, now) in chunk {
+                if touch_last_seen_on(&mut *tx, id, *now).await? {
+                    written += 1;
+                }
+            }
+            tx.commit().await?;
+        }
+        Ok(written)
+    }
+
+    // Kept for tests and callers that do not cap registrations; production
+    // registration goes through `insert_peer_bounded`.
+    #[allow(dead_code)]
     pub async fn insert_peer(
         &self,
         id: &str,
@@ -275,6 +317,49 @@ impl Database {
             .execute(&mut *self.pool.acquire().await?)
             .await
         {
+            Ok(_) => Ok(InsertPeerOutcome::Inserted(guid)),
+            Err(err) if is_unique_violation(&err) => Ok(InsertPeerOutcome::IdExists),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Insert a registration like [`Database::insert_peer`], but refuse a new
+    /// id once the table holds `cap` rows (`cap == 0` means unlimited). An id
+    /// that already exists is still reported as [`InsertPeerOutcome::IdExists`]
+    /// so the caller keeps its identity checks and adoption path; it does not
+    /// increase the count. The cap check and the insert are one statement, so
+    /// concurrent registrations cannot exceed the cap.
+    pub async fn insert_peer_bounded(
+        &self,
+        id: &str,
+        uuid: &[u8],
+        pk: &[u8],
+        info: &str,
+        cap: usize,
+    ) -> ResultType<InsertPeerOutcome> {
+        let guid = uuid::Uuid::new_v4().as_bytes().to_vec();
+        // The cap is a usize operator policy; the SQL comparison is signed.
+        // Saturate instead of wrapping a very large cap into a negative bound.
+        let cap = i64::try_from(cap).unwrap_or(i64::MAX);
+        let mut conn = self.pool.acquire().await?;
+        let done = sqlx::query(
+            "insert into peer(guid, id, uuid, pk, info) \
+             select ?, ?, ?, ?, ? \
+             where ? = 0 or (select count(*) from peer) < ? \
+                or exists(select 1 from peer where id = ?)",
+        )
+        .bind(&guid)
+        .bind(id)
+        .bind(uuid)
+        .bind(pk)
+        .bind(info)
+        .bind(cap)
+        .bind(cap)
+        .bind(id)
+        .execute(&mut *conn)
+        .await;
+        match done {
+            Ok(done) if done.rows_affected() == 0 => Ok(InsertPeerOutcome::Full),
             Ok(_) => Ok(InsertPeerOutcome::Inserted(guid)),
             Err(err) if is_unique_violation(&err) => Ok(InsertPeerOutcome::IdExists),
             Err(err) => Err(err.into()),
@@ -440,6 +525,7 @@ mod tests {
         {
             super::InsertPeerOutcome::Inserted(guid) => guid,
             super::InsertPeerOutcome::IdExists => panic!("fresh database already has the id"),
+            super::InsertPeerOutcome::Full => panic!("unbounded insert reported a full table"),
         };
         assert_eq!(guid.len(), 16);
         let peer = db.get_peer("peer-1").await.unwrap().unwrap();
@@ -602,6 +688,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn batched_last_seen_writes_keep_the_per_device_condition() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-db-last-seen-batch-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
+        db.insert_peer("111111111", b"uuid-a", b"pk", "{}")
+            .await
+            .unwrap();
+        db.insert_peer("222222222", b"uuid-b", b"pk", "{}")
+            .await
+            .unwrap();
+        let batch = vec![
+            ("111111111".to_owned(), 1000),
+            ("222222222".to_owned(), 1000),
+        ];
+        assert_eq!(db.touch_peers_last_seen(&batch).await.unwrap(), 2);
+        // Inside the interval only the device past its own bound is written.
+        let batch = vec![
+            ("111111111".to_owned(), 1010),
+            ("222222222".to_owned(), 1031),
+        ];
+        assert_eq!(db.touch_peers_last_seen(&batch).await.unwrap(), 1);
+        assert_eq!(
+            db.get_peer_record("111111111")
+                .await
+                .unwrap()
+                .unwrap()
+                .last_seen,
+            1000
+        );
+        assert_eq!(
+            db.get_peer_record("222222222")
+                .await
+                .unwrap()
+                .unwrap()
+                .last_seen,
+            1031
+        );
+        assert_eq!(db.touch_peers_last_seen(&[]).await.unwrap(), 0);
+        db.pool.close().await;
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    #[tokio::test]
     async fn registration_lifecycle_mutations_are_typed() {
         let path = std::env::temp_dir().join(format!(
             "deskforge-peer-lifecycle-{}.sqlite3",
@@ -739,6 +872,50 @@ mod tests {
     #[test]
     fn test_accept_file_path_with_memory_substrings() {
         accept_memory_substring_path();
+    }
+
+    #[tokio::test]
+    async fn bounded_insert_never_exceeds_the_cap_under_concurrency() {
+        let path =
+            std::env::temp_dir().join(format!("deskforge-db-cap-{}.sqlite3", uuid::Uuid::new_v4()));
+        let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
+        let mut tasks = Vec::new();
+        for i in 0..32 {
+            let db = db.clone();
+            tasks.push(hbb_common::tokio::spawn(async move {
+                db.insert_peer_bounded(&format!("peer-{i}"), b"uuid", b"pk", "{}", 5)
+                    .await
+                    .unwrap()
+            }));
+        }
+        let mut inserted = 0;
+        for task in tasks {
+            match task.await.unwrap() {
+                super::InsertPeerOutcome::Inserted(_) => inserted += 1,
+                super::InsertPeerOutcome::Full => {}
+                super::InsertPeerOutcome::IdExists => panic!("unique ids were generated"),
+            }
+        }
+        // The cap check and the insert are one statement: exactly the cap is
+        // written no matter how many registrations race.
+        assert_eq!(inserted, 5);
+        assert_eq!(db.count_peers().await.unwrap(), 5);
+        // An existing id is still adoptable at the cap.
+        assert!(matches!(
+            db.insert_peer_bounded("peer-0", b"uuid", b"pk", "{}", 5)
+                .await
+                .unwrap(),
+            super::InsertPeerOutcome::IdExists
+        ));
+        // Zero means unlimited.
+        assert!(matches!(
+            db.insert_peer_bounded("peer-unlimited", b"uuid", b"pk", "{}", 0)
+                .await
+                .unwrap(),
+            super::InsertPeerOutcome::Inserted(_)
+        ));
+        db.pool.close().await;
+        let _ = std::fs::remove_file(path);
     }
 
     #[tokio::main(flavor = "current_thread")]

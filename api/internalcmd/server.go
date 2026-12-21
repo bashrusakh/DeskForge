@@ -52,8 +52,9 @@ const (
 	// closed rather than treat the device as unmanaged or admitted.
 	responseError = "ERROR"
 	// maxAdmissionResponseBytes bounds one admission answer. Reason codes are
-	// short; the cap keeps an unexpected value from being echoed unbounded.
-	maxAdmissionResponseBytes = 128
+	// short and the optional commercial context is bounded per field; the cap
+	// keeps an unexpected value from being echoed unbounded.
+	maxAdmissionResponseBytes = 256
 )
 
 // Handler answers the loopback policy queries. Implementations must be safe
@@ -66,8 +67,9 @@ type Handler interface {
 	// the presented session token (empty for none) and switchCode the
 	// presented switch code (empty for none). Token and switch code are
 	// secret-bearing: implementations must not log them or include them in
-	// errors.
-	Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (decision model.AccessDecision, err error)
+	// errors. The answer carries the optional bounded commercial context for
+	// the RELAY route.
+	Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (answer model.AdmissionAnswer, err error)
 	// DeployPolicy decides whether a registration of id with the given
 	// canonical lower-case hex UUID (empty for none) and public key may
 	// proceed. With the deployment gate off it allows without side effects;
@@ -310,15 +312,15 @@ func (s *Server) answerAdmission(ctx context.Context, admission Admission, token
 		return responseError
 	}
 	type result struct {
-		decision model.AccessDecision
-		err      error
+		answer model.AdmissionAnswer
+		err    error
 	}
 	done := make(chan result, 1)
 	go func() {
-		decision, err := s.handler.Admission(
+		answer, err := s.handler.Admission(
 			ctx, admission.Guid, admission.OperatorId, admission.Route, token, switchCode,
 		)
-		done <- result{decision: decision, err: err}
+		done <- result{answer: answer, err: err}
 	}()
 	select {
 	case r := <-done:
@@ -330,7 +332,7 @@ func (s *Server) answerAdmission(ctx context.Context, admission Admission, token
 			s.warn("internal command: admission lookup timed out")
 			return responseError
 		}
-		return admissionResponse(r.decision)
+		return admissionResponse(r.answer)
 	case <-ctx.Done():
 		s.warn("internal command: admission lookup timed out")
 		return responseError
@@ -376,11 +378,11 @@ func (s *Server) answerDeployPolicy(ctx context.Context, request DeployPolicy) s
 	}
 }
 
-// admissionResponse renders one typed decision as the exact JSON answer. A
+// admissionResponse renders one typed answer as the exact JSON answer. A
 // marshal failure or an overlong answer is ERROR (fail closed) instead of
 // unbounded output.
-func admissionResponse(decision model.AccessDecision) string {
-	data, err := json.Marshal(decision)
+func admissionResponse(answer model.AdmissionAnswer) string {
+	data, err := json.Marshal(answer)
 	if err != nil || len(data) > maxAdmissionResponseBytes {
 		return responseError
 	}

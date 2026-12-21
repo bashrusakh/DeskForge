@@ -32,10 +32,10 @@ func (f *fakeHandler) ManagedRegistration(_ context.Context, guid string) (bool,
 
 // Admission keeps the peer-policy fake complete; admission
 // behavior is covered by the dedicated fake in admission_test.go.
-func (f *fakeHandler) Admission(_ context.Context, _ string, _ uint, _ model.AccessRoute, _, _ string) (model.AccessDecision, error) {
+func (f *fakeHandler) Admission(_ context.Context, _ string, _ uint, _ model.AccessRoute, _, _ string) (model.AdmissionAnswer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return model.AccessDecision{}, f.err
+	return model.AdmissionAnswer{}, f.err
 }
 
 func (f *fakeHandler) DeployPolicy(_ context.Context, id, uuidHex, pkHex string) (bool, error) {
@@ -80,8 +80,8 @@ func (h *stubbornHandler) ManagedRegistration(_ context.Context, _ string) (bool
 	return true, nil
 }
 
-func (h *stubbornHandler) Admission(_ context.Context, _ string, _ uint, _ model.AccessRoute, _, _ string) (model.AccessDecision, error) {
-	return model.AccessDecision{}, nil
+func (h *stubbornHandler) Admission(_ context.Context, _ string, _ uint, _ model.AccessRoute, _, _ string) (model.AdmissionAnswer, error) {
+	return model.AdmissionAnswer{}, nil
 }
 
 func (h *stubbornHandler) DeployPolicy(_ context.Context, _, _, _ string) (bool, error) {
@@ -351,8 +351,10 @@ func (h *switchHandler) ManagedRegistration(ctx context.Context, _ string) (bool
 	return true, nil
 }
 
-func (h *switchHandler) Admission(_ context.Context, _ string, _ uint, _ model.AccessRoute, _, _ string) (model.AccessDecision, error) {
-	return model.AccessDecision{Allow: true, Reason: model.AccessReasonOwnDevice}, nil
+func (h *switchHandler) Admission(_ context.Context, _ string, _ uint, _ model.AccessRoute, _, _ string) (model.AdmissionAnswer, error) {
+	return model.AdmissionAnswer{
+		AccessDecision: model.AccessDecision{Allow: true, Reason: model.AccessReasonOwnDevice},
+	}, nil
 }
 
 func (h *switchHandler) DeployPolicy(_ context.Context, _, _, _ string) (bool, error) {

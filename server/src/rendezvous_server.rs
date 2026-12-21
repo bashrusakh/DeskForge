@@ -1,4 +1,6 @@
-use crate::api_policy::{AdmissionRoute, RegistrationPolicy, TcpRegistrationPolicy};
+use crate::api_policy::{
+    AdmissionRoute, RegistrationPolicy, RelayClass, RelayCommercial, TcpRegistrationPolicy,
+};
 use crate::command_line::{
     parse_id_command_bytes, IdCommand, IpBlockerCommand, IpChangesCommand, PeerGetCommand,
 };
@@ -51,10 +53,10 @@ use crate::key_exchange;
 use crate::metrics::{self, MetricsConfig, Service};
 use crate::stun;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-    sync::{Arc, Weak},
+    sync::{Arc, Mutex as StdMutex, Weak},
     time::Instant,
 };
 use tokio_tungstenite::tungstenite;
@@ -69,7 +71,7 @@ enum Data {
 /// Freshness window of an in-memory registration. The API derives device
 /// presence from the same window: keep `PeerPresenceWindowSeconds` in
 /// `api/model/peer.go` equal to it.
-const REG_TIMEOUT: i32 = 30_000;
+const REG_TIMEOUT: i32 = REG_TIMEOUT_MS as i32;
 // Match the upstream HBBS default and ceiling. The limit covers wire payload,
 // including encryption overhead, not the TCP or WebSocket frame header.
 const DEFAULT_MAX_MESSAGE_KB: usize = 64;
@@ -113,6 +115,46 @@ fn parse_ip_blocker_limits(burst: &str, ids: &str) -> ResultType<(u32, usize)> {
         )?,
         parse_positive_limit("MAX_NEW_IDS_PER_IP", ids, DEFAULT_MAX_NEW_IDS_PER_IP)?,
     ))
+}
+
+/// Validate the registration fields before anything is stored. The bounds are
+/// protective infrastructure limits, not commercial quotas.
+fn validate_register_pk(rk: &RegisterPk) -> Result<(), register_pk_response::Result> {
+    let invalid = |reason: &str| {
+        INVALID_REGISTRATIONS.record_with(|total| {
+            format!(
+                "invalid registration of {:?}: {}, {} so far",
+                rk.id, reason, total
+            )
+        });
+        Err(INVALID_ID_FORMAT)
+    };
+    let valid_id = |id: &str| {
+        (MIN_ID_BYTES..=MAX_ID_BYTES).contains(&id.len())
+            && id.bytes().all(|byte| byte.is_ascii_graphic())
+    };
+    if !valid_id(&rk.id) {
+        return invalid(&format!(
+            "id must be {}..={} printable ASCII bytes without whitespace",
+            MIN_ID_BYTES, MAX_ID_BYTES
+        ));
+    }
+    if !rk.old_id.is_empty() && !valid_id(&rk.old_id) {
+        return invalid("old_id has the same shape limits as id");
+    }
+    if rk.uuid.is_empty() || rk.uuid.len() > MAX_UUID_BYTES {
+        return invalid(&format!("uuid must be 1..={} bytes", MAX_UUID_BYTES));
+    }
+    if rk.pk.is_empty() {
+        // The explicit id-change flow carries no key; every other
+        // registration must.
+        if rk.old_id.is_empty() || rk.old_id == rk.id {
+            return invalid("pk must be 1..=64 bytes");
+        }
+    } else if rk.pk.len() > MAX_PK_BYTES {
+        return invalid(&format!("pk must be 1..={} bytes", MAX_PK_BYTES));
+    }
+    Ok(())
 }
 
 fn parse_require_kx_v1(value: &str) -> ResultType<bool> {
@@ -230,12 +272,23 @@ fn is_same_intranet(
 // bound the client is answered immediately with TOO_FREQUENT instead of
 // another queued task.
 const DEFAULT_MAX_CONCURRENT_REGISTRATIONS: usize = 64;
+// Concurrent database-backed punch-hole lookups. Without a cap, every
+// datagram for an id not in memory spawns a task.
+const MAX_CONCURRENT_PUNCH_TASKS: usize = 256;
 const WS_RENDEZVOUS_QUEUE: usize = 32;
 const WS_RENDEZVOUS_SEND_TIMEOUT_MS: u64 = 3_000;
 // A native TCP signaling sink is kept for the lifetime of a WebRTC session, so
 // every write to it is bounded: one peer that stops reading must not hold the
 // sink (or the rendezvous route waiting on it) forever.
 const TCP_SIGNALING_SEND_TIMEOUT_MS: u64 = 3_000;
+// The consumer loop and every connection task feed this queue. Each entry is
+// one small protobuf control message plus its destination address, so the
+// bound caps the queue at roughly a few MiB no matter how many peers connect.
+const DATA_CHANNEL_CAPACITY: usize = 1024;
+// hbbs only sends small control messages. A peer that stops reading must not
+// pin a connection task forever: 30 s matches the existing read timeout and is
+// far beyond what a healthy client needs for a control message.
+const SEND_TIMEOUT_MS: u64 = 30_000;
 
 // WebRTC signaling is short-lived: the native answerer gives up ICE setup at
 // CONNECT_TIMEOUT, while the route needs a little margin for delayed candidates.
@@ -302,27 +355,269 @@ impl Sink {
                 if let Some(key) = s.encrypt.as_mut() {
                     bytes = key.enc(&bytes);
                 }
-                s.sink
-                    .send(tungstenite::Message::Binary(bytes.into()))
-                    .await?;
+                timeout(
+                    SEND_TIMEOUT_MS,
+                    s.sink.send(tungstenite::Message::Binary(bytes.into())),
+                )
+                .await
+                .map_err(|_| {
+                    hbb_common::anyhow::anyhow!(
+                        "timed out after {}ms sending to websocket peer",
+                        SEND_TIMEOUT_MS
+                    )
+                })?
+                .map_err(|err| {
+                    hbb_common::anyhow::anyhow!("failed to send to websocket peer: {err}")
+                })?;
             }
             Sink::Tss(s) => {
                 if let Some(key) = s.encrypt.as_mut() {
                     bytes = key.enc(&bytes);
                 }
-                s.sink.send(Bytes::from(bytes)).await?;
+                timeout(SEND_TIMEOUT_MS, s.sink.send(Bytes::from(bytes)))
+                    .await
+                    .map_err(|_| {
+                        hbb_common::anyhow::anyhow!(
+                            "timed out after {}ms sending to tcp peer",
+                            SEND_TIMEOUT_MS
+                        )
+                    })?
+                    .map_err(|err| {
+                        hbb_common::anyhow::anyhow!("failed to send to tcp peer: {err}")
+                    })?;
             }
         }
         Ok(())
     }
 }
-type Sender = mpsc::UnboundedSender<Data>;
-type Receiver = mpsc::UnboundedReceiver<Data>;
+type Sender = mpsc::Sender<Data>;
+type Receiver = mpsc::Receiver<Data>;
 static ROTATION_RELAY_SERVER: AtomicUsize = AtomicUsize::new(0);
 type RelayServers = Vec<String>;
 const CHECK_RELAY_TIMEOUT: u64 = 3_000;
 static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
 static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
+lazy_static::lazy_static! {
+    static ref PUNCH_GATE: PunchGate = PunchGate::new(MAX_CONCURRENT_PUNCH_TASKS);
+    static ref ADMISSION: Arc<Admission> = Arc::new(Admission::new(AdmissionLimits::default()));
+}
+static PUNCH_DROPS: DropCounter = DropCounter::new("punch-hole lookup (task cap)");
+static INVALID_REGISTRATIONS: DropCounter = DropCounter::new("invalid registration");
+static DATA_DROPS: DropCounter = DropCounter::new("rendezvous control message (queue full)");
+static ADMISSION_REJECTIONS: DropCounter = DropCounter::new("admission rejection");
+
+// Admission defaults. These are protective infrastructure bounds, not
+// licensing quotas; they are independent of any commercial entitlement.
+const DEFAULT_MAX_CONNECTIONS: usize = 2048;
+// hbbs connections are long-lived per device and whole NAT organizations
+// share one source address, so the per-IP bound stays generous.
+const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 512;
+
+/// Parse one admission cap: unset or empty keeps the default, an explicit
+/// value must be a positive integer (an invalid one aborts startup instead of
+/// silently becoming the default).
+fn parse_admission_limit(name: &str, default: usize) -> ResultType<usize> {
+    admission_limit(name, env_with_dash_alias(name), default)
+}
+
+fn admission_limit(name: &str, raw: Option<String>, default: usize) -> ResultType<usize> {
+    match raw {
+        None => Ok(default),
+        Some(raw) if raw.trim().is_empty() => Ok(default),
+        Some(raw) => match raw.trim().parse::<usize>() {
+            Ok(value) if value > 0 => Ok(value),
+            _ => bail!("{name} must be a positive integer, got {raw:?}"),
+        },
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AdmissionLimits {
+    max_connections: usize,
+    max_connections_per_ip: usize,
+}
+
+impl Default for AdmissionLimits {
+    fn default() -> Self {
+        Self {
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            max_connections_per_ip: DEFAULT_MAX_CONNECTIONS_PER_IP,
+        }
+    }
+}
+
+#[derive(Default)]
+struct AdmissionState {
+    limits: AdmissionLimits,
+    connections: usize,
+    per_ip: HashMap<IpAddr, usize>,
+}
+
+/// Bounded rendezvous admission state. Counters are guarded by a short-lived
+/// standard mutex; guards release them from `Drop`, so every exit path
+/// (registration, timeout, socket error, task abort) returns the capacity.
+struct Admission {
+    state: StdMutex<AdmissionState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AdmissionSnapshot {
+    connections: usize,
+    per_ip: Vec<(IpAddr, usize)>,
+    limits: AdmissionLimits,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Connection,
+    Ip(IpAddr),
+}
+
+/// Idempotent capacity reservation. `release` may be called explicitly and is
+/// also called from `Drop`; the second release is a no-op.
+struct AdmissionGuard {
+    admission: Arc<Admission>,
+    slot: Slot,
+    released: bool,
+}
+
+impl AdmissionGuard {
+    fn new(admission: Arc<Admission>, slot: Slot) -> Self {
+        Self {
+            admission,
+            slot,
+            released: false,
+        }
+    }
+
+    fn release(&mut self) {
+        if self.released {
+            return;
+        }
+        self.released = true;
+        let mut state = lock_admission(&self.admission.state);
+        match self.slot {
+            Slot::Connection => state.connections = state.connections.saturating_sub(1),
+            Slot::Ip(ip) => {
+                if let std::collections::hash_map::Entry::Occupied(mut entry) =
+                    state.per_ip.entry(ip)
+                {
+                    let count = entry.get_mut();
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        entry.remove();
+                    }
+                }
+            }
+        }
+    }
+
+    fn ip(&self) -> Option<IpAddr> {
+        match self.slot {
+            Slot::Ip(ip) => Some(ip),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for AdmissionGuard {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+fn lock_admission(state: &StdMutex<AdmissionState>) -> std::sync::MutexGuard<'_, AdmissionState> {
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl Admission {
+    fn new(limits: AdmissionLimits) -> Self {
+        Self {
+            state: StdMutex::new(AdmissionState {
+                limits,
+                ..Default::default()
+            }),
+        }
+    }
+
+    fn set_limits(&self, limits: AdmissionLimits) {
+        lock_admission(&self.state).limits = limits;
+    }
+
+    fn try_connection(self: &Arc<Self>) -> Result<AdmissionGuard, &'static str> {
+        let mut state = lock_admission(&self.state);
+        if state.connections >= state.limits.max_connections {
+            return Err("connection cap");
+        }
+        state.connections += 1;
+        Ok(AdmissionGuard::new(self.clone(), Slot::Connection))
+    }
+
+    fn try_ip(self: &Arc<Self>, ip: IpAddr) -> Result<AdmissionGuard, &'static str> {
+        let mut state = lock_admission(&self.state);
+        if state.per_ip.get(&ip).copied().unwrap_or(0) >= state.limits.max_connections_per_ip {
+            return Err("per-ip connection cap");
+        }
+        *state.per_ip.entry(ip).or_insert(0) += 1;
+        Ok(AdmissionGuard::new(self.clone(), Slot::Ip(ip)))
+    }
+
+    fn snapshot(&self) -> AdmissionSnapshot {
+        let state = lock_admission(&self.state);
+        let mut per_ip: Vec<(IpAddr, usize)> = state
+            .per_ip
+            .iter()
+            .map(|(ip, count)| (*ip, *count))
+            .collect();
+        per_ip.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        AdmissionSnapshot {
+            connections: state.connections,
+            per_ip,
+            limits: state.limits,
+        }
+    }
+}
+
+fn admission() -> Arc<Admission> {
+    ADMISSION.clone()
+}
+
+/// Log an admission rejection at a bounded rate: only the first and every
+/// `DROP_LOG_EVERY`th one, so a connection flood cannot flood the log.
+fn log_admission_rejection(reason: &str, addr: SocketAddr, kind: &str) {
+    ADMISSION_REJECTIONS.record_with(|total| {
+        format!(
+            "admission rejected: {} from {} ({}), {} so far",
+            reason, addr, kind, total
+        )
+    });
+}
+
+/// The connection and per-IP reservations of one accepted socket. They are
+/// moved (never cloned) into the connection task, so each connection is
+/// counted exactly once for exactly as long as its task lives.
+struct ConnectionAdmission {
+    _connection: AdmissionGuard,
+    _ip: AdmissionGuard,
+}
+
+/// Move a per-IP reservation to the client identity resolved by a trusted
+/// proxy. The socket-IP reservation is released before the resolved one is
+/// acquired, so a transfer never transiently counts the connection twice. A
+/// failed acquire drops the old reservation and the caller must reject.
+fn transfer_ip_reservation(
+    admission: &Arc<Admission>,
+    guard: AdmissionGuard,
+    ip: IpAddr,
+) -> Result<AdmissionGuard, &'static str> {
+    if guard.ip() == Some(ip) {
+        return Ok(guard);
+    }
+    drop(guard);
+    admission.try_ip(ip)
+}
 
 /// How long one authorized connection attempt stays matchable. A punch,
 /// local or relay reply follows its request within a round trip; 30 seconds
@@ -574,6 +869,30 @@ impl AdmissionAttempts {
     }
 }
 
+/// Caps how many punch-hole lookup tasks run at once. Permits are acquired
+/// without awaiting, because this is used from the consumer loop that owns
+/// the UDP socket.
+struct PunchGate {
+    permits: Arc<Semaphore>,
+}
+
+impl PunchGate {
+    fn new(max: usize) -> Self {
+        Self {
+            permits: Arc::new(Semaphore::new(max)),
+        }
+    }
+
+    fn try_enter(&self) -> Option<OwnedSemaphorePermit> {
+        self.permits.clone().try_acquire_owned().ok()
+    }
+
+    /// Free permits, exported by the `metrics` admin command.
+    fn available(&self) -> usize {
+        self.permits.available_permits()
+    }
+}
+
 /// The claimed operator of a presented session token: 0 for no token,
 /// [`Err`] for a token that does not verify against the server's JWT key.
 /// A failed verification never falls back to anonymous.
@@ -671,8 +990,10 @@ pub struct RendezvousServer {
     // default: forwarded client addresses are ignored.
     trusted_proxies: Arc<Vec<IpNetwork>>,
     // Registration work allowed at once, across UDP, TCP and WS; see
-    // handle_register_pk.
+    // handle_register_pk. `registration_limit` is that semaphore's total,
+    // which the semaphore itself does not expose.
     registration_slots: Arc<Semaphore>,
+    registration_limit: usize,
     max_message: usize,
     // Per-IP registration limits; see check_ip_blocker.
     ip_block_max_burst: u32,
@@ -715,6 +1036,32 @@ impl RendezvousServer {
         }
         let trusted_proxies = Arc::new(parse_trusted_proxies(&get_arg("trusted-proxies"))?);
         log::info!("TRUSTED_PROXIES: {:?}", trusted_proxies);
+        let admission_limits = AdmissionLimits {
+            max_connections: parse_admission_limit(
+                "HBBS_MAX_CONNECTIONS",
+                DEFAULT_MAX_CONNECTIONS,
+            )?,
+            max_connections_per_ip: parse_admission_limit(
+                "HBBS_MAX_CONNECTIONS_PER_IP",
+                DEFAULT_MAX_CONNECTIONS_PER_IP,
+            )?,
+        };
+        log::info!(
+            "HBBS_MAX_CONNECTIONS={}, HBBS_MAX_CONNECTIONS_PER_IP={}",
+            admission_limits.max_connections,
+            admission_limits.max_connections_per_ip
+        );
+        admission().set_limits(admission_limits);
+        // The IP tracking maps are bounded by this cap and swept every
+        // IP_TRACKING_SWEEP_SECS; see peer.rs.
+        set_max_tracked_ips(positive_usize_or_default(
+            "HBBS_MAX_TRACKED_IPS",
+            std::env::var("HBBS_MAX_TRACKED_IPS")
+                .or_else(|_| std::env::var("HBBS-MAX-TRACKED-IPS"))
+                .ok(),
+            DEFAULT_MAX_TRACKED_IPS,
+        ));
+        log::info!("HBBS_MAX_TRACKED_IPS: {}", max_tracked_ips());
         let (ip_block_max_burst, ip_block_max_ids) = parse_ip_blocker_limits(
             &get_arg("max-register-burst-per-ip"),
             &get_arg("max-new-ids-per-ip"),
@@ -745,7 +1092,7 @@ impl RendezvousServer {
         } else {
             log::info!("Listening on websocket unix:{}", ws_socket);
         }
-        let (tx, mut rx) = mpsc::unbounded_channel::<Data>();
+        let (tx, mut rx) = mpsc::channel::<Data>(DATA_CHANNEL_CAPACITY);
         let software_url = get_arg("software-url");
         let version = hbb_common::get_version_from_url(&software_url);
         if !version.is_empty() {
@@ -792,6 +1139,7 @@ impl RendezvousServer {
             webrtc_routes: Arc::new(Mutex::new(HashMap::new())),
             trusted_proxies,
             registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
+            registration_limit: DEFAULT_MAX_CONCURRENT_REGISTRATIONS,
             max_message,
             ip_block_max_burst,
             ip_block_max_ids,
@@ -912,6 +1260,12 @@ impl RendezvousServer {
         // Spawned after every fallible startup step and aborted below, so a
         // failed startup or shutdown cannot leak the task.
         let sweep_task = spawn_peer_sweeper(rs.pm.clone());
+        // Expire and cap the IP tracking maps on a timer instead of only when
+        // the next new source happens to arrive.
+        let ip_sweep_task = spawn_ip_tracking_sweeper();
+        // One batched conditional UPDATE per second instead of one per
+        // registration packet; see `PeerMap::flush_last_seen`.
+        let last_seen_task = rs.pm.spawn_last_seen_flusher();
         let main_task = async move {
             loop {
                 log::info!("Start");
@@ -956,6 +1310,8 @@ impl RendezvousServer {
             res = listen_signal => res,
         );
         sweep_task.abort();
+        ip_sweep_task.abort();
+        last_seen_task.abort();
         result
     }
 
@@ -968,6 +1324,7 @@ impl RendezvousServer {
         mut socket: Option<&mut FramedSocket>,
         key: &str,
     ) -> LoopFailure {
+        let admission = admission();
         let mut timer_check_relay = interval(Duration::from_millis(CHECK_RELAY_TIMEOUT));
         let mut timer_cleanup_webrtc = interval(Duration::from_secs(5));
         loop {
@@ -1034,7 +1391,7 @@ impl RendezvousServer {
                     match res {
                         Ok((stream, addr))  => {
                             stream.set_nodelay(true).ok();
-                            self.handle_listener2(stream, addr).await;
+                            self.handle_listener2(stream, addr, &admission).await;
                         }
                         Err(err) => {
                            log::error!("listener2.accept failed: {}", err);
@@ -1046,7 +1403,7 @@ impl RendezvousServer {
                     match res {
                         Ok((stream, addr))  => {
                             stream.set_nodelay(true).ok();
-                            self.handle_listener(stream, addr, key, true).await;
+                            self.handle_listener(stream, addr, key, true, &admission).await;
                         }
                         Err(err) => {
                            log::error!("listener3.accept failed: {}", err);
@@ -1058,7 +1415,8 @@ impl RendezvousServer {
                     match res {
                         Ok((stream, addr)) => {
                             stream.set_nodelay(true).ok();
-                            self.handle_listener(WsStream::Tcp(stream), addr, key, false).await;
+                            self.handle_listener(WsStream::Tcp(stream), addr, key, false, &admission)
+                                .await;
                         }
                        Err(err) => {
                            log::error!("listener.accept failed: {}", err);
@@ -1132,13 +1490,16 @@ impl RendezvousServer {
                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                     if self.pm.is_in_memory(&ph.id).await {
                         self.handle_udp_punch_hole_request(addr, ph, key).await?;
-                    } else {
+                    } else if let Some(permit) = PUNCH_GATE.try_enter() {
                         // not in memory, fetch from db with spawn in case blocking me
                         let mut me = self.clone();
                         let key = key.to_owned();
                         tokio::spawn(async move {
+                            let _permit = permit;
                             allow_err!(me.handle_udp_punch_hole_request(addr, ph, &key).await);
                         });
+                    } else {
+                        PUNCH_DROPS.record();
                     }
                 }
                 Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
@@ -1294,8 +1655,10 @@ impl RendezvousServer {
                             Some(rf.switch_code.as_str())
                         };
                         // One semantic decision for the connection; a deny and
-                        // an unavailable policy are the same refusal.
-                        if self
+                        // an unavailable policy are the same refusal. The
+                        // answer's commercial context rides along with the
+                        // grant, never as a second decision.
+                        let admission = self
                             .policy
                             .admission(
                                 &guid,
@@ -1304,21 +1667,23 @@ impl RendezvousServer {
                                 token,
                                 switch_code,
                             )
-                            .await
-                            != Some(true)
-                        {
+                            .await;
+                        let Some(admission) = admission.filter(|answer| answer.is_allowed()) else {
                             log::debug!("Relay request for {} not permitted", rf.id);
                             self.refuse_relay(sink, addr).await;
                             return true;
-                        }
+                        };
                         // HBBS, not either peer, chooses the relay server for
                         // this session: the controller's reply is rewritten to
-                        // it and the target is told the same value.
-                        let relay_server = if self.is_lan(addr) {
-                            self.inner.local_ip.clone()
+                        // it and the target is told the same value. The
+                        // selection also carries the node index and count the
+                        // channel share is partitioned from.
+                        let relay = if self.is_lan(addr) {
+                            self.lan_relay_selection()
                         } else {
-                            self.get_relay_server(addr.ip(), peer_addr.ip())
+                            self.relay_selection(self.get_relay_server(addr.ip(), peer_addr.ip()))
                         };
+                        let relay_server = relay.server.clone();
                         // HBBR pairs only legs whose uuid it was granted.
                         // Deliver the grant before forwarding anything, with
                         // every needed field copied out: no attempt or peer
@@ -1326,23 +1691,45 @@ impl RendezvousServer {
                         // the attempt instead of leaving an unpairable relay
                         // behind. An empty uuid cannot pair at HBBR and is
                         // forwarded as before, without a grant.
-                        if !rf.uuid.is_empty()
-                            && Self::push_relay_grant(
+                        if !rf.uuid.is_empty() {
+                            // Split the scope's channel cap across the
+                            // configured relay nodes: each node enforces only
+                            // its share, so parallel admissions on different
+                            // nodes cannot exceed the global ceiling. A
+                            // context that cannot be attributed to a node, or
+                            // whose share is zero, is refused rather than
+                            // granted without a cap: the grant grammar cannot
+                            // express a zero channel cap.
+                            let mut commercial = admission.commercial.clone();
+                            if !apply_channel_share(&mut commercial, &relay) {
+                                log::warn!(
+                                    "Relay request for {} refused: no share of the channel cap on {} ({} of {} nodes)",
+                                    rf.id,
+                                    relay.server,
+                                    relay.index,
+                                    relay.nodes
+                                );
+                                self.refuse_relay(sink, addr).await;
+                                return true;
+                            }
+                            if Self::push_relay_grant(
                                 &relay_server,
                                 self.relay_command_port,
                                 &rf.uuid,
                                 &guid,
                                 operator_id,
+                                commercial.as_ref(),
                             )
                             .await
                             .is_err()
-                        {
-                            log::warn!(
-                                "Relay request for {} refused: relay grant not delivered",
-                                rf.id
-                            );
-                            self.refuse_relay(sink, addr).await;
-                            return true;
+                            {
+                                log::warn!(
+                                    "Relay request for {} refused: relay grant not delivered",
+                                    rf.id
+                                );
+                                self.refuse_relay(sink, addr).await;
+                                return true;
+                            }
                         }
                         // Authorize the target's RelayResponse for this
                         // controller, relay session and registration.
@@ -1368,7 +1755,7 @@ impl RendezvousServer {
                         let mut msg_out = RendezvousMessage::new();
                         rf.relay_server = relay_server;
                         msg_out.set_request_relay(relay_request_for_peer(rf, addr));
-                        self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
+                        self.send_data(Data::Msg(msg_out.into(), peer_addr)).await;
                     } else {
                         log::debug!("Drop relay request for unadmitted peer {}", rf.id);
                     }
@@ -1436,7 +1823,7 @@ impl RendezvousServer {
                             } else {
                                 Some(attempt.switch_code.as_str())
                             };
-                            if self
+                            let admission = self
                                 .policy
                                 .admission(
                                     &attempt.target_guid,
@@ -1445,12 +1832,34 @@ impl RendezvousServer {
                                     token,
                                     switch_code,
                                 )
-                                .await
-                                != Some(true)
-                            {
+                                .await;
+                            let Some(admission) = admission.filter(|answer| answer.is_allowed())
+                            else {
                                 log::debug!(
                                     "Punch-initiated relay for {} not permitted",
                                     attempt.target_id
+                                );
+                                self.refuse_punch_relay(addr_b).await;
+                                return false;
+                            };
+                            // Split the scope's channel cap across the
+                            // configured relay nodes exactly like the relay
+                            // request path: the punch-selected server keeps its
+                            // node identity, and an unprovable share is refused
+                            // instead of granted uncapped.
+                            let relay = if attempt.relay_server == self.inner.local_ip {
+                                self.lan_relay_selection()
+                            } else {
+                                self.relay_selection(attempt.relay_server.clone())
+                            };
+                            let mut commercial = admission.commercial.clone();
+                            if !apply_channel_share(&mut commercial, &relay) {
+                                log::warn!(
+                                    "Punch-initiated relay for {} refused: no share of the channel cap on {} ({} of {} nodes)",
+                                    attempt.target_id,
+                                    relay.server,
+                                    relay.index,
+                                    relay.nodes
                                 );
                                 self.refuse_punch_relay(addr_b).await;
                                 return false;
@@ -1464,6 +1873,7 @@ impl RendezvousServer {
                                 &relay_uuid,
                                 &attempt.target_guid,
                                 attempt.operator,
+                                commercial.as_ref(),
                             )
                             .await
                             .is_err()
@@ -2014,7 +2424,7 @@ impl RendezvousServer {
                 Ok(res) => res,
                 Err(err) => err,
             };
-            Self::send_register_pk_response(&tx, addr, response);
+            Self::send_register_pk_response(&tx, addr, response).await;
         });
         Ok(())
     }
@@ -2028,16 +2438,21 @@ impl RendezvousServer {
         msg_out
     }
 
-    fn send_register_pk_response(
+    async fn send_register_pk_response(
         tx: &Sender,
         addr: SocketAddr,
         result: register_pk_response::Result,
     ) {
-        tx.send(Data::Msg(
-            Self::register_pk_response_msg(result).into(),
-            addr,
-        ))
-        .ok();
+        if tx
+            .send(Data::Msg(
+                Self::register_pk_response_msg(result).into(),
+                addr,
+            ))
+            .await
+            .is_err()
+        {
+            log::debug!("rendezvous control queue closed");
+        }
     }
 
     /// Answer a rejection directly on the UDP socket.
@@ -2119,6 +2534,7 @@ impl RendezvousServer {
         addr: SocketAddr,
         ws: bool,
     ) -> Result<register_pk_response::Result, register_pk_response::Result> {
+        validate_register_pk(&rk)?;
         let ip = addr.ip().to_string();
         // Explicit ID-change flow (`check_id`): it carries the old id and an
         // empty pk. old_id == id is not a rename, it is a normal registration.
@@ -2150,10 +2566,14 @@ impl RendezvousServer {
         // peer state lock: that one is only held for short in-memory sections
         // below, never across the database write.
         let _registration = self.pm.lock_registration(&id).await;
+        // Keep the entry alive while this registration is in flight: eviction
+        // must never drop a peer that is about to be registered.
+        let _pin = self.pm.pin_registration(&id).await;
         let peer = match self.pm.get_or(&id).await {
             Ok(peer) => peer,
-            Err(err) => {
-                log::error!("Failed to load peer {} from database: {}", id, err);
+            Err(GetOrError::AtCapacity) => return Err(TOO_FREQUENT),
+            Err(GetOrError::Database) => {
+                log::error!("Failed to load peer {} from database", id);
                 return Err(SERVER_ERROR);
             }
         };
@@ -2208,23 +2628,7 @@ impl RendezvousServer {
             (changed, ip_changed, peer.socket_addr)
         };
         if ip_changed {
-            let mut lock = IP_CHANGES.lock().await;
-            if let Some((tm, ips)) = lock.get_mut(&id) {
-                if tm.elapsed().as_secs() > IP_CHANGE_DUR {
-                    *tm = Instant::now();
-                    ips.clear();
-                    ips.insert(ip.clone(), 1);
-                } else if let Some(v) = ips.get_mut(&ip) {
-                    *v += 1;
-                } else {
-                    ips.insert(ip.clone(), 1);
-                }
-            } else {
-                lock.insert(
-                    id.clone(),
-                    (Instant::now(), HashMap::from([(ip.clone(), 1)])),
-                );
-            }
+            record_ip_change(&id, &ip).await;
         }
         if changed || ws {
             // Update peer info, fix online time not updating during TCP process.
@@ -2283,7 +2687,7 @@ impl RendezvousServer {
             self.pm.refresh_status_locked(&id, &mut old).await;
             // A RegisterPeer is evidence the device is alive even when it is
             // disabled: presence is the registration contact, not admission.
-            self.pm.touch_last_seen(&id, &mut old).await;
+            self.pm.touch_last_seen(&id, &mut old);
             let ip = socket_addr.ip();
             let ip_change = if old.socket_addr.port() != 0 {
                 ip != old.socket_addr.ip()
@@ -2624,7 +3028,7 @@ impl RendezvousServer {
             } else {
                 Some(ph.switch_code.as_str())
             };
-            if self
+            if !self
                 .policy
                 .admission(
                     &guid,
@@ -2634,7 +3038,7 @@ impl RendezvousServer {
                     switch_code,
                 )
                 .await
-                != Some(true)
+                .is_some_and(|answer| answer.is_allowed())
             {
                 log::debug!("Punch hole request for {} not permitted", id);
                 return Ok((punch_not_permitted(), None));
@@ -2880,6 +3284,24 @@ impl RendezvousServer {
         }
     }
 
+    /// Deliver a control message to the consumer loop, applying backpressure
+    /// to connection tasks instead of letting the queue grow.
+    async fn send_data(&self, data: Data) {
+        if self.tx.send(data).await.is_err() {
+            log::debug!("rendezvous control queue closed");
+        }
+    }
+
+    /// Non-blocking variant for the consumer loop itself: awaiting on its own
+    /// queue would deadlock when the queue is full.
+    fn try_send_data(&self, data: Data) {
+        match self.tx.try_send(data) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => DATA_DROPS.record(),
+            Err(mpsc::error::TrySendError::Closed(_)) => {}
+        }
+    }
+
     async fn send_to_registered_peer(
         &self,
         addr: SocketAddr,
@@ -2898,7 +3320,7 @@ impl RendezvousServer {
             }
         }
         drop(routes);
-        self.tx.send(Data::Msg(msg.into(), addr))?;
+        self.send_data(Data::Msg(msg.into(), addr)).await;
         Ok(())
     }
 
@@ -2997,67 +3419,27 @@ impl RendezvousServer {
         let (msg, to_addr) = self
             .handle_punch_hole_request(addr, ph, key, false, false)
             .await?;
-        self.tx.send(Data::Msg(
+        self.try_send_data(Data::Msg(
             msg.into(),
             match to_addr {
                 Some(addr) => addr,
                 None => addr,
             },
-        ))?;
+        ));
         Ok(())
     }
 
     async fn check_ip_blocker(&self, ip: &str, id: &str) -> bool {
         let mut lock = IP_BLOCKER.lock().await;
-        let now = Instant::now();
-        if let Some(old) = lock.get_mut(ip) {
-            return Self::check_ip_blocker_entry(
-                old,
-                id,
-                now,
-                self.ip_block_max_burst,
-                self.ip_block_max_ids,
-            );
-        }
-        let old = lock
-            .entry(ip.to_owned())
-            .or_insert_with(|| ((0, now), (Default::default(), now)));
-        Self::check_ip_blocker_entry(old, id, now, self.ip_block_max_burst, self.ip_block_max_ids)
-    }
-
-    fn check_ip_blocker_entry(
-        old: &mut ((u32, Instant), (HashSet<String>, Instant)),
-        id: &str,
-        now: Instant,
-        max_burst: u32,
-        max_ids: usize,
-    ) -> bool {
-        let counter = &mut old.0;
-        if counter.1.elapsed().as_secs() > IP_BLOCK_DUR {
-            counter.0 = 0;
-        }
-        // The limit is the number of registrations allowed, so the check
-        // runs against the count already made.
-        if counter.0 >= max_burst {
-            return false;
-        }
-        counter.0 += 1;
-        counter.1 = now;
-
-        let counter = &mut old.1;
-        let is_new = counter.0.get(id).is_none();
-        if counter.1.elapsed().as_secs() > DAY_SECONDS {
-            counter.0.clear();
-        }
-        // Known IDs keep working at the limit; only new ones are refused.
-        if counter.0.len() >= max_ids {
-            return !is_new;
-        }
-        if is_new {
-            counter.0.insert(id.to_owned());
-        }
-        counter.1 = now;
-        true
+        ip_blocker_allow(
+            &mut lock,
+            ip,
+            id,
+            Instant::now(),
+            max_tracked_ips(),
+            self.ip_block_max_burst,
+            self.ip_block_max_ids,
+        )
     }
 
     fn set_relay_servers(&mut self, relay_servers: Vec<String>) {
@@ -3078,6 +3460,58 @@ impl RendezvousServer {
         }
         let i = ROTATION_RELAY_SERVER.fetch_add(1, Ordering::SeqCst) % self.relay_servers.len();
         self.relay_servers[i].clone()
+    }
+
+    /// Stable node identity of one selected relay: its unique position in the
+    /// configured relay list and that list's length.
+    ///
+    /// The configured list only changes on operator action, so a reachability
+    /// change can only lower utilization, never raise a node's share while
+    /// pairs admitted under a larger share still hold their scope counters.
+    /// An entry absent from the configured list (or ambiguous because of
+    /// duplicates) is unattributable: `index == nodes`, and
+    /// [`RelaySelection::channel_share`] refuses it when a cap is present.
+    fn relay_selection(&self, server: String) -> RelaySelection {
+        let configured = self.relay_servers0.as_slice();
+        RelaySelection {
+            index: unique_index(configured, |entry| entry == server).unwrap_or(configured.len()),
+            server,
+            nodes: configured.len(),
+        }
+    }
+
+    /// The relay a LAN client is told to use: this host's own address. Its
+    /// node identity is resolved from the configured list, so the share
+    /// partition stays exact across reachability changes.
+    ///
+    /// The entry at that index must be the one whose command port receives
+    /// the grant: the grant always dials the local command port, so an entry
+    /// with another port is a different relay. The port therefore identifies
+    /// the entry; when several configured entries share it, the host must
+    /// disambiguate. An address with no such unique entry has no provable
+    /// share ([`RelaySelection::channel_share`] returns `None`).
+    fn lan_relay_selection(&self) -> RelaySelection {
+        let server = self.inner.local_ip.clone();
+        let configured = self.relay_servers0.as_slice();
+        let index = match self.relay_command_port {
+            Some(port) => unique_index(configured, |entry| {
+                relay_host(entry) == relay_host(&server)
+                    && relay_entry_command_port(entry, Some(port)) == Some(port)
+            })
+            .or_else(|| {
+                unique_index(configured, |entry| {
+                    relay_entry_command_port(entry, Some(port)) == Some(port)
+                })
+            })
+            .unwrap_or(configured.len()),
+            // No grant destination, no provable node.
+            None => configured.len(),
+        };
+        RelaySelection {
+            server,
+            index,
+            nodes: configured.len(),
+        }
     }
 
     /// Deliver one relay grant to the command port of the local HBBR. HBBR
@@ -3101,6 +3535,7 @@ impl RendezvousServer {
         uuid: &str,
         target_guid: &[u8],
         subject_id: u32,
+        commercial: Option<&RelayCommercial>,
     ) -> Result<(), GrantPushError> {
         // Validate before formatting: the uuid comes from a client and must
         // not inject command tokens.
@@ -3125,12 +3560,27 @@ impl RendezvousServer {
             addr,
             relay_server
         );
-        let command = format!(
-            "relay-grant {} {} {}\n",
+        let mut command = format!(
+            "relay-grant {} {} {}",
             uuid,
             bin2hex(target_guid),
             subject_id
         );
+        if let Some(commercial) = commercial {
+            match grant_context_fields(commercial) {
+                Some(fields) => {
+                    command.push(' ');
+                    command.push_str(&fields);
+                }
+                // Never refuse a relay the legacy grammar allowed: a context
+                // that cannot be represented is dropped, not turned into a
+                // denial. HBBR then applies no commercial cap.
+                None => log::warn!(
+                    "relay grant: commercial context is not representable; sending the legacy grant"
+                ),
+            }
+        }
+        command.push('\n');
         let push = async {
             let mut stream = TcpStream::connect(addr)
                 .await
@@ -3176,7 +3626,7 @@ impl RendezvousServer {
         match command {
             IdCommand::Help => {
                 res = format!(
-                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
                     "relay-servers(rs) <separated by ,>",
                     "reload-geo(rg)",
                     "ip-blocker(ib) [<ip>|<number>] [-]",
@@ -3185,6 +3635,10 @@ impl RendezvousServer {
                     "test-geo(tg) <ip1> <ip2>",
                     "must-login(ml) [Y|N]",
                     "peer-counts",
+                    "metrics",
+                    "limits(l)",
+                    "peer-list <offset> <limit>",
+                    "peer-list-lean <offset> <limit>",
                     "peer-status <guid> <0|1>",
                     "peer-delete <guid>",
                 )
@@ -3208,7 +3662,7 @@ impl RendezvousServer {
                     .unwrap_or_default()
                     .is_empty()
                 {
-                    self.tx.send(Data::RelayServers0(rs.to_owned())).ok();
+                    self.send_data(Data::RelayServers0(rs.to_owned())).await;
                 } else {
                     res = "Relay configuration is managed by standalone deployment".to_owned();
                 }
@@ -3319,6 +3773,203 @@ impl RendezvousServer {
                     Err(err) => log::error!("peer-counts: {}", err),
                 }
             }
+            IdCommand::Metrics => {
+                // Aggregate counters only: no peer id, IP or UUID is exported.
+                // Each value is read under a brief lock or a relaxed atomic
+                // load; no lock is held across an await.
+                let peers_in_memory = self.pm.in_memory_count().await;
+                let online_peers = self.pm.online_count(REG_TIMEOUT as u128).await;
+                let registered_peers = match self.pm.db.count_peers().await {
+                    Ok(count) => Some(count),
+                    Err(err) => {
+                        // Unknown is omitted, never reported as zero.
+                        log::debug!("metrics: registered peers unavailable: {}", err);
+                        None
+                    }
+                };
+                let ip_blocker_entries = IP_BLOCKER.lock().await.len();
+                let ip_changes_entries = IP_CHANGES.lock().await.len();
+                let attempt_entries = self.attempts.lock().await.entries.len();
+                let webrtc_routes = self.webrtc_routes.lock().await.len();
+                let ws_routes = self.ws_map.lock().await.len();
+                let tcp_punch_entries = self.tcp_punch.lock().await.len();
+                let mut metrics = serde_json::Map::new();
+                metrics.insert("version".into(), crate::version::VERSION.into());
+                // The HTTP exporter owns the connection, queue and uptime
+                // gauges; this command reports only what it does not expose.
+                metrics.insert(
+                    "registration_slots_limit".into(),
+                    (self.registration_limit as u64).into(),
+                );
+                metrics.insert(
+                    "registration_slots_in_flight".into(),
+                    ((self.registration_limit - self.registration_slots.available_permits())
+                        as u64)
+                        .into(),
+                );
+                metrics.insert("peers_in_memory".into(), (peers_in_memory as u64).into());
+                metrics.insert("online_peers".into(), (online_peers as u64).into());
+                if let Some(registered_peers) = registered_peers {
+                    metrics.insert("registered_peers".into(), registered_peers.into());
+                }
+                metrics.insert(
+                    "ip_blocker_entries".into(),
+                    (ip_blocker_entries as u64).into(),
+                );
+                metrics.insert(
+                    "ip_changes_entries".into(),
+                    (ip_changes_entries as u64).into(),
+                );
+                metrics.insert("ip_tracked_limit".into(), (max_tracked_ips() as u64).into());
+                metrics.insert(
+                    "ip_block_max_burst".into(),
+                    (self.ip_block_max_burst as u64).into(),
+                );
+                metrics.insert(
+                    "ip_block_max_ids".into(),
+                    (self.ip_block_max_ids as u64).into(),
+                );
+                metrics.insert(
+                    "punch_tasks_limit".into(),
+                    (MAX_CONCURRENT_PUNCH_TASKS as u64).into(),
+                );
+                metrics.insert(
+                    "punch_tasks_available".into(),
+                    (PUNCH_GATE.available() as u64).into(),
+                );
+                metrics.insert("punch_drops".into(), (PUNCH_DROPS.total() as u64).into());
+                metrics.insert(
+                    "invalid_registrations".into(),
+                    (INVALID_REGISTRATIONS.total() as u64).into(),
+                );
+                metrics.insert(
+                    "admission_rejections".into(),
+                    (ADMISSION_REJECTIONS.total() as u64).into(),
+                );
+                metrics.insert(
+                    "data_queue_capacity".into(),
+                    (DATA_CHANNEL_CAPACITY as u64).into(),
+                );
+                metrics.insert(
+                    "data_queue_drops".into(),
+                    (DATA_DROPS.total() as u64).into(),
+                );
+                metrics.insert("peer_map_limit".into(), (self.pm.max_peers() as u64).into());
+                metrics.insert(
+                    "peer_map_rejections".into(),
+                    (crate::peer::PEER_MAP_REJECTIONS.total() as u64).into(),
+                );
+                metrics.insert(
+                    "registered_peer_limit".into(),
+                    (self.pm.max_registered_peers() as u64).into(),
+                );
+                metrics.insert(
+                    "registered_peer_rejections".into(),
+                    (crate::peer::REGISTERED_PEER_REJECTIONS.total() as u64).into(),
+                );
+                metrics.insert("attempt_entries".into(), (attempt_entries as u64).into());
+                metrics.insert("attempt_limit".into(), (MAX_ATTEMPTS as u64).into());
+                metrics.insert("webrtc_routes".into(), (webrtc_routes as u64).into());
+                metrics.insert(
+                    "webrtc_routes_limit".into(),
+                    (MAX_WEBRTC_ROUTES as u64).into(),
+                );
+                metrics.insert(
+                    "webrtc_routes_per_ip_limit".into(),
+                    (MAX_WEBRTC_ROUTES_PER_IP as u64).into(),
+                );
+                metrics.insert(
+                    "webrtc_routes_per_peer_limit".into(),
+                    (MAX_WEBRTC_ROUTES_PER_PEER as u64).into(),
+                );
+                metrics.insert("ws_routes".into(), (ws_routes as u64).into());
+                metrics.insert(
+                    "tcp_punch_entries".into(),
+                    (tcp_punch_entries as u64).into(),
+                );
+                metrics.insert(
+                    "must_login".into(),
+                    MUST_LOGIN.load(Ordering::SeqCst).into(),
+                );
+                metrics.insert(
+                    "always_use_relay".into(),
+                    ALWAYS_USE_RELAY.load(Ordering::SeqCst).into(),
+                );
+                // Exactly one line: the Go command channel is plain text.
+                res = format!("{}\n", serde_json::Value::Object(metrics));
+            }
+            IdCommand::Limits => {
+                let snapshot = admission().snapshot();
+                let _ = writeln!(
+                    res,
+                    "connections: {}/{}",
+                    snapshot.connections, snapshot.limits.max_connections
+                );
+                let _ = writeln!(
+                    res,
+                    "per-ip limit: {}",
+                    snapshot.limits.max_connections_per_ip
+                );
+                for (ip, count) in snapshot.per_ip.iter().take(20) {
+                    let _ = writeln!(res, "  {}: {}", ip, count);
+                }
+                if snapshot.per_ip.len() > 20 {
+                    let _ = writeln!(res, "  ... {} more", snapshot.per_ip.len() - 20);
+                }
+                let available = self.registration_slots.available_permits();
+                let _ = writeln!(
+                    res,
+                    "registrations: {}/{}",
+                    self.registration_limit - available,
+                    self.registration_limit
+                );
+                let punch_in_use = MAX_CONCURRENT_PUNCH_TASKS - PUNCH_GATE.available();
+                let _ = writeln!(
+                    res,
+                    "punch tasks: {}/{}",
+                    punch_in_use, MAX_CONCURRENT_PUNCH_TASKS
+                );
+                let attempts = self.attempts.lock().await.entries.len();
+                let _ = writeln!(res, "attempts: {}/{}", attempts, MAX_ATTEMPTS);
+                let routes = self.webrtc_routes.lock().await.len();
+                let _ = writeln!(
+                    res,
+                    "webrtc routes: {}/{} (per ip {}, per peer {})",
+                    routes, MAX_WEBRTC_ROUTES, MAX_WEBRTC_ROUTES_PER_IP, MAX_WEBRTC_ROUTES_PER_PEER
+                );
+                let _ = writeln!(
+                    res,
+                    "peers in memory: {}/{}",
+                    self.pm.in_memory_count().await,
+                    self.pm.max_peers()
+                );
+                let _ = writeln!(
+                    res,
+                    "ip tracked: {} blocker / {} changes, cap {}",
+                    IP_BLOCKER.lock().await.len(),
+                    IP_CHANGES.lock().await.len(),
+                    max_tracked_ips()
+                );
+                let _ = writeln!(
+                    res,
+                    "ip per source: burst {}, ids {}",
+                    self.ip_block_max_burst, self.ip_block_max_ids
+                );
+                // Busiest sources first, at most 20, aggregate fields only.
+                let mut per_ip: Vec<(String, u32, usize)> = IP_BLOCKER
+                    .lock()
+                    .await
+                    .iter()
+                    .map(|(ip, (attempt, ids))| (ip.clone(), attempt.0, ids.0.len()))
+                    .collect();
+                per_ip.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                for (ip, burst, ids) in per_ip.iter().take(20) {
+                    let _ = writeln!(res, "  {}: burst {}, ids {}", ip, burst, ids);
+                }
+                if per_ip.len() > 20 {
+                    let _ = writeln!(res, "  ... {} more", per_ip.len() - 20);
+                }
+            }
             IdCommand::PeerGet(command) => {
                 res = match command {
                     PeerGetCommand::Id(id) => self.peer_get_by_id(id).await,
@@ -3330,6 +3981,18 @@ impl RendezvousServer {
                     Ok(page) => page,
                     Err(err) => {
                         log::error!("peer-list: {}", err);
+                        "SERVER_ERROR".to_owned()
+                    }
+                }
+            }
+            IdCommand::PeerListLean(command) => {
+                res = match self
+                    .peer_list_lean_page(command.offset, command.limit)
+                    .await
+                {
+                    Ok(page) => page,
+                    Err(err) => {
+                        log::error!("peer-list-lean: {}", err);
                         "SERVER_ERROR".to_owned()
                     }
                 }
@@ -3522,10 +4185,37 @@ impl RendezvousServer {
         })?)
     }
 
-    async fn handle_listener2(&self, stream: TcpStream, addr: SocketAddr) {
+    /// One page of registrations without the whole-table facts `peer_list_page`
+    /// reports: no `COUNT(*)`, no scan of the whole peer map and no page total.
+    /// Presence is resolved only for the page's records, so the cost is one
+    /// bounded SELECT plus one presence lock per returned item.
+    async fn peer_list_lean_page(&self, offset: u32, limit: u32) -> ResultType<String> {
+        let records = self.pm.db.list_peer_records(offset, limit).await?;
+        let mut items = Vec::with_capacity(records.len());
+        for record in records {
+            let is_online = self
+                .pm
+                .is_peer_online(&record.id, REG_TIMEOUT as u128)
+                .await;
+            items.push(peer_registration_lean_json(&record, is_online));
+        }
+        Ok(serde_json::to_string(&PeerRegistrationLeanPageJson {
+            offset,
+            limit,
+            items,
+        })?)
+    }
+
+    async fn handle_listener2(
+        &self,
+        stream: TcpStream,
+        addr: SocketAddr,
+        admission: &Arc<Admission>,
+    ) {
         let mut rs = self.clone();
         let ip = try_into_v4(addr).ip();
         if ip.is_loopback() {
+            // The loopback admin CLI on the NAT port is exempt from admission.
             tokio::spawn(async move {
                 let mut stream = stream;
                 let mut buffer = [0; 1024];
@@ -3538,9 +4228,28 @@ impl RendezvousServer {
             });
             return;
         }
+        let connection = match admission.try_connection() {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, "nat");
+                return;
+            }
+        };
+        let ip_guard = match admission.try_ip(ip) {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, "nat");
+                return;
+            }
+        };
         let mut stream = FramedStream::from(stream, addr);
         stream.codec_mut().set_max_packet_length(self.max_message);
+        stream.set_send_timeout(SEND_TIMEOUT_MS);
         tokio::spawn(async move {
+            let _admission = ConnectionAdmission {
+                _connection: connection,
+                _ip: ip_guard,
+            };
             let mut stream = stream;
             if let Some(Ok(bytes)) = stream.next_timeout(30_000).await {
                 if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
@@ -3563,15 +4272,51 @@ impl RendezvousServer {
         });
     }
 
-    async fn handle_listener(&self, stream: WsStream, addr: SocketAddr, key: &str, ws: bool) {
+    async fn handle_listener(
+        &self,
+        stream: WsStream,
+        addr: SocketAddr,
+        key: &str,
+        ws: bool,
+        admission: &Arc<Admission>,
+    ) {
         log::debug!("Tcp connection from {:?}, ws: {}", addr, ws);
+        let kind = if ws { "ws" } else { "tcp" };
+        let connection = match admission.try_connection() {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, kind);
+                return;
+            }
+        };
+        let ip = match admission.try_ip(try_into_v4(addr).ip()) {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, kind);
+                return;
+            }
+        };
         metrics::METRICS.hbbs.connections_total.inc();
         let active = metrics::METRICS.hbbs.active_connections.guard();
         let mut rs = self.clone();
         let key = key.to_owned();
+        let admission = admission.clone();
         tokio::spawn(async move {
             let _active = active;
-            allow_err!(rs.handle_listener_inner(stream, addr, &key, ws).await);
+            allow_err!(
+                rs.handle_listener_inner(
+                    stream,
+                    addr,
+                    &key,
+                    ws,
+                    admission,
+                    ConnectionAdmission {
+                        _connection: connection,
+                        _ip: ip,
+                    },
+                )
+                .await
+            );
         });
     }
 
@@ -3582,6 +4327,8 @@ impl RendezvousServer {
         mut addr: SocketAddr,
         key: &str,
         ws: bool,
+        admission: Arc<Admission>,
+        admission_guards: ConnectionAdmission,
     ) -> ResultType<()> {
         let mut sink: Option<SharedSink>;
         let connection_sink: Option<Weak<Mutex<Sink>>>;
@@ -3599,6 +4346,24 @@ impl RendezvousServer {
                 crate::common::WS_HANDSHAKE_TIMEOUT_MS,
             )
             .await?;
+            // Hand the per-IP reservation to the identity the proxy resolved,
+            // releasing the socket reservation first so the connection is
+            // never counted twice.
+            let ConnectionAdmission {
+                _connection: connection,
+                _ip: ip,
+            } = admission_guards;
+            let ip = match transfer_ip_reservation(&admission, ip, try_into_v4(addr).ip()) {
+                Ok(guard) => guard,
+                Err(reason) => {
+                    log_admission_rejection(reason, addr, "ws");
+                    return Ok(());
+                }
+            };
+            let _admission = ConnectionAdmission {
+                _connection: connection,
+                _ip: ip,
+            };
             let (a, mut b) = ws_stream.split();
             sink = Some(Arc::new(Mutex::new(Sink::Wss(SafeWsSink {
                 sink: a,
@@ -3652,6 +4417,7 @@ impl RendezvousServer {
             }
             self.remove_ws_route(addr, &tx).await;
         } else {
+            let _admission = admission_guards;
             let (a, mut b) = Framed::new(stream, control_codec(self.max_message)).split();
             sink = Some(Arc::new(Mutex::new(Sink::Tss(SafeTcpStreamSink {
                 sink: a,
@@ -3901,6 +4667,170 @@ fn local_relay_command_port_from_env() -> Option<u16> {
     port
 }
 
+/// One relay chosen for an attempt together with the node identity used to
+/// split a commercial channel cap: the entry's unique index in the configured
+/// relay list and that list's length.
+struct RelaySelection {
+    server: String,
+    index: usize,
+    nodes: usize,
+}
+
+impl RelaySelection {
+    /// This node's share of one scope's channel cap, or `None` when the node
+    /// cannot be attributed to the configured list (for example a LAN address
+    /// absent from it, or no relay configured at all). A share of zero means
+    /// this node owns no capacity for the scope.
+    fn channel_share(&self, channels: u32) -> Option<u32> {
+        if self.nodes == 0 || self.index >= self.nodes {
+            return None;
+        }
+        Some(relay_channel_share(channels, self.index, self.nodes))
+    }
+}
+
+/// Unique index of the one entry matching `predicate`, or `None` when no entry
+/// matches or several do (an ambiguous entry has no provable identity).
+fn unique_index(entries: &[String], predicate: impl Fn(&str) -> bool) -> Option<usize> {
+    let mut matches = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| predicate(entry))
+        .map(|(index, _)| index);
+    match (matches.next(), matches.next()) {
+        (Some(index), None) => Some(index),
+        _ => None,
+    }
+}
+
+/// Split one scope's channel cap across the configured relay nodes:
+/// `channels / nodes` for every node plus one extra for the first
+/// `channels % nodes` nodes, so the shares sum to exactly `channels`. One node
+/// keeps the full cap. The share is conservative: HBBR caps one scope at the
+/// share it was granted, and no node can admit pairs another node's share
+/// would have covered.
+fn relay_channel_share(channels: u32, index: usize, nodes: usize) -> u32 {
+    if nodes <= 1 {
+        return channels;
+    }
+    let nodes = u32::try_from(nodes).unwrap_or(u32::MAX);
+    let share = channels / nodes;
+    if (index as u32) < channels % nodes {
+        share + 1
+    } else {
+        share
+    }
+}
+
+/// Apply one node's share of the channel cap to an admission context. Returns
+/// false when a channel cap is present but cannot be expressed on this node
+/// (an unattributable node, or a zero share the grant grammar cannot carry):
+/// the caller must refuse the attempt instead of granting an uncapped relay.
+fn apply_channel_share(
+    commercial: &mut Option<RelayCommercial>,
+    selection: &RelaySelection,
+) -> bool {
+    let Some(context) = commercial.as_mut() else {
+        return true;
+    };
+    let Some(channels) = context.channels else {
+        return true;
+    };
+    match selection.channel_share(channels) {
+        Some(share) if share > 0 => {
+            context.channels = Some(share);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Host part of one configured relay entry: `[v6]:port`, `host:port` or a
+/// bare host. Used only to attribute a LAN address to a relay node; the port
+/// stays part of the entry's identity.
+fn relay_host(relay_server: &str) -> &str {
+    let relay_server = relay_server.trim();
+    if let Some(rest) = relay_server.strip_prefix('[') {
+        return match rest.split_once(']') {
+            Some((host, _)) => host,
+            None => relay_server,
+        };
+    }
+    match relay_server.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && port.bytes().all(|b| b.is_ascii_digit()) => {
+            host
+        }
+        _ => relay_server,
+    }
+}
+
+/// Command port of one configured relay entry: its explicit port, or the
+/// deployment's local HBBR command port when it has none.
+fn relay_entry_command_port(entry: &str, deployment: Option<u16>) -> Option<u16> {
+    let entry = entry.trim();
+    let explicit = if let Some(rest) = entry.strip_prefix('[') {
+        let (_host, tail) = rest.split_once(']')?;
+        match tail.strip_prefix(':') {
+            Some(port) => Some(port),
+            None if tail.is_empty() => None,
+            None => return None,
+        }
+    } else {
+        match entry.rsplit_once(':') {
+            Some((host, port)) if !host.contains(':') => Some(port),
+            // A bare host or a bare IPv6 address has no port.
+            _ => None,
+        }
+    };
+    match explicit {
+        Some(port) => port.parse().ok(),
+        None => deployment,
+    }
+}
+
+/// Render the commercial fields of a relay grant, or `None` when the context
+/// is not representable by the bounded grammar: the caller then sends the
+/// legacy three-field grant instead of refusing the relay. Values are
+/// re-validated here, never trusted from the admission answer alone.
+fn grant_context_fields(commercial: &RelayCommercial) -> Option<String> {
+    use crate::command_line::{
+        parse_relay_cap, parse_relay_scope, MAX_RELAY_BANDWIDTH_KBPS, MAX_RELAY_CHANNELS,
+    };
+    let scope = match &commercial.scope {
+        Some(scope) => parse_relay_scope(scope).ok()?,
+        None => "-",
+    };
+    // Never grant Pro on doubt.
+    if commercial.class == RelayClass::Pro && scope == "-" {
+        return None;
+    }
+    let channels = match commercial.channels {
+        Some(channels) => {
+            parse_relay_cap(&channels.to_string(), MAX_RELAY_CHANNELS).ok()?;
+            channels.to_string()
+        }
+        None => "-".to_owned(),
+    };
+    // The anonymous pool cap is HBBR's own configuration.
+    if scope == "-" && channels != "-" {
+        return None;
+    }
+    let bandwidth = match commercial.bandwidth_kbps {
+        Some(bandwidth) => {
+            parse_relay_cap(&bandwidth.to_string(), MAX_RELAY_BANDWIDTH_KBPS).ok()?;
+            bandwidth.to_string()
+        }
+        None => "-".to_owned(),
+    };
+    Some(format!(
+        "{} {} {} {}",
+        commercial.class.as_str(),
+        scope,
+        channels,
+        bandwidth
+    ))
+}
+
 /// One `peer-get`/`peer-list` registration item. `status`: 0 = enabled,
 /// 1 = disabled. `last_seen` is unix seconds, 0 when unknown.
 #[derive(serde_derive::Serialize)]
@@ -3933,6 +4863,27 @@ struct PeerRegistrationPageJson {
     items: Vec<PeerRegistrationJson>,
 }
 
+/// One `peer-list-lean` item: exactly the fields the projection sync consumes
+/// (identity, status marker and presence). `created_at` is not part of it.
+#[derive(serde_derive::Serialize)]
+struct PeerRegistrationLeanJson {
+    guid: String,
+    id: String,
+    uuid: String,
+    status: i64,
+    online: bool,
+    last_seen: i64,
+}
+
+/// One `peer-list-lean` page. It deliberately has no `total` or page-wide
+/// `online` count: the caller stops on a short page.
+#[derive(serde_derive::Serialize)]
+struct PeerRegistrationLeanPageJson {
+    offset: u32,
+    limit: u32,
+    items: Vec<PeerRegistrationLeanJson>,
+}
+
 /// Longest peer id echoed in a registration item. Registration itself does
 /// not enforce the command grammar's limit, so cap the field to keep one page
 /// bounded.
@@ -3963,6 +4914,18 @@ fn peer_registration_json(record: &PeerRecord, online: bool) -> PeerRegistration
         status: peer_status(record.status),
         online,
         created_at: record.created_at,
+        last_seen: record.last_seen,
+    }
+}
+
+fn peer_registration_lean_json(record: &PeerRecord, online: bool) -> PeerRegistrationLeanJson {
+    let uuid = &record.uuid[..record.uuid.len().min(MAX_RESPONSE_UUID_BYTES)];
+    PeerRegistrationLeanJson {
+        guid: bin2hex(&record.guid),
+        id: truncate_utf8(&record.id, MAX_RESPONSE_PEER_ID_BYTES).to_owned(),
+        uuid: bin2hex(uuid),
+        status: peer_status(record.status),
+        online,
         last_seen: record.last_seen,
     }
 }
@@ -4029,6 +4992,25 @@ fn spawn_peer_sweeper_with_interval(pm: PeerMap, period: Duration) -> tokio::tas
     })
 }
 
+/// Periodic maintenance of `IP_BLOCKER`/`IP_CHANGES`: expired entries go and
+/// both maps stay under the configured cap even when no new source arrives.
+fn spawn_ip_tracking_sweeper() -> tokio::task::JoinHandle<()> {
+    spawn_ip_tracking_sweeper_with_interval(Duration::from_secs(IP_TRACKING_SWEEP_SECS))
+}
+
+/// [`spawn_ip_tracking_sweeper`] with an explicit period, for tests.
+fn spawn_ip_tracking_sweeper_with_interval(period: Duration) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = interval(period);
+        // An overrunning sweep delays the next one instead of bursting.
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            sweep_ip_tracking().await;
+        }
+    })
+}
+
 async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     let mut futs = Vec::new();
     let rs = Arc::new(Mutex::new(Vec::new()));
@@ -4049,7 +5031,7 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     log::debug!("check_relay_servers");
     let rs = std::mem::take(&mut *rs.lock().await);
     if !rs.is_empty() {
-        tx.send(Data::RelayServers(rs0, rs)).ok();
+        let _ = tx.send(Data::RelayServers(rs0, rs)).await;
     }
 }
 
@@ -4137,6 +5119,18 @@ mod tests {
     /// switches (MUST_LOGIN), so a parallel test could observe another test's
     /// temporary value.
     static TEST_SERIAL: Lazy<Arc<Mutex<()>>> = Lazy::new(|| Arc::new(Mutex::new(())));
+
+    /// Fresh admission state and the guards one accepted test socket carries,
+    /// so direct `handle_listener_inner` calls do not touch the process-wide
+    /// admission shared with other tests.
+    fn test_connection_admission(addr: SocketAddr) -> (Arc<Admission>, ConnectionAdmission) {
+        let admission = Arc::new(Admission::new(AdmissionLimits::default()));
+        let guards = ConnectionAdmission {
+            _connection: admission.try_connection().unwrap(),
+            _ip: admission.try_ip(try_into_v4(addr).ip()).unwrap(),
+        };
+        (admission, guards)
+    }
 
     #[test]
     fn peer_status_maps_markers_to_wire_values() {
@@ -4286,7 +5280,7 @@ mod tests {
 
     struct TestServer {
         server: RendezvousServer,
-        rx: mpsc::UnboundedReceiver<Data>,
+        rx: mpsc::Receiver<Data>,
         db_path: PathBuf,
         policy: Arc<FakePolicy>,
         _serial: hbb_common::tokio::sync::OwnedMutexGuard<()>,
@@ -4306,7 +5300,7 @@ mod tests {
             uuid::Uuid::new_v4()
         ));
         let db = Database::new(db_path.to_str().unwrap()).await.unwrap();
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(16);
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
         let (_, sk) = sign::KeyPair::generate().unwrap().into_tuple();
         let policy = Arc::new(FakePolicy::unmanaged());
@@ -4344,6 +5338,7 @@ mod tests {
                 trusted_proxies: Default::default(),
                 relay_servers_configured: String::new(),
                 registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
+                registration_limit: DEFAULT_MAX_CONCURRENT_REGISTRATIONS,
                 max_message: DEFAULT_MAX_MESSAGE_KB << 10,
                 ip_block_max_burst: DEFAULT_MAX_REGISTER_BURST_PER_IP,
                 ip_block_max_ids: DEFAULT_MAX_NEW_IDS_PER_IP,
@@ -4357,6 +5352,29 @@ mod tests {
     fn use_fake_hbbr_port(server: &mut RendezvousServer, relay: &str) {
         let port = relay.rsplit_once(':').unwrap().1.parse().unwrap();
         server.relay_command_port = Some(port);
+    }
+
+    fn set_relay_servers(ts: &mut TestServer, relays: Vec<String>) {
+        ts.server.relay_servers0 = Arc::new(relays.clone());
+        ts.server.relay_servers = Arc::new(relays);
+    }
+
+    /// Put the server behind a LAN mask with its local address. The relay
+    /// paths under test use neither the server key nor the TCP keys.
+    fn set_lan(ts: &mut TestServer, mask: &str, local_ip: &str) {
+        let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
+        ts.server.inner = Arc::new(Inner {
+            serial: 0,
+            version: String::new(),
+            software_url: String::new(),
+            mask: Some(mask.parse().unwrap()),
+            local_ip: local_ip.to_owned(),
+            sk: None,
+            require_kx_v1: false,
+            stun: false,
+            secure_tcp_pk_b,
+            secure_tcp_sk_b,
+        });
     }
 
     fn register_pk_msg(id: &str, old_id: &str, uuid: &Bytes, pk: &Bytes) -> RegisterPk {
@@ -4967,7 +5985,7 @@ mod tests {
     /// Send a RequestRelay over TCP and report whether it was forwarded.
     async fn relay_request(
         server: &mut RendezvousServer,
-        rx: &mut mpsc::UnboundedReceiver<Data>,
+        rx: &mut mpsc::Receiver<Data>,
         id: &str,
         addr: SocketAddr,
     ) -> bool {
@@ -4978,7 +5996,7 @@ mod tests {
     /// controller's sink; report whether it was forwarded to the target.
     async fn relay_request_with(
         server: &mut RendezvousServer,
-        rx: &mut mpsc::UnboundedReceiver<Data>,
+        rx: &mut mpsc::Receiver<Data>,
         id: &str,
         uuid: &str,
         addr: SocketAddr,
@@ -4989,7 +6007,7 @@ mod tests {
 
     async fn relay_request_with_switch(
         server: &mut RendezvousServer,
-        rx: &mut mpsc::UnboundedReceiver<Data>,
+        rx: &mut mpsc::Receiver<Data>,
         id: &str,
         uuid: &str,
         addr: SocketAddr,
@@ -5216,8 +6234,9 @@ mod tests {
         ts.server.update_addr("123456789".to_owned(), addr).await;
 
         // Presence records contact with a disabled registration; admission
-        // still refuses it.
+        // still refuses it. The mark is persisted by the batched flush.
         assert!(peer.read().await.is_disabled());
+        assert_eq!(ts.server.pm.flush_last_seen().await, 1);
         assert!(
             ts.server
                 .pm
@@ -5558,6 +6577,7 @@ mod tests {
         {
             InsertPeerOutcome::Inserted(guid) => guid,
             InsertPeerOutcome::IdExists => panic!("fresh database already has the id"),
+            InsertPeerOutcome::Full => panic!("unbounded insert reported a full table"),
         };
         // The deployment was already consumed; a resurrection must not get a
         // second consult.
@@ -6543,6 +7563,389 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn relay_grant_carries_the_admission_commercial_context() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "127.0.0.66:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.67:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(10),
+            bandwidth_kbps: Some(32768),
+        }));
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        use_fake_hbbr_port(&mut ts.server, &relay);
+        set_relay_servers(&mut ts, vec![relay]);
+
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let command = timeout(1000, commands.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid {} 0 pro license:0123456789abcdef 10 32768",
+                bin2hex(&guid)
+            )
+        );
+    }
+
+    #[test]
+    fn relay_channel_shares_partition_the_cap() {
+        // One node keeps the whole cap.
+        assert_eq!(relay_channel_share(10, 0, 1), 10);
+        // Exact division.
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(8, index, 4))
+                .collect::<Vec<_>>(),
+            vec![2, 2, 2, 2]
+        );
+        // The remainder goes to the first nodes, one each.
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(10, index, 4))
+                .collect::<Vec<_>>(),
+            vec![3, 3, 2, 2]
+        );
+        // Fewer channels than nodes: the last nodes get zero, never negative.
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(3, index, 4))
+                .collect::<Vec<_>>(),
+            vec![1, 1, 1, 0]
+        );
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(1, index, 4))
+                .collect::<Vec<_>>(),
+            vec![1, 0, 0, 0]
+        );
+        // The sum is exactly the cap for every node count and cap.
+        for nodes in 1..=4 {
+            for channels in [1u32, 2, 3, 5, 7, 10, 999, 1_000_000] {
+                let sum: u32 = (0..nodes)
+                    .map(|index| relay_channel_share(channels, index, nodes))
+                    .sum();
+                assert_eq!(sum, channels, "channels {channels}, nodes {nodes}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unattributable_or_zero_share_is_refused() {
+        let commercial = |channels| {
+            Some(RelayCommercial {
+                class: RelayClass::Pro,
+                scope: Some("license:aa".to_owned()),
+                channels,
+                bandwidth_kbps: None,
+            })
+        };
+        let selection = |index, nodes| RelaySelection {
+            server: "relay.example:21117".to_owned(),
+            index,
+            nodes,
+        };
+        // No channel cap: untouched and allowed.
+        let mut context = commercial(None);
+        assert!(apply_channel_share(&mut context, &selection(1, 2)));
+        assert_eq!(context.unwrap().channels, None);
+        // A single node keeps the full cap.
+        let mut context = commercial(Some(10));
+        assert!(apply_channel_share(&mut context, &selection(0, 1)));
+        assert_eq!(context.unwrap().channels, Some(10));
+        // Two nodes: 5 splits 3/2.
+        for (index, share) in [(0, 3), (1, 2)] {
+            let mut context = commercial(Some(5));
+            assert!(apply_channel_share(&mut context, &selection(index, 2)));
+            assert_eq!(context.unwrap().channels, Some(share));
+        }
+        // channels < nodes: the node past the remainder has a zero share,
+        // which the grant grammar cannot express, so the attempt is refused.
+        let mut context = commercial(Some(1));
+        assert!(!apply_channel_share(&mut context, &selection(1, 2)));
+        // An address outside a multi-node list cannot be attributed a share.
+        let mut context = commercial(Some(5));
+        assert!(!apply_channel_share(&mut context, &selection(2, 2)));
+        // No configured relay at all: a cap is never granted in full.
+        let mut context = commercial(Some(5));
+        assert!(!apply_channel_share(&mut context, &selection(0, 0)));
+    }
+
+    #[tokio::test]
+    async fn the_channel_share_does_not_change_with_reachability() {
+        let mut ts = test_server_policy().await;
+        let relays: Vec<String> = (1..=3).map(|i| format!("10.0.0.{i}:21117")).collect();
+        ts.server.relay_servers0 = Arc::new(relays.clone());
+        let ip: IpAddr = "127.0.0.70".parse().unwrap();
+        // The same configured entry keeps the same share under every
+        // reachable set: a relay recovering can never raise it while pairs
+        // admitted under a larger share are still active.
+        for reachable in [
+            vec![relays[1].clone()],
+            relays.clone(),
+            vec![relays[1].clone(), relays[2].clone()],
+            vec![relays[2].clone(), relays[1].clone()],
+        ] {
+            ts.server.relay_servers = Arc::new(reachable);
+            for _ in 0..4 {
+                let selection = ts
+                    .server
+                    .relay_selection(ts.server.get_relay_server(ip, ip));
+                let index = unique_index(&relays, |entry| entry == selection.server).unwrap();
+                assert_eq!(selection.nodes, relays.len());
+                assert_eq!(
+                    selection.channel_share(10),
+                    Some(relay_channel_share(10, index, relays.len())),
+                    "{} selected",
+                    selection.server
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_share_is_attributed_to_the_configured_entry_that_receives_the_grant() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "127.0.0.71:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.72:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
+        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
+        // Configured order is relay1, relay2; only relay2 is reachable and
+        // owns the local command port.
+        ts.server.relay_servers0 = Arc::new(vec![relay1.clone(), relay2.clone()]);
+        ts.server.relay_servers = Arc::new(vec![relay2.clone()]);
+        use_fake_hbbr_port(&mut ts.server, &relay2);
+
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            id: "123456789".to_owned(),
+            uuid: "relay-uuid".to_owned(),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    controller,
+                    "",
+                    None
+                )
+                .await
+        );
+        let Ok(Data::Msg(forwarded, _)) = ts.rx.try_recv() else {
+            panic!("relay request not forwarded");
+        };
+        let Some(rendezvous_message::Union::RequestRelay(rf)) = forwarded.union else {
+            panic!("unexpected forwarded message");
+        };
+        assert_eq!(rf.relay_server, relay2);
+        // relay2 is configured second: it carries the second share, and the
+        // grant lands on its command port, not relay1's.
+        let command = timeout(1000, commands2.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid {} 0 pro license:0123456789abcdef {} -",
+                bin2hex(&guid),
+                relay_channel_share(5, 1, 2)
+            )
+        );
+        assert!(commands1.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn an_unattributable_capped_attempt_is_refused_without_a_grant() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "127.0.0.73:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.74:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        // A live command port is reachable, but the configured list does not
+        // contain it: no provable share, so nothing is granted.
+        ts.server.relay_servers0 = Arc::new(Vec::new());
+        ts.server.relay_servers = Arc::new(vec![relay.clone()]);
+        use_fake_hbbr_port(&mut ts.server, &relay);
+
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        assert!(
+            !relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut sink,
+            )
+            .await
+        );
+        assert!(commands.try_recv().is_err());
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.refuse_reason, "Connection not permitted");
+        assert!(ts.rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_lan_client_gets_the_configured_entry_share_on_its_command_port() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "192.168.1.20:5000".parse().unwrap();
+        let controller: SocketAddr = "192.168.1.30:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
+        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
+        let port1 = relay1.rsplit_once(':').unwrap().1;
+        let port2 = relay2.rsplit_once(':').unwrap().1;
+        // The first configured entry is this host, the second another LAN
+        // relay. Reachability is empty: the LAN share must not depend on it.
+        ts.server.relay_servers0 = Arc::new(vec![
+            format!("192.168.1.5:{port1}"),
+            format!("192.168.1.6:{port2}"),
+        ]);
+        ts.server.relay_servers = Arc::new(Vec::new());
+        ts.server.relay_command_port = Some(port1.parse().unwrap());
+        set_lan(&mut ts, "192.168.1.0/24", "192.168.1.5");
+
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let command = timeout(1000, commands1.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid {} 0 pro license:0123456789abcdef {} -",
+                bin2hex(&guid),
+                relay_channel_share(5, 0, 2)
+            )
+        );
+        assert!(commands2.try_recv().is_err());
+
+        // Port identity alone attributes the entry when the advertised host
+        // is not the local address: one configured relay keeps the full cap.
+        ts.server.relay_servers0 = Arc::new(vec![format!("relay.example:{port1}")]);
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid-2",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let command = timeout(1000, commands1.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid-2 {} 0 pro license:0123456789abcdef 5 -",
+                bin2hex(&guid)
+            )
+        );
+        assert!(commands2.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_lan_capped_attempt_without_a_consistent_entry_is_refused() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "192.168.1.20:5000".parse().unwrap();
+        let controller: SocketAddr = "192.168.1.30:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
+        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
+        let port1 = relay1.rsplit_once(':').unwrap().1;
+        let port2 = relay2.rsplit_once(':').unwrap().1;
+        ts.server.relay_command_port = Some(port1.parse().unwrap());
+        set_lan(&mut ts, "192.168.1.0/24", "192.168.1.5");
+
+        // No configured relay: the cap is refused, not granted in full even
+        // though the local command port is live.
+        for configured in [
+            Vec::new(),
+            // This host's entry owns another command port than the grant
+            // destination.
+            vec![format!("192.168.1.5:{port2}")],
+            // This host's entry is another node.
+            vec![format!("192.168.1.6:{port2}")],
+            // Two entries share the command port and neither is this host:
+            // the grant destination is ambiguous.
+            vec![
+                format!("192.168.1.6:{port1}"),
+                format!("192.168.1.7:{port1}"),
+            ],
+            // Duplicate entries cannot be told apart either.
+            vec![
+                format!("192.168.1.5:{port1}"),
+                format!("192.168.1.5:{port1}"),
+            ],
+        ] {
+            set_relay_servers(&mut ts, configured);
+            assert!(
+                !relay_request_with(
+                    &mut ts.server,
+                    &mut ts.rx,
+                    "123456789",
+                    "relay-uuid",
+                    controller,
+                    &mut None,
+                )
+                .await
+            );
+            assert!(commands1.try_recv().is_err());
+            assert!(commands2.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
     async fn the_grant_lands_on_the_single_local_command_port() {
         let mut ts = test_server_policy().await;
         let target: SocketAddr = "127.0.0.64:5000".parse().unwrap();
@@ -6766,7 +8169,14 @@ mod tests {
         let guard = attempts.lock().await;
         let pushed = timeout(
             2000,
-            RendezvousServer::push_relay_grant(&relay, Some(port), "lock-uuid", &[0xab; 16], 3),
+            RendezvousServer::push_relay_grant(
+                &relay,
+                Some(port),
+                "lock-uuid",
+                &[0xab; 16],
+                3,
+                None,
+            ),
         )
         .await;
         assert_eq!(pushed.unwrap(), Ok(()));
@@ -6781,22 +8191,31 @@ mod tests {
                 Some(1),
                 "bad uuid",
                 &[0xab; 16],
-                0
+                0,
+                None
             )
             .await,
             Err(GrantPushError::InvalidUuid)
         );
         assert_eq!(
-            RendezvousServer::push_relay_grant("relay.example", Some(1), "uuid", &[0xab; 15], 0)
-                .await,
+            RendezvousServer::push_relay_grant(
+                "relay.example",
+                Some(1),
+                "uuid",
+                &[0xab; 15],
+                0,
+                None
+            )
+            .await,
             Err(GrantPushError::InvalidTargetGuid)
         );
         assert_eq!(
-            RendezvousServer::push_relay_grant("", Some(1), "uuid", &[0xab; 16], 0).await,
+            RendezvousServer::push_relay_grant("", Some(1), "uuid", &[0xab; 16], 0, None).await,
             Err(GrantPushError::NoRelayServer)
         );
         assert_eq!(
-            RendezvousServer::push_relay_grant("relay.example", None, "uuid", &[0xab; 16], 0).await,
+            RendezvousServer::push_relay_grant("relay.example", None, "uuid", &[0xab; 16], 0, None)
+                .await,
             Err(GrantPushError::InvalidRelayPort)
         );
     }
@@ -7767,8 +9186,9 @@ mod tests {
         let mut task_server = server.clone();
         let task = tokio::spawn(async move {
             let (socket, addr) = listener.accept().await.unwrap();
+            let (admission, guards) = test_connection_admission(addr);
             task_server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true, admission, guards)
                 .await
                 .unwrap();
         });
@@ -7852,8 +9272,9 @@ mod tests {
         let mut task_server = server.clone();
         let task = tokio::spawn(async move {
             let (socket, addr) = listener.accept().await.unwrap();
+            let (admission, guards) = test_connection_admission(addr);
             task_server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true, admission, guards)
                 .await
                 .unwrap();
         });
@@ -8032,8 +9453,9 @@ mod tests {
         let mut task_server = server.clone();
         let task = tokio::spawn(async move {
             let (socket, addr) = listener.accept().await.unwrap();
+            let (admission, guards) = test_connection_admission(addr);
             task_server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true, admission, guards)
                 .await
                 .unwrap();
         });
@@ -8194,9 +9616,17 @@ mod tests {
             .await
             .unwrap();
         let (socket, addr) = listener.accept().await.unwrap();
+        let (admission, guards) = test_connection_admission(addr);
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", false)
+                .handle_listener_inner(
+                    WsStream::Tcp(socket),
+                    addr,
+                    "server-key",
+                    false,
+                    admission,
+                    guards,
+                )
                 .await
                 .unwrap();
         });
@@ -8274,9 +9704,17 @@ mod tests {
             .await
             .unwrap();
         let (socket, addr) = listener.accept().await.unwrap();
+        let (admission, guards) = test_connection_admission(addr);
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", false)
+                .handle_listener_inner(
+                    WsStream::Tcp(socket),
+                    addr,
+                    "server-key",
+                    false,
+                    admission,
+                    guards,
+                )
                 .await
                 .unwrap();
         });
@@ -8593,9 +10031,17 @@ mod tests {
             .unwrap();
         let client_port = client.local_addr().unwrap().port();
         let (socket, addr) = listener.accept().await.unwrap();
+        let (admission, guards) = test_connection_admission(addr);
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", true)
+                .handle_listener_inner(
+                    WsStream::Tcp(socket),
+                    addr,
+                    "server-key",
+                    true,
+                    admission,
+                    guards,
+                )
                 .await
                 .unwrap();
         });
@@ -8640,9 +10086,17 @@ mod tests {
             .unwrap();
         let client_port = client.local_addr().unwrap().port();
         let (socket, addr) = listener.accept().await.unwrap();
+        let (admission, guards) = test_connection_admission(addr);
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", true)
+                .handle_listener_inner(
+                    WsStream::Tcp(socket),
+                    addr,
+                    "server-key",
+                    true,
+                    admission,
+                    guards,
+                )
                 .await
                 .unwrap();
         });
@@ -8799,7 +10253,13 @@ mod tests {
             // Exercise the non-management path of the NAT helper with loopback
             // sockets, independent of external network availability.
             let addr = "192.0.2.1:12345".parse().unwrap();
-            server.handle_listener2(socket, addr).await;
+            server
+                .handle_listener2(
+                    socket,
+                    addr,
+                    &Arc::new(Admission::new(AdmissionLimits::default())),
+                )
+                .await;
             let mut client = FramedStream::from(client, addr);
 
             let mut request = RendezvousMessage::new();
@@ -8831,10 +10291,99 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// The loopback admin CLI on the NAT port keeps working even when the
+    /// admission caps are exhausted.
+    #[tokio::test]
+    async fn nat_helper_loopback_admin_is_exempt_from_admission() {
+        let path = temp_db_path("nat-admin-exempt");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_connections: 1,
+            max_connections_per_ip: 1,
+        }));
+        // Fill the only slots with another connection.
+        let _connection = admission.try_connection().unwrap();
+        let _ip = admission.try_ip(admission_ip("198.51.100.9")).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        assert!(peer_addr.ip().is_loopback());
+        server.handle_listener2(socket, peer_addr, &admission).await;
+        client.write_all(b"h\n").await.unwrap();
+        let mut buf = [0u8; 4096];
+        let n = timeout(2000, client.read(&mut buf)).await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&buf[..n]).contains("limits"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The same NAT helper path from a non-loopback source is refused at the
+    /// cap: the socket is closed without spawning a task.
+    #[tokio::test]
+    async fn nat_helper_non_loopback_path_is_refused_when_admission_is_full() {
+        let path = temp_db_path("nat-admin-refused");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_connections: 1,
+            max_connections_per_ip: 1,
+        }));
+        let _connection = admission.try_connection().unwrap();
+        let _ip = admission.try_ip(admission_ip("198.51.100.9")).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let (socket, _) = listener.accept().await.unwrap();
+        let source: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        server.handle_listener2(socket, source, &admission).await;
+        let _ = client.write_all(b"h\n").await;
+        let mut buf = [0u8; 64];
+        match timeout(2000, client.read(&mut buf)).await {
+            Ok(Ok(n)) => assert_eq!(n, 0, "a refused connection must be closed"),
+            // A reset is an equally closed socket.
+            Ok(Err(_)) | Err(_) => {}
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A WS connection over the cap is closed before its upgrade starts: the
+    /// reservation is taken on the accept path, not inside the handshake.
+    #[tokio::test]
+    async fn ws_listener_admission_rejects_before_the_upgrade() {
+        let path = temp_db_path("ws-admission-reject");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_connections: 1,
+            max_connections_per_ip: 1,
+        }));
+        let _connection = admission.try_connection().unwrap();
+        let _ip = admission.try_ip(admission_ip("198.51.100.9")).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        server
+            .handle_listener(WsStream::Tcp(socket), peer_addr, "", true, &admission)
+            .await;
+        let _ = client
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await;
+        let mut buf = [0u8; 64];
+        match timeout(2000, client.read(&mut buf)).await {
+            Ok(Ok(n)) => assert_eq!(n, 0, "a refused connection must be closed"),
+            Ok(Err(_)) | Err(_) => {}
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
     async fn test_server(db: Database) -> (RendezvousServer, Receiver) {
         test_server_with_registration_limit(db, DEFAULT_MAX_CONCURRENT_REGISTRATIONS).await
     }
-
     async fn test_server_with_registration_limit(
         db: Database,
         limit: usize,
@@ -8854,7 +10403,7 @@ mod tests {
         ip_block_max_burst: u32,
         ip_block_max_ids: usize,
     ) -> (RendezvousServer, Receiver) {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(16);
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
         let server = RendezvousServer {
             tcp_punch: Default::default(),
@@ -8880,6 +10429,7 @@ mod tests {
             webrtc_routes: Default::default(),
             trusted_proxies: Default::default(),
             registration_slots: Arc::new(Semaphore::new(limit)),
+            registration_limit: limit,
             max_message: DEFAULT_MAX_MESSAGE_KB << 10,
             attempts: Default::default(),
             policy: {
@@ -11609,7 +13159,7 @@ mod tests {
         let path = temp_db_path("io-loop-unspecified");
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
         let (server, _) = test_server(db).await;
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(16);
         let socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
         let mut listener = listen_ws("", 0).await.unwrap();
         let mut loop_server = server.clone();
@@ -11634,6 +13184,7 @@ mod tests {
             ..Default::default()
         });
         tx.send(Data::Msg(must_not_arrive.into(), unspecified))
+            .await
             .unwrap();
         assert!(
             timeout(300, witness.recv_from(&mut buf)).await.is_err(),
@@ -11646,7 +13197,9 @@ mod tests {
             ..Default::default()
         });
         let expected = control.write_to_bytes().unwrap();
-        tx.send(Data::Msg(control.into(), witness_addr)).unwrap();
+        tx.send(Data::Msg(control.into(), witness_addr))
+            .await
+            .unwrap();
         let (n, _) = timeout(5000, witness.recv_from(&mut buf))
             .await
             .expect("the control message must be delivered")
@@ -11996,6 +13549,250 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn punch_gate_caps_concurrent_lookup_tasks() {
+        let gate = PunchGate::new(2);
+        let first = gate.try_enter().unwrap();
+        let second = gate.try_enter().unwrap();
+        assert!(gate.try_enter().is_none(), "the gate must cap its tasks");
+        assert_eq!(gate.available(), 0);
+        drop(first);
+        assert_eq!(gate.available(), 1);
+        assert!(gate.try_enter().is_some());
+        drop(second);
+    }
+
+    #[tokio::test]
+    async fn invalid_registration_is_rejected_without_a_db_write() {
+        let mut ts = test_server_policy().await;
+        let addr: SocketAddr = "198.51.100.70:21116".parse().unwrap();
+        let cases = vec![
+            register_pk_msg(
+                "12345",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                &"1".repeat(MAX_ID_BYTES + 1),
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                "12345\n",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                "12345 id",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg("123456", "", &Bytes::new(), &Bytes::from_static(b"pk")),
+            register_pk_msg(
+                "123456",
+                "",
+                &Bytes::from(vec![1; MAX_UUID_BYTES + 1]),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg("123456", "", &Bytes::from_static(b"uuid"), &Bytes::new()),
+            // An empty pk is only the explicit rename flow, with a valid,
+            // different old id.
+            register_pk_msg(
+                "123456",
+                "123456",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::new(),
+            ),
+            register_pk_msg(
+                "123456",
+                "bad\nold",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::new(),
+            ),
+            register_pk_msg(
+                "123456",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from(vec![1; MAX_PK_BYTES + 1]),
+            ),
+        ];
+        for case in cases {
+            assert_eq!(
+                register(&mut ts.server, addr, case).await,
+                register_pk_response::Result::INVALID_ID_FORMAT
+            );
+        }
+        assert_eq!(ts.server.pm.db.count_peers().await.unwrap(), 0);
+        assert!(!ts.server.pm.is_in_memory("123456").await);
+    }
+
+    #[tokio::test]
+    async fn hostname_length_id_is_accepted() {
+        let mut ts = test_server_policy().await;
+        // hbb_common can derive the id from the hostname; 255 bytes is the
+        // DNS hostname limit on macOS and Windows, so a smaller bound would
+        // refuse real clients.
+        let id = "a".repeat(255);
+        let addr: SocketAddr = "198.51.100.71:21116".parse().unwrap();
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg(
+                    &id,
+                    "",
+                    &Bytes::from_static(b"uuid"),
+                    &Bytes::from_static(b"pk")
+                )
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert_eq!(ts.server.pm.db.count_peers().await.unwrap(), 1);
+    }
+
+    /// The metrics command is one JSON line of aggregates (no id, IP or uuid)
+    /// and limits is readable text over the same bounded state.
+    #[tokio::test]
+    async fn metrics_and_limits_commands_report_aggregates() {
+        let mut ts = test_server_policy().await;
+        let addr: SocketAddr = "127.0.0.10:5000".parse().unwrap();
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg(
+                    "123456789",
+                    "",
+                    &Bytes::from_static(b"uuid-metrics"),
+                    &Bytes::from_static(b"pk")
+                )
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+
+        assert!(
+            ts.server.check_cmd(b"h").await.contains("metrics"),
+            "help must list metrics"
+        );
+        // The Go API sends the command and its (empty) argument
+        // space-separated; the first token selects the command.
+        let raw = ts.server.check_cmd(b"metrics ").await;
+        assert_eq!(raw.trim_end().lines().count(), 1, "one JSON line: {raw}");
+        let value: serde_json::Value = serde_json::from_str(raw.trim()).unwrap();
+        for key in [
+            "punch_tasks_limit",
+            "punch_tasks_available",
+            "punch_drops",
+            "invalid_registrations",
+            "ip_blocker_entries",
+            "ip_changes_entries",
+            "ip_tracked_limit",
+            "ip_block_max_burst",
+            "ip_block_max_ids",
+            "peers_in_memory",
+            "online_peers",
+            "registered_peers",
+            "registration_slots_limit",
+            "registration_slots_in_flight",
+            "attempt_entries",
+            "webrtc_routes",
+            "webrtc_routes_limit",
+            "ws_routes",
+            "tcp_punch_entries",
+            "must_login",
+            "always_use_relay",
+        ] {
+            assert!(value.get(key).is_some(), "missing {key}: {value}");
+        }
+        assert_eq!(value["registered_peers"], 1);
+        assert_eq!(value["online_peers"], 1);
+        // Aggregates only: the registration id and source IP stay out.
+        let text = value.to_string();
+        assert!(!text.contains("123456789"), "peer id leaked: {text}");
+        assert!(!text.contains("127.0.0.10"), "source IP leaked: {text}");
+        assert!(!text.contains("uuid-metrics"), "uuid leaked: {text}");
+
+        let limits = ts.server.check_cmd(b"limits").await;
+        for expected in [
+            "registrations: ",
+            "punch tasks: ",
+            "attempts: ",
+            "webrtc routes: ",
+            "peers in memory: ",
+            "ip tracked: ",
+            "ip per source: ",
+        ] {
+            assert!(limits.contains(expected), "missing {expected:?}: {limits}");
+        }
+        // The per-source list is aggregate state, not a registration record.
+        assert!(limits.contains("127.0.0.10: burst "), "{limits}");
+    }
+
+    #[tokio::test]
+    async fn peer_list_lean_page_matches_the_regular_page_without_a_full_scan() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server_policy().await;
+        let addr: SocketAddr = "127.0.0.13:5000".parse().unwrap();
+        for (index, id) in ["111111111", "222222222", "333333333"].iter().enumerate() {
+            let uuid = Bytes::from(format!("uuid-{index}"));
+            assert_eq!(
+                register(
+                    &mut ts.server,
+                    addr,
+                    register_pk_msg(id, "", &uuid, &Bytes::from_static(b"pk"))
+                )
+                .await,
+                OK
+            );
+        }
+
+        // Same items in the same order for the same window, but the lean page
+        // carries no whole-table total or online count and no created_at.
+        for (offset, limit) in [(0, 2), (1, 2), (3, 2)] {
+            let regular: serde_json::Value =
+                serde_json::from_str(&ts.server.peer_list_page(offset, limit).await.unwrap())
+                    .unwrap();
+            let lean: serde_json::Value =
+                serde_json::from_str(&ts.server.peer_list_lean_page(offset, limit).await.unwrap())
+                    .unwrap();
+            assert!(lean.get("total").is_none());
+            assert!(lean.get("online").is_none());
+            // The regular command still reports the whole-table facts.
+            assert_eq!(regular["total"], 3);
+            assert_eq!(regular["online"], 3);
+            assert_eq!(lean["offset"], regular["offset"]);
+            assert_eq!(lean["limit"], regular["limit"]);
+            let regular_items = regular["items"].as_array().unwrap();
+            let lean_items = lean["items"].as_array().unwrap();
+            assert_eq!(lean_items.len(), regular_items.len());
+            for (lean_item, regular_item) in lean_items.iter().zip(regular_items) {
+                let mut expected = regular_item.clone();
+                expected.as_object_mut().unwrap().remove("created_at");
+                assert_eq!(lean_item, &expected);
+                for field in ["guid", "id", "uuid", "status", "online", "last_seen"] {
+                    assert!(lean_item.get(field).is_some(), "missing {field}");
+                }
+            }
+        }
+
+        // A lean page resolves presence only for its own records: with three
+        // peers in the map a two-item page takes two presence locks, while the
+        // regular page scans the whole map and then the page.
+        ts.server.pm.reset_presence_locks();
+        let _ = ts.server.peer_list_lean_page(0, 2).await.unwrap();
+        assert_eq!(ts.server.pm.presence_locks(), 2);
+        ts.server.pm.reset_presence_locks();
+        let _ = ts.server.peer_list_page(0, 2).await.unwrap();
+        assert_eq!(ts.server.pm.presence_locks(), 3 + 2);
+    }
+
+    #[tokio::test]
     async fn sweeper_task_evicts_idle_entries_and_stops_on_abort() {
         let ts = test_server_policy().await;
         let pm = ts.server.pm.clone();
@@ -12028,5 +13825,174 @@ mod tests {
         );
         hbb_common::tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(pm.get_in_memory("987654322").await.is_some());
+    }
+
+    // ---- Admission, bounded control queue and sink bounds ----
+
+    fn admission_ip(value: &str) -> IpAddr {
+        value.parse().unwrap()
+    }
+
+    fn admission_limits(connections: usize, per_ip: usize) -> AdmissionLimits {
+        AdmissionLimits {
+            max_connections: connections,
+            max_connections_per_ip: per_ip,
+        }
+    }
+
+    #[test]
+    fn admission_limit_never_turns_an_explicit_value_into_the_default() {
+        assert_eq!(admission_limit("X", None, 7).unwrap(), 7);
+        assert_eq!(admission_limit("X", Some("".into()), 7).unwrap(), 7);
+        assert_eq!(admission_limit("X", Some(" 3 ".into()), 7).unwrap(), 3);
+        for raw in ["0", "-1", "abc", "1.5"] {
+            assert!(
+                admission_limit("X", Some(raw.into()), 7).is_err(),
+                "{raw} must abort startup"
+            );
+        }
+    }
+
+    #[test]
+    fn connection_cap_enforced_at_n_and_n_plus_one() {
+        let admission = Arc::new(Admission::new(admission_limits(2, 100)));
+        let first = admission.try_connection().unwrap();
+        let second = admission.try_connection().unwrap();
+        assert_eq!(admission.try_connection().err(), Some("connection cap"));
+        drop(first);
+        let third = admission.try_connection().unwrap();
+        assert_eq!(admission.snapshot().connections, 2);
+        drop((second, third));
+        assert_eq!(admission.snapshot().connections, 0);
+    }
+
+    #[test]
+    fn per_ip_cap_enforced_and_released() {
+        let admission = Arc::new(Admission::new(admission_limits(100, 2)));
+        let a = admission_ip("198.51.100.1");
+        let b = admission_ip("198.51.100.2");
+        let a1 = admission.try_ip(a).unwrap();
+        let a2 = admission.try_ip(a).unwrap();
+        assert_eq!(admission.try_ip(a).err(), Some("per-ip connection cap"));
+        let b1 = admission.try_ip(b).unwrap();
+        assert_eq!(admission.snapshot().per_ip, vec![(a, 2), (b, 1)]);
+        drop(a1);
+        drop(a2);
+        // The other source is unaffected by A's disconnect.
+        assert_eq!(admission.snapshot().per_ip, vec![(b, 1)]);
+        let a3 = admission.try_ip(a).unwrap();
+        drop((a3, b1));
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    #[test]
+    fn ip_reservation_transfer_never_double_counts() {
+        let admission = Arc::new(Admission::new(admission_limits(100, 1)));
+        let socket_ip = admission_ip("127.0.0.1");
+        let client_ip = admission_ip("203.0.113.30");
+        let guard = admission.try_ip(socket_ip).unwrap();
+        let guard = transfer_ip_reservation(&admission, guard, client_ip).unwrap();
+        // The socket-IP reservation is gone, not merely added to.
+        assert_eq!(admission.snapshot().per_ip, vec![(client_ip, 1)]);
+
+        // A failed transfer has already released the old reservation, so the
+        // caller rejects the connection instead of leaving it mischarged.
+        let other_ip = admission_ip("198.51.100.30");
+        let blocker = admission.try_ip(other_ip).unwrap();
+        assert_eq!(
+            transfer_ip_reservation(&admission, guard, other_ip).err(),
+            Some("per-ip connection cap")
+        );
+        assert_eq!(admission.snapshot().per_ip, vec![(other_ip, 1)]);
+        drop(blocker);
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    #[tokio::test]
+    async fn reservations_release_when_a_connection_task_ends() {
+        let admission = Arc::new(Admission::new(admission_limits(1, 1)));
+        let task_admission = admission.clone();
+        let task = tokio::spawn(async move {
+            let _connection = task_admission.try_connection().unwrap();
+            let _ip = task_admission.try_ip(admission_ip("198.51.100.4")).unwrap();
+            std::future::pending::<()>().await;
+        });
+        for _ in 0..1000 {
+            if admission.snapshot().connections == 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(admission.snapshot().connections, 1);
+        assert_eq!(admission.snapshot().per_ip.len(), 1);
+        task.abort();
+        assert!(task.await.is_err());
+        let snapshot = admission.snapshot();
+        assert_eq!(snapshot.connections, 0);
+        assert!(snapshot.per_ip.is_empty());
+        // Capacity is usable again.
+        assert!(admission.try_connection().is_ok());
+    }
+
+    #[tokio::test]
+    async fn bounded_control_queue_drops_instead_of_growing() {
+        let (tx, mut rx) = mpsc::channel::<Data>(1);
+        let msg = || Data::RelayServers0("relay".to_owned());
+        tx.try_send(msg()).unwrap();
+        assert!(matches!(
+            tx.try_send(msg()),
+            Err(mpsc::error::TrySendError::Full(_))
+        ));
+        // Draining one slot admits exactly one more; the queue never exceeds
+        // its bound.
+        assert!(rx.recv().await.is_some());
+        tx.try_send(msg()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn consumer_send_path_counts_drops_at_the_bound() {
+        let path = temp_db_path("admission-drop");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, mut rx) = test_server(db).await;
+        let before = DATA_DROPS.total();
+        // Fill the bounded queue.
+        let capacity = server.tx.max_capacity();
+        for _ in 0..capacity {
+            server
+                .tx
+                .try_send(Data::RelayServers0("relay".to_owned()))
+                .unwrap();
+        }
+        server.try_send_data(Data::RelayServers0("dropped".to_owned()));
+        assert_eq!(DATA_DROPS.total(), before + 1);
+        while rx.try_recv().is_ok() {}
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn connection_task_send_applies_backpressure_instead_of_dropping() {
+        let path = temp_db_path("admission-backpressure");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, mut rx) = test_server(db).await;
+        let capacity = server.tx.max_capacity();
+        for _ in 0..capacity {
+            server
+                .tx
+                .try_send(Data::RelayServers0("relay".to_owned()))
+                .unwrap();
+        }
+        let sender_server = server.clone();
+        let sender = tokio::spawn(async move {
+            sender_server
+                .send_data(Data::RelayServers0("late".to_owned()))
+                .await
+        });
+        // The send is waiting on the full queue, not dropped.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!sender.is_finished());
+        assert!(rx.recv().await.is_some());
+        sender.await.unwrap();
+        assert!(rx.recv().await.is_some());
+        let _ = std::fs::remove_file(path);
     }
 }

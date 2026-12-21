@@ -67,9 +67,12 @@ func latestVersion(t *testing.T, db *gorm.DB) uint {
 }
 
 func TestDatabaseVersionIncludesPeerProjection(t *testing.T) {
-	if DatabaseVersion != 305 || peerProjectionMigrationVersion != 295 {
+	// DatabaseVersion moves with every schema addition (307 is the audit text
+	// widening); the peer projection keeps its own gate at 295 and must never
+	// be rerun by a later bump.
+	if DatabaseVersion != 307 || peerProjectionMigrationVersion != 295 {
 		t.Fatalf(
-			"DatabaseVersion = %d, peer projection version = %d; want 305 with the projection gated at 295",
+			"DatabaseVersion = %d, peer projection version = %d; want 307 with the projection gated at 295",
 			DatabaseVersion, peerProjectionMigrationVersion,
 		)
 	}

@@ -277,6 +277,8 @@ func (ct *Peer) Assign(c *gin.Context) {
 			errors.Is(err, service.ErrPeerAssignGroupNotFound),
 			errors.Is(err, gorm.ErrRecordNotFound):
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		case service.IsEntitlementError(err):
+			response.FailEntitlement(c, err)
 		default:
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		}
@@ -431,6 +433,10 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	if err := admin.CheckBatchIDs(len(f.RowIds)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	if len(f.RowIds) == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
@@ -460,7 +466,11 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	res := service.AllService.PeerService.List(1, 99999, func(tx *gorm.DB) {
+	if err := admin.CheckBatchIDs(len(f.Ids)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
+	res := service.AllService.PeerService.List(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
 
 		tx.Select("id,version")
 		tx.Where("id in (?)", f.Ids)

@@ -63,6 +63,12 @@ func peerAssignRejected(err error) bool {
 //     audit entry: the original entry already records the operation.
 //   - A transaction error alone does not prove the rollback: the post-state is
 //     verified before a failure entry is classified.
+//   - The assignment quotas (managed_devices, assignments) are checked under
+//     the quota lock before the transaction, and the lock is held until it
+//     ends, so two concurrent assignments cannot both pass a check that only
+//     one fits. The check runs before the transaction because counting through
+//     the global pool while the transaction holds a single-connection pool
+//     would deadlock.
 func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator *model.User) (*PeerAssignResult, error) {
 	if rowId == 0 {
 		return nil, ErrPeerAssignInvalid
@@ -72,90 +78,125 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 	// writeAttempted separates a transaction that failed before the update
 	// (nothing to roll back) from one that may have written the row.
 	writeAttempted := false
-	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("row_id = ?", rowId).First(&before).Error; err != nil {
+	var outcome serverAuditTxResult
+	// The quota lock is held across the check and the transaction: no other
+	// quota-consuming operation can interleave between them. The pre-read and
+	// the check run before the transaction so counting through the global
+	// pool cannot deadlock a single-connection pool.
+	sectionErr := license().WithQuotaLock(func(check func(name string, additional uint64) error) error {
+		var current model.Peer
+		if err := DB.Select("row_id", "user_id", "group_id").
+			Where("row_id = ?", rowId).First(&current).Error; err != nil {
 			return err
 		}
-		if before.Guid == nil || *before.Guid == "" || before.MatchState != model.PeerMatchStateMatched {
-			return ErrPeerNotMatched
-		}
-		targetUserId, targetGroupId := before.UserId, before.GroupId
+		targetUserId, targetGroupId := current.UserId, current.GroupId
 		if userId != nil {
 			targetUserId = *userId
 		}
 		if groupId != nil {
 			targetGroupId = *groupId
 		}
-		if targetUserId > 0 {
-			var count int64
-			if err := tx.Model(&model.User{}).Where("id = ?", targetUserId).Count(&count).Error; err != nil {
+		for _, name := range PeerQuotaDeltaNames(&current, targetUserId, targetGroupId) {
+			if err := check(name, 1); err != nil {
 				return err
 			}
-			if count == 0 {
-				return ErrPeerAssignUserNotFound
-			}
 		}
-		if targetGroupId > 0 {
-			var count int64
-			if err := tx.Model(&model.DeviceGroup{}).Where("id = ?", targetGroupId).Count(&count).Error; err != nil {
+		outcome = serverAuditTransaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("row_id = ?", rowId).First(&before).Error; err != nil {
 				return err
 			}
-			if count == 0 {
-				return ErrPeerAssignGroupNotFound
+			if before.Guid == nil || *before.Guid == "" || before.MatchState != model.PeerMatchStateMatched {
+				return ErrPeerNotMatched
 			}
-		}
-		// An omitted user_id preserves the stored assignment state exactly:
-		// deriving it from the resulting owner would silently promote a legacy
-		// unverified assignment. Only naming an owner (non-zero) verifies it,
-		// and an explicit 0 unassigns it.
-		targetAssignment := before.AssignmentState
-		if userId != nil {
+			targetUserId, targetGroupId := before.UserId, before.GroupId
+			if userId != nil {
+				targetUserId = *userId
+			}
+			if groupId != nil {
+				targetGroupId = *groupId
+			}
 			if targetUserId > 0 {
-				targetAssignment = model.PeerAssignmentStateVerified
-			} else {
-				targetAssignment = model.PeerAssignmentStateNone
+				var count int64
+				if err := tx.Model(&model.User{}).Where("id = ?", targetUserId).Count(&count).Error; err != nil {
+					return err
+				}
+				if count == 0 {
+					return ErrPeerAssignUserNotFound
+				}
 			}
-		}
-		result = PeerAssignResult{
-			RowId:           before.RowId,
-			UserId:          targetUserId,
-			GroupId:         targetGroupId,
-			AssignmentState: targetAssignment,
-		}
-		if targetUserId == before.UserId && targetGroupId == before.GroupId &&
-			targetAssignment == before.AssignmentState {
-			return nil
-		}
-		writeAttempted = true
-		res := tx.Model(&model.Peer{}).Where("row_id = ?", before.RowId).UpdateColumns(map[string]any{
-			"user_id":          targetUserId,
-			"group_id":         targetGroupId,
-			"assignment_state": targetAssignment,
+			if targetGroupId > 0 {
+				var count int64
+				if err := tx.Model(&model.DeviceGroup{}).Where("id = ?", targetGroupId).Count(&count).Error; err != nil {
+					return err
+				}
+				if count == 0 {
+					return ErrPeerAssignGroupNotFound
+				}
+			}
+			// An omitted user_id preserves the stored assignment state exactly:
+			// deriving it from the resulting owner would silently promote a legacy
+			// unverified assignment. Only naming an owner (non-zero) verifies it,
+			// and an explicit 0 unassigns it.
+			targetAssignment := before.AssignmentState
+			if userId != nil {
+				if targetUserId > 0 {
+					targetAssignment = model.PeerAssignmentStateVerified
+				} else {
+					targetAssignment = model.PeerAssignmentStateNone
+				}
+			}
+			result = PeerAssignResult{
+				RowId:           before.RowId,
+				UserId:          targetUserId,
+				GroupId:         targetGroupId,
+				AssignmentState: targetAssignment,
+			}
+			if targetUserId == before.UserId && targetGroupId == before.GroupId &&
+				targetAssignment == before.AssignmentState {
+				return nil
+			}
+			writeAttempted = true
+			res := tx.Model(&model.Peer{}).Where("row_id = ?", before.RowId).UpdateColumns(map[string]any{
+				"user_id":          targetUserId,
+				"group_id":         targetGroupId,
+				"assignment_state": targetAssignment,
+			})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return gorm.ErrRecordNotFound
+			}
+			entry := peerAuditEntry(operator, model.ServerAuditActionPeerAssign, &before)
+			if targetUserId != before.UserId {
+				entry.Context.Ids("user_id", before.UserId, targetUserId)
+			}
+			if targetGroupId != before.GroupId {
+				entry.Context.Ids("group_id", before.GroupId, targetGroupId)
+			}
+			if targetAssignment != before.AssignmentState {
+				entry.Context.Ids("assignment_state", uint(before.AssignmentState), uint(targetAssignment))
+			}
+			return recordServerAudit(tx, entry)
 		})
-		if res.Error != nil {
-			return res.Error
+		if outcome.txErr != nil {
+			if outcome.closureErr != nil && peerAssignRejected(outcome.closureErr) {
+				return outcome.closureErr
+			}
+			return outcome.txErr
 		}
-		if res.RowsAffected == 0 {
-			return gorm.ErrRecordNotFound
-		}
-		entry := peerAuditEntry(operator, model.ServerAuditActionPeerAssign, &before)
-		if targetUserId != before.UserId {
-			entry.Context.Ids("user_id", before.UserId, targetUserId)
-		}
-		if targetGroupId != before.GroupId {
-			entry.Context.Ids("group_id", before.GroupId, targetGroupId)
-		}
-		if targetAssignment != before.AssignmentState {
-			entry.Context.Ids("assignment_state", uint(before.AssignmentState), uint(targetAssignment))
-		}
-		return recordServerAudit(tx, entry)
+		return nil
 	})
-	if outcome.txErr == nil {
+	if sectionErr == nil && outcome.txErr == nil {
 		return &result, nil
 	}
-	if outcome.closureErr != nil && peerAssignRejected(outcome.closureErr) {
-		return nil, outcome.closureErr
+	if sectionErr != nil && (peerAssignRejected(sectionErr) || IsEntitlementError(sectionErr)) {
+		return nil, sectionErr
+	}
+	if !outcome.closureRan {
+		// The pre-read or the quota check failed before any transaction ran.
+		return nil, sectionErr
 	}
 	// A transaction error alone does not prove the rollback: verify that every
 	// written column still carries its previous value. A transaction that

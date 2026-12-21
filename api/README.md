@@ -121,6 +121,24 @@ credential bytes, token or expiry. Previously valid links continue to work.
 Older links created with an ordinary password but treated as a hash were
 already broken and must be recreated; their format cannot be inferred safely.
 
+## Request protection
+
+The API bounds request bodies (1 MiB default; 6 MiB for the admin PNG upload),
+rate-limits requests per source IP, per authenticated account and process-wide
+by endpoint class (public, user, admin, sensitive), caps list pages at 10000
+rows (the admin UI warns when an export is truncated) and batch ID operations
+at 1000 IDs, and trusts no reverse proxy unless `RUSTDESK_API_GIN_TRUST_PROXY`
+is set. Audit fields are bounded per field and the audit-file columns are
+sized (`text`) to hold those bounds. Audit/login retention is opt-in via
+`RUSTDESK_API_AUDIT_RETENTION_DAYS` (0 keeps history forever). These are
+protective infrastructure bounds, not commercial quotas. See
+[Deployment](../docs/DEPLOYMENT.md#api-request-protection) for every setting,
+default and rationale.
+
+Infrastructure and diagnostics administration is deliberately never feature
+gated: `/api/admin/server_audit/*`, `/api/admin/metrics` and
+`/api/admin/device_token/*` stay available at every activation profile. They
+remain administrator-only and rate limited.
 
 ## Internal policy channel
 
@@ -167,6 +185,16 @@ status through the ACL service. It does not apply the web-admin MFA-enrollment
 policy: the adopted TZ separates the administrative role from remote-access
 permission, so a pending administrator enrollment blocks a new admin-console
 login, not device admission, and an established session is not terminated.
+
+For an allowed `relay` decision the answer may carry the bounded commercial
+context as flat, optional members after the ACL verdict: `class` (`pro` or
+`free`), `scope` (opaque counter id, at most 64 characters from
+`A-Z a-z 0-9 . _ : -`), `channels` (1..1000000 concurrent outgoing relay pairs)
+and `bandwidth_kbps` (1..1000000000 per-pair cap in kbit/s). With the
+activation profile off none of them is present and the answer is byte-identical
+to the ACL-only form. The members are advisory caps for HBBR, never an
+authorization; see [Relay grants](#relay-grants) and
+[Deployment](../docs/DEPLOYMENT.md#commercial-relay-context).
 
 The same listener accepts
 `deploy-policy <id> <uuid-hex> <pk-hex>`: a peer id of 1–128 characters from
@@ -350,6 +378,32 @@ local delivery, it is not resolved, and it does not need to be loopback. An
 invalid `HBBR_PORT` is never silently defaulted: HBBS refuses the grant (fail
 closed, fixed log line), and the API logs it and keeps the configured/default
 relay port.
+
+Several HBBR nodes may serve the deployment (the relay list may name several
+entries). HBBS then splits each scope's channel cap across the configured
+relay list (shares summing to the cap, so the nodes enforce one global ceiling
+together); a node whose share is zero refuses new pairs for the scope. The shares follow the
+configured list, not reachability, so a relay coming back never raises a
+share. A share change applies to new grants only; active pairs are never
+killed, so the aggregate can stay above the cap until they end. See
+[Deployment](../docs/DEPLOYMENT.md#several-relay-nodes).
+
+When the admission answer carries commercial context, the same line gains four
+bounded fields:
+
+```text
+relay-grant <uuid> <guid> <subject-id> <class> <scope> <channels> <bandwidth-kbps>
+```
+
+`class` is `free` or `pro`, `scope` is `-` or 1-64 characters from
+`A-Z a-z 0-9 . _ : -`, `channels` is `-` or 1-1000000 and `bandwidth-kbps` is
+`-` or 1-1000000000 (kbit/s, 1 kbit = 1024 bit). The three-field form is the
+legacy line and means "no commercial context". Anything between the two forms,
+an out-of-bounds value, a Pro claim without a scope or an unscoped context with
+a channel cap is rejected with `ERROR`. HBBR enforces the per-scope concurrent
+pair cap at pairing and applies `min(SINGLE_BANDWIDTH, bandwidth-kbps)` to the
+pair; with no context it behaves exactly as before. A repeated push never
+replaces the commercial context of an existing grant.
 
 Grants are create-once and consume-once. A repeated push for the same uuid and
 target is a no-op that does not extend the TTL; a push for the same uuid with a

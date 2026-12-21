@@ -33,6 +33,10 @@ func TestParseServerCommandAcceptsGrammar(t *testing.T) {
 		{"id peer list", idTarget, "peer-list", "0 100", "peer-list 0 100"},
 		{"id peer list max", idTarget, "peer-list", "0 500", "peer-list 0 500"},
 		{"id peer list bounds", idTarget, "peer-list", "1000000000 1", "peer-list 1000000000 1"},
+		{"id peer list lean", idTarget, "peer-list-lean", "0 100", "peer-list-lean 0 100"},
+		{"id metrics", idTarget, "metrics", "", "metrics"},
+		{"id limits", idTarget, "limits", "", "limits"},
+		{"id limits short", idTarget, "l", "", "l"},
 		{"id relay servers read", idTarget, "relay-servers", "", "relay-servers"},
 		{"id relay servers set", idTarget, "rs", "a.example.com,b.example.com:21117", "rs a.example.com,b.example.com:21117"},
 		{"id relay servers ipv6", idTarget, "rs", "[::1]:21117", "rs [::1]:21117"},
@@ -49,6 +53,9 @@ func TestParseServerCommandAcceptsGrammar(t *testing.T) {
 		{"id test geo one", idTarget, "tg", "1.2.3.4", "tg 1.2.3.4"},
 		{"id test geo two", idTarget, "test-geo", "::1 2001:db8::1", "test-geo ::1 2001:db8::1"},
 		{"relay help", relayTarget, "h", "", "h"},
+		{"relay metrics", relayTarget, "metrics", "", "metrics"},
+		{"relay limits", relayTarget, "limits", "", "limits"},
+		{"relay limits short", relayTarget, "l", "", "l"},
 		{"relay usage", relayTarget, "u", "", "u"},
 		{"relay blacklist add", relayTarget, "ba", "1.2.3.4", "ba 1.2.3.4"},
 		{"relay blacklist add list", relayTarget, "blacklist-add", "1.2.3.4|::1", "blacklist-add 1.2.3.4|::1"},
@@ -126,6 +133,9 @@ func TestParseServerCommandRejectsMalformedInput(t *testing.T) {
 		{"peer list fraction", idTarget, "peer-list", "1.5 10"},
 		{"peer list extra", idTarget, "peer-list", "0 10 extra"},
 		{"peer list injection", idTarget, "peer-list", "0 10;drop"},
+		{"peer list lean limit bound", idTarget, "peer-list-lean", "0 501"},
+		{"metrics extra", idTarget, "metrics", "x"},
+		{"limits extra", relayTarget, "limits", "x"},
 		{"relay servers extra", idTarget, "rs", "a b"},
 		{"relay servers empty entry", idTarget, "rs", "a,,b"},
 		{"ip blocker dash only", idTarget, "ib", "-"},
@@ -218,5 +228,61 @@ func TestSendValidatedServerCommandUsesWireGrammar(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("command was not sent")
+	}
+}
+
+// relay-grant is the HBBS-to-HBBR authorization push: HBBR must parse it, but
+// the admin sendCmd surface must never be able to inject one. The grammar
+// mirror stays tested directly while every form - valid or not - is refused by
+// ParseServerCommand.
+//
+// The accepted and rejected lines are the shared cross-language fixture: the
+// Rust parser tests in server/src/command_line.rs use the same values, so the
+// Go mirror and the daemon cannot drift apart.
+func TestRelayGrantIsMirroredButNeverAdminSendable(t *testing.T) {
+	const guid = "0123456789abcdef0123456789abcdef"
+	accepted := []string{
+		"relay-uuid " + guid + " 4294967295",
+		"u1 " + guid + " 7 free user:42 1 5120",
+		"u2 " + guid + " 0 pro license:0123456789abcdef 1000000 1000000000",
+		"u3 " + guid + " 3 free - - 5120",
+	}
+	for _, option := range accepted {
+		if err := relayGrantCommandRule.validate("relay-grant", option); err != nil {
+			t.Fatalf("grammar mirror rejected %q: %v", option, err)
+		}
+		// Even a grammatically valid grant is refused by the admin path.
+		if command, err := ParseServerCommand(relayTarget, "relay-grant", option); err == nil {
+			t.Fatalf("admin sendCmd accepted relay-grant: %+v", command)
+		}
+	}
+	rejected := []string{
+		// Between the legacy and the complete form.
+		"u " + guid + " 1 free",
+		"u " + guid + " 1 free user:1",
+		"u " + guid + " 1 free user:1 2",
+		// Unknown class, malformed scope, zero/oversized caps.
+		"u " + guid + " 1 premium user:1 2 3",
+		"u " + guid + " 1 free user:1;drop 2 3",
+		"u " + guid + " 1 free " + strings.Repeat("a", maxServerRelayScopeBytes+1) + " 2 3",
+		"u " + guid + " 1 free user:1 0 3",
+		"u " + guid + " 1 free user:1 1000001 3",
+		"u " + guid + " 1 free user:1 2 0",
+		"u " + guid + " 1 free user:1 2 1000000001",
+		// Pro without a scope, and an anonymous grant with a cap.
+		"u " + guid + " 1 pro - 2 3",
+		"u " + guid + " 1 free - 2 3",
+	}
+	for _, option := range rejected {
+		if err := relayGrantCommandRule.validate("relay-grant", option); err == nil {
+			t.Fatalf("grammar mirror accepted %q", option)
+		}
+	}
+	// The bare command name is refused too, with no argument at all, and the
+	// rejection does not depend on the target.
+	for _, target := range []string{relayTarget, idTarget} {
+		if _, err := ParseServerCommand(target, "relay-grant", ""); err == nil {
+			t.Fatalf("admin sendCmd accepted a bare relay-grant for target %q", target)
+		}
 	}
 }

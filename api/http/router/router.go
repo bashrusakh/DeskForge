@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/web"
+	"rustdesk-server/api/model"
 )
 
 func WebInit(g *gin.Engine) {
@@ -12,10 +13,13 @@ func WebInit(g *gin.Engine) {
 	g.GET("/", i.Index)
 
 	if global.Config.App.WebClient == 1 {
-		g.GET("/webclient-config/index.js", i.ConfigJs)
+		// The web client is the commercial web_client feature. With the
+		// activation profile off the guard is a no-op.
+		webClient := featureGuard(model.LicenseFeatureWebClient)
+		g.GET("/webclient-config/index.js", webClient, i.ConfigJs)
 		if global.Config.Rustdesk.GatewayEnabled() {
-			g.GET("/ws/id", websocketProxy(global.Config.Admin.IdServerPort+2))
-			g.GET("/ws/relay", websocketProxy(global.Config.Admin.RelayServerPort+2))
+			g.GET("/ws/id", webClient, websocketProxy(global.Config.Admin.IdServerPort+2))
+			g.GET("/ws/relay", webClient, websocketProxy(global.Config.Admin.RelayServerPort+2))
 		}
 	}
 
@@ -27,7 +31,7 @@ func WebInit(g *gin.Engine) {
 		// it while the bare /webclient path gets its own route.
 		g.GET("/webclient", redirectWebClientUI)
 		webclient := g.Group("/webclient")
-		webclient.Use(redirectWebClientRoot)
+		webclient.Use(featureGuard(model.LicenseFeatureWebClient), redirectWebClientRoot)
 		webclient.StaticFS("/", http.Dir(global.Config.Gin.ResourcesPath+"/web"))
 	}
 	registerSwagger(g, global.Config.Gin.ResourcesPath, global.Config.App.ShowSwagger == 1)

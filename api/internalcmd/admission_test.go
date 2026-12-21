@@ -179,6 +179,7 @@ func TestIsAdmissionCommand(t *testing.T) {
 type fakeAdmissionHandler struct {
 	mu          sync.Mutex
 	decision    model.AccessDecision
+	commercial  model.RelayCommercialContext
 	err         error
 	block       bool
 	requests    []Admission
@@ -190,18 +191,18 @@ func (f *fakeAdmissionHandler) ManagedRegistration(_ context.Context, _ string) 
 	return false, nil
 }
 
-func (f *fakeAdmissionHandler) Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (model.AccessDecision, error) {
+func (f *fakeAdmissionHandler) Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (model.AdmissionAnswer, error) {
 	f.mu.Lock()
 	f.requests = append(f.requests, Admission{Guid: guid, OperatorId: operatorId, Route: route})
 	f.tokens = append(f.tokens, token)
 	f.switchCodes = append(f.switchCodes, switchCode)
-	block, decision, err := f.block, f.decision, f.err
+	block, decision, commercial, err := f.block, f.decision, f.commercial, f.err
 	f.mu.Unlock()
 	if block {
 		<-ctx.Done()
-		return model.AccessDecision{}, ctx.Err()
+		return model.AdmissionAnswer{}, ctx.Err()
 	}
-	return decision, err
+	return model.AdmissionAnswer{AccessDecision: decision, RelayCommercialContext: commercial}, err
 }
 
 func (f *fakeAdmissionHandler) DeployPolicy(_ context.Context, _, _, _ string) (bool, error) {
@@ -212,6 +213,12 @@ func (f *fakeAdmissionHandler) set(decision model.AccessDecision, err error, blo
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.decision, f.err, f.block = decision, err, block
+}
+
+func (f *fakeAdmissionHandler) setCommercial(commercial model.RelayCommercialContext) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.commercial = commercial
 }
 
 func (f *fakeAdmissionHandler) last() (Admission, string, string) {
@@ -303,10 +310,40 @@ func TestServerAdmissionTimeout(t *testing.T) {
 // TestAdmissionResponseBounded proves an oversized reason is not echoed.
 func TestAdmissionResponseBounded(t *testing.T) {
 	long := model.AccessReason(strings.Repeat("a", maxAdmissionResponseBytes))
-	if got := admissionResponse(model.AccessDecision{Reason: long}); got != responseError {
+	if got := admissionResponse(model.AdmissionAnswer{
+		AccessDecision: model.AccessDecision{Reason: long},
+	}); got != responseError {
 		t.Fatalf("response = %q, want %q", got, responseError)
 	}
-	if got := admissionResponse(model.AccessDecision{Allow: true, Reason: model.AccessReasonUnassignedAdminOnly}); got != `{"allow":true,"reason":"unassigned_admin_only"}` {
+	if got := admissionResponse(model.AdmissionAnswer{
+		AccessDecision: model.AccessDecision{Allow: true, Reason: model.AccessReasonUnassignedAdminOnly},
+	}); got != `{"allow":true,"reason":"unassigned_admin_only"}` {
 		t.Fatalf("response = %q", got)
+	}
+}
+
+// TestServerAdmissionCommercialContext pins the extended answer: the existing
+// allow/reason fields stay first and byte-compatible, and the bounded
+// commercial context is appended for a relay admission. The exact JSON is the
+// shared fixture also parsed by server/src/api_policy.rs.
+func TestServerAdmissionCommercialContext(t *testing.T) {
+	handler := &fakeAdmissionHandler{}
+	addr := startTestServer(t, handler, nil)
+	handler.set(model.AccessDecision{Allow: true, Reason: model.AccessReasonUnassignedAny}, nil, false)
+	handler.setCommercial(model.RelayCommercialContext{
+		Class:         model.RelayClassPro,
+		Scope:         "license:0123456789abcdef",
+		Channels:      10,
+		BandwidthKbps: 32768,
+	})
+	want := `{"allow":true,"reason":"unassigned_any","class":"pro","scope":"license:0123456789abcdef","channels":10,"bandwidth_kbps":32768}`
+	if got := exchange(t, addr, "admission "+testGuid+" 0 relay - -"); got != want {
+		t.Fatalf("response = %q, want %q", got, want)
+	}
+
+	// Profile off / no context: exactly the old answer.
+	handler.setCommercial(model.RelayCommercialContext{})
+	if got := exchange(t, addr, "admission "+testGuid+" 0 relay - -"); got != `{"allow":true,"reason":"unassigned_any"}` {
+		t.Fatalf("legacy response = %q", got)
 	}
 }
