@@ -35,6 +35,9 @@ RestrictRealtime=yes
 RestrictNamespaces=yes
 LockPersonality=yes
 RemoveIPC=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# AF_NETLINK: hbbs resolves the local address for LAN relay selection when
+# MASK is configured (local_ip_address uses netlink on Linux). hbbr does not
+# use that code path and keeps the narrower set.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 SystemCallArchitectures=native
 ReadWritePaths=/data /app/data /run/deskforge

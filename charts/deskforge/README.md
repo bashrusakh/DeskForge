@@ -21,6 +21,7 @@ helm install deskforge . -n deskforge \
   --set ingress.hosts[0].host=desk.example.org \
   --set ingress.hosts[0].paths[0].path=/ \
   --set ingress.hosts[0].paths[0].pathType=Prefix \
+  --set native.service.type=LoadBalancer \
   --set endpoints.idServer=native.desk.example.org \
   --set endpoints.relayServer=native.desk.example.org
 ```

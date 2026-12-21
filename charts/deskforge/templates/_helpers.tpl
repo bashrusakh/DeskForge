@@ -76,6 +76,8 @@ the configured nodePort.
 {{- .Values.native.service.externalAddress -}}
 {{- else if eq .Values.native.service.type "LoadBalancer" -}}
 {{- .Values.native.service.loadBalancerIP -}}
+{{- else if eq .Values.native.service.type "ClusterIP" -}}
+{{- printf "%s-native" (include "deskforge.fullname" .) -}}
 {{- end -}}
 {{- end }}
 
@@ -132,14 +134,19 @@ the configured nodePort.
 {{- .Values.endpoints.apiServer -}}
 {{- else if eq .Values.tls.mode "builtin" -}}
 {{- printf "https://%s" .Values.tls.domain -}}
-{{- else if and .Values.ingress.enabled .Values.ingress.hosts -}}
-{{- $host := (first .Values.ingress.hosts).host -}}
+{{- else -}}
+{{- $host := "" -}}
+{{- if and .Values.ingress.enabled .Values.ingress.hosts -}}
+{{- $host = (first .Values.ingress.hosts).host | default "" -}}
+{{- end -}}
 {{- if $host -}}
 {{- if .Values.ingress.tls -}}
 {{- printf "https://%s" $host -}}
 {{- else -}}
 {{- printf "http://%s" $host -}}
 {{- end -}}
+{{- else -}}
+{{- printf "http://%s-api:21114" (include "deskforge.fullname" .) -}}
 {{- end -}}
 {{- end -}}
 {{- end }}

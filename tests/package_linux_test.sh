@@ -68,6 +68,10 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$deb" ] || [ -n "$rpm" ] || die "pass --deb and/or --rpm"
+# The RPM payload is extracted from a temporary directory later; resolve
+# relative arguments against the caller's directory now.
+case "$deb" in ''|/*) ;; *) deb=$(pwd)/$deb ;; esac
+case "$rpm" in ''|/*) ;; *) rpm=$(pwd)/$rpm ;; esac
 [ -z "$deb" ] || [ -f "$deb" ] || die "no such .deb: $deb"
 [ -z "$rpm" ] || [ -f "$rpm" ] || die "no such .rpm: $rpm"
 expected_version=${expected_version#v}
@@ -220,6 +224,12 @@ check_unit_contract() {
     # /admin/config/server_addresses fails on packaged installs.
     grep -Eq '^RestrictAddressFamilies=.*AF_NETLINK' "$unit_dir/deskforge-api.service" ||
         die "deskforge-api.service does not allow AF_NETLINK"
+    # hbbs resolves the local address for MASK-based LAN relay selection.
+    grep -Eq '^RestrictAddressFamilies=.*AF_NETLINK' "$unit_dir/deskforge-hbbs.service" ||
+        die "deskforge-hbbs.service does not allow AF_NETLINK"
+    # The bundled gateway forwards from loopback; hbbs must trust it.
+    grep -qx 'TRUSTED_PROXIES=127.0.0.1' "$root/usr/share/deskforge/deskforge.env.example" ||
+        die "deskforge.env.example does not trust the bundled loopback gateway"
     # The init service may migrate an external MySQL/PostgreSQL database.
     grep -Eq '^Wants=.*network-online.target' "$unit_dir/deskforge-init.service" ||
         die "deskforge-init.service does not want network-online.target"

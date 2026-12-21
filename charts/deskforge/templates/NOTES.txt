@@ -16,16 +16,16 @@ Admin UI:
 {{- end }}
 
 Native clients (ID/relay) use the L4 Service, not the Ingress:
-  ID server:    {{ include "deskforge.idServer" . | default "not configured" }}
-  Relay server: {{ include "deskforge.relayServer" . | default "not configured (RELAY is empty; relay advertisement disabled)" }}
-  API server:   {{ include "deskforge.apiServer" . | default "not configured" }}
+  ID server:    {{ include "deskforge.idServer" . | default "<unresolved>" }}
+  Relay server: {{ include "deskforge.relayServer" . | default "<unresolved>" }}
+  API server:   {{ include "deskforge.apiServer" . | default "<unresolved>" }}
   Server key:   kubectl -n {{ .Release.Namespace }} exec deploy/{{ $fullname }} -- cat /data/id_ed25519.pub
 
-{{- if or (not (include "deskforge.idServer" .)) (not (include "deskforge.relayServer" .)) }}
-WARNING: native ID/relay endpoints are not fully configured. Set
-endpoints.idServer and endpoints.relayServer, or native.service.externalAddress
-(and nodePorts for NodePort). The Ingress/TLS hostname is not used: it does not
-serve TCP/UDP 21116/21117 unless you arranged that separately.
+{{- if eq .Values.native.service.type "ClusterIP" }}
+Native Service is ClusterIP (local-only): the ID/relay names above are
+in-cluster DNS names and do not resolve for clients outside the cluster.
+For remote clients set native.service.type=LoadBalancer/NodePort and
+endpoints.* (or native.service.externalAddress).
 {{- end }}
 {{- if eq .Values.tls.mode "ingress" }}
 Ingress mode: HTTP/WS only. Native RustDesk traffic is TCP/UDP and needs

@@ -65,8 +65,13 @@ assert_not_contains() {
 # RELAY must always be rendered explicitly so the image placeholder cannot leak.
 assert_relay() {
     local file="$1" expected="$2"
-    grep -A1 -- 'name: RELAY' "$file" | grep -qF -- "value: $expected" ||
-        fail "$(basename "$file"): RELAY is not $expected"
+    assert_env "$file" RELAY "$expected"
+}
+
+assert_env() {
+    local file="$1" name="$2" expected="$3"
+    grep -A1 -- "name: $name" "$file" | grep -qF -- "value: $expected" ||
+        fail "$(basename "$file"): $name is not $expected"
 }
 
 assert_node_port() {
@@ -97,12 +102,14 @@ assert_contains "$TMP/default.yaml" 'port: 21114'
 assert_contains "$TMP/default.yaml" 'curlimages/curl@sha256:'
 # The existing-Secret default renders no Secret of its own.
 assert_not_contains "$TMP/default.yaml" 'kind: Secret'
-# RELAY is always explicit; without a native address it is empty so the image's
-# relay.example.com placeholder cannot leak.
-assert_relay "$TMP/default.yaml" '""'
+# RELAY is always explicit. With the local-only ClusterIP native Service the
+# chart announces the in-cluster DNS name instead of the image placeholder or
+# the API config's 192.168.1.66 default.
+assert_relay "$TMP/default.yaml" '"deskforge-native"'
+assert_env "$TMP/default.yaml" RUSTDESK_API_RUSTDESK_ID_SERVER '"deskforge-native"'
+assert_env "$TMP/default.yaml" RUSTDESK_API_RUSTDESK_API_SERVER '"http://deskforge-api:21114"'
 assert_not_contains "$TMP/default.yaml" 'relay.example.com'
-# No native address means no invented ID server (especially not the HTTP host).
-assert_not_contains "$TMP/default.yaml" 'RUSTDESK_API_RUSTDESK_ID_SERVER'
+assert_not_contains "$TMP/default.yaml" '192.168.1.66'
 assert_contains "$TMP/default.yaml" 'name: RUSTDESK_API_APP_REQUIRE_ADMIN_MFA'
 
 echo "== ingress TLS"
@@ -118,8 +125,8 @@ assert_contains "$TMP/ingress.yaml" 'secretName: deskforge-tls'
 assert_contains "$TMP/ingress.yaml" 'value: "https://desk.example.org"'
 assert_not_contains "$TMP/ingress.yaml" 'DESKFORGE_DOMAIN'
 # The HTTP host is never announced as the native ID/relay address.
-assert_not_contains "$TMP/ingress.yaml" 'RUSTDESK_API_RUSTDESK_ID_SERVER'
-assert_relay "$TMP/ingress.yaml" '""'
+assert_env "$TMP/ingress.yaml" RUSTDESK_API_RUSTDESK_ID_SERVER '"deskforge-native"'
+assert_relay "$TMP/ingress.yaml" '"deskforge-native"'
 
 echo "== hostless Ingress"
 render ingress-hostless \
@@ -127,8 +134,8 @@ render ingress-hostless \
     --set ingress.hosts[0].paths[0].path=/
 assert_contains "$TMP/ingress-hostless.yaml" 'kind: Ingress'
 assert_not_contains "$TMP/ingress-hostless.yaml" '%!s'
-assert_not_contains "$TMP/ingress-hostless.yaml" 'RUSTDESK_API_RUSTDESK_API_SERVER'
-assert_relay "$TMP/ingress-hostless.yaml" '""'
+assert_env "$TMP/ingress-hostless.yaml" RUSTDESK_API_RUSTDESK_API_SERVER '"http://deskforge-api:21114"'
+assert_relay "$TMP/ingress-hostless.yaml" '"deskforge-native"'
 
 echo "== built-in TLS"
 render builtin --set tls.mode=builtin --set tls.domain=desk.example.org
@@ -139,12 +146,13 @@ assert_contains "$TMP/builtin.yaml" '^      port: 443$'
 assert_contains "$TMP/builtin.yaml" 'type: LoadBalancer'
 assert_not_contains "$TMP/builtin.yaml" 'kind: Ingress'
 # tls.domain is the HTTP/ACME host, not a native endpoint.
-assert_not_contains "$TMP/builtin.yaml" 'RUSTDESK_API_RUSTDESK_ID_SERVER'
-assert_relay "$TMP/builtin.yaml" '""'
+assert_env "$TMP/builtin.yaml" RUSTDESK_API_RUSTDESK_ID_SERVER '"deskforge-native"'
+assert_relay "$TMP/builtin.yaml" '"deskforge-native"'
 assert_contains "$TMP/builtin.yaml" '--connect-to desk.example.org:443:'
+assert_contains "$TMP/builtin.yaml" 'value: "https://desk.example.org"'
 
 echo "== native endpoint derivation"
-render native-lb --set native.service.loadBalancerIP=203.0.113.10
+render native-lb --set native.service.type=LoadBalancer --set native.service.loadBalancerIP=203.0.113.10
 assert_contains "$TMP/native-lb.yaml" 'name: RUSTDESK_API_RUSTDESK_ID_SERVER'
 assert_contains "$TMP/native-lb.yaml" 'value: "203.0.113.10"'
 assert_relay "$TMP/native-lb.yaml" '"203.0.113.10"'
@@ -172,6 +180,7 @@ render postgres \
     --set persistence.uploads.enabled=false
 assert_contains "$TMP/postgres.yaml" 'name: RUSTDESK_API_POSTGRESQL_HOST'
 assert_contains "$TMP/postgres.yaml" 'name: pg-creds'
+assert_env "$TMP/postgres.yaml" RUSTDESK_API_POSTGRESQL_TIME_ZONE '"UTC"'
 assert_contains "$TMP/postgres.yaml" 'emptyDir: \{\}'
 assert_not_contains "$TMP/postgres.yaml" 'kind: PersistentVolumeClaim'
 
@@ -244,6 +253,11 @@ assert_contains "$TMP/nodeport-inconsistent-udp.err" 'nodePorts.idUdp must equal
 expect_render_failure builtin-nodeport \
     --set tls.mode=builtin --set tls.domain=desk.example.org --set api.service.type=NodePort
 assert_contains "$TMP/builtin-nodeport.err" 'cannot use api.service.type=NodePort'
+expect_render_failure builtin-wsproxy-off \
+    --set tls.mode=builtin --set tls.domain=desk.example.org --set api.wsProxy=false
+assert_contains "$TMP/builtin-wsproxy-off.err" 'cannot be used with tls.mode=builtin'
+expect_render_failure native-lb-without-address --set native.service.type=LoadBalancer
+assert_contains "$TMP/native-lb-without-address.err" 'no ID endpoint is known'
 expect_render_failure native-address-url --set native.service.externalAddress=https://native.example.org
 assert_contains "$TMP/native-address-url.err" 'must be a host or IP'
 expect_render_failure ingress-pathless \

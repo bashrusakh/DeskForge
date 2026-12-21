@@ -55,23 +55,28 @@ ingress:
 # Public endpoints announced to native clients and used by the API.
 # ID/relay endpoints are NEVER derived from the Ingress host or tls.domain:
 # those names serve HTTP/WS, while native clients need TCP/UDP on the native
-# Service. Set endpoints.* or native.service.externalAddress.
+# Service. Set endpoints.* or native.service.externalAddress for external
+# clients. With the default ClusterIP native Service the chart announces the
+# in-cluster Service DNS name instead of the API's shipped 192.168.1.66 default.
 # The API origin may be derived from the HTTP host.
 endpoints:
   # -- ID/rendezvous server, `host` or `host:port` (default port 21116).
-  # Required unless native.service.externalAddress is set.
+  # Required when the native Service is LoadBalancer/NodePort.
   idServer: ""
   # -- Relay server, `host` or `host:port` (default port 21117).
-  # Required unless native.service.externalAddress is set.
+  # Required when the native Service is LoadBalancer/NodePort.
   relayServer: ""
   # -- Public API origin, for example https://desk.example.org.
-  # Derived from the Ingress host or tls.domain when empty.
+  # Derived from the Ingress host or tls.domain when empty; otherwise the
+  # in-cluster API Service URL is announced.
   apiServer: ""
   # -- Public API origin used in download links. Defaults to apiServer.
   publicApiServer: ""
 
 api:
   # -- Enable the same-origin WebSocket gateway (/ws/id, /ws/relay).
+  # Built-in TLS forces the gateway on; setting false with tls.mode=builtin
+  # is rejected.
   wsProxy: true
   # -- Trusted reverse-proxy IPs/CIDRs for X-Forwarded-For handling
   # (RUSTDESK_API_GIN_TRUST_PROXY). Unset trusts no proxy.
@@ -103,7 +108,10 @@ native:
   trustedProxies: 127.0.0.1
   service:
     # -- Native client traffic (TCP/UDP) cannot go through an Ingress.
-    type: LoadBalancer
+    # ClusterIP is local-only: the chart announces the Service DNS name.
+    # Use LoadBalancer/NodePort for external clients and set endpoints.* or
+    # externalAddress.
+    type: ClusterIP
     annotations: {}
     labels: {}
     loadBalancerIP: ""
@@ -145,8 +153,10 @@ database:
     port: "5432"
     dbname: "postgres"
     sslmode: "disable"
-    # -- Optional session time zone (RUSTDESK_API_POSTGRESQL_TIME_ZONE).
-    timeZone: ""
+    # -- Session time zone for PostgreSQL connections
+    # (RUSTDESK_API_POSTGRESQL_TIME_ZONE). UTC avoids inheriting the API
+    # config's Asia/Shanghai default.
+    timeZone: "UTC"
     # -- Existing Secret with the PostgreSQL username/password.
     existingSecret: ""
     usernameKey: postgresql-username

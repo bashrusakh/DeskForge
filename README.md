@@ -17,7 +17,7 @@
 
 ---
 
-DeskForge is a self-hosted, RustDesk-compatible platform that brings remote access, device management, web administration and custom client builds together in one deployment. It ships as a container image for Docker, as native Linux packages, and as a Helm chart for Kubernetes.
+DeskForge is a self-hosted, RustDesk-compatible platform that brings remote access, device management, web administration and custom client builds together in one deployment. The container image is the published delivery channel; native Linux packages and a Helm chart for Kubernetes are also built from this repository and currently distributed as CI workflow artifacts (no package or chart repository yet).
 
 Stable releases and development builds ship through separate channels, so you can update on your own schedule with explicit version tags for predictable deployments.
 

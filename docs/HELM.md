@@ -70,6 +70,7 @@ helm install deskforge charts/deskforge -n deskforge \
   --set ingress.hosts[0].host=desk.example.org \
   --set ingress.hosts[0].paths[0].path=/ \
   --set ingress.hosts[0].paths[0].pathType=Prefix \
+  --set native.service.type=LoadBalancer \
   --set endpoints.idServer=native.desk.example.org \
   --set endpoints.relayServer=native.desk.example.org
 ```
@@ -181,6 +182,7 @@ LoadBalancer, or terminate TLS at an Ingress (`tls.mode=ingress`).
 helm install deskforge charts/deskforge -n deskforge \
   --set tls.mode=builtin \
   --set tls.domain=desk.example.org \
+  --set native.service.type=LoadBalancer \
   --set endpoints.idServer=native.desk.example.org \
   --set endpoints.relayServer=native.desk.example.org
 ```
@@ -204,28 +206,31 @@ path to the Pod:
 | 21117 | TCP | Relay |
 | 21118 / 21119 | TCP | Direct WebSocket endpoints (optional) |
 
-The native Service defaults to `LoadBalancer`. On clusters without a
-LoadBalancer implementation use `native.service.type=NodePort` (with
-`native.service.externalAddress` and `nodePorts`) or your own L4 forwarding.
-The announced address is `endpoints.idServer`/`relayServer` when set, otherwise
-`native.service.externalAddress` (or `loadBalancerIP` for a LoadBalancer). In
-NodePort mode the announced port is the configured nodePort, so the nodePorts
-must be set. The admin UI, native client API calls and the browser client can
-go through the Ingress; the ID/relay connection cannot.
+The native Service defaults to `ClusterIP` (local-only). In that mode the chart
+announces the in-cluster Service DNS name (`<fullname>-native`) for both ID and
+relay: the API's shipped `rustdesk.id-server` default (`192.168.1.66`) is never
+advertised and `RELAY` is never left at the image placeholder. Those names only
+resolve inside the cluster.
 
-If no native address is configured, the chart sets `RELAY` to an empty value
-(disabling relay advertisement) and does not invent an ID server; NOTES shows
-a warning. It never falls back to the Ingress or TLS hostname.
+For external native clients set `native.service.type=LoadBalancer` (or
+`NodePort`) and provide a public address: `endpoints.idServer`/`relayServer`, or
+`native.service.externalAddress` (or `loadBalancerIP` for a LoadBalancer). The
+chart fails when the native Service is externally exposed without a known
+endpoint. In NodePort mode the announced port is the nodePort and
+`nodePorts.id` is required (NAT = id - 1, UDP = id). The admin UI, native API
+calls and the browser client can go through the Ingress; the ID/relay
+connection cannot.
 
 `api.wsProxy=false` disables the same-origin gateway. Direct WebSocket mode then
 needs `native.service.websocketPorts=true` and `RUSTDESK_API_RUSTDESK_WS_HOST`
 (for example via `extraEnv`) pointing at the published 21118/21119 endpoints.
+Built-in TLS forces the gateway on, so `tls.mode=builtin` with
+`api.wsProxy=false` is rejected; use `tls.mode=ingress` to disable it.
 
-In built-in TLS mode the API Service and the native Service are separate
-LoadBalancers, so they normally get different addresses. Point the API
-hostname at the API Service and use distinct ID/relay hostnames (or
-`endpoints.*` overrides) for the native Service. A single DNS name cannot
-resolve to both.
+In built-in TLS mode `tls.domain` points at the API LoadBalancer only. The
+native Service is a separate address when you expose it
+(LoadBalancer/NodePort), so use distinct ID/relay hostnames or `endpoints.*`
+overrides for it.
 
 ## Values reference
 
@@ -263,7 +268,7 @@ Defaults from [`values.yaml`](../charts/deskforge/values.yaml). Use
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `api.wsProxy` | `true` | Same-origin `/ws/id`, `/ws/relay` gateway |
+| `api.wsProxy` | `true` | Same-origin `/ws/id`, `/ws/relay` gateway; forced on by builtin TLS |
 | `api.trustedProxies` | `""` | `RUSTDESK_API_GIN_TRUST_PROXY`; set the Ingress CIDR behind a proxy |
 | `api.requireAdminMfa` | `true` | `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA`; matches fresh installs |
 | `api.loggerPath` | `/app/data/log/api.log` | API log file on the `/app/data` volume |
@@ -271,7 +276,7 @@ Defaults from [`values.yaml`](../charts/deskforge/values.yaml). Use
 | `api.service.annotations` | `{}` | |
 | `api.service.nodePorts.{api,http,https}` | `""` | Only with NodePort/LoadBalancer |
 | `native.trustedProxies` | `127.0.0.1` | `TRUSTED_PROXIES` for hbbs/hbbr |
-| `native.service.type` | `LoadBalancer` | Native TCP/UDP cannot use Ingress |
+| `native.service.type` | `ClusterIP` | Local-only by default; LoadBalancer/NodePort for external clients |
 | `native.service.loadBalancerIP` | `""` | Also announced for type LoadBalancer |
 | `native.service.externalAddress` | `""` | Announced host; required for NodePort |
 | `native.service.websocketPorts` | `false` | Publish 21118/21119 |
@@ -287,6 +292,7 @@ Defaults from [`values.yaml`](../charts/deskforge/values.yaml). Use
 | `database.mysql.{usernameKey,passwordKey}` | `mysql-username`, `mysql-password` | Secret keys |
 | `database.postgresql.host` | `""` | Required for PostgreSQL |
 | `database.postgresql.existingSecret` | `""` | Required for PostgreSQL |
+| `database.postgresql.timeZone` | `UTC` | PostgreSQL session time zone |
 | `database.postgresql.{usernameKey,passwordKey}` | `postgresql-username`, `postgresql-password` | Secret keys |
 | `secrets.existingSecret` | `deskforge-secrets` | Recommended default |
 | `secrets.jwtKeyKey` / `encryptionKeyKey` | `jwt-key` / `encryption-key` | Secret keys |

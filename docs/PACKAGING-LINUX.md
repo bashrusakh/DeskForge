@@ -16,21 +16,19 @@ admin panel. Docker is not required at runtime.
 
 The package needs systemd, glibc and a 64-bit little-endian Linux:
 
-| Distribution | Minimum release | Architectures | Verified in this change |
-| --- | --- | --- | --- |
-| Debian | 12 | amd64, arm64 | amd64: independent review passed install/upgrade/reinstall/purge on a locally built candidate (the final CI package was not re-run here). arm64: not tested |
-| Ubuntu | 22.04 | amd64, arm64 | Not tested |
-| Rocky Linux / AlmaLinux | 9 | amd64, arm64 | amd64 (Rocky 9): install/upgrade/uninstall smoke test. arm64: not tested |
+| Distribution | Minimum release | Architectures |
+| --- | --- | --- |
+| Debian | 12 | amd64, arm64 |
+| Ubuntu | 22.04 | amd64, arm64 |
+| Rocky Linux / AlmaLinux | 9 | amd64, arm64 |
 
-The glibc floor was measured on the **amd64** binaries only: they require
-**glibc 2.34 or newer** (the highest `GLIBC_` symbol version referenced by
-`hbbs`, `hbbr`, `rustdesk-utils` and `apimain`), which is why Rocky/AlmaLinux 9
-is the oldest RPM target. The packages declare `libc6 (>= 2.34)` and
-`glibc >= 2.34` accordingly. arm64
-packages are built and statically checked by the workflow at most; no arm64
-install test was run, and a listed distribution is not a claim that every
-release was tested on it. See [Tested matrix](#tested-matrix) for the exact
-evidence.
+The amd64 binaries require **glibc 2.34 or newer** (the highest `GLIBC_`
+symbol version referenced by `hbbs`, `hbbr`, `rustdesk-utils` and `apimain`),
+which is why Rocky/AlmaLinux 9 is the oldest RPM target. The packages declare
+`libc6 (>= 2.34)` and `glibc >= 2.34` accordingly. Listing a distribution states
+the compatibility target, not that every environment is exercised: arm64
+packages are built and statically checked, but the automated install test runs
+on amd64 only. See [Known limits](#known-limits).
 
 The package is not for musl distributions such as Alpine. Use the container
 image there.
@@ -350,23 +348,19 @@ builds amd64 and arm64 packages on `v*` tag pushes (after validating the tag wit
 the same contract as the image release) and on manual dispatch, then uploads
 them as artifacts.
 
-### Tested matrix
+### Known limits
 
-Package inspection (`ar`/`dpkg-deb`, `rpm -qlvp`), metadata checks and
-`systemd-analyze verify` ran on the AlmaLinux 10 amd64 build host for both
-formats. The install/start/upgrade/uninstall smoke tests ran in privileged
-systemd containers:
-
-| Environment | Format | Result |
-| --- | --- | --- |
-| Debian 12 (systemd container, amd64) | `.deb` | Independent review: passed install, services active, `/api/version` 200, `/admin/` 200, upgrade, reinstall and purge on a locally built candidate package. The final CI package was **not** re-run in this environment (container registry/apt unavailable); its static checks pass. |
-| Rocky Linux 9 (systemd container, amd64) | `.rpm` | Final build passed: install, all services active, `/api/version` 200, `/admin/` 200, API restart kept hbbs/hbbr runtime state, upgrade preserved config/data, removal preserved config/data |
-
-The Rocky run is a local container run from this environment. The Debian
-result is the independent reviewer's run, not a run made here. Ubuntu
-22.04, arm64 installs, MySQL/PostgreSQL and a real external reverse proxy were
-**not** executed. The glibc baseline is checked statically against 2.34 for the
-amd64 binaries; validate other targets before relying on them.
+- The automated package install test runs on amd64 only: Debian 12 for the
+  `.deb` and Rocky Linux 9 for the `.rpm` systemd containers. arm64 packages
+  are built and statically checked, not install-tested.
+- Ubuntu 22.04 shares the systemd/glibc baseline but is not separately
+  exercised by the install test.
+- MySQL and PostgreSQL backends are supported by the API, but the packaging
+  test uses the default SQLite backend.
+- Standalone HTTPS/ACME, a real external reverse proxy and a confined SELinux
+  policy are not exercised by the packaging test.
+- The glibc 2.34 floor is checked statically on amd64 binaries; validate other
+  architectures before relying on them.
 
 ## Troubleshooting
 
