@@ -412,6 +412,29 @@ function loadConnection() {
     selectCodec(codec) { this.selected = codec; }
     close() { this.closed = true; }
   }
+  const MAX_RECONNECT_ATTEMPTS = 3;
+  class ReconnectBudget {
+    constructor() { this.used = 0; this.terminal = false; this.retry = undefined; }
+    get attempts() { return this.used; }
+    get exhausted() { return this.used >= MAX_RECONNECT_ATTEMPTS; }
+    get blocked() { return this.terminal; }
+    get pending() { return this.retry !== undefined; }
+    schedule(run) {
+      if (this.terminal || this.exhausted) return false;
+      this.used++;
+      this.retry = run;
+      return true;
+    }
+    cancel() { this.retry = undefined; }
+    block() { this.terminal = true; this.cancel(); }
+    reset() { this.cancel(); this.used = 0; this.terminal = false; }
+  }
+  const reconnectDelay = attempt => 1000 * 2 ** Math.max(0, attempt - 1);
+  const formatTransportRoute = route => {
+    if (route.transport === 'direct') return `direct (local ${route.local}, remote ${route.remote})`;
+    if (route.local === undefined && route.remote === undefined) return 'relay';
+    return `relay (local ${route.local ?? 'unknown'}, remote ${route.remote ?? 'unknown'})`;
+  };
   const Connection = vm.runInNewContext(stripTypeScriptTypes(body) + '\nConnection;', {
     CODEC_PREFERENCE: mod.CODEC_PREFERENCE, CODEC_STRINGS: mod.CODEC_STRINGS,
     acceptsDisplayFrame,
@@ -423,6 +446,14 @@ function loadConnection() {
     toDecodePath: path => path,
     setPeer() {},
     console: { info() {}, log() {}, warn() {} },
+    // The Connection class body reads these reconnect/route helpers. This
+    // harness never drives a reconnect, so the budget keeps the same public
+    // shape and records the retry instead of scheduling it (the vm context
+    // has no timers).
+    MAX_RECONNECT_ATTEMPTS,
+    ReconnectBudget,
+    reconnectDelay,
+    formatTransportRoute,
   });
   let resets = 0;
   const conn = new Connection({ emit() {}, resetFrames() { resets++; } });

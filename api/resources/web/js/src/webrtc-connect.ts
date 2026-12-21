@@ -4,6 +4,12 @@
 import { createWebRtcOfferer, decodeWebRtcEndpoint, encodeWebRtcEndpoint } from "./webrtc";
 import { WebRtcSession } from "./webrtc-session";
 import { WebRtcIdentityError, WebRtcTransportError } from "./webrtc-handshake";
+import {
+  formatTransportRoute,
+  iceCandidateType,
+  routeFromSelectedPair,
+  type TransportRoute,
+} from "./transport-route";
 
 // Hard bound for one direct attempt: answer application, ICE, stats read.
 export const DIRECT_ATTEMPT_DEADLINE_MS = 15_000;
@@ -206,23 +212,31 @@ const CONNECTED_STATES = ["connected", "completed"];
 const VERIFY_RETRY_MS = 100;
 
 // Resolves only with evidence of a direct path: the peer is connected and
-// its selected candidate pair is not relayed on either side. Unknown is
-// not evidence, so it rejects rather than claiming P2P.
-export function waitForVerifiedDirect(peer: RTCPeerConnection, timeoutMs: number): Promise<void> {
+// its selected candidate pair is non-relayed on both sides, returning the
+// actual route. Unknown is not evidence, so it keeps retrying rather than
+// claiming P2P; a relayed pair rejects with the actual route.
+export function waitForVerifiedDirect(peer: RTCPeerConnection, timeoutMs: number): Promise<TransportRoute> {
   return new Promise((resolve, reject) => {
     let settled = false;
     let checking = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    const finish = (error?: Error) => {
-      if (settled) return;
+    const release = () => {
       settled = true;
       clearTimeout(timer);
       clearTimeout(retry);
       peer.removeEventListener("connectionstatechange", check);
       peer.removeEventListener("iceconnectionstatechange", check);
-      if (error) reject(error);
-      else resolve();
+    };
+    const succeed = (route: TransportRoute) => {
+      if (settled) return;
+      release();
+      resolve(route);
+    };
+    const finish = (error: Error) => {
+      if (settled) return;
+      release();
+      reject(error);
     };
     const terminal = () => {
       const connection: string = peer.connectionState;
@@ -257,11 +271,22 @@ export function waitForVerifiedDirect(peer: RTCPeerConnection, timeoutMs: number
           retry = setTimeout(check, VERIFY_RETRY_MS);
           return;
         }
-        if (pair.local.candidateType === "relay" || pair.remote.candidateType === "relay") {
-          finish(new WebRtcConnectError("network", "WebRTC selected candidate pair is relayed"));
+        const route = routeFromSelectedPair(
+          iceCandidateType(pair.local.candidateType),
+          iceCandidateType(pair.remote.candidateType),
+        );
+        if (!route) {
+          // A missing/unknown candidate type is not evidence of anything:
+          // keep waiting for a snapshot that names both sides.
+          retry = setTimeout(check, VERIFY_RETRY_MS);
           return;
         }
-        finish();
+        if (route.transport === "relay") {
+          finish(new WebRtcConnectError("network",
+            "WebRTC selected candidate pair is relayed: " + formatTransportRoute(route)));
+          return;
+        }
+        succeed(route);
       }, error => {
         checking = false;
         finish(new WebRtcConnectError("network", "WebRTC statistics are unavailable", { cause: error }));
@@ -307,10 +332,16 @@ export interface DirectAttemptOptions {
   deadlineMs?: number;
 }
 
+// One authenticated direct session plus the route its ICE pair proved.
+export interface DirectSession {
+  session: WebRtcSession;
+  route: TransportRoute;
+}
+
 // One trickle-signaled WebRTC attempt: apply the answer, exchange ICE,
 // prove a direct pair, then authenticate the RustDesk identity. The
 // returned session is usable only while the attempt is not cancelled.
-export function startDirectAttempt(options: DirectAttemptOptions): Attempt<WebRtcSession> {
+export function startDirectAttempt(options: DirectAttemptOptions): Attempt<DirectSession> {
   const { ws, peer, channel, sessionKey, peerId, serverKey, signedPeerKey, answer, isCurrent } = options;
   const deadlineMs = options.deadlineMs ?? DIRECT_ATTEMPT_DEADLINE_MS;
 
@@ -446,14 +477,14 @@ export function startDirectAttempt(options: DirectAttemptOptions): Attempt<WebRt
     rejectExpiry(new WebRtcConnectError("network", "WebRTC direct attempt timed out"));
   }, deadlineMs);
 
-  const run = async (): Promise<WebRtcSession> => {
+  const run = async (): Promise<DirectSession> => {
     const { description } = decodeWebRtcEndpoint(answer, "answer");
     if (cancelled) throw new WebRtcConnectError("network", "WebRTC direct attempt was cancelled");
     await peer.setRemoteDescription(description);
     remoteApplied = true;
     for (const init of pendingRemote.splice(0)) addRemote(init);
     if (cancelled) throw new WebRtcConnectError("network", "WebRTC direct attempt was cancelled");
-    await waitForVerifiedDirect(peer, deadlineMs);
+    const route = await waitForVerifiedDirect(peer, deadlineMs);
     if (cancelled) throw new WebRtcConnectError("network", "WebRTC direct attempt was cancelled");
     releaseSignaling();
     const session = new WebRtcSession(peer, channel);
@@ -468,7 +499,7 @@ export function startDirectAttempt(options: DirectAttemptOptions): Attempt<WebRt
       throw new WebRtcConnectError("network", "WebRTC direct attempt was cancelled");
     }
     handedOff = true;
-    return session;
+    return { session, route };
   };
 
   const promise = Promise.race([run(), expiry, cancellation]).catch((error: unknown) => {
