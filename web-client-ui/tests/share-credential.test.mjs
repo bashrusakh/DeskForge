@@ -17,10 +17,16 @@ const verify = (response, password) => assert.deepEqual(Buffer.from(response), d
 
 async function exchange(wire, code = 0, ok = true) {
   const original = globalThis.fetch
-  globalThis.fetch = async (url, init) => {
-    assert.equal(url, 'https://test.invalid/api/shared-peer')
-    assert.deepEqual(JSON.parse(init.body), { share_token: 'fixture' })
-    return { ok, json: async () => ({ code, data: { id_server: 'id.test', key: 'key', peer: wire } }) }
+  globalThis.fetch = async (input) => {
+    const request = input instanceof Request ? input : new Request(input)
+    assert.equal(request.url, 'https://test.invalid/api/shared-peer')
+    assert.equal(request.method, 'POST')
+    assert.equal(request.headers.get('content-type'), 'application/json')
+    assert.deepEqual(await request.json(), { share_token: 'fixture' })
+    return new Response(
+      JSON.stringify({ code, data: { id_server: 'id.test', key: 'key', peer: wire } }),
+      { status: ok ? 200 : 500, headers: { 'content-type': 'application/json' } }
+    )
   }
   try {
     return await exchangeShareToken('fixture', 'https://test.invalid')

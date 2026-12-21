@@ -26,7 +26,7 @@ def verify(browser, prefix, operation, method, scheme, header, value):
     page.route("**/*", route_request)
     try:
         page.goto(BASE + prefix + "/index.html")
-        page.wait_for_function("window.ui && window.ui.specSelectors.specJson().get('swagger') === '2.0'")
+        page.wait_for_function("window.ui && (window.ui.specSelectors.specJson().get('openapi') || '').startsWith('3.0')")
         # Swagger UI virtualizes operation lists with >=150 items; filter
         # through the real UI before locating an operation outside the viewport.
         assert page.evaluate("([path, method]) => window.ui.specSelectors.specJson().hasIn(['paths', path, method])", [operation, method])

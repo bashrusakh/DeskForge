@@ -176,7 +176,6 @@ func (co *Config) AdminConfig(c *gin.Context) {
 	})
 }
 
-
 // ProductSettings reports only explicitly supported product values, including
 // their active and desired sources. Infrastructure and secret settings are not
 // part of this contract. Writes are staged until the API restarts.
@@ -198,17 +197,24 @@ func (co *Config) ProductSettings(c *gin.Context) {
 		return
 	}
 	response.Success(c, gin.H{
-		"settings": settings,
-		"generation": service.RuntimeProductSettings.Generation(),
+		"settings":          settings,
+		"generation":        service.RuntimeProductSettings.Generation(),
 		"restart_available": service.RuntimeProductSettings.RestartSignal() != nil,
-		"domain": service.RuntimeProductSettings.Domain(),
+		"domain":            service.RuntimeProductSettings.Domain(),
 	})
 }
 
-
-type productSettingChange struct {
-	Name string `json:"name"`
+// ProductSettingSave is the JSON body of the save route: the setting name and
+// its JSON-encoded value.
+type ProductSettingSave struct {
+	Name  string          `json:"name"`
 	Value json.RawMessage `json:"value"`
+}
+
+// ProductSettingReset is the JSON body of the reset route. Only the name is
+// read; a value field is accepted and ignored.
+type ProductSettingReset struct {
+	Name string `json:"name"`
 }
 
 // SaveProductSetting persists a validated override; it does not change the
@@ -217,6 +223,7 @@ type productSettingChange struct {
 // @Summary Save a product configuration override
 // @Accept json
 // @Produce json
+// @Param body body admin.ProductSettingSave true "Setting name and JSON value"
 // @Success 200 {object} response.Response
 // @Failure 403 {object} response.Response
 // @Router /admin/config/product_settings/save [post]
@@ -231,6 +238,7 @@ func (co *Config) SaveProductSetting(c *gin.Context) {
 // @Summary Reset a product configuration override
 // @Accept json
 // @Produce json
+// @Param body body admin.ProductSettingReset true "Setting name"
 // @Success 200 {object} response.Response
 // @Failure 403 {object} response.Response
 // @Router /admin/config/product_settings/reset [post]
@@ -246,7 +254,7 @@ func (co *Config) changeProductSetting(c *gin.Context, reset bool) {
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8192)
-	var form productSettingChange
+	var form ProductSettingSave
 	if err := c.ShouldBindJSON(&form); err != nil {
 		response.FailStatus(c, http.StatusBadRequest, 400, "invalid product setting request")
 		return
@@ -268,7 +276,6 @@ func (co *Config) changeProductSetting(c *gin.Context, reset bool) {
 		response.FailStatus(c, http.StatusServiceUnavailable, 503, "failed to save product configuration")
 	}
 }
-
 
 // ApplyProductSettings requests an API-only restart after a recent full login.
 // @Tags ADMIN

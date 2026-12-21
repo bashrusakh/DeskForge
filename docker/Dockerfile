@@ -141,9 +141,15 @@ FROM js-toolchain AS admin-ui-builder
 WORKDIR /build/admin-ui
 COPY admin-ui/package.json admin-ui/bun.lock ./
 RUN bun install --frozen-lockfile --ignore-scripts
+# vite.config.js and jsconfig.json alias @deskforge/api-client to
+# packages/api-client/src, so that package's dependencies (openapi-fetch) must
+# resolve from its own checkout too.
+COPY packages/api-client/package.json packages/api-client/bun.lock /build/packages/api-client/
+RUN cd /build/packages/api-client && bun install --frozen-lockfile --ignore-scripts
 COPY admin-ui/.env.development admin-ui/.env.production admin-ui/index.html admin-ui/jsconfig.json admin-ui/vite.config.js ./
 COPY admin-ui/src ./src
 COPY admin-ui/public ./public
+COPY packages/api-client/src /build/packages/api-client/src
 RUN bun run build
 
 # Official Swagger UI assets, shared by both API documentation pages.
@@ -167,9 +173,15 @@ RUN bun install --frozen-lockfile --ignore-scripts
 # dependency layer cache when only Web Client source files change.
 COPY api/resources/web/js/package.json api/resources/web/js/bun.lock /build/api/resources/web/js/
 RUN cd /build/api/resources/web/js && bun install --frozen-lockfile --ignore-scripts
+# vite.config.ts and tsconfig.json alias @deskforge/api-client to
+# packages/api-client/src, so that package's dependencies (openapi-fetch) must
+# resolve from its own checkout too.
+COPY packages/api-client/package.json packages/api-client/bun.lock /build/packages/api-client/
+RUN cd /build/packages/api-client && bun install --frozen-lockfile --ignore-scripts
 COPY web-client-ui/index.html web-client-ui/vite.config.ts web-client-ui/tsconfig.json ./
 COPY web-client-ui/src ./src
 COPY api/resources/web/js/src /build/api/resources/web/js/src
+COPY packages/api-client/src /build/packages/api-client/src
 RUN bun run build
 
 # Stage 4: Install s6-overlay from official GitHub release (no upstream dependency)

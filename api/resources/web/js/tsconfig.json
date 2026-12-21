@@ -16,7 +16,11 @@
     "noEmit": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noImplicitReturns": true
+    "noImplicitReturns": true,
+    "baseUrl": ".",
+    "paths": {
+      "@deskforge/api-client/*": ["../../../../packages/api-client/src/*"]
+    }
   },
   "include": [
     "./src"

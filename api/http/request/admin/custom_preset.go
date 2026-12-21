@@ -9,7 +9,7 @@ type CustomPresetForm struct {
 	Version                   string `json:"version" validate:"required"`
 	AppName                   string `json:"app_name"`
 	CustomJson                string `json:"custom_json"`
-	PreservePermanentPassword bool   `json:"preserve_permanent_password" swaggerignore:"true"`
+	PreservePermanentPassword bool   `json:"preserve_permanent_password"`
 	BuildRef                  string `json:"build_ref" swaggerignore:"true"`
 }
 

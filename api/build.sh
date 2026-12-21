@@ -16,20 +16,12 @@ go env -w GOOS=linux
 go env -w GOARCH=${GOARCH}
 
 
-# Generate Swagger documentation if DOCS is not empty
+# Generate the OpenAPI documentation if DOCS is not empty
 if [ -n "${DOCS}" ]; then
-    # Check if swag is installed
-    if ! command -v swag &> /dev/null; then
-        echo "swag command not found. Please install it using:"
-        echo "go install github.com/swaggo/swag/cmd/swag@v1.16.3"
-        echo "Skipping Swagger documentation generation due to missing swag tool."
-    else
-        echo "Generating Swagger documentation..."
-        swag init -g cmd/apimain.go --output docs/api --instanceName api --exclude http/controller/admin
-        swag init -g cmd/apimain.go --output docs/admin --instanceName admin --exclude http/controller/api
-    fi
+    echo "Generating OpenAPI documentation..."
+    go run ./cmd/openapigen
 else
-    echo "Skipping Swagger documentation generation due to DOCS is empty."
+    echo "Skipping OpenAPI documentation generation because DOCS is empty."
 fi
 
 # Package the official Swagger UI assets.

@@ -1,6 +1,7 @@
 package router
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,8 +10,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/swaggo/swag"
 	"rustdesk-server/api/config"
+	admindocs "rustdesk-server/api/docs/admin"
+	apidocs "rustdesk-server/api/docs/api"
 	"rustdesk-server/api/global"
 )
 
@@ -19,10 +21,10 @@ func TestSwaggerRoutes(t *testing.T) {
 	t.Chdir("../..")
 	resources := t.TempDir()
 	for name, content := range map[string]string{
-		"admin/index.html":          "admin SPA",
-		"admin/swagger/index.html":  "must not leak through static handler",
-		"swagger/index.html":        "Swagger UI",
-		"swagger/swagger-ui.css":    "body {}",
+		"admin/index.html":           "admin SPA",
+		"admin/swagger/index.html":   "must not leak through static handler",
+		"swagger/index.html":         "Swagger UI",
+		"swagger/swagger-ui.css":     "body {}",
 		"swagger/oauth2-redirect.js": "oauth",
 	} {
 		path := filepath.Join(resources, name)
@@ -36,6 +38,7 @@ func TestSwaggerRoutes(t *testing.T) {
 	previous := global.Config
 	t.Cleanup(func() { global.Config = previous })
 
+	documents := map[string][]byte{"api": apidocs.OpenAPIDoc, "admin": admindocs.OpenAPIDoc}
 	for _, enabled := range []bool{false, true} {
 		global.Config = config.Config{Gin: config.Gin{ResourcesPath: resources}}
 		if enabled {
@@ -71,9 +74,8 @@ func TestSwaggerRoutes(t *testing.T) {
 					t.Fatalf("wrong %s UI asset: %q", instance, w.Body.String())
 				}
 				if name == "doc.json" {
-					want, err := swag.ReadDoc(instance)
-					if err != nil || !json.Valid(w.Body.Bytes()) || w.Body.String() != want {
-						t.Fatalf("wrong %s document: %v", instance, err)
+					if want := documents[instance]; !json.Valid(w.Body.Bytes()) || !bytes.Equal(w.Body.Bytes(), want) {
+						t.Fatalf("wrong %s document", instance)
 					}
 				}
 			}

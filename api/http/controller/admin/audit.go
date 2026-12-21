@@ -1,28 +1,28 @@
-﻿package admin
+package admin
 
 import (
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	"gorm.io/gorm"
 )
 
 type Audit struct {
 }
 
-// ConnList 
-// @Tags 
-// @Summary 
-// @Description 
+// ConnList
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number for audit connection records"
 // @Param page_size query int false "Number of audit connection records per page"
-// @Param peer_id query int false "Peer ID filter for audit connections"
-// @Param from_peer query int false "Source peer ID filter for audit connections"
+// @Param peer_id query string false "Peer ID substring filter for audit connections"
+// @Param from_peer query string false "Source peer ID substring filter for audit connections"
 // @Param created_from query string false "Inclusive creation time (RFC3339)"
 // @Param created_to query string false "Exclusive creation time (RFC3339)"
 // @Param sort_by query string false "Sort field: created_at, close_time"
@@ -64,10 +64,10 @@ func (a *Audit) ConnList(c *gin.Context) {
 	response.Success(c, res.History())
 }
 
-// ConnDelete 
-// @Tags 
-// @Summary 
-// @Description 
+// ConnDelete
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body model.AuditConn true "Audit connection deletion form payload"
@@ -100,10 +100,10 @@ func (a *Audit) ConnDelete(c *gin.Context) {
 	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 }
 
-// BatchConnDelete 
-// @Tags 
-// @Summary 
-// @Description 
+// BatchConnDelete
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body admin.AuditConnLogIds true "Audit connection log ID batch deletion payload"
@@ -131,16 +131,16 @@ func (a *Audit) BatchConnDelete(c *gin.Context) {
 	return
 }
 
-// FileList 
-// @Tags 
-// @Summary 
-// @Description 
+// FileList
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number for audit file records"
 // @Param page_size query int false "Number of audit file records per page"
-// @Param peer_id query int false "Peer ID filter for audit file records"
-// @Param from_peer query int false "Source peer ID filter for audit file records"
+// @Param peer_id query string false "Peer ID substring filter for audit file records"
+// @Param from_peer query string false "Source peer ID substring filter for audit file records"
 // @Param created_from query string false "Inclusive creation time (RFC3339)"
 // @Param created_to query string false "Exclusive creation time (RFC3339)"
 // @Param sort_by query string false "Sort field: created_at"
@@ -182,10 +182,10 @@ func (a *Audit) FileList(c *gin.Context) {
 	response.Success(c, res)
 }
 
-// FileDelete 
-// @Tags 
-// @Summary 
-// @Description 
+// FileDelete
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body model.AuditFile true "Audit file deletion form payload"
@@ -218,10 +218,10 @@ func (a *Audit) FileDelete(c *gin.Context) {
 	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 }
 
-// BatchFileDelete 
-// @Tags 
-// @Summary 
-// @Description 
+// BatchFileDelete
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body admin.AuditFileLogIds true "Audit file log ID batch deletion payload"

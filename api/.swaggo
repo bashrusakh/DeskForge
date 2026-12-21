@@ -1,0 +1,2 @@
+// json.RawMessage is any JSON value: keep the documented schema unconstrained.
+replace json.RawMessage any

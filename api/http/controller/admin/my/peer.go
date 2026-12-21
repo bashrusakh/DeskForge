@@ -1,22 +1,22 @@
-﻿package my
+package my
 
 import (
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	"gorm.io/gorm"
 	"time"
 )
 
 type Peer struct {
 }
 
-// List 
-// @Tags 
-// @Summary 
-// @Description 
+// List
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number for the personal peer list"
@@ -25,7 +25,7 @@ type Peer struct {
 // @Param presence query string false "Heartbeat status: online, offline, unknown"
 // @Param id query string false "ID"
 // @Param hostname query string false "Hostname filter"
-// @Param uuids query string false "uuids "
+// @Param uuids query string false "Exact device UUID; only one value is accepted"
 // @Param sort_by query string false "Sort field: id, hostname, last_online_time, created_at"
 // @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.PeerList}

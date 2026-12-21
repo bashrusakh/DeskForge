@@ -2,6 +2,14 @@
 
 Notable project changes, not release notes. The complete earlier history remains in Git.
 
+## 2026-12-20
+
+- Checked in the native and administration API documentation as OpenAPI 3.0.3
+  JSON and YAML generated from the existing Swagger annotations. The
+  documentation URLs are unchanged; the server embeds the documents instead of
+  registering generated Swagger 2.0 specs at runtime, and CI now fails when the
+  checked-in documents drift from the annotations.
+
 ## 2026-12-19
 
 - Added buildin client options to the Custom Client Builder for interface,

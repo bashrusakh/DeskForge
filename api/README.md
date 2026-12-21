@@ -32,11 +32,25 @@ license notices to `resources/swagger/`. Docker and the API release build
 scripts package them automatically. Bun is required only at build time.
 
 The two documentation pages share these local assets; their respective
-`doc.json` routes serve the `api` and `admin` specifications registered with
-`swag.ReadDoc`. The client API uses the documented `Authorization` header
-and the admin API uses `api-token` for protected operations. External
-validation, persisted authorization and query-string configuration overrides
-are disabled. The UI provides a built-in tag/path filter for large specifications.
+`doc.json` routes serve the OpenAPI 3.0.3 documents embedded from
+[`docs/api`](docs/api) and [`docs/admin`](docs/admin). The client API uses the
+documented `Authorization` header and the admin API uses `api-token` for
+protected operations. External validation, persisted authorization and
+query-string configuration overrides are disabled. The UI provides a built-in
+tag/path filter for large specifications.
+
+The checked-in documents are generated from the Swagger annotations in the
+controllers. Run the generator from the `api` directory after changing them:
+
+```bash
+go run ./cmd/openapigen
+```
+
+It parses both instances with the `swag` version pinned in `go.mod`, converts
+the result to OpenAPI 3.0.3, validates it, and rewrites the JSON and YAML
+artifacts. CI regenerates into a temporary directory and fails when the
+checked-in files differ, so commit the regenerated documents with annotation
+changes.
 
 See [Deployment](../docs/DEPLOYMENT.md#interactive-api-documentation) for
 activation, URLs and access restrictions. For browser regression tests, see
@@ -49,8 +63,9 @@ activation, URLs and access restrictions. For browser regression tests, see
 - `model/`: GORM schema
 - `lib/`: JWT, ORM, logger, lock
 
-More: [AGENTS.md](../AGENTS.md). Swagger annotations in the controllers are the source of
-the generated `api/docs/**`; regenerate it when they change.
+More: [AGENTS.md](../AGENTS.md). The OpenAPI documents under `docs/` are
+generated from the annotations in the controllers; regenerate them with
+`go run ./cmd/openapigen` when they change.
 
 ## Endpoints
 
@@ -201,9 +216,10 @@ Operational steps: [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication)
 
 ## Custom-build API
 
-All routes are under `/api`. Swagger annotations use `/admin/...` paths and add `/api`
-through the Swagger `basePath`. Responses use the `response.Response` envelope. For unknown
-records or keys the controllers keep a legacy HTTP 200 error envelope.
+All routes are under `/api`. Swagger annotations use `/admin/...` paths; the
+generated OpenAPI document adds `/api` through its `servers` entry. Responses use the
+`response.Response` envelope. For unknown records or keys the controllers keep a legacy
+HTTP 200 error envelope.
 
 DeskForge dispatches the approved workflow, polls the exact run, downloads and
 validates its artifact, then publishes locally. Build settings travel in an

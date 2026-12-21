@@ -81,9 +81,11 @@ func (ct *Peer) Create(c *gin.Context) {
 // @Param presence query string false "Heartbeat status: online, offline, unknown"
 // @Param id query string false "ID"
 // @Param hostname query string false "Hostname filter"
+// @Param ip query string false "Last-online IP filter"
+// @Param username query string false "Username filter"
 // @Param alias query string false "Alias filter"
 // @Param group_id query int false "Device group ID; 0 means ungrouped"
-// @Param uuids query string false "uuids "
+// @Param uuids query string false "Exact device UUID; only one value is accepted"
 // @Param sort_by query string false "Sort field: id, hostname, last_online_time, created_at"
 // @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.PeerList}
