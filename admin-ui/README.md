@@ -6,7 +6,22 @@ UI changes must comply with [UI Rules](../rules/UI_RULES.md) and [UI Component R
 
 ## Tech stack
 
-Vue 3.5 · Vite 8 · Element Plus 2.8 · Pinia · Vue Router · Sass
+Vue 3.5 · TypeScript 5.9 · Vite 8 · Element Plus 2.8 · Pinia · Vue Router · Sass
+
+## TypeScript
+
+TypeScript is the standard for all admin-ui source: `.ts` scripts and
+`<script setup lang="ts">` in every SFC. `strict` is enabled, there are no `.js`
+sources left under `src/`, and `allowJs` stays off.
+
+```bash
+bun run typecheck     # vue-tsc --noEmit: TS scripts and SFC templates
+bun run typecheck:js  # tsc --noEmit -p tsconfig.json: plain-TS program over src
+```
+
+Do not suppress errors with `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`,
+and do not introduce explicit `any`. Model unknown API values as `unknown` and
+narrow or cast them once at the boundary where the runtime contract is known.
 
 ## Development
 

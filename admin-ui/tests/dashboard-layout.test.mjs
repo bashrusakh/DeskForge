@@ -66,7 +66,7 @@ test('health bar stays at the top and shares a single polling owner with relay a
   const health = src('components/dashboard/ServerHealth.vue')
   const relay = src('components/dashboard/RelayActivity.vue')
   const dashboard = src('views/index/index.vue')
-  const polling = src('components/dashboard/useServerHealth.js')
+  const polling = src('components/dashboard/useServerHealth.ts')
   const layout = src('layout/index.vue')
   assert.match(dashboard, /<div class="dashboard">\s*<server-health :health="health" @refresh="refreshHealth" \/>/)
   assert.match(dashboard, /<relay-activity :health="health" \/>/)

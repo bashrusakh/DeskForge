@@ -17,8 +17,8 @@ test('all admin stores initialize with the installed Pinia API', () => {
   const transpiler = new Bun.Transpiler({ loader: 'ts' })
   for (const [file, name, id, key] of [
     ['app.ts', 'useAppStore', 'App', 'setting'],
-    ['router.js', 'useRouteStore', 'router', 'routes'],
-    ['tags.js', 'useTagsStore', 'tags', 'tags'],
+    ['router.ts', 'useRouteStore', 'router', 'routes'],
+    ['tags.ts', 'useTagsStore', 'tags', 'tags'],
     ['user.ts', 'useUserStore', 'user', 'route_names'],
   ]) {
     const source = transpiler.transformSync(

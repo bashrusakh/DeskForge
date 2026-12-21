@@ -68,7 +68,7 @@
   import { Refresh } from '@element-plus/icons-vue'
   import { computed, onActivated, onMounted, ref, watch } from 'vue'
   import { loadAllUsers } from '@/global'
-  import { useRepositories } from '@/views/user/token.js'
+  import { useRepositories } from '@/views/user/token.ts'
   import { T } from '@/utils/i18n'
   import { sessionExpiry } from '@/utils/sessionExpiry.ts'
   import { useReactiveNow } from '@/composables/useReactiveNow'

@@ -3,8 +3,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 // The Vite project uses ESM source without setting package.json type=module.
-const source = await readFile(new URL('../src/utils/dashboardState.js', import.meta.url), 'utf8')
-const { knownNumber, probeStatus, probeLabel, featureState, healthLabel } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
+const source = await readFile(new URL('../src/utils/dashboardState.ts', import.meta.url), 'utf8')
+const script = new Bun.Transpiler({ loader: 'ts' }).transformSync(source)
+const { knownNumber, probeStatus, probeLabel, featureState, healthLabel } = await import('data:text/javascript;base64,' + Buffer.from(script).toString('base64'))
 
 test('known zero is distinct from absent or malformed data', () => {
   assert.equal(knownNumber(0), 0)

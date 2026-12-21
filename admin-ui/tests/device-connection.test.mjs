@@ -45,11 +45,11 @@ test('launch hint is conditional, one-shot, cancelled on leaving the visible tab
 test('dashboard connection and device/contact filters use the same normalizer', () => {
   const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
   assert.equal(src('views/index/index.vue').match(/normalizeDeviceId\(quickId.value\)/g)?.length, 2)
-  for (const path of ['views/peer/index.vue','views/my/peer/index.vue','views/address_book/index.js']) {
+  for (const path of ['views/peer/index.vue','views/my/peer/index.vue','views/address_book/index.ts']) {
     assert.match(src(path), /listQuery.id = normalizeDeviceId\(listQuery.id\)/)
   }
-  assert.match(src('utils/peer.js'), /T\('RustDeskClientLaunchHint'\)/)
-  assert.doesNotMatch(src('utils/peer.js'), /RustDeskClientNotFound/)
+  assert.match(src('utils/peer.ts'), /T\('RustDeskClientLaunchHint'\)/)
+  assert.doesNotMatch(src('utils/peer.ts'), /RustDeskClientNotFound/)
   for (const lang of ['en','ru','zh_CN']) {
     const locale = JSON.parse(src('utils/i18n/' + lang + '.json'))
     assert.ok(locale.RustDeskClientLaunchHint.One)
@@ -57,7 +57,7 @@ test('dashboard connection and device/contact filters use the same normalizer', 
 })
 
 test('native launch registers the hint before dispatch and cleans up on dispatch failure', () => {
-  const source = readFileSync(new URL('../src/utils/peer.js', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../src/utils/peer.ts', import.meta.url), 'utf8')
   assert.ok(source.indexOf('cancelLaunchHint = scheduleNativeLaunchHint(') < source.indexOf('a.click()'))
   assert.match(source, /try \{\s+a.click\(\)\s+\} catch \{\s+cancelLaunchHint\(\)/)
 })

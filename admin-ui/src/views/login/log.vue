@@ -70,7 +70,7 @@
 <script setup lang="ts">
   import { onActivated, onMounted, ref, watch, reactive, computed } from 'vue'
   import { loadAllUsers } from '@/global'
-  import { useRepositories } from '@/views/login/log.js'
+  import { useRepositories } from '@/views/login/log.ts'
   import { T } from '@/utils/i18n'
 import { historyRangeField } from '@/utils/historyRange'
   import { downBlob, jsonToCsv } from '@/utils/file'

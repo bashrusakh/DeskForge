@@ -342,14 +342,17 @@ function customClientFixture (apis) {
 }
 
 // The dashboard poll now lives in a composable; relay formatting is separate.
-const serverHealthSource = readSource('../src/components/dashboard/useServerHealth.js')
-const serverHealthSlice = serverHealthSource.replace(/^import .*\n/gm, '').replace('export function ', 'function ')
+const serverHealthSource = readSource('../src/components/dashboard/useServerHealth.ts')
+const serverHealthSlice = new Bun.Transpiler({ loader: 'ts' }).transformSync(
+  serverHealthSource.replace(/^import .*\n/gm, '').replace('export function ', 'function '),
+)
 const relayActivitySource = readSource('../src/components/dashboard/RelayActivity.vue')
 const relayFormattingSlice = new Bun.Transpiler({ loader: 'ts' }).transformSync(
   between(relayActivitySource, '    const fmtDuration', '\n    return {\n      ...toRefs'),
 )
-const dashboardStateSource = readSource('../src/utils/dashboardState.js')
-const { knownNumber } = await import('data:text/javascript;base64,' + Buffer.from(dashboardStateSource).toString('base64'))
+const dashboardStateSource = readSource('../src/utils/dashboardState.ts')
+const dashboardStateScript = new Bun.Transpiler({ loader: 'ts' }).transformSync(dashboardStateSource)
+const { knownNumber } = await import('data:text/javascript;base64,' + Buffer.from(dashboardStateScript).toString('base64'))
 
 const dashboardEnglish = JSON.parse(readSource('../src/utils/i18n/en.json'))
 const dashboardTranslate = (key, params = {}) => (dashboardEnglish[key]?.One || key)

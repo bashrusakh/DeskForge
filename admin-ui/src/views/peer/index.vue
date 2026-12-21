@@ -420,7 +420,7 @@
           options.push({ value: groupId, label: '#' + groupId })
         }
         for (const group of groupListRes.list) {
-          options.push({ value: group.id, label: group.name })
+          options.push({ value: group.id, label: group.name! })
         }
         return options
       },

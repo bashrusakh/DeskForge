@@ -55,7 +55,7 @@ test('invalid page size and changing total are rejected', async () => {
 
 test('user email filters and group lookup failures are wired to the visible page', () => {
   const page = readFileSync(new URL('../src/views/user/index.vue', import.meta.url), 'utf8')
-  const repo = readFileSync(new URL('../src/views/user/composables/index.js', import.meta.url), 'utf8')
+  const repo = readFileSync(new URL('../src/views/user/composables/index.ts', import.meta.url), 'utf8')
   assert.match(page, /\{ key: 'email', label: T\('Email'\)/)
   assert.match(page, /<filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery"/)
   assert.match(repo, /email: '',/)

@@ -59,7 +59,7 @@
 
 <script setup lang="ts">
   import { onActivated, onMounted, ref, watch } from 'vue'
-  import { useRepositories } from '@/views/login/log.js'
+  import { useRepositories } from '@/views/login/log.ts'
   import { T } from '@/utils/i18n'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'

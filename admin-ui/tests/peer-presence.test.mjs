@@ -29,10 +29,10 @@ test('only the accepted list generation may publish its snapshot metadata', asyn
 test('relative last-seen labels use the server snapshot and retain absolute time on stale rows', async () => {
   const { readFileSync } = await import('node:fs')
   const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
-  const state = src('composables/usePeerSnapshot.js')
-  assert.match(state, /timeAgo\(row.last_online_time \* 1000, snapshot.value \* 1000\)/)
-  assert.match(state, /if \(!absolute \|\| snapshotStale.value \|\| row.last_online_time > snapshot.value\) return absolute/)
-  assert.match(src('utils/time.js'), /function timeAgo \(time, now = Date.now\(\)\)/)
+  const state = src('composables/usePeerSnapshot.ts')
+  assert.match(state, /timeAgo\(row\.last_online_time!? \* 1000, snapshot\.value!? \* 1000\)/)
+  assert.match(state, /if \(!absolute \|\| snapshotStale\.value \|\| row\.last_online_time!? > snapshot\.value!?\) return absolute/)
+  assert.match(src('utils/time.ts'), /function timeAgo \(time: number, now: number = Date\.now\(\)\)/)
   for (const path of ['views/peer/index.vue','views/my/peer/index.vue']) {
     assert.match(src(path), /:title="lastSeenAbsolute\(row\) \|\| undefined"/)
     assert.match(src(path), /<peer-presence :status="presence\(row\)"/)

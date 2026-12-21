@@ -6,7 +6,7 @@
     "build": "bun --bun vite build",
     "serve": "bun --bun vite preview",
     "typecheck": "vue-tsc --noEmit",
-    "typecheck:js": "tsc --noEmit -p tsconfig.checkjs.json"
+    "typecheck:js": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "element-plus": "^2.8.2",

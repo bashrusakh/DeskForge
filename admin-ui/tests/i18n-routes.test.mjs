@@ -9,10 +9,10 @@ const locales = Object.fromEntries(['en', 'ru', 'zh_CN'].map(name => [
 ]))
 const sourceFiles = readdirSync(new URL('../src', import.meta.url), { recursive: true })
   .map(name => String(name))
-  .filter(name => /\.(vue|js|mjs|ts)$/.test(name) && name !== 'utils/i18n.js')
+  .filter(name => /\.(vue|js|mjs|ts)$/.test(name) && name !== 'utils/i18n.ts')
 
 test('every route title and route name exists in all locales', () => {
-  const router = src('router/index.js')
+  const router = src('router/index.ts')
   const keys = new Set([
     ...[...router.matchAll(/meta:\s*\{[^}]*\btitle:\s*['"]([^'"]+)['"]/g)].map(match => match[1]),
     ...[...router.matchAll(/\bname:\s*['"]([^'"]+)['"]/g)].map(match => match[1]),
