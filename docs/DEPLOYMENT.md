@@ -101,6 +101,12 @@ A container restart alone does not reload environment changes. Keep the same Com
 
 Keep the directory, keys and Docker access private. The installer creates new directories with mode 770, Compose files with 640 and `.env` with 600; when using sudo, new files belong to the invoking user/group.
 
+### Artifact storage
+
+Server data (database, configuration, logs and keys) stays on the local `data/` volumes. Client-build artifacts and update payloads live in the configured artifact store: the local `rdgen-data` directory by default, or an S3-compatible bucket when one is configured. Setting `RUSTDESK_API_STORAGE_S3_BUCKET` (or `storage.s3.bucket`) switches an unset storage type to S3; `RUSTDESK_API_STORAGE_TYPE=local|s3` selects explicitly. Local storage is the fallback only when no S3 bucket is configured.
+
+`.env.example` documents the endpoint, region, prefix, credentials, path-style and presigned-URL settings. An endpoint is required for S3; static credentials are optional when the default AWS credential chain is available. Invalid storage values stop API startup rather than falling back silently.
+
 ### Server address formats
 
 ID and relay addresses (`RUSTDESK_API_RUSTDESK_ID_SERVER`,

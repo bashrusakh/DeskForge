@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
+
+	"rustdesk-server/api/lib/artifactstore"
 )
 
 const (
@@ -79,6 +81,137 @@ type RateLimitGlobal struct {
 	User      int `mapstructure:"user"`
 	Admin     int `mapstructure:"admin"`
 	Sensitive int `mapstructure:"sensitive"`
+}
+
+// Artifact storage backend names.
+const (
+	StorageTypeLocal = "local"
+	StorageTypeS3    = "s3"
+)
+
+// Artifact storage defaults and bounds.
+const (
+	DefaultStorageLocalRoot = "/rdgen-data"
+	DefaultSignedURLTTL     = time.Hour
+	MaxSignedURLTTL         = 7 * 24 * time.Hour
+)
+
+// Storage configures where client-build artifacts and update payloads live.
+// Resolve is the single owner of its defaults, backend selection and
+// validation.
+type Storage struct {
+	Type         string        `mapstructure:"type"`
+	Local        StorageLocal  `mapstructure:"local"`
+	S3           StorageS3     `mapstructure:"s3"`
+	SignedURLTTL time.Duration `mapstructure:"signed-url-ttl"`
+}
+
+// StorageLocal configures the filesystem backend.
+type StorageLocal struct {
+	Root string `mapstructure:"root"`
+}
+
+// StorageS3 configures the S3-compatible backend. AccessKey and SecretKey are
+// confidential: they are redacted from String and never included in errors.
+type StorageS3 struct {
+	Endpoint       string `mapstructure:"endpoint"`
+	Region         string `mapstructure:"region"`
+	Bucket         string `mapstructure:"bucket"`
+	Prefix         string `mapstructure:"prefix"`
+	AccessKey      string `mapstructure:"access-key" json:"-"`
+	SecretKey      string `mapstructure:"secret-key" json:"-"`
+	Secure         bool   `mapstructure:"secure"`
+	PathStyle      bool   `mapstructure:"path-style"`
+	PublicEndpoint string `mapstructure:"public-endpoint"`
+}
+
+// String redacts the credential fields so a logged Config cannot leak them.
+func (s StorageS3) String() string {
+	return fmt.Sprintf(
+		"{endpoint:%q region:%q bucket:%q prefix:%q access-key:%q secret-key:%q secure:%t path-style:%t public-endpoint:%q}",
+		s.Endpoint, s.Region, s.Bucket, s.Prefix, redactStorageSecret(s.AccessKey),
+		redactStorageSecret(s.SecretKey), s.Secure, s.PathStyle, s.PublicEndpoint,
+	)
+}
+
+// GoString keeps %#v from printing the credentials.
+func (s StorageS3) GoString() string {
+	return s.String()
+}
+
+func redactStorageSecret(secret string) string {
+	if secret == "" {
+		return ""
+	}
+	return "[redacted]"
+}
+
+// Resolve reads the storage settings from v, applies the documented defaults
+// and validates the effective backend. An explicit type wins; an empty type
+// selects s3 when a bucket is configured and local otherwise. Invalid values
+// are returned as errors, never silently replaced by defaults.
+func (s *Storage) Resolve(v *viper.Viper) error {
+	if v == nil {
+		return fmt.Errorf("storage: no configuration source")
+	}
+	s.Type = ""
+	s.Local.Root = strings.TrimSpace(v.GetString("storage.local.root"))
+	if s.Local.Root == "" {
+		s.Local.Root = DefaultStorageLocalRoot
+	}
+	s.S3.Endpoint = strings.TrimSpace(v.GetString("storage.s3.endpoint"))
+	s.S3.Region = strings.TrimSpace(v.GetString("storage.s3.region"))
+	s.S3.Bucket = strings.TrimSpace(v.GetString("storage.s3.bucket"))
+	s.S3.Prefix = strings.TrimSpace(v.GetString("storage.s3.prefix"))
+	s.S3.AccessKey = v.GetString("storage.s3.access-key")
+	s.S3.SecretKey = v.GetString("storage.s3.secret-key")
+	s.S3.PublicEndpoint = strings.TrimSpace(v.GetString("storage.s3.public-endpoint"))
+	s.S3.PathStyle = v.GetBool("storage.s3.path-style")
+	// Absence means true; an explicit false must stay false.
+	s.S3.Secure = true
+	if v.IsSet("storage.s3.secure") {
+		s.S3.Secure = v.GetBool("storage.s3.secure")
+	}
+
+	typ := strings.ToLower(strings.TrimSpace(v.GetString("storage.type")))
+	if typ == "" {
+		if s.S3.Bucket != "" {
+			typ = StorageTypeS3
+		} else {
+			typ = StorageTypeLocal
+		}
+	}
+	switch typ {
+	case StorageTypeLocal:
+		// Only the root is required; S3 settings are ignored.
+	case StorageTypeS3:
+		if s.S3.Bucket == "" {
+			return fmt.Errorf("storage.s3.bucket is required when storage.type is %q", StorageTypeS3)
+		}
+		if s.S3.Endpoint == "" {
+			return fmt.Errorf("storage.s3.endpoint is required when storage.type is %q", StorageTypeS3)
+		}
+		if (s.S3.AccessKey == "") != (s.S3.SecretKey == "") {
+			return fmt.Errorf("storage.s3.access-key and storage.s3.secret-key must be set together")
+		}
+		prefix, err := artifactstore.NormalizeStorePrefix(s.S3.Prefix)
+		if err != nil {
+			return fmt.Errorf("storage.s3.prefix: %w", err)
+		}
+		s.S3.Prefix = prefix
+	default:
+		return fmt.Errorf("storage.type must be %q or %q, got %q", StorageTypeLocal, StorageTypeS3, typ)
+	}
+
+	s.SignedURLTTL = DefaultSignedURLTTL
+	if v.IsSet("storage.signed-url-ttl") {
+		s.SignedURLTTL = v.GetDuration("storage.signed-url-ttl")
+	}
+	if s.SignedURLTTL <= 0 || s.SignedURLTTL > MaxSignedURLTTL {
+		return fmt.Errorf("storage.signed-url-ttl must be greater than 0 and at most %s", MaxSignedURLTTL)
+	}
+	s.Type = typ
+	return nil
 }
 
 // DefaultInternalPort is the loopback-only port on which HBBS asks the API
@@ -197,6 +330,7 @@ type Config struct {
 	Proxy      Proxy
 	Ldap       Ldap
 	License    License
+	Storage    Storage
 }
 
 func (a *Admin) Init() {
@@ -289,6 +423,24 @@ func readConfig(v *viper.Viper, path string) error {
 	} {
 		_ = v.BindEnv(key)
 	}
+	// Bind the artifact-storage keys explicitly so RUSTDESK_API_STORAGE_*
+	// overrides work even with an older config file that predates them.
+	for _, key := range []string{
+		"storage.type",
+		"storage.local.root",
+		"storage.s3.endpoint",
+		"storage.s3.region",
+		"storage.s3.bucket",
+		"storage.s3.prefix",
+		"storage.s3.access-key",
+		"storage.s3.secret-key",
+		"storage.s3.secure",
+		"storage.s3.path-style",
+		"storage.s3.public-endpoint",
+		"storage.signed-url-ttl",
+	} {
+		_ = v.BindEnv(key)
+	}
 	// Bind the license keys explicitly so RUSTDESK_API_LICENSE_* overrides work
 	// even with an older config file that predates them.
 	for _, key := range []string{
@@ -322,6 +474,9 @@ func Init(rowVal *Config, path string) *viper.Viper {
 		panic(fmt.Errorf("fatal error config: %w", err))
 	}
 	if err := rowVal.License.Relay.Validate(); err != nil {
+		panic(fmt.Errorf("fatal error config: %w", err))
+	}
+	if err := rowVal.Storage.Resolve(v); err != nil {
 		panic(fmt.Errorf("fatal error config: %w", err))
 	}
 	if err := resolveLDAPTLS(v, &rowVal.Ldap); err != nil {
