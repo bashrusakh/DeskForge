@@ -29,8 +29,15 @@ test('reports missing optional dependency resolutions once', () => {
   assert.deepEqual(missingOptionalDependencies(incomplete), ['nested-native']);
 });
 
-test('rejects unsupported linker or lockfile formats', () => {
-  assert.throws(() => parseBunLock(lock.replace('"configVersion": 0', '"configVersion": 1')), /configVersion 0/);
+test('accepts regenerated lockfiles with configVersion 1 and still checks optional dependencies', () => {
+  const regenerated = lock.replace('"configVersion": 0', '"configVersion": 1');
+  assert.deepEqual(missingOptionalDependencies(regenerated), []);
+  const incomplete = regenerated.replace('    "parent/nested-native": ["nested-native@2.1.0", "", {}],\n', '');
+  assert.deepEqual(missingOptionalDependencies(incomplete), ['nested-native']);
+});
+
+test('rejects unsupported lockfile formats', () => {
+  assert.throws(() => parseBunLock(lock.replace('"lockfileVersion": 2', '"lockfileVersion": 3')), /expected lockfileVersion 2/);
 });
 
 test('rejects malformed or incomplete lockfiles', () => {

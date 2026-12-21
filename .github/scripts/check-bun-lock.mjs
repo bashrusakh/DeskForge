@@ -13,8 +13,9 @@ export function parseBunLock(text) {
   if (!lock || typeof lock !== 'object') {
     throw new Error('invalid bun.lock: root object is missing');
   }
-  if (lock.lockfileVersion !== 2 || lock.configVersion !== 0) {
-    throw new Error('unsupported bun.lock format: expected lockfileVersion 2 and configVersion 0 (hoisted linker)');
+  // configVersion selects install defaults, not the lockfile format.
+  if (lock.lockfileVersion !== 2) {
+    throw new Error('unsupported bun.lock format: expected lockfileVersion 2');
   }
   if (!lock.packages || typeof lock.packages !== 'object') {
     throw new Error('invalid bun.lock: packages map is missing');
