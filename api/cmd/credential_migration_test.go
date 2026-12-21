@@ -74,10 +74,15 @@ func prepareIsolatedStartup(t *testing.T, seed func(*gorm.DB)) string {
 	return configPath
 }
 
+// countCredentialMigrationMarkers counts only the credential migrations'
+// completion rows. The peer GUID projection records its own state in the same
+// table and is asserted by the peer projection tests.
 func countCredentialMigrationMarkers(t *testing.T, db *gorm.DB) int64 {
 	t.Helper()
 	var count int64
-	mustNoError(t, db.Model(&model.DataMigration{}).Count(&count).Error)
+	mustNoError(t, db.Model(&model.DataMigration{}).
+		Where("name IN ?", []string{"legacy-credentials-v1", "protocol-credentials-v1"}).
+		Count(&count).Error)
 	return count
 }
 

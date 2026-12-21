@@ -16,13 +16,22 @@ export interface PeerImportSummary {
   skipped: PeerImportSkip[]
 }
 
-export interface PeerCreateResponse {
-  code?: number
+// Mirrors the API's service.PeerImportResult rows.
+export interface PeerImportResult {
+  index?: number
+  id?: string
+  result?: string
+  reason?: string
 }
 
-export interface PeerImportResult {
-  succeeded: PeerImportRow[]
-  unconfirmed: PeerImportRow[]
+export interface PeerImportResponse {
+  code?: number
+  data?: PeerImportResult[] | null
+}
+
+export interface PeerImportOutcome {
+  results: PeerImportResult[]
+  requestFailed: boolean
 }
 
 const keys = ['id', 'cpu', 'hostname', 'memory', 'os', 'username', 'uuid', 'version', 'group_id']
@@ -42,25 +51,26 @@ export function preparePeerImport (rows: string[][]): PeerImportSummary {
       skipped.push({ record, reason: 'missing-id' })
       continue
     }
-    // Preserve existing optional group conversion and accepted ID characters.
+    // group_id stays accepted for legacy exports; /peer/import ignores it.
     payload.group_id = parseInt(String(payload.group_id ?? '')) || 0
     valid.push({ record, payload })
   }
   return { empty: false, missing, total, valid, skipped }
 }
 
+// importPeerRows sends one bounded /peer/import request and returns the API's
+// per-row results. A request-level failure is reported as such: no row is
+// treated as imported without an "updated" result.
 export async function importPeerRows (
   rows: PeerImportRow[],
-  create: (payload: Record<string, unknown>) => Promise<PeerCreateResponse | null | undefined>,
-): Promise<PeerImportResult> {
-  const succeeded: PeerImportRow[] = [], unconfirmed: PeerImportRow[] = []
-  // Bound concurrent API writes rather than launching an entire large file.
-  for (let offset = 0; offset < rows.length; offset += 8) {
-    const batch = rows.slice(offset, offset + 8)
-    const results = await Promise.all(batch.map(async row => {
-      try { return (await create(row.payload))?.code === 0 } catch { return false }
-    }))
-    batch.forEach((row, i) => (results[i] ? succeeded : unconfirmed).push(row))
+  importPeers: (payload: { rows: Record<string, unknown>[] }) => Promise<PeerImportResponse | null | undefined>,
+): Promise<PeerImportOutcome> {
+  if (!rows.length) return { results: [], requestFailed: false }
+  try {
+    const res = await importPeers({ rows: rows.map(row => row.payload) })
+    if (res?.code !== 0 || !Array.isArray(res.data)) return { results: [], requestFailed: true }
+    return { results: res.data, requestFailed: false }
+  } catch {
+    return { results: [], requestFailed: true }
   }
-  return { succeeded, unconfirmed }
 }

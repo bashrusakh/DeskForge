@@ -11,20 +11,41 @@ test('zero eligible records are counted as skipped, never imported', async () =>
   let called = false
   const result = await importPeerRows(data.valid, async () => { called = true })
   assert.equal(called, false)
-  assert.equal(result.succeeded.length, 0)
+  assert.deepEqual(result, { results: [], requestFailed: false })
 })
 
-test('mixed CSV accounts for all rows, preserving optional group and ID', async () => {
-  const data = preparePeerImport([[String.fromCharCode(0xfeff)+'id', ...header.slice(1)], ['123','cpu'], ['', 'cpu'], ['custom-id','cpu'], ['456','cpu']])
-  assert.equal(data.total, 4)
+test('valid rows are sent as one bounded import request and results stay per row', async () => {
+  const data = preparePeerImport([header, ['123','cpu'], ['', 'cpu'], ['456','cpu']])
+  assert.equal(data.skipped.length, 1)
+  const calls = []
   const result = await importPeerRows(data.valid, async payload => {
-    if (payload.id === '456') throw new Error('transport')
-    return { code: payload.id === '123' ? 0 : 101 }
+    calls.push(payload)
+    return {
+      code: 0,
+      data: [
+        { index: 0, id: '123', result: 'updated' },
+        { index: 1, id: '456', result: 'not_found', reason: 'registration_not_found' },
+      ],
+    }
   })
-  assert.deepEqual(result.succeeded.map(row => row.record), [2])
-  assert.deepEqual(result.unconfirmed.map(row => row.record), [4,5])
-  assert.equal(data.skipped.length + result.succeeded.length + result.unconfirmed.length, data.total)
-  assert.equal(result.succeeded[0].payload.group_id, 0)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].rows.map(row => row.id), ['123', '456'])
+  assert.equal(result.requestFailed, false)
+  assert.deepEqual(result.results.map(row => row.result), ['updated', 'not_found'])
+  assert.equal(data.skipped.length + result.results.length, data.total)
+})
+
+test('a failed import request reports no row as imported', async () => {
+  const data = preparePeerImport([header, ['123','cpu']])
+  for (const importer of [
+    async () => ({ code: 101 }),
+    async () => ({ code: 0 }),
+    async () => { throw new Error('transport') },
+  ]) {
+    const result = await importPeerRows(data.valid, importer)
+    assert.equal(result.requestFailed, true)
+    assert.deepEqual(result.results, [])
+  }
 })
 
 test('missing columns are rejected before writes', () => {

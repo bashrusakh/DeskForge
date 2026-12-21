@@ -1,22 +1,45 @@
-export type PeerPresence = 'unknown' | 'online' | 'offline'
+// The API classifies presence from the last HBBS registration snapshot and
+// returns it on each row. The UI only maps that value: it never infers
+// transport presence from HTTP activity (last_online_time) or a local window.
+export type PeerPresence = 'online' | 'offline' | 'unknown'
 
-export function peerInstant (seconds: number): string | null {
-  if (!Number.isSafeInteger(seconds) || seconds <= 0) return null
+const presenceValues = ['online', 'offline', 'unknown'] as const
+
+export function peerPresenceValue (value: unknown): PeerPresence {
+  return typeof value === 'string' && (presenceValues as readonly string[]).includes(value)
+    ? value as PeerPresence
+    : 'unknown'
+}
+
+const matchStateKeys = [
+  'PeerMatchStateUnreconciled',
+  'PeerMatchStateMatched',
+  'PeerMatchStateQuarantined',
+  'PeerMatchStateRegistrationGone',
+] as const
+
+export function peerMatchStateKey (value: number): string {
+  const key = Number.isInteger(value) ? matchStateKeys[value] : undefined
+  return key ?? 'DashboardUnknown'
+}
+
+export function peerInstant (seconds: number | null | undefined): string | null {
+  if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds <= 0) return null
   const date = new Date(seconds * 1000)
   return Number.isFinite(date.getTime()) ? date.toISOString().replace('T', ' ').replace('.000Z', ' UTC') : null
 }
 
-export function validPeerSnapshot (snapshot: number, window: number): boolean {
-  return peerInstant(snapshot) !== null && Number.isSafeInteger(window) && window > 0
+// The snapshot-age cue is informational: it describes how old the server's
+// presence snapshot is against the server-declared freshness window. It never
+// changes a row's server-provided presence; a missing value stays unknown.
+export function peerSnapshotAge (seconds: number | null, nowSeconds: number): number | null {
+  if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds <= 0) return null
+  if (!Number.isFinite(nowSeconds)) return null
+  return Math.max(0, Math.floor(nowSeconds) - seconds)
 }
 
-export function peerSnapshotStale (snapshot: number, window: number, elapsed: number): boolean {
-  return !validPeerSnapshot(snapshot, window) || !Number.isFinite(elapsed) || elapsed < 0 || elapsed >= window * 1000
-}
-
-export function peerPresence (heartbeat: number, snapshot: number, window: number, elapsed: number): PeerPresence {
-  if (peerSnapshotStale(snapshot, window, elapsed) || !peerInstant(heartbeat) || heartbeat > snapshot) return 'unknown'
-  // At the snapshot instant, a recent heartbeat is evidence of activity;
-  // never infer an offline transition from a stale row without polling.
-  return heartbeat > snapshot - window ? 'online' : 'offline'
+export function peerSnapshotStale (snapshot: number | null, windowSeconds: number | null, nowSeconds: number): boolean {
+  if (typeof windowSeconds !== 'number' || !Number.isSafeInteger(windowSeconds) || windowSeconds <= 0) return false
+  const age = peerSnapshotAge(snapshot, nowSeconds)
+  return age !== null && age >= windowSeconds
 }

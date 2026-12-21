@@ -1,6 +1,36 @@
 {
   "components": {
     "schemas": {
+      "admin.AccessIdForm": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "admin.AccessPolicyForm": {
+        "properties": {
+          "require_deployment": {
+            "type": "boolean"
+          },
+          "unassigned": {
+            "enum": [
+              "any",
+              "logged_in",
+              "admin_only"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "unassigned"
+        ],
+        "type": "object"
+      },
       "admin.AddressBookForm": {
         "properties": {
           "alias": {
@@ -292,6 +322,64 @@
         ],
         "type": "object"
       },
+      "admin.DeviceGroupGrantForm": {
+        "properties": {
+          "device_group_id": {
+            "type": "integer"
+          },
+          "grantee_id": {
+            "type": "integer"
+          },
+          "grantee_type": {
+            "enum": [
+              "user",
+              "group"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_group_id",
+          "grantee_id",
+          "grantee_type"
+        ],
+        "type": "object"
+      },
+      "admin.DeviceTokenCreateForm": {
+        "properties": {
+          "expires_at": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "type": "object"
+      },
+      "admin.DeviceTokenRevokeForm": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "admin.GithubBuildConfigForm": {
         "properties": {
           "payload_key": {
@@ -321,6 +409,47 @@
         "required": [
           "name"
         ],
+        "type": "object"
+      },
+      "admin.LicenseImportForm": {
+        "properties": {
+          "artifact": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact"
+        ],
+        "type": "object"
+      },
+      "admin.LicenseProfileForm": {
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          },
+          "profile": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "type": "object"
+      },
+      "admin.LicenseResetClockForm": {
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "admin.LicenseRevokeForm": {
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "admin.LoginLogIds": {
@@ -568,6 +697,20 @@
         ],
         "type": "object"
       },
+      "admin.PeerAssignForm": {
+        "properties": {
+          "group_id": {
+            "type": "integer"
+          },
+          "row_id": {
+            "type": "integer"
+          },
+          "user_id": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "admin.PeerBatchDeleteForm": {
         "properties": {
           "row_ids": {
@@ -620,6 +763,54 @@
         },
         "type": "object"
       },
+      "admin.PeerImportForm": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/admin.PeerImportRow"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "admin.PeerImportRow": {
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "cpu": {
+            "type": "string"
+          },
+          "group_id": {
+            "description": "GroupId is accepted for legacy CSV payloads and ignored: device-group\nassignment goes through the audited /peer/assign endpoint.",
+            "type": "integer"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "uuid": {
+            "description": "Uuid is accepted for legacy CSV payloads and ignored: the HBBS\nregistration identity is authoritative.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "admin.PeerShareRecordBatchDeleteForm": {
         "properties": {
           "ids": {
@@ -632,6 +823,53 @@
         "required": [
           "ids"
         ],
+        "type": "object"
+      },
+      "admin.PeerStatusForm": {
+        "properties": {
+          "row_id": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "admin.PeerUpdateForm": {
+        "properties": {
+          "alias": {
+            "description": "Alias is bounded by its 255-byte identifier column and Note by the\n512-byte note column: an overlong value is rejected, never truncated.",
+            "maxLength": 255,
+            "type": "string"
+          },
+          "cpu": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "string"
+          },
+          "note": {
+            "description": "Note is administrator-owned metadata. The pointer distinguishes an\nomitted field (keep) from an explicit empty string (clear).",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          },
+          "row_id": {
+            "type": "integer"
+          },
+          "username": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "admin.ProductSettingReset": {
@@ -692,6 +930,28 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "admin.ServerAuditId": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "admin.ServerAuditLogIds": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
         "type": "object"
       },
       "admin.ShareByWebClientForm": {
@@ -842,6 +1102,21 @@
           "group_id",
           "status",
           "username"
+        ],
+        "type": "object"
+      },
+      "admin.UserGroupRuleForm": {
+        "properties": {
+          "from_group_id": {
+            "type": "integer"
+          },
+          "to_group_id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_group_id",
+          "to_group_id"
         ],
         "type": "object"
       },
@@ -1163,6 +1438,10 @@
           "close_time": {
             "type": "integer"
           },
+          "conn_audit_ref": {
+            "description": "ConnAuditRef is the client reference tying a file event to a connection\nevent, empty when absent.",
+            "type": "string"
+          },
           "conn_id": {
             "type": "integer"
           },
@@ -1175,16 +1454,28 @@
           "from_peer": {
             "type": "string"
           },
+          "guid": {
+            "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled;\nclose/update matching ignores NULL rows so no GUID is attributed\nretroactively. size:32 keeps the index bound explicit for MySQL.",
+            "type": "string"
+          },
           "id": {
             "type": "integer"
           },
           "ip": {
             "type": "string"
           },
+          "nonce": {
+            "description": "Nonce is the client idempotency value, empty when the client sent none.",
+            "type": "string"
+          },
           "peer_id": {
             "type": "string"
           },
           "session_id": {
+            "type": "string"
+          },
+          "source": {
+            "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
             "type": "string"
           },
           "type": {
@@ -1227,6 +1518,10 @@
           "close_time": {
             "type": "integer"
           },
+          "conn_audit_ref": {
+            "description": "ConnAuditRef is the client reference tying a file event to a connection\nevent, empty when absent.",
+            "type": "string"
+          },
           "conn_id": {
             "type": "integer"
           },
@@ -1242,16 +1537,28 @@
           "from_peer": {
             "type": "string"
           },
+          "guid": {
+            "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled;\nclose/update matching ignores NULL rows so no GUID is attributed\nretroactively. size:32 keeps the index bound explicit for MySQL.",
+            "type": "string"
+          },
           "id": {
             "type": "integer"
           },
           "ip": {
             "type": "string"
           },
+          "nonce": {
+            "description": "Nonce is the client idempotency value, empty when the client sent none.",
+            "type": "string"
+          },
           "peer_id": {
             "type": "string"
           },
           "session_id": {
+            "type": "string"
+          },
+          "source": {
+            "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
             "type": "string"
           },
           "type": {
@@ -1268,6 +1575,14 @@
       },
       "model.AuditFile": {
         "properties": {
+          "conn_audit_ref": {
+            "description": "ConnAuditRef is the client reference tying this file event to a\nconnection event, empty when absent.",
+            "type": "string"
+          },
+          "conn_id": {
+            "description": "ConnId is the client connection id the stock client also sends with a\nfile event, 0 when the client sent none. It only disambiguates the\ndedup key; it is not a foreign key to an audit_conns row.",
+            "type": "integer"
+          },
           "created_at": {
             "type": "string"
           },
@@ -1277,10 +1592,15 @@
           "from_peer": {
             "type": "string"
           },
+          "guid": {
+            "description": "RegistrationGuid is the HBBS registration GUID this client report was\ncorrelated with at write time, canonical 32-character lower-case hex.\nIt is NULL for rows created before schema 290 and is never backfilled.",
+            "type": "string"
+          },
           "id": {
             "type": "integer"
           },
           "info": {
+            "description": "Stored values are bounded by the request layer (request/api\nAuditInfoMaxLen = 4096 bytes of file-list JSON, AuditPathMaxLen = 1024\nbytes). MySQL maps untagged strings to varchar(256) via\nDefaultStringSize, which strict mode rejects for legitimate rows, so\nthese two columns are text: 64 KiB on MySQL, plain text on PostgreSQL\nand unconstrained on SQLite. No default is declared because MySQL does\nnot accept a literal default on TEXT; every insert supplies the field.",
             "type": "string"
           },
           "ip": {
@@ -1289,6 +1609,10 @@
           "is_file": {
             "type": "boolean"
           },
+          "nonce": {
+            "description": "Nonce is the client idempotency value, empty when the client sent none.",
+            "type": "string"
+          },
           "num": {
             "type": "integer"
           },
@@ -1296,6 +1620,10 @@
             "type": "string"
           },
           "peer_id": {
+            "type": "string"
+          },
+          "source": {
+            "description": "Source records who reported the row. AuditSourceClient is a client\nclaim, not a server observation.",
             "type": "string"
           },
           "type": {
@@ -1514,6 +1842,69 @@
         },
         "type": "object"
       },
+      "model.DeviceApiTokenCreated": {
+        "properties": {
+          "secret": {
+            "type": "string"
+          },
+          "token": {
+            "$ref": "#/components/schemas/model.DeviceApiTokenSafe"
+          }
+        },
+        "type": "object"
+      },
+      "model.DeviceApiTokenSafe": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "created_by_user_id": {
+            "type": "integer"
+          },
+          "expires_at": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "last_used_at": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "type": "integer"
+          },
+          "scopes": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "model.DeviceApiTokenSafeList": {
+        "properties": {
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/model.DeviceApiTokenSafe"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "model.DeviceGroup": {
         "properties": {
           "created_at": {
@@ -1527,6 +1918,49 @@
           },
           "updated_at": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "model.DeviceGroupGrant": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "device_group_id": {
+            "type": "integer"
+          },
+          "grantee_id": {
+            "type": "integer"
+          },
+          "grantee_type": {
+            "$ref": "#/components/schemas/model.GranteeType"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "model.DeviceGroupGrantList": {
+        "properties": {
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/model.DeviceGroupGrant"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
           }
         },
         "type": "object"
@@ -1565,6 +1999,17 @@
           }
         },
         "type": "object"
+      },
+      "model.GranteeType": {
+        "enum": [
+          "user",
+          "group"
+        ],
+        "type": "string",
+        "x-enum-varnames": [
+          "GranteeTypeUser",
+          "GranteeTypeGroup"
+        ]
       },
       "model.Group": {
         "properties": {
@@ -1732,7 +2177,12 @@
       "model.Peer": {
         "properties": {
           "alias": {
+            "description": "Alias is the administrator display name. It is administrator-owned\nmetadata and is never written by client telemetry (sysinfo, heartbeat,\naudit) or by the HBBS projection.",
             "type": "string"
+          },
+          "assignment_state": {
+            "description": "AssignmentState is the assignment classification: none (no assigned\nuser), unverified (legacy login-derived owner, not a permission), or\nverified (administrable; set only by an explicit authoritative\naction). See the PeerAssignmentState values.",
+            "type": "integer"
           },
           "cpu": {
             "type": "string"
@@ -1743,11 +2193,31 @@
           "group_id": {
             "type": "integer"
           },
+          "guid": {
+            "description": "Guid is the derived HBBS registration GUID in canonical 32-character\nlower-case hex. It stays NULL until the projection reconciles the row.\nA pointer keeps NULL distinct from an empty string: SQLite, PostgreSQL\nand MySQL all allow multiple NULLs under a unique index but not multiple\nempty strings.",
+            "type": "string"
+          },
+          "hbbs_online": {
+            "description": "HbbsOnline is the registration's online state in the last complete\nHBBS registration snapshot. Combined with PresenceSnapshot.SyncedAt it\nis the device presence (see PeerPresenceAt), never API HTTP activity.",
+            "type": "boolean"
+          },
+          "hbbs_status": {
+            "description": "HbbsStatus is the registration's enabled/disabled status from the last\nconfirmed HBBS answer: 0 enabled, 1 disabled, NULL unknown. It is the\nHBBS status marker (never API HTTP activity) and uses the same 0/1\nvalues as the loopback peer command boundary. It is not a permission by\nitself. A client must treat the status as unknown when this value is\nNULL or HbbsStatusAt is 0 (see HbbsStatusKnown).",
+            "type": "integer"
+          },
+          "hbbs_status_at": {
+            "description": "HbbsStatusAt is the unix second when HbbsStatus was last confirmed: the\nsnapshot instant when the sync confirmed the registration status, or\nthe read-back instant of the admin status endpoint. 0 means never\nconfirmed; HbbsStatus is then NULL as well.",
+            "type": "integer"
+          },
           "hostname": {
             "type": "string"
           },
           "id": {
             "type": "string"
+          },
+          "last_hbbs_seen": {
+            "description": "LastHbbsSeen is the HBBS registration last_seen (unix seconds): when\nHBBS last accepted a registration from the device, 0 when unknown or\ngone. It is a derived diagnostic, not the freshness source.",
+            "type": "integer"
           },
           "last_online_ip": {
             "type": "string"
@@ -1755,10 +2225,33 @@
           "last_online_time": {
             "type": "integer"
           },
+          "last_sysinfo_at": {
+            "type": "integer"
+          },
+          "match_state": {
+            "description": "MatchState records the projection's reconciliation result for this row:\nunreconciled, matched, quarantined, or registration_gone. See the\nPeerMatchState values.",
+            "type": "integer"
+          },
           "memory": {
             "type": "string"
           },
+          "note": {
+            "description": "Note is free-form administrator metadata about the device, owned by the\nadministrator update contract only. Client telemetry and CSV import\nnever write it.",
+            "type": "string"
+          },
           "os": {
+            "type": "string"
+          },
+          "presence": {
+            "description": "Presence is the computed presence state of this row at the list\nsnapshot. It is not persisted; see the PeerPresence* values.",
+            "type": "string"
+          },
+          "presence_snapshot_at": {
+            "description": "PresenceSnapshotAt is the singleton HBBS snapshot time used to compute\nPresence. It is not persisted and is set by single-row responses (the\nadmin detail endpoint); list responses report the snapshot once at the\nlist level instead.",
+            "type": "integer"
+          },
+          "quarantine_reason": {
+            "description": "QuarantineReason is a short machine-readable reason when MatchState is\nPeerMatchStateQuarantined, and empty otherwise.",
             "type": "string"
           },
           "row_id": {
@@ -1803,6 +2296,69 @@
             "type": "integer"
           },
           "snapshot_at": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "model.ServerAudit": {
+        "properties": {
+          "action": {
+            "description": "Action is the server operation, for example peer_delete.",
+            "type": "string"
+          },
+          "context": {
+            "description": "Context is a bounded key=value summary built only from typed values.",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "CreatedAt and UpdatedAt are declared here instead of embedding\nTimeModel so created_at carries an index: the default list order and\nthe time-range filters use it.",
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "object_guid": {
+            "description": "ObjectGuid is the device registration GUID when the object is a device,\ncanonical 32-character lower-case hex. NULL when the object is not a\ndevice or its GUID was unknown at event time.",
+            "type": "string"
+          },
+          "object_id": {
+            "description": "ObjectId identifies the object at event time: a device id, account id\nor requested row number.",
+            "type": "string"
+          },
+          "operator_name": {
+            "description": "OperatorName is the acting account's username snapshot at event time.",
+            "type": "string"
+          },
+          "operator_user_id": {
+            "description": "OperatorUserId is the acting account id, 0 for a system action.",
+            "type": "integer"
+          },
+          "result": {
+            "description": "Result is one of the ServerAuditResult values.",
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "model.ServerAuditList": {
+        "properties": {
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/model.ServerAudit"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
             "type": "integer"
           },
           "total": {
@@ -2061,6 +2617,46 @@
         },
         "type": "object"
       },
+      "model.UserGroupRule": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "from_group_id": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "to_group_id": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "model.UserGroupRuleList": {
+        "properties": {
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/model.UserGroupRule"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "model.UserList": {
         "properties": {
           "list": {
@@ -2198,6 +2794,150 @@
           "password",
           "username"
         ],
+        "type": "object"
+      },
+      "service.APIMetrics": {
+        "properties": {
+          "banned_sources": {
+            "description": "BannedSources is the login-limiter ban count; omitted when the limiter\ndoes not exist. Only the count is exported, never an address.",
+            "type": "integer"
+          },
+          "body_limit_rejections": {
+            "type": "integer"
+          },
+          "database": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/service.DatabasePoolMetrics"
+              }
+            ],
+            "description": "Database is omitted when no database handle is available."
+          },
+          "rate_limit_denials": {
+            "items": {
+              "$ref": "#/components/schemas/service.RateLimitDenialMetric"
+            },
+            "type": "array"
+          },
+          "uptime_seconds": {
+            "description": "UptimeSeconds is omitted when the process start time is unknown: an\nunknown uptime must never be rendered as a measured zero.",
+            "type": "integer"
+          },
+          "version": {
+            "description": "Version is omitted when the version resource could not be read.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "service.AccessPolicyView": {
+        "properties": {
+          "configured": {
+            "description": "Configured is false while Unassigned is empty or unknown, which the\nevaluator treats as fail-closed.",
+            "type": "boolean"
+          },
+          "require_deployment": {
+            "description": "RequireDeployment gates only new registrations on a consumed device\ndeployment; enabling it does not cancel existing registrations.",
+            "type": "boolean"
+          },
+          "switch_bypass": {
+            "description": "SwitchBypass is read-only here: it stays disabled by decision.",
+            "type": "boolean"
+          },
+          "unassigned": {
+            "description": "Unassigned is the stored mode, empty when the row is absent.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "service.AccessReport": {
+        "properties": {
+          "configured": {
+            "description": "Configured is whether Unassigned is the stored valid mode.",
+            "type": "boolean"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/service.AccessReportCounts"
+          },
+          "must_login": {
+            "description": "MustLogin is the actual HBBS MUST_LOGIN switch: true is Y.",
+            "type": "boolean"
+          },
+          "unassigned": {
+            "description": "Unassigned is the stored mode, or the mode initialization would write\nwhen no valid mode is stored.",
+            "type": "string"
+          },
+          "unverified": {
+            "$ref": "#/components/schemas/service.AccessUnverifiedDeviceList"
+          }
+        },
+        "type": "object"
+      },
+      "service.AccessReportCounts": {
+        "properties": {
+          "assigned_unverified": {
+            "type": "integer"
+          },
+          "assigned_verified": {
+            "type": "integer"
+          },
+          "group_assigned": {
+            "type": "integer"
+          },
+          "hbbs_disabled": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "unassigned": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "service.AccessUnverifiedDevice": {
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "guid": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "row_id": {
+            "type": "integer"
+          },
+          "user_id": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "service.AccessUnverifiedDeviceList": {
+        "properties": {
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/service.AccessUnverifiedDevice"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "service.BuildHandoffAsset": {
@@ -2390,6 +3130,178 @@
         },
         "type": "object"
       },
+      "service.DatabasePoolMetrics": {
+        "properties": {
+          "idle": {
+            "type": "integer"
+          },
+          "in_use": {
+            "type": "integer"
+          },
+          "max_idle_closed": {
+            "type": "integer"
+          },
+          "max_idle_time_closed": {
+            "type": "integer"
+          },
+          "max_lifetime_closed": {
+            "type": "integer"
+          },
+          "max_open_connections": {
+            "type": "integer"
+          },
+          "open_connections": {
+            "type": "integer"
+          },
+          "wait_count": {
+            "type": "integer"
+          },
+          "wait_duration_ms": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "service.LicenseRelayCaps": {
+        "properties": {
+          "free_bandwidth_mbps": {
+            "type": "number"
+          },
+          "free_channels": {
+            "type": "integer"
+          },
+          "pro_bandwidth_mbps": {
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "service.LicenseStatus": {
+        "properties": {
+          "artifact_hash": {
+            "type": "string"
+          },
+          "denied_features": {
+            "description": "DeniedFeatures are the known features the effective entitlements do not\ninclude. It is empty with the profile off and lets the UI show what a\ndowngrade removed without inventing a marketing screen.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "enforced": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": "integer"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "grace_period_seconds": {
+            "type": "integer"
+          },
+          "grace_until": {
+            "type": "integer"
+          },
+          "imported_at": {
+            "type": "integer"
+          },
+          "issued_at": {
+            "type": "integer"
+          },
+          "last_seen_at": {
+            "type": "integer"
+          },
+          "license_id": {
+            "type": "string"
+          },
+          "not_before": {
+            "type": "integer"
+          },
+          "now": {
+            "type": "integer"
+          },
+          "over_quota": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "policy_version": {
+            "type": "string"
+          },
+          "pro": {
+            "type": "boolean"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "public_keys_configured": {
+            "type": "integer"
+          },
+          "quotas": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "relay_caps": {
+            "$ref": "#/components/schemas/service.LicenseRelayCaps"
+          },
+          "scope_identifier": {
+            "type": "string"
+          },
+          "scope_type": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "state_reason": {
+            "type": "string"
+          },
+          "usage": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Usage is the current usage of every quota that has an effective limit,\nand OverQuota names those already above it. Over-quota state blocks only\nnew operations: existing rows stay listable and manageable.",
+            "type": "object"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/service.LicenseWarning"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "service.LicenseWarning": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "days_left": {
+            "type": "integer"
+          },
+          "severity": {
+            "description": "info | warning | error",
+            "type": "string"
+          },
+          "threshold": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "service.MFAEnrollment": {
         "properties": {
           "proof": {
@@ -2400,6 +3312,89 @@
           },
           "secret": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "service.MetricsSnapshot": {
+        "properties": {
+          "api": {
+            "$ref": "#/components/schemas/service.APIMetrics"
+          },
+          "id_server": {
+            "$ref": "#/components/schemas/service.ServerMetrics"
+          },
+          "relay_server": {
+            "$ref": "#/components/schemas/service.ServerMetrics"
+          },
+          "timestamp": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "service.PeerAssignResult": {
+        "properties": {
+          "assignment_state": {
+            "type": "integer"
+          },
+          "group_id": {
+            "type": "integer"
+          },
+          "row_id": {
+            "type": "integer"
+          },
+          "user_id": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "service.PeerImportResult": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "service.RateLimitDenialMetric": {
+        "properties": {
+          "class": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "service.ServerMetrics": {
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "port": {
+            "type": "integer"
           }
         },
         "type": "object"
@@ -2436,6 +3431,612 @@
   },
   "openapi": "3.0.3",
   "paths": {
+    "/admin/access/device_group_grant/create": {
+      "post": {
+        "description": "Creates a grant of one device group to a user or a group after checking both objects exist and the triple is unique.",
+        "operationId": "AdminAccessDeviceGroupGrantCreate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.DeviceGroupGrantForm"
+              }
+            }
+          },
+          "description": "Grant payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.DeviceGroupGrant"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Create a device group grant",
+        "tags": [
+          "Access"
+        ]
+      }
+    },
+    "/admin/access/device_group_grant/delete": {
+      "post": {
+        "description": "Deletes one grant and records an audit entry.",
+        "operationId": "AdminAccessDeviceGroupGrantDelete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.AccessIdForm"
+              }
+            }
+          },
+          "description": "Grant id",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete a device group grant",
+        "tags": [
+          "Access"
+        ]
+      }
+    },
+    "/admin/access/device_group_grant/list": {
+      "get": {
+        "description": "One page of grants, optionally filtered by device_group_id, grantee_type or grantee_id.",
+        "operationId": "AdminAccessDeviceGroupGrantList",
+        "parameters": [
+          {
+            "description": "Page number",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page (max 100)",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Device group ID",
+            "in": "query",
+            "name": "device_group_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Grantee type: user or group",
+            "in": "query",
+            "name": "grantee_type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Grantee user or group ID",
+            "in": "query",
+            "name": "grantee_id",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.DeviceGroupGrantList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List device group grants",
+        "tags": [
+          "Access"
+        ]
+      }
+    },
+    "/admin/access/policy": {
+      "get": {
+        "description": "Returns the singleton unassigned-device mode, the read-only switch bypass flag, the new-registration deployment gate and whether the stored mode is valid.",
+        "operationId": "AdminAccessPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.AccessPolicyView"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Get the access policy",
+        "tags": [
+          "Access"
+        ]
+      },
+      "post": {
+        "description": "Updates AccessPolicy.Unassigned after validating any, logged_in or admin_only, and RequireDeployment when the optional boolean is present. RequireDeployment gates only new registrations; enabling it does not cancel existing ones. switch_bypass stays read-only.",
+        "operationId": "AdminAccessPolicyUpdate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.AccessPolicyForm"
+              }
+            }
+          },
+          "description": "Access policy payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Update the access policy",
+        "tags": [
+          "Access"
+        ]
+      }
+    },
+    "/admin/access/policy/reset": {
+      "post": {
+        "description": "Re-derives AccessPolicy.Unassigned from the CURRENT HBBS MUST_LOGIN value (Y -\u003e logged_in, N -\u003e any) and audits the change like POST /policy. Startup initialization stays one-way; this is the explicit reset-to-inheritance path. MUST_LOGIN remains HBBS's outer anonymous gate: the unassigned policy applies after it and can only be stricter. HBBS unreachable is 503.",
+        "operationId": "AdminAccessPolicyReset",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.AccessPolicyView"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "HBBS MUST_LOGIN is unavailable"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Reset the unassigned mode from HBBS MUST_LOGIN",
+        "tags": [
+          "Access"
+        ]
+      }
+    },
+    "/admin/access/report": {
+      "get": {
+        "description": "Reports the actual HBBS MUST_LOGIN value, the current or would-be unassigned mode, matched-device counts and a bounded list of assigned-unverified devices with their before/after access consequence. HBBS unreachable is 503.",
+        "operationId": "AdminAccessReport",
+        "parameters": [
+          {
+            "description": "Unverified list page",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Unverified list page size (max 100)",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.AccessReport"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "HBBS MUST_LOGIN is unavailable"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Pre-activation access report",
+        "tags": [
+          "Access"
+        ]
+      }
+    },
+    "/admin/access/user_group_rule/create": {
+      "post": {
+        "description": "Creates a directional group-to-group rule after checking both groups exist and the pair is unique. A self pair is the intra-group rule.",
+        "operationId": "AdminAccessUserGroupRuleCreate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.UserGroupRuleForm"
+              }
+            }
+          },
+          "description": "Rule payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.UserGroupRule"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Create a user group rule",
+        "tags": [
+          "Access"
+        ]
+      }
+    },
+    "/admin/access/user_group_rule/delete": {
+      "post": {
+        "description": "Deletes one directional rule and records an audit entry.",
+        "operationId": "AdminAccessUserGroupRuleDelete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.AccessIdForm"
+              }
+            }
+          },
+          "description": "Rule id",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete a user group rule",
+        "tags": [
+          "Access"
+        ]
+      }
+    },
+    "/admin/access/user_group_rule/list": {
+      "get": {
+        "description": "One page of directional rules, optionally filtered by from_group_id or to_group_id.",
+        "operationId": "AdminAccessUserGroupRuleList",
+        "parameters": [
+          {
+            "description": "Page number",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page (max 100)",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Source group ID",
+            "in": "query",
+            "name": "from_group_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Target group ID",
+            "in": "query",
+            "name": "to_group_id",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.UserGroupRuleList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List user group rules",
+        "tags": [
+          "Access"
+        ]
+      }
+    },
     "/admin/address_book/batchCreate": {
       "post": {
         "operationId": "AdminAddressBookBatchCreate",
@@ -3552,6 +5153,22 @@
             }
           },
           {
+            "description": "Exact registration GUID filter for audit connections",
+            "in": "query",
+            "name": "guid",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact reporter source filter (client) for audit connections",
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Inclusive creation time (RFC3339)",
             "in": "query",
             "name": "created_from",
@@ -3754,6 +5371,22 @@
             "description": "Source peer ID substring filter for audit file records",
             "in": "query",
             "name": "from_peer",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact registration GUID filter for audit file records",
+            "in": "query",
+            "name": "guid",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact reporter source filter (client) for audit file records",
+            "in": "query",
+            "name": "source",
             "schema": {
               "type": "string"
             }
@@ -5565,6 +7198,183 @@
         ]
       }
     },
+    "/admin/device_token/create": {
+      "post": {
+        "description": "Creates one token with canonical scopes and an optional future Unix expiry (a passed or exactly-now expiry is rejected). The response contains the plaintext secret exactly once; only its SHA-256 hash is stored. The creation is audited.",
+        "operationId": "AdminDeviceTokenCreate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.DeviceTokenCreateForm"
+              }
+            }
+          },
+          "description": "Device token payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.DeviceApiTokenCreated"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Create a device API token",
+        "tags": [
+          "DeviceToken"
+        ]
+      }
+    },
+    "/admin/device_token/list": {
+      "get": {
+        "description": "One page of token metadata, newest first. The stored hash and the secret are never returned.",
+        "operationId": "AdminDeviceTokenList",
+        "parameters": [
+          {
+            "description": "Page number",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page (max 100)",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.DeviceApiTokenSafeList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List device API tokens",
+        "tags": [
+          "DeviceToken"
+        ]
+      }
+    },
+    "/admin/device_token/revoke": {
+      "post": {
+        "description": "Marks one token revoked and audits the change. Revoking an already revoked token is an idempotent success.",
+        "operationId": "AdminDeviceTokenRevoke",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.DeviceTokenRevokeForm"
+              }
+            }
+          },
+          "description": "Token id",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Revoke a device API token",
+        "tags": [
+          "DeviceToken"
+        ]
+      }
+    },
     "/admin/file/upload": {
       "post": {
         "operationId": "AdminFileUpload",
@@ -6440,6 +8250,339 @@
         ]
       }
     },
+    "/admin/license/import": {
+      "post": {
+        "description": "Admin-only import of a signed offline license file. Only payload-derived fields and the payload hash are stored; the file and signature are discarded.",
+        "operationId": "AdminLicenseImport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.LicenseImportForm"
+              }
+            }
+          },
+          "description": "Signed license artifact",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.LicenseStatus"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Import an offline license",
+        "tags": [
+          "ADMIN"
+        ]
+      }
+    },
+    "/admin/license/profile": {
+      "post": {
+        "description": "Admin-only activation profile change. \"off\" preserves existing behavior; \"self_hosted\" and \"cloud\" enforce the imported license and require confirmation.",
+        "operationId": "AdminLicenseProfile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.LicenseProfileForm"
+              }
+            }
+          },
+          "description": "Activation profile",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.LicenseStatus"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Set the activation profile",
+        "tags": [
+          "ADMIN"
+        ]
+      }
+    },
+    "/admin/license/reset-clock": {
+      "post": {
+        "description": "Admin-only recovery from a forward clock error. Requires confirmation; lowers only the watermark and recomputes the state.",
+        "operationId": "AdminLicenseResetClock",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.LicenseResetClockForm"
+              }
+            }
+          },
+          "description": "Clock reset confirmation",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.LicenseStatus"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Reset the license clock watermark",
+        "tags": [
+          "ADMIN"
+        ]
+      }
+    },
+    "/admin/license/revoke": {
+      "post": {
+        "description": "Admin-only local revocation. Effective state becomes \"revoked\" and no commercial feature is granted until a new license is imported.",
+        "operationId": "AdminLicenseRevoke",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.LicenseRevokeForm"
+              }
+            }
+          },
+          "description": "Revocation confirmation",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.LicenseStatus"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Revoke the applied license",
+        "tags": [
+          "ADMIN"
+        ]
+      }
+    },
+    "/admin/license/status": {
+      "get": {
+        "description": "Admin-only secret-free license status. Commercial mode is opt-in; profile \"off\" preserves an unrestricted installation.",
+        "operationId": "AdminLicenseStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.LicenseStatus"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Commercial license status",
+        "tags": [
+          "ADMIN"
+        ]
+      }
+    },
     "/admin/login": {
       "post": {
         "description": "Returns a session when no factor is required, or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof. Complete at /admin/login/2fa.",
@@ -6807,6 +8950,65 @@
         "summary": "Log out of the admin panel",
         "tags": [
           "Auth"
+        ]
+      }
+    },
+    "/admin/metrics": {
+      "get": {
+        "description": "Admin-only observability snapshot: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.",
+        "operationId": "AdminMetrics",
+        "parameters": [
+          {
+            "description": "Response format: json (default) or prometheus",
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.MetricsSnapshot"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Get protection and server metrics",
+        "tags": [
+          "Dashboard"
         ]
       }
     },
@@ -7852,7 +10054,7 @@
               }
             }
           },
-          "description": "Personal peer ID batch deletion payload",
+          "description": "Personal device session revocation payload",
           "required": true,
           "x-originalParamName": "body"
         },
@@ -7899,7 +10101,7 @@
               }
             }
           },
-          "description": "Personal peer deletion form payload",
+          "description": "Personal device session revocation payload",
           "required": true,
           "x-originalParamName": "body"
         },
@@ -7964,7 +10166,7 @@
             }
           },
           {
-            "description": "Heartbeat status: online, offline, unknown",
+            "description": "HBBS presence state: online, offline, unknown",
             "in": "query",
             "name": "presence",
             "schema": {
@@ -9188,6 +11390,65 @@
         ]
       }
     },
+    "/admin/peer/assign": {
+      "post": {
+        "operationId": "AdminPeerAssign",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.PeerAssignForm"
+              }
+            }
+          },
+          "description": "Peer assignment form payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.PeerAssignResult"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "tags": [
+          ""
+        ]
+      }
+    },
     "/admin/peer/batchDelete": {
       "post": {
         "operationId": "AdminPeerBatchDelete",
@@ -9237,6 +11498,7 @@
     },
     "/admin/peer/create": {
       "post": {
+        "description": "Deprecated: update-only alias of /admin/peer/import for one existing HBBS registration. Never creates an HBBS registration or device identity (the derived projection of a known registration may be created); row_id, uuid and group_id are ignored and empty form fields clear their column.",
         "operationId": "AdminPeerCreate",
         "requestBody": {
           "content": {
@@ -9262,7 +11524,7 @@
                     {
                       "properties": {
                         "data": {
-                          "$ref": "#/components/schemas/model.Peer"
+                          "$ref": "#/components/schemas/service.PeerImportResult"
                         }
                       },
                       "type": "object"
@@ -9399,6 +11661,78 @@
         ]
       }
     },
+    "/admin/peer/import": {
+      "post": {
+        "operationId": "AdminPeerImport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.PeerImportForm"
+              }
+            }
+          },
+          "description": "Peer import payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "items": {
+                            "$ref": "#/components/schemas/service.PeerImportResult"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "HBBS registration lookup is unavailable or the read deadline expired"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "tags": [
+          ""
+        ]
+      }
+    },
     "/admin/peer/list": {
       "get": {
         "operationId": "AdminPeerList",
@@ -9428,7 +11762,7 @@
             }
           },
           {
-            "description": "Heartbeat status: online, offline, unknown",
+            "description": "HBBS presence state: online, offline, unknown",
             "in": "query",
             "name": "presence",
             "schema": {
@@ -9479,6 +11813,22 @@
             "description": "Device group ID; 0 means ungrouped",
             "in": "query",
             "name": "group_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Projection match state: 0 unreconciled, 1 matched, 2 quarantined, 3 registration_gone (HBBS no longer has the registration)",
+            "in": "query",
+            "name": "match_state",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Assignment state: 0 none, 1 unverified legacy assignment (not a permission), 2 verified",
+            "in": "query",
+            "name": "assignment_state",
             "schema": {
               "type": "integer"
             }
@@ -9613,6 +11963,53 @@
         ]
       }
     },
+    "/admin/peer/status": {
+      "post": {
+        "operationId": "AdminPeerStatus",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.PeerStatusForm"
+              }
+            }
+          },
+          "description": "Peer status form payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "tags": [
+          ""
+        ]
+      }
+    },
     "/admin/peer/update": {
       "post": {
         "operationId": "AdminPeerUpdate",
@@ -9620,7 +12017,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/admin.PeerForm"
+                "$ref": "#/components/schemas/admin.PeerUpdateForm"
               }
             }
           },
@@ -9996,6 +12393,235 @@
         "summary": "Send a server command",
         "tags": [
           "Rustdesk"
+        ]
+      }
+    },
+    "/admin/server_audit/batchDelete": {
+      "post": {
+        "description": "Permanently removes the given audit rows; unknown ids are ignored. Deletion is the retention mechanism. The deletion itself is not audited.",
+        "operationId": "AdminServerAuditBatchDelete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.ServerAuditLogIds"
+              }
+            }
+          },
+          "description": "Server audit row ids to delete",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete server-observed audit events",
+        "tags": [
+          "ServerAudit"
+        ]
+      }
+    },
+    "/admin/server_audit/delete": {
+      "post": {
+        "description": "Permanently removes one audit row. Deletion is the retention mechanism: audit history is kept until an administrator deletes it. The deletion itself is not audited.",
+        "operationId": "AdminServerAuditDelete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.ServerAuditId"
+              }
+            }
+          },
+          "description": "Server audit row to delete",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete one server-observed audit event",
+        "tags": [
+          "ServerAudit"
+        ]
+      }
+    },
+    "/admin/server_audit/list": {
+      "get": {
+        "description": "Admin-only history of actions a trusted server process performed, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is the only retention mechanism; there is no personal list or export.",
+        "operationId": "AdminServerAuditList",
+        "parameters": [
+          {
+            "description": "Page number",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exact operator account id; 0 selects system actions",
+            "in": "query",
+            "name": "operator_user_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exact action, for example peer_delete",
+            "in": "query",
+            "name": "action",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact object registration GUID",
+            "in": "query",
+            "name": "object_guid",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Object id substring",
+            "in": "query",
+            "name": "object_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact result: success, failure, unknown, partial",
+            "in": "query",
+            "name": "result",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_to",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at sort direction: asc, desc (default desc)",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.ServerAuditList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List server-observed audit events",
+        "tags": [
+          "ServerAudit"
         ]
       }
     },

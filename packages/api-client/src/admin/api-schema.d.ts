@@ -4,6 +4,190 @@
  */
 
 export interface paths {
+    "/admin/access/device_group_grant/create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a device group grant
+         * @description Creates a grant of one device group to a user or a group after checking both objects exist and the triple is unique.
+         */
+        post: operations["AdminAccessDeviceGroupGrantCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/device_group_grant/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete a device group grant
+         * @description Deletes one grant and records an audit entry.
+         */
+        post: operations["AdminAccessDeviceGroupGrantDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/device_group_grant/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List device group grants
+         * @description One page of grants, optionally filtered by device_group_id, grantee_type or grantee_id.
+         */
+        get: operations["AdminAccessDeviceGroupGrantList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the access policy
+         * @description Returns the singleton unassigned-device mode, the read-only switch bypass flag, the new-registration deployment gate and whether the stored mode is valid.
+         */
+        get: operations["AdminAccessPolicy"];
+        put?: never;
+        /**
+         * Update the access policy
+         * @description Updates AccessPolicy.Unassigned after validating any, logged_in or admin_only, and RequireDeployment when the optional boolean is present. RequireDeployment gates only new registrations; enabling it does not cancel existing ones. switch_bypass stays read-only.
+         */
+        post: operations["AdminAccessPolicyUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/policy/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset the unassigned mode from HBBS MUST_LOGIN
+         * @description Re-derives AccessPolicy.Unassigned from the CURRENT HBBS MUST_LOGIN value (Y -> logged_in, N -> any) and audits the change like POST /policy. Startup initialization stays one-way; this is the explicit reset-to-inheritance path. MUST_LOGIN remains HBBS's outer anonymous gate: the unassigned policy applies after it and can only be stricter. HBBS unreachable is 503.
+         */
+        post: operations["AdminAccessPolicyReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pre-activation access report
+         * @description Reports the actual HBBS MUST_LOGIN value, the current or would-be unassigned mode, matched-device counts and a bounded list of assigned-unverified devices with their before/after access consequence. HBBS unreachable is 503.
+         */
+        get: operations["AdminAccessReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/user_group_rule/create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a user group rule
+         * @description Creates a directional group-to-group rule after checking both groups exist and the pair is unique. A self pair is the intra-group rule.
+         */
+        post: operations["AdminAccessUserGroupRuleCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/user_group_rule/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete a user group rule
+         * @description Deletes one directional rule and records an audit entry.
+         */
+        post: operations["AdminAccessUserGroupRuleDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/user_group_rule/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List user group rules
+         * @description One page of directional rules, optionally filtered by from_group_id or to_group_id.
+         */
+        get: operations["AdminAccessUserGroupRuleList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/address_book/batchCreate": {
         parameters: {
             query?: never;
@@ -959,6 +1143,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/device_token/create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a device API token
+         * @description Creates one token with canonical scopes and an optional future Unix expiry (a passed or exactly-now expiry is rejected). The response contains the plaintext secret exactly once; only its SHA-256 hash is stored. The creation is audited.
+         */
+        post: operations["AdminDeviceTokenCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/device_token/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List device API tokens
+         * @description One page of token metadata, newest first. The stored hash and the secret are never returned.
+         */
+        get: operations["AdminDeviceTokenList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/device_token/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a device API token
+         * @description Marks one token revoked and audits the change. Revoking an already revoked token is an idempotent success.
+         */
+        post: operations["AdminDeviceTokenRevoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/file/upload": {
         parameters: {
             query?: never;
@@ -1215,6 +1459,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/license/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import an offline license
+         * @description Admin-only import of a signed offline license file. Only payload-derived fields and the payload hash are stored; the file and signature are discarded.
+         */
+        post: operations["AdminLicenseImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/license/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set the activation profile
+         * @description Admin-only activation profile change. "off" preserves existing behavior; "self_hosted" and "cloud" enforce the imported license and require confirmation.
+         */
+        post: operations["AdminLicenseProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/license/reset-clock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset the license clock watermark
+         * @description Admin-only recovery from a forward clock error. Requires confirmation; lowers only the watermark and recomputes the state.
+         */
+        post: operations["AdminLicenseResetClock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/license/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke the applied license
+         * @description Admin-only local revocation. Effective state becomes "revoked" and no commercial feature is granted until a new license is imported.
+         */
+        post: operations["AdminLicenseRevoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/license/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Commercial license status
+         * @description Admin-only secret-free license status. Commercial mode is opt-in; profile "off" preserves an unrestricted installation.
+         */
+        get: operations["AdminLicenseStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/login": {
         parameters: {
             query?: never;
@@ -1337,6 +1681,26 @@ export interface paths {
          * @description Clears the supplied admin access token when it identifies a current user; the route is registered before the admin authentication middleware.
          */
         post: operations["AdminLogout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get protection and server metrics
+         * @description Admin-only observability snapshot: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.
+         */
+        get: operations["AdminMetrics"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2040,6 +2404,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/peer/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AdminPeerAssign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/peer/batchDelete": {
         parameters: {
             query?: never;
@@ -2065,6 +2445,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Deprecated: update-only alias of /admin/peer/import for one existing HBBS registration. Never creates an HBBS registration or device identity (the derived projection of a known registration may be created); row_id, uuid and group_id are ignored and empty form fields clear their column. */
         post: operations["AdminPeerCreate"];
         delete?: never;
         options?: never;
@@ -2104,6 +2485,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/peer/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AdminPeerImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/peer/list": {
         parameters: {
             query?: never;
@@ -2134,6 +2531,22 @@ export interface paths {
          * @description Authenticated peer version lookup used by the admin panel.
          */
         post: operations["AdminPeerSimpleData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/peer/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AdminPeerStatus"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2261,6 +2674,66 @@ export interface paths {
          * @description Admin-only command execution against the selected ID or relay server.
          */
         post: operations["AdminRustdeskSendCmd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/server_audit/batchDelete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete server-observed audit events
+         * @description Permanently removes the given audit rows; unknown ids are ignored. Deletion is the retention mechanism. The deletion itself is not audited.
+         */
+        post: operations["AdminServerAuditBatchDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/server_audit/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete one server-observed audit event
+         * @description Permanently removes one audit row. Deletion is the retention mechanism: audit history is kept until an administrator deletes it. The deletion itself is not audited.
+         */
+        post: operations["AdminServerAuditDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/server_audit/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List server-observed audit events
+         * @description Admin-only history of actions a trusted server process performed, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is the only retention mechanism; there is no personal list or export.
+         */
+        get: operations["AdminServerAuditList"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2767,6 +3240,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        "admin.AccessIdForm": {
+            id: number;
+        };
+        "admin.AccessPolicyForm": {
+            require_deployment?: boolean;
+            /** @enum {string} */
+            unassigned: "any" | "logged_in" | "admin_only";
+        };
         "admin.AddressBookForm": {
             alias?: string;
             collection_id?: number;
@@ -2851,6 +3332,20 @@ export interface components {
             id?: number;
             name: string;
         };
+        "admin.DeviceGroupGrantForm": {
+            device_group_id: number;
+            grantee_id: number;
+            /** @enum {string} */
+            grantee_type: "user" | "group";
+        };
+        "admin.DeviceTokenCreateForm": {
+            expires_at?: number;
+            name: string;
+            scopes: string[];
+        };
+        "admin.DeviceTokenRevokeForm": {
+            id: number;
+        };
         "admin.GithubBuildConfigForm": {
             payload_key?: string;
             repo?: string;
@@ -2860,6 +3355,19 @@ export interface components {
             id?: number;
             name: string;
             type?: number;
+        };
+        "admin.LicenseImportForm": {
+            artifact: string;
+        };
+        "admin.LicenseProfileForm": {
+            confirm?: boolean;
+            profile: string;
+        };
+        "admin.LicenseResetClockForm": {
+            confirm?: boolean;
+        };
+        "admin.LicenseRevokeForm": {
+            confirm?: boolean;
         };
         "admin.LoginLogIds": {
             ids: number[];
@@ -2943,6 +3451,11 @@ export interface components {
             pkce_method?: "S256" | "plain";
             scopes?: string;
         };
+        "admin.PeerAssignForm": {
+            group_id?: number;
+            row_id?: number;
+            user_id?: number;
+        };
         "admin.PeerBatchDeleteForm": {
             row_ids: number[];
         };
@@ -2959,8 +3472,54 @@ export interface components {
             uuid?: string;
             version?: string;
         };
+        "admin.PeerImportForm": {
+            rows?: components["schemas"]["admin.PeerImportRow"][];
+        };
+        "admin.PeerImportRow": {
+            alias?: string;
+            cpu?: string;
+            /**
+             * @description GroupId is accepted for legacy CSV payloads and ignored: device-group
+             *     assignment goes through the audited /peer/assign endpoint.
+             */
+            group_id?: number;
+            hostname?: string;
+            id?: string;
+            memory?: string;
+            os?: string;
+            username?: string;
+            /**
+             * @description Uuid is accepted for legacy CSV payloads and ignored: the HBBS
+             *     registration identity is authoritative.
+             */
+            uuid?: string;
+            version?: string;
+        };
         "admin.PeerShareRecordBatchDeleteForm": {
             ids: number[];
+        };
+        "admin.PeerStatusForm": {
+            row_id?: number;
+            status?: number;
+        };
+        "admin.PeerUpdateForm": {
+            /**
+             * @description Alias is bounded by its 255-byte identifier column and Note by the
+             *     512-byte note column: an overlong value is rejected, never truncated.
+             */
+            alias?: string;
+            cpu?: string;
+            hostname?: string;
+            memory?: string;
+            /**
+             * @description Note is administrator-owned metadata. The pointer distinguishes an
+             *     omitted field (keep) from an explicit empty string (clear).
+             */
+            note?: string;
+            os?: string;
+            row_id?: number;
+            username?: string;
+            version?: string;
         };
         "admin.ProductSettingReset": {
             name?: string;
@@ -2980,6 +3539,12 @@ export interface components {
             cmd?: string;
             option?: string;
             target?: string;
+        };
+        "admin.ServerAuditId": {
+            id?: number;
+        };
+        "admin.ServerAuditLogIds": {
+            ids: number[];
         };
         "admin.ShareByWebClientForm": {
             /**
@@ -3029,6 +3594,10 @@ export interface components {
             remark?: string;
             status: components["schemas"]["model.StatusCode"];
             username: string;
+        };
+        "admin.UserGroupRuleForm": {
+            from_group_id: number;
+            to_group_id: number;
         };
         "admin.UserOauthItem": {
             op?: string;
@@ -3133,14 +3702,34 @@ export interface components {
         "model.AuditConn": {
             action?: string;
             close_time?: number;
+            /**
+             * @description ConnAuditRef is the client reference tying a file event to a connection
+             *     event, empty when absent.
+             */
+            conn_audit_ref?: string;
             conn_id?: number;
             created_at?: string;
             from_name?: string;
             from_peer?: string;
+            /**
+             * @description RegistrationGuid is the HBBS registration GUID this client report was
+             *     correlated with at write time, canonical 32-character lower-case hex.
+             *     It is NULL for rows created before schema 290 and is never backfilled;
+             *     close/update matching ignores NULL rows so no GUID is attributed
+             *     retroactively. size:32 keeps the index bound explicit for MySQL.
+             */
+            guid?: string;
             id?: number;
             ip?: string;
+            /** @description Nonce is the client idempotency value, empty when the client sent none. */
+            nonce?: string;
             peer_id?: string;
             session_id?: string;
+            /**
+             * @description Source records who reported the row. AuditSourceClient is a client
+             *     claim, not a server observation.
+             */
+            source?: string;
             type?: number;
             updated_at?: string;
             uuid?: string;
@@ -3154,30 +3743,83 @@ export interface components {
         "model.AuditConnHistoryRow": {
             action?: string;
             close_time?: number;
+            /**
+             * @description ConnAuditRef is the client reference tying a file event to a connection
+             *     event, empty when absent.
+             */
+            conn_audit_ref?: string;
             conn_id?: number;
             created_at?: string;
             created_at_unix?: number;
             from_name?: string;
             from_peer?: string;
+            /**
+             * @description RegistrationGuid is the HBBS registration GUID this client report was
+             *     correlated with at write time, canonical 32-character lower-case hex.
+             *     It is NULL for rows created before schema 290 and is never backfilled;
+             *     close/update matching ignores NULL rows so no GUID is attributed
+             *     retroactively. size:32 keeps the index bound explicit for MySQL.
+             */
+            guid?: string;
             id?: number;
             ip?: string;
+            /** @description Nonce is the client idempotency value, empty when the client sent none. */
+            nonce?: string;
             peer_id?: string;
             session_id?: string;
+            /**
+             * @description Source records who reported the row. AuditSourceClient is a client
+             *     claim, not a server observation.
+             */
+            source?: string;
             type?: number;
             updated_at?: string;
             uuid?: string;
         };
         "model.AuditFile": {
+            /**
+             * @description ConnAuditRef is the client reference tying this file event to a
+             *     connection event, empty when absent.
+             */
+            conn_audit_ref?: string;
+            /**
+             * @description ConnId is the client connection id the stock client also sends with a
+             *     file event, 0 when the client sent none. It only disambiguates the
+             *     dedup key; it is not a foreign key to an audit_conns row.
+             */
+            conn_id?: number;
             created_at?: string;
             from_name?: string;
             from_peer?: string;
+            /**
+             * @description RegistrationGuid is the HBBS registration GUID this client report was
+             *     correlated with at write time, canonical 32-character lower-case hex.
+             *     It is NULL for rows created before schema 290 and is never backfilled.
+             */
+            guid?: string;
             id?: number;
+            /**
+             * @description Stored values are bounded by the request layer (request/api
+             *     AuditInfoMaxLen = 4096 bytes of file-list JSON, AuditPathMaxLen = 1024
+             *     bytes). MySQL maps untagged strings to varchar(256) via
+             *     DefaultStringSize, which strict mode rejects for legitimate rows, so
+             *     these two columns are text: 64 KiB on MySQL, plain text on PostgreSQL
+             *     and unconstrained on SQLite. No default is declared because MySQL does
+             *     not accept a literal default on TEXT; every insert supplies the field.
+             */
             info?: string;
             ip?: string;
             is_file?: boolean;
+            /** @description Nonce is the client idempotency value, empty when the client sent none. */
+            nonce?: string;
             num?: number;
             path?: string;
             peer_id?: string;
+            /**
+             * @description Source records who reported the row. AuditSourceClient is a client
+             *     claim, not a server observation.
+             */
+            source?: string;
             type?: number;
             updated_at?: string;
             uuid?: string;
@@ -3249,11 +3891,46 @@ export interface components {
             page_size?: number;
             total?: number;
         };
+        "model.DeviceApiTokenCreated": {
+            secret?: string;
+            token?: components["schemas"]["model.DeviceApiTokenSafe"];
+        };
+        "model.DeviceApiTokenSafe": {
+            created_at?: string;
+            created_by_user_id?: number;
+            expires_at?: number;
+            id?: number;
+            last_used_at?: number;
+            name?: string;
+            revoked_at?: number;
+            scopes?: string;
+            updated_at?: string;
+        };
+        "model.DeviceApiTokenSafeList": {
+            list?: components["schemas"]["model.DeviceApiTokenSafe"][];
+            page?: number;
+            page_size?: number;
+            total?: number;
+        };
         "model.DeviceGroup": {
             created_at?: string;
             id?: number;
             name?: string;
             updated_at?: string;
+        };
+        "model.DeviceGroupGrant": {
+            created_at?: string;
+            device_group_id?: number;
+            grantee_id?: number;
+            grantee_type?: components["schemas"]["model.GranteeType"];
+            id?: number;
+            updated_at?: string;
+        };
+        "model.DeviceGroupGrantList": {
+            list?: components["schemas"]["model.DeviceGroupGrant"][];
+            page?: number;
+            page_size?: number;
+            total?: number;
         };
         "model.GithubBuildConfigSafe": {
             created_at?: string;
@@ -3267,6 +3944,8 @@ export interface components {
             workflow_ref_status?: string;
             workflow_ref_trust_status?: string;
         };
+        /** @enum {string} */
+        "model.GranteeType": "user" | "group";
         "model.Group": {
             created_at?: string;
             id?: number;
@@ -3324,16 +4003,94 @@ export interface components {
             total?: number;
         };
         "model.Peer": {
+            /**
+             * @description Alias is the administrator display name. It is administrator-owned
+             *     metadata and is never written by client telemetry (sysinfo, heartbeat,
+             *     audit) or by the HBBS projection.
+             */
             alias?: string;
+            /**
+             * @description AssignmentState is the assignment classification: none (no assigned
+             *     user), unverified (legacy login-derived owner, not a permission), or
+             *     verified (administrable; set only by an explicit authoritative
+             *     action). See the PeerAssignmentState values.
+             */
+            assignment_state?: number;
             cpu?: string;
             created_at?: string;
             group_id?: number;
+            /**
+             * @description Guid is the derived HBBS registration GUID in canonical 32-character
+             *     lower-case hex. It stays NULL until the projection reconciles the row.
+             *     A pointer keeps NULL distinct from an empty string: SQLite, PostgreSQL
+             *     and MySQL all allow multiple NULLs under a unique index but not multiple
+             *     empty strings.
+             */
+            guid?: string;
+            /**
+             * @description HbbsOnline is the registration's online state in the last complete
+             *     HBBS registration snapshot. Combined with PresenceSnapshot.SyncedAt it
+             *     is the device presence (see PeerPresenceAt), never API HTTP activity.
+             */
+            hbbs_online?: boolean;
+            /**
+             * @description HbbsStatus is the registration's enabled/disabled status from the last
+             *     confirmed HBBS answer: 0 enabled, 1 disabled, NULL unknown. It is the
+             *     HBBS status marker (never API HTTP activity) and uses the same 0/1
+             *     values as the loopback peer command boundary. It is not a permission by
+             *     itself. A client must treat the status as unknown when this value is
+             *     NULL or HbbsStatusAt is 0 (see HbbsStatusKnown).
+             */
+            hbbs_status?: number;
+            /**
+             * @description HbbsStatusAt is the unix second when HbbsStatus was last confirmed: the
+             *     snapshot instant when the sync confirmed the registration status, or
+             *     the read-back instant of the admin status endpoint. 0 means never
+             *     confirmed; HbbsStatus is then NULL as well.
+             */
+            hbbs_status_at?: number;
             hostname?: string;
             id?: string;
+            /**
+             * @description LastHbbsSeen is the HBBS registration last_seen (unix seconds): when
+             *     HBBS last accepted a registration from the device, 0 when unknown or
+             *     gone. It is a derived diagnostic, not the freshness source.
+             */
+            last_hbbs_seen?: number;
             last_online_ip?: string;
             last_online_time?: number;
+            last_sysinfo_at?: number;
+            /**
+             * @description MatchState records the projection's reconciliation result for this row:
+             *     unreconciled, matched, quarantined, or registration_gone. See the
+             *     PeerMatchState values.
+             */
+            match_state?: number;
             memory?: string;
+            /**
+             * @description Note is free-form administrator metadata about the device, owned by the
+             *     administrator update contract only. Client telemetry and CSV import
+             *     never write it.
+             */
+            note?: string;
             os?: string;
+            /**
+             * @description Presence is the computed presence state of this row at the list
+             *     snapshot. It is not persisted; see the PeerPresence* values.
+             */
+            presence?: string;
+            /**
+             * @description PresenceSnapshotAt is the singleton HBBS snapshot time used to compute
+             *     Presence. It is not persisted and is set by single-row responses (the
+             *     admin detail endpoint); list responses report the snapshot once at the
+             *     list level instead.
+             */
+            presence_snapshot_at?: number;
+            /**
+             * @description QuarantineReason is a short machine-readable reason when MatchState is
+             *     PeerMatchStateQuarantined, and empty otherwise.
+             */
+            quarantine_reason?: string;
             row_id?: number;
             updated_at?: string;
             user?: components["schemas"]["model.User"];
@@ -3348,6 +4105,43 @@ export interface components {
             page_size?: number;
             presence_window_seconds?: number;
             snapshot_at?: number;
+            total?: number;
+        };
+        "model.ServerAudit": {
+            /** @description Action is the server operation, for example peer_delete. */
+            action?: string;
+            /** @description Context is a bounded key=value summary built only from typed values. */
+            context?: string;
+            /**
+             * @description CreatedAt and UpdatedAt are declared here instead of embedding
+             *     TimeModel so created_at carries an index: the default list order and
+             *     the time-range filters use it.
+             */
+            created_at?: string;
+            id?: number;
+            /**
+             * @description ObjectGuid is the device registration GUID when the object is a device,
+             *     canonical 32-character lower-case hex. NULL when the object is not a
+             *     device or its GUID was unknown at event time.
+             */
+            object_guid?: string;
+            /**
+             * @description ObjectId identifies the object at event time: a device id, account id
+             *     or requested row number.
+             */
+            object_id?: string;
+            /** @description OperatorName is the acting account's username snapshot at event time. */
+            operator_name?: string;
+            /** @description OperatorUserId is the acting account id, 0 for a system action. */
+            operator_user_id?: number;
+            /** @description Result is one of the ServerAuditResult values. */
+            result?: string;
+            updated_at?: string;
+        };
+        "model.ServerAuditList": {
+            list?: components["schemas"]["model.ServerAudit"][];
+            page?: number;
+            page_size?: number;
             total?: number;
         };
         "model.ServerCmd": {
@@ -3432,6 +4226,19 @@ export interface components {
             updated_at?: string;
             username?: string;
         };
+        "model.UserGroupRule": {
+            created_at?: string;
+            from_group_id?: number;
+            id?: number;
+            to_group_id?: number;
+            updated_at?: string;
+        };
+        "model.UserGroupRuleList": {
+            list?: components["schemas"]["model.UserGroupRule"][];
+            page?: number;
+            page_size?: number;
+            total?: number;
+        };
         "model.UserList": {
             list?: components["schemas"]["model.User"][];
             page?: number;
@@ -3477,6 +4284,75 @@ export interface components {
             password: string;
             platform?: string;
             username: string;
+        };
+        "service.APIMetrics": {
+            /**
+             * @description BannedSources is the login-limiter ban count; omitted when the limiter
+             *     does not exist. Only the count is exported, never an address.
+             */
+            banned_sources?: number;
+            body_limit_rejections?: number;
+            /** @description Database is omitted when no database handle is available. */
+            database?: components["schemas"]["service.DatabasePoolMetrics"];
+            rate_limit_denials?: components["schemas"]["service.RateLimitDenialMetric"][];
+            /**
+             * @description UptimeSeconds is omitted when the process start time is unknown: an
+             *     unknown uptime must never be rendered as a measured zero.
+             */
+            uptime_seconds?: number;
+            /** @description Version is omitted when the version resource could not be read. */
+            version?: string;
+        };
+        "service.AccessPolicyView": {
+            /**
+             * @description Configured is false while Unassigned is empty or unknown, which the
+             *     evaluator treats as fail-closed.
+             */
+            configured?: boolean;
+            /**
+             * @description RequireDeployment gates only new registrations on a consumed device
+             *     deployment; enabling it does not cancel existing registrations.
+             */
+            require_deployment?: boolean;
+            /** @description SwitchBypass is read-only here: it stays disabled by decision. */
+            switch_bypass?: boolean;
+            /** @description Unassigned is the stored mode, empty when the row is absent. */
+            unassigned?: string;
+        };
+        "service.AccessReport": {
+            /** @description Configured is whether Unassigned is the stored valid mode. */
+            configured?: boolean;
+            counts?: components["schemas"]["service.AccessReportCounts"];
+            /** @description MustLogin is the actual HBBS MUST_LOGIN switch: true is Y. */
+            must_login?: boolean;
+            /**
+             * @description Unassigned is the stored mode, or the mode initialization would write
+             *     when no valid mode is stored.
+             */
+            unassigned?: string;
+            unverified?: components["schemas"]["service.AccessUnverifiedDeviceList"];
+        };
+        "service.AccessReportCounts": {
+            assigned_unverified?: number;
+            assigned_verified?: number;
+            group_assigned?: number;
+            hbbs_disabled?: number;
+            total?: number;
+            unassigned?: number;
+        };
+        "service.AccessUnverifiedDevice": {
+            after?: string;
+            before?: string;
+            guid?: string;
+            id?: string;
+            row_id?: number;
+            user_id?: number;
+        };
+        "service.AccessUnverifiedDeviceList": {
+            list?: components["schemas"]["service.AccessUnverifiedDevice"][];
+            page?: number;
+            page_size?: number;
+            total?: number;
         };
         "service.BuildHandoffAsset": {
             id?: number;
@@ -3540,10 +4416,107 @@ export interface components {
             commit_sha?: string;
             path?: string;
         };
+        "service.DatabasePoolMetrics": {
+            idle?: number;
+            in_use?: number;
+            max_idle_closed?: number;
+            max_idle_time_closed?: number;
+            max_lifetime_closed?: number;
+            max_open_connections?: number;
+            open_connections?: number;
+            wait_count?: number;
+            wait_duration_ms?: number;
+        };
+        "service.LicenseRelayCaps": {
+            free_bandwidth_mbps?: number;
+            free_channels?: number;
+            pro_bandwidth_mbps?: number;
+        };
+        "service.LicenseStatus": {
+            artifact_hash?: string;
+            /**
+             * @description DeniedFeatures are the known features the effective entitlements do not
+             *     include. It is empty with the profile off and lets the UI show what a
+             *     downgrade removed without inventing a marketing screen.
+             */
+            denied_features?: string[];
+            enforced?: boolean;
+            expires_at?: number;
+            features?: string[];
+            grace_period_seconds?: number;
+            grace_until?: number;
+            imported_at?: number;
+            issued_at?: number;
+            last_seen_at?: number;
+            license_id?: string;
+            not_before?: number;
+            now?: number;
+            over_quota?: string[];
+            policy_version?: string;
+            pro?: boolean;
+            profile?: string;
+            public_keys_configured?: number;
+            quotas?: {
+                [key: string]: number;
+            };
+            relay_caps?: components["schemas"]["service.LicenseRelayCaps"];
+            scope_identifier?: string;
+            scope_type?: string;
+            source?: string;
+            state?: string;
+            state_reason?: string;
+            /**
+             * @description Usage is the current usage of every quota that has an effective limit,
+             *     and OverQuota names those already above it. Over-quota state blocks only
+             *     new operations: existing rows stay listable and manageable.
+             */
+            usage?: {
+                [key: string]: number;
+            };
+            warnings?: components["schemas"]["service.LicenseWarning"][];
+        };
+        "service.LicenseWarning": {
+            code?: string;
+            days_left?: number;
+            /** @description info | warning | error */
+            severity?: string;
+            threshold?: number;
+        };
         "service.MFAEnrollment": {
             proof?: string;
             qr?: string;
             secret?: string;
+        };
+        "service.MetricsSnapshot": {
+            api?: components["schemas"]["service.APIMetrics"];
+            id_server?: components["schemas"]["service.ServerMetrics"];
+            relay_server?: components["schemas"]["service.ServerMetrics"];
+            timestamp?: string;
+        };
+        "service.PeerAssignResult": {
+            assignment_state?: number;
+            group_id?: number;
+            row_id?: number;
+            user_id?: number;
+        };
+        "service.PeerImportResult": {
+            id?: string;
+            index?: number;
+            reason?: string;
+            result?: string;
+        };
+        "service.RateLimitDenialMetric": {
+            class?: string;
+            count?: number;
+            scope?: string;
+        };
+        "service.ServerMetrics": {
+            available?: boolean;
+            error?: string;
+            metrics?: {
+                [key: string]: unknown;
+            };
+            port?: number;
         };
         "service.WorkflowTagOption": {
             label?: string;
@@ -3558,6 +4531,360 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    AdminAccessDeviceGroupGrantCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Grant payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.DeviceGroupGrantForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.DeviceGroupGrant"];
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminAccessDeviceGroupGrantDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Grant id */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.AccessIdForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminAccessDeviceGroupGrantList: {
+        parameters: {
+            query?: {
+                /** @description Page number */
+                page?: number;
+                /** @description Rows per page (max 100) */
+                page_size?: number;
+                /** @description Device group ID */
+                device_group_id?: number;
+                /** @description Grantee type: user or group */
+                grantee_type?: string;
+                /** @description Grantee user or group ID */
+                grantee_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.DeviceGroupGrantList"];
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminAccessPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.AccessPolicyView"];
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminAccessPolicyUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Access policy payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.AccessPolicyForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminAccessPolicyReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.AccessPolicyView"];
+                    };
+                };
+            };
+            /** @description HBBS MUST_LOGIN is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminAccessReport: {
+        parameters: {
+            query?: {
+                /** @description Unverified list page */
+                page?: number;
+                /** @description Unverified list page size (max 100) */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.AccessReport"];
+                    };
+                };
+            };
+            /** @description HBBS MUST_LOGIN is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminAccessUserGroupRuleCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Rule payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.UserGroupRuleForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.UserGroupRule"];
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminAccessUserGroupRuleDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Rule id */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.AccessIdForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminAccessUserGroupRuleList: {
+        parameters: {
+            query?: {
+                /** @description Page number */
+                page?: number;
+                /** @description Rows per page (max 100) */
+                page_size?: number;
+                /** @description Source group ID */
+                from_group_id?: number;
+                /** @description Target group ID */
+                to_group_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.UserGroupRuleList"];
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminAddressBookBatchCreate: {
         parameters: {
             query?: never;
@@ -4249,6 +5576,10 @@ export interface operations {
                 peer_id?: string;
                 /** @description Source peer ID substring filter for audit connections */
                 from_peer?: string;
+                /** @description Exact registration GUID filter for audit connections */
+                guid?: string;
+                /** @description Exact reporter source filter (client) for audit connections */
+                source?: string;
                 /** @description Inclusive creation time (RFC3339) */
                 created_from?: string;
                 /** @description Exclusive creation time (RFC3339) */
@@ -4365,6 +5696,10 @@ export interface operations {
                 peer_id?: string;
                 /** @description Source peer ID substring filter for audit file records */
                 from_peer?: string;
+                /** @description Exact registration GUID filter for audit file records */
+                guid?: string;
+                /** @description Exact reporter source filter (client) for audit file records */
+                source?: string;
                 /** @description Inclusive creation time (RFC3339) */
                 created_from?: string;
                 /** @description Exclusive creation time (RFC3339) */
@@ -5546,6 +6881,112 @@ export interface operations {
             };
         };
     };
+    AdminDeviceTokenCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Device token payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.DeviceTokenCreateForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.DeviceApiTokenCreated"];
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminDeviceTokenList: {
+        parameters: {
+            query?: {
+                /** @description Page number */
+                page?: number;
+                /** @description Rows per page (max 100) */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.DeviceApiTokenSafeList"];
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminDeviceTokenRevoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Token id */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.DeviceTokenRevokeForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminFileUpload: {
         parameters: {
             query?: never;
@@ -6134,6 +7575,217 @@ export interface operations {
             };
         };
     };
+    AdminLicenseImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Signed license artifact */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.LicenseImportForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.LicenseStatus"];
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminLicenseProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Activation profile */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.LicenseProfileForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.LicenseStatus"];
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminLicenseResetClock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Clock reset confirmation */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.LicenseResetClockForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.LicenseStatus"];
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminLicenseRevoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Revocation confirmation */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.LicenseRevokeForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.LicenseStatus"];
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminLicenseStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.LicenseStatus"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminLogin: {
         parameters: {
             query?: never;
@@ -6360,6 +8012,40 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminMetrics: {
+        parameters: {
+            query?: {
+                /** @description Response format: json (default) or prometheus */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.MetricsSnapshot"];
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7021,7 +8707,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        /** @description Personal peer ID batch deletion payload */
+        /** @description Personal device session revocation payload */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["admin.PeerBatchDeleteForm"];
@@ -7055,7 +8741,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        /** @description Personal peer deletion form payload */
+        /** @description Personal device session revocation payload */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["admin.PeerForm"];
@@ -7091,7 +8777,7 @@ export interface operations {
                 page_size?: number;
                 /** @description Last-online time offset filter */
                 time_ago?: number;
-                /** @description Heartbeat status: online, offline, unknown */
+                /** @description HBBS presence state: online, offline, unknown */
                 presence?: string;
                 /** @description ID */
                 id?: string;
@@ -7816,6 +9502,42 @@ export interface operations {
             };
         };
     };
+    AdminPeerAssign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Peer assignment form payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.PeerAssignForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.PeerAssignResult"];
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminPeerBatchDelete: {
         parameters: {
             query?: never;
@@ -7871,7 +9593,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["response.Response"] & {
-                        data?: components["schemas"]["model.Peer"];
+                        data?: components["schemas"]["service.PeerImportResult"];
                     };
                 };
             };
@@ -7954,6 +9676,51 @@ export interface operations {
             };
         };
     };
+    AdminPeerImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Peer import payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.PeerImportForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.PeerImportResult"][];
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description HBBS registration lookup is unavailable or the read deadline expired */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminPeerList: {
         parameters: {
             query?: {
@@ -7963,7 +9730,7 @@ export interface operations {
                 page_size?: number;
                 /** @description Last-online time offset filter */
                 time_ago?: number;
-                /** @description Heartbeat status: online, offline, unknown */
+                /** @description HBBS presence state: online, offline, unknown */
                 presence?: string;
                 /** @description ID */
                 id?: string;
@@ -7977,6 +9744,10 @@ export interface operations {
                 alias?: string;
                 /** @description Device group ID; 0 means ungrouped */
                 group_id?: number;
+                /** @description Projection match state: 0 unreconciled, 1 matched, 2 quarantined, 3 registration_gone (HBBS no longer has the registration) */
+                match_state?: number;
+                /** @description Assignment state: 0 none, 1 unverified legacy assignment (not a permission), 2 verified */
+                assignment_state?: number;
                 /** @description Exact device UUID; only one value is accepted */
                 uuids?: string;
                 /** @description Sort field: id, hostname, last_online_time, created_at */
@@ -8048,6 +9819,40 @@ export interface operations {
             };
         };
     };
+    AdminPeerStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Peer status form payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.PeerStatusForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminPeerUpdate: {
         parameters: {
             query?: never;
@@ -8058,7 +9863,7 @@ export interface operations {
         /** @description Peer update form payload */
         requestBody: {
             content: {
-                "application/json": components["schemas"]["admin.PeerForm"];
+                "application/json": components["schemas"]["admin.PeerUpdateForm"];
             };
         };
         responses: {
@@ -8279,6 +10084,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminServerAuditBatchDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Server audit row ids to delete */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.ServerAuditLogIds"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminServerAuditDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Server audit row to delete */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.ServerAuditId"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminServerAuditList: {
+        parameters: {
+            query?: {
+                /** @description Page number */
+                page?: number;
+                /** @description Rows per page */
+                page_size?: number;
+                /** @description Exact operator account id; 0 selects system actions */
+                operator_user_id?: number;
+                /** @description Exact action, for example peer_delete */
+                action?: string;
+                /** @description Exact object registration GUID */
+                object_guid?: string;
+                /** @description Object id substring */
+                object_id?: string;
+                /** @description Exact result: success, failure, unknown, partial */
+                result?: string;
+                /** @description Inclusive creation time (RFC3339) */
+                created_from?: string;
+                /** @description Exclusive creation time (RFC3339) */
+                created_to?: string;
+                /** @description created_at sort direction: asc, desc (default desc) */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.ServerAuditList"];
+                    };
                 };
             };
             /** @description Internal Server Error */

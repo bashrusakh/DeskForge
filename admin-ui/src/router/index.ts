@@ -164,6 +164,18 @@ export const asyncRoutes: AppRouteRecord[] = [
         meta: { title: 'APITokens', icon: 'Ticket' },
         component: () => import('@/views/user/token.vue'),
       },
+      {
+        path: '/admin/access',
+        name: 'AccessControl',
+        meta: { title: 'AccessControl', icon: 'Lock' },
+        component: () => import('@/views/access/index.vue'),
+      },
+      {
+        path: '/admin/device-tokens',
+        name: 'DeviceToken',
+        meta: { title: 'DeviceTokens', icon: 'Key' },
+        component: () => import('@/views/device-token/index.vue'),
+      },
     ],
   },
   // === Monitoring (admin) ===
@@ -226,6 +238,18 @@ export const asyncRoutes: AppRouteRecord[] = [
         name: 'ServerCmd',
         meta: { title: 'ServerCommands', icon: 'Tools' },
         component: () => import('@/views/rustdesk/control.vue'),
+      },
+      {
+        path: 'license',
+        name: 'ServerLicense',
+        meta: { title: 'License', icon: 'Key' },
+        component: () => import('@/views/server/license.vue'),
+      },
+      {
+        path: 'metrics',
+        name: 'ServerMetrics',
+        meta: { title: 'Metrics', icon: 'TrendCharts' },
+        component: () => import('@/views/server/metrics.vue'),
       },
       {
         path: 'config',

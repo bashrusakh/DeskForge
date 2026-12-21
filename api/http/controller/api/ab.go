@@ -455,7 +455,12 @@ func (a *Ab) Peers(c *gin.Context) {
 		return
 	}
 
-	al, err := service.AllService.AddressBookService.ListChecked(1, 1000, func(tx *gorm.DB) {
+	q := &requstform.AddressBookPeerQuery{}
+	if err := c.ShouldBindQuery(q); err != nil {
+		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	al, err := service.AllService.AddressBookService.ListPeersChecked(q.Current, q.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ? and collection_id = ?", uid, cid)
 	})
 	if err != nil {
@@ -595,11 +600,10 @@ func (a *Ab) PeerDel(c *gin.Context) {
 // @Router /ab/peer/update/{guid} [put]
 // @Security BearerAuth
 func (a *Ab) PeerUpdate(c *gin.Context) {
-	f := gin.H{}
-	//f := &requstform.PersonalAddressBookForm{}
-	err := c.ShouldBindJSON(&f)
+	f := &requstform.PeerUpdateForm{}
+	err := c.ShouldBindJSON(f)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
+		response.Error(c, response.TranslateMsg(c, "ParamsError")+" "+err.Error())
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
@@ -615,37 +619,45 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
-	//fmt.Println(f)
-	//f["Id"]
-	fidstr, ok := f["id"].(string)
-	if !ok || fidstr == "" {
+	if f.Id == "" {
 		response.Error(c, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
 
-	ab := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, fidstr, cid)
+	ab := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, f.Id, cid)
 	if ab == nil || ab.RowId == 0 {
 		response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
 
-	allowUp := []string{"password", "hash", "tags", "alias"}
-	//fallowUpпјЊ
-	for k := range f {
-		if !utils.InArray(k, allowUp) {
-			delete(f, k)
-		}
+	updates := map[string]interface{}{}
+	if f.Username != nil {
+		updates["username"] = *f.Username
 	}
-	//fmt.Println(f)
-	if tags, _ok := f["tags"]; _ok {
-		encoded, err := json.Marshal(tags)
+	if f.Hostname != nil {
+		updates["hostname"] = *f.Hostname
+	}
+	if f.Platform != nil {
+		updates["platform"] = *f.Platform
+	}
+	if f.Alias != nil {
+		updates["alias"] = *f.Alias
+	}
+	if f.Tags != nil {
+		encoded, err := json.Marshal(*f.Tags)
 		if err != nil {
 			response.Error(c, response.TranslateMsg(c, "ParamsError"))
 			return
 		}
-		f["tags"] = encoded
+		updates["tags"] = encoded
 	}
-	err = service.AllService.AddressBookService.UpdateByMap(ab, f)
+	if f.Password != nil {
+		updates["password"] = *f.Password
+	}
+	if f.Hash != nil {
+		updates["hash"] = *f.Hash
+	}
+	err = service.AllService.AddressBookService.UpdateByMap(ab, updates)
 	if err != nil {
 		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

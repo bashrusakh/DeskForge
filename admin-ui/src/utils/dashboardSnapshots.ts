@@ -1,7 +1,11 @@
-const statsKeys = ['online_ids', 'registered_ids', 'online_peers', 'total_peers', 'total_users', 'total_groups', 'recent_logins', 'total_logins'] as const
+const statsKeys = ['total_users', 'total_peers', 'online_peers', 'offline_peers', 'unknown_peers', 'total_groups', 'recent_logins', 'total_logins'] as const
 type StatsKey = typeof statsKeys[number]
+const presenceKeys = ['total_peers', 'online_peers', 'offline_peers', 'unknown_peers'] as const
 
-export type DashboardStats = Record<StatsKey, number | null>
+export type DashboardStats = Record<StatsKey, number | null> & {
+  snapshot_at: number | null
+  presence_window_seconds: number | null
+}
 export type DashboardLogRow = { id: number; [key: string]: unknown }
 export type ApiResponse = { code?: number; data?: unknown }
 
@@ -11,18 +15,20 @@ export function readDashboardStats (response: ApiResponse): DashboardStats {
   const data = response?.data
   if (response?.code !== 0 || !data || typeof data !== 'object' || Array.isArray(data)) throw Error('Invalid statistics response')
   const record = data as Record<string, unknown>
-  const result = {} as DashboardStats
+  // A missing counter stays unknown (null) and is rendered as such: it is
+  // never converted to a measured zero or to the offline presence state.
+  const result = {
+    snapshot_at: validCount(record.snapshot_at) && record.snapshot_at > 0 ? record.snapshot_at : null,
+    presence_window_seconds: validCount(record.presence_window_seconds) && record.presence_window_seconds > 0 ? record.presence_window_seconds : null,
+  } as DashboardStats
   for (const key of statsKeys) {
-    const value = record[key]
-    if (validCount(value)) result[key] = value
-    else if (key === 'online_ids' || key === 'registered_ids') result[key] = null
-    else throw Error('Missing statistics counter: ' + key)
+    result[key] = validCount(record[key]) ? record[key] : null
   }
-  // HBBS reports the two counters together. A partial or contradictory
-  // measurement cannot establish either of them.
-  if (result.online_ids === null || result.registered_ids === null || result.online_ids > result.registered_ids) {
-    result.online_ids = null
-    result.registered_ids = null
+  // The presence partition is one measurement. A complete but contradictory
+  // response cannot establish which state is wrong, so none is shown.
+  if (presenceKeys.every(key => result[key] !== null) &&
+      result.online_peers! + result.offline_peers! + result.unknown_peers! !== result.total_peers) {
+    for (const key of presenceKeys) result[key] = null
   }
   return result
 }

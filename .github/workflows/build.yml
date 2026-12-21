@@ -304,6 +304,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-bun-admin-
       - run: bun install --frozen-lockfile --ignore-scripts
+      - name: API client package checks
+        working-directory: packages/api-client
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run check
+          bun run typecheck
+          bun run test
       - run: bun run typecheck
       - run: bun run typecheck:js
       - run: bun run build
@@ -323,13 +330,6 @@ jobs:
           bun .github/scripts/check-bun-lock.mjs admin-ui
           bun .github/scripts/check-bun-lock.mjs api/swagger-ui
           bun .github/scripts/check-bun-lock.mjs packages/api-client
-      - name: API client package checks
-        working-directory: packages/api-client
-        run: |
-          bun install --frozen-lockfile --ignore-scripts
-          bun run check
-          bun run typecheck
-          bun run test
       # Compare against the actual PR base, only when Admin UI presentation can change.
       - name: Prepare Admin UI visual baseline
         id: visual-base
@@ -445,11 +445,18 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/deskforge-webrtc"
           "$RUNNER_TEMP/deskforge-webrtc/bin/python" -m pip install playwright==1.66.0
           git fetch --no-tags --depth=1 origin "$WEBRTC_BASE_SHA"
-          args=()
+          args=(--matrix)
           if ! git diff --quiet "$WEBRTC_BASE_SHA" HEAD -- 'api/resources/web/js/src/webrtc*.ts' tests/webclient_webrtc_browser.py; then
             args+=(--benchmark)
           fi
           "$RUNNER_TEMP/deskforge-webrtc/bin/python" tests/webclient_webrtc_browser.py "${args[@]}"
+      - name: Upload WebRTC acceptance matrix
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webrtc-acceptance-matrix
+          path: ${{ runner.temp }}/deskforge-webrtc-acceptance/
+          if-no-files-found: ignore
       - name: WSS receive benchmark
         if: github.event_name == 'pull_request'
         working-directory: .

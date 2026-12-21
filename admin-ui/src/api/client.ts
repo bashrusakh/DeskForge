@@ -354,6 +354,9 @@ type PeerListQuery = NonNullable<operations['AdminPeerList']['parameters']['quer
 type PeerFormBody = operations['AdminPeerCreate']['requestBody']['content']['application/json']
 type PeerBatchDeleteBody = operations['AdminPeerBatchDelete']['requestBody']['content']['application/json']
 type PeerSimpleDataBody = operations['AdminPeerSimpleData']['requestBody']['content']['application/json']
+type PeerStatusBody = operations['AdminPeerStatus']['requestBody']['content']['application/json']
+type PeerAssignBody = operations['AdminPeerAssign']['requestBody']['content']['application/json']
+export type PeerImportBody = operations['AdminPeerImport']['requestBody']['content']['application/json']
 type MyPeerListQuery = NonNullable<operations['AdminMyPeerList']['parameters']['query']>
 type GroupListQuery = NonNullable<operations['AdminGroupList']['parameters']['query']>
 type GroupFormBody = operations['AdminGroupCreate']['requestBody']['content']['application/json']
@@ -369,9 +372,6 @@ export const peerList = (query: PeerListQuery) =>
 export const peerDetail = (id: number) =>
   adminRequest(signal => adminApi.GET('/admin/peer/detail/{id}', { params: { path: { id } }, signal }))
 
-export const peerCreate = (body: PeerFormBody) =>
-  adminRequest(signal => adminApi.POST('/admin/peer/create', { body, signal }))
-
 export const peerUpdate = (body: PeerFormBody) =>
   adminRequest(signal => adminApi.POST('/admin/peer/update', { body, signal }))
 
@@ -380,6 +380,15 @@ export const peerRemove = (body: PeerFormBody) =>
 
 export const peerBatchDelete = (body: PeerBatchDeleteBody) =>
   adminRequest(signal => adminApi.POST('/admin/peer/batchDelete', { body, signal }))
+
+export const peerStatus = (body: PeerStatusBody) =>
+  adminRequest(signal => adminApi.POST('/admin/peer/status', { body, signal }))
+
+export const peerAssign = (body: PeerAssignBody) =>
+  adminRequest(signal => adminApi.POST('/admin/peer/assign', { body, signal }))
+
+export const peerImport = (body: PeerImportBody) =>
+  adminRequest(signal => adminApi.POST('/admin/peer/import', { body, signal }))
 
 export const peerSimpleData = (body: PeerSimpleDataBody) =>
   adminRequest(signal => adminApi.POST('/admin/peer/simpleData', { body, signal }))
@@ -882,3 +891,92 @@ export const rustdeskCmdRemove = (body: RustdeskCmdBody, options: AdminRequestOp
 
 export const rustdeskSendCmd = (body: RustdeskSendBody, options: AdminRequestOptions = {}) =>
   adminRequest(signal => adminApi.POST('/admin/rustdesk/sendCmd', { body, signal }), options)
+
+// --- access control, device tokens, licensing & metrics ---------------------
+// Migrated from src/api/access.js, src/api/device_token.js, src/api/license.js
+// and src/api/metrics.js. Every function resolves with the response envelope.
+
+type AccessPolicyUpdateBody = operations['AdminAccessPolicyUpdate']['requestBody']['content']['application/json']
+type AccessUserGroupRuleListQuery = NonNullable<operations['AdminAccessUserGroupRuleList']['parameters']['query']>
+type AccessUserGroupRuleCreateBody = operations['AdminAccessUserGroupRuleCreate']['requestBody']['content']['application/json']
+type AccessUserGroupRuleDeleteBody = operations['AdminAccessUserGroupRuleDelete']['requestBody']['content']['application/json']
+type AccessDeviceGroupGrantListQuery = NonNullable<operations['AdminAccessDeviceGroupGrantList']['parameters']['query']>
+type AccessDeviceGroupGrantCreateBody = operations['AdminAccessDeviceGroupGrantCreate']['requestBody']['content']['application/json']
+type AccessDeviceGroupGrantDeleteBody = operations['AdminAccessDeviceGroupGrantDelete']['requestBody']['content']['application/json']
+type AccessReportQuery = NonNullable<operations['AdminAccessReport']['parameters']['query']>
+type DeviceTokenListQuery = NonNullable<operations['AdminDeviceTokenList']['parameters']['query']>
+type DeviceTokenCreateBody = operations['AdminDeviceTokenCreate']['requestBody']['content']['application/json']
+type DeviceTokenRevokeBody = operations['AdminDeviceTokenRevoke']['requestBody']['content']['application/json']
+type LicenseImportBody = operations['AdminLicenseImport']['requestBody']['content']['application/json']
+type LicenseProfileBody = operations['AdminLicenseProfile']['requestBody']['content']['application/json']
+type MetricsQuery = NonNullable<operations['AdminMetrics']['parameters']['query']>
+
+export const accessPolicy = () =>
+  adminRequest(signal => adminApi.GET('/admin/access/policy', { signal }))
+
+export const accessPolicyUpdate = (body: AccessPolicyUpdateBody) =>
+  adminRequest(signal => adminApi.POST('/admin/access/policy', { body, signal }))
+
+export const accessPolicyReset = () =>
+  adminRequest(signal => adminApi.POST('/admin/access/policy/reset', { signal }))
+
+export const accessUserGroupRuleList = (query: AccessUserGroupRuleListQuery) =>
+  adminRequest(signal => adminApi.GET('/admin/access/user_group_rule/list', { params: { query }, signal }))
+
+export const accessUserGroupRuleCreate = (body: AccessUserGroupRuleCreateBody) =>
+  adminRequest(signal => adminApi.POST('/admin/access/user_group_rule/create', { body, signal }))
+
+export const accessUserGroupRuleDelete = (body: AccessUserGroupRuleDeleteBody) =>
+  adminRequest(signal => adminApi.POST('/admin/access/user_group_rule/delete', { body, signal }))
+
+export const accessDeviceGroupGrantList = (query: AccessDeviceGroupGrantListQuery) =>
+  adminRequest(signal => adminApi.GET('/admin/access/device_group_grant/list', { params: { query }, signal }))
+
+export const accessDeviceGroupGrantCreate = (body: AccessDeviceGroupGrantCreateBody) =>
+  adminRequest(signal => adminApi.POST('/admin/access/device_group_grant/create', { body, signal }))
+
+export const accessDeviceGroupGrantDelete = (body: AccessDeviceGroupGrantDeleteBody) =>
+  adminRequest(signal => adminApi.POST('/admin/access/device_group_grant/delete', { body, signal }))
+
+// The HBBS MUST_LOGIN read can fail with HTTP 503; the caller renders an error
+// state from the server message, never a zero-filled report.
+export const accessReport = (query: AccessReportQuery) =>
+  adminRequest(signal => adminApi.GET('/admin/access/report', { params: { query }, signal }), {
+    useServerErrorMessage: true,
+  })
+
+export const deviceTokenList = (query: DeviceTokenListQuery) =>
+  adminRequest(signal => adminApi.GET('/admin/device_token/list', { params: { query }, signal }))
+
+// The response carries the only copy of the secret; it is never stored.
+export const deviceTokenCreate = (body: DeviceTokenCreateBody) =>
+  adminRequest(signal => adminApi.POST('/admin/device_token/create', { body, signal }))
+
+export const deviceTokenRevoke = (body: DeviceTokenRevokeBody) =>
+  adminRequest(signal => adminApi.POST('/admin/device_token/revoke', { body, signal }))
+
+// Commercial activation API. The status payload is secret-free (no artifact,
+// signature or public keys), and each call renders the bounded server message.
+const licenseRequestOptions: AdminRequestOptions = { skipErrorMessage: true, useServerErrorMessage: true }
+
+export const licenseStatus = () =>
+  adminRequest(signal => adminApi.GET('/admin/license/status', { signal }), licenseRequestOptions)
+
+export const licenseImport = (body: LicenseImportBody) =>
+  adminRequest(signal => adminApi.POST('/admin/license/import', { body, signal }), licenseRequestOptions)
+
+export const licenseProfileUpdate = (body: LicenseProfileBody) =>
+  adminRequest(signal => adminApi.POST('/admin/license/profile', { body, signal }), licenseRequestOptions)
+
+export const licenseRevoke = () =>
+  adminRequest(signal => adminApi.POST('/admin/license/revoke', { body: { confirm: true }, signal }), licenseRequestOptions)
+
+// Lowers the persisted clock watermark after a forward clock error. The UI asks
+// for confirmation first; the license itself is never changed.
+export const licenseResetClock = () =>
+  adminRequest(signal => adminApi.POST('/admin/license/reset-clock', { body: { confirm: true }, signal }), licenseRequestOptions)
+
+// Admin-only observability snapshot. The Prometheus text form is intentionally
+// not consumed by the admin UI.
+export const serverMetrics = (query?: MetricsQuery) =>
+  adminRequest(signal => adminApi.GET('/admin/metrics', { params: { query }, signal }), licenseRequestOptions)

@@ -6,6 +6,7 @@ export interface BatchRemoveOptions<Item, Payload> {
   buildPayload: (items: Item[]) => Payload
   getList?: () => unknown
   label?: string | ((items: Item[]) => string)
+  message?: string | ((items: Item[]) => string)
   selectionRef?: { value: unknown[] }
 }
 
@@ -20,10 +21,12 @@ export interface BatchRemoveOptions<Item, Payload> {
 //   getList()              optional — refresh callback run on success.
 //   label                  optional — confirm subject: string, or (items) => string.
 //                                       Defaults to T('BatchDelete').
+//   message                optional — full confirm text: string, or (items) => string.
+//                                       Overrides the default "{label} Confirm?" prompt.
 //   selectionRef           optional — a ref; cleared to [] on success.
 //
 // Returns: { confirmAndRemove(items) => Promise<boolean> }  (true on success).
-export function useBatchRemove<Item, Payload> ({ batchApi, buildPayload, getList, label, selectionRef }: BatchRemoveOptions<Item, Payload>):
+export function useBatchRemove<Item, Payload> ({ batchApi, buildPayload, getList, label, message, selectionRef }: BatchRemoveOptions<Item, Payload>):
   { confirmAndRemove: (items: Item[]) => Promise<boolean> } {
   const confirmAndRemove = async (items: Item[]): Promise<boolean> => {
     if (!items || !items.length) {
@@ -31,7 +34,8 @@ export function useBatchRemove<Item, Payload> ({ batchApi, buildPayload, getList
       return false
     }
     const param = typeof label === 'function' ? label(items) : (label || T('BatchDelete'))
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param }), {
+    const prompt = typeof message === 'function' ? message(items) : (message || T('Confirm?', { param }))
+    const cf = await ElMessageBox.confirm(prompt, {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
       type: 'warning',

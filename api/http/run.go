@@ -27,7 +27,9 @@ func Run(g *gin.Engine, addr string) {
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           g,
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: ReadHeaderTimeout,
+		IdleTimeout:       IdleTimeout,
+		MaxHeaderBytes:    MaxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(global.Logger.Handler(), slog.LevelError),
 	}
 	errCh := make(chan error, 1)

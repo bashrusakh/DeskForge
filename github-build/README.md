@@ -53,6 +53,9 @@ Open **Custom Client**, then:
 1. Select Windows x64 or Linux x64 and a version from the available list.
 2. Enter the application name, ID server, relay server, API URL and server public key.
    Use addresses that your clients can actually reach, not container-local addresses.
+   For the ID and relay servers use `host` or `host:port` (omit the default
+   21116/21117 ports), and give the API as a full URL such as `https://host` or
+   `http://host:21114`.
 3. Set branding, connection, client behavior and permissions as needed. Save a
    preset if you want to reuse the configuration. Settings-visibility options
    are for managed deployments, where recovery is by rebuilding and redeploying

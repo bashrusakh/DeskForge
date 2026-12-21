@@ -1,10 +1,14 @@
-import { computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref, type ComputedRef } from 'vue'
+import { computed, ref, type ComputedRef } from 'vue'
 import { createLatestListLoader, type LatestListLoader, type ListData, type ListState } from '@/utils/serverSort.ts'
-import { peerInstant, peerPresence, peerSnapshotStale, type PeerPresence } from '@/utils/peerPresence.ts'
+import { peerInstant, peerPresenceValue, peerSnapshotStale, type PeerPresence } from '@/utils/peerPresence.ts'
 import { timeAgo } from '@/utils/time'
+import { useReactiveNow } from '@/composables/useReactiveNow.ts'
 
 export interface PeerSnapshotRow {
+  presence?: string
   last_online_time?: number
+  last_hbbs_seen?: number
+  last_sysinfo_at?: number
 }
 
 export interface PeerSnapshotState {
@@ -18,79 +22,56 @@ export interface PeerSnapshotState {
 export interface PeerSnapshotData {
   snapshot_at?: number
   presence_window_seconds?: number
-  localRequestStartedAt?: number
 }
 
 // Accepts any endpoint-specific query type: the loader passes the reactive
 // query object through unchanged, as the untyped call sites did.
 export type PeerListFetcher = (params: never) => Promise<{
   code?: number
-  data?: PeerSnapshotData & { list?: PeerSnapshotRow[] | null }
+  data?: PeerSnapshotData & { total?: number; list?: PeerSnapshotRow[] | null }
 }>
 
 export interface PeerSnapshot {
   getList: LatestListLoader
-  presence: (row: PeerSnapshotRow) => PeerPresence
+  presence: (row?: PeerSnapshotRow | null) => PeerPresence
   snapshotLabel: ComputedRef<string | null>
+  snapshotAgeLabel: ComputedRef<string | null>
   snapshotStale: ComputedRef<boolean>
-  lastSeenLabel: (row: PeerSnapshotRow) => string | null
-  lastSeenAbsolute: (row: PeerSnapshotRow) => string | null
+  lastSeenAbsolute: (row?: PeerSnapshotRow | null) => string | null
+  hbbsSeenLabel: (row?: PeerSnapshotRow | null) => string | null
+  inventoryLabel: (row?: PeerSnapshotRow | null) => string | null
 }
 
 export function usePeerSnapshot (query: Record<string, unknown>, state: PeerSnapshotState, fetchList: PeerListFetcher): PeerSnapshot {
   const snapshot = ref<number | null>(null)
   const windowSeconds = ref<number | null>(null)
-  const requestedAt = ref<number | null>(null)
-  const monotonicNow = ref(performance.now())
-  const elapsed = computed(() => requestedAt.value == null ? Infinity : monotonicNow.value - requestedAt.value)
-  const snapshotStale = computed(() => peerSnapshotStale(snapshot.value!, windowSeconds.value!, elapsed.value))
-  const snapshotLabel = computed(() => peerInstant(snapshot.value!))
-
-  const tick = () => { monotonicNow.value = performance.now() }
-  let timer: ReturnType<typeof setInterval> | null = null
-  let active = false
-  const stop = () => {
-    if (timer !== null) clearInterval(timer)
-    timer = null
-  }
-  const visibility = () => {
-    stop()
-    if (active && !document.hidden) {
-      tick()
-      timer = setInterval(tick, 1000)
-    }
-  }
-  const activate = () => {
-    if (!active) {
-      active = true
-      document.addEventListener('visibilitychange', visibility)
-    }
-    visibility()
-  }
-  const deactivate = () => {
-    active = false
-    document.removeEventListener('visibilitychange', visibility)
-    stop()
-  }
-  onMounted(activate)
-  onActivated(activate)
-  onDeactivated(deactivate)
-  onBeforeUnmount(deactivate)
+  // Display-only clock for the snapshot age cue. It never gates presence.
+  const now = useReactiveNow(30000)
+  const snapshotLabel = computed(() => peerInstant(snapshot.value))
+  const snapshotAgeLabel = computed(() => snapshotLabel.value
+    ? timeAgo(snapshot.value! * 1000, now.value)
+    : null)
+  // Informational only: the server's snapshot is older than the server's own
+  // freshness window. Rows keep the server-provided presence either way.
+  const snapshotStale = computed(() =>
+    peerSnapshotStale(snapshot.value, windowSeconds.value, Math.floor(now.value / 1000)))
 
   const getList = createLatestListLoader(query, state as ListState<PeerSnapshotRow>, params => fetchList(params as never), rows => rows, data => {
     const snapshotData = data as ListData<PeerSnapshotRow> & PeerSnapshotData
     snapshot.value = snapshotData.snapshot_at ?? null
     windowSeconds.value = snapshotData.presence_window_seconds ?? null
-    requestedAt.value = snapshotData.localRequestStartedAt ?? null
-    tick()
   })
-  const presence = (row: PeerSnapshotRow): PeerPresence => state.error || (state.loading && !state.refreshing) ? 'unknown' :
-    peerPresence(row.last_online_time!, snapshot.value!, windowSeconds.value!, elapsed.value)
-  const lastSeenAbsolute = (row: PeerSnapshotRow): string | null => peerInstant(row.last_online_time!)
-  const lastSeenLabel = (row: PeerSnapshotRow): string | null => {
-    const absolute = lastSeenAbsolute(row)
-    if (!absolute || snapshotStale.value || row.last_online_time! > snapshot.value!) return absolute
-    return timeAgo(row.last_online_time! * 1000, snapshot.value! * 1000)
+  // Presence is the API's classification of the HBBS registration snapshot.
+  // The server field is rendered directly: no client-side window, timer or
+  // activity timestamp may turn it into online/offline.
+  const presence = (row?: PeerSnapshotRow | null) => peerPresenceValue(row?.presence)
+  // The three diagnostics stay separate: HBBS registration, API HTTP
+  // activity and the client's inventory report.
+  const lastSeenAbsolute = (row?: PeerSnapshotRow | null) => peerInstant(row?.last_online_time)
+  const hbbsSeenLabel = (row?: PeerSnapshotRow | null) => peerInstant(row?.last_hbbs_seen)
+  const inventoryLabel = (row?: PeerSnapshotRow | null) => peerInstant(row?.last_sysinfo_at)
+  return {
+    getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale,
+    lastSeenAbsolute, hbbsSeenLabel, inventoryLabel,
   }
-  return { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute }
 }

@@ -7,7 +7,6 @@
     >
       <template #actions>
         <div class="device-table-actions">
-          <el-button type="primary" @click="toAdd">{{ T('Create') }}</el-button>
           <el-button @click="toExport">{{ T('Export') }}</el-button>
           <el-button :icon="Setting" @click="showColumnSetting">{{ T('Columns') }}</el-button>
         </div>
@@ -36,6 +35,8 @@
                   {{ T('Please upload csv file') }} <br>
                   {{ T('Columns') }}: <span style="font-weight: bold;font-size: 15px">id,cpu,hostname,memory,os,username,uuid,version,group_id</span>
                   <br>
+                  <span>{{ T('PeerImportGroupIgnored') }}</span>
+                  <br>
                   <span>{{ T('You can reference export file') }}</span>
                 </div>
               </template>
@@ -52,13 +53,19 @@
         <el-button text @click="getGroupList">{{ T('Refresh') }}</el-button>
       </div>
       <div v-if="!listRes.error" class="peer-snapshot">
-        {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel || '—' }) }}
-        <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+        <template v-if="snapshotLabel">
+          {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel }) }}
+          <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+        </template>
+        <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
       <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled }">
           <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }}
+          </el-button>
+          <el-button :disabled="disabled" @click="toBatchAssign">
+            {{ T('PeerBatchAssign') }}
           </el-button>
           <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
             {{ T('DeleteSelected') }}
@@ -79,35 +86,90 @@
           size="small"
           selectable
           @selection-change="handleSelectionChange"
-          row-key="id"
+          row-key="row_id"
           :columns="tableColumns"
       >
         <template #status="{ row }">
           <peer-presence :status="presence(row)"/>
         </template>
+        <template #hbbsStatus="{ row }">
+          <el-tooltip :content="deviceStatusHint(row)" placement="top">
+            <el-tag size="small" :type="peerHbbsStatusTagType(peerHbbsStatus(row))">
+              {{ T(peerHbbsStatusKey(peerHbbsStatus(row))) }}
+            </el-tag>
+          </el-tooltip>
+        </template>
         <template #id="{ row }">
-          <copyable-text :text="row.id" />
+          <copyable-text v-if="row.id" :text="row.id" />
+          <span v-else class="device-muted">—</span>
+        </template>
+        <template #registration="{ row }">
+          <div class="device-registration">
+            <el-tag size="small" :type="matchStateTagType(row.match_state)">{{ matchStateLabel(row.match_state) }}</el-tag>
+            <el-tooltip v-if="row.quarantine_reason" :content="row.quarantine_reason"
+                        placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+              <span class="device-quarantine" tabindex="0">{{ row.quarantine_reason }}</span>
+            </el-tooltip>
+          </div>
+        </template>
+        <template #guid="{ row }">
+          <copyable-text v-if="row.guid" :text="row.guid" />
+          <span v-else class="device-muted">—</span>
+        </template>
+        <template #lastHbbsSeen="{ row }">
+          <div class="last_oline_time">
+            <span>{{ hbbsSeenLabel(row) || '—' }}</span>
+          </div>
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
-            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenLabel(row) || '—' }}</span>
+            <span>{{ lastSeenAbsolute(row) || '—' }}</span>
+          </div>
+        </template>
+        <template #lastSysinfoAt="{ row }">
+          <div class="last_oline_time">
+            <span>{{ inventoryLabel(row) || '—' }}</span>
           </div>
         </template>
         <template #group="{ row }">
-          <span v-if="row.group_id"> <el-tag>{{ groupListRes.list.find(g => g.id === row.group_id)?.name || '#' + row.group_id }} </el-tag> </span>
+          <span v-if="row.group_id"> <el-tag>{{ peerGroupLabel(row.group_id, groupListRes.list) }} </el-tag> </span>
           <span v-else> - </span>
+        </template>
+        <template #ownerGroup="{ row }">
+          <div class="device-owner-group">
+            <div class="device-owner-group__line">
+              <template v-if="row.user_id">
+                <el-tag :type="peerAssignmentStateTagType(row.assignment_state)">
+                  {{ peerOwnerLabel(row.user_id, allUsers) }}
+                </el-tag>
+              </template>
+              <span v-else class="device-muted">-</span>
+              <span v-if="row.assignment_state !== 2 && (row.user_id || row.assignment_state)"
+                    class="device-owner-group__state">
+                {{ T(peerAssignmentStateKey(row.assignment_state)) }}
+              </span>
+            </div>
+            <div class="device-owner-group__line">
+              <el-tag v-if="row.group_id">{{ peerGroupLabel(row.group_id, groupListRes.list) }}</el-tag>
+              <span v-else class="device-muted">-</span>
+            </div>
+          </div>
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
             { id: 'connectByClient', label: T('RowConnect'), run: () => connectByClient(row.id) },
+            { id: 'enableDevice', label: T('EnableDevice'), run: () => changeStatus(row, 0), visible: peerIsMatched(row), disabled: peerStatusActionDisabled(row, 0) },
+            { id: 'disableDevice', label: T('DisableDevice'), run: () => changeStatus(row, 1), visible: peerIsMatched(row), disabled: peerStatusActionDisabled(row, 1) },
+            { id: 'toAssign', label: T('Assign'), run: () => toAssign(row), visible: peerIsMatched(row) },
             { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
             { id: 'toAddressBook', label: T('AddToAddressBook'), run: () => toAddressBook(row) },
-            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
+            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) },
+            { id: 'toDelete', label: T('Delete'), danger: true, run: () => deletePeer(row) }
           ]" />
         </template>
       </data-table>
       <template #footer>
-        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <span class="list-footer__count">{{ listRes.error ? T('RecordCountUnknown') : T('RecordCount', { count: listRes.total }) }}</span>
         <el-pagination background
                        layout="prev, pager, next, sizes, jumper"
                        :page-sizes="[10,20,50,100]"
@@ -120,29 +182,35 @@
     <app-dialog
         v-model="formVisible"
         :loading="submitting"
-        :title="!formData.row_id ? T('Create') : T('Update')"
+        :title="T('Update')"
         width="800"
         @confirm="submit"
     >
       <el-form class="dialog-form" ref="form" :model="formData" :disabled="submitting" label-width="120px">
-        <el-form-item label="ID" prop="id" required>
-          <el-input v-model="formData.id"></el-input>
+        <p class="dialog-hint">{{ T('DeviceIdentityReadOnly') }}</p>
+        <el-form-item label="ID" prop="id">
+          <el-input :model-value="formData.id || '—'" readonly/>
         </el-form-item>
-        <el-form-item :label="T('Group')" prop="group_id">
-          <el-select v-model="formData.group_id" filterable :loading="groupListRes.loading" :disabled="groupListRes.error || groupListRes.loading">
-            <el-option v-if="(formData.group_id ?? 0) > 0 && !groupListRes.list.some(group => group.id === formData.group_id)"
-                       :value="formData.group_id" :label="'#' + formData.group_id"/>
-            <el-option
-                v-for="item in groupListRes.list"
-                :key="item.id"
-                :label="item.name"
-                :value="item.id"
-            ></el-option>
-          </el-select>
-          <div v-if="groupListRes.error" role="alert">
-            {{ T('FailedToLoad') }}
-            <el-button text :disabled="submitting" @click="getGroupList">{{ T('Refresh') }}</el-button>
-          </div>
+        <el-form-item :label="T('Uuid')" prop="uuid">
+          <el-input :model-value="formData.uuid || '—'" readonly/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceRegistrationState')">
+          <el-input :model-value="matchStateLabel(formData.match_state)" readonly/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceGuid')">
+          <el-input :model-value="formData.guid || '—'" readonly/>
+        </el-form-item>
+        <el-form-item v-if="formData.quarantine_reason" :label="T('DeviceQuarantineReason')">
+          <el-input :model-value="formData.quarantine_reason" readonly/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceHbbsSeen')">
+          <el-input :model-value="hbbsSeenLabel(formData) || '—'" readonly/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceHttpActivity')">
+          <el-input :model-value="lastSeenAbsolute(formData) || '—'" readonly/>
+        </el-form-item>
+        <el-form-item :label="T('DeviceInventoryUpdated')">
+          <el-input :model-value="inventoryLabel(formData) || '—'" readonly/>
         </el-form-item>
         <el-form-item :label="T('Username')" prop="username">
           <el-input v-model="formData.username"></el-input>
@@ -159,16 +227,133 @@
         <el-form-item :label="T('Os')" prop="os">
           <el-input v-model="formData.os"></el-input>
         </el-form-item>
-        <el-form-item :label="T('Uuid')" prop="uuid">
-          <el-input v-model="formData.uuid"></el-input>
-        </el-form-item>
         <el-form-item :label="T('Version')" prop="version">
           <el-input v-model="formData.version"></el-input>
         </el-form-item>
         <el-form-item :label="T('Alias')" prop="alias">
           <el-input v-model="formData.alias"></el-input>
         </el-form-item>
+        <el-form-item :label="T('Note')" prop="note">
+          <el-input v-model="formData.note" type="textarea" :rows="3" maxlength="512" show-word-limit/>
+          <p class="field-help">{{ T('PeerNoteHelp') }}</p>
+        </el-form-item>
       </el-form>
+    </app-dialog>
+
+    <app-dialog
+        v-model="assignVisible"
+        :title="T('PeerAssignTitle')"
+        :loading="assignSubmitting"
+        width="640"
+        @confirm="submitAssign"
+    >
+      <el-form class="dialog-form" :disabled="assignSubmitting" label-width="140px" @submit.prevent="submitAssign">
+        <el-form-item label="ID">
+          <el-input :model-value="assignRow?.id || '#' + (assignRow?.row_id ?? '')" readonly/>
+        </el-form-item>
+        <el-form-item :label="T('PeerAssignState')">
+          <el-tag :type="peerAssignmentStateTagType(assignRow?.assignment_state)">
+            {{ T(peerAssignmentStateKey(assignRow?.assignment_state)) }}
+          </el-tag>
+        </el-form-item>
+        <p class="dialog-hint">{{ T('PeerAssignmentStateHint') }}</p>
+        <el-form-item :label="T('PeerAssignUser')">
+          <el-select v-model="assignForm.user_id" filterable>
+            <el-option :value="0" :label="T('PeerAssignUnassignUser')"/>
+            <el-option v-if="assignRow && Number(assignRow.user_id) > 0 && !allUsers.some(user => user.id === assignRow?.user_id)"
+                       :value="assignRow.user_id" :label="'#' + assignRow.user_id"/>
+            <el-option v-for="item in allUsers" :key="item.id" :label="item.username" :value="item.id"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="T('PeerAssignGroup')">
+          <el-select v-model="assignForm.group_id" filterable>
+            <el-option :value="0" :label="T('PeerAssignClearGroup')"/>
+            <el-option v-if="assignRow && Number(assignRow.group_id) > 0 && !groupListRes.list.some(group => group.id === assignRow?.group_id)"
+                       :value="assignRow.group_id" :label="'#' + assignRow.group_id"/>
+            <el-option v-for="item in groupListRes.list" :key="item.id" :label="item.name" :value="item.id"/>
+          </el-select>
+          <div v-if="groupListRes.error" role="alert">
+            {{ T('FailedToLoad') }}
+            <el-button text :disabled="assignSubmitting" @click="getGroupList">{{ T('Refresh') }}</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item v-if="assignCanVerifyOwner">
+          <el-checkbox v-model="assignVerifyOwner">{{ T('PeerAssignVerifyOwner') }}</el-checkbox>
+          <p class="field-help">{{ T('PeerAssignVerifyOwnerHint') }}</p>
+        </el-form-item>
+      </el-form>
+    </app-dialog>
+
+    <app-dialog
+        v-model="batchAssignVisible"
+        :title="T('PeerBatchAssignTitle')"
+        :loading="batchAssignSubmitting"
+        width="640"
+        :confirm-text="T('Assign')"
+        @confirm="submitBatchAssign"
+    >
+      <el-form class="dialog-form" :disabled="batchAssignSubmitting" label-width="140px" @submit.prevent="submitBatchAssign">
+        <p class="dialog-hint">{{ T('PeerBatchAssignSelected', { count: batchAssignRows.length }) }}</p>
+        <el-form-item :label="T('PeerAssignUser')">
+          <el-select v-model="batchAssignForm.user_id" filterable>
+            <el-option :value="PEER_ASSIGN_KEEP" :label="T('PeerBatchAssignNoChange')"/>
+            <el-option :value="0" :label="T('PeerAssignUnassignUser')"/>
+            <el-option v-for="item in allUsers" :key="item.id" :label="item.username" :value="item.id"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="T('PeerAssignGroup')">
+          <el-select v-model="batchAssignForm.group_id" filterable>
+            <el-option :value="PEER_ASSIGN_KEEP" :label="T('PeerBatchAssignNoChange')"/>
+            <el-option :value="0" :label="T('PeerAssignClearGroup')"/>
+            <el-option v-for="item in groupListRes.list" :key="item.id" :label="item.name" :value="item.id"/>
+          </el-select>
+        </el-form-item>
+        <el-alert v-if="batchAssignUnverifiedRows.length"
+                  class="batch-assign-warning"
+                  type="warning" :closable="false" show-icon
+                  :title="T('PeerBatchAssignUnverified', { count: batchAssignUnverifiedRows.length })">
+          <ul class="batch-assign-warning__list">
+            <li v-for="row in batchAssignUnverifiedShown" :key="row.row_id">
+              {{ row.id || '#' + row.row_id }} · {{ peerOwnerLabel(row.user_id, allUsers) || T('PeerAssignNoOwner') }}
+            </li>
+          </ul>
+          <p v-if="batchAssignUnverifiedRows.length > batchAssignUnverifiedShown.length">
+            {{ T('PeerBatchAssignMore', { count: batchAssignUnverifiedRows.length - batchAssignUnverifiedShown.length }) }}
+          </p>
+          <p>{{ T('PeerBatchAssignUnverifiedHint') }}</p>
+          <p v-if="batchAssignOwnerlessRows.length">{{ T('PeerBatchAssignOwnerlessHint') }}</p>
+        </el-alert>
+        <el-form-item v-if="batchAssignVerifiableRows.length && batchAssignForm.user_id === PEER_ASSIGN_KEEP">
+          <el-checkbox v-model="batchAssignVerifyOwner">{{ T('PeerBatchAssignVerifyOwner') }}</el-checkbox>
+        </el-form-item>
+      </el-form>
+    </app-dialog>
+
+    <app-dialog
+        v-model="importResultVisible"
+        :title="T('PeerImportResultTitle')"
+        width="800"
+        :show-confirm="false"
+        :cancel-text="T('Close')"
+    >
+      <p>
+        {{ T('PeerImportResultSummary', {
+          total: importResult.total, updated: importResult.updated,
+          notFound: importResult.notFound, invalid: importResult.invalid, error: importResult.error
+        }) }}
+      </p>
+      <p v-if="importResult.skipped.length" class="dialog-hint">
+        {{ T('PeerImportSkipped', { rows: importResult.skipped.map(row => '#' + row.record).join(', ') }) }}
+      </p>
+      <template v-if="importResult.failures.length">
+        <p class="dialog-hint">{{ T('PeerImportErrorsHelp') }}</p>
+        <el-table :data="importResult.failures" size="small" border>
+          <el-table-column prop="index" :label="T('Index')" width="80"/>
+          <el-table-column prop="id" label="ID" min-width="140"/>
+          <el-table-column prop="result" :label="T('Result')" width="110"/>
+          <el-table-column prop="reason" :label="T('Reason')" min-width="160"/>
+        </el-table>
+      </template>
     </app-dialog>
 
     <app-dialog
@@ -223,14 +408,18 @@
       <div v-for="(row, index) in columnDraft" :key="row.name" class="column-setting-row">
         <el-checkbox v-model="row.visible">{{ T(row.label) }}</el-checkbox>
         <div class="column-setting-actions">
-          <el-button :icon="ArrowUp" :disabled="index === 0"
-                     :aria-label="T('MoveColumnUp', { param: T(row.label) })"
-                     :title="T('MoveColumnUp', { param: T(row.label) })"
-                     @click="reorderColumn(index, -1, $event)"/>
-          <el-button :icon="ArrowDown" :disabled="index === columnDraft.length - 1"
-                     :aria-label="T('MoveColumnDown', { param: T(row.label) })"
-                     :title="T('MoveColumnDown', { param: T(row.label) })"
-                     @click="reorderColumn(index, 1, $event)"/>
+          <el-tooltip :content="T('MoveColumnUp', { param: T(row.label) })"
+                      placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+            <el-button :icon="ArrowUp" :disabled="index === 0"
+                       :aria-label="T('MoveColumnUp', { param: T(row.label) })"
+                       @click="reorderColumn(index, -1, $event)"/>
+          </el-tooltip>
+          <el-tooltip :content="T('MoveColumnDown', { param: T(row.label) })"
+                      placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+            <el-button :icon="ArrowDown" :disabled="index === columnDraft.length - 1"
+                       :aria-label="T('MoveColumnDown', { param: T(row.label) })"
+                       @click="reorderColumn(index, 1, $event)"/>
+          </el-tooltip>
         </div>
       </div>
     </app-dialog>
@@ -239,17 +428,23 @@
 
 <script setup lang="ts">
   import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue'
-  import { peerBatchDelete as batchRemove, peerCreate as create, peerList as list, peerRemove as remove, peerUpdate as update, deviceGroupList as groupList } from '@/api/client'
+  import { peerAssign as assign, peerImport as importPeers, peerBatchDelete as batchRemove, peerList as list, peerRemove as remove, peerStatus as setStatus, peerUpdate as update, deviceGroupList as groupList, type PeerImportBody } from '@/api/client'
   import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
   import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.ts'
+  import { peerInstant, peerMatchStateKey } from '@/utils/peerPresence.ts'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
   import { parseCsvRows } from '@/utils/file'
   import { downloadCsvRows } from '@/utils/exportCsv'
-  import { preparePeerImport, importPeerRows } from './peerCsvImport.ts'
-  import { useBatchRemove } from '@/composables/useBatchRemove'
+  import { preparePeerImport, importPeerRows, type PeerImportResult, type PeerImportSkip } from './peerCsvImport.ts'
+  import {
+    PEER_ASSIGN_KEEP, deleteOutcomeLine, deleteOutcomeMessageKey, peerAssignmentStateKey, peerAssignmentStateTagType,
+    peerAssignPayload, peerBulkAssignPlan, peerGroupLabel, peerHbbsStatus, peerHbbsStatusKey, peerHbbsStatusTagType,
+    peerIsMatched, peerOwnerLabel, peerStatusActionDisabled, summarizeAssignOutcomes, summarizeDeleteOutcomes,
+    summarizeImportResults,
+  } from './peerManagement.ts'
   import { loadAllUsers } from '@/global'
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
@@ -272,13 +467,38 @@
   import { ownerId, collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.ts'
   import { loadDirectoryRows } from '@/utils/directoryRows.ts'
   import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings, defaultPeerColumnSettings, type ColumnSetting } from './columnSettings.ts'
-  import { createPeerForm, type PeerForm } from './peerForm.ts'
+  import { createPeerForm, peerUpdatePayload, type PeerForm } from './peerForm.ts'
 
   const appStore = useAppStore()
 
   interface DirectoryRow {
     id: number
     name?: string
+  }
+
+  // A device row as the API projects it. The fields the merged device
+  // management reads are typed; the rest stays open for the column pipeline.
+  interface PeerRow {
+    row_id: number
+    id?: string
+    user_id?: number | null
+    group_id?: number | null
+    assignment_state?: number | null
+    match_state?: number | null
+    hbbs_status?: number | null
+    hbbs_status_at?: number | null
+    presence?: string
+    last_online_time?: number
+    last_hbbs_seen?: number
+    last_sysinfo_at?: number
+    [key: string]: unknown
+  }
+
+  interface BatchAssignOutcome {
+    row: PeerRow
+    result: string
+    owner?: number
+    reason?: string
   }
 
   //group
@@ -305,7 +525,7 @@
   onActivated(getGroupList)
   //
 
-  const listRes = reactive<ListState<Record<string, unknown>>>({
+  const listRes = reactive<ListState<PeerRow>>({
     list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
@@ -314,6 +534,7 @@
     sort_by: "", sort_order: "",
     time_ago: null,
     presence: null,
+    match_state: null,
     id: '',
     hostname: '',
     alias: '',
@@ -323,7 +544,13 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale, lastSeenAbsolute, hbbsSeenLabel, inventoryLabel } = usePeerSnapshot(listQuery, listRes, list)
+  const matchStateOptions = computed(() => [0, 1, 2, 3].map(value => ({ value, label: T(peerMatchStateKey(value)) })))
+  const matchStateLabel = (value: number) => T(peerMatchStateKey(value))
+  const matchStateTagType = (value: number) => value === 1 ? 'success' : value === 2 ? 'danger' : value === 3 ? 'warning' : 'info'
+  const deviceStatusHint = (row: PeerRow) => peerHbbsStatus(row) === 'unknown'
+    ? T('PeerStatusUnknownHint')
+    : T('PeerStatusConfirmedAt', { time: peerInstant(row.hbbs_status_at) || '—' })
   const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
@@ -334,21 +561,46 @@
     }
   }
 
-  const del = async (row: { row_id: number }) => {
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), {
-      confirmButtonText: T('Confirm'),
-      cancelButtonText: T('Cancel'),
-      type: 'warning',
-    }).catch(_ => false)
-    if (!cf) {
-      return false
-    }
+  // Status is applied by HBBS and read back by the API: the list is refreshed
+  // only after a confirmed answer, and a failure never reports success.
+  const changeStatus = async (row: PeerRow, status: number) => {
+    const cf = await ElMessageBox.confirm(
+      T(status === 1 ? 'PeerDisableConfirm' : 'PeerEnableConfirm', {
+        id: row.id || '#' + row.row_id,
+        current: T(peerHbbsStatusKey(peerHbbsStatus(row))),
+      }),
+      {
+        confirmButtonText: T('Confirm'),
+        cancelButtonText: T('Cancel'),
+        type: 'warning',
+      },
+    ).catch(_ => false)
+    if (!cf) return false
+    const res = await setStatus({ row_id: row.row_id, status }).catch(_ => false)
+    if (!res) return false
+    ElMessage.success(T(status === 1 ? 'PeerDisabled' : 'PeerEnabled'))
+    getList()
+    return true
+  }
 
-    const res = await remove({ row_id: row.row_id }).catch(_ => false)
-    if (res) {
-      ElMessage.success(T('OperationSuccess'))
-      getList()
-    }
+  // Delete ends the registration and clears the assignment; the row stays as
+  // history. The outcome token is reported instead of a generic success.
+  const deletePeer = async (row: PeerRow) => {
+    const cf = await ElMessageBox.confirm(
+      T('PeerDeleteConfirm', { id: row.id || '#' + row.row_id }),
+      {
+        confirmButtonText: T('Confirm'),
+        cancelButtonText: T('Cancel'),
+        type: 'warning',
+      },
+    ).catch(_ => false)
+    if (!cf) return false
+    const res = await remove({ row_id: row.row_id }).catch(() => null)
+    if (!res) return false
+    const outcome = res.data && typeof res.data === 'object' ? res.data as Record<string, unknown> : {}
+    ElMessage[outcome.result === 'deleted' ? 'success' : 'warning'](T(deleteOutcomeMessageKey(outcome)))
+    getList()
+    return true
   }
   onMounted(getList)
   onActivated(getList)
@@ -361,13 +613,11 @@
   const form = ref<FormInstance>()
   const submitting = ref(false)
   const formData = reactive<PeerForm>(createPeerForm())
+  const noteOriginal = ref('')
 
-  const toEdit = (row: Record<string, unknown>) => {
+  const toEdit = (row: PeerRow) => {
     Object.assign(formData, createPeerForm(row))
-    formVisible.value = true
-  }
-  const toAdd = () => {
-    Object.assign(formData, createPeerForm())
+    noteOriginal.value = formData.note
     formVisible.value = true
   }
   const submit = async () => {
@@ -375,9 +625,10 @@
     submitting.value = true
     try {
       if (!await form.value?.validate().catch(() => false)) return
-      const api = formData.row_id ? update : create
-      // group_id is nullable in the form; the endpoint accepts it as an optional number.
-      const res = await api({ ...formData } as Parameters<typeof create>[0]).catch(() => null)
+      // Identity fields stay in the payload unchanged: the update endpoint
+      // writes id/uuid unconditionally, so omitting them would clear them.
+      // Note is sent only when changed: omitted keeps, empty clears.
+      const res = await update(peerUpdatePayload(formData, noteOriginal.value)).catch(() => null)
       if (res?.code === 0) {
         ElMessage.success(T('OperationSuccess'))
         formVisible.value = false
@@ -435,6 +686,13 @@
         { value: 'offline', label: T('DeviceOffline') },
         { value: 'unknown', label: T('DashboardUnknown') },
       ],
+    },
+    {
+      key: 'match_state',
+      label: T('DeviceRegistrationState'),
+      component: 'el-select',
+      props: { valueOnClear: null },
+      options: [0, 1, 2, 3].map(value => ({ value, label: T(peerMatchStateKey(value)) })),
     },
     { key: 'username', label: T('Username'), component: 'el-input' },
     {
@@ -500,6 +758,11 @@
 
   const showImport = ref(false)
   const importing = ref(false)
+  const importResultVisible = ref(false)
+  const importResult = reactive({
+    total: 0, updated: 0, notFound: 0, invalid: 0, error: 0, failed: 0,
+    rows: [] as PeerImportResult[], failures: [] as PeerImportResult[], skipped: [] as PeerImportSkip[],
+  })
   const parseCsv = async (file: File) => {
     if (importing.value) return false
     importing.value = true
@@ -513,26 +776,17 @@
         ElMessage.error(T('ImportMissingColumns', { param: prepared.missing.join(', ') }))
         return false
       }
-      const { succeeded, unconfirmed } = await importPeerRows(prepared.valid, create)
-      if (succeeded.length) getList()
-      const message = T('PeerImportSummary', {
-        total: prepared.total, ok: succeeded.length,
-        skipped: prepared.skipped.length, failed: unconfirmed.length,
-      })
-      if (succeeded.length === prepared.total && succeeded.length > 0) {
-        ElMessage.success(message)
-      } else {
-        const skipped = prepared.skipped.map(row => '#' + row.record)
-        const failed = unconfirmed.map(row => '#' + row.record + ' (' + row.payload.id + ')')
-        const describe = (items: string[]) => items.slice(0, 20).join(', ') +
-          (items.length > 20 ? ' (+' + (items.length - 20) + ')' : '')
-        const details = [message]
-        if (skipped.length) details.push(T('PeerImportSkipped', { rows: describe(skipped) }))
-        if (failed.length) details.push(T('PeerImportUnconfirmed', { rows: describe(failed) }))
-        await ElMessageBox.alert(details.join('\n'), T('Import'), {
-          type: succeeded.length ? 'warning' : 'error', confirmButtonText: T('Confirm'),
-        }).catch(() => {})
+      const { results, requestFailed } = await importPeerRows(prepared.valid, payload => importPeers(payload as PeerImportBody))
+      if (requestFailed) {
+        // Nothing is reported as imported without a per-row result.
+        ElMessage.error(T('PeerImportRequestFailed'))
+        return false
       }
+      const summary = summarizeImportResults(results)
+      Object.assign(importResult, summary, { skipped: prepared.skipped })
+      importResultVisible.value = true
+      showImport.value = false
+      if (summary.updated) getList()
     } catch {
       ElMessage.error(T('PeerImportReadFailed'))
     } finally {
@@ -550,22 +804,221 @@
     ABFormVisible.value = true
   }
 
-  const multipleSelection = ref<{ row_id: number }[]>([])
+  const multipleSelection = ref<PeerRow[]>([])
   const handleSelectionChange = (val: Record<string, unknown>[]) => {
-    multipleSelection.value = val.map(row => ({ row_id: row.row_id as number }))
+    multipleSelection.value = val as PeerRow[]
   }
-  const { confirmAndRemove: batchRemovePeers } = useBatchRemove({
-    batchApi: batchRemove,
-    buildPayload: (rows: { row_id: number }[]) => ({ row_ids: rows.map((i: { row_id: number }) => i.row_id) }),
-    getList,
-    label: undefined,
-    selectionRef: multipleSelection,
-  })
-  const toBatchDelete = () => batchRemovePeers(multipleSelection.value)
+  // The batch endpoint answers one outcome per row. Report each one instead of
+  // a generic success; a kept or unknown row must stay visible.
+  const toBatchDelete = async () => {
+    const rows = multipleSelection.value
+    if (!rows.length) {
+      ElMessage.warning(T('PleaseSelectData'))
+      return
+    }
+    const cf = await ElMessageBox.confirm(
+      T('PeerBatchDeleteConfirm', { count: rows.length }),
+      {
+        confirmButtonText: T('Confirm'),
+        cancelButtonText: T('Cancel'),
+        type: 'warning',
+      },
+    ).catch(_ => false)
+    if (!cf) return
+    const res = await batchRemove({ row_ids: rows.map(row => row.row_id) }).catch(() => null)
+    if (!res) return
+    multipleSelection.value = []
+    getList()
+    const summary = summarizeDeleteOutcomes(res.data)
+    if (!summary.total) {
+      ElMessage.warning(T('PeerBatchDeleteUnknownResult'))
+      return
+    }
+    if (summary.complete) {
+      ElMessage.success(T('PeerBatchDeleteAllDeleted', { count: summary.deleted }))
+      return
+    }
+    const lines = [
+      T('PeerBatchDeleteSummary', {
+        deleted: summary.deleted, unknown: summary.unknown, notFound: summary.notFound,
+      }),
+      T('PeerBatchDeletePartial'),
+      ...summary.rows.map(deleteOutcomeLine),
+    ]
+    await ElMessageBox.alert(lines.join('\n'), T('PeerBatchDeleteResult'), {
+      type: summary.deleted ? 'warning' : 'error',
+      confirmButtonText: T('Confirm'),
+    }).catch(() => {})
+  }
 
   // 批量添加到地址簿 start
   const { allUsers, getAllUsers } = loadAllUsers()
   onMounted(getAllUsers)
+
+  // Assignment is its own audited action: the edit dialog no longer changes
+  // the device group. Only changed fields are sent; an explicit 0 clears.
+  const assignVisible = ref(false)
+  const assignSubmitting = ref(false)
+  const assignRow = ref<PeerRow | null>(null)
+  const assignForm = reactive({ user_id: 0, group_id: 0 })
+  const assignVerifyOwner = ref(false)
+  const assignCanVerifyOwner = computed(() =>
+    assignRow.value?.assignment_state === 1 && Number(assignRow.value?.user_id) > 0)
+  const toAssign = (row: PeerRow) => {
+    assignRow.value = row
+    assignForm.user_id = Number(row.user_id) || 0
+    assignForm.group_id = Number(row.group_id) || 0
+    // Verifying is an explicit, opted-in action: a save that changes only the
+    // group must not verify or clear the owner as a side effect.
+    assignVerifyOwner.value = false
+    assignVisible.value = true
+  }
+  const submitAssign = async () => {
+    if (assignSubmitting.value || !assignRow.value) return
+    const payload = peerAssignPayload(assignRow.value, assignForm.user_id, assignForm.group_id, assignVerifyOwner.value)
+    if (Object.keys(payload).length === 1) {
+      ElMessage.info(T('PeerAssignNoChanges'))
+      return
+    }
+    assignSubmitting.value = true
+    try {
+      const res = await assign(payload).catch(() => null)
+      if (!res) return
+      assignVisible.value = false
+      getList()
+      // The API returns the stored post-state. An unverified owner is not a
+      // permission, so report the remaining block instead of success.
+      if (res.data?.assignment_state === 1) {
+        ElMessage.warning(T('PeerAssignStillUnverified'))
+      } else {
+        ElMessage.success(T('OperationSuccess'))
+      }
+    } finally {
+      assignSubmitting.value = false
+    }
+  }
+
+  // Batch assignment: the selection is snapshotted so the dialog keeps
+  // operating on the rows the operator saw when opening it. Each row goes
+  // through the same audited assignment endpoint as the single dialog.
+  const BATCH_ASSIGN_LIST_LIMIT = 8
+  const BATCH_ASSIGN_OUTCOME_LIMIT = 20
+  const batchAssignVisible = ref(false)
+  const batchAssignSubmitting = ref(false)
+  const batchAssignRows = ref<PeerRow[]>([])
+  const batchAssignForm = reactive({ user_id: PEER_ASSIGN_KEEP, group_id: PEER_ASSIGN_KEEP })
+  const batchAssignVerifyOwner = ref(false)
+  const batchAssignUnverifiedRows = computed(() =>
+    batchAssignRows.value.filter(row => row.assignment_state === 1))
+  // Only a row that already has an owner can be verified by naming that owner;
+  // a row without one needs an owner selected first.
+  const batchAssignVerifiableRows = computed(() =>
+    batchAssignUnverifiedRows.value.filter(row => Number(row.user_id) > 0))
+  const batchAssignOwnerlessRows = computed(() =>
+    batchAssignUnverifiedRows.value.filter(row => !Number(row.user_id)))
+  const batchAssignUnverifiedShown = computed(() =>
+    batchAssignUnverifiedRows.value.slice(0, BATCH_ASSIGN_LIST_LIMIT))
+  const toBatchAssign = () => {
+    if (!multipleSelection.value.length) {
+      ElMessage.warning(T('PleaseSelectData'))
+      return
+    }
+    batchAssignRows.value = [...multipleSelection.value]
+    batchAssignForm.user_id = PEER_ASSIGN_KEEP
+    batchAssignForm.group_id = PEER_ASSIGN_KEEP
+    batchAssignVerifyOwner.value = false
+    batchAssignVisible.value = true
+  }
+  const batchAssignOutcomeLines = (outcomes: BatchAssignOutcome[]) => {
+    // Failures and blocked rows first so a bounded list never hides the rows
+    // that need action.
+    const ordered = [
+      ...outcomes.filter(item => item.result === 'failed'),
+      ...outcomes.filter(item => item.result === 'unverified'),
+      ...outcomes.filter(item => item.result !== 'failed' && item.result !== 'unverified'),
+    ]
+    const shown = ordered.slice(0, BATCH_ASSIGN_OUTCOME_LIMIT)
+    const lines = shown.map(outcome => {
+      const id = outcome.row.id || `#${outcome.row.row_id}`
+      if (outcome.result === 'assigned') return `${id}: ${T('PeerBatchAssignResultAssigned')}`
+      if (outcome.result === 'cleared') return `${id}: ${T('PeerBatchAssignResultCleared')}`
+      if (outcome.result === 'unchanged') return `${id}: ${T('PeerBatchAssignResultUnchanged')}`
+      if (outcome.result === 'unverified') {
+        return `${id}: ${T(outcome.owner ? 'PeerBatchAssignResultUnverified' : 'PeerBatchAssignResultUnverifiedNoOwner')}`
+      }
+      return `${id}: ${T('PeerBatchAssignResultFailed', { reason: outcome.reason })}`
+    })
+    if (ordered.length > shown.length) {
+      lines.push(T('PeerBatchAssignMore', { count: ordered.length - shown.length }))
+    }
+    return lines
+  }
+  const reportBatchAssignOutcomes = (outcomes: BatchAssignOutcome[]) => {
+    const { assigned, cleared, unverified, unchanged, failed } = summarizeAssignOutcomes(outcomes)
+    if (!failed && !unverified) {
+      if (assigned && cleared) ElMessage.success(T('PeerBatchAssignDoneMixed', { assigned, cleared }))
+      else if (assigned) ElMessage.success(T('PeerBatchAssignDone', { count: assigned }))
+      else if (cleared) ElMessage.success(T('PeerBatchAssignCleared', { count: cleared }))
+      else ElMessage.info(T('PeerAssignNoChanges'))
+      return
+    }
+    const lines = [T('PeerBatchAssignSummary', { assigned, cleared, unverified, unchanged, failed })]
+    if (failed) lines.push(T('PeerBatchAssignPartial'))
+    if (unverified) lines.push(T('PeerBatchAssignUnverifiedNext'))
+    lines.push(...batchAssignOutcomeLines(outcomes))
+    ElMessageBox.alert(lines.join('\n'), T('PeerBatchAssignResult'), {
+      type: assigned || cleared || unverified ? 'warning' : 'error',
+      confirmButtonText: T('Confirm'),
+    }).catch(() => {})
+  }
+  const submitBatchAssign = async () => {
+    if (batchAssignSubmitting.value || !batchAssignRows.value.length) return
+    const plan = peerBulkAssignPlan(batchAssignRows.value, {
+      userId: batchAssignForm.user_id,
+      groupId: batchAssignForm.group_id,
+      verifyOwner: batchAssignVerifyOwner.value,
+    })
+    if (plan.every(item => item.unchanged)) {
+      ElMessage.info(T('PeerAssignNoChanges'))
+      return
+    }
+    batchAssignSubmitting.value = true
+    try {
+      const outcomes: BatchAssignOutcome[] = []
+      for (const item of plan) {
+        if (item.unchanged) {
+          outcomes.push({ row: item.row, result: 'unchanged' })
+          continue
+        }
+        const res = await assign(item.payload).catch((error: unknown) => ({
+          message: error instanceof Error ? error.message : String(error),
+        }))
+        if ('code' in res && res.code === 0) {
+          // The stored post-state decides the outcome: a successful request
+          // that leaves the owner unverified is not an assignment success, and
+          // an explicit 0 is a clear, not an assignment.
+          if (res.data?.assignment_state === 1) {
+            outcomes.push({ row: item.row, result: 'unverified', owner: Number(res.data?.user_id) || 0 })
+          } else if (item.payload.user_id === 0) {
+            outcomes.push({ row: item.row, result: 'cleared' })
+          } else {
+            outcomes.push({ row: item.row, result: 'assigned' })
+          }
+        } else {
+          // Bounded server/transport message; the row identity stays visible.
+          const reason = String(res?.message || '').trim().slice(0, 160) || T('DashboardUnknown')
+          outcomes.push({ row: item.row, result: 'failed', reason })
+        }
+      }
+      batchAssignVisible.value = false
+      multipleSelection.value = []
+      getList()
+      reportBatchAssignOutcomes(outcomes)
+    } finally {
+      batchAssignSubmitting.value = false
+    }
+  }
+
   const {
     listRes: collectionListResForBatchCreateAB,
     listQuery: collectionListQueryForBatchCreateAB,
@@ -644,7 +1097,17 @@
   // 批量添加到地址簿 end
 
   const columnSettingVisible = ref(false)
-  const allColumns = ref<ColumnSetting[]>(cloneColumnSettings(defaultPeerColumnSettings))
+  // Device-management projections on top of the shared defaults: available
+  // in column settings, hidden by default so the standard budget is unchanged.
+  const deviceManagementColumns: ColumnSetting[] = [
+    { name: 'match_state', visible: false, label: 'DeviceRegistrationState' },
+    { name: 'hbbs_status', visible: false, label: 'DeviceStatus' },
+    { name: 'guid', visible: false, label: 'DeviceGuid' },
+    { name: 'last_hbbs_seen', visible: false, label: 'DeviceHbbsSeen' },
+    { name: 'last_sysinfo_at', visible: false, label: 'DeviceInventoryUpdated' },
+    { name: 'note', visible: false, label: 'Note' },
+  ]
+  const allColumns = ref<ColumnSetting[]>(cloneColumnSettings([...defaultPeerColumnSettings, ...deviceManagementColumns]))
   const visibleColumns = ref<ColumnSetting[]>(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
   const columnDraft = ref<ColumnSetting[]>([])
 
@@ -658,11 +1121,19 @@
     last_online_ip: { prop: 'last_online_ip', label: T('LastOnlineIp'), type: 'text' },
     username: { prop: 'username', label: T('Username'), type: 'text' },
     group_id: { prop: 'group_id', label: T('Group'), type: 'tag', slot: 'group' },
+    owner_group: { prop: 'owner_group', label: T('OwnerGroup'), type: 'tag', slot: 'ownerGroup' },
     uuid: { prop: 'uuid', label: T('Uuid'), type: 'text' },
     version: { prop: 'version', label: T('Version'), type: 'text' },
     alias: { prop: 'alias', label: T('Alias'), type: 'text' },
     created_at: { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
     updated_at: { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+    // Device-management projections; geometry comes from the shared contract.
+    match_state: { prop: 'match_state', label: T('DeviceRegistrationState'), type: 'tag', slot: 'registration' },
+    hbbs_status: { prop: 'hbbs_status', label: T('DeviceStatus'), type: 'status', slot: 'hbbsStatus' },
+    guid: { prop: 'guid', label: T('DeviceGuid'), type: 'text', slot: 'guid' },
+    last_hbbs_seen: { prop: 'last_hbbs_seen', label: T('DeviceHbbsSeen'), type: 'date', slot: 'lastHbbsSeen' },
+    last_sysinfo_at: { prop: 'last_sysinfo_at', label: T('DeviceInventoryUpdated'), type: 'date', slot: 'lastSysinfoAt' },
+    note: { prop: 'note', label: T('Note'), type: 'text' },
   }
 
   const tableColumns = computed(() => {
@@ -707,27 +1178,65 @@
 </script>
 
 <style scoped lang="scss">
-.column-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-bottom: 10px; }
+.column-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); }
 .column-setting-row :deep(.el-checkbox) { min-width: 0; height: auto; margin-right: 0; }
 .column-setting-row :deep(.el-checkbox__label) { white-space: normal; overflow-wrap: anywhere; }
-.column-setting-actions { display: flex; gap: 8px; }
+.column-setting-actions { display: flex; gap: var(--space-2); }
 .column-setting-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.peer-snapshot { color: var(--color-muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
-.device-table-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 8px; }
+.peer-snapshot { color: var(--color-muted); font-size: var(--font-size-secondary); margin-bottom: var(--space-3); overflow-wrap: anywhere; }
+.device-table-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: var(--space-2); }
 .device-table-actions :deep(.el-button + .el-button) { margin-left: 0; }
 
 .device-table-toolbar {
   display: flex;
   align-items: flex-start;
   flex-direction: column;
-  gap: 12px;
-  margin-bottom: 14px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
 }
 
 .last_oline_time {
   display: flex;
   justify-content: flex-start;
   align-items: center;
+}
+
+.device-registration {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.device-quarantine {
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-muted { color: var(--color-muted); }
+
+.device-owner-group { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.device-owner-group__line { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.device-owner-group__state { color: var(--color-muted); font-size: var(--font-size-secondary); white-space: nowrap; }
+
+.dialog-hint {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+}
+
+.batch-assign-warning { margin-bottom: var(--space-4); }
+.batch-assign-warning__list { margin: var(--space-2) 0; padding-left: var(--space-6); }
+.batch-assign-warning p { margin: var(--space-1) 0 0; }
+
+.field-help {
+  margin: var(--space-1) 0 0;
+  width: 100%;
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
 }
 
 </style>

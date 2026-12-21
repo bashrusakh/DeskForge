@@ -1,0 +1,675 @@
+package service
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"rustdesk-server/api/model"
+)
+
+// Device CLI assignment error classes. Their texts never contain a device id,
+// UUID, account name or group name.
+var (
+	// ErrDeviceCliUserNotFound rejects a user_name that names no account.
+	ErrDeviceCliUserNotFound = errors.New("device cli: user not found")
+	// ErrDeviceCliGroupNotFound rejects a device_group_name that names no
+	// device group.
+	ErrDeviceCliGroupNotFound = errors.New("device cli: device group not found")
+	// ErrDeviceCliGroupAmbiguous rejects a device_group_name carried by more
+	// than one group: assigning either would be a silent guess.
+	ErrDeviceCliGroupAmbiguous = errors.New("device cli: device group name is ambiguous")
+	// ErrDeviceCliNotMatched rejects a claim whose projection row is no
+	// longer a matched HBBS registration.
+	ErrDeviceCliNotMatched = errors.New("device cli: device registration is not matched")
+)
+
+// Device CLI field bounds, in bytes. Name fields match the conventional
+// varchar(255) identifier bound; note matches the peers.note column.
+const (
+	DeviceCliNameMaxBytes = 255
+	DeviceCliNoteMaxBytes = 512
+	// deviceCliMaxReportedUnsupported bounds the unsupported-parameter lines
+	// of one answer; the remaining count is reported instead of every name.
+	deviceCliMaxReportedUnsupported = 24
+)
+
+// Device CLI per-field answer tokens. They are fixed words, never request
+// values.
+const (
+	deviceCliAssigned     = "assigned"
+	deviceCliApplied      = "applied"
+	deviceCliCleared      = "cleared"
+	deviceCliUnchanged    = "unchanged"
+	deviceCliNotSupported = "not supported"
+	deviceCliAborted      = "aborted"
+	deviceCliUnknown      = "unknown"
+)
+
+// Device CLI audit result classes stored in the audit context.
+const (
+	deviceCliResultApplied      = "applied"
+	deviceCliResultNoop         = "noop"
+	deviceCliResultNotSupported = "not_supported"
+	deviceCliResultRejected     = "rejected"
+	deviceCliResultFailed       = "failed"
+	deviceCliResultUnknown      = "unknown"
+)
+
+// Device CLI rejection cause classes stored in the audit context. They are
+// fixed tokens, never error text or a request value.
+const (
+	deviceCliCauseInvalid              = "invalid"
+	deviceCliCauseRegistrationNotFound = "registration_not_found"
+	deviceCliCauseUuidMismatch         = "uuid_mismatch"
+	deviceCliCauseUnavailable          = "unavailable"
+	deviceCliCauseStore                = "store"
+	deviceCliCauseRowMissing           = "row_missing"
+	deviceCliCauseQuota                = "quota"
+	deviceCliCauseUnknown              = "unknown"
+)
+
+// DeviceCliAssignment is one validated /api/devices/cli request: the claimed
+// device identity, the supported assignment fields (nil means omitted, an
+// explicit empty string clears), and the requested parameters this server does
+// not implement.
+type DeviceCliAssignment struct {
+	Id   string
+	Uuid string
+	// UserName sets (non-empty) or unassigns (empty) the owner.
+	UserName *string
+	// DeviceGroupName sets (non-empty) or clears (empty) the device group.
+	DeviceGroupName *string
+	// DeviceName is the administrator display name (peers.alias).
+	DeviceName *string
+	// Note is the administrator note.
+	Note *string
+	// DeviceUsername is the inventory username.
+	DeviceUsername *string
+	// StrategyName is accepted from the stock client but not implemented.
+	StrategyName *string
+	// Unsupported is every further requested parameter name.
+	Unsupported []string
+}
+
+// DeviceCliResult is the bounded plain-text answer of one assignment. The
+// stock client prints it verbatim.
+type DeviceCliResult struct {
+	Lines []string
+}
+
+// Text renders one line per field, newline-terminated. An empty result is an
+// empty string.
+func (r DeviceCliResult) Text() string {
+	if len(r.Lines) == 0 {
+		return ""
+	}
+	return strings.Join(r.Lines, "\n") + "\n"
+}
+
+// deviceCliField is one supported request field in response order.
+type deviceCliField struct {
+	name  string
+	value *string
+}
+
+// supportedFields returns the supported fields in the fixed answer order.
+func (a DeviceCliAssignment) supportedFields() []deviceCliField {
+	return []deviceCliField{
+		{"user_name", a.UserName},
+		{"device_group_name", a.DeviceGroupName},
+		{"device_name", a.DeviceName},
+		{"note", a.Note},
+		{"device_username", a.DeviceUsername},
+	}
+}
+
+// deviceCliHasControl reports whether value contains a C0 control byte or DEL.
+func deviceCliHasControl(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if b := value[i]; b < 0x20 || b == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// deviceCliSafeParameterName reports whether key can be echoed as a parameter
+// name: a short token of ASCII letters, digits, underscore, dash or dot. An
+// arbitrary JSON key is never echoed raw (it could inject response lines).
+func deviceCliSafeParameterName(key string) bool {
+	if key == "" || len(key) > 64 {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		b := key[i]
+		if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' ||
+			b == '_' || b == '-' || b == '.' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// sanitizedUnsupportedNames returns every requested-but-unimplemented
+// parameter name, sorted and deduplicated. Unsafe key names are reported as a
+// generic token instead of being echoed.
+func (a DeviceCliAssignment) sanitizedUnsupportedNames() []string {
+	names := make([]string, 0, 1+len(a.Unsupported))
+	if a.StrategyName != nil {
+		names = append(names, "strategy_name")
+	}
+	for _, key := range a.Unsupported {
+		if deviceCliSafeParameterName(key) {
+			names = append(names, key)
+		} else {
+			names = append(names, "invalid_parameter")
+		}
+	}
+	sort.Strings(names)
+	unique := names[:0]
+	for _, name := range names {
+		if len(unique) > 0 && unique[len(unique)-1] == name {
+			continue
+		}
+		unique = append(unique, name)
+	}
+	return unique
+}
+
+// unsupportedNames returns the bounded answer names: the sanitized list plus a
+// remainder marker when it is truncated.
+func (a DeviceCliAssignment) unsupportedNames() []string {
+	unique := a.sanitizedUnsupportedNames()
+	if len(unique) > deviceCliMaxReportedUnsupported {
+		extra := len(unique) - deviceCliMaxReportedUnsupported
+		unique = append(unique[:deviceCliMaxReportedUnsupported], fmt.Sprintf("... (%d more parameters)", extra))
+	}
+	return unique
+}
+
+// validationLines returns the identity error lines (id/uuid) and one line per
+// requested supported field that failed a value rule, keyed by field name so
+// the normal line builder can still mark every other requested field aborted.
+// Unsupported parameters are not validated: they are never applied, so their
+// only answer is "not supported". Values are never echoed; only the field name
+// and the failed rule are.
+func (a DeviceCliAssignment) validationLines() ([]string, map[string]string) {
+	var errorLines []string
+	fieldLines := make(map[string]string, len(a.supportedFields()))
+	if a.Id == "" {
+		errorLines = append(errorLines, "id: required")
+	}
+	if a.Uuid == "" {
+		errorLines = append(errorLines, "uuid: required")
+	}
+	for _, field := range []struct {
+		name  string
+		value string
+		max   int
+	}{
+		{"id", a.Id, DeviceCliNameMaxBytes},
+		{"uuid", a.Uuid, DeviceCliNameMaxBytes},
+	} {
+		if field.value == "" {
+			continue
+		}
+		if len(field.value) > field.max {
+			errorLines = append(errorLines, fmt.Sprintf("%s: exceeds %d bytes", field.name, field.max))
+			continue
+		}
+		if deviceCliHasControl(field.value) {
+			errorLines = append(errorLines, field.name+": contains a control character")
+		}
+	}
+	for _, field := range []struct {
+		name  string
+		value *string
+		max   int
+	}{
+		{"user_name", a.UserName, DeviceCliNameMaxBytes},
+		{"device_group_name", a.DeviceGroupName, DeviceCliNameMaxBytes},
+		{"device_name", a.DeviceName, DeviceCliNameMaxBytes},
+		{"note", a.Note, DeviceCliNoteMaxBytes},
+		{"device_username", a.DeviceUsername, DeviceCliNameMaxBytes},
+	} {
+		if field.value == nil {
+			continue
+		}
+		if len(*field.value) > field.max {
+			fieldLines[field.name] = fmt.Sprintf("%s: exceeds %d bytes", field.name, field.max)
+			continue
+		}
+		if deviceCliHasControl(*field.value) {
+			fieldLines[field.name] = field.name + ": contains a control character"
+		}
+	}
+	return errorLines, fieldLines
+}
+
+// responseLines assembles the bounded answer: explicit error lines first, then
+// one line per requested supported field (its status, or aborted when the
+// request failed before it was applied), then one line per unsupported
+// parameter. With no line at all the request had nothing to do.
+func (a DeviceCliAssignment) responseLines(errorLines []string, fieldLines map[string]string, aborted bool) []string {
+	lines := make([]string, 0, len(errorLines)+len(a.supportedFields())+len(a.Unsupported))
+	lines = append(lines, errorLines...)
+	for _, field := range a.supportedFields() {
+		if field.value == nil {
+			continue
+		}
+		if line, ok := fieldLines[field.name]; ok {
+			lines = append(lines, line)
+			continue
+		}
+		if aborted {
+			lines = append(lines, field.name+": "+deviceCliAborted)
+		}
+	}
+	for _, name := range a.unsupportedNames() {
+		lines = append(lines, name+": "+deviceCliNotSupported)
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "result: nothing to do")
+	}
+	return lines
+}
+
+// AssignDeviceCli handles one stock-client CLI assignment for an authenticated
+// device API token. It resolves the claimed registration, then applies the
+// supported fields in one audited database transaction.
+//
+// Exact rules:
+//
+//   - The claim must resolve to a matched HBBS registration without creating a
+//     projection row. A missing registration, projection row or UUID mismatch
+//     answers a plain-text error and writes nothing.
+//   - user_name is an exact account lookup: a non-empty value sets user_id and
+//     assignment_state verified, an explicitly empty value unassigns
+//     (user_id 0, state none). device_group_name is an exact device-group
+//     lookup: a non-empty value sets group_id, an empty value clears it.
+//     device_name, note and device_username write alias, note and username.
+//   - An unknown user or group, an ambiguous group name or a database failure
+//     aborts the whole transaction: no field is applied. Identity, UUID, GUID,
+//     match state, HBBS projection and presence columns are never written.
+//   - strategy_name and every address_book_*/unknown parameter are reported as
+//     not supported, never as applied.
+//   - One device_cli audit entry carries the token id, result class, the
+//     names of applied fields and the names of unsupported parameters only; a
+//     request rejected before any write carries a bounded cause class. It
+//     shares the assignment transaction, so a failed audit write changes
+//     nothing; a rolled-back request is recorded by a post-rollback best-effort
+//     entry.
+func (ps *PeerService) AssignDeviceCli(a DeviceCliAssignment, tokenId uint) DeviceCliResult {
+	if errorLines, fieldLines := a.validationLines(); len(errorLines) > 0 || len(fieldLines) > 0 {
+		recordDeviceCliRejectedAudit(tokenId, a, deviceCliCauseInvalid)
+		return DeviceCliResult{Lines: a.responseLines(errorLines, fieldLines, true)}
+	}
+	claim, err := ps.FindClaim(a.Id, a.Uuid)
+	if err != nil {
+		recordDeviceCliRejectedAudit(tokenId, a, deviceCliRejectionCause(err))
+		errorLine := "device: assignment failed"
+		switch {
+		case errors.Is(err, ErrPeerClaimRegistrationNotFound):
+			errorLine = "id: registration not found"
+		case errors.Is(err, ErrPeerClaimIdentityMismatch):
+			errorLine = "uuid: does not match the registration"
+		case errors.Is(err, ErrPeerClaimInvalid):
+			errorLine = "device: invalid id or uuid"
+		case errors.Is(err, ErrPeerClaimUnavailable):
+			errorLine = "device: registration lookup unavailable"
+		case errors.Is(err, ErrPeerClaimStore):
+			errorLine = "device: database unavailable"
+		case errors.Is(err, ErrPeerClaimRowMissing):
+			errorLine = "device: registration not found"
+		}
+		return DeviceCliResult{Lines: a.responseLines([]string{errorLine}, nil, true)}
+	}
+	return assignResolvedDeviceCli(a, tokenId, claim)
+}
+
+// deviceCliRejectionCause classifies a request rejected before any write for
+// the audit context. It returns a fixed token, never the error text.
+func deviceCliRejectionCause(err error) string {
+	switch {
+	case errors.Is(err, ErrPeerClaimInvalid):
+		return deviceCliCauseInvalid
+	case errors.Is(err, ErrPeerClaimRegistrationNotFound):
+		return deviceCliCauseRegistrationNotFound
+	case errors.Is(err, ErrPeerClaimIdentityMismatch):
+		return deviceCliCauseUuidMismatch
+	case errors.Is(err, ErrPeerClaimUnavailable):
+		return deviceCliCauseUnavailable
+	case errors.Is(err, ErrPeerClaimStore):
+		return deviceCliCauseStore
+	case errors.Is(err, ErrPeerClaimRowMissing):
+		return deviceCliCauseRowMissing
+	default:
+		return deviceCliCauseUnknown
+	}
+}
+
+// appendDeviceCliUnsupportedAudit records the requested-but-unimplemented
+// parameter names, never their values. The names are already sanitized and
+// sorted; one bounded remainder count covers the rest.
+func appendDeviceCliUnsupportedAudit(ctx *ServerAuditContext, a DeviceCliAssignment) {
+	names := a.sanitizedUnsupportedNames()
+	reported := names
+	if len(reported) > deviceCliMaxReportedUnsupported {
+		reported = reported[:deviceCliMaxReportedUnsupported]
+	}
+	for _, name := range reported {
+		ctx.State("unsupported", name)
+	}
+	if extra := len(names) - len(reported); extra > 0 {
+		ctx.Count("unsupported_extra", int64(extra))
+	}
+}
+
+// recordDeviceCliRejectedAudit records a request rejected before any peer write
+// (invalid body, failed claim) with the requested id, a bounded cause class and
+// no peer GUID.
+func recordDeviceCliRejectedAudit(tokenId uint, a DeviceCliAssignment, cause string) {
+	entry := ServerAuditEntry{
+		Action:   model.ServerAuditActionDeviceCli,
+		ObjectId: a.Id,
+		Result:   model.ServerAuditResultFailure,
+	}
+	entry.Context.Count("token_id", int64(tokenId))
+	entry.Context.State("cli_result", deviceCliResultRejected)
+	entry.Context.State("cause", cause)
+	appendDeviceCliUnsupportedAudit(&entry.Context, a)
+	recordServerAuditBestEffort(entry)
+}
+
+// deviceCliAuditEntry builds the bounded audit entry of one CLI assignment: the
+// token id, the result class, applied field names and unsupported parameter
+// names only, never a value.
+func deviceCliAuditEntry(a DeviceCliAssignment, tokenId uint, peer *model.Peer, result string, applied []string) ServerAuditEntry {
+	entry := ServerAuditEntry{
+		Action: model.ServerAuditActionDeviceCli,
+		Result: model.ServerAuditResultSuccess,
+	}
+	if peer != nil {
+		entry.ObjectGuid = peer.Guid
+		entry.ObjectId = peer.Id
+	}
+	entry.Context.Count("token_id", int64(tokenId))
+	entry.Context.State("cli_result", result)
+	for _, name := range applied {
+		entry.Context.State("applied", name)
+	}
+	appendDeviceCliUnsupportedAudit(&entry.Context, a)
+	return entry
+}
+
+// assignResolvedDeviceCli applies one resolved claim in a single audited
+// transaction and renders the answer.
+func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerClaim) DeviceCliResult {
+	var before model.Peer
+	fieldLines := make(map[string]string, len(a.supportedFields()))
+	var applied []string
+	resultClass := deviceCliResultNoop
+	// writeAttempted separates a transaction that failed before the update
+	// (nothing to roll back) from one that may have written the row.
+	writeAttempted := false
+	var outcome serverAuditTxResult
+	// The assignment quotas (managed_devices, assignments) are checked under
+	// the quota lock before the transaction, and the lock is held until it
+	// ends, so two concurrent assignments cannot both pass a check that only
+	// one fits. The check runs before the transaction because counting through
+	// the global pool while the transaction holds a single-connection pool
+	// would deadlock. Resolution stays in the transaction: the pre-check only
+	// reads the target identity to compute the quota delta.
+	sectionErr := license().WithQuotaLock(func(check func(name string, additional uint64) error) error {
+		if err := checkDeviceCliAssignmentQuota(a, claim, check); err != nil {
+			return err
+		}
+		outcome = serverAuditTransaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("row_id = ?", claim.Peer.RowId).First(&before).Error; err != nil {
+				return err
+			}
+			if before.Guid == nil || *before.Guid != claim.Registration.Guid ||
+				before.MatchState != model.PeerMatchStateMatched {
+				return ErrDeviceCliNotMatched
+			}
+			target := before
+			if a.UserName != nil {
+				if *a.UserName == "" {
+					target.UserId = 0
+					target.AssignmentState = model.PeerAssignmentStateNone
+				} else {
+					var user model.User
+					err := tx.Where("username = ?", *a.UserName).First(&user).Error
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrDeviceCliUserNotFound
+					}
+					if err != nil {
+						return err
+					}
+					target.UserId = user.Id
+					target.AssignmentState = model.PeerAssignmentStateVerified
+				}
+			}
+			if a.DeviceGroupName != nil {
+				if *a.DeviceGroupName == "" {
+					target.GroupId = 0
+				} else {
+					var groups []model.DeviceGroup
+					if err := tx.Where("name = ?", *a.DeviceGroupName).
+						Order("id asc").Limit(2).Find(&groups).Error; err != nil {
+						return err
+					}
+					if len(groups) == 0 {
+						return ErrDeviceCliGroupNotFound
+					}
+					if len(groups) > 1 {
+						return ErrDeviceCliGroupAmbiguous
+					}
+					target.GroupId = groups[0].Id
+				}
+			}
+			if a.DeviceName != nil {
+				target.Alias = *a.DeviceName
+			}
+			if a.Note != nil {
+				target.Note = *a.Note
+			}
+			if a.DeviceUsername != nil {
+				target.Username = *a.DeviceUsername
+			}
+
+			if a.UserName != nil {
+				switch {
+				case target.UserId == before.UserId && target.AssignmentState == before.AssignmentState:
+					fieldLines["user_name"] = "user_name: " + deviceCliUnchanged
+				case target.UserId == 0:
+					fieldLines["user_name"] = "user_name: " + deviceCliCleared
+					applied = append(applied, "user_name")
+				default:
+					fieldLines["user_name"] = "user_name: " + deviceCliAssigned
+					applied = append(applied, "user_name")
+				}
+			}
+			if a.DeviceGroupName != nil {
+				switch {
+				case target.GroupId == before.GroupId:
+					fieldLines["device_group_name"] = "device_group_name: " + deviceCliUnchanged
+				case target.GroupId == 0:
+					fieldLines["device_group_name"] = "device_group_name: " + deviceCliCleared
+					applied = append(applied, "device_group_name")
+				default:
+					fieldLines["device_group_name"] = "device_group_name: " + deviceCliAssigned
+					applied = append(applied, "device_group_name")
+				}
+			}
+			for _, metadata := range []struct {
+				name          string
+				target, prior string
+			}{
+				{"device_name", target.Alias, before.Alias},
+				{"note", target.Note, before.Note},
+				{"device_username", target.Username, before.Username},
+			} {
+				switch {
+				case metadata.target == metadata.prior:
+					fieldLines[metadata.name] = metadata.name + ": " + deviceCliUnchanged
+				case metadata.target == "":
+					fieldLines[metadata.name] = metadata.name + ": " + deviceCliCleared
+					applied = append(applied, metadata.name)
+				default:
+					fieldLines[metadata.name] = metadata.name + ": " + deviceCliApplied
+					applied = append(applied, metadata.name)
+				}
+			}
+
+			changed := target.UserId != before.UserId || target.GroupId != before.GroupId ||
+				target.AssignmentState != before.AssignmentState || target.Alias != before.Alias ||
+				target.Note != before.Note || target.Username != before.Username
+			switch {
+			case changed:
+				resultClass = deviceCliResultApplied
+				writeAttempted = true
+				res := tx.Model(&model.Peer{}).
+					Where("row_id = ? AND guid = ? AND match_state = ?",
+						before.RowId, claim.Registration.Guid, model.PeerMatchStateMatched).
+					UpdateColumns(map[string]any{
+						"user_id":          target.UserId,
+						"group_id":         target.GroupId,
+						"assignment_state": target.AssignmentState,
+						"alias":            target.Alias,
+						"note":             target.Note,
+						"username":         target.Username,
+					})
+				if res.Error != nil {
+					return res.Error
+				}
+				if res.RowsAffected == 0 {
+					return gorm.ErrRecordNotFound
+				}
+			case len(a.unsupportedNames()) > 0:
+				resultClass = deviceCliResultNotSupported
+			}
+			entry := deviceCliAuditEntry(a, tokenId, &before, resultClass, applied)
+			if resultClass == deviceCliResultNotSupported {
+				entry.Result = model.ServerAuditResultFailure
+			}
+			return recordServerAudit(tx, entry)
+		})
+		return nil
+	})
+	if sectionErr != nil {
+		// Quota rejection before any write: nothing to roll back, and no
+		// field status may be reported as applied.
+		recordDeviceCliRejectedAudit(tokenId, a, deviceCliCauseQuota)
+		return DeviceCliResult{Lines: a.responseLines([]string{"device: quota exceeded"}, nil, true)}
+	}
+	if outcome.txErr == nil {
+		return DeviceCliResult{Lines: a.responseLines(nil, fieldLines, false)}
+	}
+
+	// The transaction failed: none of the computed field statuses may be
+	// reported as applied. Verify the rollback before classifying the
+	// post-state entry, exactly like the admin assignment path.
+	fieldLines = make(map[string]string, len(a.supportedFields()))
+	rollbackVerified := true
+	if writeAttempted {
+		var after model.Peer
+		readErr := DB.Select(
+			"row_id", "user_id", "group_id", "assignment_state", "alias", "note", "username",
+		).Where("row_id = ?", before.RowId).First(&after).Error
+		rollbackVerified = readErr == nil &&
+			after.UserId == before.UserId && after.GroupId == before.GroupId &&
+			after.AssignmentState == before.AssignmentState && after.Alias == before.Alias &&
+			after.Note == before.Note && after.Username == before.Username
+	}
+	entry := deviceCliAuditEntry(a, tokenId, &before, deviceCliResultFailed, nil)
+	if before.RowId == 0 {
+		entry.ObjectId = a.Id
+		entry.ObjectGuid = nil
+	}
+	entry = serverAuditFailedEntry(entry, outcome, serverAuditFailureReason(outcome.closureErr), rollbackVerified)
+	entry.Context.Count("token_id", int64(tokenId))
+	cliResult := deviceCliResultFailed
+	if outcome.commitUnconfirmed() {
+		cliResult = deviceCliResultUnknown
+	}
+	entry.Context.State("cli_result", cliResult)
+	recordServerAuditBestEffort(entry)
+
+	var errorLines []string
+	switch {
+	case outcome.commitUnconfirmed():
+		errorLines = append(errorLines, "device: outcome unknown")
+		for _, field := range a.supportedFields() {
+			if field.value != nil {
+				fieldLines[field.name] = field.name + ": " + deviceCliUnknown
+			}
+		}
+	case errors.Is(outcome.closureErr, ErrDeviceCliUserNotFound):
+		fieldLines["user_name"] = "user_name: user not found"
+	case errors.Is(outcome.closureErr, ErrDeviceCliGroupNotFound):
+		fieldLines["device_group_name"] = "device_group_name: device group not found"
+	case errors.Is(outcome.closureErr, ErrDeviceCliGroupAmbiguous):
+		fieldLines["device_group_name"] = "device_group_name: device group name is ambiguous"
+	case errors.Is(outcome.closureErr, ErrDeviceCliNotMatched):
+		errorLines = append(errorLines, "device: registration not matched")
+	case errors.Is(outcome.closureErr, gorm.ErrRecordNotFound):
+		errorLines = append(errorLines, "device: registration not found")
+	default:
+		errorLines = append(errorLines, "device: assignment failed")
+	}
+	return DeviceCliResult{Lines: a.responseLines(errorLines, fieldLines, true)}
+}
+
+// checkDeviceCliAssignmentQuota charges the quotas this CLI request would
+// newly consume. It runs under the quota lock but before the assignment
+// transaction (see assignResolvedDeviceCli). The target identity is read here
+// only to compute the delta; the transaction re-resolves it and owns the
+// answer, so a concurrently changed name cannot change the CLI semantics: an
+// unresolvable name is left to the transaction's own error and a failed
+// pre-read skips the check instead of pre-empting it.
+func checkDeviceCliAssignmentQuota(a DeviceCliAssignment, claim *PeerClaim, check func(name string, additional uint64) error) error {
+	var current model.Peer
+	if claim != nil {
+		current.RowId = claim.Peer.RowId
+	}
+	if err := DB.Select("row_id", "user_id", "group_id").
+		Where("row_id = ?", current.RowId).First(&current).Error; err != nil {
+		return nil
+	}
+	targetUserId, targetGroupId := current.UserId, current.GroupId
+	if a.UserName != nil {
+		if *a.UserName == "" {
+			targetUserId = 0
+		} else {
+			var user model.User
+			if err := DB.Select("id").Where("username = ?", *a.UserName).First(&user).Error; err == nil {
+				targetUserId = user.Id
+			}
+		}
+	}
+	if a.DeviceGroupName != nil {
+		if *a.DeviceGroupName == "" {
+			targetGroupId = 0
+		} else {
+			var groups []model.DeviceGroup
+			if err := DB.Select("id").Where("name = ?", *a.DeviceGroupName).
+				Order("id asc").Limit(2).Find(&groups).Error; err == nil && len(groups) == 1 {
+				targetGroupId = groups[0].Id
+			}
+		}
+	}
+	for _, name := range PeerQuotaDeltaNames(&current, targetUserId, targetGroupId) {
+		if err := check(name, 1); err != nil {
+			return err
+		}
+	}
+	return nil
+}

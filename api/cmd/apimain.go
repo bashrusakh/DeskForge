@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -15,6 +16,7 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http"
 	"rustdesk-server/api/http/controller/admin"
+	"rustdesk-server/api/internalcmd"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/lib/lock"
 	"rustdesk-server/api/lib/logger"
@@ -24,6 +26,112 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 308 gives an address-book peer row one identity,
+// (user_id, collection_id, id), enforced by a unique index. The address book
+// is a map keyed by peer id (the stock client keeps the last duplicate per
+// id), and /api/ab/peer/add now upserts that row instead of appending shadow
+// copies. Existing duplicates are collapsed deterministically before the
+// index is created: the highest row_id of each group survives, because it is
+// the newest write and the row the upsert resolves to. It is renumbered from
+// 306 because main already recorded 306 (license tables) and 307 (audit text
+// widening); a database already at 307 must enter Migrate once more, or the
+// dedupe and the unique index would never run on it.
+//
+// DatabaseVersion 307 widens the stored audit file columns (path, info) to
+// text so MySQL holds the bounded request-side values (path up to 1024 bytes,
+// info up to 4096 bytes) that strict mode rejects on varchar(256). It is a
+// column-type widening only with no data transform; existing rows are kept.
+// It was 295 before the Device Management integration and is renumbered here
+// after main's 306.
+//
+// DatabaseVersion 306 adds the offline license and activation-profile tables
+// for the commercial layer: License (the single applied license row with its
+// evaluated state snapshot and clock watermark) and LicenseActivation (the
+// explicit activation profile). It is a new-table addition only with no data
+// transform; the default profile is "off", so an existing installation keeps
+// its behavior.
+//
+// DatabaseVersion 305 adds DeviceDeployment, the pending identity deployment of
+// one peer id (one row per id, consumed once by the deploy-policy registration
+// check), and AccessPolicy.RequireDeployment, the gate that requires it for NEW
+// registrations. It is a table and column addition only with no data transform:
+// AutoMigrate adds the table and the false-default column, so existing
+// registrations keep working and enabling the gate later does not cancel them.
+//
+// DatabaseVersion 304 adds DeviceApiToken, the separate credential for the
+// stock device deployment/assignment endpoints. It is a new table only with no
+// data transform: the row stores a SHA-256 hash and the scope list, never the
+// secret. Administration lives under /api/admin/device_token; the device
+// endpoints themselves are a later package.
+//
+// DatabaseVersion 303 adds Peer.Note, the administrator-owned free-form
+// device note. It is a column addition only with no data transform:
+// AutoMigrate adds it with its empty default, so existing rows keep their data
+// and the 295 projection gate below stays gated on crossing 295.
+//
+// DatabaseVersion 302 adds AccessPolicy.SwitchBypass, the opt-in that lets a
+// live switch grant convert pure permission denials into an allow. It is a
+// column addition only with no data transform: AutoMigrate adds it with its
+// false default, so existing rows keep today's decisions unchanged. The
+// singleton row is initialized from the actual HBBS MUST_LOGIN value and the
+// access admin API edits only its unassigned mode; switch_bypass stays
+// read-only by decision.
+//
+// DatabaseVersion 301 adds the access policy schema for the ACL matrix: the
+// AccessPolicy singleton (row 1), the directional UserGroupRule and the
+// DeviceGroupGrant. It is a table addition only with no data transform, and it
+// does not create the policy row: the row is initialized later from the actual
+// MUST_LOGIN value, and an absent or empty AccessPolicy.Unassigned means
+// uninitialized, which the evaluator treats as fail-closed for unassigned
+// devices.
+//
+// DatabaseVersion 300 adds the HBBS registration status projection to Peer
+// (HbbsStatus, HbbsStatusAt): the status marker the device lifecycle reads
+// back and the instant it was confirmed. It is a column addition only with no
+// data transform: AutoMigrate adds a NULL marker and a zero instant, so old
+// rows stay unknown until the next sync.
+//
+// DatabaseVersion 299 adds the derived HBBS presence fields to Peer
+// (HbbsOnline, LastHbbsSeen) and the PresenceSnapshot singleton table. They
+// are written only by the projection sync from one registration snapshot
+// instant; 0 means unknown. It is a column/table addition only with no data
+// transform: AutoMigrate adds them with their zero default and old rows stay
+// unknown until the next sync.
+//
+// DatabaseVersion 298 adds the server-observed audit table (ServerAudit):
+// what a trusted server process actually did, with the operator snapshot, the
+// object identity at event time, the observed result and a bounded context.
+// It is a new table only with no data transform; the client-reported audit
+// tables are unchanged. The 297 audit correlation columns below stay as
+// described.
+//
+// DatabaseVersion 297 adds audit correlation and deduplication columns to
+// AuditConn and AuditFile: RegistrationGuid (the HBBS registration GUID the
+// client report was correlated with at write time; NULL on rows created before
+// this change and never backfilled), Source, Nonce, ConnAuditRef, ConnId (the
+// client connection id carried by file events) and a unique
+// DedupKey. It is a column addition only with no data transform: AutoMigrate
+// adds the columns with their defaults and old rows are not rewritten. The 295
+// peer projection below stays gated on crossing 295, so an install already at
+// 295 is never rerun by this bump.
+//
+// 296 added Peer.LastSysinfoAt, the unix seconds of the last
+// accepted /api/sysinfo inventory report. It is a column addition only with no
+// data transform; AutoMigrate adds the column with its zero default. The 295
+// peer projection below stays gated on crossing 295, so an install already at
+// 295 is never rerun by this bump.
+//
+// peerProjectionMigrationVersion 295 derives the peer GUID projection from HBBS
+// registrations and records each row's match/assignment state. It was
+// renumbered from 288 when main's recorded migrations took 288-294; it is not
+// PR #346's rejected 288, which was withdrawn. The schema migration never
+// contacts HBBS: crossing 295 records pending state in data_migrations, and the
+// serving startup gate (migrateStartupPeerProjection) waits for HBBS, runs the
+// projection once and records completion in the same transaction. A failed
+// projection leaves the pending marker and stops API startup; the next start
+// retries it. An install already at 295 or above is never rerun, and a fresh
+// install with an empty peer table completes trivially without HBBS.
+//
 // 293 widens protocol-bound credentials for authenticated encryption at rest.
 // 292 drops the unused Builder workflow_filename configuration column.
 // 291 adds durable completion tracking for the one-time legacy credential
@@ -74,9 +182,11 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 294
+	DatabaseVersion                         = 308
+	addressBookPeerIdentityVersion          = 308
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
+	peerProjectionMigrationVersion          = 295
 	buildCapabilityMigrationVersion         = 289
 	builderWorkflowFilenameRemovalVersion   = 292
 )
@@ -84,6 +194,12 @@ const (
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
 
 var errInvalidCustomBrandingFields = errors.New("non-string custom branding field values")
+
+// peerProjectionSource returns the HBBS registration source used by the
+// one-shot GUID projection. Tests replace it with a fake.
+var peerProjectionSource = func() service.RegistrationSource {
+	return service.ServerCmdRegistrationSource{Cmd: &service.ServerCmdService{}}
+}
 
 // @title API
 // @version 1.0
@@ -106,11 +222,35 @@ var rootCmd = &cobra.Command{
 		return InitGlobal(cmd == cmd.Root())
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// Deployment-only settings are validated before any server starts,
+		// but only for the serving command: a maintenance command keeps
+		// working with a broken deployment value (recovery path). An invalid
+		// explicit pre-login budget or HBBR_PORT is a startup error, never a
+		// silent default.
+		if err := global.Config.App.ValidateReportRates(global.Viper); err != nil {
+			return err
+		}
+		// HBBR_PORT owns the local relay port. An invalid explicit value is
+		// reported and the configured/default port is kept, never a silent
+		// fallback; HBBS fails closed on the same value.
+		relayPort, relayErr := config.LocalRelayPort(global.Config.Admin.RelayServerPort)
+		global.Config.Admin.RelayServerPort = relayPort
+		if relayErr != nil {
+			global.Logger.Warn(relayErr.Error())
+		}
 		// Migrate legacy credentials once before loading settings or starting
 		// any request-serving goroutine; completion is recorded atomically with
 		// the data. Keep local recovery commands available: they run through
 		// PersistentPreRunE, not this server-only RunE.
 		if err := migrateStartupCredentials(global.DB); err != nil {
+			return err
+		}
+		// The one-shot peer GUID projection needs a running HBBS, which s6
+		// starts before the API. Wait for it (bounded), project once and record
+		// completion before starting any request-serving goroutine; a failed
+		// projection stops startup and the durable pending marker retries it on
+		// the next start.
+		if err := migrateStartupPeerProjection(global.DB); err != nil {
 			return err
 		}
 		// Load product overrides before starting any request-serving goroutines.
@@ -126,6 +266,27 @@ var rootCmd = &cobra.Command{
 			BanDuration:      30 * time.Minute,
 		})
 		global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
+		// Endpoint-class request limits (keyed by IP, separately by
+		// authenticated account and capped process-wide; separate from the
+		// login captcha/ban limiter above). Zero config values select
+		// protective defaults; see docs/DEPLOYMENT.md. Initialized here, after
+		// product settings are applied, so saved overrides take effect.
+		global.RateLimiter = utils.NewRateLimiter(utils.RateLimitConfig{
+			Disable:          global.Config.App.RateLimit.Disable,
+			Window:           global.Config.App.RateLimit.Window,
+			MaxEntries:       global.Config.App.RateLimit.MaxEntries,
+			Public:           global.Config.App.RateLimit.Public,
+			User:             global.Config.App.RateLimit.User,
+			Admin:            global.Config.App.RateLimit.Admin,
+			Sensitive:        global.Config.App.RateLimit.Sensitive,
+			UserPerUser:      global.Config.App.RateLimit.PerUser.User,
+			AdminPerUser:     global.Config.App.RateLimit.PerUser.Admin,
+			SensitivePerUser: global.Config.App.RateLimit.PerUser.Sensitive,
+			GlobalPublic:     global.Config.App.RateLimit.Global.Public,
+			GlobalUser:       global.Config.App.RateLimit.Global.User,
+			GlobalAdmin:      global.Config.App.RateLimit.Global.Admin,
+			GlobalSensitive:  global.Config.App.RateLimit.Global.Sensitive,
+		})
 		// Возобновить поллинг in-flight GitHub-сборок после рестарта.
 		// Запускается ПОСЛЕ AutoMigrate — иначе колонки github_run_id может ещё не быть.
 		admin.ResumePendingPolls()
@@ -133,10 +294,34 @@ var rootCmd = &cobra.Command{
 		// иначе они откатываются к env/файлам при рестарте.
 		// The bundled services restore their policies before opening listeners.
 		// Keep the legacy startup behavior for manually launched API servers.
+		var replayDone <-chan struct{}
 		if replayServerCmdsEnabled() {
-			admin.ReplayServerCmds()
+			replayDone = admin.ReplayServerCmds()
+		} else {
+			done := make(chan struct{})
+			close(done)
+			replayDone = done
 		}
+		startPeerProjectionSync(replayDone)
+		if err := startInternalCmdListener(); err != nil {
+			return err
+		}
+		// Rebuild the license state from stored fields (never from memory):
+		// raise the clock watermark, recompute the state snapshot and prime
+		// the entitlement cache. A failure must not stop the server; the
+		// evaluator then fails closed on its own.
+		if err := service.AllService.LicenseService.Recover(); err != nil {
+			global.Logger.Error("license recovery failed", "error", err)
+		}
+		service.WarnFreeQuotaConfig()
 		logMFAPolicy()
+		// Bounded audit retention and dead-row purge. Retention is disabled
+		// unless audit.retention-days is explicitly positive. Keep the handle
+		// so shutdown drains an in-flight purge instead of abandoning it.
+		maintenance := service.StartMaintenance(service.MaintenanceOptions{
+			AuditRetentionDays: global.Config.Audit.RetentionDays,
+		})
+		defer maintenance.Stop()
 		global.Logger.Info("API SERVER START")
 		http.ApiInit()
 		return nil
@@ -307,6 +492,10 @@ func main() {
 func InitGlobal(serve bool) error {
 
 	global.Viper = config.Init(&global.Config, global.ConfigPath)
+	// The internal policy port has one env-only representation, so it is not
+	// part of the viper config struct. Budgets declared only by environment
+	// are resolved here too: Unmarshal would ignore an env-only key.
+	global.Config.App.ResolveReportRates(global.Viper)
 
 	// Maintenance subcommands log to stdout only; a second process sharing the
 	// server's rotating file could lose lines on concurrent rotation.
@@ -372,6 +561,11 @@ func InitGlobal(serve bool) error {
 	//service
 	service.New(&global.Config, global.DB, global.Logger, global.Jwt, global.Lock)
 
+	// The login limiter is created in RunE after product settings are applied.
+	global.ReportLimiter = utils.NewReportLimiter(utils.ReportLimiterConfig{
+		ReportRatePerMinute:      global.Config.App.ReportRatePerMinute,
+		SwitchGrantRatePerMinute: global.Config.App.SwitchGrantRatePerMinute,
+	})
 	if err := DatabaseAutoUpdate(); err != nil {
 		return err
 	}
@@ -480,6 +674,9 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 		if len(duplicates) != 0 {
 			return errors.New("duplicate OAuth identities; resolve conflicting bindings before migration")
 		}
+	}
+	if err := dedupeAddressBookPeers(db, version); err != nil {
+		return fmt.Errorf("address book peer dedupe: %w", err)
 	}
 	if err := migrate(db); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
@@ -601,6 +798,203 @@ func preflightCustomBuildBrandingFieldRows(db *gorm.DB, tableName string, tableM
 	return nil
 }
 
+// preparePeerProjectionMigration records the durable state of the one-shot
+// peer GUID projection while the schema is migrated, before the version row is
+// written. It never contacts HBBS: HBBS cannot run before config-init, and the
+// projection is deferred to the serving startup gate. It compares the last
+// recorded Version row with the 295 gate so a later schema bump (for example
+// 295 -> 296) never clears and rewrites GUIDs, recomputes assignment state, or
+// re-acquires the HBBS dependency.
+func preparePeerProjectionMigration(db *gorm.DB, version uint) error {
+	if version < peerProjectionMigrationVersion {
+		return nil
+	}
+	recorded := uint(0)
+	if db.Migrator().HasTable(&model.Version{}) {
+		var latest model.Version
+		err := db.Last(&latest).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("peer GUID projection: read recorded version: %w", err)
+		}
+		if err == nil {
+			recorded = latest.Version
+		}
+	}
+	return service.PreparePeerProjectionMigration(db, recorded >= peerProjectionMigrationVersion)
+}
+
+// peerProjectionStartupTimeout bounds how long API startup waits for HBBS
+// before failing closed. HBBS is started before the API by s6, so the wait is
+// normally zero; it exists for the race between s6 service start and the HBBS
+// command port becoming ready.
+const (
+	peerProjectionStartupTimeout       = time.Minute
+	peerProjectionStartupRetryInterval = 2 * time.Second
+)
+
+// migrateStartupPeerProjection is the serving-only data migration gate for the
+// one-shot peer GUID projection, the startup counterpart of
+// migrateStartupCredentials. It runs before any request-serving goroutine.
+func migrateStartupPeerProjection(db *gorm.DB) error {
+	return runPeerProjectionStartupMigration(db, peerProjectionStartupTimeout, peerProjectionStartupRetryInterval)
+}
+
+// runPeerProjectionStartupMigration takes the timeout and retry interval as
+// parameters so the upgrade tests exercise the real gate with a short bound.
+func runPeerProjectionStartupMigration(db *gorm.DB, timeout, retryInterval time.Duration) error {
+	report, err := service.CompletePeerProjectionMigration(db, peerProjectionSource(), timeout, retryInterval)
+	if err != nil {
+		return err
+	}
+	if report.Log != "" {
+		global.Logger.Info(fmt.Sprintf("peer GUID projection: %s", report.Log))
+	}
+	return nil
+}
+
+// peerProjectionSyncInterval is how often the HBBS registration projection is
+// reconciled after startup. The catalog projection may lag HBBS by up to one
+// interval.
+const peerProjectionSyncInterval = 10 * time.Second
+
+// peerProjectionSyncLock keeps a slow HBBS read from overlapping the next
+// tick; a run that cannot take it is skipped, not queued.
+var peerProjectionSyncLock sync.Mutex
+
+// accessPolicyMustLoginSource returns the HBBS MUST_LOGIN reader used for
+// policy initialization. Tests replace it with a fake.
+var accessPolicyMustLoginSource = func() service.MustLoginReader {
+	return &service.ServerCmdService{}
+}
+
+// accessPolicyReplayTimeout bounds how long the first policy initialization
+// waits for the startup replay of persisted server commands. The replay
+// re-applies MUST_LOGIN (and the other saved switches) after giving the
+// daemons time to bind, so reading HBBS earlier could mirror a stale value;
+// the bound keeps a stuck replay from blocking initialization forever.
+const accessPolicyReplayTimeout = 30 * time.Second
+
+// awaitServerCmdReplay waits up to timeout for the startup replay signal. A
+// nil channel means no replay is pending. It reports whether the replay
+// finished within the bound.
+func awaitServerCmdReplay(done <-chan struct{}, timeout time.Duration) bool {
+	if done == nil {
+		return true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+// initializeAccessPolicy mirrors the actual HBBS MUST_LOGIN switch into the
+// singleton policy while it is uninitialized: Y stores logged_in and N stores
+// any, so anonymous access stays allowed exactly when HBBS allows it. A stored
+// valid mode is never overwritten, which makes the startup call and the
+// sync-tick retries idempotent. An unreadable HBBS leaves the policy
+// uninitialized (fail-closed) and logs a fixed message; the next tick retries.
+func initializeAccessPolicy() {
+	changed, err := service.EnsureAccessPolicyInitialized(global.DB, accessPolicyMustLoginSource())
+	if err != nil {
+		if errors.Is(err, service.ErrMustLoginUnavailable) {
+			global.Logger.Error(service.AccessPolicyInitUnavailableMessage)
+		} else {
+			global.Logger.Error(fmt.Sprintf("access policy initialization: %v", err))
+		}
+		return
+	}
+	if changed {
+		global.Logger.Info("access policy initialized from HBBS MUST_LOGIN")
+	}
+}
+
+// initializeAccessPolicyAfterReplay is the startup entry point: it waits
+// (bounded) for the server-command replay before the first MUST_LOGIN read, so
+// a persisted MUST_LOGIN that the replay re-applies is the value mirrored.
+// Later retry ticks call initializeAccessPolicy directly: the replay runs once.
+func initializeAccessPolicyAfterReplay(replayDone <-chan struct{}) {
+	if !awaitServerCmdReplay(replayDone, accessPolicyReplayTimeout) {
+		global.Logger.Warn("access policy initialization: server command replay still running; reading HBBS MUST_LOGIN now")
+	}
+	initializeAccessPolicy()
+}
+
+// startPeerProjectionSync reconciles the peer projection once and then on
+// every tick. It is started only by rootCmd.Run, never by a CLI maintenance
+// command. A failure (for example HBBS not reachable yet) is logged and
+// retried on the next tick; it never stops the API process. The same loop is
+// the retry point for access-policy initialization while MUST_LOGIN is
+// unreadable. replayDone is the startup server-command replay signal the first
+// initialization waits for.
+func startPeerProjectionSync(replayDone <-chan struct{}) {
+	go func() {
+		initializeAccessPolicyAfterReplay(replayDone)
+		syncPeerProjectionOnce()
+		ticker := time.NewTicker(peerProjectionSyncInterval)
+		defer ticker.Stop()
+		for range ticker.C {
+			initializeAccessPolicy()
+			syncPeerProjectionOnce()
+		}
+	}()
+}
+
+// syncPeerProjectionOnce runs at most one synchronization at a time.
+func syncPeerProjectionOnce() {
+	if !peerProjectionSyncLock.TryLock() {
+		return
+	}
+	defer peerProjectionSyncLock.Unlock()
+	report, err := service.SyncPeerProjection(global.DB, peerProjectionSource())
+	if err != nil {
+		global.Logger.Error(fmt.Sprintf("peer projection sync: %v", err))
+		return
+	}
+	// A steady state tick performs one presence-snapshot update and no
+	// peer-row writes; keep it out of the info log.
+	if report.Created+report.Updated+report.Gone > 0 {
+		global.Logger.Info(fmt.Sprintf("peer projection sync: %s", report.Log))
+		return
+	}
+	global.Logger.Debug(fmt.Sprintf("peer projection sync: %s", report.Log))
+}
+
+// startInternalCmdListener serves the loopback-only policy channel HBBS uses
+// for registration-continuity decisions. It is started only by rootCmd.Run,
+// never by a CLI maintenance command. An invalid RUSTDESK_API_ADMIN_INTERNAL_PORT
+// is a startup error. A bind failure is logged and the API keeps running: the
+// management plane stays usable and HBBS fails closed when the policy answer
+// is unavailable.
+func startInternalCmdListener() error {
+	port, err := config.InternalPort()
+	if err != nil {
+		return fmt.Errorf("internal policy listener: %w", err)
+	}
+	listener, err := internalCmdListen(port)
+	if err != nil {
+		global.Logger.Error(fmt.Sprintf(
+			"INTERNAL POLICY LISTENER UNAVAILABLE on %s:%d: %v; HBBS registration-continuity queries will fail closed",
+			internalcmd.LoopbackHost, port, err,
+		))
+		return nil
+	}
+	server := internalcmd.NewServer(&service.PolicyHandler{}, global.Logger)
+	go func() {
+		if err := server.Serve(listener); err != nil {
+			global.Logger.Error(fmt.Sprintf("internal policy listener stopped: %v", err))
+		}
+	}()
+	return nil
+}
+
+// internalCmdListen is internalcmd.Listen; tests replace it to observe the
+// resolved port without binding it.
+var internalCmdListen = internalcmd.Listen
+
 func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 	if version < customPresetUniqueIndexMigrationVersion ||
 		!db.Migrator().HasTable(&model.CustomPreset{}) ||
@@ -626,14 +1020,50 @@ func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 	return nil
 }
 
+// dedupeAddressBookPeers collapses address-book duplicates that predate the
+// 308 unique index so AutoMigrate can create it. A group is
+// (user_id, collection_id, id); the survivor is the highest row_id, the newest
+// write and the row both the stock client's last-wins map and the add upsert
+// resolve to. It is idempotent: a later run finds no non-maximum row.
+func dedupeAddressBookPeers(db *gorm.DB, version uint) error {
+	if version < addressBookPeerIdentityVersion ||
+		!db.Migrator().HasTable(&model.AddressBook{}) ||
+		db.Migrator().HasIndex(&model.AddressBook{}, model.AddressBookPeerUniqueIndex) {
+		return nil
+	}
+	newest := db.Model(&model.AddressBook{}).
+		Select("MAX(row_id)").
+		Group("user_id, collection_id, id")
+	var stale []uint
+	if err := db.Model(&model.AddressBook{}).
+		Where("row_id NOT IN (?)", newest).
+		Pluck("row_id", &stale).Error; err != nil {
+		return fmt.Errorf("query duplicate rows: %w", err)
+	}
+	const batchSize = 500
+	for start := 0; start < len(stale); start += batchSize {
+		end := min(start+batchSize, len(stale))
+		if err := db.Where("row_id IN ?", stale[start:end]).
+			Delete(&model.AddressBook{}).Error; err != nil {
+			return fmt.Errorf("delete duplicate rows: %w", err)
+		}
+	}
+	if len(stale) > 0 && global.Logger != nil {
+		global.Logger.Info(fmt.Sprintf("address book peer dedupe: removed %d duplicate rows", len(stale)))
+	}
+	return nil
+}
+
 func Migrate(version uint) error {
 	global.Logger.Info(fmt.Sprint("Migrating....", version))
 	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
-		return db.AutoMigrate(
+		if err := db.AutoMigrate(
 			&model.Version{},
 			&model.DataMigration{},
 			&model.User{},
 			&model.UserToken{},
+			&model.DeviceApiToken{},
+			&model.DeviceDeployment{},
 			&model.MFAChallenge{},
 			&model.Tag{},
 			&model.AddressBook{},
@@ -645,17 +1075,27 @@ func Migrate(version uint) error {
 			&model.ShareRecord{},
 			&model.AuditConn{},
 			&model.AuditFile{},
+			&model.ServerAudit{},
 			&model.AddressBookCollection{},
 			&model.AddressBookCollectionRule{},
 			&model.ServerCmd{},
 			&model.DeviceGroup{},
+			&model.AccessPolicy{},
+			&model.UserGroupRule{},
+			&model.DeviceGroupGrant{},
 			&model.CustomBuild{},
 			&model.CustomPreset{},
 			&model.GithubBuildConfig{},
 			&model.ServerCmdAudit{},
 			&model.ServerCmdState{},
+			&model.PresenceSnapshot{},
 			&model.ProductSetting{},
-		)
+			&model.License{},
+			&model.LicenseActivation{},
+		); err != nil {
+			return err
+		}
+		return preparePeerProjectionMigration(db, version)
 	})
 	if err != nil {
 		global.Logger.Error("migrate err :=>", "error", err)

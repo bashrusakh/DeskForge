@@ -4,11 +4,15 @@ components:
       properties:
         action:
           type: string
+        conn_audit_ref:
+          type: string
         conn_id:
           type: integer
         id:
           type: string
         ip:
+          type: string
+        nonce:
           type: string
         peer:
           items:
@@ -23,18 +27,52 @@ components:
       type: object
     api.AuditFileForm:
       properties:
+        conn_audit_ref:
+          type: string
+        conn_id:
+          type: integer
         id:
           type: string
         info:
           type: string
         is_file:
           type: boolean
+        nonce:
+          type: string
         path:
           type: string
         peer_id:
           type: string
         type:
           type: integer
+        uuid:
+          type: string
+      type: object
+    api.DeviceCliForm:
+      properties:
+        device_group_name:
+          type: string
+        device_name:
+          type: string
+        device_username:
+          type: string
+        id:
+          type: string
+        note:
+          type: string
+        strategy_name:
+          type: string
+        user_name:
+          type: string
+        uuid:
+          type: string
+      type: object
+    api.DeviceDeployForm:
+      properties:
+        id:
+          type: string
+        pk:
+          type: string
         uuid:
           type: string
       type: object
@@ -114,6 +152,24 @@ components:
         share_token:
           type: string
       type: object
+    api.SwitchGrantAnswer:
+      properties:
+        accepted:
+          type: boolean
+        server_time:
+          type: integer
+      type: object
+    api.SwitchGrantForm:
+      properties:
+        id:
+          type: string
+        signature:
+          type: string
+        switch_code_verifier:
+          type: string
+        timestamp:
+          type: string
+      type: object
     api.UserPayload:
       properties:
         email:
@@ -144,6 +200,11 @@ components:
           type: integer
       required:
         - name
+      type: object
+    model.DeviceDeployAnswer:
+      properties:
+        result:
+          type: string
       type: object
     model.Tag:
       properties:
@@ -571,6 +632,7 @@ paths:
         - '[Personal]'
   /audit/conn:
     post:
+      description: 'Client-reported connection audit. The report is correlated with the HBBS registration for id/uuid; nonce and conn_audit_ref are optional printable ASCII references of at most 128 bytes. A stored event and an already-recorded duplicate return an empty 200 body. An unknown registration or an unreachable HBBS returns 503 for retry; a mismatched UUID or malformed claim/reference is 400. A nonce makes a "new" event idempotent; close/update affect only the single open row matching the resolved GUID, conn_id and payload UUID bytes. A non-empty payload session id is required to match that row: when no open row carries it the event is stale and answers 404, never a fallback to another row. No match is 404, an ambiguous match is 409, a store failure is 500.'
       operationId: AuditConn
       requestBody:
         content:
@@ -587,16 +649,41 @@ paths:
               schema:
                 type: string
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Conflict
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/response.Response'
+                type: string
           description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Service Unavailable
       tags:
         - ""
   /audit/file:
     post:
+      description: 'Client-reported file audit. Correlation, reference bounds, deduplication and response mapping follow /audit/conn: the row is stored under the resolved registration GUID with a client source marker and the client conn_id, which is always part of the dedup key (zero included). A stored event and an already-recorded duplicate return an empty 200 body; an unknown registration or unreachable HBBS returns 503; a mismatched UUID, malformed claim/reference or negative conn_id is 400.'
       operationId: AuditFile
       requestBody:
         content:
@@ -613,12 +700,24 @@ paths:
               schema:
                 type: string
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Bad Request
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/response.Response'
+                type: string
           description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Service Unavailable
       tags:
         - ""
   /currentUser:
@@ -684,12 +783,91 @@ paths:
         - BearerAuth: []
       tags:
         - ""
+  /devices/cli:
+    post:
+      description: The stock client's --assign flow, authenticated by a device API token with devices:write. Resolves the id/uuid claim against the HBBS registration and applies user_name (exact account; empty unassigns), device_group_name (exact device group; empty clears), device_name (administrator display name), note and device_username in one transaction. strategy_name, address_book_* and any other parameter are answered as not supported, never as applied. The answer is plain text, one line per requested field; unknown user/group or an invalid value aborts the whole transaction.
+      operationId: DevicesCli
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/api.DeviceCliForm'
+        description: Device CLI assignment
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Per-field plain-text result
+        "401":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Missing or unusable device API token
+        "403":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Token lacks devices:write
+      security:
+        - BearerAuth: []
+      summary: Assign a device from the stock client CLI
+      tags:
+        - Device
+  /devices/deploy:
+    post:
+      description: Announces the UUID and public key a stock client is about to register, authenticated by a device API token with devices:write. Answers exactly {"result":"<CODE>"} with OK (matching registration or stored deployment), NOT_ENABLED (RequireDeployment off), INVALID_INPUT, ID_TAKEN (the id is bound to another identity) or SERVER_ERROR. It never creates an HBBS registration.
+      operationId: DevicesDeploy
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/api.DeviceDeployForm'
+        description: Device identity
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/model.DeviceDeployAnswer'
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Missing or unusable device API token
+        "403":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Token lacks devices:write
+      security:
+        - BearerAuth: []
+      summary: Deploy a device identity
+      tags:
+        - Device
   /heartbeat:
     post:
+      description: The request body is limited to 64 KiB. The claim is validated and recorded in memory; no HBBS lookup and no database I/O happen on this path.
       operationId: Heartbeat
       responses:
         "200":
           description: OK
+        "413":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Request Entity Too Large
         "500":
           content:
             application/json:
@@ -953,8 +1131,36 @@ paths:
       summary: Exchange a web-client share token
       tags:
         - WEBCLIENT
+  /switch-grant:
+    post:
+      description: Answers {"accepted":true} on success, {"accepted":false} for an unknown id, unusable key, bad signature or malformed field, and {"accepted":false,"server_time":<now>} when the timestamp is outside the 300 s window. The verifier is kept in memory for 10 minutes and never persisted.
+      operationId: SwitchGrant
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/api.SwitchGrantForm'
+        description: Switch grant registration
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/api.SwitchGrantAnswer'
+          description: OK
+        "429":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Rate limit exceeded; Retry-After carries the wait
+      tags:
+        - System
   /sysinfo:
     post:
+      description: 'Inventory fields are bounded in bytes: hostname, username and os at most 255, cpu and memory at most 128, version at most 64. Over-cap values and NUL/control characters are rejected, never truncated. The request body is limited to 64 KiB.'
       operationId: Sysinfo
       requestBody:
         content:
@@ -971,12 +1177,36 @@ paths:
               schema:
                 type: string
           description: SYSINFO_UPDATED,ID_NOT_FOUND
-        "500":
+        "400":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/response.ErrorResponse'
+          description: ErrorResponse when the JSON body cannot be bound; empty body when the device claim or inventory is invalid
+        "403":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Forbidden
+        "413":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                type: string
           description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Service Unavailable
       tags:
         - System
   /sysinfo_ver:

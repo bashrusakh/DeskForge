@@ -15,13 +15,19 @@
         </template>
       </filter-bar>
       <div v-if="!listRes.error" class="peer-snapshot">
-        {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel || '—' }) }}
-        <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+        <template v-if="snapshotLabel">
+          {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel }) }}
+          <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+        </template>
+        <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
       <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled }">
           <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }}
+          </el-button>
+          <el-button type="danger" :disabled="disabled" @click="toBatchRevoke">
+            {{ T('RevokeSelectedSessions') }}
           </el-button>
           <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
             {{ T('DeleteSelected') }}
@@ -67,7 +73,7 @@
         </template>
         <template #lastOnlineTime="{ row }">
           <div class="last_oline_time">
-            <span :title="lastSeenAbsolute(row) || undefined">{{ lastSeenLabel(row) || '—' }}</span>
+            <span>{{ lastSeenAbsolute(row) || '—' }}</span>
           </div>
         </template>
         <template #rowActions="{ row }">
@@ -76,12 +82,12 @@
             { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
             { id: 'toAddressBook', label: T('AddToAddressBook'), run: () => toAddressBook(row) },
             { id: 'toView', label: T('View'), run: () => toView(row) },
-            { id: 'del', label: T('Delete'), run: () => del(row), danger: true }
+            { id: 'revoke', label: T('RevokeSessions'), run: () => revoke(row), danger: true }
           ]" />
         </template>
       </data-table>
       <template #footer>
-        <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
+        <span class="list-footer__count">{{ listRes.error ? T('RecordCountUnknown') : T('RecordCount', { count: listRes.total }) }}</span>
         <el-pagination background
                        layout="prev, pager, next, sizes, jumper"
                        :page-sizes="[10,20,50,100]"
@@ -257,7 +263,7 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
+  const { getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
   const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
@@ -284,8 +290,8 @@
       getList()
     }
   }*/
-  const del = async (row: { row_id: number }) => {
-    const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), {
+  const revoke = async (row: { row_id: number }) => {
+    const cf = await ElMessageBox.confirm(T('RevokeDeviceSessionsConfirm'), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
       type: 'warning',
@@ -429,14 +435,23 @@
       getList()
     }
   }*/
-  const { confirmAndRemove: batchRemovePeers } = useBatchRemove({
+  const { confirmAndRemove: batchRevokePeers } = useBatchRemove({
     batchApi: batchRemove,
     buildPayload: (rows: { row_id: number }[]) => ({ row_ids: rows.map((i: { row_id: number }) => i.row_id) }),
     getList,
-    label: undefined,
+    message: () => T('RevokeDeviceSessionsBatchConfirm'),
     selectionRef: multipleSelection,
   })
-  const toBatchDelete = () => batchRemovePeers(multipleSelection.value)
+  const toBatchRevoke = () => batchRevokePeers(multipleSelection.value)
+  // The toolbar keeps the Delete action: it removes the selected rows through
+  // the same batch endpoint, next to the session revoke above.
+  const { confirmAndRemove: batchDeletePeers } = useBatchRemove({
+    batchApi: batchRemove,
+    buildPayload: (rows: { row_id: number }[]) => ({ row_ids: rows.map((i: { row_id: number }) => i.row_id) }),
+    getList,
+    selectionRef: multipleSelection,
+  })
+  const toBatchDelete = () => batchDeletePeers(multipleSelection.value)
 
   const batchABFormVisible = ref(false)
   const toBatchAddToAB = () => {
@@ -490,7 +505,7 @@
 </script>
 
 <style scoped lang="scss">
-.peer-snapshot { color: var(--color-muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.peer-snapshot { color: var(--color-muted); font-size: var(--font-size-secondary); margin-bottom: var(--space-3); overflow-wrap: anywhere; }
 
 .last_oline_time {
   display: flex;

@@ -225,6 +225,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Client-reported connection audit. The report is correlated with the HBBS registration for id/uuid; nonce and conn_audit_ref are optional printable ASCII references of at most 128 bytes. A stored event and an already-recorded duplicate return an empty 200 body. An unknown registration or an unreachable HBBS returns 503 for retry; a mismatched UUID or malformed claim/reference is 400. A nonce makes a "new" event idempotent; close/update affect only the single open row matching the resolved GUID, conn_id and payload UUID bytes. A non-empty payload session id is required to match that row: when no open row carries it the event is stale and answers 404, never a fallback to another row. No match is 404, an ambiguous match is 409, a store failure is 500. */
         post: operations["AuditConn"];
         delete?: never;
         options?: never;
@@ -241,6 +242,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Client-reported file audit. Correlation, reference bounds, deduplication and response mapping follow /audit/conn: the row is stored under the resolved registration GUID with a client source marker and the client conn_id, which is always part of the dedup key (zero included). A stored event and an already-recorded duplicate return an empty 200 body; an unknown registration or unreachable HBBS returns 503; a mismatched UUID, malformed claim/reference or negative conn_id is 400. */
         post: operations["AuditFile"];
         delete?: never;
         options?: never;
@@ -284,6 +286,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/devices/cli": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign a device from the stock client CLI
+         * @description The stock client's --assign flow, authenticated by a device API token with devices:write. Resolves the id/uuid claim against the HBBS registration and applies user_name (exact account; empty unassigns), device_group_name (exact device group; empty clears), device_name (administrator display name), note and device_username in one transaction. strategy_name, address_book_* and any other parameter are answered as not supported, never as applied. The answer is plain text, one line per requested field; unknown user/group or an invalid value aborts the whole transaction.
+         */
+        post: operations["DevicesCli"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/devices/deploy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deploy a device identity
+         * @description Announces the UUID and public key a stock client is about to register, authenticated by a device API token with devices:write. Answers exactly {"result":"<CODE>"} with OK (matching registration or stored deployment), NOT_ENABLED (RequireDeployment off), INVALID_INPUT, ID_TAKEN (the id is bound to another identity) or SERVER_ERROR. It never creates an HBBS registration.
+         */
+        post: operations["DevicesDeploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/heartbeat": {
         parameters: {
             query?: never;
@@ -293,6 +335,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description The request body is limited to 64 KiB. The claim is validated and recorded in memory; no HBBS lookup and no database I/O happen on this path. */
         post: operations["Heartbeat"];
         delete?: never;
         options?: never;
@@ -485,6 +528,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/switch-grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Answers {"accepted":true} on success, {"accepted":false} for an unknown id, unusable key, bad signature or malformed field, and {"accepted":false,"server_time":<now>} when the timestamp is outside the 300 s window. The verifier is kept in memory for 10 minutes and never persisted. */
+        post: operations["SwitchGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sysinfo": {
         parameters: {
             query?: never;
@@ -494,6 +554,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Inventory fields are bounded in bytes: hostname, username and os at most 255, cpu and memory at most 128, version at most 64. Over-cap values and NUL/control characters are rejected, never truncated. The request body is limited to 64 KiB. */
         post: operations["Sysinfo"];
         delete?: never;
         options?: never;
@@ -555,21 +616,41 @@ export interface components {
     schemas: {
         "api.AuditConnForm": {
             action?: string;
+            conn_audit_ref?: string;
             conn_id?: number;
             id?: string;
             ip?: string;
+            nonce?: string;
             peer?: string[];
             session_id?: number;
             type?: number;
             uuid?: string;
         };
         "api.AuditFileForm": {
+            conn_audit_ref?: string;
+            conn_id?: number;
             id?: string;
             info?: string;
             is_file?: boolean;
+            nonce?: string;
             path?: string;
             peer_id?: string;
             type?: number;
+            uuid?: string;
+        };
+        "api.DeviceCliForm": {
+            device_group_name?: string;
+            device_name?: string;
+            device_username?: string;
+            id?: string;
+            note?: string;
+            strategy_name?: string;
+            user_name?: string;
+            uuid?: string;
+        };
+        "api.DeviceDeployForm": {
+            id?: string;
+            pk?: string;
             uuid?: string;
         };
         "api.DeviceInfoInLogin": {
@@ -613,6 +694,16 @@ export interface components {
         "api.ShareTokenForm": {
             share_token?: string;
         };
+        "api.SwitchGrantAnswer": {
+            accepted?: boolean;
+            server_time?: number;
+        };
+        "api.SwitchGrantForm": {
+            id?: string;
+            signature?: string;
+            switch_code_verifier?: string;
+            timestamp?: string;
+        };
         "api.UserPayload": {
             email?: string;
             info?: {
@@ -629,6 +720,9 @@ export interface components {
             name: string;
             updated_at?: string;
             user_id?: number;
+        };
+        "model.DeviceDeployAnswer": {
+            result?: string;
         };
         "model.Tag": {
             collection?: components["schemas"]["model.AddressBookCollection"];
@@ -1114,13 +1208,49 @@ export interface operations {
                     "application/json": string;
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
             /** @description Internal Server Error */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["response.Response"];
+                    "application/json": string;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
                 };
             };
         };
@@ -1148,13 +1278,31 @@ export interface operations {
                     "application/json": string;
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
             /** @description Internal Server Error */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["response.Response"];
+                    "application/json": string;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
                 };
             };
         };
@@ -1226,6 +1374,92 @@ export interface operations {
             };
         };
     };
+    DevicesCli: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Device CLI assignment */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["api.DeviceCliForm"];
+            };
+        };
+        responses: {
+            /** @description Per-field plain-text result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Missing or unusable device API token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Token lacks devices:write */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    DevicesDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Device identity */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["api.DeviceDeployForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["model.DeviceDeployAnswer"];
+                };
+            };
+            /** @description Missing or unusable device API token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Token lacks devices:write */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+        };
+    };
     Heartbeat: {
         parameters: {
             query?: never;
@@ -1241,6 +1475,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
             };
             /** @description Internal Server Error */
             500: {
@@ -1564,6 +1807,40 @@ export interface operations {
             };
         };
     };
+    SwitchGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Switch grant registration */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["api.SwitchGrantForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["api.SwitchGrantAnswer"];
+                };
+            };
+            /** @description Rate limit exceeded; Retry-After carries the wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+        };
+    };
     Sysinfo: {
         parameters: {
             query?: never;
@@ -1587,13 +1864,49 @@ export interface operations {
                     "application/json": string;
                 };
             };
+            /** @description ErrorResponse when the JSON body cannot be bound; empty body when the device claim or inventory is invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
             /** @description Internal Server Error */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["response.ErrorResponse"];
+                    "application/json": string;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
                 };
             };
         };

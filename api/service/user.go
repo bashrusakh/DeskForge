@@ -164,8 +164,7 @@ func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB)) *model
 // ListChecked distinguishes database errors from an empty directory.
 func (us *UserService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.UserList, error) {
 	res := &model.UserList{Users: []*model.User{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.User{})
 	if where != nil {
 		where(tx)
@@ -219,45 +218,75 @@ func (us *UserService) Create(u *model.User) error {
 			return err
 		}
 	}
-	res := DB.Create(u).Error
-	return res
+	// Quota applies only to the creation of a new account; login, updates
+	// and deletion of existing accounts are never blocked.
+	return license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
+		return DB.Create(u).Error
+	})
 }
 
-// GetUuidByToken tokenuseruuid
-func (us *UserService) GetUuidByToken(u *model.User, token string) string {
-	ut := &model.UserToken{}
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).First(ut).Error
-	if err != nil {
-		return ""
-	}
-	return ut.DeviceUuid
-}
-
-// Logout  -> token, uuid
+// Logout revokes only the presented token of this user. It never touches a
+// peer row: device ownership is not derived from a session.
 func (us *UserService) Logout(u *model.User, token string) error {
-	uuid := us.GetUuidByToken(u, token)
-	err := DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
-	if err != nil {
-		return err
-	}
-	if uuid != "" {
-		AllService.PeerService.UuidUnbindUserId(uuid, u.Id)
-	}
-	return nil
+	return DB.Where("user_id = ? and token = ?", u.Id, token).Delete(&model.UserToken{}).Error
 }
 
-// Delete oauth
-func (us *UserService) Delete(u *model.User) error {
+// Delete removes an account and its dependent rows and records one
+// server-observed audit entry with the number of cleared device assignments.
+// The audit write shares the deletion transaction, so a failed audit write
+// rolls the whole deletion back and the entry never reports an uncommitted
+// outcome. A transaction error alone does not prove the rollback, so the
+// post-rollback entry is a verified failure or an unknown outcome.
+func (us *UserService) Delete(u *model.User, operator *model.User) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid account")
 	}
-	if err := DB.Transaction(func(tx *gorm.DB) error {
+	var clearedAssignments int64
+	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		current, counts, err := us.lockAccountMutation(tx, u.Id)
 		if err != nil {
 			return err
 		}
 		if err := us.checkAdminTransition(current, counts, false, current.Status); err != nil {
 			return err
+		}
+		// A verified assignment is authoritative: never clear it silently.
+		// Reassignment is a later administrative stage, so an account with a
+		// verified assignment stays undeletable until then.
+		var verifiedAssignments int64
+		if err := tx.Model(&model.Peer{}).
+			Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
+			Count(&verifiedAssignments).Error; err != nil {
+			return err
+		}
+		if verifiedAssignments == 0 {
+			// Clear only the owner, and never a verified assignment: the count
+			// above is a snapshot, so an unconditional update could clear a
+			// verified assignment created concurrently. Assignment state is
+			// preserved for cleared rows: an unverified legacy row stays
+			// unverified (fail-closed) and a none row stays none.
+			res := tx.Model(&model.Peer{}).
+				Where("user_id = ? AND assignment_state <> ?", current.Id, model.PeerAssignmentStateVerified).
+				Update("user_id", 0)
+			if res.Error != nil {
+				return res.Error
+			}
+			clearedAssignments = res.RowsAffected
+			// Re-check with a locking read: it is a current read on every
+			// supported engine, unlike a plain count that on MySQL's
+			// repeatable-read snapshot could miss a concurrently committed
+			// assignment. If a verified assignment appeared after the count,
+			// fail closed and roll back the whole deletion.
+			var remaining []model.Peer
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
+				Find(&remaining).Error; err != nil {
+				return err
+			}
+			verifiedAssignments = int64(len(remaining))
+		}
+		if verifiedAssignments > 0 {
+			return fmt.Errorf("account still has %d verified device assignment(s); reassign the device(s) before deleting the account", verifiedAssignments)
 		}
 		if err := tx.Delete(current).Error; err != nil {
 			return err
@@ -274,15 +303,38 @@ func (us *UserService) Delete(u *model.User) error {
 		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollection{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error
-	}); err != nil {
-		return err
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
+			return err
+		}
+		// Device-group grants name the account as grantee; they could never
+		// grant access to a deleted account and would otherwise stay dangling.
+		if err := tx.Where("grantee_type = ? AND grantee_id = ?", model.GranteeTypeUser, current.Id).
+			Delete(&model.DeviceGroupGrant{}).Error; err != nil {
+			return err
+		}
+		var context ServerAuditContext
+		context.Count("cleared_assignments", clearedAssignments)
+		return recordServerAudit(tx, ServerAuditEntry{
+			Operator: operator,
+			Action:   model.ServerAuditActionUserDelete,
+			ObjectId: strconv.FormatUint(uint64(current.Id), 10),
+			Result:   model.ServerAuditResultSuccess,
+			Context:  context,
+		})
+	})
+	if outcome.txErr == nil {
+		return nil
 	}
-	// Preserve existing best-effort peer unlink after a successful commit.
-	if err := AllService.PeerService.EraseUserId(u.Id); err != nil {
-		Logger.Warn("User deleted successfully, but failed to unlink peer.")
-	}
-	return nil
+	entry := serverAuditFailedEntry(
+		ServerAuditEntry{
+			Operator: operator,
+			Action:   model.ServerAuditActionUserDelete,
+			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
+		},
+		outcome, serverAuditFailureReason(outcome.closureErr), accountRollbackVerified(u.Id),
+	)
+	recordServerAuditBestEffort(entry)
+	return outcome.txErr
 }
 
 // Update
@@ -371,27 +423,6 @@ func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
 		}
 		return tx.Model(current).Update("status", status).Error
 	})
-}
-
-// FlushTokenByUuid token
-func (us *UserService) FlushTokenByUuid(uuid string) error {
-	return DB.Where("device_uuid = ?", uuid).Delete(&model.UserToken{}).Error
-}
-
-// FlushTokenByUuids token
-func (us *UserService) FlushTokenByUuids(uuids []string) error {
-	return us.FlushTokenByUuidsTx(DB, uuids)
-}
-
-// FlushTokenByUuidsTx deletes all user tokens bound to the given device uuids
-// using the supplied *gorm.DB (typically a transaction), so peer deletion and
-// token cleanup commit atomically. Single source of truth for device_uuid -> token
-// removal (was previously duplicated inline in PeerService).
-func (us *UserService) FlushTokenByUuidsTx(tx *gorm.DB, uuids []string) error {
-	if len(uuids) == 0 {
-		return nil
-	}
-	return tx.Where("device_uuid in (?)", uuids).Delete(&model.UserToken{}).Error
 }
 
 // UpdatePassword
@@ -553,30 +584,37 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		}
 	}
 
-	tx := DB.Begin()
-	ut = &model.UserThird{}
-	ut.FromOauthUser(0, oauthUser, oauthType, op)
-	// The initial username should be formatted
-	username := us.formatUsername(oauthUser.Username)
-	usernameUnique := us.GenerateUsernameByOauth(username)
-	user := &model.User{
-		Username: usernameUnique,
-		GroupId:  AllService.GroupService.DefaultGroupId(),
-	}
-	oauthUser.ToUser(user, false)
-	if tx.Error != nil {
-		return tx.Error, nil
-	}
-	if err := tx.Create(user).Error; err != nil || user.Id == 0 {
-		tx.Rollback()
-		return errors.New("OauthRegisterFailed"), nil
-	}
-	ut.UserId = user.Id
-	if err := tx.Create(ut).Error; err != nil {
-		tx.Rollback()
-		return err, nil
-	}
-	if err := tx.Commit().Error; err != nil {
+	// A new SSO account is subject to the users quota; an existing account
+	// above still signs in normally. The check and the insert share the quota
+	// lock so two concurrent first logins cannot both pass it.
+	var user *model.User
+	err = license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
+		tx := DB.Begin()
+		ut = &model.UserThird{}
+		ut.FromOauthUser(0, oauthUser, oauthType, op)
+		// The initial username should be formatted
+		username := us.formatUsername(oauthUser.Username)
+		usernameUnique := us.GenerateUsernameByOauth(username)
+		user = &model.User{
+			Username: usernameUnique,
+			GroupId:  AllService.GroupService.DefaultGroupId(),
+		}
+		oauthUser.ToUser(user, false)
+		if tx.Error != nil {
+			return tx.Error
+		}
+		if err := tx.Create(user).Error; err != nil || user.Id == 0 {
+			tx.Rollback()
+			return errors.New("OauthRegisterFailed")
+		}
+		ut.UserId = user.Id
+		if err := tx.Create(ut).Error; err != nil {
+			tx.Rollback()
+			return err
+		}
+		return tx.Commit().Error
+	})
+	if err != nil {
 		return err, nil
 	}
 	return nil, user
@@ -602,11 +640,27 @@ func (us *UserService) UserThirdInfo(userId uint, op string) *model.UserThird {
 	return ut
 }
 
-// FindLatestUserIdFromLoginLogByUuid uuididid
-func (us *UserService) FindLatestUserIdFromLoginLogByUuid(uuid string, deviceId string) uint {
-	llog := &model.LoginLog{}
-	DB.Where("uuid = ? and device_id = ?", uuid, deviceId).Order("id desc").First(llog)
-	return llog.UserId
+// IsPasswordEmptyById idпјЊ
+func (us *UserService) IsPasswordEmptyById(id uint) bool {
+	u := &model.User{}
+	if DB.Where("id = ?", id).First(u).Error != nil {
+		return false
+	}
+	return u.Password == ""
+}
+
+// IsPasswordEmptyByUsername idпјЊ
+func (us *UserService) IsPasswordEmptyByUsername(username string) bool {
+	u := &model.User{}
+	if DB.Where("username = ?", username).First(u).Error != nil {
+		return false
+	}
+	return u.Password == ""
+}
+
+// IsPasswordEmptyByUser пјЊ
+func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
+	return us.IsPasswordEmptyById(u.Id)
 }
 
 // Register , nil

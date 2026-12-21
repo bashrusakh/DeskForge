@@ -166,7 +166,7 @@ func (ct *DeviceGroup) Delete(c *gin.Context) {
 	}
 	u := service.AllService.GroupService.DeviceGroupInfoById(f.Id)
 	if u.Id > 0 {
-		err := service.AllService.GroupService.DeviceGroupDelete(u)
+		err := service.AllService.GroupService.DeviceGroupDelete(u, service.AllService.UserService.CurUser(c))
 		if err == nil {
 			response.Success(c, nil)
 			return
