@@ -16,7 +16,7 @@ deployment contract in [DEPLOYMENT.md](DEPLOYMENT.md) or the API contract in
 | API schema | `307` | `DatabaseVersion` in `api/cmd/apimain.go`, [API README](../api/README.md#secrets-and-schema) |
 | Work branch | `feat/licensing-resource-governance-v2` | `git branch --show-current` |
 | Tip verified by the final matrix | `2a33237c` (this document is committed on top of it) | `git rev-parse HEAD`, `git status` |
-| Pull request | Pending: created from this branch after the port | Program owner |
+| Pull request | [#637](https://github.com/bashrusakh/DeskForge/pull/637) | Program owner |
 
 This is the rebuilt line on current `main`: it supersedes the old
 `feat/licensing-resource-governance` branch and its pull request
