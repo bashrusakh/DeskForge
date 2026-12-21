@@ -563,8 +563,7 @@ func (os *OauthService) constructScopes(scopes string) []string {
 
 func (os *OauthService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.OauthList, error) {
 	res := &model.OauthList{Oauths: []*model.Oauth{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.Oauth{})
 	if where != nil {
 		where(tx)

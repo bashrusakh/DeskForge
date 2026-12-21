@@ -49,9 +49,81 @@ func (s *AddressBookService) ListByUserIds(userIds []uint, page, pageSize uint) 
 	return
 }
 
-// AddAddressBook
-func (s *AddressBookService) AddAddressBook(ab *model.AddressBook) error {
-	return s.Create(ab)
+// AddAddressBook stores a peer entry under its (user_id, collection_id, id)
+// identity.
+//
+// The address book is a map keyed by peer id in the stock client: a pull keeps
+// the last duplicate per id (ab_model.dart) and the client's own add path skips
+// an id it already knows. A repeated add therefore means a stale cache or two
+// devices racing, not a second contact: this path upserts instead of appending
+// a shadow row, and the unique index is the hard guarantee. A blank credential
+// keeps the stored secret, matching the update paths; the stock client
+// deliberately omits the credential it is not setting.
+func (s *AddressBookService) AddAddressBook(u *model.AddressBook) error {
+	if u == nil {
+		return gorm.ErrInvalidData
+	}
+	stored, err := encryptedAddressBook(u)
+	if err != nil {
+		return err
+	}
+	// The identity selects the row; a client-supplied row id must not.
+	stored.RowId = 0
+	updates := make(clause.Set, 0, 14)
+	for _, column := range []string{
+		"username", "hostname", "alias", "platform", "tags", "force_always_relay",
+		"rdp_port", "rdp_username", "online", "login_name", "same_server", "updated_at",
+	} {
+		updates = append(updates, addressBookExcluded(column))
+	}
+	if stored.Password != "" {
+		updates = append(updates, addressBookExcluded("password"))
+	}
+	if stored.Hash != "" {
+		updates = append(updates, addressBookExcluded("hash"))
+	}
+	// An update of an existing identity adds no row, so only a first insert
+	// consumes the entry quota; the count and the write share the quota lock.
+	return license().WithQuotaLock(func(check func(name string, additional uint64) error) error {
+		var existing int64
+		if err := DB.Model(&model.AddressBook{}).
+			Where("user_id = ? AND collection_id = ? AND id = ?", stored.UserId, stored.CollectionId, stored.Id).
+			Count(&existing).Error; err != nil {
+			return errors.New("failed to save address book entry")
+		}
+		var additional uint64
+		if existing == 0 {
+			additional = 1
+		}
+		if err := check(model.LicenseQuotaAddressBookEntries, additional); err != nil {
+			return err
+		}
+		if err := DB.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}, {Name: "collection_id"}, {Name: "id"}},
+			DoUpdates: updates,
+		}).Create(stored).Error; err != nil {
+			return errors.New("failed to save address book entry")
+		}
+		// Read back the persisted row: on a conflict the insert-attempt values
+		// (a zero id on MySQL, the attempt timestamp) are not the stored ones.
+		var persisted model.AddressBook
+		if err := DB.Select("row_id", "created_at", "updated_at").
+			Where("user_id = ? AND collection_id = ? AND id = ?", stored.UserId, stored.CollectionId, stored.Id).
+			First(&persisted).Error; err != nil {
+			return errors.New("failed to save address book entry")
+		}
+		u.RowId, u.TimeModel = persisted.RowId, persisted.TimeModel
+		return nil
+	})
+}
+
+// addressBookExcluded assigns the value the INSERT would have stored, which is
+// the portable "excluded" row of an ON CONFLICT ... DO UPDATE.
+func addressBookExcluded(column string) clause.Assignment {
+	return clause.Assignment{
+		Column: clause.Column{Name: column},
+		Value:  clause.Column{Table: "excluded", Name: column},
+	}
 }
 
 func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookList {
@@ -62,6 +134,41 @@ func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) 
 // ListChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookList, error) {
 	res := &model.AddressBookList{AddressBooks: []*model.AddressBook{}}
+	res.SetRequest(page, pageSize)
+	tx := DB.Model(&model.AddressBook{})
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.AddressBooks).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// Native peer pages keep the historical 1000-entry response cap as both the
+// default and the maximum.
+const (
+	addressBookPeersDefaultPageSize uint = 1000
+	addressBookPeersMaxPageSize     uint = 1000
+)
+
+// ListPeersChecked pages a native address book for the peers protocol. It
+// keeps the historical 1000-entry default and cap, and orders the page by
+// primary key so walking an unchanged book delivers every entry exactly once.
+func (s *AddressBookService) ListPeersChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookList, error) {
+	res := &model.AddressBookList{AddressBooks: []*model.AddressBook{}}
+	if page == 0 {
+		page = 1
+	}
+	if pageSize == 0 {
+		pageSize = addressBookPeersDefaultPageSize
+	}
+	if pageSize > addressBookPeersMaxPageSize {
+		pageSize = addressBookPeersMaxPageSize
+	}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.AddressBook{})
@@ -71,7 +178,13 @@ func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gor
 	if err := tx.Count(&res.Total).Error; err != nil {
 		return res, err
 	}
-	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.AddressBooks).Error; err != nil {
+	// A page past the end is empty by definition. Returning it before the
+	// query also keeps an absurd page from overflowing Paginate's uint offset.
+	lastPage := (uint64(res.Total) + uint64(pageSize) - 1) / uint64(pageSize)
+	if uint64(page) > lastPage {
+		return res, nil
+	}
+	if err := tx.Order("row_id ASC").Scopes(Paginate(page, pageSize)).Find(&res.AddressBooks).Error; err != nil {
 		return res, err
 	}
 	return res, nil
@@ -87,18 +200,20 @@ func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 	return a
 }
 
-// Create
+// Create inserts one address-book entry under the address_book_entries quota.
 func (s *AddressBookService) Create(u *model.AddressBook) error {
-	stored, err := encryptedAddressBook(u)
-	if err != nil {
-		return err
-	}
-	if err := DB.Create(stored).Error; err != nil {
-		return errors.New("failed to create address book entry")
-	}
-	u.RowId = stored.RowId
-	u.TimeModel = stored.TimeModel
-	return nil
+	return license().WithQuotas([]string{model.LicenseQuotaAddressBookEntries}, func() error {
+		stored, err := encryptedAddressBook(u)
+		if err != nil {
+			return err
+		}
+		if err := DB.Create(stored).Error; err != nil {
+			return errors.New("failed to create address book entry")
+		}
+		u.RowId = stored.RowId
+		u.TimeModel = stored.TimeModel
+		return nil
+	})
 }
 
 // encryptedAddressBook copies the write input; only ciphertext reaches GORM.
@@ -142,8 +257,18 @@ func (s *AddressBookService) UpdateByMap(u *model.AddressBook, data map[string]i
 				return err
 			}
 			updates[key] = encrypted
-		case "alias", "tags":
-			updates[key] = value
+		case "username", "hostname", "platform", "alias":
+			text, ok := value.(string)
+			if !ok {
+				return gorm.ErrInvalidData
+			}
+			updates[key] = text
+		case "tags":
+			encoded, ok := value.([]byte)
+			if !ok {
+				return gorm.ErrInvalidData
+			}
+			updates[key] = encoded
 		default:
 			return gorm.ErrInvalidData
 		}
@@ -255,8 +380,7 @@ func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *
 // ListCollectionChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListCollectionChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookCollectionList, error) {
 	res := &model.AddressBookCollectionList{AddressBookCollection: []*model.AddressBookCollection{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.AddressBookCollection{})
 	if where != nil {
 		where(tx)
@@ -374,8 +498,7 @@ func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) erro
 
 func (s *AddressBookService) ListRulesChecked(page, size uint, f func(tx *gorm.DB)) (*model.AddressBookCollectionRuleList, error) {
 	res := &model.AddressBookCollectionRuleList{AddressBookCollectionRule: []*model.AddressBookCollectionRule{}}
-	res.Page = int64(page)
-	res.PageSize = int64(size)
+	res.SetRequest(page, size)
 	tx := DB.Model(&model.AddressBookCollectionRule{})
 	if f != nil {
 		f(tx)

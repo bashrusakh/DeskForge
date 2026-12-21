@@ -9,15 +9,23 @@ import (
 	"rustdesk-server/api/global"
 )
 
+// newManagedServer builds the managed listener with the same hardening as the
+// plain listener (see server_options.go).
+func newManagedServer(handler http.Handler, addr string) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: ReadHeaderTimeout,
+		IdleTimeout:       IdleTimeout,
+		MaxHeaderBytes:    MaxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(global.Logger.Handler(), slog.LevelError),
+	}
+}
+
 // The intentional exit is owned by the API process, not Docker. s6 starts a
 // new process after this function returns. Other supervised services stay up.
 func runManagedHTTP(handler http.Handler, addr string, restart <-chan struct{}) error {
-	server := &http.Server{
-		Addr:              addr,
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		ErrorLog:          slog.NewLogLogger(global.Logger.Handler(), slog.LevelError),
-	}
+	server := newManagedServer(handler, addr)
 	defer server.Close()
 	errs := make(chan error, 1)
 	go func() { errs <- server.ListenAndServe() }()

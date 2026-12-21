@@ -23,6 +23,7 @@ func writeRetiredConfig(t *testing.T, dir, content string) string {
 		"RUSTDESK_API_RUSTDESK_KEY_FILE",
 		"RUSTDESK_API_LDAP_TLS_VERIFY",
 		"RUSTDESK_API_LDAP_TLS_SKIP_VERIFY",
+		"RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE",
 	} {
 		t.Setenv(name, "")
 	}
@@ -132,6 +133,38 @@ func TestKeyGenerationPreflight(t *testing.T) {
 						t.Fatal("key material included in diagnostics")
 					}
 				}
+			}
+		})
+	}
+}
+
+// The retired per-IP HTTP heartbeat budget is ignored, but its presence in the
+// config file or environment is named exactly once instead of silently.
+func TestRetiredHeartbeatRateDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml, env string
+		want            bool
+	}{
+		{name: "absent", yaml: "app: {}\n"},
+		{name: "config file", yaml: "app:\n  heartbeat-rate-per-minute: 1200\n", want: true},
+		{name: "environment", yaml: "app: {}\n", env: "1200", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeRetiredConfig(t, t.TempDir(), tc.yaml)
+			t.Setenv("RUSTDESK_API_APP_HEARTBEAT_RATE_PER_MINUTE", tc.env)
+			var failure any
+			output := captureStderr(t, func() {
+				_, failure = initRetiredConfig(path)
+			})
+			if failure != nil {
+				t.Fatalf("unexpected startup failure: %v", failure)
+			}
+			got := strings.Count(output, "heartbeat-rate-per-minute")
+			if tc.want && got != 1 {
+				t.Fatalf("diagnostics = %q, want one heartbeat-rate warning", output)
+			}
+			if !tc.want && got != 0 {
+				t.Fatalf("diagnostics = %q, want no heartbeat-rate warning", output)
 			}
 		})
 	}

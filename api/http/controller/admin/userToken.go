@@ -111,6 +111,10 @@ func (ct *UserToken) BatchDelete(c *gin.Context) {
 		return
 	}
 	ids := f.Ids
+	if err := admin.CheckBatchIDs(len(ids)); err != nil {
+		response.Fail(c, 101, err.Error())
+		return
+	}
 	if len(ids) == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return

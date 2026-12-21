@@ -23,7 +23,7 @@ func TestAccountAdminInvariant(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	sqlDB.SetMaxOpenConns(4)
 	if err := db.AutoMigrate(&model.User{}, &model.MFAChallenge{}, &model.UserThird{}, &model.AddressBook{},
-		&model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}); err != nil {
+		&model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}, &model.DeviceGroupGrant{}); err != nil {
 		t.Fatal(err)
 	}
 	previousDB, previousServices := DB, AllService
@@ -56,7 +56,7 @@ func TestAccountAdminInvariant(t *testing.T) {
 		"disable via status": func() error {
 			return svc.UpdateStatus(active.Id, model.COMMON_STATUS_DISABLED)
 		},
-		"delete with stale role": func() error { return svc.Delete(&stale) },
+		"delete with stale role": func() error { return svc.Delete(&stale, nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := mutate(); err == nil || !strings.Contains(err.Error(), "last active admin") {
@@ -88,7 +88,7 @@ func TestAccountAdminInvariant(t *testing.T) {
 	if err := db.Create(extra).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Delete(extra); err != nil {
+	if err := svc.Delete(extra, nil); err != nil {
 		t.Fatalf("deleting an administrator when others are active failed: %v", err)
 	}
 	var deleted int64
@@ -105,7 +105,7 @@ func TestAccountAdminInvariant(t *testing.T) {
 	}()
 	go func() {
 		<-start
-		results <- svc.Delete(disabled)
+		results <- svc.Delete(disabled, nil)
 	}()
 	close(start)
 	succeeded := 0

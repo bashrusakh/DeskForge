@@ -1,21 +1,24 @@
-const statsKeys = ['online_ids', 'registered_ids', 'online_peers', 'total_peers', 'total_users', 'total_groups', 'recent_logins', 'total_logins']
+const statsKeys = ['total_users', 'total_peers', 'online_peers', 'offline_peers', 'unknown_peers', 'total_groups', 'recent_logins', 'total_logins']
+const presenceKeys = ['total_peers', 'online_peers', 'offline_peers', 'unknown_peers']
 const validCount = n => Number.isSafeInteger(n) && n >= 0
 
 export function readDashboardStats(response) {
   const data = response?.data
   if (response?.code !== 0 || !data || typeof data !== 'object' || Array.isArray(data)) throw Error('Invalid statistics response')
-  const result = {}
-  for (const key of statsKeys) {
-    const value = data[key]
-    if (validCount(value)) result[key] = value
-    else if (key === 'online_ids' || key === 'registered_ids') result[key] = null
-    else throw Error('Missing statistics counter: ' + key)
+  // A missing counter stays unknown (null) and is rendered as such: it is
+  // never converted to a measured zero or to the offline presence state.
+  const result = {
+    snapshot_at: validCount(data.snapshot_at) && data.snapshot_at > 0 ? data.snapshot_at : null,
+    presence_window_seconds: validCount(data.presence_window_seconds) && data.presence_window_seconds > 0 ? data.presence_window_seconds : null,
   }
-  // HBBS reports the two counters together. A partial or contradictory
-  // measurement cannot establish either of them.
-  if (result.online_ids === null || result.registered_ids === null || result.online_ids > result.registered_ids) {
-    result.online_ids = null
-    result.registered_ids = null
+  for (const key of statsKeys) {
+    result[key] = validCount(data[key]) ? data[key] : null
+  }
+  // The presence partition is one measurement. A complete but contradictory
+  // response cannot establish which state is wrong, so none is shown.
+  if (presenceKeys.every(key => result[key] !== null) &&
+      result.online_peers + result.offline_peers + result.unknown_peers !== result.total_peers) {
+    for (const key of presenceKeys) result[key] = null
   }
   return result
 }

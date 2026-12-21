@@ -34,7 +34,9 @@ All three GORM backends are supported and were exercised at runtime.
     when it is lower. `AutoMigrate` is idempotent, so re-runs add missing
     tables/columns.
 - `Migrate` also runs data preflights before `AutoMigrate` (custom-preset
-  duplicate names, custom-build branding fields, OAuth identity duplicates),
+  duplicate names, custom-build branding fields, OAuth identity duplicates,
+  and the address-book peer dedupe that collapses duplicates before the 308
+  unique index),
   applies explicit schema changes after `AutoMigrate`, then records the version.
   Schema 294 adds the explicit share credential format with a legacy hash default.
   Schema 293 widens protocol credential columns before the separate startup

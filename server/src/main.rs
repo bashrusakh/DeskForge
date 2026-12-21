@@ -25,7 +25,7 @@ fn main() -> ResultType<()> {
     Ok(())
 }
 
-fn args() -> [Arg; 15] {
+fn args() -> [Arg; 17] {
     [
         Arg::new("config")
             .short('c')
@@ -95,6 +95,14 @@ fn args() -> [Arg; 15] {
             .long("trusted-proxies")
             .value_name("LIST")
             .help("Trust X-Real-IP/X-Forwarded-For only from these proxy IPs or CIDRs, separated by comma (default: none)"),
+        Arg::new("ws-socket")
+            .long("ws-socket")
+            .value_name("PATH")
+            .help("Serves the WebSocket endpoint on a unix socket instead of TCP"),
+        Arg::new("ws-only")
+            .long("ws-only")
+            .value_name("Y|N")
+            .help("Opens only the WebSocket endpoint, without native TCP/UDP listeners"),
     ]
 }
 
@@ -135,6 +143,8 @@ mod tests {
                 "--metrics-addr",
                 "127.0.0.1",
                 "--trusted-proxies=127.0.0.1,10.0.0.0/8",
+                "--ws-socket=/run/hbbs/ws.sock",
+                "--ws-only=Y",
             ])
             .unwrap();
         for (name, value) in [
@@ -153,6 +163,8 @@ mod tests {
             ("hbbs-metrics-port", "9100"),
             ("metrics-addr", "127.0.0.1"),
             ("trusted-proxies", "127.0.0.1,10.0.0.0/8"),
+            ("ws-socket", "/run/hbbs/ws.sock"),
+            ("ws-only", "Y"),
         ] {
             assert_eq!(
                 matches.get_one::<String>(name).map(String::as_str),

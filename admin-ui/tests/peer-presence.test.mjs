@@ -1,16 +1,71 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { peerPresence, peerSnapshotStale, peerInstant } from '../src/utils/peerPresence.mjs'
+import { readFileSync } from 'node:fs'
+import * as peerPresence from '../src/utils/peerPresence.mjs'
 import { createLatestListLoader } from '../src/utils/serverSort.mjs'
 
-test('presence matches the server 60-second boundary and marks missing/future heartbeats unknown', () => {
-  for (const [heartbeat, expected] of [[940,'offline'],[941,'online'],[1000,'online'],[1001,'unknown'],[0,'unknown'],[-1,'unknown'],[null,'unknown']]) {
-    assert.equal(peerPresence(heartbeat, 1000, 60, 0), expected)
+const { peerInstant, peerMatchStateKey, peerPresenceValue, peerSnapshotAge, peerSnapshotStale } = peerPresence
+const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+
+test('presence is the API classification; a missing value is unknown, never offline', () => {
+  for (const [value, expected] of [
+    ['online', 'online'], ['offline', 'offline'], ['unknown', 'unknown'],
+    [undefined, 'unknown'], [null, 'unknown'], ['', 'unknown'], [0, 'unknown'], ['stale', 'unknown'],
+  ]) {
+    assert.equal(peerPresenceValue(value), expected)
   }
-  assert.equal(peerPresence(941, 1000, 60, 60000), 'unknown')
-  assert.equal(peerPresence(1, null, null, 0), 'unknown')
-  assert.equal(peerSnapshotStale(1000, 60, -1), true)
+  const state = src('composables/usePeerSnapshot.js')
+  assert.match(state, /peerPresenceValue\(row\?\.presence\)/)
+  assert.doesNotMatch(state, /peerPresence\(row\.last_online_time/)
+})
+
+test('the snapshot-age cue is informational and never gates a row presence', () => {
+  // The composable has no presence timer of its own: the display clock is the
+  // shared reactive-now composable and it cannot feed the presence function.
+  const state = src('composables/usePeerSnapshot.js')
+  assert.doesNotMatch(state, /setInterval|clearInterval|performance\.now/)
+  assert.match(state, /const presence = row => peerPresenceValue\(row\?\.presence\)/)
+  assert.match(state, /windowSeconds\.value = data\.presence_window_seconds/)
+  assert.match(state, /peerSnapshotStale\(snapshot\.value, windowSeconds\.value, Math\.floor\(now\.value \/ 1000\)\)/)
+  // Presence is a function of the server field alone: no snapshot age,
+  // request time or activity timestamp can be passed in to flip it.
+  assert.equal(peerPresenceValue.length, 1)
+  const row = { presence: 'offline', last_online_time: 2_000_000_000, last_hbbs_seen: 2_000_000_000 }
+  assert.equal(peerPresenceValue(row.presence), 'offline')
+  const onlineRow = { ...row, presence: 'online' }
+  assert.equal(peerPresenceValue(onlineRow.presence), 'online')
+})
+
+test('snapshot age and staleness come from the server snapshot and window', () => {
+  assert.equal(peerSnapshotAge(0, 1000), null)
+  assert.equal(peerSnapshotAge(1000, NaN), null)
+  assert.equal(peerSnapshotAge(1000, 1029), 29)
+  // A client clock behind the server snapshot is an age of zero, not negative.
+  assert.equal(peerSnapshotAge(1000, 990), 0)
+  assert.equal(peerSnapshotStale(1000, 30, 1029), false)
+  assert.equal(peerSnapshotStale(1000, 30, 1030), true)
+  // Missing values stay unknown instead of claiming staleness.
+  assert.equal(peerSnapshotStale(0, 30, 1030), false)
+  assert.equal(peerSnapshotStale(1000, 0, 1030), false)
+  assert.equal(peerSnapshotStale(1000, undefined, 1030), false)
+})
+
+test('the snapshot time is informational and never gates presence', () => {
+  assert.equal(peerInstant(0), null)
   assert.equal(peerInstant(1000), '1970-01-01 00:16:40 UTC')
+  const state = src('composables/usePeerSnapshot.js')
+  assert.match(state, /snapshotLabel = computed\(\(\) => peerInstant\(snapshot\.value\)\)/)
+  for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
+    const text = src(path)
+    assert.match(text, /DeviceSnapshotAt/)
+    assert.match(text, /DashboardPresenceSnapshotUnavailable/)
+    // The stale cue sits with the snapshot metadata...
+    assert.match(text, /v-if="snapshotStale[^"]*"[^>]*>[^<]*\{\{ T\('DeviceSnapshotStale'\) \}\}/)
+    // ...and the status cell still renders only the server presence.
+    const statusStart = text.indexOf('#status=')
+    const statusSlot = text.slice(statusStart, text.indexOf('</template>', statusStart))
+    assert.doesNotMatch(statusSlot, /snapshotStale|snapshotAge/)
+  }
 })
 
 test('only the accepted list generation may publish its snapshot metadata', async () => {
@@ -26,15 +81,113 @@ test('only the accepted list generation may publish its snapshot metadata', asyn
   assert.deepEqual(state.list, [{ id: 'new' }])
 })
 
-test('relative last-seen labels use the server snapshot and retain absolute time on stale rows', async () => {
-  const { readFileSync } = await import('node:fs')
-  const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+test('device rows keep HBBS, HTTP and inventory times separate', () => {
   const state = src('composables/usePeerSnapshot.js')
-  assert.match(state, /timeAgo\(row.last_online_time \* 1000, snapshot.value \* 1000\)/)
-  assert.match(state, /if \(!absolute \|\| snapshotStale.value \|\| row.last_online_time > snapshot.value\) return absolute/)
-  assert.match(src('utils/time.js'), /function timeAgo \(time, now = Date.now\(\)\)/)
-  for (const path of ['views/peer/index.vue','views/my/peer/index.vue']) {
-    assert.match(src(path), /:title="lastSeenAbsolute\(row\) \|\| undefined"/)
-    assert.match(src(path), /<peer-presence :status="presence\(row\)"/)
+  assert.match(state, /peerInstant\(row\?\.last_hbbs_seen\)/)
+  assert.match(state, /peerInstant\(row\?\.last_online_time\)/)
+  assert.match(state, /peerInstant\(row\?\.last_sysinfo_at\)/)
+  for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
+    const text = src(path)
+    assert.match(text, /#status="\{ row \}"/)
+    assert.match(text, /<peer-presence :status="presence\(row\)"/)
+    assert.match(text, /DashboardPresenceSnapshotUnavailable/)
+    for (const value of ['online', 'offline', 'unknown']) {
+      assert.match(text, new RegExp(`value: '${value}'`))
+    }
   }
+  const admin = src('views/peer/index.vue')
+  for (const slot of ['lastHbbsSeen', 'lastOnlineTime', 'lastSysinfoAt']) {
+    assert.ok(admin.includes(`#${slot}="{ row }"`), slot)
+  }
+  // Shared defaults live in columnSettings.mjs; device-management columns in
+  // the page. Both are the All Devices column contract.
+  const columnContract = admin + src('views/peer/columnSettings.mjs')
+  for (const name of ['last_hbbs_seen', 'last_online_time', 'last_sysinfo_at', 'match_state', 'guid']) {
+    assert.ok(columnContract.includes(`name: '${name}'`), name)
+  }
+})
+
+test('registration states and the unresolved filter are explicit', () => {
+  assert.equal(peerMatchStateKey(0), 'PeerMatchStateUnreconciled')
+  assert.equal(peerMatchStateKey(1), 'PeerMatchStateMatched')
+  assert.equal(peerMatchStateKey(2), 'PeerMatchStateQuarantined')
+  assert.equal(peerMatchStateKey(3), 'PeerMatchStateRegistrationGone')
+  assert.equal(peerMatchStateKey(99), 'DashboardUnknown')
+  const admin = src('views/peer/index.vue')
+  assert.match(admin, /key: 'match_state'/)
+  assert.match(admin, /label: T\('DeviceRegistrationState'\)/)
+  assert.match(admin, /row\.quarantine_reason/)
+})
+
+test('the All Devices editor cannot create or rewrite registered identity', () => {
+  const admin = src('views/peer/index.vue')
+  assert.doesNotMatch(admin, /@click="toAdd"/)
+  assert.doesNotMatch(admin, /const toAdd =/)
+  // Read-only identity stays focusable and copyable: readonly, not disabled.
+  assert.match(admin, /<el-input :model-value="formData\.id \|\| '—'" readonly\/>/)
+  assert.match(admin, /<el-input :model-value="formData\.uuid \|\| '—'" readonly\/>/)
+  assert.doesNotMatch(admin, /<el-input :model-value="[^"]*" disabled\/>/)
+  const form = src('views/peer/peerForm.mjs')
+  for (const field of ['match_state', 'guid', 'quarantine_reason', 'last_hbbs_seen', 'last_online_time', 'last_sysinfo_at', 'presence']) {
+    assert.ok(form.includes(field + ':'), field)
+  }
+})
+
+test('selection counts stay in the toolbar instead of the action labels', () => {
+  for (const [path, labels] of [
+    ['views/peer/index.vue', ['BatchAddToAB', 'DeleteSelected']],
+    ['views/my/peer/index.vue', ['BatchAddToAB', 'RevokeSelectedSessions']],
+  ]) {
+    const text = src(path)
+    assert.match(text, /<actions-toolbar :selected="multipleSelection"/)
+    for (const label of labels) {
+      assert.doesNotMatch(text, new RegExp(`T\\('${label}'\\)[^<]*selected\\.length`), label)
+    }
+  }
+})
+
+test('owner verification is opt-in, never pre-selected from an unverified row', () => {
+  const admin = src('views/peer/index.vue')
+  // A group-only save must never verify or clear the owner as a side effect.
+  assert.match(admin, /assignVerifyOwner\.value = false/)
+  assert.match(admin, /batchAssignVerifyOwner\.value = false/)
+  assert.doesNotMatch(admin, /VerifyOwner\.value = (assignCanVerifyOwner|batchAssignUnverifiedRows)/)
+  // The bulk verify control is offered only while the owner is kept: an
+  // explicit owner selection already decides the owner.
+  assert.match(admin, /v-if="batchAssignVerifiableRows\.length && batchAssignForm\.user_id === PEER_ASSIGN_KEEP"/)
+})
+
+test('an ownerless unverified row is not rendered as unassigned', () => {
+  const admin = src('views/peer/index.vue')
+  // The state line is outside the owner-only branch, so state 1 without an
+  // owner stays visible; state 0 without an owner stays plain.
+  assert.match(admin, /row\.assignment_state !== 2 && \(row\.user_id \|\| row\.assignment_state\)/)
+})
+
+test('device footers report an unknown count after a failed load', () => {
+  for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
+    const text = src(path)
+    assert.match(text, /listRes\.error \? T\('RecordCountUnknown'\) : T\('RecordCount', \{ count: listRes\.total \}\)/, path)
+  }
+})
+
+test('supplemental device help is reachable without hover-only native titles', () => {
+  const admin = src('views/peer/index.vue')
+  // Values already shown in full need no native title.
+  assert.doesNotMatch(admin, /:title="(hbbsSeenLabel|lastSeenAbsolute|inventoryLabel)\(row\)/)
+  assert.doesNotMatch(src('views/my/peer/index.vue'), /:title="lastSeenAbsolute/)
+  // The truncated quarantine reason opens on hover and keyboard focus.
+  assert.match(admin, /:content="row\.quarantine_reason"[\s\S]*?:trigger="\['hover', 'focus'\]"/)
+  assert.match(admin, /class="device-quarantine" tabindex="0"/)
+  // Icon-only column controls keep an accessible name and a managed tooltip.
+  assert.doesNotMatch(admin, /:title="T\('MoveColumn(Up|Down)'/)
+  assert.match(admin, /:aria-label="T\('MoveColumnUp'/)
+  assert.match(admin, /:aria-label="T\('MoveColumnDown'/)
+})
+
+test('the import result dialog offers one explicit Close action', () => {
+  const admin = src('views/peer/index.vue')
+  const dialog = admin.slice(admin.indexOf('v-model="importResultVisible"'), admin.indexOf('</app-dialog>', admin.indexOf('v-model="importResultVisible"')))
+  assert.match(dialog, /:show-confirm="false"/)
+  assert.match(dialog, /:cancel-text="T\('Close'\)"/)
 })

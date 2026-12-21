@@ -5,8 +5,8 @@ import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSetti
 
 const defaults = [{ name: 'id', visible: true, label: 'Id' }, { name: 'alias', visible: true, label: 'Alias' }]
 
-test('new device defaults show seven columns and keep the rest available in settings', () => {
-  assert.deepEqual(defaultPeerColumnSettings.filter(c => c.visible).map(c => c.name), ['id', 'hostname', 'os', 'username', 'last_online_time'])
+test('new device defaults keep the standard columns visible and the rest available in settings', () => {
+  assert.deepEqual(defaultPeerColumnSettings.filter(c => c.visible).map(c => c.name), ['id', 'hostname', 'os', 'username', 'owner_group', 'last_online_time'])
   assert.deepEqual(defaultPeerColumnSettings.filter(c => !c.visible).map(c => c.name), ['cpu', 'memory', 'last_online_ip', 'group_id', 'uuid', 'version', 'alias', 'created_at', 'updated_at'])
   assert.deepEqual(readColumnSettings(() => null, defaultPeerColumnSettings), cloneColumnSettings(defaultPeerColumnSettings))
 })
@@ -62,6 +62,12 @@ test('dialog edits a draft, table and sort watcher use committed settings; reord
   assert.match(text, /:aria-label="T\('MoveColumnUp'/)
   assert.match(text, /<el-button :icon="ArrowDown" :disabled="index === columnDraft.length - 1"/)
   assert.match(text, /:aria-label="T\('MoveColumnDown'/)
+})
+
+test('administrator note is an optional column, hidden by default', () => {
+  const text = readFileSync(new URL('../src/views/peer/index.vue', import.meta.url), 'utf8')
+  assert.match(text, /\{ name: 'note', visible: false, label: 'Note' \}/)
+  assert.match(text, /note: \{ prop: 'note', label: T\('Note'\)/)
 })
 
 test('reorder restores focus to the moved row and aligns controls independently of label width', () => {
