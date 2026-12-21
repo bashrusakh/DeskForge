@@ -736,6 +736,79 @@ commercial members, HBBS pushes the legacy grant, and HBBR applies only its
 protective caps, so relays keep working without commercial enforcement.
 Upgrading the API first is harmless.
 
+## Relay admission limits
+
+HBBR bounds its relay state so a burst or a hostile peer cannot grow sockets,
+tasks or half-open pairings without limit. These are protective
+infrastructure bounds, independent of any commercial license:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MAX_RELAY_CONNECTIONS` | 4096 | Reserved relay session sockets (minimum 2) |
+| `RELAY_MAX_PENDING_PAIRS` | 512 | Half-open pairings waiting for their peer |
+| `RELAY_MAX_ACTIVE_PAIRS` | 1024 | Concurrently relaying pairs |
+| `RELAY_MAX_CONNECTIONS_PER_IP` | 128 | Concurrent relay connections per source IP |
+| `TRUSTED_PROXIES` | none (empty) | Comma-separated IPs or CIDRs whose forwarded client-IP headers are trusted; shared with HBBS, see [Trusted proxy headers](#trusted-proxy-headers) |
+
+HBBR bounds reserved relay session sockets with `MAX_RELAY_CONNECTIONS`
+(default 4096, minimum 2; an invalid value aborts startup). The first
+registration reserves two slots for the pair; its matching partner can
+complete the pair even when the session budget is full. A separate bounded
+handshake pool (up to 128 sockets, or the configured session limit if lower)
+limits sockets that have not yet submitted a valid relay request. Excess new
+requests are closed rather than queued. Established sessions and loopback
+management are not displaced. Size the budget against memory, file
+descriptors (including handshake sockets) and peak concurrency; this is a
+socket-count bound, not a byte-accurate memory quota. At the default, 2,048
+pairs plus up to 128 handshakes imply at most 4,224 external socket FDs in
+HBBR; leave room for listeners, administration and runtime FDs (for example,
+a process nofile limit of at least 8,192). The API proxy has its own separate
+FD budget. At the default 1,024 Mibit/s aggregate bandwidth limit, 2,048
+simultaneously busy pairs average just 0.5 Mibit/s each; this default is a
+connection ceiling for largely idle or intermittently active sessions, not a
+throughput capacity guarantee. Large framed messages and kernel socket buffers
+can dominate memory; lower the limit on small hosts and validate with the
+actual transport mix and concurrency. The setting is a deployment limit, not a
+licensing quota. For Compose, change `.env` and recreate the container with
+`docker compose up -d`; for direct deployments restart HBBR with the new
+environment.
+
+`RELAY_MAX_PENDING_PAIRS`, `RELAY_MAX_ACTIVE_PAIRS` and
+`RELAY_MAX_CONNECTIONS_PER_IP` take positive integers: unset or empty keeps the
+default, and an invalid explicit value aborts startup with a diagnostic
+instead of silently becoming the default. Both the underscore names and their
+hyphenated aliases are read (the underscore spelling wins when both are set).
+The per-IP slot is reserved before the WebSocket upgrade and moved to the
+trusted-proxy-resolved client address after it; pending and active slots are
+RAII reservations released on pairing, timeout, error and task end. A pair
+refused by the active cap leaves its parked leg and unconsumed grant usable
+for a later partner. These are additional bounds, not a replacement for
+`MAX_RELAY_CONNECTIONS`; the relay console's `limits` command shows the
+current counts.
+
+The first TCP relay request is limited to 128 KiB before decoding; WebSocket
+requests have the same pre-protobuf limit but retain session-sized transport
+limits (64 MiB message, 16 MiB frame). Established relay traffic keeps its
+original framing and size limits. A socket write stalled for 30 seconds
+fails; successful writes reset the deadline. Slow transfers with continued
+socket write progress are not terminated just for taking longer than 30
+seconds. Bandwidth limiter waits are not counted as socket write stalls.
+
+Rejections are logged at a bounded rate - the first and every 1000th - so a
+connection flood cannot flood the log.
+
+Two commercial knobs configure HBBR's relay pools on top of these bounds:
+`RELAY_ANON_FREE_CHANNELS` (default 8) caps the shared anonymous Free pool,
+and `RELAY_PRO_RESERVED_SHARE` (default 0.5, 0-0.99) is the largest share of
+the total bandwidth reserved for Pro pairs. An invalid value for either keeps
+the protective default instead of aborting: for the anonymous pool `0` is
+deliberately neither "no cap" nor "zero channels". Both are described in
+[Commercial relay context](#commercial-relay-context), and the computation in
+[Relay bandwidth fair share](#relay-bandwidth-fair-share).
+
+These defaults are protective starting values, not final commercial quotas;
+tune them to the expected relay load.
+
 ## Native runtime policies
 
 ID-server and relay settings saved in the admin panel live in the API database.
@@ -748,50 +821,6 @@ Effective precedence for ID-server relay settings: saved admin policy > explicit
 CLI/`RELAY` argument from the bundled launcher > hyphenated Rust environment
 names (for example `RELAY-SERVERS`) > portable underscore aliases (for example
 `RELAY_SERVERS`) when supported.
-
-HBBR bounds reserved relay session sockets with `MAX_RELAY_CONNECTIONS`
-(default 4096, minimum 2). The first registration reserves two slots for the
-pair; its matching partner can complete the pair even when the session budget
-is full. A separate bounded handshake pool (up to 128 sockets, or the configured
-session limit if lower) limits sockets that have not yet submitted a valid
-relay request. Excess new requests are closed rather than queued. Established
-sessions and loopback management are not displaced. Size the budget against
-memory, file descriptors (including handshake sockets) and peak concurrency;
-this is a socket-count bound, not a byte-accurate memory quota. At the default,
-2,048 pairs plus up to 128 handshakes imply at most 4,224 external socket FDs
-in HBBR; leave room for listeners, administration and runtime FDs (for example,
-a process nofile limit of at least 8,192). The API proxy has its own separate
-FD budget. At the default 1,024 Mibit/s aggregate bandwidth limit, 2,048
-simultaneously busy pairs average just 0.5 Mibit/s each; this default is a
-connection ceiling for largely idle or intermittently active sessions, not a
-throughput capacity guarantee. Large framed messages and kernel socket buffers
-can dominate memory; lower the limit on small hosts and validate with the actual
-transport mix and concurrency. The setting is
-a deployment limit, not a licensing quota. Existing installs inherit the
-default. For Compose, change `.env` and recreate the container with
-`docker compose up -d`; for direct deployments restart HBBR with the new
-environment.
-
-The first TCP relay request is limited to 128 KiB before decoding; WebSocket
-requests have the same pre-protobuf limit but retain session-sized transport
-limits (64 MiB message, 16 MiB frame). Established relay traffic keeps its
-original framing and size limits. A socket write stalled for 30 seconds fails;
-successful writes reset the deadline. Slow transfers with continued socket
-write progress are not terminated just for taking longer than 30 seconds.
-Bandwidth limiter waits are not counted as socket write stalls.
-
-On top of the session and handshake pools, HBBR tracks three admission
-dimensions: concurrent connections per source IP
-(`RELAY_MAX_CONNECTIONS_PER_IP`, default 128), half-open pairings waiting for
-their peer (`RELAY_MAX_PENDING_PAIRS`, default 512), and concurrently relaying
-pairs (`RELAY_MAX_ACTIVE_PAIRS`, default 1024). The per-IP slot is reserved
-before the WebSocket upgrade and moved to the trusted-proxy-resolved client
-address after it; pending and active slots are RAII reservations released on
-pairing, timeout, error and task end. A pair refused by the active cap leaves
-its parked leg and unconsumed grant usable for a later partner. These are
-additional bounds, not a replacement for `MAX_RELAY_CONNECTIONS`; the relay
-console's `limits` command shows the current counts. Positive integers; an
-invalid explicit value aborts startup.
 
 Relay block lists (blocklist/blacklist): admin removals and clears are persisted
 in the database. The bundled launcher restores the database snapshot as the
@@ -931,6 +960,262 @@ The installer currently downloads deployment templates from main. Review any
 template changes against the selected image version, especially before the
 first stable release.
 
+## Commercial licensing
+
+Commercial mode is **opt-in**. A fresh or upgraded installation runs with the
+activation profile `off`: every feature is available, no quota applies and the
+license tables are inert. Only an administrator can change the profile, from
+the admin UI (`Server > License`) or `POST /api/admin/license/profile` with
+`confirm: true`.
+
+Program acceptance status (what was verified, what was not) is recorded in
+[Licensing and resource governance acceptance](LICENSING-ACCEPTANCE.md).
+
+### Offline license file
+
+A license is a JSON file:
+
+```json
+{
+  "payload": {
+    "version": 1,
+    "license_id": "lic_...",
+    "scope": { "type": "self_hosted", "identifier": "installation-..." },
+    "features": ["sso", "audit"],
+    "quotas": { "users": 50, "managed_devices": 500 },
+    "issued_at": 1767225600,
+    "not_before": 1767225600,
+    "expires_at": 1798761600,
+    "policy_version": "2026.1"
+  },
+  "signature": "<standard base64 Ed25519 signature>"
+}
+```
+
+- `version` must be `1`; a newer artifact is rejected as unsupported.
+- `scope.type` is `self_hosted` or `cloud` and must match the active profile
+  when one is selected (`off` accepts either).
+- `features` come from the bounded v1 vocabulary (`sso`, `ldap`, `audit`,
+  `web_client`, `custom_client_builder`, `address_book`, `device_groups`,
+  `api_tokens`, `multi_user`, `concurrent_relay_limit`,
+  `relay_bandwidth_limit`); an unknown id rejects the whole file.
+- `quotas` come from `users`, `managed_devices`, `relay_channels`,
+  `address_book_entries`, `assignments`. A value of `0` means **unset**, not
+  "zero allowed": it is dropped and a warning is logged.
+- Unknown fields anywhere in the document are rejected.
+- Tariff values are never hard-coded: features and quotas come only from the
+  signed license or configuration.
+
+**Canonicalization.** The signature covers the exact UTF-8 bytes of the
+`payload` member as they appear in the file - the verifier never
+re-canonicalizes. Issuers must therefore serialize deterministically (sorted
+object keys, no insignificant whitespace, integers only, no duplicate keys).
+The verifier rejects duplicate object keys and excessive nesting before
+verifying, then parses exactly the bytes it verified.
+
+The artifact is at most 64 KiB. The file and its signature are verified and
+discarded; only payload fields and the SHA-256 of the signed payload bytes
+(`artifact_hash`) are stored. A failed import never replaces an applied
+license; renewal is replacement.
+
+### Public keys
+
+`license.public-keys` (`RUSTDESK_API_LICENSE_PUBLIC_KEYS`) is a comma-separated
+list of standard base64 Ed25519 **public** keys (32 bytes). Multiple keys allow
+rotation: a license is accepted when any configured key verifies it. There is
+no default key. A 64-byte private key is rejected by the length check, but a
+32-byte private **seed** is byte-for-byte indistinguishable from a public key
+and therefore cannot be structurally rejected: an operator who pastes a seed
+gets a key that simply never verifies anything. Only ever configure public
+keys. The private/issuance key never ships with the server. An empty
+configuration disables import.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RUSTDESK_API_LICENSE_PUBLIC_KEYS` | empty | Comma-separated base64 Ed25519 public keys for offline license verification |
+| `RUSTDESK_API_LICENSE_CLOCK_SKEW` | 5m | Tolerance before a clock rollback is declared (zero selects the default) |
+
+The relay caps of this family (`RUSTDESK_API_LICENSE_RELAY_*`) are documented
+with the relay context in [Commercial relay context](#commercial-relay-context).
+
+Free-tier quotas are a map, `license.free-quotas` (`users`,
+`managed_devices`, `address_book_entries`, `assignments`, `relay_channels`;
+0/unset = no limit). Each of the five bounded names can also be set through
+its own environment variable, `RUSTDESK_API_LICENSE_FREE_QUOTAS_<NAME>`
+(for example `RUSTDESK_API_LICENSE_FREE_QUOTAS_USERS`); the environment wins
+over the config file, and an unknown name or a zero entry is reported at
+startup and either ignored or treated as no limit. A positive
+`relay_channels` is the Free per-user relay pair cap and overrides
+`license.relay.free-channels`; it never applies to the anonymous pool, whose cap
+is HBBR's `RELAY_ANON_FREE_CHANNELS`. A zero or unset `relay_channels` means
+"use `license.relay.free-channels`" (the one exception to "0 = no limit", and
+only for choosing the fallback): that setting is itself `0` = no cap, exactly
+like the other relay caps, so setting both to 0 deliberately disables the Free
+relay cap instead of silently hiding an unlimited default. A Pro license's own
+`relay_channels` quota is never read for a Free evaluation.
+
+### State machine
+
+The effective state is recomputed from stored fields, the clock and the
+profile at every evaluation; the stored `state` column is only a snapshot and
+is never trusted to grant Pro.
+
+| State | Meaning | Pro |
+| --- | --- | --- |
+| `not_activated` | no license applied | no |
+| `valid` | inside `not_before .. expires_at` | yes |
+| `grace` | up to 14 days after `expires_at` | yes |
+| `expired` | after the grace period | no |
+| `invalid` | scope mismatch, unusable claims, not yet valid, or an unknown profile | no |
+| `revoked` | locally revoked by an administrator | no |
+| `clock_rollback` | clock is behind the persisted watermark beyond the skew | no |
+
+Precedence: revoked, then clock rollback, then scope/claims, then expiry.
+Grace can never extend past a detected rollback. Restart recovery recomputes
+everything from the database; the license row (with its watermark) is never
+deleted.
+
+The evaluated license snapshot is cached per API process: import, revoke,
+profile change and clock reset invalidate it only in the process that handled
+the request. A multi-process API deployment is therefore not supported for
+commercial mode - another process keeps serving the old entitlements until it
+restarts - and one API process per installation is required (the bundled image
+runs one).
+
+Advance notifications use documented thresholds: 14, 7, 3 and 1 day before
+expiry, and 7, 3 and 1 day of remaining grace. They are returned in the status
+response (`warnings`) and shown in the admin UI; there are no mandatory
+client-side marketing screens.
+
+### Clock rollback and its limits
+
+The greatest observed UTC time is persisted as a watermark (`last_seen_at`)
+at startup and whenever the license or profile changes. If the system clock is
+behind `watermark - clock_skew`, the state becomes `clock_rollback` and no
+commercial feature is granted until time catches up. This detects a
+rolled-back clock; it is **not absolute protection from the machine owner**,
+who controls the clock, the files and the process. The goal is honest drift
+detection for an honest operator, not tamper-proofing a hostile root.
+
+The watermark is monotonic but bounded: every write is clamped to
+`expires_at + grace + skew`, because past that instant the license is expired
+anyway and a larger watermark only turns a forward clock error into a long
+lockout. A poisoned watermark from an earlier clock error is clamped at
+startup too. If the corrected clock is still behind the clamped watermark, an
+administrator can recover with the confirmed `reset-clock` action below; it
+lowers only the watermark, never the license.
+
+### Feature gating
+
+With the activation profile on, commercial features are gated per existing
+route group. The policy lives in one table
+(`api/http/router/feature_policy.go`):
+
+| Feature id | Existing route groups |
+| --- | --- |
+| `sso` | `/api/admin/oauth/*` provider management only (`list`, `detail`, `create`, `update`, `delete`) |
+| `ldap` | LDAP administration only: the `ldap.*` keys of `/api/admin/config/product_settings/*`. LDAP authentication is a login entry and is never gated |
+| `audit` | `/api/admin/audit_conn/*`, `/api/admin/audit_file/*` (the commercial centralized-audit views) |
+| `web_client` | `/webclient/*`, `/webclient-config/index.js`, `/ws/id`, `/ws/relay`, `/api/shared-peer`, `/api/server-config`, `/api/admin/address_book/shareByWebClient` |
+| `custom_client_builder` | `/api/admin/custom_build/*`, `/api/admin/custom_preset/*`, `/api/admin/github_build_config/*`; public capability URLs (`/api/admin/custom_build/public/*`) stay usable |
+| `address_book` | `/api/admin/address_book_collection/*`, `/api/admin/address_book_collection_rule/*`, `/api/admin/my/address_book_collection/*`, `/api/admin/my/address_book_collection_rule/*` |
+| `device_groups` | `/api/admin/group/*`, `/api/admin/device_group/*` |
+| `api_tokens` | `/api/admin/user_token/*` |
+| `multi_user` | `/api/admin/user/*` (admin-only subset) |
+
+With the profile off every guard is a no-op and every route behaves exactly as
+before. Never gated: local login, LDAP authentication, and the OIDC login
+entry (`/api/oidc/*`, the `/api/oauth/*` callbacks, `/api/admin/oidc/*`, and
+`/api/admin/oauth/{confirm,bind,bindConfirm,unbind,info}`), 2FA, password
+reset, ACL enforcement, the admin console, license management, and the audit
+write endpoints - server-side audit logging always stays on. Infrastructure
+and diagnostics administration stays ungated as well:
+`/api/admin/server_audit/*` (server-observed audit history),
+`/api/admin/metrics` (the API's own observability snapshot) and
+`/api/admin/device_token/*` (the device API credential) remain
+administrator-only and rate limited, but are not commercial features.
+SSO/LDAP sign-in therefore works at every profile/license state; only SSO and
+LDAP administration are commercial features. When password login is disabled,
+LDAP (if enabled) stays a password entry and the license status warns
+(`sso_login_entry`) that SSO remains the login entry even if the `sso` feature
+is not included. The public custom-build capability URLs
+(`/api/admin/custom_build/public/*`) are outside the guard as well: a link
+already issued to a client keeps working after a downgrade.
+
+The audit gate covers only the centralized commercial audit views
+(`audit_conn`, `audit_file`). `server_audit` (server-observed audit) and
+`login_log` (administrative and personal sign-in history) are administrative
+security surfaces: they stay available to administrators at every profile, and
+recording audit events is never gated.
+
+A rejection is a standard envelope with code `402` and the message "feature
+not included in the current license", distinct from authentication (`403`),
+ACL (`101`/`NoAccess`) and generic validation (`400`) errors; denials are
+logged with throttling. Native client routes keep their own `{"error": ...}`
+error shape.
+
+### Quotas
+
+Quotas come from the license (Pro), or from `license.free-quotas` when
+commercial mode is on without a valid license (Free). `0`/unset means **no
+limit** and logs a warning; it never means "zero allowed". Enforcement happens
+only on creation/mutation: at `N` used a create is rejected with envelope code
+`409`, at `N-1` it is accepted (the `N/N+1` boundary). There is no silent
+truncation: batches are rejected as a whole.
+
+| Quota | Counts |
+| --- | --- |
+| `users` | Account rows, on new account creation (register, admin create, SSO/LDAP provisioning) |
+| `managed_devices` | Centrally managed devices: peer rows assigned to an account or a device group |
+| `address_book_entries` | Address-book entry rows, on create and bulk sync |
+| `assignments` | Devices assigned to an account |
+| `relay_channels` | Not an API row count: carried to HBBR as the Pro concurrent relay pair cap (see [Commercial relay context](#commercial-relay-context)) |
+
+Anonymous HBBS registrations are not managed licensed devices: they never
+appear in the API device table and never count. The managed-device count is a
+single documented seam (`service.ManagedDeviceCount`) over peer rows with an
+account owner or a device group; the Device Management assignment state stays
+the permission model and does not change what the quota counts. Login and
+device registration never fail on a quota. An explicit assignment that would
+exceed a quota is rejected with an entitlement error (`managed_devices` or
+`assignments`) and writes nothing. Session duration and P2P are never
+commercially limited. Audit retention stays a separate setting (0 by default).
+
+### Free tier
+
+When commercial mode is on and no valid license is present, the installation
+runs as Free. The feature set is fixed by the policy and the numbers come only
+from configuration:
+
+| Area | Free |
+| --- | --- |
+| Basic address-book entries | Available, subject to `address_book_entries` |
+| Device assignment | Available, subject to `assignments` |
+| Relay | Available within the Free relay context: the configured Free per-user pair cap (default one outgoing pair), one shared anonymous pool, the configured per-pair bandwidth cap |
+| Device groups, commercial audit views (`audit_conn`/`audit_file`; server-observed audit and login history stay available), LDAP administration, SSO administration (SSO/LDAP sign-in itself always stays available), web client, custom client builder, API tokens, multi-user administration | Not included |
+
+### Downgrade
+
+After expiry, revocation or a lower license, nothing is deleted and no ACL is
+reset. Existing rows stay listable, readable, updatable and deletable; only
+new over-quota operations are blocked. Protected devices are never opened by a
+license: ACL enforcement is always authoritative and is never gated by a
+tariff. A Pro license with no ACL still cannot reach a device. The admin
+console and license management stay accessible, and the license page shows
+which quotas are over their limit.
+
+### Admin API
+
+All routes require an administrator session (`api-token`):
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/admin/license/status` | Secret-free status: profile, evaluated state and reason, granted and denied features, quotas with usage and over-quota names, scope and license identity, expiry, grace, watermark, relay caps and warnings |
+| `POST /api/admin/license/import` | `{"artifact": "<file contents>"}` - verify and apply/replace |
+| `POST /api/admin/license/profile` | `{"profile": "off|self_hosted|cloud", "confirm": true}` - non-off requires confirmation |
+| `POST /api/admin/license/revoke` | `{"confirm": true}` - revoke locally, keep the record |
+| `POST /api/admin/license/reset-clock` | `{"confirm": true}` - lower a poisoned clock watermark, keep the license |
+
 ## Updates and backups
 
 The published image supports Linux amd64 and arm64. Before updating, back up:
@@ -1052,6 +1337,99 @@ sudo docker compose -p "$project" up -d
 Verify service health and `data/server/id_ed25519.pub`. For rollback, stop DeskForge
 and restart with the original project name, Compose file and pre-upgrade data
 backup if the database was migrated.
+
+## Server metrics (admin CLI)
+
+Both servers expose aggregate runtime metrics as one line of JSON on their
+existing loopback admin CLI: `metrics`. On hbbs the CLI listens on the NAT port
+(`HBBS_PORT - 1`, for example 21115); on hbbr it is the relay port
+(`HBBR_PORT`, default 21117). The output is a flat object of snake_case keys
+whose values are strings, numbers or booleans: no peer id, IP address, UUID,
+session id or payload is ever included, so cardinality stays bounded no matter
+how many clients connect. Counters are process-lifetime aggregates since the
+last restart (64-bit, so they only wrap after extreme volumes); every field is
+read with a brief lock or a relaxed atomic load, so the document is a
+point-in-time report rather than a transactionally atomic snapshot across
+subsystems. `limits` prints the same state as readable text for one server.
+
+The API collects both documents, together with its own protection counters, at
+`GET /api/admin/metrics` (see [API metrics endpoint](#api-metrics-endpoint)).
+The optional Prometheus exporter of each native service is a different surface
+([Metrics and health endpoint](#metrics-and-health-endpoint)): it exposes
+`deskforge_hbbs_*` / `deskforge_hbbr_*` families (connections, sessions,
+rejections and the queue, waiting-peer and slot gauges) rather than this JSON
+document.
+
+These are aggregate usage signals for the licensing and resource-governance
+limits: they report current bounds, consumption and refusals. They enforce
+nothing themselves.
+
+### hbbs fields
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `version` | string | Server version. |
+| `registration_slots_limit` | workers | Bound of concurrent registration workers. |
+| `registration_slots_in_flight` | workers | Registration workers currently in use. |
+| `peers_in_memory` | entries | Entries in the in-memory peer cache. |
+| `online_peers` | peers | Cached peers whose registration is younger than the 30-second timeout. |
+| `registered_peers` | peers | Rows in the persisted peer table. Omitted when the database cannot be read, instead of reported as zero. |
+| `ip_blocker_entries` | IPs | Source IPs tracked by the registration rate limiter. |
+| `ip_changes_entries` | peer ids | Peer ids tracked by the IP-change tracker. |
+| `ip_tracked_limit` | entries | Cap of each tracking map (`HBBS_MAX_TRACKED_IPS`). |
+| `ip_block_max_burst` | registrations | Configured registration burst per IP (`MAX_REGISTER_BURST_PER_IP`). |
+| `ip_block_max_ids` | ids | Configured distinct ids per IP and window (`MAX_NEW_IDS_PER_IP`). |
+| `punch_tasks_limit` | tasks | Maximum concurrent punch-hole lookup tasks. |
+| `punch_tasks_available` | tasks | Punch-hole lookup permits currently free. |
+| `punch_drops` | requests | Punch-hole requests dropped at the task cap. |
+| `invalid_registrations` | registrations | Registration inputs refused as out of shape (bad id, machine UID, key or info length). |
+| `admission_rejections` | connections | Connections refused by admission (connection or per-IP cap). |
+| `data_queue_capacity` | messages | Bound of the internal control-message queue. |
+| `data_queue_drops` | messages | Control messages dropped because that queue was full. |
+| `peer_map_limit` | entries | Configured in-memory peer cache cap (`HBBS_MAX_PEERS_IN_MEMORY`). |
+| `peer_map_rejections` | registrations | Registrations refused because the peer cache was at its cap with nothing evictable. |
+| `registered_peer_limit` | peers | Configured persisted-registration cap (`HBBS_MAX_REGISTERED_PEERS`, 0 = unlimited). |
+| `registered_peer_rejections` | registrations | Registrations refused by that cap. |
+| `attempt_entries` | attempts | Live punch/relay authorization attempts. |
+| `attempt_limit` | attempts | Bound of the attempt map. |
+| `webrtc_routes` | routes | Live WebRTC signaling routes. |
+| `webrtc_routes_limit` | routes | Bound of the WebRTC route map. |
+| `webrtc_routes_per_ip_limit` | routes | Per-source-IP route bound. |
+| `webrtc_routes_per_peer_limit` | routes | Per-peer route bound. |
+| `ws_routes` | routes | Registered WebSocket sinks. |
+| `tcp_punch_entries` | sinks | Retained TCP punch sinks. |
+| `must_login` | boolean | Whether clients must present a login token. |
+| `always_use_relay` | boolean | Whether relay use is forced. |
+
+### hbbr fields
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `version` | string | Server version. |
+| `usage_entries` | pairs | Relaying pairs with per-pair usage tracking. |
+| `blacklist_entries` | IPs | Addresses on the blacklist (speed-limited). |
+| `blocklist_entries` | IPs | Addresses on the blocklist (refused). |
+| `grant_entries` | grants | Stored relay grants. |
+| `grant_limit` | grants | Bound of the grant map. |
+| `total_bandwidth_limit` | bit/s | Aggregate relay bandwidth cap (`TOTAL_BANDWIDTH`). |
+| `single_bandwidth_limit` | bit/s | Per-session bandwidth cap (`SINGLE_BANDWIDTH`). |
+| `limit_speed` | bit/s | Cap applied to blacklisted or downgraded sessions (`LIMIT_SPEED`). |
+| `downgrade_threshold` | percent | Fraction of the single-session cap that triggers a downgrade (66 = 66%). |
+| `downgrade_start_check_ms` | milliseconds | Minimum session age before a downgrade can start. |
+| `relay_pairs_free` | pairs | Active Free relay pairs with an authenticated scope. |
+| `relay_pairs_pro` | pairs | Active Pro relay pairs. |
+| `relay_pairs_anonymous` | pairs | Active anonymous Free relay pairs (one shared pool). |
+| `relay_scope_entries` | scopes | Distinct commercial scopes with an active pair. |
+| `relay_quota_rejections` | pairs | Pairings refused by a commercial channel cap or the scope-entry bound. |
+| `anonymous_channels_limit` | pairs | Configured shared anonymous pool cap (`RELAY_ANON_FREE_CHANNELS`). |
+| `free_pool_bandwidth_limit` | bit/s | Applied aggregate cap of the Free pool (`total - pro_reserved_bandwidth`, at least 1 bit/s). |
+| `pro_reserved_bandwidth` | bit/s | Part of the total reserved for Pro pairs by the fair share. |
+| `fair_share_pairs_free` | pairs | Active pairs consuming the Free pool (any Free-class pair, scoped or anonymous). |
+| `fair_share_pairs_pro` | pairs | Active Pro relay pairs; this count sets the reservation, independent of their traffic. |
+
+The bandwidth settings are entered in Mb/s (`LIMIT_SPEED`, `TOTAL_BANDWIDTH`,
+`SINGLE_BANDWIDTH`) and reported here in bit/s, the unit the relay uses
+internally.
 
 ## API request protection
 
