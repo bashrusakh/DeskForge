@@ -1100,6 +1100,7 @@ ${goFunction(service, 'validateHost')}
 ${goFunction(service, 'validateAPIURL')}
 ${goFunction(endpointService, 'validateEndpointAddress')}
 ${goFunction(endpointService, 'validateEndpointPort')}
+${goFunction(endpointService, 'matchesNativeIPv6Literal')}
 ${goErrorVar(endpointService, 'errEndpointInvalid')}
 ${goErrorVar(endpointService, 'errEndpointPort')}
 func main() {
@@ -1380,12 +1381,14 @@ test('Host and Relay Local-IP replacement preserves valid custom ports', () => {
   const hostValidator = service.match(/func validateHost\([^]*?\n\}/)
   const endpointAddress = endpointService.match(/func validateEndpointAddress\([^]*?\n\}/)
   const endpointPort = endpointService.match(/func validateEndpointPort\([^]*?\n\}/)
+  const nativeIPv6Literal = endpointService.match(/func matchesNativeIPv6Literal\([^]*?\n\}/)
   const endpointInvalid = endpointService.match(/\berrEndpointInvalid\s*=\s*errors\.New\([^)]*\)/)
   const endpointPortError = endpointService.match(/\berrEndpointPort\s*=\s*errors\.New\([^)]*\)/)
   assert.ok(endpoint, 'actual server endpoint validator must be extracted')
   assert.ok(hostValidator, 'actual server host validator must be extracted')
   assert.ok(endpointAddress, 'actual server endpoint address validator must be extracted')
   assert.ok(endpointPort, 'actual server endpoint port validator must be extracted')
+  assert.ok(nativeIPv6Literal, 'actual server native IPv6 literal matcher must be extracted')
   assert.ok(endpointInvalid, 'actual server invalid-endpoint error must be extracted')
   assert.ok(endpointPortError, 'actual server invalid-port error must be extracted')
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'deskforge-endpoint-prefill-'))
@@ -1396,6 +1399,7 @@ ${endpoint[0]}
 ${hostValidator[0]}
 ${endpointAddress[0]}
 ${endpointPort[0]}
+${nativeIPv6Literal[0]}
 var ${endpointInvalid[0]}
 var ${endpointPortError[0]}
 type Input struct { Field string; Value string }
