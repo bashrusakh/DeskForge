@@ -2595,6 +2595,207 @@
                 }
             }
         },
+        "/admin/custom_build/release/approve": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only approval of a completed custom build for an update channel. The build must be done with a committed publication marker matching its published digest. Re-approving an active channel requires replace, and a different client template requires revoking first. The response carries the safe release view and a non-secret settings diff.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CustomBuild"
+                ],
+                "summary": "Approve a software release",
+                "parameters": [
+                    {
+                        "description": "Release approval",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.SoftwareReleaseApproveForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Approved release envelope",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.SoftwareReleaseApproval"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid approval request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Build was not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Build is not releasable or the channel is already bound",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Release approval failed",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/custom_build/release/revoke": {
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only revocation of the approved release for one (channel, platform). The release stops being advertised immediately; repeating the revocation of an already revoked release is rejected.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CustomBuild"
+                ],
+                "summary": "Revoke a software release",
+                "parameters": [
+                    {
+                        "description": "Release revocation",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.SoftwareReleaseRevokeForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Revoked release envelope",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.SoftwareReleaseSafe"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid revocation request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Release was not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Release revocation failed",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/custom_build/releases": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only list of the administrator-approved client releases per update channel and platform. The safe view never includes custom_json, secrets, download keys or store paths.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CustomBuild"
+                ],
+                "summary": "List approved software releases",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rows per page (max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Approved release list envelope",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.SoftwareReleaseSafeList"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Release list is unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/custom_build/versions": {
             "get": {
                 "security": [
@@ -10388,6 +10589,46 @@
                 }
             }
         },
+        "admin.SoftwareReleaseApproveForm": {
+            "type": "object",
+            "required": [
+                "build_id",
+                "channel"
+            ],
+            "properties": {
+                "build_id": {
+                    "type": "integer"
+                },
+                "channel": {
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "replace": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "admin.SoftwareReleaseRevokeForm": {
+            "type": "object",
+            "required": [
+                "channel",
+                "platform"
+            ],
+            "properties": {
+                "channel": {
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "platform": {
+                    "type": "string",
+                    "maxLength": 32
+                },
+                "reason": {
+                    "type": "string",
+                    "maxLength": 255
+                }
+            }
+        },
         "admin.TagForm": {
             "type": "object",
             "required": [
@@ -11863,6 +12104,105 @@
                 }
             }
         },
+        "model.SoftwareReleaseAsset": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "private": {
+                    "type": "boolean"
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                }
+            }
+        },
+        "model.SoftwareReleaseSafe": {
+            "type": "object",
+            "properties": {
+                "app_name": {
+                    "type": "string"
+                },
+                "approved_at": {
+                    "type": "integer"
+                },
+                "approved_by_user_id": {
+                    "type": "integer"
+                },
+                "assets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.SoftwareReleaseAsset"
+                    }
+                },
+                "build_id": {
+                    "type": "integer"
+                },
+                "channel": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "platform": {
+                    "type": "string"
+                },
+                "preset_id": {
+                    "type": "integer"
+                },
+                "published_digest": {
+                    "type": "string"
+                },
+                "revoke_reason": {
+                    "type": "string"
+                },
+                "revoked_at": {
+                    "type": "integer"
+                },
+                "revoked_by_user_id": {
+                    "type": "integer"
+                },
+                "settings_fingerprint": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.SoftwareReleaseSafeList": {
+            "type": "object",
+            "properties": {
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.SoftwareReleaseSafe"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "model.StatusCode": {
             "type": "integer",
             "enum": [
@@ -12741,6 +13081,34 @@
                 },
                 "port": {
                     "type": "integer"
+                }
+            }
+        },
+        "service.SoftwareReleaseApproval": {
+            "type": "object",
+            "properties": {
+                "release": {
+                    "$ref": "#/definitions/model.SoftwareReleaseSafe"
+                },
+                "settings_diff": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.SoftwareReleaseSettingsChange"
+                    }
+                }
+            }
+        },
+        "service.SoftwareReleaseSettingsChange": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string"
+                },
+                "new": {
+                    "type": "string"
+                },
+                "old": {
+                    "type": "string"
                 }
             }
         },

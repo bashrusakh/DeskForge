@@ -677,6 +677,34 @@ definitions:
           type: string
         type: array
     type: object
+  admin.SoftwareReleaseApproveForm:
+    properties:
+      build_id:
+        type: integer
+      channel:
+        maxLength: 64
+        type: string
+      replace:
+        type: boolean
+    required:
+    - build_id
+    - channel
+    type: object
+  admin.SoftwareReleaseRevokeForm:
+    properties:
+      channel:
+        maxLength: 64
+        type: string
+      platform:
+        maxLength: 32
+        type: string
+      reason:
+        maxLength: 255
+        type: string
+    required:
+    - channel
+    - platform
+    type: object
   admin.TagForm:
     properties:
       collection_id:
@@ -1755,6 +1783,71 @@ definitions:
       total:
         type: integer
     type: object
+  model.SoftwareReleaseAsset:
+    properties:
+      name:
+        type: string
+      private:
+        type: boolean
+      sha256:
+        type: string
+      size:
+        type: integer
+    type: object
+  model.SoftwareReleaseSafe:
+    properties:
+      app_name:
+        type: string
+      approved_at:
+        type: integer
+      approved_by_user_id:
+        type: integer
+      assets:
+        items:
+          $ref: '#/definitions/model.SoftwareReleaseAsset'
+        type: array
+      build_id:
+        type: integer
+      channel:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: integer
+      platform:
+        type: string
+      preset_id:
+        type: integer
+      published_digest:
+        type: string
+      revoke_reason:
+        type: string
+      revoked_at:
+        type: integer
+      revoked_by_user_id:
+        type: integer
+      settings_fingerprint:
+        type: string
+      state:
+        type: string
+      updated_at:
+        type: string
+      version:
+        type: string
+    type: object
+  model.SoftwareReleaseSafeList:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/model.SoftwareReleaseSafe'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+    type: object
   model.StatusCode:
     enum:
     - 1
@@ -2352,6 +2445,24 @@ definitions:
         type: object
       port:
         type: integer
+    type: object
+  service.SoftwareReleaseApproval:
+    properties:
+      release:
+        $ref: '#/definitions/model.SoftwareReleaseSafe'
+      settings_diff:
+        items:
+          $ref: '#/definitions/service.SoftwareReleaseSettingsChange'
+        type: array
+    type: object
+  service.SoftwareReleaseSettingsChange:
+    properties:
+      field:
+        type: string
+      new:
+        type: string
+      old:
+        type: string
     type: object
   service.WorkflowTagOption:
     properties:
@@ -3979,6 +4090,133 @@ paths:
           schema:
             $ref: '#/definitions/response.Response'
       summary: Download a completed custom build by capability key
+      tags:
+      - CustomBuild
+  /admin/custom_build/release/approve:
+    post:
+      consumes:
+      - application/json
+      description: Admin-only approval of a completed custom build for an update channel.
+        The build must be done with a committed publication marker matching its published
+        digest. Re-approving an active channel requires replace, and a different client
+        template requires revoking first. The response carries the safe release view
+        and a non-secret settings diff.
+      parameters:
+      - description: Release approval
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.SoftwareReleaseApproveForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Approved release envelope
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.SoftwareReleaseApproval'
+              type: object
+        "400":
+          description: Invalid approval request
+          schema:
+            $ref: '#/definitions/response.Response'
+        "404":
+          description: Build was not found
+          schema:
+            $ref: '#/definitions/response.Response'
+        "409":
+          description: Build is not releasable or the channel is already bound
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Release approval failed
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Approve a software release
+      tags:
+      - CustomBuild
+  /admin/custom_build/release/revoke:
+    post:
+      consumes:
+      - application/json
+      description: Admin-only revocation of the approved release for one (channel,
+        platform). The release stops being advertised immediately; repeating the revocation
+        of an already revoked release is rejected.
+      parameters:
+      - description: Release revocation
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.SoftwareReleaseRevokeForm'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Revoked release envelope
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.SoftwareReleaseSafe'
+              type: object
+        "400":
+          description: Invalid revocation request
+          schema:
+            $ref: '#/definitions/response.Response'
+        "404":
+          description: Release was not found
+          schema:
+            $ref: '#/definitions/response.Response'
+        "500":
+          description: Release revocation failed
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Revoke a software release
+      tags:
+      - CustomBuild
+  /admin/custom_build/releases:
+    get:
+      description: Admin-only list of the administrator-approved client releases per
+        update channel and platform. The safe view never includes custom_json, secrets,
+        download keys or store paths.
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Rows per page (max 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Approved release list envelope
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.SoftwareReleaseSafeList'
+              type: object
+        "500":
+          description: Release list is unavailable
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: List approved software releases
       tags:
       - CustomBuild
   /admin/custom_build/versions:

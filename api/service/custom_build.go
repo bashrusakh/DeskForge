@@ -94,11 +94,14 @@ func (is *CustomBuildService) Info(id uint) (*model.CustomBuild, error) {
 	return u, nil
 }
 
-// Delete records cleanup intent before deleting the DB row. A nil DB.Delete
-// result is the authoritative deletion boundary: database errors remain ordinary
-// failures, while only filesystem/tombstone errors after that boundary are
-// reported as cleanup pending. The row remains authoritative before that point;
-// cleanup after a successful delete cannot resurrect ownership.
+// Delete records cleanup intent before deleting the DB row. The row deletion
+// shares one transaction with revoking any approved release of the build, so an
+// approved version cannot stay advertised after its build is gone. A nil
+// transaction result is the authoritative deletion boundary: database errors
+// remain ordinary failures, while only filesystem/tombstone errors after that
+// boundary are reported as cleanup pending. The row remains authoritative
+// before that point; cleanup after a successful delete cannot resurrect
+// ownership.
 func (is *CustomBuildService) Delete(u *model.CustomBuild) error {
 	id := u.Id
 	dir := BuildOutputDir(id)
@@ -109,7 +112,12 @@ func (is *CustomBuildService) Delete(u *model.CustomBuild) error {
 	if err != nil {
 		return err
 	}
-	if err := DB.Delete(u).Error; err != nil {
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := revokeSoftwareReleasesForBuild(tx, id); err != nil {
+			return err
+		}
+		return tx.Delete(u).Error
+	}); err != nil {
 		return err
 	}
 	if err := removeBuildOutputDir(dir); err != nil {

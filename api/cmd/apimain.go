@@ -26,6 +26,12 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 309 adds SoftwareRelease, the administrator-approved client
+// version advertised per (channel, platform) with its immutable approval
+// snapshot. It is a new-table addition only with no data transform: an
+// existing installation keeps its behavior until an administrator approves a
+// release, and no successful build is advertised by itself.
+//
 // DatabaseVersion 308 gives an address-book peer row one identity,
 // (user_id, collection_id, id), enforced by a unique index. The address book
 // is a map keyed by peer id (the stock client keeps the last duplicate per
@@ -182,7 +188,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 308
+	DatabaseVersion                         = 309
 	addressBookPeerIdentityVersion          = 308
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
@@ -1085,6 +1091,7 @@ func Migrate(version uint) error {
 			&model.DeviceGroupGrant{},
 			&model.CustomBuild{},
 			&model.CustomPreset{},
+			&model.SoftwareRelease{},
 			&model.GithubBuildConfig{},
 			&model.ServerCmdAudit{},
 			&model.ServerCmdState{},
