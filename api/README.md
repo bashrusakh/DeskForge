@@ -501,11 +501,11 @@ payload carries a session id, open rows carrying that exact session id are
 candidates first; when none does, open rows with an empty stored session id are
 candidates, because the stock client posts `new` before login is parsed (with
 `session_id` 0). Rows carrying a different non-empty session id are never
-matched, so a stale session id is 404, and an exact session row takes precedence
-over an empty-session row. Without a session id every open row with the same
-UUID is a candidate. Exactly one candidate is required: no candidate is 404; an
-ambiguous candidate set (including several empty-session rows) is a logged
-no-op answered with 409. A guarded update that loses to a concurrent close is
+matched, and an exact session row takes precedence over an empty-session row.
+Without a session id every open row with the same UUID is a candidate. Exactly
+one candidate is required: no candidate is 404; an ambiguous candidate set
+(including several empty-session rows) is a logged no-op answered with 409. A
+guarded update that loses to a concurrent close or different session claim is
 also 404, never a confirmed success. A closed row whose `conn_id` was reused is
 never rewritten. Rows with a NULL GUID (created before schema 290) are never
 matched, so no GUID is attributed retroactively.

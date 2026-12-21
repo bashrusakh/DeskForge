@@ -173,9 +173,10 @@ func insertAuditConnOnce(u *model.AuditConn) error {
 // if none exists, open rows with an empty stored session id are candidates
 // because the stock client posts "new" before login is parsed (session_id 0).
 // The empty-session fallback never applies when an exact row matches, and open
-// rows carrying a different non-empty session id are never candidates, so a
-// stale session id still answers no-match. Without a payload session id every
-// open UUID-matching row is a candidate.
+// rows carrying a different non-empty session id are never candidates. With no
+// exact match, one empty-session row is selected, several are ambiguous and
+// none is no-match. Without a payload session id every open UUID-matching row
+// is a candidate.
 func matchingAuditConns(tx *gorm.DB, u *model.AuditConn) ([]model.AuditConn, error) {
 	var rows []model.AuditConn
 	if err := tx.Select("id", "uuid", "session_id", "from_peer", "from_name", "type").
@@ -246,10 +247,12 @@ func auditConnUpdateStored(fields map[string]any, row model.AuditConn) bool {
 
 // closeAuditConn closes the single correlated open row. close_time is written
 // by one conditional UPDATE guarded by the same identity and by close_time = 0,
-// so an already closed row keeps its first close time. No open row is
-// ErrAuditNoMatch; more than one is ErrAuditAmbiguous and writes nothing. A
-// concurrent close that wins the guard leaves zero affected rows, which is
-// reported as ErrAuditNoMatch instead of a false success.
+// so an already closed row keeps its first close time. A payload session id
+// also guards on the row still being unclaimed or carrying that session, so a
+// concurrent session claim loses as no-match. No open row is ErrAuditNoMatch;
+// more than one is ErrAuditAmbiguous and writes nothing. A concurrent close
+// that wins the guard leaves zero affected rows, which is reported as
+// ErrAuditNoMatch instead of a false success.
 func closeAuditConn(u *model.AuditConn) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		rows, err := matchingAuditConns(tx, u)
@@ -264,12 +267,15 @@ func closeAuditConn(u *model.AuditConn) error {
 			logAuditAmbiguous()
 			return ErrAuditAmbiguous
 		}
-		res := tx.Model(&model.AuditConn{}).
+		query := tx.Model(&model.AuditConn{}).
 			Where(
 				"id = ? AND registration_guid = ? AND conn_id = ? AND close_time = 0",
 				rows[0].Id, auditGuid(u.RegistrationGuid), u.ConnId,
-			).
-			Update("close_time", time.Now().Unix())
+			)
+		if u.SessionId != "" {
+			query = query.Where("(session_id = ? OR session_id = '')", u.SessionId)
+		}
+		res := query.Update("close_time", time.Now().Unix())
 		if res.Error != nil {
 			return res.Error
 		}
@@ -285,8 +291,10 @@ func closeAuditConn(u *model.AuditConn) error {
 // non-empty value cannot be overwritten by an empty one. The candidate
 // selection and the UPDATE both require close_time = 0, so a reused conn_id
 // never rewrites a closed historical row. The UPDATE repeats the identity
-// conditions so a concurrent close cannot be clobbered. No open row is
-// ErrAuditNoMatch; more than one is ErrAuditAmbiguous and writes nothing.
+// conditions and, for a payload session id, the unclaimed-or-same-session
+// condition so a concurrent close or session claim cannot be clobbered. No
+// open row is ErrAuditNoMatch; more than one is ErrAuditAmbiguous and writes
+// nothing.
 func updateAuditConnFields(u *model.AuditConn) error {
 	fields := map[string]any{}
 	if u.FromPeer != "" {
@@ -317,18 +325,21 @@ func updateAuditConnFields(u *model.AuditConn) error {
 		if len(fields) == 0 || auditConnUpdateStored(fields, rows[0]) {
 			return nil
 		}
-		res := tx.Model(&model.AuditConn{}).
+		query := tx.Model(&model.AuditConn{}).
 			Where(
 				"id = ? AND registration_guid = ? AND conn_id = ? AND close_time = 0",
 				rows[0].Id, auditGuid(u.RegistrationGuid), u.ConnId,
-			).
-			Updates(fields)
+			)
+		if u.SessionId != "" {
+			query = query.Where("(session_id = ? OR session_id = '')", u.SessionId)
+		}
+		res := query.Updates(fields)
 		if res.Error != nil {
 			return res.Error
 		}
 		// A zero-affected-row answer here means the guard lost: the values were
-		// not already stored (checked above) and a concurrent close/delete
-		// changed the row. Never confirm an unsaved write.
+		// not already stored (checked above) and a concurrent close, delete or
+		// session claim changed the row. Never confirm an unsaved write.
 		if res.RowsAffected == 0 {
 			return ErrAuditNoMatch
 		}

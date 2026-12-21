@@ -649,6 +649,111 @@ func TestRecordAuditConnGuardedUpdateReportsLostRace(t *testing.T) {
 	}
 }
 
+// newAuditRaceTestDB opens a shared-cache SQLite pair so a callback can commit
+// a competing session claim on a second connection while the service runs its
+// transaction on the first.
+func newAuditRaceTestDB(t *testing.T) (db, claimDB *gorm.DB) {
+	t.Helper()
+	dsn := "file:" + filepath.Join(t.TempDir(), "audit-race.db") +
+		"?cache=shared&_txlock=deferred&_busy_timeout=5000"
+	open := func() *gorm.DB {
+		opened, err := gorm.Open(
+			sqlite.Open(dsn),
+			&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+		)
+		if err != nil {
+			t.Fatalf("open shared sqlite: %v", err)
+		}
+		sqlDB, err := opened.DB()
+		if err != nil {
+			t.Fatalf("get shared sqlite handle: %v", err)
+		}
+		sqlDB.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+		return opened
+	}
+	db = open()
+	claimDB = open()
+	if err := db.Exec("PRAGMA read_uncommitted = 1").Error; err != nil {
+		t.Fatalf("enable shared-cache read uncommitted: %v", err)
+	}
+	if err := db.AutoMigrate(&model.AuditConn{}, &model.AuditFile{}); err != nil {
+		t.Fatalf("migrate audit tables: %v", err)
+	}
+	previousDB, previousLogger := DB, Logger
+	logger := slog.New(slog.DiscardHandler)
+	DB = db
+	Logger = logger
+	t.Cleanup(func() { DB, Logger = previousDB, previousLogger })
+	return db, claimDB
+}
+
+// A guarded update or close with a payload session id must not overwrite or
+// close an empty-session row that a concurrent event has claimed for another
+// session; the lost race reports no-match and leaves the claim intact.
+func TestRecordAuditConnGuardedSessionClaimReportsLostRace(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		action string
+		connId int64
+	}{
+		{name: "update", action: "", connId: 20},
+		{name: "close", action: model.AuditActionClose, connId: 21},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db, claimDB := newAuditRaceTestDB(t)
+			guid := projectionGuid(0x3e)
+			uuid := projectionBase64Uuid(0x3e)
+			row := &model.AuditConn{
+				Action: model.AuditActionNew, ConnId: test.connId, Uuid: uuid,
+				RegistrationGuid: auditGuidPtr(guid), Source: model.AuditSourceClient,
+			}
+			if err := db.Create(row).Error; err != nil {
+				t.Fatalf("seed row: %v", err)
+			}
+			injected := false
+			callback := "test:concurrent_audit_session_claim_" + test.name
+			if err := db.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+				if injected || tx.Statement.Table != "audit_conns" {
+					return
+				}
+				injected = true
+				if err := claimDB.Exec(
+					"UPDATE audit_conns SET session_id = '42' WHERE id = ?", row.Id,
+				).Error; err != nil {
+					t.Errorf("inject concurrent session claim: %v", err)
+				}
+			}); err != nil {
+				t.Fatalf("register callback: %v", err)
+			}
+			t.Cleanup(func() { _ = db.Callback().Update().Remove(callback) })
+
+			payload := &model.AuditConn{
+				Action: test.action, ConnId: test.connId, Uuid: uuid,
+				SessionId: "99", RegistrationGuid: auditGuidPtr(guid),
+			}
+			if test.action == "" {
+				payload.FromPeer = "late-peer"
+				payload.FromName = "late"
+			}
+			if err := (&AuditService{}).RecordAuditConn(payload); !errors.Is(err, ErrAuditNoMatch) {
+				t.Fatalf("%s error = %v, want ErrAuditNoMatch after a concurrent session claim", test.name, err)
+			}
+			if !injected {
+				t.Fatal("the concurrent session claim was not injected; the guard was not exercised")
+			}
+			var stored model.AuditConn
+			if err := db.First(&stored, row.Id).Error; err != nil {
+				t.Fatalf("load row: %v", err)
+			}
+			if stored.SessionId != "42" || stored.CloseTime != 0 ||
+				stored.FromPeer != "" || stored.FromName != "" {
+				t.Fatalf("row = %+v, want concurrent session claim preserved and no write applied", stored)
+			}
+		})
+	}
+}
+
 func TestRecordAuditFileCorrelatesAndDeduplicates(t *testing.T) {
 	db := newAuditTestDB(t)
 	firstGuid := projectionGuid(0x2a)
