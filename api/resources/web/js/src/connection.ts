@@ -17,6 +17,22 @@ import { qualityProfile } from "./quality-profile";
 import { acceptsDisplayFrame } from "./display-protocol";
 import { verify, genBoxKeyPair, genSecretKey, seal } from "./crypto";
 import { isDesktop } from "./platform";
+import {
+  createWebRtcOffer,
+  DIRECT_ATTEMPT_DEADLINE_MS,
+  iceServersFor,
+  MAX_PENDING_CANDIDATES,
+  raceDirectRelay,
+  startDirectAttempt,
+  WebRtcConnectError,
+  type Attempt,
+  type WebRtcOffer,
+} from "./webrtc-connect";
+
+// What one racing transport hands to the session once selected.
+type SelectedLeg =
+  | { transport: "direct"; session: WebRtcSession }
+  | { transport: "relay"; ws: Websock; secure: boolean };
 
 const PORT = 21116;
 // Use server from config instead of hardcoded public servers
@@ -67,6 +83,11 @@ export default class Connection {
   _closed: boolean;
   _attempt: number;
   private sessionAttempt?: number;
+  // Cancels both legs of an in-flight direct/relay race on close().
+  private cancelRace?: () => void;
+  // The offer peer until a direct attempt adopts it; close() must release it
+  // even while the rendezvous response is still pending.
+  private offerPeer?: WebRtcOffer;
   //_cursors: { [name: number]: any };
 
   constructor(sink: SessionSink, share?: SharedPeer) {
@@ -167,79 +188,302 @@ export default class Connection {
     await ws.open();
     if (!this.ownsAttempt(attempt, ws)) return;
     console.log(new Date() + ": Connected to rendezvoous server");
-    const conn_type = rendezvous.ConnType.DEFAULT_CONN;
-    const nat_type = rendezvous.NatType.SYMMETRIC;
-    const punch_hole_request = rendezvous.PunchHoleRequest.fromPartial({
-      id,
-      licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
-      conn_type,
-      nat_type,
-      // A share supplies a device credential, not an account authorization.
-      // Preserve the existing account token for servers requiring login.
-      token: localStorage.getItem("access_token") || undefined,
-    });
-    ws.sendRendezvous({ punch_hole_request });
-    const msg = (await ws.next()) as rendezvous.RendezvousMessage;
-    if (!this.ownsAttempt(attempt, ws)) return;
-    ws.close();
-    console.log(new Date() + ": Got relay response", msg);
-    const phr = msg.punch_hole_response;
-    const rr = msg.relay_response;
-    if (phr) {
-      if (phr?.other_failure) {
-        this.msgbox("error", "Error", phr?.other_failure);
-        return;
-      }
-      if (phr.failure != rendezvous.PunchHoleResponse_Failure.UNRECOGNIZED) {
-        switch (phr?.failure) {
-          case rendezvous.PunchHoleResponse_Failure.ID_NOT_EXIST:
-            this.msgbox("error", "Error", "ID does not exist");
-            break;
-          case rendezvous.PunchHoleResponse_Failure.OFFLINE:
-            this.msgbox("error", "Error", "Remote desktop is offline");
-            break;
-          case rendezvous.PunchHoleResponse_Failure.LICENSE_MISMATCH:
-            this.msgbox("error", "Error", "Key mismatch");
-            break;
-          case rendezvous.PunchHoleResponse_Failure.LICENSE_OVERUSE:
-            this.msgbox("error", "Error", "Key overuse");
-            break;
+    // Offer-phase candidates stay buffered for the direct attempt's bounded
+    // queue: it sends each one after the answer registers the hbbs ICE route
+    // and re-sends it once, instead of an unbounded early flush.
+    const earlyCandidates: RTCIceCandidate[] = [];
+    let offer: WebRtcOffer | undefined;
+    let adopted = false;
+    const releaseOffer = () => {
+      if (!offer || adopted || this.offerPeer !== offer) return;
+      this.offerPeer = undefined;
+      offer.stopCandidates();
+      offer.peer.close();
+    };
+    try {
+      offer = await this.prepareWebRtcOffer(uri, candidate => {
+        if (earlyCandidates.length < MAX_PENDING_CANDIDATES) earlyCandidates.push(candidate);
+      });
+      this.offerPeer = offer;
+      // close() during offer creation owns the peer from here on.
+      if (!this.ownsAttempt(attempt, ws)) return;
+      const conn_type = rendezvous.ConnType.DEFAULT_CONN;
+      const nat_type = rendezvous.NatType.SYMMETRIC;
+      const punch_hole_request = rendezvous.PunchHoleRequest.fromPartial({
+        id,
+        licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
+        conn_type,
+        nat_type,
+        // A share supplies a device credential, not an account authorization.
+        // Preserve the existing account token for servers requiring login.
+        token: localStorage.getItem("access_token") || undefined,
+        // An offer carries local interface addresses, so it only travels on
+        // encrypted signaling (wss://), as prepareWebRtcOffer enforces.
+        webrtc_sdp_offer: offer?.endpoint,
+      });
+      ws.sendRendezvous({ punch_hole_request });
+      const remoteCandidates: string[] = [];
+      const msg = await this.nextRendezvousResponse(ws, attempt, remoteCandidates);
+      if (!msg) return;
+      const phr = msg.punch_hole_response;
+      const rr = msg.relay_response;
+      // The response can carry the answer SDP (ICE credentials, host
+      // addresses, DTLS fingerprint): log only a bounded summary.
+      const hasAnswer = !!(phr ? phr.webrtc_sdp_answer : rr?.webrtc_sdp_answer);
+      console.log(new Date() + ": Got " + (phr ? "punch hole response" : "relay response") +
+        (hasAnswer ? " with a WebRTC answer" : "") + (rr?.uuid ? " (relay uuid present)" : ""));
+      if (phr) {
+        // A successful punch answer carries the native answerer's SDP and pk.
+        // `failure` is the proto3 default (ID_NOT_EXIST) on success, so it is
+        // only read below when there is no WebRTC answer.
+        if (offer && phr.webrtc_sdp_answer && phr.pk.length) {
+          await this.connectWebRtcSelection(ws, offer, phr.webrtc_sdp_answer, phr.pk, attempt, undefined,
+            () => { adopted = true; this.offerPeer = undefined; }, earlyCandidates, remoteCandidates);
+          return;
         }
-      }
-    } else if (rr) {
-      if (!rr.version) {
-        this.msgbox("error", "Error", "Remote version is low, not support web");
+        ws.close();
+        if (phr?.other_failure) {
+          this.msgbox("error", "Error", phr?.other_failure);
+          return;
+        }
+        if (phr.failure != rendezvous.PunchHoleResponse_Failure.UNRECOGNIZED) {
+          switch (phr?.failure) {
+            case rendezvous.PunchHoleResponse_Failure.ID_NOT_EXIST:
+              this.msgbox("error", "Error", "ID does not exist");
+              break;
+            case rendezvous.PunchHoleResponse_Failure.OFFLINE:
+              this.msgbox("error", "Error", "Remote desktop is offline");
+              break;
+            case rendezvous.PunchHoleResponse_Failure.LICENSE_MISMATCH:
+              this.msgbox("error", "Error", "Key mismatch");
+              break;
+            case rendezvous.PunchHoleResponse_Failure.LICENSE_OVERUSE:
+              this.msgbox("error", "Error", "Key overuse");
+              break;
+          }
+        }
         return;
       }
-      await this.connectRelay(rr, attempt);
+      if (rr) {
+        if (!rr.version) {
+          ws.close();
+          this.msgbox("error", "Error", "Remote version is low, not support web");
+          return;
+        }
+        if (offer && rr.webrtc_sdp_answer && rr.pk?.length) {
+          // hbbs keeps the rendezvous WS open for trickled ICE, so the relay
+          // attempt races it without taking over the signaling socket.
+          await this.connectWebRtcSelection(ws, offer, rr.webrtc_sdp_answer, rr.pk, attempt, rr,
+            () => { adopted = true; this.offerPeer = undefined; }, earlyCandidates, remoteCandidates);
+          return;
+        }
+        ws.close();
+        releaseOffer();
+        await this.connectRelay(rr, attempt);
+      }
+    } finally {
+      releaseOffer();
+    }
+  }
+
+  // hbbs forwards the answer and trickled ICE on separate paths, so an
+  // ice_candidate can arrive before the response carrying the SDP. Read until
+  // the response, keeping candidates for the direct attempt, and bound the
+  // whole wait rather than each read.
+  private async nextRendezvousResponse(
+    ws: SessionTransport,
+    attempt: number,
+    remoteCandidates: string[],
+  ): Promise<rendezvous.RendezvousMessage | undefined> {
+    const deadline = Date.now() + DIRECT_ATTEMPT_DEADLINE_MS;
+    while (true) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error("Timeout");
+      const msg = (await ws.next(remaining)) as rendezvous.RendezvousMessage;
+      if (!this.ownsAttempt(attempt, ws)) return undefined;
+      if (msg.punch_hole_response || msg.relay_response) return msg;
+      const candidate = msg.ice_candidate?.candidate;
+      if (typeof candidate === "string" && candidate) {
+        if (remoteCandidates.length >= MAX_PENDING_CANDIDATES) remoteCandidates.shift();
+        remoteCandidates.push(candidate);
+      }
     }
   }
 
   async connectRelay(rr: rendezvous.RelayResponse, attempt: number) {
     if (!this.ownsAttempt(attempt)) return;
-    const pk = rr.pk;
-    let uri = rr.relay_server;
-    if (uri) {
-      uri = getrUriFromRs(uri, true, 2);
-    } else {
-      uri = this.guest?.idServer ? getrUriFromRs(this.guest.idServer, true) : getDefaultUri(true);
-    }
-    const uuid = rr.uuid;
+    const uri = this.relayUri(rr);
     console.log(new Date() + ": Connecting to relay server: " + uri);
     const ws = new Websock(uri, false);
     await this.withSession(ws, attempt, async () => {
-      await ws.open();
-      if (!this.ownsAttempt(attempt, ws)) return;
-      console.log(new Date() + ": Connected to relay server");
-      const request_relay = rendezvous.RequestRelay.fromPartial({
-        licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
-        uuid,
-      });
-      ws.sendRendezvous({ request_relay });
-      const secure = (await this.secure(pk, ws, attempt)) || false;
+      const secure = await this.runRelayHandshake(ws, rr, attempt, () => this.ownsAttempt(attempt, ws));
       if (!this.ownsAttempt(attempt, ws)) return;
       await this.runSession(ws, attempt, secure, false);
     });
+  }
+
+  // Opens a relay socket, requests the relay and runs the legacy key exchange.
+  // `current` owns the attempt's liveness: a cancelled race leg is not current.
+  // Returns whether the exchange authenticated the transport; callers decide
+  // whether a non-secure result is acceptable.
+  private async runRelayHandshake(
+    ws: Websock,
+    rr: rendezvous.RelayResponse,
+    attempt: number,
+    current: () => boolean,
+  ): Promise<boolean> {
+    await ws.open();
+    if (!current()) return false;
+    console.log(new Date() + ": Connected to relay server");
+    ws.sendRendezvous({
+      request_relay: rendezvous.RequestRelay.fromPartial({
+        licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
+        uuid: rr.uuid,
+      }),
+    });
+    return (await this.secure(rr.pk, ws, attempt, current)) === true;
+  }
+
+  private relayUri(rr: rendezvous.RelayResponse): string {
+    if (rr.relay_server) return getrUriFromRs(rr.relay_server, true, 2);
+    return this.guest?.idServer ? getrUriFromRs(this.guest.idServer, true) : getDefaultUri(true);
+  }
+
+  // The relay leg of a race: open, request the relay and run the legacy key
+  // exchange without installing the socket as the session transport.
+  private startRelayAttempt(rr: rendezvous.RelayResponse, attempt: number): Attempt<SelectedLeg> {
+    const ws = new Websock(this.relayUri(rr), false);
+    let cancelled = false;
+    const current = () => !cancelled && this.ownsAttempt(attempt);
+    const promise = (async (): Promise<SelectedLeg> => {
+      try {
+        const secure = await this.runRelayHandshake(ws, rr, attempt, current);
+        if (!current()) throw new Error("Relay attempt retired");
+        // The race must never select a relay leg whose key exchange fell
+        // back to a non-secure session; connectRelay keeps that legacy
+        // fallback for older clients on the ordinary WSS path.
+        if (!secure) throw new WebRtcConnectError("identity", "Relay transport is not authenticated");
+        return { transport: "relay", ws, secure };
+      } catch (error) {
+        ws.close();
+        throw error;
+      }
+    })();
+    return {
+      promise,
+      cancel: () => {
+        if (cancelled) return;
+        cancelled = true;
+        ws.close();
+      },
+    };
+  }
+
+  // Selects between the verified direct WebRTC attempt and, when hbbs
+  // offered one, the relay attempt, then runs the winning session.
+  private async connectWebRtcSelection(
+    ws: Websock,
+    offer: WebRtcOffer,
+    answer: string,
+    pk: Uint8Array,
+    attempt: number,
+    rr: rendezvous.RelayResponse | undefined,
+    adopt: () => void,
+    initialCandidates: RTCIceCandidate[],
+    initialRemoteCandidates: string[],
+  ) {
+    // The attempt takes over the peer here: stop the offer-phase collector
+    // first so a candidate is never reported twice, then hand the buffered
+    // ones to the attempt's own bounded queue.
+    offer.stopCandidates();
+    adopt();
+    const serverKey = (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK;
+    const directAttempt = startDirectAttempt({
+      ws,
+      peer: offer.peer,
+      channel: offer.channel,
+      sessionKey: offer.sessionKey,
+      peerId: this._id,
+      serverKey,
+      signedPeerKey: pk,
+      answer,
+      initialCandidates: initialCandidates.splice(0),
+      initialRemoteCandidates: initialRemoteCandidates.splice(0),
+      isCurrent: () => this.ownsAttempt(attempt, ws),
+    });
+    if (!rr) {
+      const cancel = () => directAttempt.cancel();
+      this.cancelRace = cancel;
+      try {
+        const session = await directAttempt.promise;
+        if (!this.ownsAttempt(attempt)) {
+          session.close();
+          return;
+        }
+        await this.withSession(session, attempt, () => this.runSession(session, attempt, true, true));
+      } catch (error) {
+        if (!this.ownsAttempt(attempt)) return;
+        this.msgbox("error", "Connection Error", String(error));
+      } finally {
+        if (this.cancelRace === cancel) this.cancelRace = undefined;
+      }
+      return;
+    }
+    const direct: Attempt<SelectedLeg> = {
+      promise: directAttempt.promise.then(session => ({ transport: "direct" as const, session })),
+      cancel: () => directAttempt.cancel(),
+    };
+    const relayAttempt = this.startRelayAttempt(rr, attempt);
+    const cancel = () => {
+      directAttempt.cancel();
+      relayAttempt.cancel();
+    };
+    this.cancelRace = cancel;
+    let selected: SelectedLeg;
+    try {
+      selected = (await raceDirectRelay<SelectedLeg>(direct, relayAttempt)).value;
+    } catch (error) {
+      if (!this.ownsAttempt(attempt)) return;
+      // Identity failure is terminal: never continue on the relay.
+      this.msgbox("error", "Connection Error", String(error));
+      return;
+    } finally {
+      if (this.cancelRace === cancel) this.cancelRace = undefined;
+    }
+    if (!this.ownsAttempt(attempt)) {
+      if (selected.transport === "direct") selected.session.close();
+      else relayAttempt.cancel();
+      return;
+    }
+    if (selected.transport === "direct") {
+      await this.withSession(selected.session, attempt, () => this.runSession(selected.session, attempt, true, true));
+    } else {
+      await this.withSession(selected.ws, attempt, () => this.runSession(selected.ws, attempt, selected.secure, false));
+    }
+  }
+
+  private async prepareWebRtcOffer(
+    uri: string,
+    onCandidate: (candidate: RTCIceCandidate) => void,
+  ): Promise<WebRtcOffer | undefined> {
+    if (typeof RTCPeerConnection === "undefined") return undefined;
+    let protocol: string;
+    try {
+      protocol = new URL(uri).protocol;
+    } catch {
+      return undefined;
+    }
+    if (protocol !== "wss:") return undefined;
+    try {
+      return await createWebRtcOffer(
+        { iceServers: iceServersFor(uri, !!window.deskforgeWsProxy) },
+        onCandidate,
+      );
+    } catch (error) {
+      // WebRTC is an optimization: the relay path must still connect.
+      console.warn("[DeskForge] WebRTC offer setup failed; continuing with the relay path", error);
+      return undefined;
+    }
   }
 
   // Called by signaling after it selects a peer; ICE determines the route.
@@ -279,13 +523,17 @@ export default class Connection {
     await this.msgLoop(ws, attempt);
   }
 
-  async secure(pk: Uint8Array | undefined, ws: Websock, attempt: number) {
-    if (!this.ownsAttempt(attempt, ws)) return;
+  // `isCurrent` lets a racing transport run the key exchange on a socket that
+  // is not (yet) the installed session transport. Defaults to the legacy
+  // ownership check on `_ws`.
+  async secure(pk: Uint8Array | undefined, ws: Websock, attempt: number, isCurrent?: () => boolean) {
+    const current = isCurrent ?? (() => this.ownsAttempt(attempt, ws));
+    if (!current()) return;
     const peerId = this._id;
     if (pk) {
       try {
         pk = await verify(pk, (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK);
-        if (!this.ownsAttempt(attempt, ws)) return;
+        if (!current()) return;
         if (pk) {
           const idpk = rendezvous.IdPk.decode(pk);
           if (idpk.id == peerId) {
@@ -296,7 +544,7 @@ export default class Connection {
           pk = undefined;
         }
       } catch (e) {
-        if (!this.ownsAttempt(attempt, ws)) return;
+        if (!current()) return;
         console.error(e);
         pk = undefined;
       }
@@ -312,7 +560,7 @@ export default class Connection {
       return;
     }
     const msg = (await ws.next()) as message.Message;
-    if (!this.ownsAttempt(attempt, ws)) return;
+    if (!current()) return;
     let signedId: any = msg?.signed_id;
     if (!signedId) {
       console.error("Handshake failed: invalid message type");
@@ -322,9 +570,9 @@ export default class Connection {
     }
     try {
       signedId = await verify(signedId.id, Uint8Array.from(pk!));
-      if (!this.ownsAttempt(attempt, ws)) return;
+      if (!current()) return;
     } catch (e) {
-      if (!this.ownsAttempt(attempt, ws)) return;
+      if (!current()) return;
       console.error(e);
       // fall back to non-secure connection in case pk mismatch
       console.error("pk mismatch, fall back to non-secure");
@@ -491,6 +739,16 @@ export default class Connection {
   }
 
   close() {
+    // A pending direct/relay race owns sockets, a peer and timers of its own;
+    // the attempt bump below makes both legs' liveness checks fail.
+    this.cancelRace?.();
+    this.cancelRace = undefined;
+    // The offer peer exists before any attempt does; release it here so a
+    // close while the rendezvous response is pending cannot leak it.
+    const offer = this.offerPeer;
+    this.offerPeer = undefined;
+    offer?.stopCandidates();
+    offer?.peer.close();
     this._closed = true;
     this._peerInfo = undefined;
     this._quality = new QualityMonitor();

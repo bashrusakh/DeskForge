@@ -181,6 +181,81 @@ EXCHANGE = """async (mode) => {
 }"""
 
 
+SELECT = """async (scenario) => {
+  const {PREFER_DIRECT_WINDOW_MS, raceDirectRelay, waitForVerifiedDirect} = await import('/webrtc-select.js');
+  const {createWebRtcOfferer} = await import('/webrtc.js');
+  const assert = (ok, message) => {if (!ok) throw Error(message)};
+  const gathered = pc => pc.iceGatheringState === 'complete' ? Promise.resolve() :
+    new Promise(resolve => pc.addEventListener('icegatheringstatechange', () => {
+      if (pc.iceGatheringState === 'complete') resolve();
+    }));
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // A relay leg that is ready immediately and keeps "writing" until cancelled:
+  // any write dated after cancel() is a leak the trial reports.
+  const relayAttempt = () => {
+    const relay = {cancelledAt: 0, sends: [], promise: Promise.resolve('relay'),
+      cancel() { relay.cancelledAt = performance.now() }};
+    const pump = (async () => {
+      while (!relay.cancelledAt) {
+        await wait(1);
+        if (!relay.cancelledAt) relay.sends.push(performance.now());
+      }
+    })();
+    return {relay, pump};
+  };
+  if (scenario === 'direct') {
+    // Real local offer/answer pair and real ICE verification; only the relay
+    // leg is fake. Direct must win inside the preference window.
+    const {peer} = createWebRtcOfferer({iceServers: []});
+    const answerer = new RTCPeerConnection({iceServers: []});
+    const incoming = new Promise(resolve => answerer.addEventListener('datachannel',
+      e => resolve(e.channel), {once: true}));
+    try {
+      await peer.setLocalDescription(await peer.createOffer());
+      await gathered(peer);
+      await answerer.setRemoteDescription(peer.localDescription);
+      await answerer.setLocalDescription(await answerer.createAnswer());
+      await gathered(answerer);
+      await peer.setRemoteDescription(answerer.localDescription);
+      void incoming;
+      const {relay, pump} = relayAttempt();
+      const direct = {promise: waitForVerifiedDirect(peer, 15000), cancel() { peer.close() }};
+      const start = performance.now();
+      const result = await raceDirectRelay(direct, relay);
+      const elapsedMs = performance.now() - start;
+      assert(result.winner === 'direct', 'direct did not win: ' + result.winner);
+      await wait(20);
+      const postCancelSends = relay.sends.filter(at => at > relay.cancelledAt).length;
+      assert(postCancelSends === 0, 'relay wrote after cancel');
+      await pump;
+      return {scenario, elapsedMs, postCancelSends};
+    } finally {
+      peer.close();
+      answerer.close();
+    }
+  }
+  // No answer is ever applied, so direct stays unverified: the relay result is
+  // held for the production preference window and then must win, closing the
+  // direct peer. The direct deadline only has to outlast that window.
+  const peer = new RTCPeerConnection({iceServers: []});
+  try {
+    const {relay, pump} = relayAttempt();
+    const direct = {promise: waitForVerifiedDirect(peer, 15000), cancel() { peer.close() }};
+    const start = performance.now();
+    const result = await raceDirectRelay(direct, relay);
+    const elapsedMs = performance.now() - start;
+    assert(result.winner === 'relay', 'relay did not win: ' + result.winner);
+    assert(elapsedMs >= PREFER_DIRECT_WINDOW_MS, 'relay was not held for the preference window');
+    assert(peer.connectionState === 'closed', 'losing direct peer must be closed');
+    relay.cancel();
+    await pump;
+    return {scenario, elapsedMs, postCancelSends: 0};
+  } finally {
+    peer.close();
+  }
+}"""
+
+
 
 def benchmark(browser, page):
     """Measure paired runs with browser-native counters and Linux RSS samples."""
@@ -238,6 +313,38 @@ def benchmark(browser, page):
     cdp.detach()
 
 
+def selection(page):
+    """Measure transport selection: direct wins vs bounded relay fallback."""
+    print("WebRTC transport-selection benchmark runner", flush=True)
+    results = []
+    for trial in range(10):
+        for scenario in ("direct", "fallback"):
+            result = page.evaluate(SELECT, scenario)
+            result["trial"] = trial + 1
+            results.append(result)
+            print("WEBRTC_SELECT_METRIC " + json.dumps(result, sort_keys=True), flush=True)
+    for scenario in ("direct", "fallback"):
+        group = [r for r in results if r["scenario"] == scenario]
+        metrics = {}
+        for key in ("elapsedMs", "postCancelSends"):
+            values = [r[key] for r in group if r.get(key) is not None]
+            metrics[key] = {"n": len(values), "median": statistics.median(values),
+                            "min": min(values), "max": max(values)} if values else None
+        print("WEBRTC_SELECT_METRIC_SUMMARY " + json.dumps({
+            "scenario": scenario, "metrics": metrics,
+            # The selection path is new, so there is no pre-change baseline to compare.
+            "baseline": "not applicable: transport selection does not exist before this change",
+            "limitations": (
+                "loopback selection microbenchmark, not end-to-end session latency "
+                "or NAT/network conditions; the fallback figure includes the "
+                "deliberate 2.5 s direct-preference hold before a relay-first "
+                "session; figures depend on the browser, OS and machine load; no "
+                "base-vs-candidate relay timing exists because the selection path "
+                "is new"
+            ),
+        }, sort_keys=True), flush=True)
+
+
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     bun = shutil.which("bun") or "bun"
@@ -253,6 +360,7 @@ if __name__ == "__main__":
             "--strict", "--target", "ES2020", "--module", "ESNext",
             "--moduleResolution", "bundler", "--skipLibCheck", "--noEmit",
             str(root / "api/resources/web/js/src/webrtc-handshake.ts"),
+            str(root / "api/resources/web/js/src/webrtc-connect.ts"),
         ], check=True, cwd=root)
         subprocess.run([
             bun, "-e",
@@ -260,6 +368,14 @@ if __name__ == "__main__":
             "const build = await rolldown({input: 'tests/webrtc-handshake-fixtures.mjs', platform: 'browser'}); "
             "try { await build.write({file: process.argv[1], format: 'esm'}); } finally { await build.close(); }",
             str(Path(output, "webrtc-handshake-fixtures.mjs")),
+        ], check=True, cwd=root / "web-client-ui")
+        subprocess.run([
+            bun, "-e",
+            "import {rolldown} from 'rolldown'; "
+            "const build = await rolldown({input: process.argv[2], platform: 'browser'}); "
+            "try { await build.write({file: process.argv[1], format: 'esm'}); } finally { await build.close(); }",
+            str(Path(output, "webrtc-select.js")),
+            str(root / "api/resources/web/js/src/webrtc-connect.ts"),
         ], check=True, cwd=root / "web-client-ui")
         Path(output, "index.html").write_text("<!doctype html><title>WebRTC test</title>")
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=output)
@@ -281,6 +397,7 @@ if __name__ == "__main__":
                               page.evaluate(EXCHANGE, "session"), flush=True)
                         if "--benchmark" in sys.argv[1:]:
                             benchmark(browser, page)
+                            selection(page)
                             samples = [page.evaluate(EXCHANGE, "session") for _ in range(10)]
                             print("WEBRTC_SESSION_HANDSHAKE_MS " + json.dumps({
                                 "samples": samples, "median": statistics.median(samples),
