@@ -35,7 +35,7 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex as StdMutex,
     },
     time::Instant,
 };
@@ -44,11 +44,20 @@ use tokio_tungstenite::tungstenite;
 use crate::metrics;
 
 type Usage = (usize, usize, usize, usize);
-type WaitingPeer = (
-    Box<dyn StreamTrait>,
-    OwnedSemaphorePermit,
-    oneshot::Sender<()>,
-);
+
+/// A first relay leg parked waiting for its peer: the stream, both session
+/// permits, the token that wakes its task, and the half-pair's capacity
+/// reservations. The reservations follow the socket when the second leg takes
+/// it for relaying instead of staying behind in the waiting task.
+struct WaitingPeer {
+    stream: Box<dyn StreamTrait>,
+    /// Both session slots of the pair, reserved at the first registration.
+    permit: OwnedSemaphorePermit,
+    paired: oneshot::Sender<()>,
+    pending: AdmissionGuard,
+    /// The per-IP reservation of this socket, held until it is relayed.
+    admission: AdmissionGuard,
+}
 
 // Match the upstream pre-pair TCP request limit. Active sessions retain the
 // original framing and payload limits, including mixed TCP/WS sessions.
@@ -96,6 +105,228 @@ fn parse_max_relay_connections(value: &str) -> ResultType<usize> {
             Semaphore::MAX_PERMITS
         ),
     }
+}
+
+// Admission defaults. These are protective infrastructure bounds, not
+// licensing quotas; they are independent of any commercial entitlement.
+const DEFAULT_MAX_PENDING_PAIRS: usize = 512;
+const DEFAULT_MAX_ACTIVE_PAIRS: usize = 1024;
+const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 128;
+
+/// Parse one relay admission cap. Unset or empty keeps the default; an
+/// explicit value must be a positive integer and an invalid one aborts startup
+/// instead of silently becoming the default.
+fn parse_relay_admission_limit(name: &str, default: usize) -> ResultType<usize> {
+    relay_admission_limit(name, crate::common::env_with_dash_alias(name), default)
+}
+
+fn relay_admission_limit(name: &str, raw: Option<String>, default: usize) -> ResultType<usize> {
+    match raw {
+        None => Ok(default),
+        Some(raw) if raw.trim().is_empty() => Ok(default),
+        Some(raw) => match raw.trim().parse::<usize>() {
+            Ok(value) if value > 0 => Ok(value),
+            _ => bail!("{name} must be a positive integer, got {raw:?}"),
+        },
+    }
+}
+
+static ADMISSION_REJECTIONS: crate::common::DropCounter =
+    crate::common::DropCounter::new("admission rejection");
+
+/// Log an admission rejection at a bounded rate: only the first and every
+/// `DROP_LOG_EVERY`th one, so a connection flood cannot flood the log.
+fn log_admission_rejection(reason: &str, addr: SocketAddr) {
+    ADMISSION_REJECTIONS.record_with(|total| {
+        format!(
+            "admission rejected: {} from {}, {} so far",
+            reason, addr, total
+        )
+    });
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AdmissionLimits {
+    max_pending_pairs: usize,
+    max_active_pairs: usize,
+    max_connections_per_ip: usize,
+}
+
+impl Default for AdmissionLimits {
+    fn default() -> Self {
+        Self {
+            max_pending_pairs: DEFAULT_MAX_PENDING_PAIRS,
+            max_active_pairs: DEFAULT_MAX_ACTIVE_PAIRS,
+            max_connections_per_ip: DEFAULT_MAX_CONNECTIONS_PER_IP,
+        }
+    }
+}
+
+#[derive(Default)]
+struct AdmissionState {
+    limits: AdmissionLimits,
+    pending: usize,
+    active: usize,
+    per_ip: HashMap<IpAddr, usize>,
+}
+
+/// Bounded relay admission state. Counters are guarded by a short-lived
+/// standard mutex; guards release them from `Drop`, so every exit path
+/// (pairing, timeout, socket error, task end) returns the capacity.
+struct Admission {
+    state: StdMutex<AdmissionState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AdmissionSnapshot {
+    pending: usize,
+    active: usize,
+    per_ip: Vec<(IpAddr, usize)>,
+    limits: AdmissionLimits,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Ip(IpAddr),
+    Pending,
+    Active,
+}
+
+/// Idempotent capacity reservation. `release` may be called explicitly and
+/// is also called from `Drop`; the second release is a no-op.
+struct AdmissionGuard {
+    admission: Arc<Admission>,
+    slot: Slot,
+    released: bool,
+}
+
+impl AdmissionGuard {
+    fn new(admission: Arc<Admission>, slot: Slot) -> Self {
+        Self {
+            admission,
+            slot,
+            released: false,
+        }
+    }
+
+    fn release(&mut self) {
+        if self.released {
+            return;
+        }
+        self.released = true;
+        let mut state = lock_admission(&self.admission.state);
+        match self.slot {
+            Slot::Ip(ip) => {
+                if let Entry::Occupied(mut entry) = state.per_ip.entry(ip) {
+                    let count = entry.get_mut();
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        entry.remove();
+                    }
+                }
+            }
+            Slot::Pending => state.pending = state.pending.saturating_sub(1),
+            Slot::Active => state.active = state.active.saturating_sub(1),
+        }
+    }
+
+    fn ip(&self) -> Option<IpAddr> {
+        match self.slot {
+            Slot::Ip(ip) => Some(ip),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for AdmissionGuard {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+fn lock_admission(state: &StdMutex<AdmissionState>) -> std::sync::MutexGuard<'_, AdmissionState> {
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl Admission {
+    fn new(limits: AdmissionLimits) -> Self {
+        Self {
+            state: StdMutex::new(AdmissionState {
+                limits,
+                ..Default::default()
+            }),
+        }
+    }
+
+    fn set_limits(&self, limits: AdmissionLimits) {
+        lock_admission(&self.state).limits = limits;
+    }
+
+    fn try_ip(self: &Arc<Self>, ip: IpAddr) -> Result<AdmissionGuard, &'static str> {
+        let mut state = lock_admission(&self.state);
+        let limit = state.limits.max_connections_per_ip;
+        if state.per_ip.get(&ip).copied().unwrap_or(0) >= limit {
+            return Err("per-ip connection cap");
+        }
+        *state.per_ip.entry(ip).or_insert(0) += 1;
+        Ok(AdmissionGuard::new(self.clone(), Slot::Ip(ip)))
+    }
+
+    fn try_pending(self: &Arc<Self>) -> Result<AdmissionGuard, &'static str> {
+        let mut state = lock_admission(&self.state);
+        if state.pending >= state.limits.max_pending_pairs {
+            return Err("pending cap");
+        }
+        state.pending += 1;
+        Ok(AdmissionGuard::new(self.clone(), Slot::Pending))
+    }
+
+    fn try_active(self: &Arc<Self>) -> Result<AdmissionGuard, &'static str> {
+        let mut state = lock_admission(&self.state);
+        if state.active >= state.limits.max_active_pairs {
+            return Err("active cap");
+        }
+        state.active += 1;
+        Ok(AdmissionGuard::new(self.clone(), Slot::Active))
+    }
+
+    fn snapshot(&self) -> AdmissionSnapshot {
+        let state = lock_admission(&self.state);
+        let mut per_ip: Vec<(IpAddr, usize)> = state
+            .per_ip
+            .iter()
+            .map(|(ip, count)| (*ip, *count))
+            .collect();
+        per_ip.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        AdmissionSnapshot {
+            pending: state.pending,
+            active: state.active,
+            per_ip,
+            limits: state.limits,
+        }
+    }
+}
+
+fn admission() -> Arc<Admission> {
+    ADMISSION.clone()
+}
+
+/// Move a per-IP reservation to the client identity resolved by a trusted
+/// proxy. The socket-IP reservation is released before the resolved one is
+/// acquired, so a transfer never transiently counts the connection twice. A
+/// failed acquire drops the old reservation and the caller must reject.
+fn transfer_ip_reservation(
+    admission: &Arc<Admission>,
+    guard: AdmissionGuard,
+    ip: IpAddr,
+) -> Result<AdmissionGuard, &'static str> {
+    if guard.ip() == Some(ip) {
+        return Ok(guard);
+    }
+    drop(guard);
+    admission.try_ip(ip)
 }
 
 /// How long an HBBS-issued relay grant stays usable, and the longest a first
@@ -204,14 +435,6 @@ impl RelayGrants {
     }
 }
 
-/// A first relay leg parked waiting for its peer. The generation names this
-/// exact park so its expiry sleeper removes only its own leg, never a newer
-/// leg that took the same uuid after the grant was re-issued.
-struct ParkedLeg {
-    stream: Box<dyn StreamTrait>,
-    generation: u64,
-}
-
 lazy_static::lazy_static! {
     // Waiting relay streams keyed by uuid: the stream plus the token of the
     // registration that inserted it.
@@ -220,6 +443,7 @@ lazy_static::lazy_static! {
     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
     static ref GRANTS: Mutex<RelayGrants> = Default::default();
+    static ref ADMISSION: Arc<Admission> = Arc::new(Admission::new(AdmissionLimits::default()));
 }
 
 // Distinguishes waiter registrations for one uuid, so a waiter that times out
@@ -396,6 +620,27 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
         .handshake_slots_available
         .set(handshakes.available_permits() as u64);
     log::info!("MAX_RELAY_CONNECTIONS={max_connections}");
+    let admission_limits = AdmissionLimits {
+        max_pending_pairs: parse_relay_admission_limit(
+            "RELAY_MAX_PENDING_PAIRS",
+            DEFAULT_MAX_PENDING_PAIRS,
+        )?,
+        max_active_pairs: parse_relay_admission_limit(
+            "RELAY_MAX_ACTIVE_PAIRS",
+            DEFAULT_MAX_ACTIVE_PAIRS,
+        )?,
+        max_connections_per_ip: parse_relay_admission_limit(
+            "RELAY_MAX_CONNECTIONS_PER_IP",
+            DEFAULT_MAX_CONNECTIONS_PER_IP,
+        )?,
+    };
+    log::info!(
+        "RELAY_MAX_PENDING_PAIRS={}, RELAY_MAX_ACTIVE_PAIRS={}, RELAY_MAX_CONNECTIONS_PER_IP={}",
+        admission_limits.max_pending_pairs,
+        admission_limits.max_active_pairs,
+        admission_limits.max_connections_per_ip
+    );
+    admission().set_limits(admission_limits);
     let metrics_config = metrics::MetricsConfig::parse(
         "HBBR_METRICS_PORT",
         &get_arg_or("hbbr-metrics-port", String::new()),
@@ -666,6 +911,28 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter, persist_lists: bool) -> String 
                 GRANTS.lock().await.entries.len(),
                 MAX_GRANTS
             );
+            let snapshot = admission().snapshot();
+            let _ = writeln!(
+                res,
+                "pending pairs: {}/{}",
+                snapshot.pending, snapshot.limits.max_pending_pairs
+            );
+            let _ = writeln!(
+                res,
+                "active pairs: {}/{}",
+                snapshot.active, snapshot.limits.max_active_pairs
+            );
+            let _ = writeln!(
+                res,
+                "per-ip limit: {}",
+                snapshot.limits.max_connections_per_ip
+            );
+            for (ip, count) in snapshot.per_ip.iter().take(20) {
+                let _ = writeln!(res, "  {}: {}", ip, count);
+            }
+            if snapshot.per_ip.len() > 20 {
+                let _ = writeln!(res, "  ... {} more", snapshot.per_ip.len() - 20);
+            }
         }
         RelayCommand::BlacklistAdd(arg) => {
             if let Some(ips) = arg {
@@ -861,7 +1128,7 @@ async fn io_loop(
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
                         metrics::METRICS.hbbr.connections_total.inc();
-                        handle_connection(WsStream::Tcp(stream), addr, &limiter, key, false, handshakes, sessions, trusted_proxies).await;
+                        handle_connection(WsStream::Tcp(stream), addr, &limiter, key, false, handshakes, sessions, trusted_proxies, &admission()).await;
                     }
                     Err(err) => {
                        log::error!("listener.accept failed: {}", err);
@@ -874,7 +1141,7 @@ async fn io_loop(
                     Ok((stream, addr))  => {
                         stream.set_nodelay(true).ok();
                         metrics::METRICS.hbbr.connections_total.inc();
-                        handle_connection(stream, addr, &limiter, key, true, handshakes, sessions, trusted_proxies).await;
+                        handle_connection(stream, addr, &limiter, key, true, handshakes, sessions, trusted_proxies, &admission()).await;
                     }
                     Err(err) => {
                        log::error!("listener2.accept failed: {}", err);
@@ -895,6 +1162,7 @@ async fn handle_connection(
     handshakes: &Arc<Semaphore>,
     sessions: &Arc<Semaphore>,
     trusted_proxies: &Arc<Vec<IpNetwork>>,
+    admission: &Arc<Admission>,
 ) {
     let peer_addr = hbb_common::try_into_v4(addr);
     if !ws && peer_addr.ip().is_loopback() {
@@ -924,10 +1192,21 @@ async fn handle_connection(
         return;
     };
     let handshake = HandshakePermit::new(handshake);
+    // Reserve the per-IP slot before the handshake is read, so a peer that
+    // stalls it is still bounded. It is held for the connection's lifetime.
+    let ip = match admission.try_ip(hbb_common::try_into_v4(addr).ip()) {
+        Ok(guard) => guard,
+        Err(reason) => {
+            log_admission_rejection(reason, addr);
+            metrics::METRICS.hbbr.rejections_total.inc();
+            return;
+        }
+    };
     let key = key.to_owned();
     let limiter = limiter.clone();
     let sessions = sessions.clone();
     let trusted_proxies = trusted_proxies.clone();
+    let admission = admission.clone();
     tokio::spawn(async move {
         allow_err!(
             make_pair(
@@ -938,7 +1217,9 @@ async fn handle_connection(
                 ws,
                 handshake,
                 sessions,
-                trusted_proxies
+                trusted_proxies,
+                admission,
+                ip
             )
             .await
         );
@@ -997,6 +1278,8 @@ async fn make_pair(
     handshake: HandshakePermit,
     sessions: Arc<Semaphore>,
     trusted_proxies: Arc<Vec<IpNetwork>>,
+    admission: Arc<Admission>,
+    ip: AdmissionGuard,
 ) -> ResultType<()> {
     let stream = with_write_stall_timeout(stream, RELAY_WRITE_STALL_TIMEOUT);
     if ws {
@@ -1017,13 +1300,24 @@ async fn make_pair(
         )
         .await?;
         // The proxy socket is local; apply the blocklist to the resolved client too.
-        let ip = relay_ip_key(addr);
-        if BLOCKLIST.read().await.contains(&ip) {
-            log::info!("{} blocked", ip);
+        let ip_key = relay_ip_key(addr);
+        if BLOCKLIST.read().await.contains(&ip_key) {
+            log::info!("{} blocked", ip_key);
             metrics::METRICS.hbbr.rejections_total.inc();
             return Ok(());
         }
-        make_pair_(ws_stream, addr, key, limiter, handshake, sessions).await;
+        // Hand the socket reservation to the identity the proxy resolved,
+        // releasing the socket reservation first so the connection is never
+        // counted twice. A failed transfer rejects the connection.
+        let ip = match transfer_ip_reservation(&admission, ip, hbb_common::try_into_v4(addr).ip()) {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr);
+                metrics::METRICS.hbbr.rejections_total.inc();
+                return Ok(());
+            }
+        };
+        make_pair_(ws_stream, addr, key, limiter, handshake, sessions, ip).await;
     } else {
         make_pair_(
             FramedStream::from(stream, addr),
@@ -1032,6 +1326,7 @@ async fn make_pair(
             limiter,
             handshake,
             sessions,
+            ip,
         )
         .await;
     }
@@ -1045,7 +1340,10 @@ async fn make_pair_(
     limiter: Limiter,
     handshake: HandshakePermit,
     sessions: Arc<Semaphore>,
+    ip: AdmissionGuard,
 ) {
+    let admission = ip.admission.clone();
+    let mut connection_admission = Some(ip);
     let mut stream = stream;
     stream.set_max_packet_length(MAX_RELAY_REQUEST_LEN);
     if let Ok(Some(Ok(bytes))) = timeout(30_000, stream.recv()).await {
@@ -1076,10 +1374,27 @@ async fn make_pair_(
                     let now = Instant::now();
                     let token = PEER_SEQ.fetch_add(1, Ordering::Relaxed);
                     let (paired_tx, paired_rx) = oneshot::channel();
-                    let (registration, remaining) = {
+                    let (registration, remaining, active) = {
                         let mut peers = PEERS.lock().await;
                         let remaining = grants.remaining(&rf.uuid, now);
-                        if peers.contains_key(&rf.uuid) && grants.consume(&rf.uuid, now).is_none() {
+                        let pairing = peers.contains_key(&rf.uuid);
+                        // A second leg takes a parked socket and its
+                        // reservations, so the active permit is checked first:
+                        // a rejection must leave the parked leg (and its
+                        // unconsumed grant) usable.
+                        let active = if pairing {
+                            match admission.try_active() {
+                                Ok(guard) => Some(guard),
+                                Err(reason) => {
+                                    log_admission_rejection(reason, addr);
+                                    metrics::METRICS.hbbr.rejections_total.inc();
+                                    return;
+                                }
+                            }
+                        } else {
+                            None
+                        };
+                        if pairing && grants.consume(&rf.uuid, now).is_none() {
                             // The grant expired between the legs: close both
                             // instead of relaying unauthorized. Dropping the
                             // parked value closes its wait.
@@ -1095,31 +1410,53 @@ async fn make_pair_(
                         }
                         let registration =
                             register_peer(&mut peers, &rf.uuid, stream, token, |stream| {
+                                // The half-pair's reservations: pending while it
+                                // waits, then the per-IP slot for its socket.
+                                let pending = match admission.try_pending() {
+                                    Ok(guard) => guard,
+                                    Err(reason) => {
+                                        log_admission_rejection(reason, addr);
+                                        return None;
+                                    }
+                                };
                                 // Reserve both session slots at the first registration.
                                 // The partner consumes no additional session capacity.
-                                sessions
-                                    .clone()
-                                    .try_acquire_many_owned(2)
-                                    .ok()
-                                    .map(|permit| {
-                                        (
-                                            Box::new(stream) as Box<dyn StreamTrait>,
-                                            permit,
-                                            paired_tx,
-                                        )
-                                    })
+                                let permit = sessions.clone().try_acquire_many_owned(2).ok()?;
+                                Some(WaitingPeer {
+                                    stream: Box::new(stream) as Box<dyn StreamTrait>,
+                                    permit,
+                                    paired: paired_tx,
+                                    pending,
+                                    admission: connection_admission.take()?,
+                                })
                             });
                         // Store under the same lock that produced the length so
                         // concurrent tasks cannot overwrite it out of order.
                         metrics::METRICS.hbbr.waiting_peers.set(peers.len() as u64);
-                        (registration, remaining)
+                        (registration, remaining, active)
                     };
                     drop(grants);
                     drop(handshake);
                     match registration {
-                        PeerRegistration::Paired((mut peer, _permit, paired), mut stream) => {
+                        PeerRegistration::Paired(waiting, mut stream) => {
+                            let WaitingPeer {
+                                stream: mut peer,
+                                permit: _permit,
+                                paired,
+                                pending,
+                                admission: parked_admission,
+                            } = waiting;
+                            let Some(_active) = active else {
+                                return;
+                            };
                             metrics::METRICS.hbbr.relay_sessions_total.inc();
                             let _ = paired.send(());
+                            // The half-pair is now an active pair: its pending
+                            // slot is released, while its socket reservations
+                            // stay held for the whole relay.
+                            drop(pending);
+                            let _parked_admission = parked_admission;
+                            let _connection_admission = connection_admission.take();
                             peer.set_max_packet_length(MAX_RELAY_SESSION_LEN);
                             stream.set_max_packet_length(MAX_RELAY_SESSION_LEN);
                             log::debug!("Relayrequest {} from {} got paired", rf.uuid, addr);
@@ -1588,6 +1925,13 @@ mod tests {
         HandshakePermit::new(handshakes.clone().try_acquire_owned().unwrap())
     }
 
+    /// A per-IP reservation for tests that call `make_pair` directly.
+    fn admission_ip() -> AdmissionGuard {
+        Arc::new(Admission::new(AdmissionLimits::default()))
+            .try_ip("127.0.0.1".parse().unwrap())
+            .unwrap()
+    }
+
     struct EnvGuard {
         name: &'static str,
         previous: Option<std::ffi::OsString>,
@@ -1847,6 +2191,7 @@ mod tests {
             &handshakes,
             &sessions,
             &Default::default(),
+            &Arc::new(Admission::new(AdmissionLimits::default())),
         )
         .await;
         client.write_all(b"usage").await.unwrap();
@@ -1949,6 +2294,8 @@ mod tests {
             handshake(&handshakes),
             slots.clone(),
             Default::default(),
+            Arc::new(Admission::new(AdmissionLimits::default())),
+            admission_ip(),
         ));
         tcp.send(&request).await.unwrap();
         timeout(5000, async {
@@ -1972,6 +2319,8 @@ mod tests {
             handshake(&handshakes),
             slots.clone(),
             Default::default(),
+            Arc::new(Admission::new(AdmissionLimits::default())),
+            admission_ip(),
         ));
         let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/", ws)
             .await
@@ -2034,6 +2383,8 @@ mod tests {
             handshake(&handshakes),
             slots.clone(),
             Default::default(),
+            Arc::new(Admission::new(AdmissionLimits::default())),
+            admission_ip(),
         ));
         let mut tcp = FramedStream::from(tcp, addr);
         let mut request = RendezvousMessage::new();
@@ -2067,6 +2418,8 @@ mod tests {
             handshake(&handshakes),
             slots.clone(),
             Default::default(),
+            Arc::new(Admission::new(AdmissionLimits::default())),
+            admission_ip(),
         ));
         let mut unrelated_request = RendezvousMessage::new();
         unrelated_request.set_request_relay(RequestRelay {
@@ -2092,6 +2445,8 @@ mod tests {
             handshake(&handshakes),
             slots.clone(),
             Default::default(),
+            Arc::new(Admission::new(AdmissionLimits::default())),
+            admission_ip(),
         ));
         let (mut ws, _) = tokio_tungstenite::client_async("ws://localhost/", ws)
             .await
@@ -2159,6 +2514,8 @@ mod tests {
             handshake(&handshakes),
             sessions.clone(),
             Default::default(),
+            Arc::new(Admission::new(AdmissionLimits::default())),
+            admission_ip(),
         ));
         first.send(&request).await.unwrap();
         first.set_raw();
@@ -2178,6 +2535,8 @@ mod tests {
             handshake(&handshakes),
             sessions.clone(),
             Default::default(),
+            Arc::new(Admission::new(AdmissionLimits::default())),
+            admission_ip(),
         ));
         second.send(&request).await.unwrap();
         second.set_raw();
@@ -3197,6 +3556,8 @@ mod tests {
                     permit,
                     sessions,
                     trusted,
+                    Arc::new(Admission::new(AdmissionLimits::default())),
+                    admission_ip(),
                 )
                 .await
                 .unwrap();
@@ -3406,8 +3767,340 @@ mod tests {
             "blocklist: ",
             "usage: ",
             "grants: ",
+            "pending pairs: ",
+            "active pairs: ",
+            "per-ip limit: ",
         ] {
             assert!(limits.contains(expected), "missing {expected:?}: {limits}");
         }
+    }
+
+    // ---- Bounded admission dimensions ----
+
+    fn ip(value: &str) -> IpAddr {
+        value.parse().unwrap()
+    }
+
+    /// Admission limits wide enough that ordinary tests never hit a cap.
+    fn test_limits(per_ip: usize) -> AdmissionLimits {
+        AdmissionLimits {
+            max_pending_pairs: 100,
+            max_active_pairs: 100,
+            max_connections_per_ip: per_ip,
+        }
+    }
+
+    #[test]
+    fn relay_admission_limit_never_turns_an_explicit_value_into_the_default() {
+        assert_eq!(relay_admission_limit("X", None, 7).unwrap(), 7);
+        assert_eq!(relay_admission_limit("X", Some("".into()), 7).unwrap(), 7);
+        assert_eq!(
+            relay_admission_limit("X", Some(" 3 ".into()), 7).unwrap(),
+            3
+        );
+        for raw in ["0", "-1", "abc", "1.5"] {
+            assert!(
+                relay_admission_limit("X", Some(raw.into()), 7).is_err(),
+                "{raw} must abort startup"
+            );
+        }
+    }
+
+    fn assert_idle(admission: &Admission) {
+        let snapshot = admission.snapshot();
+        assert_eq!((snapshot.pending, snapshot.active), (0, 0));
+        assert!(snapshot.per_ip.is_empty());
+    }
+
+    #[test]
+    fn pending_cap_enforced_at_n_and_n_plus_one() {
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_pending_pairs: 2,
+            ..test_limits(100)
+        }));
+        let first = admission.try_pending().unwrap();
+        let second = admission.try_pending().unwrap();
+        assert_eq!(admission.try_pending().err(), Some("pending cap"));
+        drop(first);
+        let third = admission.try_pending().unwrap();
+        assert_eq!(admission.snapshot().pending, 2);
+        drop((second, third));
+        assert_eq!(admission.snapshot().pending, 0);
+    }
+
+    #[test]
+    fn active_cap_enforced_at_n_and_n_plus_one() {
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_active_pairs: 2,
+            ..test_limits(100)
+        }));
+        let first = admission.try_active().unwrap();
+        let second = admission.try_active().unwrap();
+        assert_eq!(admission.try_active().err(), Some("active cap"));
+        drop(first);
+        let third = admission.try_active().unwrap();
+        assert_eq!(admission.snapshot().active, 2);
+        drop((second, third));
+        assert_eq!(admission.snapshot().active, 0);
+    }
+
+    #[test]
+    fn per_ip_cap_enforced_and_released_on_disconnect() {
+        let admission = Arc::new(Admission::new(test_limits(2)));
+        let ip_a = ip("198.51.100.1");
+        let ip_b = ip("198.51.100.2");
+        let a1 = admission.try_ip(ip_a).unwrap();
+        let a2 = admission.try_ip(ip_a).unwrap();
+        assert_eq!(admission.try_ip(ip_a).err(), Some("per-ip connection cap"));
+        let b1 = admission.try_ip(ip_b).unwrap();
+        assert_eq!(admission.snapshot().per_ip, vec![(ip_a, 2), (ip_b, 1)]);
+        drop(a1);
+        drop(a2);
+        // The other source is unaffected by A's disconnect.
+        assert_eq!(admission.snapshot().per_ip, vec![(ip_b, 1)]);
+        let a3 = admission.try_ip(ip_a).unwrap();
+        drop((a3, b1));
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    #[test]
+    fn release_is_idempotent() {
+        let admission = Arc::new(Admission::new(test_limits(100)));
+        let source = ip("203.0.113.5");
+        let mut guard = admission.try_ip(source).unwrap();
+        guard.release();
+        guard.release();
+        drop(guard);
+        assert!(admission.snapshot().per_ip.is_empty());
+
+        let mut pending = admission.try_pending().unwrap();
+        pending.release();
+        pending.release();
+        drop(pending);
+        assert_eq!(admission.snapshot().pending, 0);
+
+        let mut active = admission.try_active().unwrap();
+        active.release();
+        active.release();
+        drop(active);
+        assert_eq!(admission.snapshot().active, 0);
+    }
+
+    #[test]
+    fn counters_return_to_zero() {
+        let admission = Arc::new(Admission::new(test_limits(100)));
+        let source = ip("192.0.2.1");
+        let ip_guard = admission.try_ip(source).unwrap();
+        let pending = admission.try_pending().unwrap();
+        let active = admission.try_active().unwrap();
+        let snapshot = admission.snapshot();
+        assert_eq!((snapshot.pending, snapshot.active), (1, 1));
+        assert_eq!(snapshot.per_ip, vec![(source, 1)]);
+        drop((ip_guard, pending, active));
+        assert_idle(&admission);
+    }
+
+    #[test]
+    fn ip_reservation_transfer_never_double_counts() {
+        let admission = Arc::new(Admission::new(test_limits(1)));
+        let socket_ip = ip("127.0.0.1");
+        let client_ip = ip("203.0.113.30");
+        let guard = admission.try_ip(socket_ip).unwrap();
+        let guard = transfer_ip_reservation(&admission, guard, client_ip).unwrap();
+        // The socket-IP reservation is gone, not merely added to.
+        assert_eq!(admission.snapshot().per_ip, vec![(client_ip, 1)]);
+
+        // A failed transfer has already released the socket reservation, so
+        // the caller rejects the connection instead of leaving it mischarged.
+        let other_ip = ip("198.51.100.30");
+        let blocker = admission.try_ip(other_ip).unwrap();
+        assert_eq!(
+            transfer_ip_reservation(&admission, guard, other_ip).err(),
+            Some("per-ip connection cap")
+        );
+        assert_eq!(admission.snapshot().per_ip, vec![(other_ip, 1)]);
+        drop(blocker);
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    /// An active-cap rejection happens before the parked leg is taken, so the
+    /// parked leg and its unconsumed grant stay usable for a later partner.
+    #[tokio::test]
+    async fn active_cap_rejection_leaves_the_parked_leg_and_grant_usable() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let uuid = uuid::Uuid::new_v4().to_string();
+        grant(&uuid, [0u8; 16], 0).await;
+        let mut request = RendezvousMessage::new();
+        request.set_request_relay(RequestRelay {
+            uuid: uuid.clone(),
+            ..Default::default()
+        });
+        let handshakes = Arc::new(Semaphore::new(4));
+        let sessions = Arc::new(Semaphore::new(4));
+        // No active pair may be reserved.
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_pending_pairs: 10,
+            max_active_pairs: 0,
+            max_connections_per_ip: 100,
+        }));
+
+        // First leg parks.
+        let mut first_tcp = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let first = tokio::spawn(make_pair(
+            WsStream::Tcp(socket),
+            peer_addr,
+            "",
+            limiter.clone(),
+            false,
+            handshake(&handshakes),
+            sessions.clone(),
+            Default::default(),
+            admission.clone(),
+            admission.try_ip(peer_addr.ip()).unwrap(),
+        ));
+        first_tcp.send(&request).await.unwrap();
+        timeout(5000, async {
+            while !PEERS.lock().await.contains_key(&uuid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(admission.snapshot().pending, 1);
+
+        // Second leg is refused by the active cap...
+        let mut second_tcp = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let second = tokio::spawn(make_pair(
+            WsStream::Tcp(socket),
+            peer_addr,
+            "",
+            limiter.clone(),
+            false,
+            handshake(&handshakes),
+            sessions.clone(),
+            Default::default(),
+            admission.clone(),
+            admission.try_ip(peer_addr.ip()).unwrap(),
+        ));
+        second_tcp.send(&request).await.unwrap();
+        timeout(5000, second).await.unwrap().unwrap().unwrap();
+        // ...without consuming the parked leg or its grant.
+        assert!(PEERS.lock().await.contains_key(&uuid));
+        assert!(GRANTS.lock().await.entries.contains_key(&uuid));
+        assert_eq!(admission.snapshot().pending, 1);
+
+        // A third leg with room pairs with the parked leg using that grant.
+        let admission2 = Arc::new(Admission::new(AdmissionLimits::default()));
+        let mut third_tcp = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let third = tokio::spawn(make_pair(
+            WsStream::Tcp(socket),
+            peer_addr,
+            "",
+            limiter,
+            false,
+            handshake(&handshakes),
+            sessions,
+            Default::default(),
+            admission2.clone(),
+            admission2.try_ip(peer_addr.ip()).unwrap(),
+        ));
+        third_tcp.send(&request).await.unwrap();
+        timeout(5000, async {
+            while PEERS.lock().await.contains_key(&uuid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        timeout(5000, first).await.unwrap().unwrap().unwrap();
+        // The parked half-pair's pending slot was released at pairing.
+        assert_eq!(admission.snapshot().pending, 0);
+        // The grant was consumed exactly once.
+        assert!(!GRANTS.lock().await.entries.contains_key(&uuid));
+        drop((first_tcp, second_tcp, third_tcp));
+        timeout(5000, third).await.unwrap().unwrap().unwrap();
+    }
+
+    /// A stalled WebSocket upgrade still holds its per-IP reservation, so the
+    /// cap bounds how many can be open at once; the next accepted socket is
+    /// refused before another handshake starts.
+    #[tokio::test]
+    async fn stalled_ws_handshake_is_bounded_on_the_accept_path() {
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_pending_pairs: 1,
+            max_active_pairs: 1,
+            max_connections_per_ip: 1,
+        }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).await.unwrap();
+        let (stream, peer_addr) = listener.accept().await.unwrap();
+        let handshakes = Arc::new(Semaphore::new(2));
+        let sessions = Arc::new(Semaphore::new(2));
+        let limiter = limiter();
+        handle_connection(
+            WsStream::Tcp(stream),
+            peer_addr,
+            &limiter,
+            "",
+            true,
+            &handshakes,
+            &sessions,
+            &Default::default(),
+            &admission,
+        )
+        .await;
+        // The client sends nothing: the upgrade is stalled, not complete.
+        for _ in 0..1000 {
+            if admission.snapshot().per_ip == vec![(peer_addr.ip(), 1)] {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(admission.snapshot().per_ip, vec![(peer_addr.ip(), 1)]);
+        assert_eq!(
+            admission.try_ip(peer_addr.ip()).err(),
+            Some("per-ip connection cap")
+        );
+
+        // The next socket from the same source is refused before its upgrade:
+        // the peer sees the socket closed.
+        let mut client2 = TcpStream::connect(addr).await.unwrap();
+        let (stream2, peer_addr2) = listener.accept().await.unwrap();
+        handle_connection(
+            WsStream::Tcp(stream2),
+            peer_addr2,
+            &limiter,
+            "",
+            true,
+            &handshakes,
+            &sessions,
+            &Default::default(),
+            &admission,
+        )
+        .await;
+        let mut buf = [0u8; 1];
+        assert_eq!(
+            timeout(1000, client2.read(&mut buf))
+                .await
+                .unwrap()
+                .unwrap(),
+            0
+        );
+
+        // Closing the stalled peer ends the upgrade and returns the slot.
+        drop(client);
+        for _ in 0..1000 {
+            if admission.snapshot().per_ip.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(admission.snapshot().per_ip.is_empty());
     }
 }

@@ -437,6 +437,16 @@ pub fn now() -> u64 {
 /// Read a positive integer setting, warning and using `default` for a zero,
 /// negative, non-numeric or unset value.
 #[allow(dead_code)] // used by hbbs only; common is shared with hbbr
+/// Read a setting under its documented underscore name, falling back to the
+/// hyphenated spelling the `.env` loader produces: hbbs rewrites `A_B` keys to
+/// `A-B` environment names while Docker passes the variables verbatim.
+#[allow(dead_code)] // used by hbbs only
+pub(crate) fn env_with_dash_alias(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .or_else(|| std::env::var(name.replace('_', "-")).ok())
+}
+
 pub(crate) fn positive_usize_or_default(name: &str, raw: Option<String>, default: usize) -> usize {
     match raw {
         Some(raw) => match raw.trim().parse::<usize>() {

@@ -88,6 +88,8 @@ pub enum InsertPeerOutcome {
     Inserted(Vec<u8>),
     /// The unique `peer.id` index already holds a registration for the id.
     IdExists,
+    /// The registration cap refused a new id; nothing was written.
+    Full,
 }
 
 /// Outcome of renaming one registration row.
@@ -295,6 +297,9 @@ impl Database {
         Ok(written)
     }
 
+    // Kept for tests and callers that do not cap registrations; production
+    // registration goes through `insert_peer_bounded`.
+    #[allow(dead_code)]
     pub async fn insert_peer(
         &self,
         id: &str,
@@ -312,6 +317,49 @@ impl Database {
             .execute(&mut *self.pool.acquire().await?)
             .await
         {
+            Ok(_) => Ok(InsertPeerOutcome::Inserted(guid)),
+            Err(err) if is_unique_violation(&err) => Ok(InsertPeerOutcome::IdExists),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Insert a registration like [`Database::insert_peer`], but refuse a new
+    /// id once the table holds `cap` rows (`cap == 0` means unlimited). An id
+    /// that already exists is still reported as [`InsertPeerOutcome::IdExists`]
+    /// so the caller keeps its identity checks and adoption path; it does not
+    /// increase the count. The cap check and the insert are one statement, so
+    /// concurrent registrations cannot exceed the cap.
+    pub async fn insert_peer_bounded(
+        &self,
+        id: &str,
+        uuid: &[u8],
+        pk: &[u8],
+        info: &str,
+        cap: usize,
+    ) -> ResultType<InsertPeerOutcome> {
+        let guid = uuid::Uuid::new_v4().as_bytes().to_vec();
+        // The cap is a usize operator policy; the SQL comparison is signed.
+        // Saturate instead of wrapping a very large cap into a negative bound.
+        let cap = i64::try_from(cap).unwrap_or(i64::MAX);
+        let mut conn = self.pool.acquire().await?;
+        let done = sqlx::query(
+            "insert into peer(guid, id, uuid, pk, info) \
+             select ?, ?, ?, ?, ? \
+             where ? = 0 or (select count(*) from peer) < ? \
+                or exists(select 1 from peer where id = ?)",
+        )
+        .bind(&guid)
+        .bind(id)
+        .bind(uuid)
+        .bind(pk)
+        .bind(info)
+        .bind(cap)
+        .bind(cap)
+        .bind(id)
+        .execute(&mut *conn)
+        .await;
+        match done {
+            Ok(done) if done.rows_affected() == 0 => Ok(InsertPeerOutcome::Full),
             Ok(_) => Ok(InsertPeerOutcome::Inserted(guid)),
             Err(err) if is_unique_violation(&err) => Ok(InsertPeerOutcome::IdExists),
             Err(err) => Err(err.into()),
@@ -477,6 +525,7 @@ mod tests {
         {
             super::InsertPeerOutcome::Inserted(guid) => guid,
             super::InsertPeerOutcome::IdExists => panic!("fresh database already has the id"),
+            super::InsertPeerOutcome::Full => panic!("unbounded insert reported a full table"),
         };
         assert_eq!(guid.len(), 16);
         let peer = db.get_peer("peer-1").await.unwrap().unwrap();
@@ -823,6 +872,50 @@ mod tests {
     #[test]
     fn test_accept_file_path_with_memory_substrings() {
         accept_memory_substring_path();
+    }
+
+    #[tokio::test]
+    async fn bounded_insert_never_exceeds_the_cap_under_concurrency() {
+        let path =
+            std::env::temp_dir().join(format!("deskforge-db-cap-{}.sqlite3", uuid::Uuid::new_v4()));
+        let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
+        let mut tasks = Vec::new();
+        for i in 0..32 {
+            let db = db.clone();
+            tasks.push(hbb_common::tokio::spawn(async move {
+                db.insert_peer_bounded(&format!("peer-{i}"), b"uuid", b"pk", "{}", 5)
+                    .await
+                    .unwrap()
+            }));
+        }
+        let mut inserted = 0;
+        for task in tasks {
+            match task.await.unwrap() {
+                super::InsertPeerOutcome::Inserted(_) => inserted += 1,
+                super::InsertPeerOutcome::Full => {}
+                super::InsertPeerOutcome::IdExists => panic!("unique ids were generated"),
+            }
+        }
+        // The cap check and the insert are one statement: exactly the cap is
+        // written no matter how many registrations race.
+        assert_eq!(inserted, 5);
+        assert_eq!(db.count_peers().await.unwrap(), 5);
+        // An existing id is still adoptable at the cap.
+        assert!(matches!(
+            db.insert_peer_bounded("peer-0", b"uuid", b"pk", "{}", 5)
+                .await
+                .unwrap(),
+            super::InsertPeerOutcome::IdExists
+        ));
+        // Zero means unlimited.
+        assert!(matches!(
+            db.insert_peer_bounded("peer-unlimited", b"uuid", b"pk", "{}", 0)
+                .await
+                .unwrap(),
+            super::InsertPeerOutcome::Inserted(_)
+        ));
+        db.pool.close().await;
+        let _ = std::fs::remove_file(path);
     }
 
     #[tokio::main(flavor = "current_thread")]

@@ -304,6 +304,36 @@ no peer ID, IP or UUID) and `limits` (the current bounds and per-source usage).
 Both are administrative and are served only on the local console, like
 `peer-list`.
 
+### Connection admission and peer residency
+
+HBBS bounds concurrent connections with `HBBS_MAX_CONNECTIONS` (default 2048)
+and the per-source-IP share with `HBBS_MAX_CONNECTIONS_PER_IP` (default 512).
+Both apply to the native TCP, WebSocket and NAT-test listeners; the reservation
+is taken before a connection task or WebSocket handshake is started and is held
+for the connection's lifetime, so a peer that stalls its handshake is still
+bounded. Over a cap the socket is closed and the rejection is logged with a
+rate-limited counter, never by evicting an established connection. The loopback
+admin CLI on the NAT port is exempt. When a trusted proxy resolves the real
+client address, the socket-IP reservation is moved to that address (released
+first, then acquired), so a connection is never counted twice; if the resolved
+address is at its cap the connection is rejected.
+
+`HBBS_MAX_PEERS_IN_MEMORY` (default 100000) caps the in-memory peer cache. The
+cache also has a time-based sweep (see `peer.rs`), which stays: idle offline
+entries and placeholders expire after their TTL. At the hard cap HBBS evicts
+only entries that are provably safe to drop - stale placeholders and cached
+database peers older than the 30-second registration window (the database is
+authoritative and re-reads them on demand). A fresh registration, an online
+peer, or an id with a registration in flight is never evicted. When nothing is
+evictable the registration is refused explicitly with `TOO_FREQUENT`; it is
+never answered as if it succeeded. `HBBS_MAX_REGISTERED_PEERS` (default 0 =
+unlimited) optionally caps persisted registrations: the cap check and the
+insert are one database statement, so concurrent registrations cannot exceed
+it; new ids are refused with `TOO_FREQUENT` while existing registrations keep
+updating. Positive integers; an invalid explicit value aborts startup rather
+than silently becoming the default (for `HBBS_MAX_PEERS_IN_MEMORY` an invalid
+value warns and keeps the default, like `HBBS_MAX_TRACKED_IPS`).
+
 ### Logging
 
 The Go API writes standard slog text records with a timestamp including
@@ -568,6 +598,19 @@ original framing and size limits. A socket write stalled for 30 seconds fails;
 successful writes reset the deadline. Slow transfers with continued socket
 write progress are not terminated just for taking longer than 30 seconds.
 Bandwidth limiter waits are not counted as socket write stalls.
+
+On top of the session and handshake pools, HBBR tracks three admission
+dimensions: concurrent connections per source IP
+(`RELAY_MAX_CONNECTIONS_PER_IP`, default 128), half-open pairings waiting for
+their peer (`RELAY_MAX_PENDING_PAIRS`, default 512), and concurrently relaying
+pairs (`RELAY_MAX_ACTIVE_PAIRS`, default 1024). The per-IP slot is reserved
+before the WebSocket upgrade and moved to the trusted-proxy-resolved client
+address after it; pending and active slots are RAII reservations released on
+pairing, timeout, error and task end. A pair refused by the active cap leaves
+its parked leg and unconsumed grant usable for a later partner. These are
+additional bounds, not a replacement for `MAX_RELAY_CONNECTIONS`; the relay
+console's `limits` command shows the current counts. Positive integers; an
+invalid explicit value aborts startup.
 
 Relay block lists (blocklist/blacklist): admin removals and clears are persisted
 in the database. The bundled launcher restores the database snapshot as the

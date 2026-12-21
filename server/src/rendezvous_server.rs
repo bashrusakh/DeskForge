@@ -54,7 +54,7 @@ use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-    sync::{Arc, Weak},
+    sync::{Arc, Mutex as StdMutex, Weak},
     time::Instant,
 };
 use tokio_tungstenite::tungstenite;
@@ -69,7 +69,7 @@ enum Data {
 /// Freshness window of an in-memory registration. The API derives device
 /// presence from the same window: keep `PeerPresenceWindowSeconds` in
 /// `api/model/peer.go` equal to it.
-const REG_TIMEOUT: i32 = 30_000;
+const REG_TIMEOUT: i32 = REG_TIMEOUT_MS as i32;
 // Match the upstream HBBS default and ceiling. The limit covers wire payload,
 // including encryption overhead, not the TCP or WebSocket frame header.
 const DEFAULT_MAX_MESSAGE_KB: usize = 64;
@@ -279,6 +279,14 @@ const WS_RENDEZVOUS_SEND_TIMEOUT_MS: u64 = 3_000;
 // every write to it is bounded: one peer that stops reading must not hold the
 // sink (or the rendezvous route waiting on it) forever.
 const TCP_SIGNALING_SEND_TIMEOUT_MS: u64 = 3_000;
+// The consumer loop and every connection task feed this queue. Each entry is
+// one small protobuf control message plus its destination address, so the
+// bound caps the queue at roughly a few MiB no matter how many peers connect.
+const DATA_CHANNEL_CAPACITY: usize = 1024;
+// hbbs only sends small control messages. A peer that stops reading must not
+// pin a connection task forever: 30 s matches the existing read timeout and is
+// far beyond what a healthy client needs for a control message.
+const SEND_TIMEOUT_MS: u64 = 30_000;
 
 // WebRTC signaling is short-lived: the native answerer gives up ICE setup at
 // CONNECT_TIMEOUT, while the route needs a little margin for delayed candidates.
@@ -345,22 +353,43 @@ impl Sink {
                 if let Some(key) = s.encrypt.as_mut() {
                     bytes = key.enc(&bytes);
                 }
-                s.sink
-                    .send(tungstenite::Message::Binary(bytes.into()))
-                    .await?;
+                timeout(
+                    SEND_TIMEOUT_MS,
+                    s.sink.send(tungstenite::Message::Binary(bytes.into())),
+                )
+                .await
+                .map_err(|_| {
+                    hbb_common::anyhow::anyhow!(
+                        "timed out after {}ms sending to websocket peer",
+                        SEND_TIMEOUT_MS
+                    )
+                })?
+                .map_err(|err| {
+                    hbb_common::anyhow::anyhow!("failed to send to websocket peer: {err}")
+                })?;
             }
             Sink::Tss(s) => {
                 if let Some(key) = s.encrypt.as_mut() {
                     bytes = key.enc(&bytes);
                 }
-                s.sink.send(Bytes::from(bytes)).await?;
+                timeout(SEND_TIMEOUT_MS, s.sink.send(Bytes::from(bytes)))
+                    .await
+                    .map_err(|_| {
+                        hbb_common::anyhow::anyhow!(
+                            "timed out after {}ms sending to tcp peer",
+                            SEND_TIMEOUT_MS
+                        )
+                    })?
+                    .map_err(|err| {
+                        hbb_common::anyhow::anyhow!("failed to send to tcp peer: {err}")
+                    })?;
             }
         }
         Ok(())
     }
 }
-type Sender = mpsc::UnboundedSender<Data>;
-type Receiver = mpsc::UnboundedReceiver<Data>;
+type Sender = mpsc::Sender<Data>;
+type Receiver = mpsc::Receiver<Data>;
 static ROTATION_RELAY_SERVER: AtomicUsize = AtomicUsize::new(0);
 type RelayServers = Vec<String>;
 const CHECK_RELAY_TIMEOUT: u64 = 3_000;
@@ -368,9 +397,225 @@ static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
 static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
 lazy_static::lazy_static! {
     static ref PUNCH_GATE: PunchGate = PunchGate::new(MAX_CONCURRENT_PUNCH_TASKS);
+    static ref ADMISSION: Arc<Admission> = Arc::new(Admission::new(AdmissionLimits::default()));
 }
 static PUNCH_DROPS: DropCounter = DropCounter::new("punch-hole lookup (task cap)");
 static INVALID_REGISTRATIONS: DropCounter = DropCounter::new("invalid registration");
+static DATA_DROPS: DropCounter = DropCounter::new("rendezvous control message (queue full)");
+static ADMISSION_REJECTIONS: DropCounter = DropCounter::new("admission rejection");
+
+// Admission defaults. These are protective infrastructure bounds, not
+// licensing quotas; they are independent of any commercial entitlement.
+const DEFAULT_MAX_CONNECTIONS: usize = 2048;
+// hbbs connections are long-lived per device and whole NAT organizations
+// share one source address, so the per-IP bound stays generous.
+const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 512;
+
+/// Parse one admission cap: unset or empty keeps the default, an explicit
+/// value must be a positive integer (an invalid one aborts startup instead of
+/// silently becoming the default).
+fn parse_admission_limit(name: &str, default: usize) -> ResultType<usize> {
+    admission_limit(name, env_with_dash_alias(name), default)
+}
+
+fn admission_limit(name: &str, raw: Option<String>, default: usize) -> ResultType<usize> {
+    match raw {
+        None => Ok(default),
+        Some(raw) if raw.trim().is_empty() => Ok(default),
+        Some(raw) => match raw.trim().parse::<usize>() {
+            Ok(value) if value > 0 => Ok(value),
+            _ => bail!("{name} must be a positive integer, got {raw:?}"),
+        },
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AdmissionLimits {
+    max_connections: usize,
+    max_connections_per_ip: usize,
+}
+
+impl Default for AdmissionLimits {
+    fn default() -> Self {
+        Self {
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            max_connections_per_ip: DEFAULT_MAX_CONNECTIONS_PER_IP,
+        }
+    }
+}
+
+#[derive(Default)]
+struct AdmissionState {
+    limits: AdmissionLimits,
+    connections: usize,
+    per_ip: HashMap<IpAddr, usize>,
+}
+
+/// Bounded rendezvous admission state. Counters are guarded by a short-lived
+/// standard mutex; guards release them from `Drop`, so every exit path
+/// (registration, timeout, socket error, task abort) returns the capacity.
+struct Admission {
+    state: StdMutex<AdmissionState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AdmissionSnapshot {
+    connections: usize,
+    per_ip: Vec<(IpAddr, usize)>,
+    limits: AdmissionLimits,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Connection,
+    Ip(IpAddr),
+}
+
+/// Idempotent capacity reservation. `release` may be called explicitly and is
+/// also called from `Drop`; the second release is a no-op.
+struct AdmissionGuard {
+    admission: Arc<Admission>,
+    slot: Slot,
+    released: bool,
+}
+
+impl AdmissionGuard {
+    fn new(admission: Arc<Admission>, slot: Slot) -> Self {
+        Self {
+            admission,
+            slot,
+            released: false,
+        }
+    }
+
+    fn release(&mut self) {
+        if self.released {
+            return;
+        }
+        self.released = true;
+        let mut state = lock_admission(&self.admission.state);
+        match self.slot {
+            Slot::Connection => state.connections = state.connections.saturating_sub(1),
+            Slot::Ip(ip) => {
+                if let std::collections::hash_map::Entry::Occupied(mut entry) =
+                    state.per_ip.entry(ip)
+                {
+                    let count = entry.get_mut();
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        entry.remove();
+                    }
+                }
+            }
+        }
+    }
+
+    fn ip(&self) -> Option<IpAddr> {
+        match self.slot {
+            Slot::Ip(ip) => Some(ip),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for AdmissionGuard {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+fn lock_admission(state: &StdMutex<AdmissionState>) -> std::sync::MutexGuard<'_, AdmissionState> {
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl Admission {
+    fn new(limits: AdmissionLimits) -> Self {
+        Self {
+            state: StdMutex::new(AdmissionState {
+                limits,
+                ..Default::default()
+            }),
+        }
+    }
+
+    fn set_limits(&self, limits: AdmissionLimits) {
+        lock_admission(&self.state).limits = limits;
+    }
+
+    fn try_connection(self: &Arc<Self>) -> Result<AdmissionGuard, &'static str> {
+        let mut state = lock_admission(&self.state);
+        if state.connections >= state.limits.max_connections {
+            return Err("connection cap");
+        }
+        state.connections += 1;
+        Ok(AdmissionGuard::new(self.clone(), Slot::Connection))
+    }
+
+    fn try_ip(self: &Arc<Self>, ip: IpAddr) -> Result<AdmissionGuard, &'static str> {
+        let mut state = lock_admission(&self.state);
+        if state.per_ip.get(&ip).copied().unwrap_or(0) >= state.limits.max_connections_per_ip {
+            return Err("per-ip connection cap");
+        }
+        *state.per_ip.entry(ip).or_insert(0) += 1;
+        Ok(AdmissionGuard::new(self.clone(), Slot::Ip(ip)))
+    }
+
+    fn snapshot(&self) -> AdmissionSnapshot {
+        let state = lock_admission(&self.state);
+        let mut per_ip: Vec<(IpAddr, usize)> = state
+            .per_ip
+            .iter()
+            .map(|(ip, count)| (*ip, *count))
+            .collect();
+        per_ip.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        AdmissionSnapshot {
+            connections: state.connections,
+            per_ip,
+            limits: state.limits,
+        }
+    }
+}
+
+fn admission() -> Arc<Admission> {
+    ADMISSION.clone()
+}
+
+/// Log an admission rejection at a bounded rate: only the first and every
+/// `DROP_LOG_EVERY`th one, so a connection flood cannot flood the log.
+fn log_admission_rejection(reason: &str, addr: SocketAddr, kind: &str) {
+    ADMISSION_REJECTIONS.record_with(|total| {
+        format!(
+            "admission rejected: {} from {} ({}), {} so far",
+            reason, addr, kind, total
+        )
+    });
+}
+
+/// The connection and per-IP reservations of one accepted socket. They are
+/// moved (never cloned) into the connection task, so each connection is
+/// counted exactly once for exactly as long as its task lives.
+struct ConnectionAdmission {
+    _connection: AdmissionGuard,
+    _ip: AdmissionGuard,
+}
+
+/// Move a per-IP reservation to the client identity resolved by a trusted
+/// proxy. The socket-IP reservation is released before the resolved one is
+/// acquired, so a transfer never transiently counts the connection twice. A
+/// failed acquire drops the old reservation and the caller must reject.
+fn transfer_ip_reservation(
+    admission: &Arc<Admission>,
+    guard: AdmissionGuard,
+    ip: IpAddr,
+) -> Result<AdmissionGuard, &'static str> {
+    if guard.ip() == Some(ip) {
+        return Ok(guard);
+    }
+    drop(guard);
+    admission.try_ip(ip)
+}
 
 /// How long one authorized connection attempt stays matchable. A punch,
 /// local or relay reply follows its request within a round trip; 30 seconds
@@ -679,6 +924,22 @@ impl RendezvousServer {
         }
         let trusted_proxies = Arc::new(parse_trusted_proxies(&get_arg("trusted-proxies"))?);
         log::info!("TRUSTED_PROXIES: {:?}", trusted_proxies);
+        let admission_limits = AdmissionLimits {
+            max_connections: parse_admission_limit(
+                "HBBS_MAX_CONNECTIONS",
+                DEFAULT_MAX_CONNECTIONS,
+            )?,
+            max_connections_per_ip: parse_admission_limit(
+                "HBBS_MAX_CONNECTIONS_PER_IP",
+                DEFAULT_MAX_CONNECTIONS_PER_IP,
+            )?,
+        };
+        log::info!(
+            "HBBS_MAX_CONNECTIONS={}, HBBS_MAX_CONNECTIONS_PER_IP={}",
+            admission_limits.max_connections,
+            admission_limits.max_connections_per_ip
+        );
+        admission().set_limits(admission_limits);
         // The IP tracking maps are bounded by this cap and swept every
         // IP_TRACKING_SWEEP_SECS; see peer.rs.
         set_max_tracked_ips(positive_usize_or_default(
@@ -719,7 +980,7 @@ impl RendezvousServer {
         } else {
             log::info!("Listening on websocket unix:{}", ws_socket);
         }
-        let (tx, mut rx) = mpsc::unbounded_channel::<Data>();
+        let (tx, mut rx) = mpsc::channel::<Data>(DATA_CHANNEL_CAPACITY);
         let software_url = get_arg("software-url");
         let version = hbb_common::get_version_from_url(&software_url);
         if !version.is_empty() {
@@ -951,6 +1212,7 @@ impl RendezvousServer {
         mut socket: Option<&mut FramedSocket>,
         key: &str,
     ) -> LoopFailure {
+        let admission = admission();
         let mut timer_check_relay = interval(Duration::from_millis(CHECK_RELAY_TIMEOUT));
         let mut timer_cleanup_webrtc = interval(Duration::from_secs(5));
         loop {
@@ -1017,7 +1279,7 @@ impl RendezvousServer {
                     match res {
                         Ok((stream, addr))  => {
                             stream.set_nodelay(true).ok();
-                            self.handle_listener2(stream, addr).await;
+                            self.handle_listener2(stream, addr, &admission).await;
                         }
                         Err(err) => {
                            log::error!("listener2.accept failed: {}", err);
@@ -1029,7 +1291,7 @@ impl RendezvousServer {
                     match res {
                         Ok((stream, addr))  => {
                             stream.set_nodelay(true).ok();
-                            self.handle_listener(stream, addr, key, true).await;
+                            self.handle_listener(stream, addr, key, true, &admission).await;
                         }
                         Err(err) => {
                            log::error!("listener3.accept failed: {}", err);
@@ -1041,7 +1303,8 @@ impl RendezvousServer {
                     match res {
                         Ok((stream, addr)) => {
                             stream.set_nodelay(true).ok();
-                            self.handle_listener(WsStream::Tcp(stream), addr, key, false).await;
+                            self.handle_listener(WsStream::Tcp(stream), addr, key, false, &admission)
+                                .await;
                         }
                        Err(err) => {
                            log::error!("listener.accept failed: {}", err);
@@ -1348,7 +1611,7 @@ impl RendezvousServer {
                         let mut msg_out = RendezvousMessage::new();
                         rf.relay_server = relay_server;
                         msg_out.set_request_relay(relay_request_for_peer(rf, addr));
-                        self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
+                        self.send_data(Data::Msg(msg_out.into(), peer_addr)).await;
                     } else {
                         log::debug!("Drop relay request for unadmitted peer {}", rf.id);
                     }
@@ -1859,7 +2122,7 @@ impl RendezvousServer {
                 Ok(res) => res,
                 Err(err) => err,
             };
-            Self::send_register_pk_response(&tx, addr, response);
+            Self::send_register_pk_response(&tx, addr, response).await;
         });
         Ok(())
     }
@@ -1873,16 +2136,21 @@ impl RendezvousServer {
         msg_out
     }
 
-    fn send_register_pk_response(
+    async fn send_register_pk_response(
         tx: &Sender,
         addr: SocketAddr,
         result: register_pk_response::Result,
     ) {
-        tx.send(Data::Msg(
-            Self::register_pk_response_msg(result).into(),
-            addr,
-        ))
-        .ok();
+        if tx
+            .send(Data::Msg(
+                Self::register_pk_response_msg(result).into(),
+                addr,
+            ))
+            .await
+            .is_err()
+        {
+            log::debug!("rendezvous control queue closed");
+        }
     }
 
     /// Answer a rejection directly on the UDP socket.
@@ -1996,10 +2264,14 @@ impl RendezvousServer {
         // peer state lock: that one is only held for short in-memory sections
         // below, never across the database write.
         let _registration = self.pm.lock_registration(&id).await;
+        // Keep the entry alive while this registration is in flight: eviction
+        // must never drop a peer that is about to be registered.
+        let _pin = self.pm.pin_registration(&id).await;
         let peer = match self.pm.get_or(&id).await {
             Ok(peer) => peer,
-            Err(err) => {
-                log::error!("Failed to load peer {} from database: {}", id, err);
+            Err(GetOrError::AtCapacity) => return Err(TOO_FREQUENT),
+            Err(GetOrError::Database) => {
+                log::error!("Failed to load peer {} from database", id);
                 return Err(SERVER_ERROR);
             }
         };
@@ -2681,6 +2953,24 @@ impl RendezvousServer {
         }
     }
 
+    /// Deliver a control message to the consumer loop, applying backpressure
+    /// to connection tasks instead of letting the queue grow.
+    async fn send_data(&self, data: Data) {
+        if self.tx.send(data).await.is_err() {
+            log::debug!("rendezvous control queue closed");
+        }
+    }
+
+    /// Non-blocking variant for the consumer loop itself: awaiting on its own
+    /// queue would deadlock when the queue is full.
+    fn try_send_data(&self, data: Data) {
+        match self.tx.try_send(data) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => DATA_DROPS.record(),
+            Err(mpsc::error::TrySendError::Closed(_)) => {}
+        }
+    }
+
     async fn send_to_registered_peer(
         &self,
         addr: SocketAddr,
@@ -2699,7 +2989,7 @@ impl RendezvousServer {
             }
         }
         drop(routes);
-        self.tx.send(Data::Msg(msg.into(), addr))?;
+        self.send_data(Data::Msg(msg.into(), addr)).await;
         Ok(())
     }
 
@@ -2798,13 +3088,13 @@ impl RendezvousServer {
         let (msg, to_addr) = self
             .handle_punch_hole_request(addr, ph, key, false, false)
             .await?;
-        self.tx.send(Data::Msg(
+        self.try_send_data(Data::Msg(
             msg.into(),
             match to_addr {
                 Some(addr) => addr,
                 None => addr,
             },
-        ))?;
+        ));
         Ok(())
     }
 
@@ -2973,7 +3263,7 @@ impl RendezvousServer {
                     .unwrap_or_default()
                     .is_empty()
                 {
-                    self.tx.send(Data::RelayServers0(rs.to_owned())).ok();
+                    self.send_data(Data::RelayServers0(rs.to_owned())).await;
                 } else {
                     res = "Relay configuration is managed by standalone deployment".to_owned();
                 }
@@ -3153,6 +3443,31 @@ impl RendezvousServer {
                     "invalid_registrations".into(),
                     (INVALID_REGISTRATIONS.total() as u64).into(),
                 );
+                metrics.insert(
+                    "admission_rejections".into(),
+                    (ADMISSION_REJECTIONS.total() as u64).into(),
+                );
+                metrics.insert(
+                    "data_queue_capacity".into(),
+                    (DATA_CHANNEL_CAPACITY as u64).into(),
+                );
+                metrics.insert(
+                    "data_queue_drops".into(),
+                    (DATA_DROPS.total() as u64).into(),
+                );
+                metrics.insert("peer_map_limit".into(), (self.pm.max_peers() as u64).into());
+                metrics.insert(
+                    "peer_map_rejections".into(),
+                    (crate::peer::PEER_MAP_REJECTIONS.total() as u64).into(),
+                );
+                metrics.insert(
+                    "registered_peer_limit".into(),
+                    (self.pm.max_registered_peers() as u64).into(),
+                );
+                metrics.insert(
+                    "registered_peer_rejections".into(),
+                    (crate::peer::REGISTERED_PEER_REJECTIONS.total() as u64).into(),
+                );
                 metrics.insert("attempt_entries".into(), (attempt_entries as u64).into());
                 metrics.insert("attempt_limit".into(), (MAX_ATTEMPTS as u64).into());
                 metrics.insert("webrtc_routes".into(), (webrtc_routes as u64).into());
@@ -3185,6 +3500,23 @@ impl RendezvousServer {
                 res = format!("{}\n", serde_json::Value::Object(metrics));
             }
             IdCommand::Limits => {
+                let snapshot = admission().snapshot();
+                let _ = writeln!(
+                    res,
+                    "connections: {}/{}",
+                    snapshot.connections, snapshot.limits.max_connections
+                );
+                let _ = writeln!(
+                    res,
+                    "per-ip limit: {}",
+                    snapshot.limits.max_connections_per_ip
+                );
+                for (ip, count) in snapshot.per_ip.iter().take(20) {
+                    let _ = writeln!(res, "  {}: {}", ip, count);
+                }
+                if snapshot.per_ip.len() > 20 {
+                    let _ = writeln!(res, "  ... {} more", snapshot.per_ip.len() - 20);
+                }
                 let available = self.registration_slots.available_permits();
                 let _ = writeln!(
                     res,
@@ -3206,7 +3538,12 @@ impl RendezvousServer {
                     "webrtc routes: {}/{} (per ip {}, per peer {})",
                     routes, MAX_WEBRTC_ROUTES, MAX_WEBRTC_ROUTES_PER_IP, MAX_WEBRTC_ROUTES_PER_PEER
                 );
-                let _ = writeln!(res, "peers in memory: {}", self.pm.in_memory_count().await);
+                let _ = writeln!(
+                    res,
+                    "peers in memory: {}/{}",
+                    self.pm.in_memory_count().await,
+                    self.pm.max_peers()
+                );
                 let _ = writeln!(
                     res,
                     "ip tracked: {} blocker / {} changes, cap {}",
@@ -3470,10 +3807,16 @@ impl RendezvousServer {
         })?)
     }
 
-    async fn handle_listener2(&self, stream: TcpStream, addr: SocketAddr) {
+    async fn handle_listener2(
+        &self,
+        stream: TcpStream,
+        addr: SocketAddr,
+        admission: &Arc<Admission>,
+    ) {
         let mut rs = self.clone();
         let ip = try_into_v4(addr).ip();
         if ip.is_loopback() {
+            // The loopback admin CLI on the NAT port is exempt from admission.
             tokio::spawn(async move {
                 let mut stream = stream;
                 let mut buffer = [0; 1024];
@@ -3486,9 +3829,28 @@ impl RendezvousServer {
             });
             return;
         }
+        let connection = match admission.try_connection() {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, "nat");
+                return;
+            }
+        };
+        let ip_guard = match admission.try_ip(ip) {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, "nat");
+                return;
+            }
+        };
         let mut stream = FramedStream::from(stream, addr);
         stream.codec_mut().set_max_packet_length(self.max_message);
+        stream.set_send_timeout(SEND_TIMEOUT_MS);
         tokio::spawn(async move {
+            let _admission = ConnectionAdmission {
+                _connection: connection,
+                _ip: ip_guard,
+            };
             let mut stream = stream;
             if let Some(Ok(bytes)) = stream.next_timeout(30_000).await {
                 if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
@@ -3511,15 +3873,51 @@ impl RendezvousServer {
         });
     }
 
-    async fn handle_listener(&self, stream: WsStream, addr: SocketAddr, key: &str, ws: bool) {
+    async fn handle_listener(
+        &self,
+        stream: WsStream,
+        addr: SocketAddr,
+        key: &str,
+        ws: bool,
+        admission: &Arc<Admission>,
+    ) {
         log::debug!("Tcp connection from {:?}, ws: {}", addr, ws);
+        let kind = if ws { "ws" } else { "tcp" };
+        let connection = match admission.try_connection() {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, kind);
+                return;
+            }
+        };
+        let ip = match admission.try_ip(try_into_v4(addr).ip()) {
+            Ok(guard) => guard,
+            Err(reason) => {
+                log_admission_rejection(reason, addr, kind);
+                return;
+            }
+        };
         metrics::METRICS.hbbs.connections_total.inc();
         let active = metrics::METRICS.hbbs.active_connections.guard();
         let mut rs = self.clone();
         let key = key.to_owned();
+        let admission = admission.clone();
         tokio::spawn(async move {
             let _active = active;
-            allow_err!(rs.handle_listener_inner(stream, addr, &key, ws).await);
+            allow_err!(
+                rs.handle_listener_inner(
+                    stream,
+                    addr,
+                    &key,
+                    ws,
+                    admission,
+                    ConnectionAdmission {
+                        _connection: connection,
+                        _ip: ip,
+                    },
+                )
+                .await
+            );
         });
     }
 
@@ -3530,6 +3928,8 @@ impl RendezvousServer {
         mut addr: SocketAddr,
         key: &str,
         ws: bool,
+        admission: Arc<Admission>,
+        admission_guards: ConnectionAdmission,
     ) -> ResultType<()> {
         let mut sink: Option<SharedSink>;
         let connection_sink: Option<Weak<Mutex<Sink>>>;
@@ -3547,6 +3947,24 @@ impl RendezvousServer {
                 crate::common::WS_HANDSHAKE_TIMEOUT_MS,
             )
             .await?;
+            // Hand the per-IP reservation to the identity the proxy resolved,
+            // releasing the socket reservation first so the connection is
+            // never counted twice.
+            let ConnectionAdmission {
+                _connection: connection,
+                _ip: ip,
+            } = admission_guards;
+            let ip = match transfer_ip_reservation(&admission, ip, try_into_v4(addr).ip()) {
+                Ok(guard) => guard,
+                Err(reason) => {
+                    log_admission_rejection(reason, addr, "ws");
+                    return Ok(());
+                }
+            };
+            let _admission = ConnectionAdmission {
+                _connection: connection,
+                _ip: ip,
+            };
             let (a, mut b) = ws_stream.split();
             sink = Some(Arc::new(Mutex::new(Sink::Wss(SafeWsSink {
                 sink: a,
@@ -3600,6 +4018,7 @@ impl RendezvousServer {
             }
             self.remove_ws_route(addr, &tx).await;
         } else {
+            let _admission = admission_guards;
             let (a, mut b) = Framed::new(stream, control_codec(self.max_message)).split();
             sink = Some(Arc::new(Mutex::new(Sink::Tss(SafeTcpStreamSink {
                 sink: a,
@@ -4049,7 +4468,7 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
     log::debug!("check_relay_servers");
     let rs = std::mem::take(&mut *rs.lock().await);
     if !rs.is_empty() {
-        tx.send(Data::RelayServers(rs0, rs)).ok();
+        let _ = tx.send(Data::RelayServers(rs0, rs)).await;
     }
 }
 
@@ -4137,6 +4556,18 @@ mod tests {
     /// switches (MUST_LOGIN), so a parallel test could observe another test's
     /// temporary value.
     static TEST_SERIAL: Lazy<Arc<Mutex<()>>> = Lazy::new(|| Arc::new(Mutex::new(())));
+
+    /// Fresh admission state and the guards one accepted test socket carries,
+    /// so direct `handle_listener_inner` calls do not touch the process-wide
+    /// admission shared with other tests.
+    fn test_connection_admission(addr: SocketAddr) -> (Arc<Admission>, ConnectionAdmission) {
+        let admission = Arc::new(Admission::new(AdmissionLimits::default()));
+        let guards = ConnectionAdmission {
+            _connection: admission.try_connection().unwrap(),
+            _ip: admission.try_ip(try_into_v4(addr).ip()).unwrap(),
+        };
+        (admission, guards)
+    }
 
     #[test]
     fn peer_status_maps_markers_to_wire_values() {
@@ -4286,7 +4717,7 @@ mod tests {
 
     struct TestServer {
         server: RendezvousServer,
-        rx: mpsc::UnboundedReceiver<Data>,
+        rx: mpsc::Receiver<Data>,
         db_path: PathBuf,
         policy: Arc<FakePolicy>,
         _serial: hbb_common::tokio::sync::OwnedMutexGuard<()>,
@@ -4306,7 +4737,7 @@ mod tests {
             uuid::Uuid::new_v4()
         ));
         let db = Database::new(db_path.to_str().unwrap()).await.unwrap();
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(16);
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
         let (_, sk) = sign::KeyPair::generate().unwrap().into_tuple();
         let policy = Arc::new(FakePolicy::unmanaged());
@@ -4968,7 +5399,7 @@ mod tests {
     /// Send a RequestRelay over TCP and report whether it was forwarded.
     async fn relay_request(
         server: &mut RendezvousServer,
-        rx: &mut mpsc::UnboundedReceiver<Data>,
+        rx: &mut mpsc::Receiver<Data>,
         id: &str,
         addr: SocketAddr,
     ) -> bool {
@@ -4979,7 +5410,7 @@ mod tests {
     /// controller's sink; report whether it was forwarded to the target.
     async fn relay_request_with(
         server: &mut RendezvousServer,
-        rx: &mut mpsc::UnboundedReceiver<Data>,
+        rx: &mut mpsc::Receiver<Data>,
         id: &str,
         uuid: &str,
         addr: SocketAddr,
@@ -4990,7 +5421,7 @@ mod tests {
 
     async fn relay_request_with_switch(
         server: &mut RendezvousServer,
-        rx: &mut mpsc::UnboundedReceiver<Data>,
+        rx: &mut mpsc::Receiver<Data>,
         id: &str,
         uuid: &str,
         addr: SocketAddr,
@@ -5560,6 +5991,7 @@ mod tests {
         {
             InsertPeerOutcome::Inserted(guid) => guid,
             InsertPeerOutcome::IdExists => panic!("fresh database already has the id"),
+            InsertPeerOutcome::Full => panic!("unbounded insert reported a full table"),
         };
         // The deployment was already consumed; a resurrection must not get a
         // second consult.
@@ -7118,8 +7550,9 @@ mod tests {
         let mut task_server = server.clone();
         let task = tokio::spawn(async move {
             let (socket, addr) = listener.accept().await.unwrap();
+            let (admission, guards) = test_connection_admission(addr);
             task_server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true, admission, guards)
                 .await
                 .unwrap();
         });
@@ -7203,8 +7636,9 @@ mod tests {
         let mut task_server = server.clone();
         let task = tokio::spawn(async move {
             let (socket, addr) = listener.accept().await.unwrap();
+            let (admission, guards) = test_connection_admission(addr);
             task_server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true, admission, guards)
                 .await
                 .unwrap();
         });
@@ -7383,8 +7817,9 @@ mod tests {
         let mut task_server = server.clone();
         let task = tokio::spawn(async move {
             let (socket, addr) = listener.accept().await.unwrap();
+            let (admission, guards) = test_connection_admission(addr);
             task_server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true)
+                .handle_listener_inner(WsStream::Tcp(socket), addr, "", true, admission, guards)
                 .await
                 .unwrap();
         });
@@ -7545,9 +7980,17 @@ mod tests {
             .await
             .unwrap();
         let (socket, addr) = listener.accept().await.unwrap();
+        let (admission, guards) = test_connection_admission(addr);
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", false)
+                .handle_listener_inner(
+                    WsStream::Tcp(socket),
+                    addr,
+                    "server-key",
+                    false,
+                    admission,
+                    guards,
+                )
                 .await
                 .unwrap();
         });
@@ -7625,9 +8068,17 @@ mod tests {
             .await
             .unwrap();
         let (socket, addr) = listener.accept().await.unwrap();
+        let (admission, guards) = test_connection_admission(addr);
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", false)
+                .handle_listener_inner(
+                    WsStream::Tcp(socket),
+                    addr,
+                    "server-key",
+                    false,
+                    admission,
+                    guards,
+                )
                 .await
                 .unwrap();
         });
@@ -7944,9 +8395,17 @@ mod tests {
             .unwrap();
         let client_port = client.local_addr().unwrap().port();
         let (socket, addr) = listener.accept().await.unwrap();
+        let (admission, guards) = test_connection_admission(addr);
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", true)
+                .handle_listener_inner(
+                    WsStream::Tcp(socket),
+                    addr,
+                    "server-key",
+                    true,
+                    admission,
+                    guards,
+                )
                 .await
                 .unwrap();
         });
@@ -7991,9 +8450,17 @@ mod tests {
             .unwrap();
         let client_port = client.local_addr().unwrap().port();
         let (socket, addr) = listener.accept().await.unwrap();
+        let (admission, guards) = test_connection_admission(addr);
         let task = tokio::spawn(async move {
             server
-                .handle_listener_inner(WsStream::Tcp(socket), addr, "server-key", true)
+                .handle_listener_inner(
+                    WsStream::Tcp(socket),
+                    addr,
+                    "server-key",
+                    true,
+                    admission,
+                    guards,
+                )
                 .await
                 .unwrap();
         });
@@ -8150,7 +8617,13 @@ mod tests {
             // Exercise the non-management path of the NAT helper with loopback
             // sockets, independent of external network availability.
             let addr = "192.0.2.1:12345".parse().unwrap();
-            server.handle_listener2(socket, addr).await;
+            server
+                .handle_listener2(
+                    socket,
+                    addr,
+                    &Arc::new(Admission::new(AdmissionLimits::default())),
+                )
+                .await;
             let mut client = FramedStream::from(client, addr);
 
             let mut request = RendezvousMessage::new();
@@ -8182,10 +8655,99 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// The loopback admin CLI on the NAT port keeps working even when the
+    /// admission caps are exhausted.
+    #[tokio::test]
+    async fn nat_helper_loopback_admin_is_exempt_from_admission() {
+        let path = temp_db_path("nat-admin-exempt");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_connections: 1,
+            max_connections_per_ip: 1,
+        }));
+        // Fill the only slots with another connection.
+        let _connection = admission.try_connection().unwrap();
+        let _ip = admission.try_ip(admission_ip("198.51.100.9")).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        assert!(peer_addr.ip().is_loopback());
+        server.handle_listener2(socket, peer_addr, &admission).await;
+        client.write_all(b"h\n").await.unwrap();
+        let mut buf = [0u8; 4096];
+        let n = timeout(2000, client.read(&mut buf)).await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&buf[..n]).contains("limits"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The same NAT helper path from a non-loopback source is refused at the
+    /// cap: the socket is closed without spawning a task.
+    #[tokio::test]
+    async fn nat_helper_non_loopback_path_is_refused_when_admission_is_full() {
+        let path = temp_db_path("nat-admin-refused");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_connections: 1,
+            max_connections_per_ip: 1,
+        }));
+        let _connection = admission.try_connection().unwrap();
+        let _ip = admission.try_ip(admission_ip("198.51.100.9")).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let (socket, _) = listener.accept().await.unwrap();
+        let source: SocketAddr = "192.0.2.1:12345".parse().unwrap();
+        server.handle_listener2(socket, source, &admission).await;
+        let _ = client.write_all(b"h\n").await;
+        let mut buf = [0u8; 64];
+        match timeout(2000, client.read(&mut buf)).await {
+            Ok(Ok(n)) => assert_eq!(n, 0, "a refused connection must be closed"),
+            // A reset is an equally closed socket.
+            Ok(Err(_)) | Err(_) => {}
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A WS connection over the cap is closed before its upgrade starts: the
+    /// reservation is taken on the accept path, not inside the handshake.
+    #[tokio::test]
+    async fn ws_listener_admission_rejects_before_the_upgrade() {
+        let path = temp_db_path("ws-admission-reject");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, _rx) = test_server(db).await;
+        let admission = Arc::new(Admission::new(AdmissionLimits {
+            max_connections: 1,
+            max_connections_per_ip: 1,
+        }));
+        let _connection = admission.try_connection().unwrap();
+        let _ip = admission.try_ip(admission_ip("198.51.100.9")).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        server
+            .handle_listener(WsStream::Tcp(socket), peer_addr, "", true, &admission)
+            .await;
+        let _ = client
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await;
+        let mut buf = [0u8; 64];
+        match timeout(2000, client.read(&mut buf)).await {
+            Ok(Ok(n)) => assert_eq!(n, 0, "a refused connection must be closed"),
+            Ok(Err(_)) | Err(_) => {}
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
     async fn test_server(db: Database) -> (RendezvousServer, Receiver) {
         test_server_with_registration_limit(db, DEFAULT_MAX_CONCURRENT_REGISTRATIONS).await
     }
-
     async fn test_server_with_registration_limit(
         db: Database,
         limit: usize,
@@ -8205,7 +8767,7 @@ mod tests {
         ip_block_max_burst: u32,
         ip_block_max_ids: usize,
     ) -> (RendezvousServer, Receiver) {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(16);
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
         let server = RendezvousServer {
             tcp_punch: Default::default(),
@@ -10568,7 +11130,7 @@ mod tests {
         let path = temp_db_path("io-loop-unspecified");
         let db = Database::new(path.to_str().unwrap()).await.unwrap();
         let (server, _) = test_server(db).await;
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(16);
         let socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
         let mut listener = listen_ws("", 0).await.unwrap();
         let mut loop_server = server.clone();
@@ -10593,6 +11155,7 @@ mod tests {
             ..Default::default()
         });
         tx.send(Data::Msg(must_not_arrive.into(), unspecified))
+            .await
             .unwrap();
         assert!(
             timeout(300, witness.recv_from(&mut buf)).await.is_err(),
@@ -10605,7 +11168,9 @@ mod tests {
             ..Default::default()
         });
         let expected = control.write_to_bytes().unwrap();
-        tx.send(Data::Msg(control.into(), witness_addr)).unwrap();
+        tx.send(Data::Msg(control.into(), witness_addr))
+            .await
+            .unwrap();
         let (n, _) = timeout(5000, witness.recv_from(&mut buf))
             .await
             .expect("the control message must be delivered")
@@ -11217,5 +11782,174 @@ mod tests {
         );
         hbb_common::tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(pm.get_in_memory("987654322").await.is_some());
+    }
+
+    // ---- Admission, bounded control queue and sink bounds ----
+
+    fn admission_ip(value: &str) -> IpAddr {
+        value.parse().unwrap()
+    }
+
+    fn admission_limits(connections: usize, per_ip: usize) -> AdmissionLimits {
+        AdmissionLimits {
+            max_connections: connections,
+            max_connections_per_ip: per_ip,
+        }
+    }
+
+    #[test]
+    fn admission_limit_never_turns_an_explicit_value_into_the_default() {
+        assert_eq!(admission_limit("X", None, 7).unwrap(), 7);
+        assert_eq!(admission_limit("X", Some("".into()), 7).unwrap(), 7);
+        assert_eq!(admission_limit("X", Some(" 3 ".into()), 7).unwrap(), 3);
+        for raw in ["0", "-1", "abc", "1.5"] {
+            assert!(
+                admission_limit("X", Some(raw.into()), 7).is_err(),
+                "{raw} must abort startup"
+            );
+        }
+    }
+
+    #[test]
+    fn connection_cap_enforced_at_n_and_n_plus_one() {
+        let admission = Arc::new(Admission::new(admission_limits(2, 100)));
+        let first = admission.try_connection().unwrap();
+        let second = admission.try_connection().unwrap();
+        assert_eq!(admission.try_connection().err(), Some("connection cap"));
+        drop(first);
+        let third = admission.try_connection().unwrap();
+        assert_eq!(admission.snapshot().connections, 2);
+        drop((second, third));
+        assert_eq!(admission.snapshot().connections, 0);
+    }
+
+    #[test]
+    fn per_ip_cap_enforced_and_released() {
+        let admission = Arc::new(Admission::new(admission_limits(100, 2)));
+        let a = admission_ip("198.51.100.1");
+        let b = admission_ip("198.51.100.2");
+        let a1 = admission.try_ip(a).unwrap();
+        let a2 = admission.try_ip(a).unwrap();
+        assert_eq!(admission.try_ip(a).err(), Some("per-ip connection cap"));
+        let b1 = admission.try_ip(b).unwrap();
+        assert_eq!(admission.snapshot().per_ip, vec![(a, 2), (b, 1)]);
+        drop(a1);
+        drop(a2);
+        // The other source is unaffected by A's disconnect.
+        assert_eq!(admission.snapshot().per_ip, vec![(b, 1)]);
+        let a3 = admission.try_ip(a).unwrap();
+        drop((a3, b1));
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    #[test]
+    fn ip_reservation_transfer_never_double_counts() {
+        let admission = Arc::new(Admission::new(admission_limits(100, 1)));
+        let socket_ip = admission_ip("127.0.0.1");
+        let client_ip = admission_ip("203.0.113.30");
+        let guard = admission.try_ip(socket_ip).unwrap();
+        let guard = transfer_ip_reservation(&admission, guard, client_ip).unwrap();
+        // The socket-IP reservation is gone, not merely added to.
+        assert_eq!(admission.snapshot().per_ip, vec![(client_ip, 1)]);
+
+        // A failed transfer has already released the old reservation, so the
+        // caller rejects the connection instead of leaving it mischarged.
+        let other_ip = admission_ip("198.51.100.30");
+        let blocker = admission.try_ip(other_ip).unwrap();
+        assert_eq!(
+            transfer_ip_reservation(&admission, guard, other_ip).err(),
+            Some("per-ip connection cap")
+        );
+        assert_eq!(admission.snapshot().per_ip, vec![(other_ip, 1)]);
+        drop(blocker);
+        assert!(admission.snapshot().per_ip.is_empty());
+    }
+
+    #[tokio::test]
+    async fn reservations_release_when_a_connection_task_ends() {
+        let admission = Arc::new(Admission::new(admission_limits(1, 1)));
+        let task_admission = admission.clone();
+        let task = tokio::spawn(async move {
+            let _connection = task_admission.try_connection().unwrap();
+            let _ip = task_admission.try_ip(admission_ip("198.51.100.4")).unwrap();
+            std::future::pending::<()>().await;
+        });
+        for _ in 0..1000 {
+            if admission.snapshot().connections == 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(admission.snapshot().connections, 1);
+        assert_eq!(admission.snapshot().per_ip.len(), 1);
+        task.abort();
+        assert!(task.await.is_err());
+        let snapshot = admission.snapshot();
+        assert_eq!(snapshot.connections, 0);
+        assert!(snapshot.per_ip.is_empty());
+        // Capacity is usable again.
+        assert!(admission.try_connection().is_ok());
+    }
+
+    #[tokio::test]
+    async fn bounded_control_queue_drops_instead_of_growing() {
+        let (tx, mut rx) = mpsc::channel::<Data>(1);
+        let msg = || Data::RelayServers0("relay".to_owned());
+        tx.try_send(msg()).unwrap();
+        assert!(matches!(
+            tx.try_send(msg()),
+            Err(mpsc::error::TrySendError::Full(_))
+        ));
+        // Draining one slot admits exactly one more; the queue never exceeds
+        // its bound.
+        assert!(rx.recv().await.is_some());
+        tx.try_send(msg()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn consumer_send_path_counts_drops_at_the_bound() {
+        let path = temp_db_path("admission-drop");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, mut rx) = test_server(db).await;
+        let before = DATA_DROPS.total();
+        // Fill the bounded queue.
+        let capacity = server.tx.max_capacity();
+        for _ in 0..capacity {
+            server
+                .tx
+                .try_send(Data::RelayServers0("relay".to_owned()))
+                .unwrap();
+        }
+        server.try_send_data(Data::RelayServers0("dropped".to_owned()));
+        assert_eq!(DATA_DROPS.total(), before + 1);
+        while rx.try_recv().is_ok() {}
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn connection_task_send_applies_backpressure_instead_of_dropping() {
+        let path = temp_db_path("admission-backpressure");
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+        let (server, mut rx) = test_server(db).await;
+        let capacity = server.tx.max_capacity();
+        for _ in 0..capacity {
+            server
+                .tx
+                .try_send(Data::RelayServers0("relay".to_owned()))
+                .unwrap();
+        }
+        let sender_server = server.clone();
+        let sender = tokio::spawn(async move {
+            sender_server
+                .send_data(Data::RelayServers0("late".to_owned()))
+                .await
+        });
+        // The send is waiting on the full queue, not dropped.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!sender.is_finished());
+        assert!(rx.recv().await.is_some());
+        sender.await.unwrap();
+        assert!(rx.recv().await.is_some());
+        let _ = std::fs::remove_file(path);
     }
 }
