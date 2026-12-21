@@ -3,6 +3,7 @@ package service
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -150,8 +151,11 @@ func ValidateBackupPassword(password string) error {
 // construct the same request without mutating globals.
 type BackupRequest struct {
 	Writer io.Writer
-	Paths  BackupPaths
-	DB     *gorm.DB
+	// Context bounds the export: a canceled request stops the work instead of
+	// generating an archive nobody receives. Nil means no caller cancellation.
+	Context context.Context
+	Paths   BackupPaths
+	DB      *gorm.DB
 	// Config supplies external database connection settings; it is unused for
 	// SQLite deployments.
 	Config      *config.Config
@@ -208,6 +212,11 @@ type BackupExport struct {
 // Prepare performs the fallible work of an export without writing anything to
 // the output. It returns ErrBackupBusy when another export is in progress.
 func (s *BackupService) Prepare(req BackupRequest) (*BackupExport, error) {
+	if req.Context != nil {
+		if err := req.Context.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if err := ValidateBackupPassword(req.Password); err != nil {
 		return nil, err
 	}
@@ -253,13 +262,13 @@ func (s *BackupService) Prepare(req BackupRequest) (*BackupExport, error) {
 		export.external = name
 	} else {
 		destination := filepath.Join(tempDir, "api.sqlite3")
-		if err := snapshotAPIDatabase(req.DB, destination); err != nil {
+		if err := snapshotAPIDatabase(req.Context, req.DB, destination); err != nil {
 			return fail(err)
 		}
 		export.snapshots = append(export.snapshots, backupSnapshot{name: BackupAPIDatabaseName, source: destination, mode: BackupModePrivate})
 	}
 	destination := filepath.Join(tempDir, "native.sqlite3")
-	if err := snapshotNativeDatabase(req.Paths.NativeDBPath, destination); err != nil {
+	if err := snapshotNativeDatabase(req.Context, req.Paths.NativeDBPath, destination); err != nil {
 		return fail(err)
 	}
 	export.snapshots = append(export.snapshots, backupSnapshot{name: BackupNativeDatabaseName, source: destination, mode: BackupModePrivate})
@@ -301,8 +310,13 @@ func (e *BackupExport) Stream(w io.Writer) (BackupResult, error) {
 		out = encryptor
 	}
 	zw := zip.NewWriter(out)
+	ctx := e.req.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	archive := &backupArchive{
 		zw:         zw,
+		ctx:        ctx,
 		created:    e.created,
 		components: make(map[string]bool),
 	}
@@ -349,6 +363,19 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// contextWriter stops a producer once the request context is canceled.
+type contextWriter struct {
+	ctx    context.Context
+	writer io.Writer
+}
+
+func (w *contextWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return w.writer.Write(p)
+}
+
 // BackupFilename is the attachment name: a UTC timestamp and the optional
 // encryption suffix. It carries no user or deployment data.
 func BackupFilename(now time.Time, encrypted bool) string {
@@ -363,45 +390,47 @@ func BackupFilename(now time.Time, encrypted bool) string {
 // entries are written and emitted last.
 type backupArchive struct {
 	zw         *zip.Writer
+	ctx        context.Context
 	created    time.Time
 	entries    []BackupManifestEntry
 	exclusions []BackupExclusion
 	components map[string]bool
 }
 
-// build writes every component in a fixed order and the manifest last.
+// build writes every component in a fixed order and the manifest last. The
+// request context is checked between components: a disconnected client stops
+// the export instead of generating an archive nobody receives.
 func (a *backupArchive) build(export *BackupExport) error {
 	req := export.req
-	if err := a.addRestoreDoc(req.Paths); err != nil {
-		return err
-	}
-	if err := a.addEnvironment(req.Environment); err != nil {
-		return err
-	}
-	if err := a.addConfigFile(req.Paths.ConfigFile); err != nil {
-		return err
+	steps := []func() error{
+		func() error { return a.addRestoreDoc(req.Paths) },
+		func() error { return a.addEnvironment(req.Environment) },
+		func() error { return a.addConfigFile(req.Paths.ConfigFile) },
 	}
 	for _, snapshot := range export.snapshots {
-		if err := a.addFile(snapshot.name, snapshot.source, snapshot.mode); err != nil {
-			return err
-		}
+		snapshot := snapshot
+		steps = append(steps, func() error { return a.addFile(snapshot.name, snapshot.source, snapshot.mode) })
 	}
 	if export.external != "" {
 		engine := backupEngineName(req.Paths.DatabaseEngine)
-		if err := a.addStream(export.external, BackupModePrivate, a.created, func(w io.Writer) error {
-			return backupExternalDump(engine, req.Config, w)
-		}); err != nil {
+		steps = append(steps, func() error {
+			return a.addStream(export.external, BackupModePrivate, a.created, func(w io.Writer) error {
+				return backupExternalDump(engine, req.Config, w)
+			})
+		})
+	}
+	steps = append(steps,
+		func() error { return a.addKeyPair(req.Paths) },
+		func() error { return a.addDataTrees(req.Paths, export.tempDir) },
+		func() error { return a.addDeployment(req.Paths.DeploymentDir) },
+	)
+	for _, step := range steps {
+		if err := a.ctx.Err(); err != nil {
 			return err
 		}
-	}
-	if err := a.addKeyPair(req.Paths); err != nil {
-		return err
-	}
-	if err := a.addDataTrees(req.Paths, export.tempDir); err != nil {
-		return err
-	}
-	if err := a.addDeployment(req.Paths.DeploymentDir); err != nil {
-		return err
+		if err := step(); err != nil {
+			return err
+		}
 	}
 	return a.writeManifest(req)
 }
@@ -424,7 +453,7 @@ func (a *backupArchive) addStream(name string, mode fs.FileMode, modTime time.Ti
 	}
 	hash := sha256.New()
 	entry := &countingWriter{writer: io.MultiWriter(w, hash)}
-	if err := write(entry); err != nil {
+	if err := write(&contextWriter{ctx: a.ctx, writer: entry}); err != nil {
 		return err
 	}
 	manifestEntry := BackupManifestEntry{

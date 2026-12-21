@@ -69,6 +69,54 @@ func TestBackupSpoolWriteLimit(t *testing.T) {
 	spool.Close()
 }
 
+// TestBackupSpoolRemovesStaleDirectories covers an unclean stop: leftover
+// serve-* directories under the owned staging root are removed, while a live
+// spool and everything outside the owned root are untouched.
+func TestBackupSpoolRemovesStaleDirectories(t *testing.T) {
+	apiData := t.TempDir()
+	parent := filepath.Join(apiData, service.BackupStagingDirName)
+	staleArchive := filepath.Join(parent, "serve-stale", "archive-1.zip")
+	if err := os.MkdirAll(filepath.Dir(staleArchive), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staleArchive, []byte("plaintext archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unrelatedFile := filepath.Join(apiData, "keep.txt")
+	if err := os.WriteFile(unrelatedFile, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unrelatedDirFile := filepath.Join(parent, "other-dir", "file")
+	if err := os.MkdirAll(filepath.Dir(unrelatedDirFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unrelatedDirFile, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	live, err := newBackupSpool(apiData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "serve-stale")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale spool survived: %v", err)
+	}
+	second, err := newBackupSpool(apiData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(live.dir); err != nil {
+		t.Fatalf("live spool was removed: %v", err)
+	}
+	for _, kept := range []string{unrelatedFile, unrelatedDirFile} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("unrelated path was touched: %v", err)
+		}
+	}
+	second.Close()
+	live.Close()
+}
+
 // TestBackupSpoolTooLittleSpace is a clear error, never a panic.
 func TestBackupSpoolTooLittleSpace(t *testing.T) {
 	apiData := t.TempDir()

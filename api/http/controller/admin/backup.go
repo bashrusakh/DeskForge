@@ -3,6 +3,7 @@ package admin
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -133,6 +134,7 @@ func (b *Backup) run(c *gin.Context, password string) {
 	// file, so a failure returns the JSON envelope and no partial archive can
 	// ever be delivered.
 	prepared, err := service.AllService.BackupService.Prepare(service.BackupRequest{
+		Context:     c.Request.Context(),
 		Paths:       paths,
 		DB:          global.DB,
 		Config:      &global.Config,
@@ -157,10 +159,12 @@ func (b *Backup) run(c *gin.Context, password string) {
 		}
 		return
 	}
+	// Close is idempotent: the deferred call guarantees the process-wide export
+	// lock is released even if Stream panics and gin.Recovery() swallows it.
+	defer prepared.Close()
 
 	spool, err := newBackupSpool(paths.APIDataDir)
 	if err != nil {
-		prepared.Close()
 		reason = backupAuditReasonUnavailable
 		if global.Logger != nil {
 			global.Logger.Warn(fmt.Sprintf("backup export: %s", err))
@@ -190,6 +194,15 @@ func (b *Backup) run(c *gin.Context, password string) {
 		return
 	}
 
+	size, err := spool.Size()
+	if err != nil {
+		reason = backupAuditReasonExport
+		if global.Logger != nil {
+			global.Logger.Warn(fmt.Sprintf("backup export: %s", err))
+		}
+		response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "BackupUnavailable")
+		return
+	}
 	filename := service.BackupFilename(time.Now(), encrypted)
 	contentType := "application/zip"
 	if encrypted {
@@ -198,10 +211,25 @@ func (b *Backup) run(c *gin.Context, password string) {
 	c.Header("Content-Type", contentType)
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	c.Header("X-DeskForge-Backup-Encrypted", strconv.FormatBool(encrypted))
-	// The archive holds every server secret: no store, and ServeContent adds
-	// Content-Length and Range support for the complete file.
+	c.Header("Content-Length", strconv.FormatInt(size, 10))
+	// The archive holds every server secret and is regenerated per request
+	// (ZIP timestamps, database snapshots), so it is not byte-stable: a plain
+	// copy with an explicit length, never ServeContent. Range or conditional
+	// resume could otherwise stitch bytes of two different archives, or answer
+	// 304 after a full export.
 	c.Header("Cache-Control", "no-store")
-	http.ServeContent(c.Writer, c.Request, filename, time.Now(), spool.file)
+	c.Status(http.StatusOK)
+	if _, err := io.Copy(c.Writer, spool.file); err != nil {
+		if global.Logger != nil {
+			global.Logger.Warn(fmt.Sprintf("backup export: send archive: %s", err))
+		}
+		if c.Request.Context().Err() != nil {
+			reason = backupAuditReasonDisconnect
+		} else {
+			reason = backupAuditReasonExport
+		}
+		return
+	}
 	if c.Request.Context().Err() != nil {
 		reason = backupAuditReasonDisconnect
 	} else {

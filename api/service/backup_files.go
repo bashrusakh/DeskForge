@@ -196,6 +196,9 @@ func (a *backupArchive) addTree(root, prefix string, exclusions *backupWalkExclu
 		return fmt.Errorf("backup: data root %q is not a directory", absRoot)
 	}
 	return backupWalkDir(absRoot, func(current string, entry fs.DirEntry, walkErr error) error {
+		if err := a.ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
 			return fmt.Errorf("backup: walk %q: %w", current, walkErr)
 		}

@@ -4187,7 +4187,7 @@
     "One": "The server could not create the backup. Check the server logs and try again."
   },
   "BackupErrorUnavailable": {
-    "One": "Backup paths are unavailable on this server. Check the deployment configuration."
+    "One": "The server could not create the backup. Check the server logs and available disk space, then try again."
   },
   "BackupErrorNotArchive": {
     "One": "The server did not return a backup archive. Nothing was saved."

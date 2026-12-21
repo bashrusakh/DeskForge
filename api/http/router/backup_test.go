@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -340,6 +341,38 @@ func TestBackupRouteAccess(t *testing.T) {
 				!strings.Contains(row.Context, "entries=") {
 				t.Fatalf("audit context = %q", row.Context)
 			}
+		}
+	})
+
+	t.Run("range and conditional requests get the full archive", func(t *testing.T) {
+		// Each request regenerates a non-byte-stable archive, so a 206, 304 or
+		// resumed body could stitch two different archives together.
+		future := time.Now().Add(time.Hour).UTC().Format(http.TimeFormat)
+		for name, headers := range map[string]map[string]string{
+			"range":             {"Range": "bytes=0-9"},
+			"if-range":          {"Range": "bytes=0-9", "If-Range": `"any-validator"`},
+			"if-modified-since": {"If-Modified-Since": future},
+			"if-none-match":     {"If-None-Match": `"any-validator"`},
+		} {
+			t.Run(name, func(t *testing.T) {
+				recorder := httptest.NewRecorder()
+				request := httptest.NewRequest(http.MethodGet, "/api/admin/backup", nil)
+				request.Header.Set("api-token", fixture.adminRecent)
+				for header, value := range headers {
+					request.Header.Set(header, value)
+				}
+				fixture.router.ServeHTTP(recorder, request)
+				if recorder.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200", recorder.Code)
+				}
+				if got := recorder.Header().Get("Content-Range"); got != "" {
+					t.Fatalf("Content-Range = %q, a partial response was served", got)
+				}
+				if got := recorder.Header().Get("Content-Length"); got != strconv.Itoa(recorder.Body.Len()) {
+					t.Fatalf("Content-Length = %q, body = %d bytes", got, recorder.Body.Len())
+				}
+				assertBackupRouteZip(t, recorder.Body.Bytes())
+			})
 		}
 	})
 

@@ -3,6 +3,7 @@ package service
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -939,6 +940,32 @@ func restoreBackupTestArchive(t *testing.T, archivePath string, paths BackupPath
 		t.Fatalf("restore: %v", err)
 	}
 	return result
+}
+
+// TestBackupStopsWhenContextIsCanceled proves a disconnected client stops the
+// walk instead of generating an archive nobody receives.
+func TestBackupStopsWhenContextIsCanceled(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	previous := backupWalkDir
+	t.Cleanup(func() { backupWalkDir = previous })
+	files := 0
+	backupWalkDir = func(root string, fn fs.WalkDirFunc) error {
+		return filepath.WalkDir(root, func(current string, entry fs.DirEntry, err error) error {
+			if err == nil && !entry.IsDir() {
+				files++
+				if files == 2 {
+					cancel()
+				}
+			}
+			return fn(current, entry, err)
+		})
+	}
+	_, _, err := fixture.export(t, func(request *BackupRequest) { request.Context = ctx })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("export with a canceled context = %v, want context.Canceled", err)
+	}
 }
 
 // TestRestoreKeepsNonUTF8NamesAndArtifactFiles restores into fresh roots and

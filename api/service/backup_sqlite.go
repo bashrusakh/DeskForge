@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -74,20 +75,25 @@ func sqliteSidecars(databasePath string) ([]string, error) {
 
 // snapshotAPIDatabase copies the live API database with VACUUM INTO, which
 // reads one consistent snapshot without blocking ordinary readers, then
-// verifies the copy. db is the API connection (global.DB in production).
-func snapshotAPIDatabase(db *gorm.DB, destination string) error {
+// verifies the copy. db is the API connection (global.DB in production). A
+// canceled context interrupts the statement.
+func snapshotAPIDatabase(ctx context.Context, db *gorm.DB, destination string) error {
 	if db == nil {
 		return errors.New("backup: API database connection is unavailable")
 	}
-	if err := db.Exec("VACUUM INTO ?", destination).Error; err != nil {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := db.WithContext(ctx).Exec("VACUUM INTO ?", destination).Error; err != nil {
 		return fmt.Errorf("backup: snapshot API database: %w", err)
 	}
 	return verifySQLiteSnapshot(destination)
 }
 
 // snapshotNativeDatabase reads the hbbs database through its own connection,
-// never through the API pool, and verifies the copy.
-func snapshotNativeDatabase(source, destination string) error {
+// never through the API pool, and verifies the copy. A canceled context
+// interrupts the statement.
+func snapshotNativeDatabase(ctx context.Context, source, destination string) error {
 	if source == "" {
 		return errors.New("backup: native database path is unavailable")
 	}
@@ -106,7 +112,10 @@ func snapshotNativeDatabase(source, destination string) error {
 		return fmt.Errorf("backup: open native database handle: %w", err)
 	}
 	defer func() { _ = sqlDB.Close() }()
-	if err := db.Exec("VACUUM INTO ?", destination).Error; err != nil {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := db.WithContext(ctx).Exec("VACUUM INTO ?", destination).Error; err != nil {
 		return fmt.Errorf("backup: snapshot native database: %w", err)
 	}
 	return verifySQLiteSnapshot(destination)

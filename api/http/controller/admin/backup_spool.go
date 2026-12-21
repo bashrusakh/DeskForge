@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 
 	"rustdesk-server/api/service"
 )
@@ -32,6 +34,59 @@ type backupSpool struct {
 // backupSpaceAvailable is the free-space probe; tests replace it.
 var backupSpaceAvailable = availableBackupSpace
 
+// backupSpoolDirPrefix names the staging directories this controller owns.
+const backupSpoolDirPrefix = "serve-"
+
+// backupSpoolLive tracks spool directories this process still serves. The
+// export lock is released before a download, so a new export can overlap an
+// older download and must not remove its archive.
+var backupSpoolLive = struct {
+	sync.Mutex
+	dirs map[string]bool
+}{dirs: make(map[string]bool)}
+
+func markBackupSpoolLive(dir string, live bool) {
+	backupSpoolLive.Lock()
+	defer backupSpoolLive.Unlock()
+	if live {
+		backupSpoolLive.dirs[dir] = true
+	} else {
+		delete(backupSpoolLive.dirs, dir)
+	}
+}
+
+func backupSpoolDirLive(dir string) bool {
+	backupSpoolLive.Lock()
+	defer backupSpoolLive.Unlock()
+	return backupSpoolLive.dirs[dir]
+}
+
+// removeStaleBackupSpools deletes leftovers of an unclean stop: only
+// directories under the owned staging root with our prefix that this process
+// does not serve. Anything else is untouched.
+func removeStaleBackupSpools(parent string) error {
+	entries, err := os.ReadDir(parent)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("backup: inspect temporary archive directory: %w", err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), backupSpoolDirPrefix) {
+			continue
+		}
+		candidate := filepath.Join(parent, entry.Name())
+		if backupSpoolDirLive(candidate) {
+			continue
+		}
+		if err := os.RemoveAll(candidate); err != nil {
+			return fmt.Errorf("backup: remove stale temporary archive %s: %w", candidate, err)
+		}
+	}
+	return nil
+}
+
 // newBackupSpool creates the staging file and bounds it by the free space
 // verified on the volume. A lack of space is a clear error, never a panic.
 func newBackupSpool(apiDataDir string) (*backupSpool, error) {
@@ -42,10 +97,14 @@ func newBackupSpool(apiDataDir string) (*backupSpool, error) {
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return nil, fmt.Errorf("backup: prepare temporary archive directory: %w", err)
 	}
-	dir, err := os.MkdirTemp(parent, "serve-")
+	if err := removeStaleBackupSpools(parent); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(parent, backupSpoolDirPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("backup: create temporary archive directory: %w", err)
 	}
+	markBackupSpoolLive(dir, true)
 	spool := &backupSpool{dir: dir, limit: -1}
 	fail := func(err error) (*backupSpool, error) {
 		spool.Close()
@@ -95,6 +154,15 @@ func (s *backupSpool) Seal() error {
 	return nil
 }
 
+// Size reports the sealed archive size.
+func (s *backupSpool) Size() (int64, error) {
+	info, err := s.file.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
 // Close removes the staged archive. It is safe to call more than once.
 func (s *backupSpool) Close() {
 	if s.file != nil {
@@ -102,6 +170,7 @@ func (s *backupSpool) Close() {
 		s.file = nil
 	}
 	if s.dir != "" {
+		markBackupSpoolLive(s.dir, false)
 		_ = os.RemoveAll(s.dir)
 		s.dir = ""
 	}

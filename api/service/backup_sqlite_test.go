@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 )
@@ -25,7 +26,7 @@ func TestSnapshotAPIDatabaseWithActiveWriter(t *testing.T) {
 	}
 
 	destination := filepath.Join(dir, "snapshot.db")
-	if err := snapshotAPIDatabase(db, destination); err != nil {
+	if err := snapshotAPIDatabase(context.Background(), db, destination); err != nil {
 		_ = writer.Rollback()
 		t.Fatalf("snapshot with an active writer: %v", err)
 	}
@@ -66,7 +67,7 @@ func TestSnapshotNativeDatabaseWithActiveWriter(t *testing.T) {
 	}
 
 	destination := filepath.Join(dir, "native-snapshot.db")
-	if err := snapshotNativeDatabase(source, destination); err != nil {
+	if err := snapshotNativeDatabase(context.Background(), source, destination); err != nil {
 		_ = writer.Rollback()
 		t.Fatalf("native snapshot with an active writer: %v", err)
 	}
@@ -103,7 +104,7 @@ func TestSnapshotNativeDatabaseAfterCleanClose(t *testing.T) {
 	}
 
 	destination := filepath.Join(dir, "native-snapshot.db")
-	if err := snapshotNativeDatabase(source, destination); err != nil {
+	if err := snapshotNativeDatabase(context.Background(), source, destination); err != nil {
 		t.Fatalf("native snapshot after a clean close: %v", err)
 	}
 	snapshot := openBackupTestDB(t, destination)
