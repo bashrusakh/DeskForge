@@ -25,6 +25,11 @@ func TestIDRelayEndpointValidatorsAgree(t *testing.T) {
 		{"ipv6 bare", "2001:db8::1", true},
 		{"ipv6 loopback", "::1", true},
 		{"ipv6 embedded ipv4", "::ffff:1.2.3.4", true},
+		// Not a valid literal, so the native dialer reads it as [addr]:port.
+		{"ipv6 unbracketed port", "fd00::1:21116", true},
+		{"ipv6 loopback unbracketed port", "::1:21116", true},
+		// A valid literal stays one address: the zero group is not port 0.
+		{"ipv6 zero group", "fd00::1:0", true},
 		{"port upper bound", "[2001:db8::1]:65535", true},
 		{"port leading zero", "id.example.com:080", true},
 
@@ -50,10 +55,10 @@ func TestIDRelayEndpointValidatorsAgree(t *testing.T) {
 		{"zoned ipv6 bare port", "fe80::1%eth0:21116", false},
 		{"zoned ipv6 bare encoded port", "fe80::1%25eth0:21116", false},
 
-		// An unbracketed IPv6 with an apparent port is never host:port; see
+		// A non-literal unbracketed IPv6:port still needs a usable port; see
 		// validateEndpointAddress.
-		{"ipv6 apparent port", "fd00::1:21116", false},
-		{"ipv6 loopback apparent port", "::1:21116", false},
+		{"ipv6 unbracketed port too large", "fd00::1:65536", false},
+		{"ipv6 unbracketed port not numeric", "fd00::1:http", false},
 
 		// A sign is not part of a decimal port.
 		{"host signed port", "host:+80", false},

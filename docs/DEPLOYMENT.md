@@ -120,9 +120,11 @@ ID and relay addresses (`RUSTDESK_API_RUSTDESK_ID_SERVER`,
 accept `host` or `host:port`. Omit the port when it is the default: 21116 for
 the ID server and 21117 for the relay; write `host:port` only for a
 non-default port. IPv6 is accepted bare, and the client appends the default
-port; when a port is given, bracket the address as `[addr]:port`. A bracketed
-address without a port, an empty port (`host:`) and zone identifiers
-(`%eth0`) are rejected.
+port. When a port is given, prefer `[addr]:port`: the browser/WebSocket client
+requires the brackets. An unbracketed `IPv6:port` is accepted for
+native-client compatibility. For stored ID or relay product overrides, a
+bracketed address without a port, an empty port (`host:`) and zone identifiers
+(`%eth0`) are rejected; environment values are not re-validated at startup.
 
 Upgrade note: a stored ID or relay product override in a now-rejected form
 (`host:`, `[v6]` without a port, or a zoned IPv6 address) fails API startup
