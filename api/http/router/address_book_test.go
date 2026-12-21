@@ -218,3 +218,148 @@ func TestModernAddressBooksWithObsoleteConfiguration(t *testing.T) {
 		}
 	}
 }
+
+// TestPeerUpdateNeverSilentlyDropsStockClientFields pins PUT
+// /ab/peer/update against the stock RustDesk 1.5.5 client
+// (flutter/lib/models/ab_model.dart). The client sends "id" plus a subset of
+// username, hostname, platform, alias, tags, password, hash and note; the
+// address book can store every one of those except note. A request must
+// therefore either persist every field it sent or fail explicitly naming the
+// fields it cannot store - never discard data and answer an empty 200.
+func TestPeerUpdateNeverSilentlyDropsStockClientFields(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "peer-update.sqlite")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.AddressBook{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := &model.User{Username: "owner", GroupId: 1, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	entry := &model.AddressBook{UserId: owner.Id, Id: "peer-id", Alias: "original", Tags: custom_types.AutoJson([]byte("[]"))}
+	if err := db.Create(entry).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	oldDB, oldServices, oldConfig, oldJWT := service.DB, service.AllService, service.Config, service.Jwt
+	oldGlobalConfig, oldGlobalJWT, oldLogger, oldLocalizer := global.Config, global.Jwt, global.Logger, global.Localizer
+	t.Cleanup(func() {
+		service.DB, service.AllService, service.Config, service.Jwt = oldDB, oldServices, oldConfig, oldJWT
+		global.Config, global.Jwt, global.Logger, global.Localizer = oldGlobalConfig, oldGlobalJWT, oldLogger, oldLocalizer
+	})
+	global.Config = config.Config{}
+	global.Jwt = jwt.NewJwt("peer-update-route-test", time.Hour)
+	global.Logger = apilogger.Discard()
+	bundle := i18n.NewBundle(language.English)
+	if err := bundle.AddMessages(language.English,
+		&i18n.Message{ID: "NoAccess", Other: "No access"},
+		&i18n.Message{ID: "ParamsError", Other: "Invalid parameters"},
+		&i18n.Message{ID: "ItemNotFound", Other: "Item not found"},
+		&i18n.Message{ID: "OperationFailed", Other: "Operation failed"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
+	service.DB, service.Config, service.Jwt = db, &global.Config, global.Jwt
+	service.AllService = &service.Service{
+		UserService:        &service.UserService{},
+		AddressBookService: &service.AddressBookService{},
+	}
+	token := global.Jwt.GenerateToken(owner.Id)
+	if err := db.Create(&model.UserToken{UserId: owner.Id, Token: token, ExpiredAt: time.Now().Add(time.Hour).Unix()}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir("../..")
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	ApiInit(engine)
+	guid := fmt.Sprintf("%d-%d-0", owner.GroupId, owner.Id)
+	update := func(body string) (int, string) {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPut, "/api/ab/peer/update/"+guid, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+token)
+		engine.ServeHTTP(recorder, request)
+		return recorder.Code, recorder.Body.String()
+	}
+	reload := func() model.AddressBook {
+		t.Helper()
+		var stored model.AddressBook
+		if err := db.First(&stored, entry.RowId).Error; err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+
+	// One request carrying every field the stock client sends here.
+	status, body := update(`{"id":"peer-id","username":"client-user","hostname":"client-host","platform":"Windows","alias":"client-alias","tags":["tag-a","tag-b"],"hash":"personal-hash","password":"shared-password"}`)
+	if status != http.StatusOK {
+		t.Errorf("supported update: status = %d, want 200; body=%q", status, body)
+	}
+	stored := reload()
+	const sentFields = 7
+	persisted := 0
+	for field, tc := range map[string]struct{ stored, want string }{
+		"username": {stored.Username, "client-user"},
+		"hostname": {stored.Hostname, "client-host"},
+		"platform": {stored.Platform, "Windows"},
+		"alias":    {stored.Alias, "client-alias"},
+	} {
+		if tc.stored != tc.want {
+			t.Errorf("%s sent by the stock client = %q, want %q", field, tc.stored, tc.want)
+			continue
+		}
+		persisted++
+	}
+	if string(stored.Tags) == `["tag-a","tag-b"]` {
+		persisted++
+	} else {
+		t.Errorf("tags sent by the stock client = %q, want [\"tag-a\",\"tag-b\"]", stored.Tags)
+	}
+	for column, tc := range map[string]struct{ stored, want string }{
+		"hash":     {stored.Hash, "personal-hash"},
+		"password": {stored.Password, "shared-password"},
+	} {
+		plain, err := utils.DecryptSecret(tc.stored)
+		if err != nil || plain != tc.want {
+			t.Errorf("%s sent by the stock client did not round-trip through authenticated storage", column)
+			continue
+		}
+		persisted++
+	}
+	if persisted != sentFields {
+		t.Errorf("persisted %d of %d fields sent by the stock client", persisted, sentFields)
+	}
+
+	// note has no address book column and online is not client-settable: both
+	// must be rejected by name, not dropped.
+	status, body = update(`{"id":"peer-id","note":"client-note","online":true}`)
+	if status != http.StatusBadRequest {
+		t.Errorf("unsupported note: status = %d, want 400; body=%q", status, body)
+	}
+	for _, field := range []string{"note", "online"} {
+		if !strings.Contains(body, field) {
+			t.Errorf("unsupported field %q is not named in the rejection: %q", field, body)
+		}
+	}
+
+	// A rejected request must not apply the fields it could store.
+	status, body = update(`{"id":"peer-id","alias":"must-not-apply","note":"client-note"}`)
+	if status != http.StatusBadRequest {
+		t.Errorf("mixed update: status = %d, want 400; body=%q", status, body)
+	}
+	if stored = reload(); stored.Alias != "client-alias" {
+		t.Errorf("rejected request was partially applied: alias = %q", stored.Alias)
+	}
+}

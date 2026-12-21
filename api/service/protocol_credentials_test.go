@@ -46,6 +46,8 @@ func TestProtocolCredentialServiceWrites(t *testing.T) {
 	for _, data := range []map[string]interface{}{
 		{"password": 42, "alias": "rejected"},
 		{"hash": nil, "alias": "rejected"},
+		{"username": 42, "alias": "rejected"},
+		{"tags": "not-json", "alias": "rejected"},
 		{"Password": "bypass"},
 	} {
 		if err := svc.UpdateByMap(ab, data); err == nil {

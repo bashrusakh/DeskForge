@@ -257,8 +257,18 @@ func (s *AddressBookService) UpdateByMap(u *model.AddressBook, data map[string]i
 				return err
 			}
 			updates[key] = encrypted
-		case "alias", "tags":
-			updates[key] = value
+		case "username", "hostname", "platform", "alias":
+			text, ok := value.(string)
+			if !ok {
+				return gorm.ErrInvalidData
+			}
+			updates[key] = text
+		case "tags":
+			encoded, ok := value.([]byte)
+			if !ok {
+				return gorm.ErrInvalidData
+			}
+			updates[key] = encoded
 		default:
 			return gorm.ErrInvalidData
 		}
