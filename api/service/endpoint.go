@@ -18,6 +18,17 @@ import (
 // native config path never decodes. The sole getaddrinfo-resolvable form,
 // unbracketed fe80::1%eth0:21116, is not a well-defined host:port value (the
 // client's split_host_port cannot parse it) and was never accepted here.
+//
+// Unbracketed IPv6 with an apparent port can never act as host:port, so such
+// values are deliberately not reinterpreted. The native client decides with
+// is_ipv6_str: a recognized literal (fd00::1:8080) is bracketed whole by
+// check_port, making the apparent port part of the address. fd00::1:21116 is
+// rejected: it is not a valid IPv6 literal (five-digit group), and
+// net.SplitHostPort sees too many colons.
+//
+// [IPv4]:port is accepted for historical compatibility: the bracketed host is
+// a valid IP literal, though the native resolver cannot use a bracketed IPv4
+// address.
 var (
 	errEndpointInvalid = errors.New("invalid endpoint")
 	errEndpointPort    = errors.New("invalid endpoint port")

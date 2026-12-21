@@ -12,11 +12,15 @@ func TestIDRelayEndpointValidatorsAgree(t *testing.T) {
 		value string
 		valid bool
 	}{
-		// Both validators accepted these before the unification.
+		// Both validators accept these now; product settings previously
+		// rejected the IPv4-embedded form ::ffff:1.2.3.4.
 		{"host", "id.example.com", true},
 		{"host port", "id.example.com:21116", true},
 		{"ipv4", "1.2.3.4", true},
 		{"ipv4 port", "1.2.3.4:21116", true},
+		// Historical IP-literal acceptance: the bracketed host is a valid
+		// IPv4 address, though the native resolver cannot use it.
+		{"bracketed ipv4 port", "[1.2.3.4]:21116", true},
 		{"ipv6 port", "[2001:db8::1]:21116", true},
 		{"ipv6 bare", "2001:db8::1", true},
 		{"ipv6 loopback", "::1", true},
@@ -45,6 +49,14 @@ func TestIDRelayEndpointValidatorsAgree(t *testing.T) {
 		{"zoned ipv6 encoded", "[fe80::1%25eth0]", false},
 		{"zoned ipv6 bare port", "fe80::1%eth0:21116", false},
 		{"zoned ipv6 bare encoded port", "fe80::1%25eth0:21116", false},
+
+		// An unbracketed IPv6 with an apparent port is never host:port; see
+		// validateEndpointAddress.
+		{"ipv6 apparent port", "fd00::1:21116", false},
+		{"ipv6 loopback apparent port", "::1:21116", false},
+
+		// A sign is not part of a decimal port.
+		{"host signed port", "host:+80", false},
 
 		// Other malformed values both reject.
 		{"scheme", "http://id.example.com", false},
