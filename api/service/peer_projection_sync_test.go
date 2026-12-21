@@ -8,11 +8,17 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"rustdesk-server/api/model"
 )
@@ -480,7 +486,7 @@ func TestSyncPeerProjectionAcceptsTheBoundedRegistrationKey(t *testing.T) {
 	}
 	mustCreatePeer(t, db, peer)
 
-	listResponse := `{"total":0,"online":0,"offset":0,"limit":500,"items":[]}`
+	listResponse := `{"offset":0,"limit":500,"items":[]}`
 	getResponse := fmt.Sprintf(
 		`{"guid":%q,"id":"100","uuid":%q,"pk":%q,"status":0,"online":true,"created_at":0,"last_seen":0}`,
 		guid, projectionHexUuid(87), strings.Repeat("ab", 32),
@@ -492,7 +498,7 @@ func TestSyncPeerProjectionAcceptsTheBoundedRegistrationKey(t *testing.T) {
 	if report.Gone != 0 {
 		t.Fatalf("report = %+v, want the live registration kept", report)
 	}
-	assertWireCommand(t, commands, "peer-list 0 500")
+	assertWireCommand(t, commands, "peer-list-lean 0 500")
 	assertWireCommand(t, commands, "peer-get guid "+guid)
 	if got := loadPeer(t, db, peer.RowId); got.MatchState != model.PeerMatchStateMatched {
 		t.Fatalf("row marked gone after a bounded peer-get answer: %+v", got)
@@ -680,11 +686,12 @@ func TestSyncPeerProjectionRetriesConcurrentInsert(t *testing.T) {
 	db := newPeerProjectionDB(t)
 	registration := PeerRegistration{Guid: projectionGuid(0x6b), Id: "100", Uuid: projectionHexUuid(71)}
 	// Simulate a concurrent writer that inserts the same unique GUID after
-	// this sync's lookup missed it but before its own insert: the first
-	// create must fail and the update must be retried.
+	// this sync's table pass read its page but before its own insert: the
+	// first create must fail on the unique GUID and the update must be retried
+	// against the conflicting row.
 	fired := false
 	if err := db.Callback().Query().After("gorm:query").Register("test:simulate_concurrent_insert", func(tx *gorm.DB) {
-		if fired || !strings.Contains(tx.Statement.SQL.String(), "WHERE guid = ") {
+		if fired || !strings.Contains(tx.Statement.SQL.String(), "WHERE row_id > ") {
 			return
 		}
 		fired = true
@@ -1092,17 +1099,37 @@ func seedPeerProjection(tb testing.TB, db *gorm.DB, total int) []PeerRegistratio
 	return registrations
 }
 
-// countingRegistrationSource counts the point reads one sync run performs.
+// countingRegistrationSource is a pageable source with point reads. It counts
+// both surfaces so a test can prove how many HBBS commands one sync spent; the
+// sync must use the lean page, never the full one.
 type countingRegistrationSource struct {
 	registrations []PeerRegistration
 	reads         *int
+	leanPages     int
 }
 
-func (c countingRegistrationSource) ListRegistrations() ([]PeerRegistration, error) {
-	return c.registrations, nil
+func (c *countingRegistrationSource) ListRegistrations() ([]PeerRegistration, error) {
+	return nil, errors.New("ListRegistrations must not be called for a pageable source")
 }
 
-func (c countingRegistrationSource) GetRegistration(guid string) (*PeerRegistration, error) {
+func (c *countingRegistrationSource) listRegistrationPage(offset, limit int) (*PeerRegistrationPage, error) {
+	return nil, errors.New("the full page must not be used by the sync")
+}
+
+func (c *countingRegistrationSource) listRegistrationPageLean(offset, limit int) (*PeerRegistrationLeanPage, error) {
+	c.leanPages++
+	end := offset + limit
+	if end > len(c.registrations) {
+		end = len(c.registrations)
+	}
+	items := []PeerRegistration{}
+	if offset < len(c.registrations) {
+		items = c.registrations[offset:end]
+	}
+	return &PeerRegistrationLeanPage{Offset: offset, Limit: limit, Items: items}, nil
+}
+
+func (c *countingRegistrationSource) GetRegistration(guid string) (*PeerRegistration, error) {
 	(*c.reads)++
 	return nil, ErrPeerNotFound
 }
@@ -1146,10 +1173,10 @@ func TestSyncPeerProjectionLargeProjectionOneScan(t *testing.T) {
 	selects := countPeerSelects(t, db)
 	writes := countPeerWrites(t, db)
 	reads := 0
-	report := runPeerSyncAt(t, db, countingRegistrationSource{registrations: registrations, reads: &reads}, testPeerSnapshot)
+	report := runPeerSyncAt(t, db, &countingRegistrationSource{registrations: registrations, reads: &reads}, testPeerSnapshot)
 
 	rows := total + gone
-	wantPages := (rows+peerProjectionBatchSize-1)/peerProjectionBatchSize + 1
+	wantPages := streamSelects(rows)
 	if got := selects(); got != wantPages {
 		t.Fatalf("peer SELECTs = %d, want %d: one paged projection scan of %d rows", got, wantPages, rows)
 	}
@@ -1182,5 +1209,275 @@ func BenchmarkSyncPeerProjection10kSteadyState(b *testing.B) {
 		if _, err := syncPeerProjectionAt(db, source, testPeerSnapshot); err != nil {
 			b.Fatalf("sync: %v", err)
 		}
+	}
+}
+
+// leanPagingSource offers both page forms: the sync must use the lean one.
+type leanPagingSource struct {
+	registrations []PeerRegistration
+	leanOffsets   *[]int
+}
+
+func (s leanPagingSource) ListRegistrations() ([]PeerRegistration, error) {
+	return nil, errors.New("ListRegistrations must not be called for a lean pageable source")
+}
+
+func (s leanPagingSource) listRegistrationPage(offset, limit int) (*PeerRegistrationPage, error) {
+	return nil, errors.New("the full page must not be used by the sync")
+}
+
+func (s leanPagingSource) listRegistrationPageLean(offset, limit int) (*PeerRegistrationLeanPage, error) {
+	if s.leanOffsets != nil {
+		*s.leanOffsets = append(*s.leanOffsets, offset)
+	}
+	end := offset + limit
+	if end > len(s.registrations) {
+		end = len(s.registrations)
+	}
+	items := []PeerRegistration{}
+	if offset < len(s.registrations) {
+		items = s.registrations[offset:end]
+	}
+	return &PeerRegistrationLeanPage{Offset: offset, Limit: limit, Items: items}, nil
+}
+
+func (s leanPagingSource) GetRegistration(guid string) (*PeerRegistration, error) {
+	return nil, errors.New("point read must not be needed for a complete lean snapshot")
+}
+
+// projectionScaleFixtures builds total distinct registrations and the matching
+// pre-projected API rows. Every row carries a confirmed enabled status and the
+// presence baseline (offline, last_hbbs_seen 0) so a run writes only what the
+// test changes.
+func projectionScaleFixtures(t *testing.T, db *gorm.DB, total int, lastSeen func(i int) int64) []PeerRegistration {
+	t.Helper()
+	registrations := make([]PeerRegistration, 0, total)
+	rows := make([]*model.Peer, 0, total)
+	for i := 0; i < total; i++ {
+		guid := fmt.Sprintf("%032x", i+1)
+		uuid := projectionHexUuid(byte(i % 200))
+		id := fmt.Sprintf("id-%d", i)
+		seen := int64(0)
+		if lastSeen != nil {
+			seen = lastSeen(i)
+		}
+		registrations = append(registrations, PeerRegistration{Guid: guid, Id: id, Uuid: uuid, LastSeen: seen})
+		rows = append(rows, &model.Peer{
+			Id: id, Uuid: uuid, Guid: guidPtr(guid),
+			MatchState: model.PeerMatchStateMatched,
+			HbbsStatus: statusPtr(0), HbbsStatusAt: testPeerSnapshot,
+		})
+	}
+	if err := db.CreateInBatches(rows, peerProjectionBatchSize).Error; err != nil {
+		t.Fatalf("seed %d peers: %v", total, err)
+	}
+	return registrations
+}
+
+// streamSelects is the number of bounded SELECTs one stream of total rows
+// needs: a short page ends the stream, an exact multiple needs one empty page.
+func streamSelects(total int) int {
+	if total == 0 || total%peerProjectionBatchSize == 0 {
+		return total/peerProjectionBatchSize + 1
+	}
+	return (total + peerProjectionBatchSize - 1) / peerProjectionBatchSize
+}
+
+// The ongoing sync collects through the lean page when the source offers it:
+// no full page (and so no registration total) is requested.
+func TestSyncPeerProjectionUsesLeanPage(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	const total = 1200
+	registrations := projectionScaleFixtures(t, db, total, nil)
+	var offsets []int
+	report := runPeerSync(t, db, leanPagingSource{registrations: registrations, leanOffsets: &offsets})
+	if want := []int{0, 500, 1000}; len(offsets) != len(want) || offsets[0] != want[0] || offsets[1] != want[1] || offsets[2] != want[2] {
+		t.Fatalf("lean page offsets = %v, want %v", offsets, want)
+	}
+	if report.Registrations != total || report.Unchanged != total {
+		t.Fatalf("report = %+v, want %d unchanged registrations", report, total)
+	}
+}
+
+// One sync reads the API peer table once, in bounded pages: no per-registration
+// SELECT and no extra empty read after the short page.
+func TestSyncPeerProjectionReadsInBatches(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	const total = 1200
+	registrations := projectionScaleFixtures(t, db, total, nil)
+	reads := 0
+	source := &countingRegistrationSource{registrations: registrations, reads: &reads}
+	selects := countPeerSelects(t, db)
+	report := runPeerSync(t, db, source)
+
+	if want := 3; source.leanPages != want {
+		t.Fatalf("lean HBBS pages = %d, want %d", source.leanPages, want)
+	}
+	if reads != 0 {
+		t.Fatalf("point reads = %d, want none when every row is in the snapshot", reads)
+	}
+	if want := streamSelects(total); selects() != want {
+		t.Fatalf("peer SELECTs = %d, want %d (one pass, not one per registration)", selects(), want)
+	}
+	if report.Unchanged != total ||
+		report.Created+report.Updated+report.Gone+report.Presence != 0 {
+		t.Fatalf("report = %+v, want every row unchanged", report)
+	}
+}
+
+// Presence changes are written by one statement per bounded chunk, not one
+// UPDATE per row, and a repeated run at the same snapshot writes nothing.
+func TestSyncPeerProjectionBatchesPresenceWrites(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	const total = 600 // two chunks of peerProjectionBatchSize
+	registrations := projectionScaleFixtures(t, db, total, func(i int) int64 { return int64(i + 1) })
+	for i := range registrations {
+		registrations[i].Online = true
+	}
+	writes := countPeerWrites(t, db)
+	report := runPeerSync(t, db, fakeRegistrationSource{registrations: registrations})
+	if report.Presence != total || report.Updated != 0 || report.Created != 0 || report.Gone != 0 {
+		t.Fatalf("report = %+v, want %d batched presence changes", report, total)
+	}
+	if _, updates := writes(); updates != 2 {
+		t.Fatalf("peer UPDATE statements = %d, want 2 batches for %d changed rows", updates, total)
+	}
+	// Reload every row, not just the first: each chunk's CASE pairs each
+	// row_id with its own values, so a mis-paired branch in the middle or at
+	// the end of a chunk would pass a first-row-only check. Expected values
+	// are unique per row.
+	var saved []model.Peer
+	if err := db.Order("row_id").Find(&saved).Error; err != nil {
+		t.Fatalf("load peers: %v", err)
+	}
+	if len(saved) != total {
+		t.Fatalf("rows = %d, want %d", len(saved), total)
+	}
+	wantSeen := make(map[string]int64, len(registrations))
+	for _, registration := range registrations {
+		wantSeen[registration.Id] = registration.LastSeen
+	}
+	for _, row := range saved {
+		seen, ok := wantSeen[row.Id]
+		if !ok || row.LastHbbsSeen != seen || !row.HbbsOnline {
+			t.Fatalf("row %s presence = seen %d online %v, want %d/true", row.Id, row.LastHbbsSeen, row.HbbsOnline, seen)
+		}
+	}
+
+	_, before := writes()
+	second := runPeerSync(t, db, fakeRegistrationSource{registrations: registrations})
+	if _, after := writes(); after != before || second.Presence != 0 {
+		t.Fatalf("second run wrote presence again: report = %+v, updates %d -> %d", second, before, after)
+	}
+}
+
+// Ten thousand devices is the sizing target: one tick reads the peer table in
+// 21 bounded SELECTs (20 pages plus the empty page of an exact multiple) and
+// writes the changed presence as one statement per 500-row page that has
+// changes, not one per device.
+func TestSyncPeerProjectionTenThousandDevices(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	const total = 10000
+	registrations := projectionScaleFixtures(t, db, total, func(i int) int64 { return int64(i + 1) })
+	for i := range registrations {
+		registrations[i].Online = true
+	}
+	reads := 0
+	source := &countingRegistrationSource{registrations: registrations, reads: &reads}
+	selects := countPeerSelects(t, db)
+	writes := countPeerWrites(t, db)
+	report := runPeerSync(t, db, source)
+
+	if want := streamSelects(total); selects() != want {
+		t.Fatalf("peer SELECTs = %d, want %d", selects(), want)
+	}
+	wantUpdates := (total + peerProjectionBatchSize - 1) / peerProjectionBatchSize
+	if _, updates := writes(); updates != wantUpdates {
+		t.Fatalf("peer UPDATE statements = %d, want %d batched presence statements", updates, wantUpdates)
+	}
+	if reads != 0 {
+		t.Fatalf("point reads = %d, want none when every row is in the snapshot", reads)
+	}
+	if report.Presence != total || report.Unchanged != 0 {
+		t.Fatalf("report = %+v, want every presence row batched", report)
+	}
+}
+
+// TestWritePeerPresenceChunkCrossEngine runs the batched CASE presence write on
+// every engine the environment provides: SQLite always, MySQL and PostgreSQL
+// when their test DSN is set. Distinct per-row values (both directions of the
+// online flag, a middle and an end row) make a mis-paired CASE branch fail, and
+// the statement must stay valid on PostgreSQL, where the ELSE anchor supplies
+// the column type.
+func TestWritePeerPresenceChunkCrossEngine(t *testing.T) {
+	for _, engine := range []struct {
+		name string
+		env  string
+		open func(string) gorm.Dialector
+	}{
+		{"sqlite", "", func(string) gorm.Dialector { return sqlite.Open(filepath.Join(t.TempDir(), "presence.db")) }},
+		{"mysql", "DESKFORGE_TEST_MYSQL_DSN", func(dsn string) gorm.Dialector {
+			return mysql.New(mysql.Config{DSN: dsn, DefaultStringSize: 256})
+		}},
+		{"postgresql", "DESKFORGE_TEST_POSTGRES_DSN", postgres.Open},
+	} {
+		t.Run(engine.name, func(t *testing.T) {
+			dsn := ""
+			if engine.env != "" {
+				dsn = os.Getenv(engine.env)
+				if dsn == "" {
+					t.Skip("external test database not configured")
+				}
+			}
+			db, err := gorm.Open(engine.open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+			if err != nil {
+				t.Fatalf("open %s: %v", engine.name, err)
+			}
+			sqlDB, err := db.DB()
+			if err != nil {
+				t.Fatalf("get %s handle: %v", engine.name, err)
+			}
+			t.Cleanup(func() { _ = sqlDB.Close() })
+			if engine.name != "sqlite" {
+				sqlDB.SetMaxOpenConns(1)
+			}
+			if err := db.AutoMigrate(&model.Peer{}); err != nil {
+				t.Fatalf("migrate peers on %s: %v", engine.name, err)
+			}
+			prefix := "cross-engine-presence-"
+			t.Cleanup(func() { _ = db.Where("id LIKE ?", prefix+"%").Delete(&model.Peer{}).Error })
+
+			want := []peerPresenceUpdate{
+				{Online: true, LastSeen: 11},
+				{Online: false, LastSeen: 3},
+				{Online: true, LastSeen: 1_700_000_123},
+				{Online: false, LastSeen: 0},
+				{Online: true, LastSeen: 42},
+			}
+			rows := make([]*model.Peer, 0, len(want))
+			for i := range want {
+				row := &model.Peer{Id: fmt.Sprintf("%s%d", prefix, i)}
+				if err := db.Create(row).Error; err != nil {
+					t.Fatalf("seed %s row: %v", engine.name, err)
+				}
+				want[i].RowId = row.RowId
+				rows = append(rows, row)
+			}
+			if err := writePeerPresenceChunk(db, want); err != nil {
+				t.Fatalf("%s batched presence write: %v", engine.name, err)
+			}
+			for i, expected := range want {
+				var saved model.Peer
+				if err := db.Take(&saved, rows[i].RowId).Error; err != nil {
+					t.Fatalf("reload %s row %d: %v", engine.name, i, err)
+				}
+				if saved.HbbsOnline != expected.Online || saved.LastHbbsSeen != expected.LastSeen {
+					t.Fatalf(
+						"%s row %d = online %v seen %d, want %v/%d",
+						engine.name, i, saved.HbbsOnline, saved.LastHbbsSeen, expected.Online, expected.LastSeen,
+					)
+				}
+			}
+		})
 	}
 }
