@@ -2229,11 +2229,9 @@ func TestValidateCustomBuildInputReportsStructuredFieldCodes(t *testing.T) {
 			wantCode:  FieldCodeInvalidEndpoint,
 		},
 		{
-			name:      "embedded IPv4 server_ip is rejected as bare IPv6",
-			platform:  "windows",
-			custom:    `{"server_ip":"1:2:3:4:5:6:1.2.3.4","key":"` + validRustDeskPublicKey + `","api_server":"https://api.example","relay_server":"relay.example:21117"}`,
-			wantField: "server_ip",
-			wantCode:  FieldCodeInvalidEndpoint,
+			name:     "embedded IPv4 server_ip is accepted by Go",
+			platform: "windows",
+			custom:   `{"server_ip":"1:2:3:4:5:6:1.2.3.4","key":"` + validRustDeskPublicKey + `","api_server":"https://api.example","relay_server":"relay.example:21117"}`,
 		},
 		{
 			name:      "backslash host is invalid api_server",

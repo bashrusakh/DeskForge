@@ -119,19 +119,12 @@ ID and relay addresses (`RUSTDESK_API_RUSTDESK_ID_SERVER`,
 `RUSTDESK_API_RUSTDESK_RELAY_SERVER`, `RELAY` and the public builder prefills)
 accept `host` or `host:port`. Omit the port when it is the default: 21116 for
 the ID server and 21117 for the relay; write `host:port` only for a
-non-default port. IPv6 literals must always be `[addr]:port`, because the
-client cannot append a default port to a value containing `:`.
+non-default port. For IPv6, write `[addr]:port`; the direct browser
+WebSocket mode does not parse IPv6 addresses.
 
 The API server is a URL, so keep its port unless the scheme default applies
 (80 for HTTP, 443 for HTTPS). A standard HTTP deployment uses
 `http://host:21114`; standalone HTTPS uses `https://domain`.
-
-A previously saved ID or relay product override containing a bare IPv6
-literal (for example `2001:db8::1`) is no longer accepted after upgrading.
-Stored overrides are validated at API startup, so such a value blocks startup
-until it is removed with `/app/apimain reset-product-setting <name>` (or
-`all`) in the API container and the API is restarted. See [Product
-configuration storage](../api/README.md#product-configuration-storage).
 
 ### Requiring key exchange v1
 

@@ -126,13 +126,13 @@
     "One": "Key must be canonical base64 of a 32-byte public key."
   },
   "CustomClientHostInvalidFormat": {
-    "One": "Host must be a valid IP address or host, optionally with a non-default port (e.g. example.com). IPv6 must be [addr]:port."
+    "One": "Host must be a valid IP address or host, optionally with a port (e.g. example.com or 1.2.3.4:21116)."
   },
   "CustomClientApiServerInvalidFormat": {
     "One": "API server must be an http:// or https:// URL with a host and no credentials."
   },
   "CustomClientRelayServerInvalidFormat": {
-    "One": "Relay server must be a valid IP address or host, optionally with a non-default port (e.g. relay.example.com). IPv6 must be [addr]:port."
+    "One": "Relay server must be a valid IP address or host, optionally with a port (e.g. relay.example.com or 1.2.3.4:21117)."
   },
   "CustomClientWebsiteUrlInvalidFormat": {
     "One": "Website URL must be an absolute http:// or https:// URL."
@@ -1034,7 +1034,7 @@
     "One": "Host"
   },
   "HostEndpointHint": {
-    "One": "ID server address: host, or host:port for a non-default port (default 21116). IPv6 requires a port: [addr]:port."
+    "One": "ID server address: host, or host:port for a non-default port (default 21116)."
   },
   "HostEndpointPlaceholder": {
     "One": "e.g. your-server.com"
@@ -1046,7 +1046,7 @@
     "One": "Relay Server"
   },
   "RelayEndpointHint": {
-    "One": "Relay address: host, or host:port for a non-default port (default 21117). IPv6 requires a port: [addr]:port."
+    "One": "Relay address: host, or host:port for a non-default port (default 21117)."
   },
   "RelayEndpointPlaceholder": {
     "One": "e.g. relay.your-server.com"
@@ -2516,7 +2516,7 @@
     "One": "ID server address"
   },
   "ProductIdHelp": {
-    "One": "Host, or host:port for a non-default port (default 21116). IPv6: [addr]:port."
+    "One": "Host, or host:port for a non-default port (default 21116)."
   },
   "ProductRelayEndpoint": {
     "One": "Client relay address"
@@ -2528,7 +2528,7 @@
     "One": "API address"
   },
   "ProductApiHelp": {
-    "One": "HTTP(S) URL clients use for account services; include the port unless it is 80/443."
+    "One": "HTTP(S) URL clients use for account services; keep the port unless it is the scheme default (80 for HTTP, 443 for HTTPS)."
   },
   "ProductWebsocketMode": {
     "One": "Browser connection mode"
@@ -2618,7 +2618,7 @@
     "One": "Public API server"
   },
   "ProductOptionalAddress": {
-    "One": "Leave empty to use the operational address."
+    "One": "Leave empty to use the operational address. For ID/relay use host and add :port only for a non-default port (defaults 21116/21117)."
   },
   "ProductPublicApiHelp": {
     "One": "Public HTTP(S) origin for client builds and runner-fetched branding assets."
@@ -2888,7 +2888,7 @@
     "One": "Save an explicitly empty password? This is not a reset to the deployment value."
   },
   "ProductBuilderRelayHelp": {
-    "One": "Leave empty to use the single configured relay. For a multi-relay deployment, specify the public endpoint for generated clients."
+    "One": "Leave empty to use the single configured relay. For a multi-relay deployment, specify the public endpoint for generated clients. Add :port only when the relay uses a non-default port (default 21117)."
   },
   "CommandRelayConfigLocked": {
     "One": "The relay list is managed by standalone deployment."

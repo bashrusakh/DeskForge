@@ -1286,10 +1286,8 @@ export default defineComponent({
     // addresses. Replace only the host of an existing valid HTTP(S) URL so its
     // scheme, port, path, and other endpoint components remain intact; an empty
     // field defaults to https://. Host/Relay retain an existing explicit numeric
-    // port; without one, an IPv6 candidate is paired with the field's default
-    // port as [addr]:port because the API rejects a bare IPv6 literal. IPv4 and
-    // hostname candidates stay bare (clients apply the defaults). Nothing is
-    // locked afterwards.
+    // port and bracket IPv6 only when adding that port; without a port, candidates
+    // stay bare. Nothing is locked afterwards.
     const localAddressPrefillValue = (field, candidate) => {
       const address = candidate?.address || ''
       if (!address) return address
@@ -1301,14 +1299,8 @@ export default defineComponent({
         const explicitPort = current.match(/^\[[^\]]+\]:([0-9]+)$/)?.[1]
           || current.match(/^[^:]+:([0-9]+)$/)?.[1]
         const portNumber = Number(explicitPort)
+        if (!Number.isInteger(portNumber) || portNumber === 0 || portNumber > 65535) return address
         const host = address.includes(':') && !address.startsWith('[') ? `[${address}]` : address
-        if (!Number.isInteger(portNumber) || portNumber === 0 || portNumber > 65535) {
-          // A bare IPv6 literal is ambiguous to the endpoint validator: the
-          // client reads the last ':' as a port separator. Only IPv6 needs an
-          // explicit default port; IPv4/hostname values stay bare.
-          if (!address.includes(':')) return address
-          return `${host}:${field === 'relay_server' ? 21117 : 21116}`
-        }
         return `${host}:${explicitPort}`
       }
       const host = address.includes(':') && !address.startsWith('[') ? `[${address}]` : address
