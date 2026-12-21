@@ -1,0 +1,40 @@
+[Unit]
+Description=DeskForge relay server (hbbr)
+Documentation=https://github.com/bashrusakh/DeskForge/blob/main/docs/PACKAGING-LINUX.md
+Requires=deskforge-init.service
+After=deskforge-init.service network-online.target
+Wants=network-online.target
+PartOf=deskforge.target
+
+[Service]
+Type=simple
+User=deskforge
+Group=deskforge
+WorkingDirectory=/data
+EnvironmentFile=-/etc/deskforge/deskforge.env
+ExecStart=/usr/libexec/deskforge/hbbr
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+
+# Hardening. The product's runtime paths stay writable:
+# /data (native state), /app/data (shared API database) and /run/deskforge.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+ReadWritePaths=/data /app/data /run/deskforge

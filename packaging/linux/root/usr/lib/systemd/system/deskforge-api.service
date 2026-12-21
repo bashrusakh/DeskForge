@@ -1,0 +1,50 @@
+[Unit]
+Description=DeskForge API and admin panel
+Documentation=https://github.com/bashrusakh/DeskForge/blob/main/docs/PACKAGING-LINUX.md
+Requires=deskforge-hbbs.service
+After=deskforge-hbbs.service deskforge-init.service network-online.target
+Wants=network-online.target
+PartOf=deskforge.target
+# DESKFORGE_MANAGED_API makes the API exit after applying supervised product
+# settings; Restart=always brings it back. Never let that hit the start limit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=deskforge
+Group=deskforge
+WorkingDirectory=/app
+EnvironmentFile=-/etc/deskforge/deskforge.env
+Environment=DESKFORGE_NATIVE_STARTUP=1
+Environment=DESKFORGE_MANAGED_API=1
+ExecStart=/usr/libexec/deskforge/api
+# Always: the managed API exits deliberately after applying settings.
+Restart=always
+RestartSec=3s
+# The API drains in-flight requests for up to 30s on SIGTERM.
+TimeoutStopSec=40s
+
+# Standalone HTTPS binds :80/:443 as the unprivileged deskforge user.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# Hardening. The product's runtime paths stay writable:
+# /app/data (database, logs, ACME), uploads, /rdgen-data and /run/deskforge.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+ReadWritePaths=/app/data /app/resources/public/upload /rdgen-data /run/deskforge

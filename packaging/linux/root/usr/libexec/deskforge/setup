@@ -1,0 +1,93 @@
+#!/bin/sh
+# DeskForge package setup: identity, state directories and first-install secrets.
+#
+# Shared by the Debian postinst and the RPM %post. Idempotent: it never
+# overwrites /etc/deskforge/deskforge.env and never touches existing state.
+set -eu
+umask 077
+
+if ! grep -q '^deskforge:' /etc/group; then
+    groupadd --system deskforge
+fi
+if ! id -u deskforge >/dev/null 2>&1; then
+    useradd --system --gid deskforge --home-dir /data --shell /sbin/nologin \
+        --comment 'DeskForge server' --no-create-home deskforge
+fi
+
+install -d -m 0755 /etc/deskforge
+# Product runtime paths (the Docker contract): /data, /app/data, uploads and
+# /rdgen-data. systemd-tmpfiles repeats this at boot.
+for entry in \
+    /data:0750 \
+    /app/data:0750 \
+    /app/data/acme:0750 \
+    /app/data/log:0750 \
+    /app/resources/public/upload:0750 \
+    /rdgen-data:0750 \
+    /run/deskforge:0750
+do
+    dir=${entry%:*}
+    mode=${entry##*:}
+    install -d -m "$mode" -o deskforge -g deskforge "$dir"
+done
+
+env_file=/etc/deskforge/deskforge.env
+if [ -e "$env_file" ] || [ -L "$env_file" ]; then
+    # Existing installation: keep every value, only enforce the secret mode.
+    chmod 0600 "$env_file" 2>/dev/null || true
+    exit 0
+fi
+
+# Losing the encryption key makes existing encrypted data unreadable. Refuse to
+# create a fresh identity over data instead of silently generating new keys.
+# Empty package scaffolding (acme/, log/, upload/.gitkeep) is not data.
+product_data_present() {
+    for dir in /data /app/data /rdgen-data /app/resources/public/upload; do
+        [ -d "$dir" ] || continue
+        if [ -n "$(find "$dir" -type f ! -name .gitkeep ! -empty -print -quit 2>/dev/null)" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+if product_data_present; then
+    echo "deskforge: existing product data found but $env_file is missing" >&2
+    echo "deskforge: refusing to generate new JWT/encryption keys; restore the original file" >&2
+    echo "deskforge: to start over deliberately, remove the data directories first" >&2
+    exit 1
+fi
+
+random_hex() {
+    value=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+    [ "${#value}" -eq 64 ] || {
+        echo "deskforge: could not generate a 32-byte random secret" >&2
+        exit 1
+    }
+    printf '%s\n' "$value"
+}
+
+jwt_key=$(random_hex)
+secret_key=$(random_hex)
+while [ "$secret_key" = "$jwt_key" ]; do
+    secret_key=$(random_hex)
+done
+
+template=/usr/share/deskforge/deskforge.env.example
+tmp=$(mktemp /etc/deskforge/.deskforge.env.XXXXXX)
+trap 'rm -f "$tmp"' EXIT HUP INT TERM
+# Keep the documented template, replace its empty secret placeholders.
+sed -e '/^RUSTDESK_API_JWT_KEY=/d' -e '/^SECRET_ENCRYPTION_KEY=/d' "$template" >"$tmp"
+{
+    printf '\n# Generated on first install. Restore the originals when migrating;\n'
+    printf '# never replace these for an installation with existing encrypted data.\n'
+    printf 'RUSTDESK_API_JWT_KEY=%s\n' "$jwt_key"
+    printf 'SECRET_ENCRYPTION_KEY=%s\n' "$secret_key"
+} >>"$tmp"
+chmod 0600 "$tmp"
+# Publish only a new file; a concurrent installer keeps its own secrets.
+if [ -e "$env_file" ] || [ -L "$env_file" ]; then
+    rm -f "$tmp"
+else
+    mv "$tmp" "$env_file"
+fi
+trap - EXIT HUP INT TERM

@@ -1,0 +1,185 @@
+name: Package Linux
+
+# Builds native .deb/.rpm packages for amd64 and arm64 on stable tag pushes and
+# manual dispatch. The tag is validated with the same release-tag contract as
+# the image publication; this workflow never publishes packages itself, it
+# uploads them as workflow artifacts.
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version for a non-tag run (X.Y.Z or vX.Y.Z)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-linux-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  version:
+    timeout-minutes: 10
+    name: Resolve version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Resolve and validate version
+        id: resolve
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            # Same contract as the image release: canonical stable SemVer tag
+            # pointing at this commit in main history.
+            bun .github/scripts/release-tag.mjs validate
+            version="${GITHUB_REF_NAME#v}"
+          else
+            # Manual dispatch may run from a branch or a tag; only a tag push
+            # is a release input, so a dispatch always uses the version input.
+            version="${INPUT_VERSION#v}"
+            [ -n "$version" ] || {
+              echo 'workflow_dispatch requires the version input' >&2
+              exit 1
+            }
+          fi
+          case "$version" in
+            *[!0-9.]*|.*|*..*|*.) echo "invalid version: $version" >&2; exit 1 ;;
+          esac
+          old_ifs=$IFS; IFS=.
+          # shellcheck disable=SC2086
+          set -- $version
+          IFS=$old_ifs
+          [ $# -eq 3 ] || { echo "version must be MAJOR.MINOR.PATCH: $version" >&2; exit 1; }
+          for part in "$@"; do
+            case "$part" in ''|*[!0-9]*) echo "invalid version: $version" >&2; exit 1 ;; esac
+            [ "$part" = 0 ] || [ "${part#0}" = "$part" ] || {
+              echo "version parts must not have leading zeros: $version" >&2
+              exit 1
+            }
+          done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  package:
+    timeout-minutes: 90
+    name: Package ${{ matrix.platform }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: amd64
+            runner: ubuntu-24.04
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PACKAGE_ARCH: ${{ matrix.platform }}
+      RELEASE_TREE: ${{ github.workspace }}/.package-release
+      PACKAGE_OUT: ${{ github.workspace }}/dist/packages
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: api/go.mod
+          cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Build native servers
+        working-directory: server
+        run: |
+          set -eu
+          cargo build --locked --release --bin hbbs --bin hbbr --bin rustdesk-utils
+          mkdir -p "$RELEASE_TREE/bin"
+          cp target/release/hbbs target/release/hbbr target/release/rustdesk-utils "$RELEASE_TREE/bin/"
+      - name: Build Go API
+        working-directory: api
+        run: |
+          set -eu
+          mkdir -p "$RELEASE_TREE/app"
+          CGO_ENABLED=1 go build -mod=readonly -tags timberjack_nozstd -ldflags '-s -w' \
+            -o "$RELEASE_TREE/app/apimain" ./cmd/apimain.go
+      - name: Build admin UI
+        working-directory: admin-ui
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build
+      - name: Build Swagger UI assets
+        working-directory: api/swagger-ui
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build
+      - name: Build web client
+        run: |
+          set -eu
+          (cd web-client-ui && bun install --frozen-lockfile --ignore-scripts)
+          (cd api/resources/web/js && bun install --frozen-lockfile --ignore-scripts)
+          (cd web-client-ui && bun run build)
+      - name: Assemble release tree
+        run: |
+          set -eu
+          mkdir -p "$RELEASE_TREE/app/conf" "$RELEASE_TREE/app/resources"
+          cp -a api/resources/. "$RELEASE_TREE/app/resources/"
+          cp -a admin-ui/dist/. "$RELEASE_TREE/app/resources/admin/"
+          cp -a api/conf/. "$RELEASE_TREE/app/conf/"
+          test -x "$RELEASE_TREE/app/apimain"
+          test -x "$RELEASE_TREE/bin/hbbs"
+          test -x "$RELEASE_TREE/bin/hbbr"
+          test -f "$RELEASE_TREE/app/conf/config.yaml"
+      - name: Install nFPM
+        run: |
+          set -eu
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install package inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm cpio
+      - name: Build packages
+        run: |
+          set -eu
+          packaging/linux/build.sh \
+            --release-tree "$RELEASE_TREE" \
+            --version "v$VERSION" \
+            --arch "$PACKAGE_ARCH" \
+            --commit "$(git rev-parse --short HEAD)" \
+            --out "$PACKAGE_OUT"
+      - name: Check packages
+        run: |
+          set -eu
+          deb=$(find "$PACKAGE_OUT" -name '*.deb' -print -quit)
+          rpm=$(find "$PACKAGE_OUT" -name '*.rpm' -print -quit)
+          if [ "$PACKAGE_ARCH" = amd64 ]; then
+            # Full install/upgrade/uninstall test in systemd containers.
+            sudo tests/package_linux_test.sh \
+              --deb "$deb" --rpm "$rpm" --version "$VERSION" --install
+          else
+            # arm64: static verification only; no container install test.
+            tests/package_linux_test.sh --deb "$deb" --rpm "$rpm" --version "$VERSION"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deskforge-linux-${{ matrix.platform }}
+          path: dist/packages/*
+          if-no-files-found: error
+          retention-days: 14

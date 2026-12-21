@@ -1,0 +1,156 @@
+{{/*
+HTTP(S) API/admin/WebSocket Service. Ingress mode exposes 21114; built-in TLS
+mode exposes 80/443 because the API terminates TLS itself.
+*/}}
+{{- $apiType := include "deskforge.apiServiceType" . }}
+{{- $nativeType := .Values.native.service.type }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "deskforge.fullname" . }}-api
+  labels:
+    {{- include "deskforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+    {{- with .Values.api.service.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.api.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $apiType }}
+  {{- if eq $apiType "LoadBalancer" }}
+  {{- with .Values.api.service.loadBalancerIP }}
+  loadBalancerIP: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  {{- if has $apiType (list "LoadBalancer" "NodePort") }}
+  {{- with .Values.api.service.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
+  {{- end }}
+  selector:
+    {{- include "deskforge.selectorLabels" . | nindent 4 }}
+  ports:
+    {{- if eq .Values.tls.mode "builtin" }}
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+      {{- if has $apiType (list "LoadBalancer" "NodePort") }}
+      {{- with .Values.api.service.nodePorts.http }}
+      nodePort: {{ . | int }}
+      {{- end }}
+      {{- end }}
+    - name: https
+      port: 443
+      targetPort: https
+      protocol: TCP
+      {{- if has $apiType (list "LoadBalancer" "NodePort") }}
+      {{- with .Values.api.service.nodePorts.https }}
+      nodePort: {{ . | int }}
+      {{- end }}
+      {{- end }}
+    {{- else }}
+    - name: api
+      port: 21114
+      targetPort: api
+      protocol: TCP
+      {{- if has $apiType (list "LoadBalancer" "NodePort") }}
+      {{- with .Values.api.service.nodePorts.api }}
+      nodePort: {{ . | int }}
+      {{- end }}
+      {{- end }}
+    {{- end }}
+---
+{{/*
+Native client Service. RustDesk native traffic is TCP/UDP, so an Ingress
+cannot carry it; this Service must be LoadBalancer/NodePort (or reached
+through the operator's own L4 forwarding).
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "deskforge.fullname" . }}-native
+  labels:
+    {{- include "deskforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: native
+    {{- with .Values.native.service.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.native.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.native.service.type }}
+  {{- if eq .Values.native.service.type "LoadBalancer" }}
+  {{- with .Values.native.service.loadBalancerIP }}
+  loadBalancerIP: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  {{- if has .Values.native.service.type (list "LoadBalancer" "NodePort") }}
+  {{- with .Values.native.service.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
+  {{- end }}
+  selector:
+    {{- include "deskforge.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: nat
+      port: 21115
+      targetPort: nat
+      protocol: TCP
+      {{- if has $nativeType (list "LoadBalancer" "NodePort") }}
+      {{- with .Values.native.service.nodePorts.nat }}
+      nodePort: {{ . | int }}
+      {{- end }}
+      {{- end }}
+    - name: id
+      port: 21116
+      targetPort: id
+      protocol: TCP
+      {{- if has $nativeType (list "LoadBalancer" "NodePort") }}
+      {{- with .Values.native.service.nodePorts.id }}
+      nodePort: {{ . | int }}
+      {{- end }}
+      {{- end }}
+    - name: id-udp
+      port: 21116
+      targetPort: id-udp
+      protocol: UDP
+      {{- if has $nativeType (list "LoadBalancer" "NodePort") }}
+      {{- with .Values.native.service.nodePorts.idUdp }}
+      nodePort: {{ . | int }}
+      {{- end }}
+      {{- end }}
+    - name: relay
+      port: 21117
+      targetPort: relay
+      protocol: TCP
+      {{- if has $nativeType (list "LoadBalancer" "NodePort") }}
+      {{- with .Values.native.service.nodePorts.relay }}
+      nodePort: {{ . | int }}
+      {{- end }}
+      {{- end }}
+    {{- if .Values.native.service.websocketPorts }}
+    - name: ws-id
+      port: 21118
+      targetPort: ws-id
+      protocol: TCP
+      {{- if has $nativeType (list "LoadBalancer" "NodePort") }}
+      {{- with .Values.native.service.nodePorts.wsId }}
+      nodePort: {{ . | int }}
+      {{- end }}
+      {{- end }}
+    - name: ws-relay
+      port: 21119
+      targetPort: ws-relay
+      protocol: TCP
+      {{- if has $nativeType (list "LoadBalancer" "NodePort") }}
+      {{- with .Values.native.service.nodePorts.wsRelay }}
+      nodePort: {{ . | int }}
+      {{- end }}
+      {{- end }}
+    {{- end }}

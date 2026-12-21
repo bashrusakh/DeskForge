@@ -1,0 +1,15 @@
+[Unit]
+Description=DeskForge initialization (directories, server keypair, database)
+Documentation=https://github.com/bashrusakh/DeskForge/blob/main/docs/PACKAGING-LINUX.md
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=deskforge-hbbs.service deskforge-hbbr.service deskforge-api.service
+PartOf=deskforge.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/deskforge/deskforge.env
+ExecStart=/usr/libexec/deskforge/init
+TimeoutStartSec=300
+# The initializer owns directory creation and key material, so it runs as
+# root and hands the state directories to deskforge before the servers start.

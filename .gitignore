@@ -29,6 +29,7 @@ offline-kit/artifacts/
 *.msi
 *.apk
 *.rpm
+*.deb
 *.dll
 *.so
 *.dylib

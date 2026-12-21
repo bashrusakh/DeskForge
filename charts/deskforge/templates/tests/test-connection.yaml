@@ -1,0 +1,66 @@
+{{- if .Values.tests.enabled }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ printf "%s-test-connection" (include "deskforge.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "deskforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 8 }}
+  {{- end }}
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: smoke
+      image: {{ include "deskforge.testImage" . }}
+      imagePullPolicy: {{ .Values.tests.image.pullPolicy }}
+      {{- with .Values.tests.securityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      command:
+        - /bin/sh
+        - -ec
+        - |
+          {{- if eq .Values.tls.mode "builtin" }}
+          # Connect to the Service but keep the ACME domain as SNI/Host, so the
+          # API serves the certificate for its configured name (with -k, since
+          # the test pod has no public DNS or CA trust for the Pod network).
+          base="https://{{ .Values.tls.domain }}"
+          curl_args="-ksS --connect-to {{ .Values.tls.domain }}:443:{{ include "deskforge.fullname" . }}-api:443"
+          {{- else }}
+          base="http://{{ include "deskforge.fullname" . }}-api:21114"
+          curl_args="-sS"
+          {{- end }}
+          check() {
+            path="$1"
+            attempt=0
+            code=""
+            # Retry so the test does not race API startup or a slow first response.
+            while [ "$attempt" -lt 30 ]; do
+              code="$(curl $curl_args -o /dev/null -w '%{http_code}' "$base$path" || true)"
+              if [ "$code" = "200" ]; then
+                break
+              fi
+              attempt=$((attempt + 1))
+              sleep 2
+            done
+            if [ "$code" != "200" ]; then
+              echo "FAIL $base$path -> HTTP ${code:-<no response>} after $attempt retries" >&2
+              exit 1
+            fi
+            echo "ok $base$path -> HTTP $code"
+          }
+          check /api/version
+          check /admin/
+{{- end }}

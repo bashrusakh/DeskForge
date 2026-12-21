@@ -1,0 +1,91 @@
+#!/bin/sh
+# DeskForge initializer: directories, server keypair and database preparation.
+#
+# Reuses the s6 semantics of docker/scripts/key-secret.sh and
+# docker/scripts/config-init.sh:
+#   - partial keypairs are refused instead of rotating the server identity;
+#   - a first keypair is generated only after apimain check-key-generation;
+#   - apimain prepare-native validates the public key and migrates the database.
+set -eu
+umask 077
+
+# Direct execution (tests, recovery) may not have systemd's EnvironmentFile.
+if [ -z "${RUSTDESK_API_JWT_KEY:-}" ] && [ -r /etc/deskforge/deskforge.env ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . /etc/deskforge/deskforge.env
+    set +a
+fi
+
+missing=
+[ -n "${RUSTDESK_API_JWT_KEY:-}" ] || missing="$missing RUSTDESK_API_JWT_KEY"
+[ -n "${SECRET_ENCRYPTION_KEY:-}" ] || missing="$missing SECRET_ENCRYPTION_KEY"
+if [ -n "$missing" ]; then
+    echo "deskforge-init: missing required secrets in /etc/deskforge/deskforge.env:$missing" >&2
+    echo "deskforge-init: generate each with 'openssl rand -hex 32' and retry" >&2
+    exit 1
+fi
+
+for entry in \
+    /data:0750 \
+    /app/data:0750 \
+    /app/data/acme:0750 \
+    /app/data/log:0750 \
+    /app/resources/public/upload:0750 \
+    /rdgen-data:0750 \
+    /run/deskforge:0750
+do
+    dir=${entry%:*}
+    mode=${entry##*:}
+    install -d -m "$mode" -o deskforge -g deskforge "$dir"
+done
+
+priv_missing=0
+pub_missing=0
+[ -s /data/id_ed25519 ] || priv_missing=1
+[ -s /data/id_ed25519.pub ] || pub_missing=1
+
+if [ "$priv_missing" -ne "$pub_missing" ]; then
+    if [ "$priv_missing" -eq 1 ]; then
+        echo "deskforge-init: partial keypair: /data/id_ed25519.pub exists but /data/id_ed25519 is missing; refusing to rotate server identity" >&2
+    else
+        echo "deskforge-init: partial keypair: /data/id_ed25519 exists but /data/id_ed25519.pub is missing; refusing to rotate server identity" >&2
+    fi
+    echo "deskforge-init: provide both files, or remove both to regenerate" >&2
+    exit 1
+fi
+
+if [ "$priv_missing" -eq 1 ] && [ "$pub_missing" -eq 1 ]; then
+    cd /app
+    ./apimain check-key-generation
+    tmpdir=$(mktemp -d)
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmpdir'" EXIT HUP INT TERM
+
+    /usr/bin/rustdesk-utils genkeypair >"$tmpdir/keygen.out" 2>&1 ||
+        { cat "$tmpdir/keygen.out" >&2; exit 1; }
+    awk '/Public Key:/ {print $3}' "$tmpdir/keygen.out" >"$tmpdir/id_ed25519.pub"
+    awk '/Secret Key:/ {print $3}' "$tmpdir/keygen.out" >"$tmpdir/id_ed25519"
+
+    if [ ! -s "$tmpdir/id_ed25519" ] || [ ! -s "$tmpdir/id_ed25519.pub" ]; then
+        echo "deskforge-init: rustdesk-utils produced empty key material; refusing to write /data" >&2
+        exit 1
+    fi
+    cp "$tmpdir/id_ed25519" /data/id_ed25519
+    cp "$tmpdir/id_ed25519.pub" /data/id_ed25519.pub
+    chmod 600 /data/id_ed25519
+    chmod 644 /data/id_ed25519.pub
+fi
+
+cd /app
+./apimain prepare-native
+
+# prepare-native may create the database as root; the services run as deskforge.
+# Only the top-level state entries are adjusted: recursing over /data,
+# /app/data, uploads or /rdgen-data on every boot is unbounded work.
+chown deskforge:deskforge /data /app/data /rdgen-data /app/resources/public/upload /run/deskforge
+chown deskforge:deskforge /data/id_ed25519 /data/id_ed25519.pub 2>/dev/null || true
+# Top-level entries created by prepare-native: the SQLite database, its
+# sidecars and the log/acme directories. Contents are created later by the
+# services themselves, which already run as deskforge.
+find /app/data -mindepth 1 -maxdepth 1 -exec chown deskforge:deskforge {} + 2>/dev/null || true
