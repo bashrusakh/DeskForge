@@ -19,7 +19,11 @@ go env -w GOARCH=${GOARCH}
 # Generate the OpenAPI documentation if DOCS is not empty
 if [ -n "${DOCS}" ]; then
     echo "Generating OpenAPI documentation..."
-    go run ./cmd/openapigen
+    # The generator runs on this host. A cross GOOS/GOARCH set above (or left
+    # over in the Go environment file) would make `go run` fail with an exec
+    # format error, so force the host values for this invocation only; the
+    # final build below still targets the requested GOARCH.
+    GOOS=$(go env GOHOSTOS) GOARCH=$(go env GOHOSTARCH) go run ./cmd/openapigen
 else
     echo "Skipping OpenAPI documentation generation because DOCS is empty."
 fi

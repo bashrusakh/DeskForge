@@ -141,9 +141,9 @@ FROM js-toolchain AS admin-ui-builder
 WORKDIR /build/admin-ui
 COPY admin-ui/package.json admin-ui/bun.lock ./
 RUN bun install --frozen-lockfile --ignore-scripts
-# vite.config.js aliases @deskforge/api-client to
+# The Admin UI client wiring (#627, vite.config.js) aliases @deskforge/api-client to
 # packages/api-client/src, so that package's dependencies (openapi-fetch) must
-# resolve from its own checkout too.
+# resolve from its own checkout too. Installed here ahead of that merge.
 COPY packages/api-client/package.json packages/api-client/bun.lock /build/packages/api-client/
 RUN cd /build/packages/api-client && bun install --frozen-lockfile --ignore-scripts
 COPY admin-ui/.env.development admin-ui/.env.production admin-ui/index.html admin-ui/vite.config.js ./

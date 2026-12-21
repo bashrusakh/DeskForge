@@ -227,6 +227,9 @@
             "type": "string"
           }
         },
+        "required": [
+          "share_token"
+        ],
         "type": "object"
       },
       "api.SwitchGrantAnswer": {

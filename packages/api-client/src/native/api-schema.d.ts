@@ -692,7 +692,7 @@ export interface components {
             version?: string;
         };
         "api.ShareTokenForm": {
-            share_token?: string;
+            share_token: string;
         };
         "api.SwitchGrantAnswer": {
             accepted?: boolean;

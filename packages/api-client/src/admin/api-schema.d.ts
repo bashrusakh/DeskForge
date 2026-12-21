@@ -3522,11 +3522,11 @@ export interface components {
             version?: string;
         };
         "admin.ProductSettingReset": {
-            name?: string;
+            name: string;
         };
         "admin.ProductSettingSave": {
-            name?: string;
-            value?: unknown;
+            name: string;
+            value: unknown;
         };
         "admin.RegisterForm": {
             confirm_password: string;
@@ -9469,8 +9469,6 @@ export interface operations {
             query: {
                 /** @description OIDC state code */
                 code: string;
-                /** @description Device ID */
-                id?: string;
                 /** @description Device UUID */
                 uuid?: string;
             };
