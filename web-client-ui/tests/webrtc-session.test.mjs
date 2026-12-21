@@ -133,16 +133,16 @@ test('Connection uses its existing message loop for an authenticated WebRTC atte
   const {peer,channel,session} = setup()
   const events = []
   const audio = [], video = []
-  const c = new Connection({emit: event => events.push(event), msgbox: (...args) => events.push(args),
-    playAudio: bytes => audio.push([...bytes])})
-  c._options = {}
-  c._password = Uint8Array.of(7,8,9)
+  const context = { id: 'peer', options: {}, secure: false, established: false,
+    sink: {emit: event => events.push(event), msgbox: (...args) => events.push(args),
+      playAudio: bytes => audio.push([...bytes])} }
+  context.password = Uint8Array.of(7,8,9)
+  const c = new Connection(context)
   c.handleVideoFrame = frame => video.push(frame.display)
-  c._start = async (id,attempt) => {
-    c._id = id
+  c._start = async attempt => {
     await c.connectWebRtc(session,f.signedPeerKey,attempt,false)
   }
-  const done = c.start('peer')
+  const done = c.start()
   assert.equal(c._ws,session)
   c.refresh()
   assert.equal(channel.sent.length,0)
@@ -170,34 +170,39 @@ test('Connection uses its existing message loop for an authenticated WebRTC atte
   assert.equal(c._ws,undefined)
 })
 
-test('reconnect retires WebRTC authentication without affecting the replacement', async () => {
+test('a fresh attempt retires the previous WebRTC authentication', async () => {
   const {peer,channel,session} = setup()
   const events = []
-  const c = new Connection({emit:e=>events.push(e),msgbox:(...a)=>events.push(a)})
-  c._start = async (id,attempt) => { c._id=id; await c.connectWebRtc(session,f.signedPeerKey,attempt,true) }
-  const first = c.start('peer')
-  c.close()
+  const context = { id: 'peer', options: {}, secure: false, established: false,
+    sink: {emit:e=>events.push(e), msgbox:(...a)=>events.push(a)} }
+  const first = new Connection(context)
+  first._start = async attempt => { await first.connectWebRtc(session,f.signedPeerKey,attempt,true) }
+  const started = first.start()
+  first.close()
   let release
   const replacement = {close() {},sendMessage() {assert.fail('stale write')}}
-  c._start = async () => { c._ws=replacement; await new Promise(resolve => { release=resolve }) }
-  const second = c.start('other')
+  const second = new Connection(context)
+  second._start = async () => { second._ws=replacement; await new Promise(resolve => { release=resolve }) }
+  const secondDone = second.start()
   channel.receive(f.firstMessage)
-  await first
-  assert.equal(c._ws,replacement)
+  await started
+  assert.equal(second._ws,replacement)
   assert.deepEqual(events,[])
   assert.equal(channel.sent.length,0)
   assert.equal(peer.closes,1)
   release()
-  await second
+  await secondDone
 })
 
 test('a replaced transport cannot report errors or close its successor in the same attempt', async t => {
   t.mock.method(globalThis.localStorage,'getItem', name => name === 'key' ? Buffer.from(f.serverKey).toString('base64') : null)
   for (const ready of [false,true]) {
     const a=setup(), b=setup(), events=[]
-    const c=new Connection({emit:e=>events.push(e),msgbox:(...args)=>events.push(args)})
-    c._start=async (id,attempt)=>{c._id=id; await c.connectWebRtc(a.session,f.signedPeerKey,attempt,true)}
-    const first=c.start('peer')
+    const context = { id: 'peer', options: {}, secure: false, established: false,
+      sink: {emit:e=>events.push(e), msgbox:(...args)=>events.push(args)} }
+    const c=new Connection(context)
+    c._start=async attempt=>{ await c.connectWebRtc(a.session,f.signedPeerKey,attempt,true) }
+    const first=c.start()
     if (ready) {
       a.channel.receive(f.firstMessage)
       while (!events.length) await new Promise(setImmediate)
