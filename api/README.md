@@ -355,10 +355,15 @@ Grants are create-once and consume-once. A repeated push for the same uuid and
 target is a no-op that does not extend the TTL; a push for the same uuid with a
 different target is refused and logged, leaving the original grant. HBBR pairs
 two relay legs only when both carry the same granted uuid, consumes the grant
-on pairing, closes a direct connection without a grant, and denies a second
-pair with the same uuid. A grant expires after 30 seconds, and a first leg is
-parked for at most the grant's remaining lifetime, so a parked leg cannot
-outlive its grant.
+on pairing, and denies a second pair with the same uuid. A first leg that
+arrives before its grant is pushed waits up to 5 seconds for it, holding
+bounded handshake and session permits and relaying no traffic before
+authorization; without a grant it closes after that wait. Sustained
+unauthenticated first legs can therefore occupy those permits for up to 5
+seconds each and throttle legitimate relays within the existing connection
+caps: the wait is deliberate and bounded. A grant expires after 30 seconds, and
+a first leg is parked for at most the grant's remaining lifetime, so a parked
+leg cannot outlive its grant.
 
 HBBR cannot verify the target or subject against the legs: the stock relay
 wire carries no verifiable identifier for them, so the guid and subject-id are

@@ -20,7 +20,7 @@ use hbb_common::{
         self,
         io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
         net::TcpListener,
-        sync::{oneshot, Mutex, Notify, OwnedSemaphorePermit, RwLock, Semaphore},
+        sync::{oneshot, watch, Mutex, Notify, OwnedSemaphorePermit, RwLock, Semaphore},
         time::{interval, Duration},
     },
     ResultType,
@@ -98,12 +98,23 @@ fn parse_max_relay_connections(value: &str) -> ResultType<usize> {
     }
 }
 
-/// How long an HBBS-issued relay grant stays usable, and the longest a first
-/// relay leg is parked waiting for its peer. HBBS records the authorized
-/// attempt for the same 30 seconds and HBBR parks a leg for at most the
-/// grant's remaining lifetime, so pairing cannot outlive the authorization it
-/// came from.
+/// How long an HBBS-issued relay grant stays usable. This is one bounded
+/// stage, not a shared deadline with the leg: a first relay leg waits up to
+/// [`GRANT_WAIT`] for the push, then is parked for at most the grant's
+/// remaining lifetime, so pairing cannot outlive the grant. HBBS's attempt
+/// authorization is a separate 30-second window starting at the punch
+/// request, so a parked leg can outlast that attempt record while still
+/// staying within its own grant.
 const GRANT_TTL: Duration = Duration::from_secs(30);
+
+/// How long a first relay leg waits for HBBS to push its grant. The
+/// controlled client connects to HBBR right after sending its relay
+/// decision, without waiting for HBBS, so the grant can arrive after the leg.
+/// The wait holds the connection's bounded handshake and session permits and
+/// relays no traffic: sustained unauthenticated legs can throttle legitimate
+/// relays within those caps, which is deliberate and bounded. On timeout the
+/// leg closes.
+const GRANT_WAIT: Duration = Duration::from_secs(5);
 
 /// Upper bound of stored grants. Each entry is a uuid and a few small fields;
 /// the cap keeps a flood of pushes from growing the map without limit.
@@ -220,11 +231,41 @@ lazy_static::lazy_static! {
     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
     static ref GRANTS: Mutex<RelayGrants> = Default::default();
+    // Bumped on every successful grant push so a first relay leg can wait for
+    // its grant instead of closing. A generation, not a permit: late
+    // subscribers see the current value and re-check the store.
+    static ref GRANT_PUSHED: watch::Sender<u64> = watch::channel(0).0;
 }
 
 // Distinguishes waiter registrations for one uuid, so a waiter that times out
 // cannot remove a newer registration.
 static PEER_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+/// Wait up to `wait` for a relay grant for `uuid` to be pushed. Returns
+/// whether one is present. The watch is subscribed before the store is
+/// checked, so a push between the check and the wait cannot be lost.
+async fn wait_for_grant(uuid: &str, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    let mut pushed = GRANT_PUSHED.subscribe();
+    loop {
+        if GRANTS
+            .lock()
+            .await
+            .remaining(uuid, Instant::now())
+            .is_some()
+        {
+            return true;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        match timeout(left.as_millis().max(1) as u64, pushed.changed()).await {
+            Ok(Ok(())) => {}
+            _ => return false,
+        }
+    }
+}
 
 static DOWNGRADE_THRESHOLD_100: AtomicUsize = AtomicUsize::new(66); // 0.66
 static DOWNGRADE_START_CHECK: AtomicUsize = AtomicUsize::new(1_800_000); // in ms
@@ -727,7 +768,11 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter, persist_lists: bool) -> String 
                 .await
                 .insert(uuid, target_guid, subject_id, Instant::now())
             {
-                GrantInsert::Created | GrantInsert::Duplicate => res = "OK".to_owned(),
+                GrantInsert::Created | GrantInsert::Duplicate => {
+                    // Wake first legs waiting for this grant.
+                    GRANT_PUSHED.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+                    res = "OK".to_owned();
+                }
                 GrantInsert::Conflict { existing_subject } => {
                     log::warn!(
                         "relay grant for {} refused: already granted for another target (subject {}; requested {})",
@@ -977,6 +1022,41 @@ async fn make_pair_(
                     return;
                 }
                 if !rf.uuid.is_empty() {
+                    // The controlled client connects right after sending its
+                    // relay decision, without waiting for HBBS, so this first
+                    // leg can arrive before the grant is pushed. Wait for it
+                    // while holding the session permits it will need to park,
+                    // so waiters stay within the session cap and a leg that
+                    // cannot reserve them is still rejected at once; nothing
+                    // is relayed before authorization. The second leg keeps
+                    // the consume-once pairing below.
+                    let waiting_peer = {
+                        let peers = PEERS.lock().await;
+                        peers.contains_key(&rf.uuid)
+                    };
+                    let has_grant = {
+                        let mut grants = GRANTS.lock().await;
+                        grants.remaining(&rf.uuid, Instant::now()).is_some()
+                    };
+                    let mut reserved = None;
+                    if !waiting_peer && !has_grant {
+                        let Some(permit) = sessions.clone().try_acquire_many_owned(2).ok() else {
+                            metrics::METRICS.hbbr.rejections_total.inc();
+                            return;
+                        };
+                        if !wait_for_grant(&rf.uuid, GRANT_WAIT).await {
+                            drop(permit);
+                            log::debug!(
+                                "Relay request {} from {} closed: no grant within {:?}",
+                                rf.uuid,
+                                addr,
+                                GRANT_WAIT
+                            );
+                            metrics::METRICS.hbbr.rejections_total.inc();
+                            return;
+                        }
+                        reserved = Some(permit);
+                    }
                     // One locked map transition decides between pairing and waiting.
                     // Previously the check (remove) and the insert were separate lock
                     // acquisitions: two near-simultaneous connections with the same
@@ -1011,19 +1091,15 @@ async fn make_pair_(
                         }
                         let registration =
                             register_peer(&mut peers, &rf.uuid, stream, token, |stream| {
-                                // Reserve both session slots at the first registration.
-                                // The partner consumes no additional session capacity.
-                                sessions
-                                    .clone()
-                                    .try_acquire_many_owned(2)
-                                    .ok()
-                                    .map(|permit| {
-                                        (
-                                            Box::new(stream) as Box<dyn StreamTrait>,
-                                            permit,
-                                            paired_tx,
-                                        )
-                                    })
+                                // Reserve both session slots at the first
+                                // registration; a leg that already waited
+                                // holds them. The partner consumes no
+                                // additional session capacity.
+                                let permit = match reserved.take() {
+                                    Some(permit) => permit,
+                                    None => sessions.clone().try_acquire_many_owned(2).ok()?,
+                                };
+                                Some((Box::new(stream) as Box<dyn StreamTrait>, permit, paired_tx))
                             });
                         // Store under the same lock that produced the length so
                         // concurrent tasks cannot overwrite it out of order.
@@ -3272,6 +3348,146 @@ mod tests {
         assert_eq!(normalize_relay_ip("::"), "0.0.0.0");
         assert_eq!(normalize_relay_ip("not-an-ip"), "not-an-ip");
     }
+    #[tokio::test]
+    async fn a_waiting_leg_wakes_on_a_grant_push_and_times_out_without_one() {
+        let uuid = uuid::Uuid::new_v4().to_string();
+        // No grant: the wait is bounded and ends.
+        let start = Instant::now();
+        assert!(!wait_for_grant(&uuid, Duration::from_millis(50)).await);
+        assert!(start.elapsed() >= Duration::from_millis(50));
+
+        // A grant pushed while waiting wakes it.
+        let waiting_uuid = uuid.clone();
+        let (woke, pushed) = tokio::join!(
+            wait_for_grant(&waiting_uuid, Duration::from_secs(5)),
+            async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                grant(&uuid, [0xab; 16], 1).await
+            }
+        );
+        assert!(woke);
+        assert_eq!(pushed, "OK");
+    }
+
+    #[tokio::test]
+    async fn a_first_relay_leg_pairs_when_its_grant_arrives_shortly_after() {
+        let sessions = Arc::new(Semaphore::new(2));
+        let handshakes = Arc::new(Semaphore::new(2));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let uuid = uuid::Uuid::new_v4().to_string();
+        let mut request = RendezvousMessage::new();
+        request.set_request_relay(RequestRelay {
+            uuid: uuid.clone(),
+            ..Default::default()
+        });
+
+        // The first leg arrives before HBBS has pushed the grant: the
+        // controlled client connects right after sending its relay decision.
+        let mut first = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let first_task = tokio::spawn(make_pair(
+            WsStream::Tcp(socket),
+            peer_addr,
+            "",
+            limiter.clone(),
+            false,
+            handshake(&handshakes),
+            sessions.clone(),
+            Default::default(),
+        ));
+        first.send(&request).await.unwrap();
+        // It waits instead of closing, and parks no unauthorized peer.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!PEERS.lock().await.contains_key(&uuid));
+
+        assert_eq!(grant(&uuid, [0xab; 16], 1).await, "OK");
+        timeout(5000, async {
+            while !PEERS.lock().await.contains_key(&uuid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // The second leg consumes the grant and pairs.
+        let mut second = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let second_task = tokio::spawn(make_pair(
+            WsStream::Tcp(socket),
+            peer_addr,
+            "",
+            limiter,
+            false,
+            handshake(&handshakes),
+            sessions.clone(),
+            Default::default(),
+        ));
+        second.send(&request).await.unwrap();
+
+        second
+            .send_bytes(Bytes::from_static(b"hello"))
+            .await
+            .unwrap();
+        let received = first.next_timeout(5000).await.unwrap().unwrap();
+        assert_eq!(received.as_ref(), b"hello");
+        first
+            .send_bytes(Bytes::from_static(b"world"))
+            .await
+            .unwrap();
+        let received = second.next_timeout(5000).await.unwrap().unwrap();
+        assert_eq!(received.as_ref(), b"world");
+
+        drop(first);
+        drop(second);
+        timeout(5000, first_task).await.unwrap().unwrap().unwrap();
+        timeout(5000, second_task).await.unwrap().unwrap().unwrap();
+        assert_eq!(sessions.available_permits(), 2);
+        assert_eq!(handshakes.available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_first_relay_leg_without_a_grant_closes_after_the_wait() {
+        let sessions = Arc::new(Semaphore::new(2));
+        let handshakes = Arc::new(Semaphore::new(2));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        let uuid = uuid::Uuid::new_v4().to_string();
+        let mut request = RendezvousMessage::new();
+        request.set_request_relay(RequestRelay {
+            uuid: uuid.clone(),
+            ..Default::default()
+        });
+
+        let mut first = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let task = tokio::spawn(make_pair(
+            WsStream::Tcp(socket),
+            peer_addr,
+            "",
+            limiter,
+            false,
+            handshake(&handshakes),
+            sessions.clone(),
+            Default::default(),
+        ));
+        first.send(&request).await.unwrap();
+        // Nothing is parked and nothing is relayed before authorization.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!PEERS.lock().await.contains_key(&uuid));
+        // After the bounded wait the leg closes and every permit returns.
+        timeout(GRANT_WAIT.as_millis() as u64 + 5000, task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(handshakes.available_permits(), 2);
+        assert_eq!(sessions.available_permits(), 2);
+        assert!(!PEERS.lock().await.contains_key(&uuid));
+    }
+
     fn limiter() -> Limiter {
         <Limiter>::new(1_000_000_000 as _)
     }
