@@ -45,13 +45,13 @@
     </app-dialog>
   </section>
 </template>
-<script setup>
+<script setup lang="ts">
 
   import { T } from '@/utils/i18n'
   import InfoHint from '@/components/ui/InfoHint.vue'
   import { computed, nextTick, reactive, ref, watch } from 'vue'
   import { rustdeskSendCmd as sendCmd } from '@/api/client'
-  import { ElMessage, ElMessageBox } from 'element-plus'
+  import { ElMessage, ElMessageBox, type ButtonInstance } from 'element-plus'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import { parseIpList, listActionsDisabled, ipListOption } from './ipList.ts'
@@ -64,8 +64,8 @@
   const loading = ref(false)
   const loaded = ref(false)
   const failed = ref(false)
-  const refreshButton = ref(null)
-  const addButton = ref(null)
+  const refreshButton = ref<ButtonInstance | null>(null)
+  const addButton = ref<ButtonInstance | null>(null)
   const actionsDisabled = computed(() => listActionsDisabled({
     canSend: props.canSend,
     loading: loading.value,
@@ -78,11 +78,11 @@
     get_cmd: 'blacklist',
     add_cmd: 'blacklist-add',
     remove_cmd: 'blacklist-remove',
-    list: [],
+    list: [] as string[],
     target: RELAY_TARGET,
     form_visible: false,
     form_input: '',
-    form_type: '',
+    form_type: '' as 'add' | 'delete' | '',
   })
   const getList = async () => {
     if (!props.canSend || loading.value) return
@@ -90,9 +90,9 @@
     loading.value = true
     failed.value = false
     try {
-      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }, { skipErrorMessage: true }).catch(_ => false)
+      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }, { skipErrorMessage: true }).catch((): false => false)
       if (current !== generation || !props.canSend) return
-      if (res?.code === 0 && typeof res.data === 'string') {
+      if (res && res.code === 0 && typeof res.data === 'string') {
         form.list = parseIpList(res.data)
         loaded.value = true
         return true
@@ -119,19 +119,19 @@
     await getList()
     if (initiatedWithFocus) await focusRemainingControl()
   }
-  const showForm = (type, ip = '') => {
+  const showForm = (type: 'add' | 'delete', ip = '') => {
     if (actionsDisabled.value) return
     form.form_visible = true
     form.form_input = ip
     form.form_type = type
   }
-  const mutate = async (cmd, option) => {
+  const mutate = async (cmd: string, option: string) => {
     if (actionsDisabled.value || !option) return
     busy.value = true
     const current = generation
     try {
-      const res = await sendCmd({ cmd, option, target: RELAY_TARGET }, { skipErrorMessage: true }).catch(() => false)
-      if (res?.code === 0) {
+      const res = await sendCmd({ cmd, option, target: RELAY_TARGET }, { skipErrorMessage: true }).catch((): false => false)
+      if (res && res.code === 0) {
         form.form_visible = false
         form.form_input = ''
         const confirmed = current === generation && await getList()
@@ -146,7 +146,7 @@
     }
     if (!form.form_visible) await focusRemainingControl()
   }
-  const submit = cmd => {
+  const submit = (cmd: string) => {
     const option = ipListOption(form.form_input)
     if (!option) {
       ElMessage.warning(T('CommandIpRequired'))

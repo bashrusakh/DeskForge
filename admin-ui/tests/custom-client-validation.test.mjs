@@ -31,6 +31,8 @@ const between = (start, end) => {
   assert.ok(sfc.includes(start) && sfc.includes(end), `missing SFC boundary: ${start}`)
   return sfc.slice(sfc.indexOf(start), sfc.indexOf(end, sfc.indexOf(start)))
 }
+// The view is TypeScript; strip types before evaluating its slices as plain JS.
+const ts = code => new Bun.Transpiler({ loader: 'ts' }).transformSync(code)
 // Locate an el-form-item by its prop and slice through its closing tag, so the
 // fragment assertions do not depend on the item's indentation or nesting.
 const formItemFragment = (prop) => {
@@ -107,13 +109,13 @@ function versionsFixture() {
     getVersions: () => response,
   }
   vm.createContext(context)
-  vm.runInContext(between('const extractApiError =', '\nexport default') +
+  vm.runInContext(ts(between('const extractApiError =', '\nexport default') +
     between('    const versionsState =', '\n    // при silent=true') +
     between('    const loadVersions =', '\n    const loadConfig =') + `
     lifecycleGuard.mounted = true;
     globalThis.api = { loadVersions, versionsState, versionsReady, versions,
       versionsError, lifecycleGuard };
-  `, context)
+  `), context)
   return { ...context, resolveVersions, rejectVersions }
 }
 
@@ -192,12 +194,12 @@ function fixture(platform = 'linux') {
     logs,
   }
   vm.createContext(context)
-  vm.runInContext(between('    const requiredFieldNames', '    const useServerKey') +
+  vm.runInContext(ts(between('    const requiredFieldNames', '    const useServerKey') +
     between('    const useServerKey', '    const isFieldInvalid') +
     between('    const isFieldInvalid', '    const resetFormFields') +
     // Real lifecycleGuard (house per-key generation pattern) so the picker's
     // race-guard logic is exercised as implemented, not as a copy.
-    between('    const requestGenerations = Object.create(null)', '    // при silent=true') + `
+    between('    const requestGenerations: Record<string, number> = Object.create(null)', '    // при silent=true') + `
     lifecycleGuard.mounted = true;
     globalThis.api = { rules, requiredFieldSet, invalidFields, serverFieldErrors,
       serverFieldError, serverFieldMessage, applyServerFieldErrors,
@@ -207,7 +209,7 @@ function fixture(platform = 'linux') {
       localAddressPicker, openLocalAddressPicker, useLocalAddress, closeLocalAddressPicker,
       localAddressPrefillValue, lifecycleGuard };
     globalThis.logs = logs;
-  `, context)
+  `), context)
   return context
 }
 const key = Buffer.alloc(32, 7).toString('base64')
@@ -256,12 +258,12 @@ function presetSaveFixture() {
     logs,
   }
   vm.createContext(context)
-  vm.runInContext(
+  vm.runInContext(ts(
     between('    const requiredFieldNames', '    const useServerKey') +
     between('    const useServerKey', '    const isFieldInvalid') +
     between('    const isFieldInvalid', '    const resetFormFields') +
-    between('    const requestGenerations = Object.create(null)', '    // при silent=true') +
-    between('    const presets = ref([])', '    const clearSavedPresetPassword') +
+    between('    const requestGenerations: Record<string, number> = Object.create(null)', '    // при silent=true') +
+    between('    const presets = ref<PresetRow[]>([])', '    const clearSavedPresetPassword') +
     between('    const onPresetSelect', '    const submitBuild') + `
     lifecycleGuard.mounted = true;
     globalThis.api = { presets, selectedPresetId, presetChoice, onPresetSelect, saveCurrentAsPreset, deletePreset, switchingPreset,
@@ -271,7 +273,7 @@ function presetSaveFixture() {
       isFieldInvalid, isRequiredField, clearFieldError, syncFieldAria,
       onApproveModeChange, onHideConnectionManagementChange, onPlatformChange,
       lifecycleGuard };
-  `, context)
+  `), context)
   context.api.presets.value = [
     { id: 1, name: 'First preset', has_permanent_password: true },
     { id: 2, name: 'Second preset' },
@@ -455,12 +457,12 @@ function successFixture(platform = 'linux') {
     PRESET_FIELDS,
   }
   vm.createContext(context)
-  vm.runInContext(between('    const requiredFieldNames', '    const useServerKey') +
+  vm.runInContext(ts(between('    const requiredFieldNames', '    const useServerKey') +
     between('    const useServerKey', '    const isFieldInvalid') +
     between('    const isFieldInvalid', '    const validateBuildForm') +
     between('    const submitBuild = async () => {', '\n    const deleteBuild') + `
     globalThis.api = { submitBuild, snapshotSubmittedFields, isSubmittedSnapshotCurrent, form };
-  `, context)
+  `), context)
   context.calls = calls
   return context
 }
@@ -1153,11 +1155,11 @@ function configDefaultsFixture(cfg) {
     console,
   }
   vm.createContext(context)
-  vm.runInContext(
+  vm.runInContext(ts(
     between('    const applyServerConfigDefaults =', '    const loadPresetIntoForm') +
     between('    const loadConfig =', '    onMounted') + `
     globalThis.api = { applyServerConfigDefaults, loadConfig, serverConfigDefaults, explicitPresetFields };
-  `, context)
+  `), context)
   return context
 }
 

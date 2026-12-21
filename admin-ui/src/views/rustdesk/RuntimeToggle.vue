@@ -28,9 +28,9 @@
   </section>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { nextTick, reactive, ref, watch } from 'vue'
-  import { ElMessage } from 'element-plus'
+  import { ElMessage, type ButtonInstance } from 'element-plus'
   import { T } from '@/utils/i18n'
   import InfoHint from '@/components/ui/InfoHint.vue'
   import { rustdeskSendCmd as sendCmd } from '@/api/client'
@@ -45,8 +45,8 @@
   })
   const state = reactive(runtimeToggleState())
   const controller = createRuntimeToggle(state, payload => sendCmd(payload, { skipErrorMessage: true }), props.command, props.name, ID_TARGET)
-  const refreshButton = ref(null)
-  const saveButton = ref(null)
+  const refreshButton = ref<ButtonInstance | null>(null)
+  const saveButton = ref<ButtonInstance | null>(null)
   const panel = () => refreshButton.value?.$el?.closest('.command-panel') || saveButton.value?.$el?.closest('.command-panel') || null
   const switchInput = () => panel()?.querySelector('.el-switch__input') || null
   watch(() => props.canSend, controller.setAvailable, { immediate: true })

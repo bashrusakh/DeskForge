@@ -156,7 +156,7 @@
 </template>
 
 
-<script setup>
+<script setup lang="ts">
   import {
     rustdeskCmdCreate as create,
     rustdeskCmdList as list,
@@ -164,7 +164,7 @@
     rustdeskSendCmd as sendCmd,
     rustdeskCmdUpdate as update,
   } from '@/api/client'
-  import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+  import { computed, nextTick, onMounted, reactive, ref, type Ref } from 'vue'
   import { T } from '@/utils/i18n'
   import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.ts'
   import { ElMessage, ElMessageBox } from 'element-plus'
@@ -183,6 +183,7 @@
   import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import AppTabs from '@/components/ui/AppTabs.vue'
+  import type { ListState } from '@/utils/serverSort.ts'
 
   const activeName = ref('Simple')
 
@@ -192,11 +193,11 @@
   const canSendIdServerCmd = computed(() => idStatus.value === 'CommandAvailable')
   const canSendRelayServerCmd = computed(() => relayStatus.value === 'CommandAvailable')
   const canControlMustLogin = ref(false)
-  const capabilityType = status => status === 'CommandAvailable' ? 'success' :
+  const capabilityType = (status: string): 'success' | 'info' | 'warning' => status === 'CommandAvailable' ? 'success' :
     status === 'DashboardLoading' ? 'info' : 'warning'
-  const probe = async (target, status) => {
-    const res = await sendCmd({ cmd: 'h', target }, { skipErrorMessage: true }).catch(() => false)
-    const help = classifyCommandHelp(res, target, ID_TARGET)
+  const probe = async (target: string, status: Ref<string>) => {
+    const res = await sendCmd({ cmd: 'h', target }, { skipErrorMessage: true }).catch((): false => false)
+    const help = classifyCommandHelp(res || undefined, target, ID_TARGET)
     status.value = help.status
     if (target === ID_TARGET) {
       canControlMustLogin.value = help.mustLoginSupported
@@ -221,7 +222,7 @@
   }
   onMounted(refreshCapabilities)
 
-  const canSendCmd = (target) => {
+  const canSendCmd = (target: string) => {
     if (checkingCapabilities.value) return false
     if (target === ID_TARGET) {
       return canSendIdServerCmd.value
@@ -232,7 +233,7 @@
     return false
   }
 
-  const listRes = reactive({
+  const listRes = reactive<ListState<Record<string, unknown>>>({
     list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
@@ -244,8 +245,8 @@
     listRes.loading = true
     listRes.error = false
     try {
-      const res = await list(listQuery, { skipErrorMessage: true }).catch(() => false)
-      if (!Array.isArray(res?.data?.list)) {
+      const res = await list(listQuery, { skipErrorMessage: true }).catch((): false => false)
+      if (!res || !res.data || !Array.isArray(res.data.list)) {
         listRes.error = true
         listRes.list = []
         listRes.total = 0
@@ -296,7 +297,7 @@
       ElMessage.error(T('OperationFailed'))
     }
   }
-  const targetLabel = target => T(target === ID_TARGET ? 'CommandIdServer' : target === RELAY_TARGET ? 'RelayServer' : 'DashboardUnknown')
+  const targetLabel = (target: string) => T(target === ID_TARGET ? 'CommandIdServer' : target === RELAY_TARGET ? 'RelayServer' : 'DashboardUnknown')
   const saving = ref(false)
   const formData = reactive({
     id: 0,
@@ -329,8 +330,8 @@
     saving.value = true
     try {
       const api = formData.id ? update : create
-      const res = await api({ ...formData }, { skipErrorMessage: true }).catch(() => false)
-      if (res?.code === 0) {
+      const res = await api({ ...formData }, { skipErrorMessage: true }).catch((): false => false)
+      if (res && res.code === 0) {
         ElMessage.success(T('OperationSuccess'))
         formVisible.value = false
         getList()
@@ -356,7 +357,7 @@
     res: '',
     example: '',
   })
-  const showCmd = (row) => {
+  const showCmd = (row: { cmd: string; id?: number; option?: string; target: string }) => {
     if (sending.value) return
     commandError.value = false
     commandCompleted.value = false
@@ -380,8 +381,8 @@
       customCmd.res = ''
       commandError.value = false
       commandCompleted.value = false
-      const res = await sendCmd(payload, { skipErrorMessage: true }).catch(() => false)
-      if (res?.code === 0) {
+      const res = await sendCmd(payload, { skipErrorMessage: true }).catch((): false => false)
+      if (res && res.code === 0) {
         customCmd.res = typeof res.data === 'string' ? res.data : ''
         commandCompleted.value = true
         ElMessage.success(T('OperationSuccess'))

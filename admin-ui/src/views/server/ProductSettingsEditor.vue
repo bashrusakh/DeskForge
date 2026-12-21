@@ -137,7 +137,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
@@ -147,9 +147,42 @@ import { productSettings, saveProductSetting, resetProductSetting, applyProductS
 import PageSection from '@/components/ui/PageSection.vue'
 import InfoHint from '@/components/ui/InfoHint.vue'
 import AppTabs from '@/components/ui/AppTabs.vue'
-import { settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel } from './productSettings.ts'
+import { settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel, type SettingDrafts, type SettingField, type SettingGroup, type SettingRow, type SettingTab } from './productSettings.ts'
 
-import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.ts'
+import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus, type FocusElement } from '@/utils/focus.ts'
+
+// API failure shapes the product-settings calls can reject with.
+interface ApiFailure {
+  code?: number
+  message?: string
+  response?: { status?: number; data?: { message?: string; code?: number } }
+}
+
+interface SettingsSnapshot {
+  settings?: SettingRow[]
+  generation?: string
+  domain?: string
+  restart_available?: boolean
+}
+
+// The rows carry more than the shared minimum: source provenance is displayed.
+interface ProductRow extends SettingRow {
+  value?: unknown
+  source?: string
+  desired_source?: string
+  saved?: boolean
+}
+
+interface ConnectionDiagnostics {
+  dns_status?: string
+  dns_addresses?: string[]
+  tls_status?: string
+  tls_not_after?: string
+}
+
+interface PendingFocus {
+  candidates: () => FocusElement[]
+}
 
 // Tabs are presentation only: all drafts, pending state and API operations retain one owner.
 const tabs = settingTabs
@@ -161,19 +194,21 @@ const criticalHelp = new Set([
   'ldap.user.admin-group', 'ldap.user.sync', 'ldap.user.enable-attr-value',
   'rustdesk.public-relay-server',
 ])
-const snapshot = ref(null)
-const drafts = reactive({})
-const rows = computed(() => Object.fromEntries((snapshot.value?.settings || []).map(row => [row.name, row])))
+const snapshot = ref<SettingsSnapshot | null>(null)
+const drafts = reactive<SettingDrafts>({})
+const rows = computed<Record<string, ProductRow>>(() => Object.fromEntries(
+  (snapshot.value?.settings || []).map(row => [row.name, row as ProductRow]),
+))
 const dirty = computed(() => settingFields.some(field => isDirty(field, rows.value[field.name], drafts)))
-const attention = fields => attentionCount(fields, rows.value, drafts)
-const withAttention = (title, fields) => attentionLabel(T, title, attention(fields))
-const tabLabel = group => withAttention(group.title, group.sections.flatMap(section => section.fields))
-const sectionLabel = section => withAttention(section.title, section.fields)
+const attention = (fields: SettingField[]) => attentionCount(fields, rows.value, drafts)
+const withAttention = (title: string, fields: SettingField[]) => attentionLabel(T, title, attention(fields))
+const tabLabel = (group: SettingTab) => withAttention(group.title, group.sections.flatMap(section => section.fields))
+const sectionLabel = (section: SettingGroup) => withAttention(section.title, section.fields)
 const mappingFields = tabs.find(tab => tab.title === 'ProductLDAP')
   ?.sections.find(section => section.title === 'ProductLDAPMapping')?.fields || []
 const mappingOpen = ref(false)
 const mappingAttention = computed(() => attention(mappingFields))
-const onMappingToggle = event => { mappingOpen.value = !!event.target?.open }
+const onMappingToggle = (event: Event) => { mappingOpen.value = !!(event.target as HTMLDetailsElement)?.open }
 const pending = computed(() => (snapshot.value?.settings || []).some(row => row.pending))
 const activeGateway = computed(() => rows.value['rustdesk.ws-proxy']?.value === true)
 const activeWebClient = computed(() => rows.value['app.web-client']?.value === 1)
@@ -187,17 +222,17 @@ const notice = ref('')
 const reauth = ref(false)
 const probing = ref(false)
 const probe = ref('')
-const diagnostics = ref(null)
+const diagnostics = ref<ConnectionDiagnostics | null>(null)
 const checkingTLS = ref(false)
 const tlsError = ref(false)
-const editor = ref(null)
+const editor = ref<HTMLElement | null>(null)
 let alive = true
-let pendingFocus = null
+let pendingFocus: PendingFocus | null = null
 onBeforeUnmount(() => { alive = false })
 
 const activeTab = () => editor.value?.querySelector('.product-settings-tabs [role="tab"][aria-selected="true"]') || null
-const fieldControl = name => document.getElementById('product-' + name)
-const runFocused = async (event, run, candidates) => {
+const fieldControl = (name: string) => document.getElementById('product-' + name)
+const runFocused = async (event, run: () => Promise<unknown>, candidates: (origin: FocusElement) => FocusElement[]) => {
   if (!triggeredWithFocus(event)) return run()
   const origin = event.currentTarget
   const token = { candidates: () => candidates(origin) }
@@ -230,7 +265,7 @@ watch(busy, (value) => {
   })
 }, { flush: 'sync' })
 
-function install (data, preserve = false, changed = '') {
+function install (data: SettingsSnapshot, preserve = false, changed = '') {
   if (!Array.isArray(data?.settings) || typeof data.generation !== 'string') throw new Error('Invalid settings response')
   const hadSnapshot = snapshot.value !== null
   const previousAttention = mappingAttention.value
@@ -252,7 +287,7 @@ function install (data, preserve = false, changed = '') {
   else if (previousAttention === 0 && nextAttention > 0) mappingOpen.value = true
 }
 
-function activeDisplay (field, value) {
+function activeDisplay (field: SettingField, value: unknown) {
   if (field.type === 'secret') return T(value ? 'ProductSecretConfigured' : 'ProductSecretNotConfigured')
   if (field.type === 'gateway') return T(value ? 'ProductGateway' : 'ProductDirect')
   if (field.type === 'switch' || field.type === 'flag') return T(value ? 'ProductEnabled' : 'ProductDisabled')
@@ -268,7 +303,7 @@ async function discardDrafts (event) {
   if (alive) restoreFocusWhenLost(editor.value, [activeTab()])
 }
 
-function fail (e, fallback) {
+function fail (e: ApiFailure, fallback: string) {
   const message = e?.response?.data?.message || e?.message
   if (message === 'RecentLoginRequired' || e?.response?.status === 403 || e?.code === 403) {
     reauth.value = true
@@ -290,7 +325,7 @@ async function refresh () {
   error.value = ''
   try {
     const res = await productSettings()
-    if (alive) install(res.data)
+    if (alive) install(res.data as SettingsSnapshot)
   } catch (e) {
     if (alive) fail(e, 'FailedToLoad')
   } finally { busy.value = loading.value = false; attempted.value = true }
@@ -298,7 +333,7 @@ async function refresh () {
 defineExpose({ refresh })
 onMounted(refresh)
 
-async function mutate (field, remove, clear = false) {
+async function mutate (field: SettingField, remove: boolean, clear = false) {
   if (busy.value || rows.value[field.name]?.locked) return
   if (!remove && !clear && !validDraft(field, drafts[field.name])) return
   if (clear && field.type !== 'secret') return
@@ -318,21 +353,21 @@ async function mutate (field, remove, clear = false) {
     if (field.type === 'secret') drafts[field.name] = ''
     const res = await productSettings()
     if (alive) {
-      install(res.data, true, field.name)
+      install(res.data as SettingsSnapshot, true, field.name)
       notice.value = 'ProductSaved'
     }
   } catch (e) {
     if (alive) fail(e, 'ProductSaveFailed')
   } finally { busy.value = false }
 }
-const save = (field, event) => {
+const save = (field: SettingField, event) => {
   const group = activeGroup.value
   return runFocused(event, () => mutate(field, false), () => activeGroup.value === group
     ? [fieldControl(field.name), activeTab()]
     : [activeTab()])
 }
-const reset = (field, event) => runFocused(event, () => mutate(field, true), () => [fieldControl(field.name), activeTab()])
-const clearSecret = (field, event) => runFocused(event, () => mutate(field, false, true), () => [fieldControl(field.name), activeTab()])
+const reset = (field: SettingField, event) => runFocused(event, () => mutate(field, true), () => [fieldControl(field.name), activeTab()])
+const clearSecret = (field: SettingField, event) => runFocused(event, () => mutate(field, false, true), () => [fieldControl(field.name), activeTab()])
 
 async function signInAgain () {
   if (busy.value) return
@@ -348,7 +383,7 @@ async function signInAgain () {
   window.location.reload()
 }
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 async function applyChanges () {
   if (busy.value || dirty.value || !pending.value || !snapshot.value?.restart_available) return
   try {
@@ -376,8 +411,9 @@ async function applyChanges () {
       if (!alive) return
       try {
         const res = await productSettings()
-        if (res.data?.generation !== generation) {
-          install(res.data)
+        const data = res.data as SettingsSnapshot
+        if (data?.generation !== generation) {
+          install(data)
           await useAppStore().getAppConfig()
           if (!alive) return
           notice.value = pending.value ? 'ProductApplyIncomplete' : 'ProductApplied'
@@ -406,7 +442,7 @@ async function checkTLS (event) {
   tlsError.value = false
   try {
     const res = await connectionDiagnostics()
-    if (alive && snapshot.value?.generation === generation) diagnostics.value = res.data
+    if (alive && snapshot.value?.generation === generation) diagnostics.value = res.data as ConnectionDiagnostics
   } catch (_) {
     if (alive) tlsError.value = true
   } finally {
@@ -418,8 +454,8 @@ async function checkTLS (event) {
   }
 }
 
-function probeSocket (path) {
-  return new Promise(resolve => {
+function probeSocket (path: string) {
+  return new Promise<boolean>(resolve => {
     let ws, timer
     let done = false
     const finish = ok => {

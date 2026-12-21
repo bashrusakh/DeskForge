@@ -19,13 +19,13 @@
     </el-form>
   </section>
 </template>
-<script setup>
+<script setup lang="ts">
 
   import { T } from '@/utils/i18n'
   import InfoHint from '@/components/ui/InfoHint.vue'
   import { nextTick, reactive, ref, watch } from 'vue'
   import { rustdeskSendCmd as sendCmd } from '@/api/client'
-  import { ElMessage } from 'element-plus'
+  import { ElMessage, type ButtonInstance } from 'element-plus'
   import { ID_TARGET } from '@/views/rustdesk/options'
   import { parseRelayConfig, relayOption } from './relayConfig.ts'
   import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.ts'
@@ -45,13 +45,13 @@
   const ready = ref(false)
   const locked = ref(false)
   const unavailable = ref(false)
-  const refreshButton = ref(null)
-  const saveButton = ref(null)
+  const refreshButton = ref<ButtonInstance | null>(null)
+  const saveButton = ref<ButtonInstance | null>(null)
   const panel = () => refreshButton.value?.$el?.closest('.command-panel') || saveButton.value?.$el?.closest('.command-panel') || null
   let generation = 0
   const readConfigured = async () => {
-    const res = await sendCmd({ cmd: 'rsc', target: ID_TARGET }, { skipErrorMessage: true }).catch(() => false)
-    return parseRelayConfig(res)
+    const res = await sendCmd({ cmd: 'rsc', target: ID_TARGET }, { skipErrorMessage: true }).catch((): false => false)
+    return parseRelayConfig(res || undefined)
   }
   const get = async () => {
     if (!props.canSend || saving.value) return
@@ -92,8 +92,8 @@
     saving.value = true
     if (initiatedWithFocus) nextTick(() => { if (saving.value) keepFocusIn(panel()) })
     try {
-      const res = await sendCmd({ ...form, option }, { skipErrorMessage: true }).catch(() => false)
-      if (res?.code !== 0) {
+      const res = await sendCmd({ ...form, option }, { skipErrorMessage: true }).catch((): false => false)
+      if (!res || res.code !== 0) {
         ElMessage.error(T('OperationFailed'))
         return
       }

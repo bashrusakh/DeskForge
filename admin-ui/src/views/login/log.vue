@@ -67,7 +67,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { onActivated, onMounted, ref, watch, reactive, computed } from 'vue'
   import { loadAllUsers } from '@/global'
   import { useRepositories } from '@/views/login/log.js'
@@ -102,8 +102,8 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   watch(() => listQuery.page, getList)
 
   watch(() => listQuery.page_size, handlerQuery)
-  const multipleSelection = ref([])
-  const handleSelectionChange = (val) => {
+  const multipleSelection = ref<Record<string, unknown>[]>([])
+  const handleSelectionChange = (val: Record<string, unknown>[]) => {
     multipleSelection.value = val
   }
   const toBatchDelete = async () => {

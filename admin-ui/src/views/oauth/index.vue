@@ -130,15 +130,15 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { onMounted, reactive, watch, ref, onActivated } from 'vue'
   import { oauthList as list, oauthCreate as create, oauthUpdate as update, oauthRemove as remove } from '@/api/client'
-  import { ElMessage } from 'element-plus'
+  import { ElMessage, type FormInstance } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { handleClipboard } from '@/utils/clipboard'
   import { useAppStore } from '@/store/app'
   import { useBulkRemove } from '@/composables/useBulkRemove'
-  import { createLatestListLoader } from '@/utils/serverSort.ts'
+  import { createLatestListLoader, type ListState } from '@/utils/serverSort.ts'
   import { CopyDocument } from '@element-plus/icons-vue'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
@@ -149,11 +149,23 @@
 
   const app = useAppStore()
 
-  const copyRedirectUrl = (e) => {
+  interface OauthRow {
+    id?: number
+    op?: string
+    oauth_type?: string
+    issuer?: string
+    client_id?: string
+    scopes?: string
+    auto_register?: unknown
+    pkce_enable?: unknown
+    pkce_method?: string
+  }
+
+  const copyRedirectUrl = (e: Event) => {
     handleClipboard(defaultRedirect(), e)
   }
 
-  const listRes = reactive({
+  const listRes = reactive<ListState<Record<string, unknown>>>({
     list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
@@ -175,13 +187,16 @@
     }
   }
 
-  const selectedRows = ref([])
+  const selectedRows = ref<Record<string, unknown>[]>([])
 
   const { bulkRemove: bulkDel } = useBulkRemove({
     removeApi: remove,
     getList,
     label: T('Oauth'),
     selectionRef: selectedRows,
+    onAfterRemove: undefined,
+    getRemovePayload: undefined,
+    warningMessage: undefined,
   })
 
   onMounted(getList)
@@ -203,7 +218,7 @@
     scopes: '',
     auto_register: false,
     pkce_enable: false,
-    pkce_method: 'S256',
+    pkce_method: 'S256' as 'S256' | 'plain',
   })
   const rules = {
     client_id: [{ required: true, message: T('ParamRequired', { param: 'client_id' }), trigger: 'blur' }],
@@ -241,11 +256,11 @@
     ],
   }
 
-  const defaultRedirect = () => {
+  const defaultRedirect = (): string => {
     return `${app.setting.rustdeskConfig.api_server || window.location.origin}/api/oidc/callback`
   }
 
-  const toEdit = (row) => {
+  const toEdit = (row: OauthRow) => {
     formVisible.value = true
     formData.id = row.id
     formData.op = row.op
@@ -257,7 +272,7 @@
     formData.scopes = row.scopes
     formData.auto_register = !!row.auto_register
     formData.pkce_enable = !!row.pkce_enable
-    formData.pkce_method = row.pkce_method
+    formData.pkce_method = row.pkce_method as 'S256' | 'plain'
   }
   const toAdd = () => {
     formVisible.value = true
@@ -273,7 +288,7 @@
     formData.pkce_enable = false
     formData.pkce_method = 'S256'
   }
-  const form = ref(null)
+  const form = ref<FormInstance | null>(null)
   const submitting = ref(false)
   const submit = async () => {
     if (submitting.value) return
@@ -281,8 +296,8 @@
     try {
       if (!await form.value.validate().catch(() => false)) return
       const api = formData.id ? update : create
-      const res = await api({ ...formData }).catch(() => false)
-      if (res?.code === 0) {
+      const res = await api({ ...formData }).catch((): false => false)
+      if (res && res.code === 0) {
         formData.client_secret = ''
         ElMessage.success(T('OperationSuccess'))
         formVisible.value = false

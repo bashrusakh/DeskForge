@@ -24,7 +24,7 @@
   </div>
 </template>
 
-<script>
+<script lang="ts">
 import { defineComponent, nextTick, ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { allConfig as fetchAllConfig } from '@/api/client'
@@ -34,12 +34,18 @@ import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/f
 import ProductSettingsEditor from './ProductSettingsEditor.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
+import type { ButtonInstance } from 'element-plus'
+
+interface ServerConfig {
+  key?: string
+  [key: string]: unknown
+}
 
 export default defineComponent({
   name: 'ServerConfig',
   components: { PageHeader, PageSection, ProductSettingsEditor },
   setup () {
-    const cfg = ref({})
+    const cfg = ref<ServerConfig>({})
     const loading = ref(false)
     const error = ref(false)
 
@@ -50,7 +56,7 @@ export default defineComponent({
       try {
         const res = await fetchAllConfig()
         if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid configuration response')
-        cfg.value = res.data
+        cfg.value = res.data as ServerConfig
       } catch (e) {
         // Bounded diagnostic: a raw request error can carry the api-token.
         console.error('Failed to load server config:', e?.message || String(e))
@@ -61,14 +67,14 @@ export default defineComponent({
       }
     }
 
-    const copyPublicKey = event => {
+    const copyPublicKey = (event: Event) => {
       if (!loading.value && cfg.value.key) handleClipboard(cfg.value.key, event)
     }
 
     onMounted(loadData)
 
-    const editor = ref(null)
-    const refreshButton = ref(null)
+    const editor = ref<{ refresh?: () => Promise<void> } | null>(null)
+    const refreshButton = ref<ButtonInstance | null>(null)
     const refreshing = ref(false)
     const refreshAll = async event => {
       if (refreshing.value) return

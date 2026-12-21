@@ -892,12 +892,12 @@
   </div>
 </template>
 
-<script>
+<script lang="ts">
 import { defineComponent, ref, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
-import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from './builderDraft.ts'
-import { BUILDER_TABS, FIELD_TAB } from './builderTabs.ts'
+import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual, type BuilderDraft } from './builderDraft.ts'
+import { BUILDER_TABS, FIELD_TAB, type BuilderTabName } from './builderTabs.ts'
 import {
   customBuildList as list,
   customBuildCreate as create,
@@ -912,7 +912,7 @@ import {
   uploadFile,
   isAdminApiError,
 } from '@/api/client'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { downBlob } from '@/utils/file'
 import { InfoFilled, Key, Loading, Location } from '@element-plus/icons-vue'
@@ -931,7 +931,52 @@ import InfoHint from '@/components/ui/InfoHint.vue'
 // Никаких фолбэков: при 'empty'/'error' старт билда блокируется, а preset
 // сохраняет только явно сохранённые version/app_name значения.
 
-const extractApiError = (error, fallbackKey) => {
+interface ApiFailure {
+  code?: number
+  message?: string
+  name?: string
+  data?: { message?: string; fields?: FieldReason[] }
+  response?: { data?: { message?: string; data?: { message?: string; fields?: FieldReason[] } } }
+  request?: unknown
+  interceptorHandled?: boolean
+}
+
+interface FieldReason {
+  field: string
+  code: string
+}
+
+type BuildRow = {
+  id?: number
+  app_name?: string
+  status?: string
+}
+
+type PresetRow = {
+  id?: number
+  name?: string
+  platform?: string
+  has_permanent_password?: boolean
+}
+
+type VersionRow = {
+  version: string
+}
+
+type LocalAddressCandidate = {
+  interface?: string
+  address?: string
+  family?: string
+}
+
+interface SubmittedSnapshot {
+  platform?: unknown
+  hide_cm?: unknown
+  presetId: number | null
+  values: Record<string, unknown>
+}
+
+const extractApiError = (error: ApiFailure | null | undefined, fallbackKey: string) => {
   const envelopes = [error?.response?.data, Number.isInteger(error?.code) ? error : null]
   for (const envelope of envelopes) {
     const messages = [envelope?.message, envelope?.data?.message]
@@ -945,9 +990,9 @@ export default defineComponent({
   name: 'CustomClientBuilds',
   components: { PageHeader, PageSection, DataTable, RowActions, ImageAttachField, AppTabs, FormSection, InfoHint, InfoFilled, Key, Loading, Location },
   setup () {
-    const formRef = ref(null)
-    const actionBarRef = ref(null)
-    const activeTab = ref('client')
+    const formRef = ref<FormInstance | null>(null)
+    const actionBarRef = ref<HTMLElement | null>(null)
+    const activeTab = ref<BuilderTabName>('client')
     const showPermanentPassword = ref(false)
     const FORM_DEFAULTS = {
       platform: '',
@@ -1010,7 +1055,7 @@ export default defineComponent({
       disable_change_permanent_password: false,
     }
     const form = reactive({ ...FORM_DEFAULTS })
-    const explicitPresetFields = ref(new Set())
+    const explicitPresetFields = ref(new Set<string>())
     const serverConfigDefaults = reactive({
       server_ip: '',
       key: '',
@@ -1030,12 +1075,12 @@ export default defineComponent({
       relay_server: 'CustomClientRelayServerRequired',
       permanent_password: 'CustomClientPermanentPasswordRequired',
     }
-    const invalidFields = ref({})
+    const invalidFields = ref<Record<string, string[]>>({})
     // Per-field validation messages owned by the server. Populated only from the
     // create response (data.fields) so the form never re-derives IPv4/IPv6/host/
     // URL/key format truth locally.
-    const serverFieldErrors = ref({})
-    const requiredMessage = (field) => T(requiredMessageKeys[field])
+    const serverFieldErrors = ref<Record<string, string>>({})
+    const requiredMessage = (field: string) => T(requiredMessageKeys[field])
     // Required policy mirrors the authoritative server contract:
     //   ValidateCustomBuildInput (api/service/custom_build_spec.go) requires
     //   platform/app_name/version on every platform and server_ip/key/api_server/
@@ -1054,9 +1099,9 @@ export default defineComponent({
       if (form.hide_cm) fields.add('permanent_password')
       return fields
     })
-    const isRequiredField = (field) => requiredFieldSet.value.has(field)
-    const fieldErrorId = (field) => `custom-client-${field}-error`
-    const requiredRule = (field) => ({
+    const isRequiredField = (field: string) => requiredFieldSet.value.has(field)
+    const fieldErrorId = (field: string) => `custom-client-${field}-error`
+    const requiredRule = (field: string) => ({
       required: true,
       whitespace: true,
       message: requiredMessage(field),
@@ -1096,12 +1141,12 @@ export default defineComponent({
     const serverIncompatibleMessageKeys = {
       pass_approve_mode: 'CustomClientPassApproveModeIncompatible',
     }
-    const serverFieldMessage = (field, code) => {
+    const serverFieldMessage = (field: string, code?: string) => {
       if (code === 'required') return requiredMessage(field)
       if (code === 'incompatible') return T(serverIncompatibleMessageKeys[field] || 'CustomClientFieldIncompatible')
       return T(serverFormatMessageKeys[field] || 'CustomClientFieldInvalidFormat')
     }
-    const serverFieldError = (field) => serverFieldErrors.value[field] || ''
+    const serverFieldError = (field: string) => serverFieldErrors.value[field] || ''
     // Optional fields the form can display server errors for. They are never
     // locally required (requiredFieldNames), so their errors arrive only from
     // the create response: URL format codes (website_url/privacy_policy_url/
@@ -1124,7 +1169,7 @@ export default defineComponent({
     // the same per-field inline error instead of only a global toast.
     const IMAGE_UPLOAD_FIELDS = ['app_icon_url', 'app_logo_url', 'privacy_screen_url']
     const IMAGE_UPLOAD_MAX_BYTES = 5 * 1024 * 1024
-    const applyUploadFieldError = (field, message) => {
+    const applyUploadFieldError = (field: string, message: string) => {
       if (!IMAGE_UPLOAD_FIELDS.includes(field)) return
       serverFieldErrors.value = { ...serverFieldErrors.value, [field]: message }
       invalidFields.value = { ...invalidFields.value, [field]: [message] }
@@ -1134,7 +1179,7 @@ export default defineComponent({
     // message. The two known server rejections use fixed English strings
     // ("file too large (max 5 MB)", "only PNG files allowed"); matching them
     // keeps the field error consistent with the client-side guard messages.
-    const uploadRejectionMessage = (e) => {
+    const uploadRejectionMessage = (e: ApiFailure | null | undefined) => {
       const raw = Number.isInteger(e?.code) ? e?.message : e?.response?.data?.message
       const text = typeof raw === 'string' ? raw : ''
       if (/file too large/i.test(text)) return T('ImageFieldSizeError')
@@ -1143,7 +1188,7 @@ export default defineComponent({
     }
     // Decodes a selected File cheaply to check icon geometry. Resolves null
     // when the bytes are not a decodable image. Never called for pasted URLs.
-    const readImageDimensions = (file) => new Promise((resolve) => {
+    const readImageDimensions = (file: File) => new Promise<{ width: number; height: number } | null>((resolve) => {
       const url = URL.createObjectURL(file)
       const image = new Image()
       image.onload = () => {
@@ -1156,7 +1201,7 @@ export default defineComponent({
       }
       image.src = url
     })
-    const uploadImage = async (opts, field) => {
+    const uploadImage = async (opts: { file?: File } | null | undefined, field: string) => {
       if (!IMAGE_UPLOAD_FIELDS.includes(field)) return
       const file = opts?.file
       if (!file) return
@@ -1184,8 +1229,9 @@ export default defineComponent({
         const fd = new FormData()
         fd.append('file', file)
         const res = await uploadFile(fd)
-        if (res?.data?.url) {
-          form[field] = res.data.url
+        const data = res?.data as { url?: string } | undefined
+        if (data?.url) {
+          form[field] = data.url
           ElMessage.success(T('OperationSuccess'))
         } else {
           applyUploadFieldError(field, T('ImageFieldUploadFailedError'))
@@ -1213,7 +1259,7 @@ export default defineComponent({
     // snapshot captured before it. Shared by applyServerFieldErrors (per-field
     // staleness) and isSubmittedSnapshotCurrent (whole-form staleness). Callers
     // pass a captured snapshot; the caller decides what a missing snapshot means.
-    const submittedRequirementInputsMatch = (snapshot) =>
+    const submittedRequirementInputsMatch = (snapshot: SubmittedSnapshot) =>
       snapshot.platform === form.platform && snapshot.hide_cm === form.hide_cm
 
     // Apply the per-field reasons from a create response. Fields the form can
@@ -1229,7 +1275,7 @@ export default defineComponent({
     // invalidates the whole classification, otherwise only the errors whose field
     // value changed are dropped. Without a snapshot the caller is assumed to be
     // applying a response for the current state (legacy/tests).
-    const applyServerFieldErrors = async (fields, snapshot) => {
+    const applyServerFieldErrors = async (fields: FieldReason[] | null | undefined, snapshot?: SubmittedSnapshot | null) => {
       const applicable = (fields || []).filter((entry) => serverErrorFieldNames.includes(entry.field))
       if (!applicable.length) return false
       if (snapshot && !submittedRequirementInputsMatch(snapshot)) return false
@@ -1273,8 +1319,8 @@ export default defineComponent({
     // request is in flight, the whole classification is stale. The loaded preset
     // selection is part of the submitted state too: the create carries its
     // preset_id provenance, so switching presets in flight is an in-flight edit.
-    const snapshotSubmittedFields = () => {
-      const values = {}
+    const snapshotSubmittedFields = (): SubmittedSnapshot => {
+      const values: Record<string, unknown> = {}
       for (const field of submittedFieldNames()) values[field] = form[field]
       return {
         platform: values.platform,
@@ -1294,7 +1340,7 @@ export default defineComponent({
     // app_icon_url, ...) — makes the response/clear stale. Clearing the form is
     // only safe while this holds; otherwise the user edited something in flight
     // and we keep it (the build was still created).
-    const isSubmittedSnapshotCurrent = (snapshot) => {
+    const isSubmittedSnapshotCurrent = (snapshot: SubmittedSnapshot | null | undefined) => {
       if (!snapshot || !submittedRequirementInputsMatch(snapshot)) return false
       if ((snapshot.presetId || null) !== (selectedPresetId.value || null)) return false
       return Object.keys(snapshot.values).every((field) => snapshot.values[field] === form[field])
@@ -1310,7 +1356,7 @@ export default defineComponent({
     // permanent_password) and the api-token in the console. Only a genuinely
     // unexpected failure is logged, in a bounded form that never includes the
     // request internals.
-    const reportCreateBuildFailure = async (e, snapshot) => {
+    const reportCreateBuildFailure = async (e: ApiFailure | null | undefined, snapshot?: SubmittedSnapshot | null) => {
       // A failed envelope arrives as the raw body object, so it carries no
       // admin-client marker and not necessarily data.fields.
       // A numeric nonzero code is the handled-envelope signal, the
@@ -1356,7 +1402,7 @@ export default defineComponent({
       field: '',
       loading: false,
       error: '',
-      addresses: [],
+      addresses: [] as LocalAddressCandidate[],
     })
     const LOCAL_ADDRESS_FIELDS = ['server_ip', 'api_server', 'relay_server']
     // api_server requires a full URL while interface candidates are bare
@@ -1365,7 +1411,7 @@ export default defineComponent({
     // field defaults to https://. Host/Relay retain an existing explicit numeric
     // port and bracket IPv6 only when adding that port; without a port, candidates
     // stay bare. Nothing is locked afterwards.
-    const localAddressPrefillValue = (field, candidate) => {
+    const localAddressPrefillValue = (field: string, candidate?: LocalAddressCandidate) => {
       const address = candidate?.address || ''
       if (!address) return address
       const current = form[field]
@@ -1396,7 +1442,7 @@ export default defineComponent({
       }
       return (/^http:\/\//i.test(current) ? 'http://' : 'https://') + host
     }
-    const openLocalAddressPicker = async (field) => {
+    const openLocalAddressPicker = async (field: string) => {
       if (!LOCAL_ADDRESS_FIELDS.includes(field)) return
       // House lifecycleGuard pattern with one key per request stream: reopening
       // bumps the generation, so a response from the previous open can never
@@ -1411,7 +1457,7 @@ export default defineComponent({
       try {
         const res = await fetchServerAddresses()
         if (!lifecycleGuard.isCurrent('localAddresses', generation)) return
-        localAddressPicker.addresses = res?.data?.addresses || []
+        localAddressPicker.addresses = (res?.data as { addresses?: LocalAddressCandidate[] } | undefined)?.addresses || []
         localAddressPicker.loading = false
       } catch (e) {
         if (!lifecycleGuard.isCurrent('localAddresses', generation)) return
@@ -1419,7 +1465,7 @@ export default defineComponent({
         localAddressPicker.loading = false
       }
     }
-    const useLocalAddress = (candidate) => {
+    const useLocalAddress = (candidate: LocalAddressCandidate) => {
       const field = localAddressPicker.field
       if (!LOCAL_ADDRESS_FIELDS.includes(field) || !candidate?.address) return
       form[field] = localAddressPrefillValue(field, candidate)
@@ -1434,8 +1480,8 @@ export default defineComponent({
       localAddressPicker.visible = false
     }
 
-    const isFieldInvalid = (field) => Boolean(invalidFields.value[field])
-    const fieldInputId = (field) => `custom-client-${field}-input`
+    const isFieldInvalid = (field: string) => Boolean(invalidFields.value[field])
+    const fieldInputId = (field: string) => `custom-client-${field}-input`
     const syncFieldAria = async () => {
       if (typeof document === 'undefined') return
       await nextTick()
@@ -1453,7 +1499,7 @@ export default defineComponent({
     // per-platform required policy and both local and server-provided field
     // errors.
     watch([requiredFieldSet, invalidFields], syncFieldAria, { deep: true, flush: 'post' })
-    const clearFieldError = (field) => {
+    const clearFieldError = (field: string) => {
       if (invalidFields.value[field]) {
         const nextInvalidFields = { ...invalidFields.value }
         delete nextInvalidFields[field]
@@ -1499,7 +1545,7 @@ export default defineComponent({
     // rendered (:lazy="false"), but a control in a hidden pane cannot take
     // focus. Covers server data.fields, upload errors and the hide_cm /
     // approve-mode incompatibility, which all route through this helper.
-    const focusFirstInvalid = async (fields) => {
+    const focusFirstInvalid = async (fields?: Record<string, unknown> | null) => {
       // Follow the canonical visual order (tab order, then position within the
       // tab) instead of the server field list's arbitrary order, so the first
       // focused error is the first one the user would see.
@@ -1565,12 +1611,12 @@ export default defineComponent({
       }
       return valid !== false
     }
-    const canPreservePresetPassword = (presetName) =>
+    const canPreservePresetPassword = (presetName: string) =>
       !presetPasswordClearIntent.value
       && !String(form.permanent_password ?? '').trim()
       && presets.value.find((preset) => preset.name === presetName)?.has_permanent_password === true
 
-    const validatePresetPassword = async (presetName) => {
+    const validatePresetPassword = async (presetName: string) => {
       if (!form.hide_cm || String(form.permanent_password ?? '').trim() || canPreservePresetPassword(presetName)) return true
       invalidFields.value = {
         ...invalidFields.value,
@@ -1598,28 +1644,28 @@ export default defineComponent({
     // Tab labels append the number of fields the current errors point at so a
     // tab that is not open still shows it holds something to fix. Errors are
     // cleared per field as they are fixed, so the count follows automatically.
-    const invalidTabCount = (name) =>
+    const invalidTabCount = (name: string) =>
       Object.keys(invalidFields.value).filter((field) => FIELD_TAB[field] === name).length
-    const tabLabel = (name) => {
+    const tabLabel = (name: string) => {
       const base = T(BUILDER_TABS.find((tab) => tab.name === name)?.labelKey || name)
       const count = invalidTabCount(name)
       return count ? `${base} (${count})` : base
     }
 
-    const builds = ref([])
+    const builds = ref<BuildRow[]>([])
     const buildHistoryStatus = ref('')
     const buildHistoryError = ref(false)
     const presetsError = ref(false)
     const loading = ref(false)
     const submitting = ref(false)
-    const downloadingBuildId = ref(null)
+    const downloadingBuildId = ref<number | null>(null)
     // versionsState: 'loading' | 'ready' | 'empty' | 'error'.
     // Нужно различать
     // "ещё грузится" и "загрузилось, но пусто/ошибка", чтобы:
     //   - loadPresetIntoForm не подменял сохранённую версию значением каталога
     //     при 'empty'/'error' (иначе форма скрывает проблему);
     //   - submitBuild и StartBuild были заблокированы для ВСЕХ не-ready состояний.
-    const versionsState = ref('loading')
+    const versionsState = ref<'loading' | 'ready' | 'empty' | 'error'>('loading')
     const versionsReady = computed(() => versionsState.value === 'ready')
     // Android remains a valid persisted enum value for legacy presets, but the
     // backend production capability gate keeps it unavailable until validated.
@@ -1628,18 +1674,18 @@ export default defineComponent({
     const pageSize = ref(10)
     const buildSortOrder = ref('desc')
     const total = ref(0)
-    const versions = ref([])
+    const versions = ref<VersionRow[]>([])
     const versionsError = ref('')
     // One component guard for all async state operations. Per-operation generations
     // let the initial requests run in parallel while invalidating older refreshes.
-    const requestGenerations = Object.create(null)
+    const requestGenerations: Record<string, number> = Object.create(null)
     const lifecycleGuard = {
       mounted: false,
-      start (key) {
+      start (key: string): number {
         requestGenerations[key] = (requestGenerations[key] || 0) + 1
         return requestGenerations[key]
       },
-      isCurrent (key, generation) {
+      isCurrent (key: string, generation: number): boolean {
         return lifecycleGuard.mounted && requestGenerations[key] === generation
       },
     }
@@ -1683,10 +1729,10 @@ export default defineComponent({
     // пока пользователь не перезагрузит. Поллим список пока есть незавершённые
     // билды и останавливаемся, когда все терминальные.
     const POLL_MS = 12000
-    let pollTimer = null
+    let pollTimer: ReturnType<typeof setInterval> | null = null
     const hasActiveBuilds = () =>
       builds.value.some((b) => ['pending', 'building', 'downloading', 'extracting'].includes(b.status))
-    const announceBuildStatusChanges = (previousBuilds, nextBuilds) => {
+    const announceBuildStatusChanges = (previousBuilds: BuildRow[], nextBuilds: BuildRow[]) => {
       const previousById = new Map(previousBuilds.map((build) => [build.id, build.status]))
       const changedBuilds = nextBuilds.filter((build) =>
         previousById.has(build.id) && previousById.get(build.id) !== build.status
@@ -1720,18 +1766,18 @@ export default defineComponent({
         if (generation !== null && lifecycleGuard.isCurrent('builds', generation) && !hasActiveBuilds()) stopPolling()
       }, POLL_MS)
     }
-    let actionBarResizeObserver = null
+    let actionBarResizeObserver: ResizeObserver | null = null
     onUnmounted(() => {
       lifecycleGuard.mounted = false
       stopPolling()
       actionBarResizeObserver?.disconnect()
     })
 
-    const presets = ref([])
-    const selectedPresetId = ref(null)
-    const presetChoice = ref(null)
+    const presets = ref<PresetRow[]>([])
+    const selectedPresetId = ref<number | null>(null)
+    const presetChoice = ref<number | null>(null)
     const switchingPreset = ref(false)
-    const presetSelectRef = ref(null)
+    const presetSelectRef = ref<{ focus?: () => void } | null>(null)
     const selectedPreset = computed(() => presets.value.find((preset) => preset.id === selectedPresetId.value) || null)
     const clearSavedPresetPassword = () => {
       if (selectedPreset.value?.has_permanent_password !== true) return
@@ -1857,7 +1903,7 @@ export default defineComponent({
       // rejected save carries the same data.fields contract as a build create.
       // Snapshot the submitted values before the request so a late response is
       // not applied to a form that was edited in flight.
-      let submittedSnapshot
+      let submittedSnapshot: SubmittedSnapshot | undefined
       try {
         const name = await ElMessageBox.prompt(T('PresetName'), T('SaveAsPreset'), {
           inputPlaceholder: 'My Preset',
@@ -1866,7 +1912,7 @@ export default defineComponent({
         if (!name || !name.value) return
         if (!await validatePresetPassword(name.value)) return
         // Derived from PRESET_FIELDS so submit + save preset stay in sync.
-        const customPayload = {}
+        const customPayload: Record<string, unknown> = {}
         for (const f of PRESET_FIELDS) customPayload[f] = form[f]
         const customJson = JSON.stringify(customPayload)
         submittedSnapshot = snapshotSubmittedFields()
@@ -1945,10 +1991,10 @@ export default defineComponent({
       const submittedSnapshot = snapshotSubmittedFields()
       try {
         // Derived from PRESET_FIELDS so submit + save preset stay in sync.
-        const customPayload = {}
+        const customPayload: Record<string, unknown> = {}
         for (const f of PRESET_FIELDS) customPayload[f] = form[f]
         const customJson = JSON.stringify(customPayload)
-        const createPayload = {
+        const createPayload: { name: string; platform: string; version: string; app_name: string; custom_json: string; preset_id?: number } = {
           name: form.app_name,
           platform: form.platform,
           version: form.version,
@@ -2015,7 +2061,7 @@ export default defineComponent({
       }
     }
 
-    const downloadBuild = async (row) => {
+    const downloadBuild = async (row: BuildRow) => {
       if (downloadingBuildId.value !== null) return
       downloadingBuildId.value = row.id
       try {
@@ -2038,7 +2084,7 @@ export default defineComponent({
       }
     }
 
-    const statusType = (s) => {
+    const statusType = (s: string): 'info' | 'warning' | 'success' | 'danger' => {
       switch (s) {
         case 'pending': return 'info'
         case 'building': return 'warning'
@@ -2050,7 +2096,7 @@ export default defineComponent({
       }
     }
 
-    const statusLabel = (s) => {
+    const statusLabel = (s: string): string => {
       switch (s) {
         case 'pending': return 'Pending'
         case 'building': return 'Building'
@@ -2070,7 +2116,7 @@ export default defineComponent({
       try {
         const res = await getVersions()
         if (!lifecycleGuard.isCurrent('versions', generation)) return
-        const data = res?.data || {}
+        const data = (res?.data || {}) as { versions?: VersionRow[]; error?: unknown; message?: string }
         const list = data.versions || []
         versions.value = list
         if (data.error || data.message) {
@@ -2105,7 +2151,15 @@ export default defineComponent({
           // fall back to the operational value (which may legitimately be an
           // internal/Docker address). key stays operational-only.
           // applyServerConfigDefaults semantics are unchanged.
-          const cfg = res.data
+          const cfg = res.data as {
+            public_api_server?: string
+            id_server?: string
+            key?: string
+            api_server?: string
+            public_id_server?: string
+            public_relay_server?: string
+            relay_server?: string
+          }
           publicApiServerMissing.value = !cfg.public_api_server
           Object.assign(serverConfigDefaults, {
             server_ip: cfg.public_id_server || cfg.id_server || '',
@@ -2156,7 +2210,7 @@ export default defineComponent({
       actionBarResizeObserver.observe(barEl)
     })
 
-    const changeBuildSort = ({ prop, order }) => {
+    const changeBuildSort = ({ prop, order }: { prop?: string; order?: 'ascending' | 'descending' | null }) => {
       if (prop !== 'created_at' || !['ascending', 'descending'].includes(order)) return
       const next = order === 'ascending' ? 'asc' : 'desc'
       if (buildSortOrder.value === next) return

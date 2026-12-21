@@ -40,7 +40,7 @@
     </el-form>
   </section>
 </template>
-<script setup>
+<script setup lang="ts">
 
   import { T } from '@/utils/i18n'
   import InfoHint from '@/components/ui/InfoHint.vue'
@@ -51,6 +51,7 @@
   import { getColumnProps } from '@/components/ui/dataTableColumns.ts'
   import EmptyState from '@/components/ui/EmptyState.vue'
   import { parseUsage, usageColumns } from './usage.ts'
+  import type { ButtonInstance } from 'element-plus'
 
   const props = defineProps({
     canSend: Boolean,
@@ -59,17 +60,17 @@
   const loading = ref(false)
   const failed = ref(false)
   const loaded = ref(false)
-  const refreshButton = ref(null)
-  const panel = ref(null)
-  const narrow = ref(null)
-  let observer
+  const refreshButton = ref<ButtonInstance | null>(null)
+  const panel = ref<HTMLElement | null>(null)
+  const narrow = ref<boolean | null>(null)
+  let observer: ResizeObserver | undefined
   let generation = 0
   const form = reactive({
     get_cmd: 'u',
-    list: [],
+    list: [] as Record<string, unknown>[],
     target: RELAY_TARGET,
   })
-  const columns = computed(() => usageColumns(T))
+  const columns = computed(() => usageColumns(T).map(column => ({ ...column })))
   const tableMinWidth = computed(() => columns.value.reduce((sum, column) => {
     const { width, minWidth } = getColumnProps(column)
     return sum + Number(width ?? minWidth)
@@ -89,10 +90,10 @@
     loading.value = true
     failed.value = false
     try {
-      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }, { skipErrorMessage: true }).catch(_ => false)
+      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }, { skipErrorMessage: true }).catch((): false => false)
       if (current !== generation || !props.canSend) return
-      if (res?.code === 0 && typeof res.data === 'string') {
-        form.list = parseUsage(res.data)
+      if (res && res.code === 0 && typeof res.data === 'string') {
+        form.list = parseUsage(res.data).map(row => ({ ...row }))
         loaded.value = true
       } else failed.value = true
     } finally {

@@ -261,7 +261,7 @@ const assertNoRawErrorArgument = (source, label) => {
 const customClientSource = readSource('../src/views/custom-client/index.vue')
 const customClientSlices = {
   lifecycleGuard: between(customClientSource,
-    '    const requestGenerations = Object.create(null)', '    // при silent=true'),
+    '    const requestGenerations: Record<string, number> = Object.create(null)', '    // при silent=true'),
   loadBuilds: between(customClientSource,
     '    const loadBuilds = async (silent = false) => {', '\n    // история билдов не обновлялась сама'),
   loadPresets: between(customClientSource,
@@ -333,10 +333,11 @@ function customClientFixture (apis) {
   }
   vm.createContext(context)
   vm.runInContext(
-    Object.values(customClientSlices).join('\n') + `
+    new Bun.Transpiler({ loader: 'ts' }).transformSync(
+      Object.values(customClientSlices).join('\n') + `
     lifecycleGuard.mounted = true;
     globalThis.api = { lifecycleGuard, loadBuilds, loadPresets, deletePreset, deleteBuild, loadConfig, onPresetSelect };
-  `, context)
+  `), context)
   return context
 }
 
@@ -400,7 +401,7 @@ function dashboardFixture (fetchStats, fetchLoginLogs) {
 // src/views/server/config.vue — the /config/all load.
 const serverConfigSource = readSource('../src/views/server/config.vue')
 const serverConfigSlice = between(serverConfigSource,
-  '    const cfg = ref(', '\n    onMounted(loadData)')
+  '    const cfg = ref<ServerConfig>(', '\n    onMounted(loadData)')
 
 function serverConfigFixture (fetchAllConfig) {
   const { calls, console } = makeConsole()
@@ -410,7 +411,8 @@ function serverConfigFixture (fetchAllConfig) {
     fetchAllConfig,
   }
   vm.createContext(context)
-  vm.runInContext(serverConfigSlice + '\n    globalThis.api = { loadData, cfg, loading, error };', context)
+  vm.runInContext(new Bun.Transpiler({ loader: 'ts' }).transformSync(
+    serverConfigSlice + '\n    globalThis.api = { loadData, cfg, loading, error };'), context)
   return context
 }
 

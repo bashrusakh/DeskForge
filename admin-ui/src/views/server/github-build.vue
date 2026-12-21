@@ -250,7 +250,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { ref, onMounted, reactive, computed, nextTick } from 'vue'
 import {
   githubBuildConfigGet,
@@ -267,6 +267,29 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import LoadingState from '@/components/ui/LoadingState.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import type { ButtonInstance, FormInstance, FormItemInstance, InputInstance, SelectInstance } from 'element-plus'
+
+interface GithubBuildConfig {
+  repo?: string
+  has_token?: boolean
+  has_payload_key?: boolean
+  payload_key?: string
+  workflow_ref?: string
+  workflow_ref_approved?: boolean
+  workflow_ref_status?: string
+}
+
+interface WorkflowTag {
+  tag: string
+  label: string
+}
+
+interface ApiFailure {
+  code?: number
+  message?: string
+  data?: { message?: string }
+  response?: { data?: { message?: string; data?: { message?: string } } }
+}
 
 const loading = ref(false)
 const saving = ref(false)
@@ -279,20 +302,20 @@ const showToken = ref(false)
 const showPayloadKey = ref(false)
 const generateError = ref('')
 const generatedKeyStatus = ref('')
-const syncResult = ref(null)
-const workflowTags = ref([])
-const workflowTagsState = ref('loading')
+const syncResult = ref<{ ok?: boolean; message?: string } | null>(null)
+const workflowTags = ref<WorkflowTag[]>([])
+const workflowTagsState = ref<'loading' | 'ready' | 'empty' | 'error'>('loading')
 const workflowTagsError = ref('')
 const configError = ref(false)
 const configErrorMessage = ref('')
 const approvalError = ref('')
 const selectedWorkflowTag = ref('')
 const currentWorkflowTag = ref('')
-const workflowTagSelectRef = ref(null)
-const workflowRetryRef = ref(null)
-const repoInputRef = ref(null)
-const repoFormItemRef = ref(null)
-const generatedKeyInputRef = ref(null)
+const workflowTagSelectRef = ref<SelectInstance | null>(null)
+const workflowRetryRef = ref<ButtonInstance | null>(null)
+const repoInputRef = ref<InputInstance | null>(null)
+const repoFormItemRef = ref<FormItemInstance | null>(null)
+const generatedKeyInputRef = ref<InputInstance | null>(null)
 const restoreWorkflowFocus = ref(false)
 const workflowTagInputId = 'workflow-tag-select-input'
 
@@ -313,8 +336,8 @@ const form = reactive({
   payload_key: '',
 })
 const generatedKey = ref('')
-const testResult = ref(null)
-const dispatchResult = ref(null)
+const testResult = ref<{ ok?: boolean; message?: string } | null>(null)
+const dispatchResult = ref<{ run_id?: number; message?: string; html_url?: string } | null>(null)
 const saveError = ref('')
 const saveStatus = ref('')
 const repoError = ref('')
@@ -322,7 +345,7 @@ const savedRepo = ref('')
 const hasLoadedConfig = ref(false)
 const dirty = computed(() => form.repo.trim() !== savedRepo.value || !!form.token || !!form.payload_key)
 const busy = computed(() => loading.value || saving.value || testing.value || dispatching.value || generating.value || syncing.value || approving.value)
-const canAct = action => hasLoadedConfig.value && !busy.value && !dirty.value && !!savedRepo.value &&
+const canAct = (action: string) => hasLoadedConfig.value && !busy.value && !dirty.value && !!savedRepo.value &&
   (action === 'generate' || (info.has_token && (!['sync', 'dispatch'].includes(action) || info.has_payload_key)))
 
 function clearRepositoryError () {
@@ -341,7 +364,7 @@ async function validateRepository () {
   await nextTick()
   const formItem = repoFormItemRef.value?.$el || repoFormItemRef.value
   formItem?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-  repoInputRef.value?.focus?.({ preventScroll: true })
+  repoInputRef.value?.focus?.()
   return false
 }
 
@@ -363,7 +386,7 @@ async function load () {
   let configLoaded = false
   try {
     const res = await githubBuildConfigGet()
-    const d = res.data || res
+    const d = (res.data || res) as GithubBuildConfig
     form.repo = d.repo || ''
     savedRepo.value = form.repo
     hasLoadedConfig.value = true
@@ -373,9 +396,9 @@ async function load () {
     configLoaded = true
 
     const tagsRes = await githubBuildWorkflowTags()
-    const tagsData = tagsRes.data || tagsRes
+    const tagsData = (tagsRes.data || tagsRes) as { tags?: { tag?: unknown; label?: unknown }[] }
     workflowTags.value = Array.isArray(tagsData.tags)
-      ? tagsData.tags.filter(option => option && typeof option.tag === 'string' && typeof option.label === 'string')
+      ? tagsData.tags.filter((option): option is WorkflowTag => !!option && typeof option.tag === 'string' && typeof option.label === 'string')
       : []
     workflowTagsState.value = workflowTags.value.length > 0 ? 'ready' : 'empty'
     selectCurrentWorkflowTag()
@@ -408,7 +431,7 @@ async function retryWorkflowLoad () {
   }
 }
 
-function applyApprovalState (data) {
+function applyApprovalState (data: GithubBuildConfig) {
   info.workflow_ref = data.workflow_ref || ''
   info.workflow_ref_approved = !!data.workflow_ref_approved
   info.workflow_ref_status = ['approval-required', 'provider-policy-unverified', 'approved'].includes(data.workflow_ref_status)
@@ -429,7 +452,7 @@ async function onApproveWorkflowRef () {
   approvalError.value = ''
   try {
     const res = await githubBuildApproveWorkflowRef(selectedWorkflowTag.value)
-    const d = res.data || res
+    const d = (res.data || res) as GithubBuildConfig
     applyApprovalState(d)
     selectCurrentWorkflowTag()
   } catch (e) {
@@ -495,7 +518,7 @@ async function onSave () {
   await load()
 }
 
-function extractApiError (error, fallbackKey) {
+function extractApiError (error: ApiFailure | null | undefined, fallbackKey: string) {
   const envelopes = [error?.response?.data, Number.isInteger(error?.code) ? error : null]
   for (const envelope of envelopes) {
     const messages = [envelope?.message, envelope?.data?.message]
@@ -517,12 +540,12 @@ async function onGenerate () {
   generatedKeyStatus.value = ''
   try {
     const res = await githubBuildGenerateKey()
-    const d = res.data || res
+    const d = (res.data || res) as GithubBuildConfig
     generatedKey.value = d.payload_key
     info.has_payload_key = true
     generatedKeyStatus.value = T('GeneratedKeyCreated')
     await nextTick()
-    generatedKeyInputRef.value?.focus?.({ preventScroll: true })
+    generatedKeyInputRef.value?.focus?.()
   } catch (e) {
     generateError.value = extractApiError(e, 'GithubBuildSaveError')
   } finally {
@@ -546,7 +569,7 @@ async function onSyncSecret () {
   syncResult.value = null
   try {
     const res = await githubBuildSyncSecret()
-    syncResult.value = res.data || res
+    syncResult.value = (res.data || res) as { ok?: boolean; message?: string }
   } catch (e) {
     syncResult.value = { ok: false, message: extractApiError(e, 'GithubBuildSaveError') }
   } finally {
@@ -560,7 +583,7 @@ async function onTest () {
   testResult.value = null
   try {
     const res = await githubBuildTest()
-    testResult.value = res.data || res
+    testResult.value = (res.data || res) as { ok?: boolean; message?: string }
   } catch (e) {
     testResult.value = { ok: false, message: extractApiError(e, 'GithubBuildSaveError') }
   } finally {
@@ -576,7 +599,7 @@ async function onDispatchTest () {
   dispatchResult.value = null
   try {
     const res = await githubBuildDispatchTest()
-    dispatchResult.value = res.data || res
+    dispatchResult.value = (res.data || res) as { run_id?: number; message?: string; html_url?: string }
   } catch (e) {
     dispatchResult.value = { message: extractApiError(e, 'GithubBuildSaveError') }
   } finally {
