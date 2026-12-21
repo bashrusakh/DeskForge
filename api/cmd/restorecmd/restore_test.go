@@ -3,6 +3,7 @@ package restorecmd
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -529,58 +530,125 @@ func rewriteRestoreArchive(t *testing.T, raw []byte, name, replacement string) [
 	return out.Bytes()
 }
 
-// createHotRollbackJournal leaves a synced rollback journal next to dbPath, as
-// a crash during a write transaction would: the next open replays it over
-// whatever database file is there.
-func createHotRollbackJournal(t *testing.T, dbPath string) {
+// createHotRollbackJournal leaves a genuinely hot rollback journal next to
+// dbPath, as a crash during a large write transaction would: a small page
+// cache forces SQLite to spill the transaction to disk, so the journal carries
+// a real header and page records. It returns the journal bytes.
+func createHotRollbackJournal(t *testing.T, dbPath string) []byte {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db := openRestoreTestDB(t, dbPath) // default rollback journal mode
-	if err := db.Exec("CREATE TABLE later_state (value TEXT)").Error; err != nil {
+	// Ten pages of cache: a few hundred updated rows cannot stay in memory,
+	// so the pager spills them into the on-disk journal.
+	db := openRestoreTestDB(t, dbPath+"?_cache_size=10&_journal_mode=DELETE")
+	if err := db.Exec("CREATE TABLE later_state (id INTEGER PRIMARY KEY, value TEXT)").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("INSERT INTO later_state (value) VALUES ('older')").Error; err != nil {
-		t.Fatal(err)
+	for i := 0; i < 400; i++ {
+		if err := db.Exec("INSERT INTO later_state (value) VALUES (?)", strings.Repeat("v", 200)).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	tx := db.Begin()
 	if tx.Error != nil {
 		t.Fatal(tx.Error)
 	}
-	if err := tx.Exec("INSERT INTO later_state (value) VALUES ('uncommitted')").Error; err != nil {
+	// Dirt page 1 (the schema page) as well: a replay then installs this
+	// database's header over the snapshot instead of only extending it.
+	if err := tx.Exec("CREATE INDEX later_state_crash ON later_state(value)").Error; err != nil {
 		t.Fatal(err)
+	}
+	for i := 0; i < 400; i++ {
+		if err := tx.Exec("UPDATE later_state SET value = ? WHERE id = ?", strings.Repeat("u", 200), i+1).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	journal, err := os.ReadFile(dbPath + "-journal")
 	if err != nil {
 		t.Fatalf("read rollback journal: %v", err)
 	}
-	if len(journal) == 0 {
-		t.Fatal("rollback journal is empty")
-	}
 	if err := tx.Rollback().Error; err != nil {
 		t.Fatal(err)
 	}
-	// Rollback deletes the journal; the synced copy is put back so the next
-	// open treats it as hot.
+	// A cold journal (header not yet written, no records) proves nothing: the
+	// next open ignores it. Require the on-disk header and record count.
+	if len(journal) < 28 {
+		t.Fatalf("rollback journal is too short to be hot: %d bytes", len(journal))
+	}
+	magic := binary.BigEndian.Uint64(journal[:8])
+	records := binary.BigEndian.Uint32(journal[8:12])
+	if magic == 0 || records == 0 {
+		t.Fatalf("rollback journal is not hot: magic %#x, records %d", magic, records)
+	}
+	// Rollback deletes the journal; the spilled copy is put back so the next
+	// open sees exactly the crash state.
 	if err := os.WriteFile(dbPath+"-journal", journal, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	closeRestoreTestDB(t, db)
+	return journal
 }
 
-// TestRestoreRemovesStaleRollbackJournal is the replay regression: a rollback
-// journal left by an older database state must never survive next to the
-// restored snapshot, or the next open replays it into the restored file.
-func TestRestoreRemovesStaleRollbackJournal(t *testing.T) {
+// copyRestoreTestFile copies one file for a scratch control database.
+func copyRestoreTestFile(t *testing.T, source, destination string) {
+	t.Helper()
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destination, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// rollbackJournalReplays opens a database with a hot journal next to it and
+// reports whether the journal visibly replayed: a failed open, a failed
+// integrity check, the journal's table, or lost snapshot rows.
+func rollbackJournalReplays(t *testing.T, dbPath string) bool {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		return true
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return true
+	}
+	defer func() { _ = sqlDB.Close() }()
+	var integrity string
+	if err := db.Raw("PRAGMA integrity_check").Scan(&integrity).Error; err != nil || integrity != "ok" {
+		return true
+	}
+	var tables []string
+	if err := db.Raw("SELECT name FROM sqlite_master WHERE name = 'later_state'").Scan(&tables).Error; err != nil || len(tables) > 0 {
+		return true
+	}
+	var values []string
+	if err := db.Raw("SELECT value FROM sample").Scan(&values).Error; err != nil {
+		return true
+	}
+	return len(values) != 1 || values[0] != "api-row"
+}
+
+// TestRestoreRemovesHotRollbackJournal is the replay regression: a hot
+// rollback journal spilled by a crash-time transaction must never survive next
+// to the restored snapshot, or the next open replays it into the restored
+// file. The control proves this exact journal does replay.
+func TestRestoreRemovesHotRollbackJournal(t *testing.T) {
 	env := newRestoreTestEnv(t, "")
-	createHotRollbackJournal(t, env.paths.APIDBPath)
+	journal := createHotRollbackJournal(t, env.paths.APIDBPath)
 	if _, err := env.run(options{}); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 	if _, err := os.Stat(env.paths.APIDBPath + "-journal"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("stale rollback journal survived the restore: %v", err)
+		t.Fatalf("hot rollback journal survived the restore: %v", err)
 	}
+	// Copy the restored snapshot before opening it: the control needs the
+	// same bytes the fix produced.
+	controlDB := filepath.Join(t.TempDir(), "rustdeskapi.db")
+	copyRestoreTestFile(t, env.paths.APIDBPath, controlDB)
+
 	db := openRestoreTestDB(t, env.paths.APIDBPath)
 	var integrity string
 	if err := db.Raw("PRAGMA integrity_check").Scan(&integrity).Error; err != nil || integrity != "ok" {
@@ -596,6 +664,17 @@ func TestRestoreRemovesStaleRollbackJournal(t *testing.T) {
 	var values []string
 	if err := db.Raw("SELECT value FROM sample").Scan(&values).Error; err != nil || len(values) != 1 || values[0] != "api-row" {
 		t.Fatalf("restored rows = %v (%v)", values, err)
+	}
+	closeRestoreTestDB(t, db)
+
+	// Control: without the sidecar removal, the same journal replays over the
+	// snapshot. Production code is not changed; the journal is placed by hand
+	// next to a copy.
+	if err := os.WriteFile(controlDB+"-journal", journal, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !rollbackJournalReplays(t, controlDB) {
+		t.Fatal("control: the hot journal did not replay over the snapshot, so the regression proves nothing")
 	}
 }
 
