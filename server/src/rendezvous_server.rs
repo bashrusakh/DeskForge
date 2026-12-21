@@ -1,4 +1,6 @@
-use crate::api_policy::{AdmissionRoute, RegistrationPolicy, TcpRegistrationPolicy};
+use crate::api_policy::{
+    AdmissionRoute, RegistrationPolicy, RelayClass, RelayCommercial, TcpRegistrationPolicy,
+};
 use crate::command_line::{
     parse_id_command_bytes, IdCommand, IpBlockerCommand, IpChangesCommand, PeerGetCommand,
 };
@@ -1543,8 +1545,10 @@ impl RendezvousServer {
                             Some(rf.switch_code.as_str())
                         };
                         // One semantic decision for the connection; a deny and
-                        // an unavailable policy are the same refusal.
-                        if self
+                        // an unavailable policy are the same refusal. The
+                        // answer's commercial context rides along with the
+                        // grant, never as a second decision.
+                        let admission = self
                             .policy
                             .admission(
                                 &guid,
@@ -1553,21 +1557,23 @@ impl RendezvousServer {
                                 token,
                                 switch_code,
                             )
-                            .await
-                            != Some(true)
-                        {
+                            .await;
+                        let Some(admission) = admission.filter(|answer| answer.is_allowed()) else {
                             log::debug!("Relay request for {} not permitted", rf.id);
                             self.refuse_relay(sink, addr).await;
                             return true;
-                        }
+                        };
                         // HBBS, not either peer, chooses the relay server for
                         // this session: the controller's reply is rewritten to
-                        // it and the target is told the same value.
-                        let relay_server = if self.is_lan(addr) {
-                            self.inner.local_ip.clone()
+                        // it and the target is told the same value. The
+                        // selection also carries the node index and count the
+                        // channel share is partitioned from.
+                        let relay = if self.is_lan(addr) {
+                            self.lan_relay_selection()
                         } else {
-                            self.get_relay_server(addr.ip(), peer_addr.ip())
+                            self.relay_selection(self.get_relay_server(addr.ip(), peer_addr.ip()))
                         };
+                        let relay_server = relay.server.clone();
                         // HBBR pairs only legs whose uuid it was granted.
                         // Deliver the grant before forwarding anything, with
                         // every needed field copied out: no attempt or peer
@@ -1575,23 +1581,45 @@ impl RendezvousServer {
                         // the attempt instead of leaving an unpairable relay
                         // behind. An empty uuid cannot pair at HBBR and is
                         // forwarded as before, without a grant.
-                        if !rf.uuid.is_empty()
-                            && Self::push_relay_grant(
+                        if !rf.uuid.is_empty() {
+                            // Split the scope's channel cap across the
+                            // configured relay nodes: each node enforces only
+                            // its share, so parallel admissions on different
+                            // nodes cannot exceed the global ceiling. A
+                            // context that cannot be attributed to a node, or
+                            // whose share is zero, is refused rather than
+                            // granted without a cap: the grant grammar cannot
+                            // express a zero channel cap.
+                            let mut commercial = admission.commercial.clone();
+                            if !apply_channel_share(&mut commercial, &relay) {
+                                log::warn!(
+                                    "Relay request for {} refused: no share of the channel cap on {} ({} of {} nodes)",
+                                    rf.id,
+                                    relay.server,
+                                    relay.index,
+                                    relay.nodes
+                                );
+                                self.refuse_relay(sink, addr).await;
+                                return true;
+                            }
+                            if Self::push_relay_grant(
                                 &relay_server,
                                 self.relay_command_port,
                                 &rf.uuid,
                                 &guid,
                                 operator_id,
+                                commercial.as_ref(),
                             )
                             .await
                             .is_err()
-                        {
-                            log::warn!(
-                                "Relay request for {} refused: relay grant not delivered",
-                                rf.id
-                            );
-                            self.refuse_relay(sink, addr).await;
-                            return true;
+                            {
+                                log::warn!(
+                                    "Relay request for {} refused: relay grant not delivered",
+                                    rf.id
+                                );
+                                self.refuse_relay(sink, addr).await;
+                                return true;
+                            }
                         }
                         // Authorize the target's RelayResponse for this
                         // controller, relay session and registration.
@@ -2716,7 +2744,7 @@ impl RendezvousServer {
             } else {
                 Some(ph.switch_code.as_str())
             };
-            if self
+            if !self
                 .policy
                 .admission(
                     &guid,
@@ -2726,7 +2754,7 @@ impl RendezvousServer {
                     switch_code,
                 )
                 .await
-                != Some(true)
+                .is_some_and(|answer| answer.is_allowed())
             {
                 log::debug!("Punch hole request for {} not permitted", id);
                 return Ok((punch_not_permitted(), None));
@@ -3131,6 +3159,58 @@ impl RendezvousServer {
         self.relay_servers[i].clone()
     }
 
+    /// Stable node identity of one selected relay: its unique position in the
+    /// configured relay list and that list's length.
+    ///
+    /// The configured list only changes on operator action, so a reachability
+    /// change can only lower utilization, never raise a node's share while
+    /// pairs admitted under a larger share still hold their scope counters.
+    /// An entry absent from the configured list (or ambiguous because of
+    /// duplicates) is unattributable: `index == nodes`, and
+    /// [`RelaySelection::channel_share`] refuses it when a cap is present.
+    fn relay_selection(&self, server: String) -> RelaySelection {
+        let configured = self.relay_servers0.as_slice();
+        RelaySelection {
+            index: unique_index(configured, |entry| entry == server).unwrap_or(configured.len()),
+            server,
+            nodes: configured.len(),
+        }
+    }
+
+    /// The relay a LAN client is told to use: this host's own address. Its
+    /// node identity is resolved from the configured list, so the share
+    /// partition stays exact across reachability changes.
+    ///
+    /// The entry at that index must be the one whose command port receives
+    /// the grant: the grant always dials the local command port, so an entry
+    /// with another port is a different relay. The port therefore identifies
+    /// the entry; when several configured entries share it, the host must
+    /// disambiguate. An address with no such unique entry has no provable
+    /// share ([`RelaySelection::channel_share`] returns `None`).
+    fn lan_relay_selection(&self) -> RelaySelection {
+        let server = self.inner.local_ip.clone();
+        let configured = self.relay_servers0.as_slice();
+        let index = match self.relay_command_port {
+            Some(port) => unique_index(configured, |entry| {
+                relay_host(entry) == relay_host(&server)
+                    && relay_entry_command_port(entry, Some(port)) == Some(port)
+            })
+            .or_else(|| {
+                unique_index(configured, |entry| {
+                    relay_entry_command_port(entry, Some(port)) == Some(port)
+                })
+            })
+            .unwrap_or(configured.len()),
+            // No grant destination, no provable node.
+            None => configured.len(),
+        };
+        RelaySelection {
+            server,
+            index,
+            nodes: configured.len(),
+        }
+    }
+
     /// Deliver one relay grant to the command port of the local HBBR. HBBR
     /// refuses to pair without it, so every failure means the relay attempt
     /// must be refused (fail closed).
@@ -3152,6 +3232,7 @@ impl RendezvousServer {
         uuid: &str,
         target_guid: &[u8],
         subject_id: u32,
+        commercial: Option<&RelayCommercial>,
     ) -> Result<(), GrantPushError> {
         // Validate before formatting: the uuid comes from a client and must
         // not inject command tokens.
@@ -3176,12 +3257,27 @@ impl RendezvousServer {
             addr,
             relay_server
         );
-        let command = format!(
-            "relay-grant {} {} {}\n",
+        let mut command = format!(
+            "relay-grant {} {} {}",
             uuid,
             bin2hex(target_guid),
             subject_id
         );
+        if let Some(commercial) = commercial {
+            match grant_context_fields(commercial) {
+                Some(fields) => {
+                    command.push(' ');
+                    command.push_str(&fields);
+                }
+                // Never refuse a relay the legacy grammar allowed: a context
+                // that cannot be represented is dropped, not turned into a
+                // denial. HBBR then applies no commercial cap.
+                None => log::warn!(
+                    "relay grant: commercial context is not representable; sending the legacy grant"
+                ),
+            }
+        }
+        command.push('\n');
         let push = async {
             let mut stream = TcpStream::connect(addr)
                 .await
@@ -4268,6 +4364,170 @@ fn local_relay_command_port_from_env() -> Option<u16> {
     port
 }
 
+/// One relay chosen for an attempt together with the node identity used to
+/// split a commercial channel cap: the entry's unique index in the configured
+/// relay list and that list's length.
+struct RelaySelection {
+    server: String,
+    index: usize,
+    nodes: usize,
+}
+
+impl RelaySelection {
+    /// This node's share of one scope's channel cap, or `None` when the node
+    /// cannot be attributed to the configured list (for example a LAN address
+    /// absent from it, or no relay configured at all). A share of zero means
+    /// this node owns no capacity for the scope.
+    fn channel_share(&self, channels: u32) -> Option<u32> {
+        if self.nodes == 0 || self.index >= self.nodes {
+            return None;
+        }
+        Some(relay_channel_share(channels, self.index, self.nodes))
+    }
+}
+
+/// Unique index of the one entry matching `predicate`, or `None` when no entry
+/// matches or several do (an ambiguous entry has no provable identity).
+fn unique_index(entries: &[String], predicate: impl Fn(&str) -> bool) -> Option<usize> {
+    let mut matches = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| predicate(entry))
+        .map(|(index, _)| index);
+    match (matches.next(), matches.next()) {
+        (Some(index), None) => Some(index),
+        _ => None,
+    }
+}
+
+/// Split one scope's channel cap across the configured relay nodes:
+/// `channels / nodes` for every node plus one extra for the first
+/// `channels % nodes` nodes, so the shares sum to exactly `channels`. One node
+/// keeps the full cap. The share is conservative: HBBR caps one scope at the
+/// share it was granted, and no node can admit pairs another node's share
+/// would have covered.
+fn relay_channel_share(channels: u32, index: usize, nodes: usize) -> u32 {
+    if nodes <= 1 {
+        return channels;
+    }
+    let nodes = u32::try_from(nodes).unwrap_or(u32::MAX);
+    let share = channels / nodes;
+    if (index as u32) < channels % nodes {
+        share + 1
+    } else {
+        share
+    }
+}
+
+/// Apply one node's share of the channel cap to an admission context. Returns
+/// false when a channel cap is present but cannot be expressed on this node
+/// (an unattributable node, or a zero share the grant grammar cannot carry):
+/// the caller must refuse the attempt instead of granting an uncapped relay.
+fn apply_channel_share(
+    commercial: &mut Option<RelayCommercial>,
+    selection: &RelaySelection,
+) -> bool {
+    let Some(context) = commercial.as_mut() else {
+        return true;
+    };
+    let Some(channels) = context.channels else {
+        return true;
+    };
+    match selection.channel_share(channels) {
+        Some(share) if share > 0 => {
+            context.channels = Some(share);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Host part of one configured relay entry: `[v6]:port`, `host:port` or a
+/// bare host. Used only to attribute a LAN address to a relay node; the port
+/// stays part of the entry's identity.
+fn relay_host(relay_server: &str) -> &str {
+    let relay_server = relay_server.trim();
+    if let Some(rest) = relay_server.strip_prefix('[') {
+        return match rest.split_once(']') {
+            Some((host, _)) => host,
+            None => relay_server,
+        };
+    }
+    match relay_server.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && port.bytes().all(|b| b.is_ascii_digit()) => {
+            host
+        }
+        _ => relay_server,
+    }
+}
+
+/// Command port of one configured relay entry: its explicit port, or the
+/// deployment's local HBBR command port when it has none.
+fn relay_entry_command_port(entry: &str, deployment: Option<u16>) -> Option<u16> {
+    let entry = entry.trim();
+    let explicit = if let Some(rest) = entry.strip_prefix('[') {
+        let (_host, tail) = rest.split_once(']')?;
+        match tail.strip_prefix(':') {
+            Some(port) => Some(port),
+            None if tail.is_empty() => None,
+            None => return None,
+        }
+    } else {
+        match entry.rsplit_once(':') {
+            Some((host, port)) if !host.contains(':') => Some(port),
+            // A bare host or a bare IPv6 address has no port.
+            _ => None,
+        }
+    };
+    match explicit {
+        Some(port) => port.parse().ok(),
+        None => deployment,
+    }
+}
+
+/// Render the commercial fields of a relay grant, or `None` when the context
+/// is not representable by the bounded grammar: the caller then sends the
+/// legacy three-field grant instead of refusing the relay. Values are
+/// re-validated here, never trusted from the admission answer alone.
+fn grant_context_fields(commercial: &RelayCommercial) -> Option<String> {
+    use crate::command_line::{
+        parse_relay_cap, parse_relay_scope, MAX_RELAY_BANDWIDTH_KBPS, MAX_RELAY_CHANNELS,
+    };
+    let scope = match &commercial.scope {
+        Some(scope) => parse_relay_scope(scope).ok()?,
+        None => "-",
+    };
+    // Never grant Pro on doubt.
+    if commercial.class == RelayClass::Pro && scope == "-" {
+        return None;
+    }
+    let channels = match commercial.channels {
+        Some(channels) => {
+            parse_relay_cap(&channels.to_string(), MAX_RELAY_CHANNELS).ok()?;
+            channels.to_string()
+        }
+        None => "-".to_owned(),
+    };
+    // The anonymous pool cap is HBBR's own configuration.
+    if scope == "-" && channels != "-" {
+        return None;
+    }
+    let bandwidth = match commercial.bandwidth_kbps {
+        Some(bandwidth) => {
+            parse_relay_cap(&bandwidth.to_string(), MAX_RELAY_BANDWIDTH_KBPS).ok()?;
+            bandwidth.to_string()
+        }
+        None => "-".to_owned(),
+    };
+    Some(format!(
+        "{} {} {} {}",
+        commercial.class.as_str(),
+        scope,
+        channels,
+        bandwidth
+    ))
+}
+
 /// One `peer-get`/`peer-list` registration item. `status`: 0 = enabled,
 /// 1 = disabled. `last_seen` is unix seconds, 0 when unknown.
 #[derive(serde_derive::Serialize)]
@@ -4789,6 +5049,29 @@ mod tests {
     fn use_fake_hbbr_port(server: &mut RendezvousServer, relay: &str) {
         let port = relay.rsplit_once(':').unwrap().1.parse().unwrap();
         server.relay_command_port = Some(port);
+    }
+
+    fn set_relay_servers(ts: &mut TestServer, relays: Vec<String>) {
+        ts.server.relay_servers0 = Arc::new(relays.clone());
+        ts.server.relay_servers = Arc::new(relays);
+    }
+
+    /// Put the server behind a LAN mask with its local address. The relay
+    /// paths under test use neither the server key nor the TCP keys.
+    fn set_lan(ts: &mut TestServer, mask: &str, local_ip: &str) {
+        let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::KeyPair::generate().into_tuple();
+        ts.server.inner = Arc::new(Inner {
+            serial: 0,
+            version: String::new(),
+            software_url: String::new(),
+            mask: Some(mask.parse().unwrap()),
+            local_ip: local_ip.to_owned(),
+            sk: None,
+            require_kx_v1: false,
+            stun: false,
+            secure_tcp_pk_b,
+            secure_tcp_sk_b,
+        });
     }
 
     fn register_pk_msg(id: &str, old_id: &str, uuid: &Bytes, pk: &Bytes) -> RegisterPk {
@@ -6977,6 +7260,389 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn relay_grant_carries_the_admission_commercial_context() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "127.0.0.66:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.67:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(10),
+            bandwidth_kbps: Some(32768),
+        }));
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        use_fake_hbbr_port(&mut ts.server, &relay);
+        set_relay_servers(&mut ts, vec![relay]);
+
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let command = timeout(1000, commands.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid {} 0 pro license:0123456789abcdef 10 32768",
+                bin2hex(&guid)
+            )
+        );
+    }
+
+    #[test]
+    fn relay_channel_shares_partition_the_cap() {
+        // One node keeps the whole cap.
+        assert_eq!(relay_channel_share(10, 0, 1), 10);
+        // Exact division.
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(8, index, 4))
+                .collect::<Vec<_>>(),
+            vec![2, 2, 2, 2]
+        );
+        // The remainder goes to the first nodes, one each.
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(10, index, 4))
+                .collect::<Vec<_>>(),
+            vec![3, 3, 2, 2]
+        );
+        // Fewer channels than nodes: the last nodes get zero, never negative.
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(3, index, 4))
+                .collect::<Vec<_>>(),
+            vec![1, 1, 1, 0]
+        );
+        assert_eq!(
+            (0..4)
+                .map(|index| relay_channel_share(1, index, 4))
+                .collect::<Vec<_>>(),
+            vec![1, 0, 0, 0]
+        );
+        // The sum is exactly the cap for every node count and cap.
+        for nodes in 1..=4 {
+            for channels in [1u32, 2, 3, 5, 7, 10, 999, 1_000_000] {
+                let sum: u32 = (0..nodes)
+                    .map(|index| relay_channel_share(channels, index, nodes))
+                    .sum();
+                assert_eq!(sum, channels, "channels {channels}, nodes {nodes}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unattributable_or_zero_share_is_refused() {
+        let commercial = |channels| {
+            Some(RelayCommercial {
+                class: RelayClass::Pro,
+                scope: Some("license:aa".to_owned()),
+                channels,
+                bandwidth_kbps: None,
+            })
+        };
+        let selection = |index, nodes| RelaySelection {
+            server: "relay.example:21117".to_owned(),
+            index,
+            nodes,
+        };
+        // No channel cap: untouched and allowed.
+        let mut context = commercial(None);
+        assert!(apply_channel_share(&mut context, &selection(1, 2)));
+        assert_eq!(context.unwrap().channels, None);
+        // A single node keeps the full cap.
+        let mut context = commercial(Some(10));
+        assert!(apply_channel_share(&mut context, &selection(0, 1)));
+        assert_eq!(context.unwrap().channels, Some(10));
+        // Two nodes: 5 splits 3/2.
+        for (index, share) in [(0, 3), (1, 2)] {
+            let mut context = commercial(Some(5));
+            assert!(apply_channel_share(&mut context, &selection(index, 2)));
+            assert_eq!(context.unwrap().channels, Some(share));
+        }
+        // channels < nodes: the node past the remainder has a zero share,
+        // which the grant grammar cannot express, so the attempt is refused.
+        let mut context = commercial(Some(1));
+        assert!(!apply_channel_share(&mut context, &selection(1, 2)));
+        // An address outside a multi-node list cannot be attributed a share.
+        let mut context = commercial(Some(5));
+        assert!(!apply_channel_share(&mut context, &selection(2, 2)));
+        // No configured relay at all: a cap is never granted in full.
+        let mut context = commercial(Some(5));
+        assert!(!apply_channel_share(&mut context, &selection(0, 0)));
+    }
+
+    #[tokio::test]
+    async fn the_channel_share_does_not_change_with_reachability() {
+        let mut ts = test_server_policy().await;
+        let relays: Vec<String> = (1..=3).map(|i| format!("10.0.0.{i}:21117")).collect();
+        ts.server.relay_servers0 = Arc::new(relays.clone());
+        let ip: IpAddr = "127.0.0.70".parse().unwrap();
+        // The same configured entry keeps the same share under every
+        // reachable set: a relay recovering can never raise it while pairs
+        // admitted under a larger share are still active.
+        for reachable in [
+            vec![relays[1].clone()],
+            relays.clone(),
+            vec![relays[1].clone(), relays[2].clone()],
+            vec![relays[2].clone(), relays[1].clone()],
+        ] {
+            ts.server.relay_servers = Arc::new(reachable);
+            for _ in 0..4 {
+                let selection = ts
+                    .server
+                    .relay_selection(ts.server.get_relay_server(ip, ip));
+                let index = unique_index(&relays, |entry| entry == selection.server).unwrap();
+                assert_eq!(selection.nodes, relays.len());
+                assert_eq!(
+                    selection.channel_share(10),
+                    Some(relay_channel_share(10, index, relays.len())),
+                    "{} selected",
+                    selection.server
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_share_is_attributed_to_the_configured_entry_that_receives_the_grant() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "127.0.0.71:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.72:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
+        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
+        // Configured order is relay1, relay2; only relay2 is reachable and
+        // owns the local command port.
+        ts.server.relay_servers0 = Arc::new(vec![relay1.clone(), relay2.clone()]);
+        ts.server.relay_servers = Arc::new(vec![relay2.clone()]);
+        use_fake_hbbr_port(&mut ts.server, &relay2);
+
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            id: "123456789".to_owned(),
+            uuid: "relay-uuid".to_owned(),
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    controller,
+                    "",
+                    None
+                )
+                .await
+        );
+        let Ok(Data::Msg(forwarded, _)) = ts.rx.try_recv() else {
+            panic!("relay request not forwarded");
+        };
+        let Some(rendezvous_message::Union::RequestRelay(rf)) = forwarded.union else {
+            panic!("unexpected forwarded message");
+        };
+        assert_eq!(rf.relay_server, relay2);
+        // relay2 is configured second: it carries the second share, and the
+        // grant lands on its command port, not relay1's.
+        let command = timeout(1000, commands2.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid {} 0 pro license:0123456789abcdef {} -",
+                bin2hex(&guid),
+                relay_channel_share(5, 1, 2)
+            )
+        );
+        assert!(commands1.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn an_unattributable_capped_attempt_is_refused_without_a_grant() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "127.0.0.73:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.74:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        // A live command port is reachable, but the configured list does not
+        // contain it: no provable share, so nothing is granted.
+        ts.server.relay_servers0 = Arc::new(Vec::new());
+        ts.server.relay_servers = Arc::new(vec![relay.clone()]);
+        use_fake_hbbr_port(&mut ts.server, &relay);
+
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        assert!(
+            !relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut sink,
+            )
+            .await
+        );
+        assert!(commands.try_recv().is_err());
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected relay response");
+        };
+        assert_eq!(rr.refuse_reason, "Connection not permitted");
+        assert!(ts.rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_lan_client_gets_the_configured_entry_share_on_its_command_port() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "192.168.1.20:5000".parse().unwrap();
+        let controller: SocketAddr = "192.168.1.30:5000".parse().unwrap();
+        let guid = online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
+        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
+        let port1 = relay1.rsplit_once(':').unwrap().1;
+        let port2 = relay2.rsplit_once(':').unwrap().1;
+        // The first configured entry is this host, the second another LAN
+        // relay. Reachability is empty: the LAN share must not depend on it.
+        ts.server.relay_servers0 = Arc::new(vec![
+            format!("192.168.1.5:{port1}"),
+            format!("192.168.1.6:{port2}"),
+        ]);
+        ts.server.relay_servers = Arc::new(Vec::new());
+        ts.server.relay_command_port = Some(port1.parse().unwrap());
+        set_lan(&mut ts, "192.168.1.0/24", "192.168.1.5");
+
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let command = timeout(1000, commands1.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid {} 0 pro license:0123456789abcdef {} -",
+                bin2hex(&guid),
+                relay_channel_share(5, 0, 2)
+            )
+        );
+        assert!(commands2.try_recv().is_err());
+
+        // Port identity alone attributes the entry when the advertised host
+        // is not the local address: one configured relay keeps the full cap.
+        ts.server.relay_servers0 = Arc::new(vec![format!("relay.example:{port1}")]);
+        assert!(
+            relay_request_with(
+                &mut ts.server,
+                &mut ts.rx,
+                "123456789",
+                "relay-uuid-2",
+                controller,
+                &mut None,
+            )
+            .await
+        );
+        let command = timeout(1000, commands1.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "relay-grant relay-uuid-2 {} 0 pro license:0123456789abcdef 5 -",
+                bin2hex(&guid)
+            )
+        );
+        assert!(commands2.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_lan_capped_attempt_without_a_consistent_entry_is_refused() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "192.168.1.20:5000".parse().unwrap();
+        let controller: SocketAddr = "192.168.1.30:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        ts.policy.set_admission_commercial(Some(RelayCommercial {
+            class: RelayClass::Pro,
+            scope: Some("license:0123456789abcdef".to_owned()),
+            channels: Some(5),
+            bandwidth_kbps: None,
+        }));
+        let (relay1, mut commands1) = fake_hbbr_command_port("OK").await;
+        let (relay2, mut commands2) = fake_hbbr_command_port("OK").await;
+        let port1 = relay1.rsplit_once(':').unwrap().1;
+        let port2 = relay2.rsplit_once(':').unwrap().1;
+        ts.server.relay_command_port = Some(port1.parse().unwrap());
+        set_lan(&mut ts, "192.168.1.0/24", "192.168.1.5");
+
+        // No configured relay: the cap is refused, not granted in full even
+        // though the local command port is live.
+        for configured in [
+            Vec::new(),
+            // This host's entry owns another command port than the grant
+            // destination.
+            vec![format!("192.168.1.5:{port2}")],
+            // This host's entry is another node.
+            vec![format!("192.168.1.6:{port2}")],
+            // Two entries share the command port and neither is this host:
+            // the grant destination is ambiguous.
+            vec![
+                format!("192.168.1.6:{port1}"),
+                format!("192.168.1.7:{port1}"),
+            ],
+            // Duplicate entries cannot be told apart either.
+            vec![
+                format!("192.168.1.5:{port1}"),
+                format!("192.168.1.5:{port1}"),
+            ],
+        ] {
+            set_relay_servers(&mut ts, configured);
+            assert!(
+                !relay_request_with(
+                    &mut ts.server,
+                    &mut ts.rx,
+                    "123456789",
+                    "relay-uuid",
+                    controller,
+                    &mut None,
+                )
+                .await
+            );
+            assert!(commands1.try_recv().is_err());
+            assert!(commands2.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
     async fn the_grant_lands_on_the_single_local_command_port() {
         let mut ts = test_server_policy().await;
         let target: SocketAddr = "127.0.0.64:5000".parse().unwrap();
@@ -7200,7 +7866,14 @@ mod tests {
         let guard = attempts.lock().await;
         let pushed = timeout(
             2000,
-            RendezvousServer::push_relay_grant(&relay, Some(port), "lock-uuid", &[0xab; 16], 3),
+            RendezvousServer::push_relay_grant(
+                &relay,
+                Some(port),
+                "lock-uuid",
+                &[0xab; 16],
+                3,
+                None,
+            ),
         )
         .await;
         assert_eq!(pushed.unwrap(), Ok(()));
@@ -7215,22 +7888,31 @@ mod tests {
                 Some(1),
                 "bad uuid",
                 &[0xab; 16],
-                0
+                0,
+                None
             )
             .await,
             Err(GrantPushError::InvalidUuid)
         );
         assert_eq!(
-            RendezvousServer::push_relay_grant("relay.example", Some(1), "uuid", &[0xab; 15], 0)
-                .await,
+            RendezvousServer::push_relay_grant(
+                "relay.example",
+                Some(1),
+                "uuid",
+                &[0xab; 15],
+                0,
+                None
+            )
+            .await,
             Err(GrantPushError::InvalidTargetGuid)
         );
         assert_eq!(
-            RendezvousServer::push_relay_grant("", Some(1), "uuid", &[0xab; 16], 0).await,
+            RendezvousServer::push_relay_grant("", Some(1), "uuid", &[0xab; 16], 0, None).await,
             Err(GrantPushError::NoRelayServer)
         );
         assert_eq!(
-            RendezvousServer::push_relay_grant("relay.example", None, "uuid", &[0xab; 16], 0).await,
+            RendezvousServer::push_relay_grant("relay.example", None, "uuid", &[0xab; 16], 0, None)
+                .await,
             Err(GrantPushError::InvalidRelayPort)
         );
     }

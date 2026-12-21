@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -222,6 +223,118 @@ func PeerQuotaDeltaNames(current *model.Peer, userID, groupID uint) []string {
 func IsEntitlementError(err error) bool {
 	var rejection *EntitlementError
 	return errors.As(err, &rejection)
+}
+
+// Bounds of the relay admission context. They are shared with the HBBS/HBBR
+// grammar (server/src/command_line.rs) and the Go command mirror
+// (api/service/serverCmd.go): a value outside them is never emitted, and the
+// Rust side rejects it.
+const (
+	// maxRelayBandwidthKbps bounds a per-pair cap in kbit/s. maxRelayChannels
+	// (the channel bound) is declared beside its Free-tier use in
+	// license_usage.go.
+	maxRelayBandwidthKbps = 1_000_000_000
+	// maxRelayScopeBytes bounds the opaque scope id.
+	maxRelayScopeBytes = 64
+	// maxRelayBandwidthConfigMbps bounds the configured per-pair bandwidth so
+	// the conversion cannot overflow the wire bound.
+	maxRelayBandwidthConfigMbps = 1_000_000.0
+)
+
+// relayCommercialContext resolves the bounded commercial context of one RELAY
+// admission answer from the effective entitlements. It never grants Pro on
+// doubt: with the profile off, an unknown state or a missing license service
+// it returns the zero context, which HBBS treats as "no commercial context"
+// (today's behavior). A Pro entitlement without a usable license scope falls
+// back to the Free context, so the relay channel caps stay enforced instead of
+// silently disappearing. A denied ACL decision never reaches this function.
+func relayCommercialContext(ctx context.Context, s *LicenseService, operatorId uint) model.RelayCommercialContext {
+	if s == nil {
+		return model.RelayCommercialContext{}
+	}
+	ent := s.EntitlementsContext(ctx)
+	if !ent.Enforced {
+		return model.RelayCommercialContext{}
+	}
+	freeBandwidth, proBandwidth := 0.0, 0.0
+	if Config != nil {
+		freeBandwidth = Config.License.Relay.FreeBandwidthMbps
+		proBandwidth = Config.License.Relay.ProBandwidthMbps
+	}
+	if ent.Pro && operatorId > 0 {
+		if scope := s.RelayScope(); validRelayScope(scope) {
+			commercial := model.RelayCommercialContext{
+				Class:         model.RelayClassPro,
+				Scope:         scope,
+				BandwidthKbps: relayBandwidthKbps(proBandwidth),
+			}
+			// The channel cap needs both the feature and a positive signed
+			// quota: a Pro license without them has no commercial channel cap.
+			if ent.FeatureEnabled(model.LicenseFeatureConcurrentRelayLimit) {
+				if limit, ok := ent.Quota(model.LicenseQuotaRelayChannels); ok {
+					commercial.Channels = boundedRelayChannels(limit)
+				}
+			}
+			return commercial
+		}
+		// Never Pro on doubt: an unusable license scope (for example an empty
+		// artifact hash) yields no Pro identity, so the requester is evaluated
+		// as Free below and never gets the Pro class or Pro caps. The Free
+		// channel cap is still enforced instead of silently disappearing.
+	}
+	commercial := model.RelayCommercialContext{
+		Class:         model.RelayClassFree,
+		BandwidthKbps: relayBandwidthKbps(freeBandwidth),
+	}
+	if operatorId == 0 {
+		// Anonymous users are never the licensee: they always share the
+		// global Free pool (no scope, no channels field; HBBR applies its own
+		// anonymous pool cap), even on an installation with a Pro license.
+		return commercial
+	}
+	// An authenticated Free user gets an identity-keyed cap.
+	scope := fmt.Sprintf("user:%d", operatorId)
+	if !validRelayScope(scope) {
+		return model.RelayCommercialContext{}
+	}
+	commercial.Scope = scope
+	commercial.Channels = boundedRelayChannels(freeRelayChannels())
+	return commercial
+}
+
+// validRelayScope mirrors the scope token grammar: 1..64 characters from
+// A-Z a-z 0-9 . _ : -.
+func validRelayScope(scope string) bool {
+	if scope == "" || len(scope) > maxRelayScopeBytes {
+		return false
+	}
+	for i := 0; i < len(scope); i++ {
+		b := scope[i]
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+			b == '.' || b == '_' || b == ':' || b == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// relayBandwidthKbps converts a configured Mb/s value to the kbit/s unit of the
+// admission context, using the binary unit of every other relay bandwidth
+// setting (1 Mb/s = 1024 kbit/s). A non-positive or non-finite value means no
+// commercial cap.
+func relayBandwidthKbps(mbps float64) uint64 {
+	if !(mbps > 0) {
+		return 0
+	}
+	if mbps > maxRelayBandwidthConfigMbps {
+		mbps = maxRelayBandwidthConfigMbps
+	}
+	kbps := uint64(mbps * 1024)
+	if kbps > maxRelayBandwidthKbps {
+		kbps = maxRelayBandwidthKbps
+	}
+	return kbps
 }
 
 // licenseQuotaWarnings remembers which unset quotas were already reported so a

@@ -4066,7 +4066,7 @@ mod tests {
             _route: crate::api_policy::AdmissionRoute,
             _token: Option<&str>,
             _switch_code: Option<&str>,
-        ) -> Option<bool> {
+        ) -> Option<crate::api_policy::AdmissionDecision> {
             None
         }
 
@@ -4243,7 +4243,7 @@ mod tests {
             _route: crate::api_policy::AdmissionRoute,
             _token: Option<&str>,
             _switch_code: Option<&str>,
-        ) -> Option<bool> {
+        ) -> Option<crate::api_policy::AdmissionDecision> {
             None
         }
 
@@ -4351,7 +4351,7 @@ mod tests {
             _route: crate::api_policy::AdmissionRoute,
             _token: Option<&str>,
             _switch_code: Option<&str>,
-        ) -> Option<bool> {
+        ) -> Option<crate::api_policy::AdmissionDecision> {
             None
         }
 

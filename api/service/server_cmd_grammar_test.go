@@ -230,3 +230,59 @@ func TestSendValidatedServerCommandUsesWireGrammar(t *testing.T) {
 		t.Fatal("command was not sent")
 	}
 }
+
+// relay-grant is the HBBS-to-HBBR authorization push: HBBR must parse it, but
+// the admin sendCmd surface must never be able to inject one. The grammar
+// mirror stays tested directly while every form - valid or not - is refused by
+// ParseServerCommand.
+//
+// The accepted and rejected lines are the shared cross-language fixture: the
+// Rust parser tests in server/src/command_line.rs use the same values, so the
+// Go mirror and the daemon cannot drift apart.
+func TestRelayGrantIsMirroredButNeverAdminSendable(t *testing.T) {
+	const guid = "0123456789abcdef0123456789abcdef"
+	accepted := []string{
+		"relay-uuid " + guid + " 4294967295",
+		"u1 " + guid + " 7 free user:42 1 5120",
+		"u2 " + guid + " 0 pro license:0123456789abcdef 1000000 1000000000",
+		"u3 " + guid + " 3 free - - 5120",
+	}
+	for _, option := range accepted {
+		if err := relayGrantCommandRule.validate("relay-grant", option); err != nil {
+			t.Fatalf("grammar mirror rejected %q: %v", option, err)
+		}
+		// Even a grammatically valid grant is refused by the admin path.
+		if command, err := ParseServerCommand(relayTarget, "relay-grant", option); err == nil {
+			t.Fatalf("admin sendCmd accepted relay-grant: %+v", command)
+		}
+	}
+	rejected := []string{
+		// Between the legacy and the complete form.
+		"u " + guid + " 1 free",
+		"u " + guid + " 1 free user:1",
+		"u " + guid + " 1 free user:1 2",
+		// Unknown class, malformed scope, zero/oversized caps.
+		"u " + guid + " 1 premium user:1 2 3",
+		"u " + guid + " 1 free user:1;drop 2 3",
+		"u " + guid + " 1 free " + strings.Repeat("a", maxServerRelayScopeBytes+1) + " 2 3",
+		"u " + guid + " 1 free user:1 0 3",
+		"u " + guid + " 1 free user:1 1000001 3",
+		"u " + guid + " 1 free user:1 2 0",
+		"u " + guid + " 1 free user:1 2 1000000001",
+		// Pro without a scope, and an anonymous grant with a cap.
+		"u " + guid + " 1 pro - 2 3",
+		"u " + guid + " 1 free - 2 3",
+	}
+	for _, option := range rejected {
+		if err := relayGrantCommandRule.validate("relay-grant", option); err == nil {
+			t.Fatalf("grammar mirror accepted %q", option)
+		}
+	}
+	// The bare command name is refused too, with no argument at all, and the
+	// rejection does not depend on the target.
+	for _, target := range []string{relayTarget, idTarget} {
+		if _, err := ParseServerCommand(target, "relay-grant", ""); err == nil {
+			t.Fatalf("admin sendCmd accepted a bare relay-grant for target %q", target)
+		}
+	}
+}

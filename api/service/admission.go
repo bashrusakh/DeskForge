@@ -25,8 +25,19 @@ type PolicyHandler struct {
 // same decision as DecideAdmission, bounded by the per-command context so a
 // stalled database read is cancelled. token is the presented session secret
 // and switchCode the presented switch code; neither is ever logged.
-func (h *PolicyHandler) Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (model.AccessDecision, error) {
-	return decideAdmission(ctx, DB, guid, operatorId, route, token, switchCode)
+//
+// For an allowed RELAY decision it also carries the bounded commercial
+// context (class, scope, channel and bandwidth caps) that HBBS forwards to
+// HBBR with the relay grant. With the activation profile off the context is
+// empty and the answer is exactly the ACL verdict, byte for byte.
+func (h *PolicyHandler) Admission(ctx context.Context, guid string, operatorId uint, route model.AccessRoute, token, switchCode string) (model.AdmissionAnswer, error) {
+	decision, err := decideAdmission(ctx, DB, guid, operatorId, route, token, switchCode)
+	answer := model.AdmissionAnswer{AccessDecision: decision}
+	if err != nil || !decision.Allow || route != model.AccessRouteRelay {
+		return answer, err
+	}
+	answer.RelayCommercialContext = relayCommercialContext(ctx, license(), operatorId)
+	return answer, nil
 }
 
 // DecideAdmission decides one admission request: may the session claiming

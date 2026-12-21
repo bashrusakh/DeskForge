@@ -186,6 +186,16 @@ policy: the adopted TZ separates the administrative role from remote-access
 permission, so a pending administrator enrollment blocks a new admin-console
 login, not device admission, and an established session is not terminated.
 
+For an allowed `relay` decision the answer may carry the bounded commercial
+context as flat, optional members after the ACL verdict: `class` (`pro` or
+`free`), `scope` (opaque counter id, at most 64 characters from
+`A-Z a-z 0-9 . _ : -`), `channels` (1..1000000 concurrent outgoing relay pairs)
+and `bandwidth_kbps` (1..1000000000 per-pair cap in kbit/s). With the
+activation profile off none of them is present and the answer is byte-identical
+to the ACL-only form. The members are advisory caps for HBBR, never an
+authorization; see [Relay grants](#relay-grants) and
+[Deployment](../docs/DEPLOYMENT.md#commercial-relay-context).
+
 The same listener accepts
 `deploy-policy <id> <uuid-hex> <pk-hex>`: a peer id of 1–128 characters from
 `A-Z a-z 0-9 . _ -`, a UUID of 1–128 lower-case hex characters in whole bytes
@@ -368,6 +378,32 @@ local delivery, it is not resolved, and it does not need to be loopback. An
 invalid `HBBR_PORT` is never silently defaulted: HBBS refuses the grant (fail
 closed, fixed log line), and the API logs it and keeps the configured/default
 relay port.
+
+Several HBBR nodes may serve the deployment (the relay list may name several
+entries). HBBS then splits each scope's channel cap across the configured
+relay list (shares summing to the cap, so the nodes enforce one global ceiling
+together); a node whose share is zero refuses new pairs for the scope. The shares follow the
+configured list, not reachability, so a relay coming back never raises a
+share. A share change applies to new grants only; active pairs are never
+killed, so the aggregate can stay above the cap until they end. See
+[Deployment](../docs/DEPLOYMENT.md#several-relay-nodes).
+
+When the admission answer carries commercial context, the same line gains four
+bounded fields:
+
+```text
+relay-grant <uuid> <guid> <subject-id> <class> <scope> <channels> <bandwidth-kbps>
+```
+
+`class` is `free` or `pro`, `scope` is `-` or 1-64 characters from
+`A-Z a-z 0-9 . _ : -`, `channels` is `-` or 1-1000000 and `bandwidth-kbps` is
+`-` or 1-1000000000 (kbit/s, 1 kbit = 1024 bit). The three-field form is the
+legacy line and means "no commercial context". Anything between the two forms,
+an out-of-bounds value, a Pro claim without a scope or an unscoped context with
+a channel cap is rejected with `ERROR`. HBBR enforces the per-scope concurrent
+pair cap at pairing and applies `min(SINGLE_BANDWIDTH, bandwidth-kbps)` to the
+pair; with no context it behaves exactly as before. A repeated push never
+replaces the commercial context of an existing grant.
 
 Grants are create-once and consume-once. A repeated push for the same uuid and
 target is a no-op that does not extend the TTL; a push for the same uuid with a

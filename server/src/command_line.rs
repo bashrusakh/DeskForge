@@ -78,12 +78,27 @@
 //! total-bandwidth | tb                   [rate]
 //! single-bandwidth | sb                  [rate]
 //! relay-grant <uuid> <guid> <subject-id>
+//! relay-grant <uuid> <guid> <subject-id>  <class> <scope> <channels> <bandwidth>
 //! ```
 //!
 //! `relay-grant` is internal: HBBS pushes it to the relay command port after it
 //! authorized a relay attempt, and HBBR consumes the grant when the two legs
 //! pair. It is not an admin or API command and is answered with exactly `OK`
 //! or `ERROR`.
+//!
+//! The extended grant carries the bounded commercial context of the admission
+//! answer; the three-field form is the legacy line and stays valid:
+//!
+//! - `class`: `free` or `pro`.
+//! - `scope`: `-`, or 1..=[`MAX_RELAY_SCOPE_BYTES`] characters from
+//!   `A-Z a-z 0-9 . _ : -`.
+//! - `channels`: `-`, or decimal digits 1..=[`MAX_RELAY_CHANNELS`].
+//! - `bandwidth`: `-`, or decimal digits 1..=[`MAX_RELAY_BANDWIDTH_KBPS`]
+//!   (kbit/s).
+//!
+//! A Pro context requires a scope (never grant Pro on doubt) and an unscoped
+//! context cannot carry a channel cap (the anonymous pool cap is HBBR's own
+//! configuration). `-` is the only spelling of "no cap": zero is rejected.
 
 use std::net::IpAddr;
 
@@ -97,6 +112,12 @@ pub const MAX_PEER_ID_BYTES: usize = 128;
 pub const MAX_HOST_BYTES: usize = 253;
 /// Longest accepted relay session uuid.
 pub const MAX_RELAY_UUID_BYTES: usize = 64;
+/// Longest accepted commercial relay scope id.
+pub const MAX_RELAY_SCOPE_BYTES: usize = 64;
+/// Largest accepted concurrent relay pair cap.
+pub const MAX_RELAY_CHANNELS: u32 = 1_000_000;
+/// Largest accepted per-pair relay bandwidth cap in kbit/s.
+pub const MAX_RELAY_BANDWIDTH_KBPS: u32 = 1_000_000_000;
 /// Largest accepted list/offset index.
 pub const MAX_INDEX: u32 = 10_000_000;
 /// Length of a textual GUID: 16 bytes as hexadecimal.
@@ -302,6 +323,71 @@ pub fn parse_subject_id(value: &str) -> Result<u32, ParseError> {
         return Err(ParseError::InvalidNumber);
     }
     value.parse().map_err(|_| ParseError::InvalidNumber)
+}
+
+/// Parse an opaque commercial scope id: 1..=[`MAX_RELAY_SCOPE_BYTES`]
+/// characters from `A-Z a-z 0-9 . _ : -`. It is a bounded counter key, never a
+/// credential, so spaces and control bytes are rejected.
+pub fn parse_relay_scope(value: &str) -> Result<&str, ParseError> {
+    if value.is_empty()
+        || value.len() > MAX_RELAY_SCOPE_BYTES
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+    {
+        return Err(ParseError::InvalidArgument);
+    }
+    Ok(value)
+}
+
+/// Parse one bounded positive relay cap (`channels` or `bandwidth`). Zero is
+/// "no cap" and is represented by the `-` placeholder, never by 0.
+pub fn parse_relay_cap(value: &str, max: u32) -> Result<u32, ParseError> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ParseError::InvalidNumber);
+    }
+    let cap: u32 = value.parse().map_err(|_| ParseError::InvalidNumber)?;
+    if cap == 0 || cap > max {
+        return Err(ParseError::InvalidNumber);
+    }
+    Ok(cap)
+}
+
+/// Commercial class of one relay grant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RelayGrantClass {
+    Free,
+    Pro,
+}
+
+impl RelayGrantClass {
+    /// The wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Free => "free",
+            Self::Pro => "pro",
+        }
+    }
+
+    /// Parse the bounded wire spelling.
+    pub fn parse(value: &str) -> Result<Self, ParseError> {
+        match value {
+            "free" => Ok(Self::Free),
+            "pro" => Ok(Self::Pro),
+            _ => Err(ParseError::InvalidArgument),
+        }
+    }
+}
+
+/// Bounded commercial context of one relay grant, copied from the admission
+/// answer. `scope` is the counter key: `None` is the shared anonymous pool.
+/// `channels`/`bandwidth_kbps` are `None` when there is no commercial cap.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelayGrantContext {
+    pub class: RelayGrantClass,
+    pub scope: Option<String>,
+    pub channels: Option<u32>,
+    pub bandwidth_kbps: Option<u32>,
 }
 
 fn hex_digit(byte: u8) -> Option<u8> {
@@ -614,6 +700,8 @@ pub enum RelayCommand<'a> {
         uuid: &'a str,
         target_guid: [u8; 16],
         subject_id: u32,
+        /// `None` is the legacy line: no commercial context and no caps.
+        commercial: Option<RelayGrantContext>,
     },
 }
 
@@ -621,11 +709,49 @@ pub enum RelayCommand<'a> {
 pub fn parse_relay_command(line: &str) -> Result<RelayCommand<'_>, ParseError> {
     let line = CommandLine::parse(line)?;
     if line.name() == "relay-grant" {
-        let args = line.expect_args(3, 3)?;
+        let args = line.expect_args(3, 7)?;
+        let commercial = match args.len() {
+            // The legacy line carries no commercial context.
+            3 => None,
+            7 => {
+                let class = RelayGrantClass::parse(args[3])?;
+                let scope = match args[4] {
+                    "-" => None,
+                    value => Some(parse_relay_scope(value)?.to_owned()),
+                };
+                // Never grant Pro on doubt: a Pro claim needs its scope.
+                if class == RelayGrantClass::Pro && scope.is_none() {
+                    return Err(ParseError::InvalidArgument);
+                }
+                let channels = match args[5] {
+                    "-" => None,
+                    value => Some(parse_relay_cap(value, MAX_RELAY_CHANNELS)?),
+                };
+                // The anonymous pool's cap is HBBR's own configuration: a
+                // grant may not override it.
+                if scope.is_none() && channels.is_some() {
+                    return Err(ParseError::InvalidArgument);
+                }
+                let bandwidth_kbps = match args[6] {
+                    "-" => None,
+                    value => Some(parse_relay_cap(value, MAX_RELAY_BANDWIDTH_KBPS)?),
+                };
+                Some(RelayGrantContext {
+                    class,
+                    scope,
+                    channels,
+                    bandwidth_kbps,
+                })
+            }
+            // Anything between the legacy and the complete extended form is
+            // ambiguous: reject it instead of guessing a field position.
+            _ => return Err(ParseError::InvalidArgument),
+        };
         return Ok(RelayCommand::RelayGrant {
             uuid: parse_relay_uuid(args[0])?,
             target_guid: parse_peer_guid(args[1])?,
             subject_id: parse_subject_id(args[2])?,
+            commercial,
         });
     }
     let arg = single_arg(&line)?;
@@ -1289,8 +1415,91 @@ mod tests {
                     0xab, 0xcd, 0xef,
                 ],
                 subject_id: u32::MAX,
+                commercial: None,
             }
         );
+    }
+
+    // The accepted and rejected extended lines are the shared cross-language
+    // fixture: the Go grammar mirror tests in api/service/server_cmd_grammar_test.go
+    // use the same values, so the daemon and the API mirror cannot drift apart.
+    #[test]
+    fn parses_extended_relay_grants() {
+        let guid = "0123456789abcdef0123456789abcdef";
+        let target = parse_peer_guid(guid).unwrap();
+        assert_eq!(
+            parse_relay_command(&format!("relay-grant u1 {guid} 7 free user:42 1 5120")).unwrap(),
+            RelayCommand::RelayGrant {
+                uuid: "u1",
+                target_guid: target,
+                subject_id: 7,
+                commercial: Some(RelayGrantContext {
+                    class: RelayGrantClass::Free,
+                    scope: Some("user:42".to_owned()),
+                    channels: Some(1),
+                    bandwidth_kbps: Some(5120),
+                }),
+            }
+        );
+        assert_eq!(
+            parse_relay_command(&format!(
+                "relay-grant u2 {guid} 0 pro license:0123456789abcdef 1000000 1000000000"
+            ))
+            .unwrap(),
+            RelayCommand::RelayGrant {
+                uuid: "u2",
+                target_guid: target,
+                subject_id: 0,
+                commercial: Some(RelayGrantContext {
+                    class: RelayGrantClass::Pro,
+                    scope: Some("license:0123456789abcdef".to_owned()),
+                    channels: Some(MAX_RELAY_CHANNELS),
+                    bandwidth_kbps: Some(MAX_RELAY_BANDWIDTH_KBPS),
+                }),
+            }
+        );
+        // The anonymous pool has no scope and no grant-supplied channel cap.
+        assert_eq!(
+            parse_relay_command(&format!("relay-grant u3 {guid} 3 free - - 5120")).unwrap(),
+            RelayCommand::RelayGrant {
+                uuid: "u3",
+                target_guid: target,
+                subject_id: 3,
+                commercial: Some(RelayGrantContext {
+                    class: RelayGrantClass::Free,
+                    scope: None,
+                    channels: None,
+                    bandwidth_kbps: Some(5120),
+                }),
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_extended_relay_grants() {
+        let guid = "0123456789abcdef0123456789abcdef";
+        for line in [
+            // Between the legacy and the complete form.
+            format!("relay-grant u {guid} 1 free"),
+            format!("relay-grant u {guid} 1 free user:1"),
+            format!("relay-grant u {guid} 1 free user:1 2"),
+            // Unknown class, malformed scope, zero/oversized caps.
+            format!("relay-grant u {guid} 1 premium user:1 2 3"),
+            format!("relay-grant u {guid} 1 free user:1;drop 2 3"),
+            format!(
+                "relay-grant u {guid} 1 free {} 2 3",
+                "a".repeat(MAX_RELAY_SCOPE_BYTES + 1)
+            ),
+            format!("relay-grant u {guid} 1 free user:1 0 3"),
+            format!("relay-grant u {guid} 1 free user:1 1000001 3"),
+            format!("relay-grant u {guid} 1 free user:1 2 0"),
+            format!("relay-grant u {guid} 1 free user:1 2 1000000001"),
+            // Pro without a scope, and an anonymous grant with a cap.
+            format!("relay-grant u {guid} 1 pro - 2 3"),
+            format!("relay-grant u {guid} 1 free - 2 3"),
+        ] {
+            assert!(parse_relay_command(&line).is_err(), "{line:?} accepted");
+        }
     }
 
     #[test]

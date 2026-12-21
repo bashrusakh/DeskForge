@@ -263,6 +263,12 @@ const (
 //	rate      non-negative decimal, at most 16 characters and 1000000 Mb/s
 //	seconds   decimal digits, at most 1000000
 //	Y/N       Y or N, case-insensitive
+//	relay-uuid 1..64 printable non-space ASCII characters
+//	subject-id decimal digits, at most 4294967295
+//	relay-class free or pro
+//	relay-scope "-" or 1..64 characters from A-Z a-z 0-9 . _ : -
+//	channels  "-" or decimal digits, 1..1000000
+//	bandwidth "-" or decimal digits, 1..1000000000 (kbit/s)
 //
 // hbbs (ID server): h | peer-counts | metrics | limits|l |
 // peer-get id <peer-id> | peer-get guid <guid> |
@@ -278,23 +284,36 @@ const (
 // blocklist-add|Ba [IP-list] | blocklist-remove|Br [all|IP-list] |
 // blocklist|B [IP] | downgrade-threshold|dt [rate] |
 // downgrade-start-check|t [seconds] | limit-speed|ls [rate] |
-// total-bandwidth|tb [rate] | single-bandwidth|sb [rate]
+// total-bandwidth|tb [rate] | single-bandwidth|sb [rate] |
+// relay-grant <relay-uuid> <guid> <subject-id>
+//
+//	[<relay-class> <relay-scope> <channels> <bandwidth>]
+//
+// relay-grant is the internal HBBS-to-HBBR authorization push. Its grammar is
+// mirrored here (relayGrantCommandRule) for parity and tests, but it is
+// deliberately absent from the admin-sendable command catalog and rejected
+// explicitly: only HBBS may authorize a relay pair, so the admin sendCmd
+// surface must never be able to inject or extend a grant.
 //
 // Response ids are not command arguments: HBBS registration accepts arbitrary
 // UTF-8, so peer-get/peer-list answers validate stored ids with
 // ruleStoredPeerID (any non-empty UTF-8, at most 128 bytes).
 const (
-	maxServerCommandLineBytes = 1024
-	maxServerCommandNameBytes = 64
-	maxServerPeerIDBytes      = 128
-	maxServerHostBytes        = 253
-	maxServerIndex            = 10_000_000
-	maxServerPeerListOffset   = 1_000_000_000
-	maxServerPeerListLimit    = 500
-	maxServerRate             = 1_000_000.0
-	maxServerSeconds          = 1_000_000
-	maxServerIPBytes          = 64
-	maxServerRateBytes        = 16
+	maxServerCommandLineBytes   = 1024
+	maxServerCommandNameBytes   = 64
+	maxServerPeerIDBytes        = 128
+	maxServerHostBytes          = 253
+	maxServerIndex              = 10_000_000
+	maxServerPeerListOffset     = 1_000_000_000
+	maxServerPeerListLimit      = 500
+	maxServerRate               = 1_000_000.0
+	maxServerSeconds            = 1_000_000
+	maxServerIPBytes            = 64
+	maxServerRateBytes          = 16
+	maxServerRelayUUIDBytes     = 64
+	maxServerRelayScopeBytes    = 64
+	maxServerRelayChannels      = 1_000_000
+	maxServerRelayBandwidthKbps = 1_000_000_000
 )
 
 var (
@@ -432,6 +451,17 @@ func ParseServerCommand(target, cmd, option string) (ServerCommand, error) {
 	name, err := validateServerCommandName(cmd)
 	if err != nil {
 		return ServerCommand{}, err
+	}
+	// relay-grant authorizes a relay pair and is pushed only by HBBS over the
+	// loopback command port. HBBR must parse it, but the admin sendCmd surface
+	// must not be able to inject one, so it is rejected here by name (before
+	// any argument validation) for every target even though its grammar is
+	// mirrored. Persisted rows from an older version are skipped on replay.
+	if name == "relay-grant" {
+		return ServerCommand{}, fmt.Errorf(
+			"%w: relay-grant is internal to HBBS and is never sent through the admin command channel",
+			ErrInvalidServerCommand,
+		)
 	}
 	if err := validateServerCommandOption(option); err != nil {
 		return ServerCommand{}, err
@@ -635,6 +665,25 @@ var relayServerCommandRules = map[string]commandRule{
 	"sb":                    {maxArgs: 1, rules: []argumentRule{ruleServerRate}},
 }
 
+// relayGrantCommandRule is the grammar mirror of HBBR's relay-grant line
+// (server/src/command_line.rs). It documents and tests the wire grammar but is
+// intentionally not part of relayServerCommandRules: the admin sendCmd path
+// rejects relay-grant before validation (see ParseServerCommand).
+var relayGrantCommandRule = commandRule{
+	minArgs: 3,
+	maxArgs: 7,
+	rules: []argumentRule{
+		ruleServerRelayUUID,
+		ruleServerPeerGuid,
+		ruleServerSubjectId,
+		ruleServerRelayClass,
+		ruleServerRelayScope,
+		ruleServerRelayChannels,
+		ruleServerRelayBandwidth,
+	},
+	checkArgs: checkServerRelayGrantArgs,
+}
+
 func ruleServerIP(arg string) error {
 	if len(arg) > maxServerIPBytes || net.ParseIP(arg) == nil {
 		return fmt.Errorf("invalid IP address %q", arg)
@@ -836,6 +885,96 @@ func ruleServerSeconds(arg string) error {
 	value, err := strconv.ParseUint(arg, 10, 64)
 	if err != nil || value > maxServerSeconds {
 		return fmt.Errorf("invalid seconds %q", arg)
+	}
+	return nil
+}
+
+// ruleServerRelayUUID mirrors parse_relay_uuid: 1..64 printable non-space
+// ASCII bytes. It is a lookup key, not a credential.
+func ruleServerRelayUUID(arg string) error {
+	if len(arg) == 0 || len(arg) > maxServerRelayUUIDBytes {
+		return fmt.Errorf("invalid relay uuid length")
+	}
+	for i := 0; i < len(arg); i++ {
+		if arg[i] < 0x21 || arg[i] > 0x7e {
+			return fmt.Errorf("invalid relay uuid")
+		}
+	}
+	return nil
+}
+
+func ruleServerSubjectId(arg string) error {
+	if !isASCIIDigits(arg) {
+		return fmt.Errorf("invalid subject id %q", arg)
+	}
+	if _, err := strconv.ParseUint(arg, 10, 32); err != nil {
+		return fmt.Errorf("invalid subject id %q", arg)
+	}
+	return nil
+}
+
+func ruleServerRelayClass(arg string) error {
+	if arg != "free" && arg != "pro" {
+		return fmt.Errorf("expected relay class free or pro, got %q", arg)
+	}
+	return nil
+}
+
+// ruleServerRelayScope mirrors the scope token grammar: "-" for none, or
+// 1..64 characters from A-Z a-z 0-9 . _ : -.
+func ruleServerRelayScope(arg string) error {
+	if arg == "-" {
+		return nil
+	}
+	if len(arg) == 0 || len(arg) > maxServerRelayScopeBytes {
+		return fmt.Errorf("invalid relay scope length")
+	}
+	for i := 0; i < len(arg); i++ {
+		b := arg[i]
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+			b == '.' || b == '_' || b == ':' || b == '-' {
+			continue
+		}
+		return fmt.Errorf("invalid relay scope")
+	}
+	return nil
+}
+
+func ruleServerRelayChannels(arg string) error {
+	return ruleServerRelayPositive(arg, maxServerRelayChannels, "channels")
+}
+
+func ruleServerRelayBandwidth(arg string) error {
+	return ruleServerRelayPositive(arg, maxServerRelayBandwidthKbps, "bandwidth")
+}
+
+func ruleServerRelayPositive(arg string, max uint64, name string) error {
+	if arg == "-" {
+		return nil
+	}
+	if !isASCIIDigits(arg) {
+		return fmt.Errorf("invalid relay %s %q", name, arg)
+	}
+	value, err := strconv.ParseUint(arg, 10, 64)
+	if err != nil || value == 0 || value > max {
+		return fmt.Errorf("invalid relay %s %q", name, arg)
+	}
+	return nil
+}
+
+// checkServerRelayGrantArgs accepts either the legacy three-argument grant
+// (no commercial context) or the complete extended form. A Pro claim without
+// a scope is rejected: never grant Pro on doubt.
+func checkServerRelayGrantArgs(args []string) error {
+	if len(args) != 3 && len(args) != 7 {
+		return fmt.Errorf("relay-grant accepts 3 or 7 arguments, got %d", len(args))
+	}
+	if len(args) == 7 && args[3] == "pro" && args[4] == "-" {
+		return fmt.Errorf("relay-grant: a pro context requires a scope")
+	}
+	// The anonymous pool cap is HBBR's own configuration, never the grant's.
+	if len(args) == 7 && args[4] == "-" && args[5] != "-" {
+		return fmt.Errorf("relay-grant: an unscoped context cannot carry a channel cap")
 	}
 	return nil
 }
