@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -66,6 +67,9 @@ const (
 	BackupExclusionSpecialFile     = "special_file"
 	BackupExclusionKeyMaterial     = "key_material"
 	BackupExclusionDeploymentLimit = "deployment_limit"
+	// BackupExclusionVanished marks a path the walk listed but that was gone
+	// by the time it was opened; it is optional tree content, not an error.
+	BackupExclusionVanished = "vanished"
 )
 
 // Archive permission modes. Anything derived from a secret gets 0600.
@@ -87,6 +91,18 @@ var BackupDeploymentFiles = []string{
 	"docker-compose.override.yml",
 }
 
+// isBackupDeploymentFile reports whether name is one of the canonical
+// deployment files. A restore re-validates against this set: the archive is
+// untrusted, so a deployment entry it invents is refused.
+func isBackupDeploymentFile(name string) bool {
+	for _, candidate := range BackupDeploymentFiles {
+		if candidate == name {
+			return true
+		}
+	}
+	return false
+}
+
 const (
 	BackupDeploymentMaxFiles     = 8
 	BackupDeploymentMaxFileBytes = 1 << 20
@@ -100,23 +116,26 @@ const (
 	BackupRestoreDirName = "restore"
 )
 
-// Password bounds for the optional archive encryption, in bytes.
+// Password bounds for the optional archive encryption: at least
+// BackupPasswordMinCharacters Unicode code points and at most
+// BackupPasswordMaxBytes UTF-8 bytes.
 const (
-	BackupPasswordMinBytes = 12
-	BackupPasswordMaxBytes = 1024
+	BackupPasswordMinCharacters = 12
+	BackupPasswordMaxBytes      = 1024
 )
 
 // ErrBackupPasswordInvalid is returned for a password outside the bounds or
 // not valid UTF-8. It never contains the submitted value.
-var ErrBackupPasswordInvalid = errors.New("backup: password must be 12 to 1024 bytes of valid UTF-8")
+var ErrBackupPasswordInvalid = errors.New("backup: password must be valid UTF-8, at least 12 characters and at most 1024 bytes")
 
 // ValidateBackupPassword checks the optional encryption password. The empty
-// password is valid and selects a plain ZIP.
+// password is valid and selects a plain ZIP. The minimum is counted in Unicode
+// code points (characters); the maximum in UTF-8 bytes.
 func ValidateBackupPassword(password string) error {
 	if password == "" {
 		return nil
 	}
-	if len(password) < BackupPasswordMinBytes || len(password) > BackupPasswordMaxBytes || !utf8.ValidString(password) {
+	if !utf8.ValidString(password) || utf8.RuneCountInString(password) < BackupPasswordMinCharacters || len(password) > BackupPasswordMaxBytes {
 		return ErrBackupPasswordInvalid
 	}
 	return nil
@@ -156,54 +175,134 @@ type BackupService struct{}
 // better archive.
 var backupExportMu sync.Mutex
 
-// Export streams one archive to req.Writer and returns its actual output size.
-// A password encrypts the whole ZIP stream with age scrypt; the empty password
-// leaves it a plain ZIP. The archive is never materialized as a whole.
-func (s *BackupService) Export(req BackupRequest) (BackupResult, error) {
-	result := BackupResult{Encrypted: req.Password != ""}
-	if req.Writer == nil {
-		return result, errors.New("backup: output writer is required")
-	}
+// ErrBackupBusy reports that another export holds the lock. The HTTP layer
+// answers it with a bounded 409 instead of blocking indefinitely.
+var ErrBackupBusy = errors.New("backup: another export is in progress")
+
+// backupSnapshot is one database snapshot staged for the archive.
+type backupSnapshot struct {
+	name   string
+	source string
+	mode   fs.FileMode
+}
+
+// BackupExport is one prepared export: every fallible step that must complete
+// before the first archive byte (path and key validation, database snapshots,
+// external dump setup, temporary resources, the export lock) has already run,
+// so Stream only writes. Close releases the lock and the temporary files.
+type BackupExport struct {
+	req       BackupRequest
+	created   time.Time
+	recipient *age.ScryptRecipient
+	tempDir   string
+	snapshots []backupSnapshot
+	external  string
+	release   func()
+	closed    bool
+}
+
+// Prepare performs the fallible work of an export without writing anything to
+// the output. It returns ErrBackupBusy when another export is in progress.
+func (s *BackupService) Prepare(req BackupRequest) (*BackupExport, error) {
 	if err := ValidateBackupPassword(req.Password); err != nil {
-		return result, err
+		return nil, err
+	}
+	if !backupExportMu.TryLock() {
+		return nil, ErrBackupBusy
 	}
 	now := time.Now
 	if req.Now != nil {
 		now = req.Now
 	}
-	createdAt := now().UTC()
-
-	backupExportMu.Lock()
-	defer backupExportMu.Unlock()
-
-	tempDir, err := os.MkdirTemp("", "deskforge-backup-")
-	if err != nil {
-		return result, fmt.Errorf("backup: create private temporary directory: %w", err)
+	export := &BackupExport{req: req, created: now().UTC(), release: backupExportMu.Unlock}
+	fail := func(err error) (*BackupExport, error) {
+		export.Close()
+		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(tempDir) }()
-
-	counter := &countingWriter{writer: req.Writer}
-	var out io.Writer = counter
-	var encryptor io.WriteCloser
 	if req.Password != "" {
 		recipient, err := age.NewScryptRecipient(req.Password)
 		if err != nil {
-			return result, fmt.Errorf("backup: initialize archive encryption: %w", err)
+			return fail(fmt.Errorf("backup: initialize archive encryption: %w", err))
 		}
-		encryptor, err = age.Encrypt(counter, recipient)
+		export.recipient = recipient
+	}
+	tempDir, err := os.MkdirTemp("", "deskforge-backup-")
+	if err != nil {
+		return fail(fmt.Errorf("backup: create private temporary directory: %w", err))
+	}
+	export.tempDir = tempDir
+	if err := req.Paths.validateRequiredKeys(); err != nil {
+		return fail(err)
+	}
+	if req.Paths.APIDBPath == "" {
+		engine := backupEngineName(req.Paths.DatabaseEngine)
+		name, err := BackupExternalDatabaseEntryName(engine)
+		if err != nil {
+			return fail(err)
+		}
+		if req.Config == nil {
+			return fail(errors.New("backup: configuration is required for an external database"))
+		}
+		if _, err := externalDatabaseDumpCommand(engine, req.Config); err != nil {
+			return fail(err)
+		}
+		export.external = name
+	} else {
+		destination := filepath.Join(tempDir, "api.sqlite3")
+		if err := snapshotAPIDatabase(req.DB, destination); err != nil {
+			return fail(err)
+		}
+		export.snapshots = append(export.snapshots, backupSnapshot{name: BackupAPIDatabaseName, source: destination, mode: BackupModePrivate})
+	}
+	destination := filepath.Join(tempDir, "native.sqlite3")
+	if err := snapshotNativeDatabase(req.Paths.NativeDBPath, destination); err != nil {
+		return fail(err)
+	}
+	export.snapshots = append(export.snapshots, backupSnapshot{name: BackupNativeDatabaseName, source: destination, mode: BackupModePrivate})
+	return export, nil
+}
+
+// Close releases the export lock and removes the temporary staging. It is
+// idempotent.
+func (e *BackupExport) Close() {
+	if e == nil || e.closed {
+		return
+	}
+	e.closed = true
+	if e.tempDir != "" {
+		_ = os.RemoveAll(e.tempDir)
+	}
+	if e.release != nil {
+		e.release()
+	}
+}
+
+// Stream writes the prepared archive to w. Once it starts writing, a failure
+// leaves a deliberately incomplete stream (the manifest is written last), so a
+// truncated archive can never look complete.
+func (e *BackupExport) Stream(w io.Writer) (BackupResult, error) {
+	result := BackupResult{Encrypted: e.req.Password != ""}
+	if w == nil {
+		return result, errors.New("backup: output writer is required")
+	}
+	counter := &countingWriter{writer: w}
+	var out io.Writer = counter
+	var encryptor io.WriteCloser
+	if e.recipient != nil {
+		var err error
+		encryptor, err = age.Encrypt(counter, e.recipient)
 		if err != nil {
 			return result, fmt.Errorf("backup: start archive encryption: %w", err)
 		}
 		out = encryptor
 	}
-
 	zw := zip.NewWriter(out)
 	archive := &backupArchive{
 		zw:         zw,
-		created:    createdAt,
+		created:    e.created,
 		components: make(map[string]bool),
 	}
-	buildErr := archive.build(req, tempDir)
+	buildErr := archive.build(e)
 	// Close the ZIP even after a build error so the writer's own failure (for
 	// example a disconnected client) is observed, then finish the age stream.
 	if err := zw.Close(); buildErr == nil {
@@ -217,6 +316,21 @@ func (s *BackupService) Export(req BackupRequest) (BackupResult, error) {
 	result.Bytes = counter.written
 	result.Entries = len(archive.entries)
 	return result, buildErr
+}
+
+// Export prepares and streams one archive. It is the single-call form of
+// Prepare plus Stream for callers that own their writer.
+func (s *BackupService) Export(req BackupRequest) (BackupResult, error) {
+	result := BackupResult{Encrypted: req.Password != ""}
+	if req.Writer == nil {
+		return result, errors.New("backup: output writer is required")
+	}
+	export, err := s.Prepare(req)
+	if err != nil {
+		return result, err
+	}
+	defer export.Close()
+	return export.Stream(req.Writer)
 }
 
 // countingWriter counts successful bytes on the real output.
@@ -252,10 +366,8 @@ type backupArchive struct {
 }
 
 // build writes every component in a fixed order and the manifest last.
-func (a *backupArchive) build(req BackupRequest, tempDir string) error {
-	if err := req.Paths.validateRequiredKeys(); err != nil {
-		return err
-	}
+func (a *backupArchive) build(export *BackupExport) error {
+	req := export.req
 	if err := a.addRestoreDoc(req.Paths); err != nil {
 		return err
 	}
@@ -265,13 +377,23 @@ func (a *backupArchive) build(req BackupRequest, tempDir string) error {
 	if err := a.addConfigFile(req.Paths.ConfigFile); err != nil {
 		return err
 	}
-	if err := a.addDatabases(req, tempDir); err != nil {
-		return err
+	for _, snapshot := range export.snapshots {
+		if err := a.addFile(snapshot.name, snapshot.source, snapshot.mode); err != nil {
+			return err
+		}
+	}
+	if export.external != "" {
+		engine := backupEngineName(req.Paths.DatabaseEngine)
+		if err := a.addStream(export.external, BackupModePrivate, a.created, func(w io.Writer) error {
+			return backupExternalDump(engine, req.Config, w)
+		}); err != nil {
+			return err
+		}
 	}
 	if err := a.addKeyPair(req.Paths); err != nil {
 		return err
 	}
-	if err := a.addDataTrees(req.Paths, tempDir); err != nil {
+	if err := a.addDataTrees(req.Paths, export.tempDir); err != nil {
 		return err
 	}
 	if err := a.addDeployment(req.Paths.DeploymentDir); err != nil {

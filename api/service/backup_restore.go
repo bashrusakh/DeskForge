@@ -44,9 +44,14 @@ const (
 // resolved by the caller from deployment configuration; Config supplies the
 // external database settings, never a DSN for logging.
 type BackupRestoreOptions struct {
-	ArchivePath    string
-	Password       string
-	Paths          BackupPaths
+	ArchivePath string
+	Password    string
+	Paths       BackupPaths
+	// ResolvePaths, when set, replaces Paths: it runs with the deployment
+	// environment archived in the backup (deployment/.env) after the archive
+	// is indexed and before identity validation or any write. The caller owns
+	// constraining the destinations it returns.
+	ResolvePaths   func(archivedEnv map[string]string) (BackupPaths, error)
 	Config         *config.Config
 	ConfigFile     string
 	CurrentVersion string
@@ -73,6 +78,7 @@ type BackupRestoreResult struct {
 	Entries             int
 	SafetyDir           string
 	StagedDeploymentDir string
+	StagedConfigPath    string
 }
 
 // restoreArchiveIndex is the validated view of one archive: the manifest plus
@@ -127,6 +133,19 @@ func (s *BackupService) Restore(opts BackupRestoreOptions) (result BackupRestore
 	result.DatabaseEngine = index.manifest.DatabaseEngine
 	result.Entries = len(index.entries)
 
+	if opts.ResolvePaths != nil {
+		archivedEnv, err := index.deploymentEnvironment()
+		if err != nil {
+			return result, err
+		}
+		resolved, err := opts.ResolvePaths(archivedEnv)
+		if err != nil {
+			return result, err
+		}
+		opts.Paths = resolved
+	}
+	// Identity validation runs after path resolution: the archived deployment
+	// environment may be the only surviving source of the database engine.
 	if err := validateRestoreIdentity(index.manifest, opts); err != nil {
 		return result, err
 	}
@@ -153,11 +172,13 @@ func (s *BackupService) Restore(opts BackupRestoreOptions) (result BackupRestore
 		displayRestoreVersion(index.manifest.AppVersion), displayRestoreVersion(index.manifest.AppCommit))
 	safety.logf("safety directory %s", safety.root)
 
-	if err := applyRestore(opts, index, safety); err != nil {
+	stagedConfig, err := applyRestore(opts, index, safety)
+	if err != nil {
 		safety.logf("restore failed: %v", err)
 		return result, err
 	}
 	result.StagedDeploymentDir = safety.deploymentDir
+	result.StagedConfigPath = stagedConfig
 	safety.logf("restore complete; restart the DeskForge services")
 	return result, nil
 }
@@ -283,6 +304,22 @@ func indexRestoreArchive(reader *zip.Reader) (*restoreArchiveIndex, error) {
 	return &restoreArchiveIndex{manifest: manifest, files: byName, entries: entries}, nil
 }
 
+// deploymentEnvironment parses the archived deployment/.env, when present.
+// The entry is checksum-validated like every other one but remains untrusted:
+// callers must constrain any path they derive from it.
+func (i *restoreArchiveIndex) deploymentEnvironment() (map[string]string, error) {
+	name := BackupDeploymentPrefix + "/.env"
+	file, ok := i.files[name]
+	if !ok {
+		return nil, nil
+	}
+	data, err := readRestoreEntry(file, BackupDeploymentMaxFileBytes)
+	if err != nil {
+		return nil, fmt.Errorf("%w: read %s: %v", ErrBackupRestoreInvalid, name, err)
+	}
+	return parseDotenv(data), nil
+}
+
 // readRestoreEntry reads one entry with an enforced bound.
 func readRestoreEntry(file *zip.File, limit int64) ([]byte, error) {
 	if file.UncompressedSize64 > uint64(limit) {
@@ -384,7 +421,7 @@ func validateRestoreLayout(index *restoreArchiveIndex, opts BackupRestoreOptions
 		}
 		if strings.HasPrefix(name, BackupDeploymentPrefix+"/") {
 			rel := strings.TrimPrefix(name, BackupDeploymentPrefix+"/")
-			if rel == "" || strings.Contains(rel, "/") {
+			if !isBackupDeploymentFile(rel) {
 				return fmt.Errorf("%w: unsupported deployment entry %q", ErrBackupRestoreInvalid, name)
 			}
 			continue
@@ -505,6 +542,9 @@ func openRestoreSafety(opts BackupRestoreOptions, now time.Time) (*restoreSafety
 		return nil, errors.New("backup restore: API data directory is unavailable")
 	}
 	base := filepath.Join(opts.Paths.APIDataDir, BackupRestoreDirName)
+	if err := validateRestorePath(base); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return nil, fmt.Errorf("backup restore: prepare restore directory: %w", err)
 	}
@@ -557,6 +597,9 @@ func (s *restoreSafety) logf(format string, args ...any) {
 // preserve copies a destination that will be replaced into the safety
 // directory under its archive name.
 func (s *restoreSafety) preserve(destination, archiveName string) error {
+	if err := validateRestorePath(destination); err != nil {
+		return err
+	}
 	info, err := os.Lstat(destination)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -600,9 +643,9 @@ func copyRestoreFile(source, destination string, mode fs.FileMode) error {
 }
 
 // applyRestore writes the validated archive: overlays file trees, replaces the
-// key pair, configuration and databases, applies an external dump, then stages
-// the deployment files.
-func applyRestore(opts BackupRestoreOptions, index *restoreArchiveIndex, safety *restoreSafety) error {
+// key pair and databases, applies an external dump, stages the configuration
+// and deployment files, and returns the staged configuration path.
+func applyRestore(opts BackupRestoreOptions, index *restoreArchiveIndex, safety *restoreSafety) (string, error) {
 	for _, name := range sortedRestoreNames(index.entries) {
 		root, rel, ok := restoreTreeRoot(opts.Paths, name)
 		if !ok {
@@ -610,25 +653,26 @@ func applyRestore(opts BackupRestoreOptions, index *restoreArchiveIndex, safety 
 		}
 		destination, err := restoreDestination(root, rel)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if err := restoreOverlayFile(index, name, destination, safety); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if err := restoreKeyPair(opts, index, safety); err != nil {
-		return err
+		return "", err
 	}
-	if err := restoreConfiguration(opts, index, safety); err != nil {
-		return err
+	stagedConfig, err := restoreConfiguration(opts, index, safety)
+	if err != nil {
+		return "", err
 	}
 	if err := restoreDatabases(opts, index, safety); err != nil {
-		return err
+		return "", err
 	}
 	if err := stageRestoreDeployment(index, safety); err != nil {
-		return err
+		return "", err
 	}
-	return nil
+	return stagedConfig, nil
 }
 
 // restoreTreeRoot maps an archive file-tree entry to its destination root and
@@ -690,6 +734,9 @@ func writeRestoreEntry(index *restoreArchiveIndex, name, destination string, mod
 }
 
 func writeRestoreStream(destination string, mode fs.FileMode, r io.Reader) error {
+	if err := validateRestorePath(destination); err != nil {
+		return err
+	}
 	dir := filepath.Dir(destination)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("backup restore: create %s: %w", dir, err)
@@ -721,6 +768,35 @@ func writeRestoreStream(destination string, mode fs.FileMode, r io.Reader) error
 	if err := os.Rename(tempName, destination); err != nil {
 		cleanup()
 		return fmt.Errorf("backup restore: replace %s: %w", destination, err)
+	}
+	return nil
+}
+
+// validateRestorePath refuses a destination that traverses a symlink. Every
+// existing component from the filesystem root is inspected with Lstat: a
+// restored or preserved write must never follow one, and a missing component
+// ends the check because the remaining directories are created by the restore.
+func validateRestorePath(destination string) error {
+	abs, err := filepath.Abs(destination)
+	if err != nil {
+		return fmt.Errorf("backup restore: resolve %s: %w", destination, err)
+	}
+	current := filepath.VolumeName(abs) + string(filepath.Separator)
+	for _, part := range strings.Split(strings.TrimPrefix(abs, current), string(filepath.Separator)) {
+		if part == "" {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("backup restore: inspect %s: %w", current, err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%w: destination %q traverses symlink %q", ErrBackupRestoreInvalid, destination, current)
+		}
 	}
 	return nil
 }
@@ -758,22 +834,29 @@ func restoreKeyPair(opts BackupRestoreOptions, index *restoreArchiveIndex, safet
 	return nil
 }
 
-func restoreConfiguration(opts BackupRestoreOptions, index *restoreArchiveIndex, safety *restoreSafety) error {
+// restoreConfiguration stages the archived API configuration under the safety
+// directory instead of writing it to the running configuration path: in the
+// container flow that path is baked into the image and is not a volume, so a
+// write there would be discarded while the restore reported success.
+func restoreConfiguration(opts BackupRestoreOptions, index *restoreArchiveIndex, safety *restoreSafety) (string, error) {
 	if _, ok := index.entries[BackupConfigName]; !ok {
-		return nil
+		return "", nil
 	}
-	if opts.ConfigFile == "" {
-		safety.logf("config/config.yaml is present but no configuration path is known; not restored")
-		return nil
+	destination := filepath.Join(safety.root, "config", "config.yaml")
+	if err := writeRestoreEntry(index, BackupConfigName, destination, BackupModePrivate); err != nil {
+		return "", err
 	}
-	if err := safety.preserve(opts.ConfigFile, BackupConfigName); err != nil {
-		return err
+	safety.logf("staged %s at %s (not applied)", BackupConfigName, destination)
+	if opts.ConfigFile != "" {
+		safety.logf("  for a non-container deployment, install it at the API configuration path, for example:")
+		safety.logf("  install -m 0600 %s %s", shellQuote(destination), shellQuote(opts.ConfigFile))
 	}
-	if err := writeRestoreEntry(index, BackupConfigName, opts.ConfigFile, BackupModePrivate); err != nil {
-		return err
-	}
-	safety.logf("restored %s -> %s", BackupConfigName, opts.ConfigFile)
-	return nil
+	return destination, nil
+}
+
+// shellQuote renders one argument safe for a POSIX shell.
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 func restoreDatabases(opts BackupRestoreOptions, index *restoreArchiveIndex, safety *restoreSafety) error {
@@ -842,8 +925,10 @@ func preserveExternalDatabase(opts BackupRestoreOptions, index *restoreArchiveIn
 	return nil
 }
 
-// restoreSQLiteDatabase replaces one SQLite file. Journals are preserved and
-// removed first so the restored file cannot be combined with stale WAL data.
+// restoreSQLiteDatabase replaces one SQLite file. Its sidecars (the canonical
+// sqliteSidecarSuffixes model: rollback journal, WAL and shared memory) are
+// preserved and removed first, so a stale journal can never be replayed over
+// the restored snapshot on the next open.
 func restoreSQLiteDatabase(index *restoreArchiveIndex, name, destination string, safety *restoreSafety) error {
 	if destination == "" {
 		return fmt.Errorf("backup restore: destination for %s is not configured", name)
@@ -851,12 +936,17 @@ func restoreSQLiteDatabase(index *restoreArchiveIndex, name, destination string,
 	if err := safety.preserve(destination, name); err != nil {
 		return err
 	}
-	for _, suffix := range []string{"-wal", "-shm"} {
-		if err := safety.preserve(destination+suffix, name+suffix); err != nil {
+	sidecars, err := sqliteSidecars(destination)
+	if err != nil {
+		return fmt.Errorf("backup restore: inspect sidecars of %s: %w", destination, err)
+	}
+	for _, sidecar := range sidecars {
+		archiveName := name + strings.TrimPrefix(sidecar, destination)
+		if err := safety.preserve(sidecar, archiveName); err != nil {
 			return err
 		}
-		if err := os.Remove(destination + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("backup restore: remove stale journal %s: %w", destination+suffix, err)
+		if err := os.Remove(sidecar); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("backup restore: remove stale sidecar %s: %w", sidecar, err)
 		}
 	}
 	if err := writeRestoreEntry(index, name, destination, BackupModePrivate); err != nil {
@@ -890,8 +980,10 @@ func stageRestoreDeployment(index *restoreArchiveIndex, safety *restoreSafety) e
 	safety.logf("copy them to the host Compose project directory (the directory containing .env), for example:")
 	for _, name := range names {
 		rel := strings.TrimPrefix(name, BackupDeploymentPrefix+"/")
-		safety.logf("  install -m %04o '%s' '<compose-project-dir>/%s'",
-			restoreFileMode(index.files[name].Mode()), filepath.Join(safety.deploymentDir, rel), rel)
+		safety.logf("  install -m %04o %s %s",
+			restoreFileMode(index.files[name].Mode()),
+			shellQuote(filepath.Join(safety.deploymentDir, rel)),
+			shellQuote("<compose-project-dir>/"+rel))
 	}
 	return nil
 }

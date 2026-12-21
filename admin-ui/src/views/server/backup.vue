@@ -134,7 +134,7 @@
                     type="primary"
                     native-type="submit"
                     :loading="exporting"
-                    :disabled="exporting"
+                    :disabled="exporting || submitting"
                 >
                   {{ T('BackupDownloadAction') }}
                 </el-button>
@@ -192,7 +192,7 @@ import { T } from '@/utils/i18n'
 import { all as fetchAllConfig } from '@/api/config'
 import { download, downloadEncrypted } from '@/api/backup'
 import { downBlob } from '@/utils/file'
-import { backupFilename, isBackupArchiveResponse } from './backupExport.mjs'
+import { backupFilename, backupPasswordError, isBackupArchiveResponse } from './backupExport.mjs'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import SettingsList from '@/components/ui/SettingsList.vue'
@@ -204,6 +204,9 @@ const loaded = ref(false)
 const loading = ref(false)
 const loadError = ref(false)
 const exporting = ref(false)
+// Covers validation and the confirmation dialog, so a double submit cannot
+// start two exports before the first one sets `exporting`.
+const submitting = ref(false)
 
 const protect = ref(false)
 const showPassword = ref(false)
@@ -226,11 +229,23 @@ const confirmPassword = (rule, value, callback) => {
   callback()
 }
 
+const passwordMessages = {
+  required: 'BackupPasswordRequired',
+  invalid: 'BackupPasswordInvalid',
+  tooShort: 'BackupPasswordTooShort',
+  tooLong: 'BackupPasswordTooLong',
+}
+
+// The server owns the real bounds; this mirrors them so the form rejects the
+// same passwords instead of counting UTF-16 units or characters as bytes.
+const validatePassword = (rule, value, callback) => {
+  const error = backupPasswordError(value)
+  if (!error) return callback()
+  callback(new Error(T(passwordMessages[error])))
+}
+
 const rules = {
-  password: [
-    { required: true, message: T('BackupPasswordRequired'), trigger: 'blur' },
-    { min: 12, message: T('BackupPasswordTooShort'), trigger: 'blur' },
-  ],
+  password: [{ validator: validatePassword, trigger: 'blur' }],
   confirmPassword: [{ validator: confirmPassword, trigger: 'blur' }],
 }
 
@@ -262,6 +277,7 @@ const backupErrorText = error => {
     case 429: return T('BackupErrorRateLimited')
     case 500: return T('BackupErrorServer')
     case 503: return T('BackupErrorUnavailable')
+    case 'NOT_ARCHIVE': return T('BackupErrorNotArchive')
     default: return T('BackupErrorFailed')
   }
 }
@@ -278,30 +294,28 @@ const onPasswordInput = () => {
   if (passwordForm.confirmPassword) formRef.value?.validateField('confirmPassword').catch(() => {})
 }
 
-const requestExport = async () => {
-  if (exporting.value || backupState.value !== 'enabled') return
-  if (protect.value && formRef.value) {
-    const valid = await formRef.value.validate().catch(() => false)
-    if (!valid) return
-  }
-
-  const encrypted = protect.value
+const confirmExport = async encrypted => {
   try {
     await ElMessageBox.confirm(
       T(encrypted ? 'BackupConfirmEncrypted' : 'BackupConfirmPlain'),
       T('BackupConfirmTitle'),
       { confirmButtonText: T('Download'), cancelButtonText: T('Cancel'), type: 'warning' },
     )
+    return true
   } catch (_) {
-    return
+    return false
   }
+}
 
+const runExport = async encrypted => {
   exporting.value = true
   status.tone = 'info'
   status.text = T('BackupExporting')
   try {
     const res = encrypted ? await downloadEncrypted(passwordForm.password) : await download()
-    if (!isBackupArchiveResponse(res)) throw new Error('Not a backup archive')
+    if (!isBackupArchiveResponse(res)) {
+      throw Object.assign(new Error('Not a backup archive'), { code: 'NOT_ARCHIVE' })
+    }
     const headerEncrypted = res.headers?.['x-deskforge-backup-encrypted']
     const encryptedArchive = headerEncrypted === 'true' || (headerEncrypted !== 'false' && encrypted)
     const filename = backupFilename(res.headers?.['content-disposition'], encryptedArchive)
@@ -316,6 +330,26 @@ const requestExport = async () => {
     status.text = backupErrorText(e)
   } finally {
     exporting.value = false
+  }
+}
+
+const requestExport = async () => {
+  if (exporting.value || submitting.value || backupState.value !== 'enabled') return
+  submitting.value = true
+  // A new attempt owns the status: an earlier success must not stay visible
+  // when this attempt fails validation or is cancelled.
+  status.tone = 'info'
+  status.text = ''
+  try {
+    if (protect.value && formRef.value) {
+      const valid = await formRef.value.validate().catch(() => false)
+      if (!valid) return
+    }
+    const encrypted = protect.value
+    if (!(await confirmExport(encrypted))) return
+    await runExport(encrypted)
+  } finally {
+    submitting.value = false
   }
 }
 

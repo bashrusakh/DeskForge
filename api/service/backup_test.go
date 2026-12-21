@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -424,11 +426,14 @@ func TestBackupPasswordValidation(t *testing.T) {
 		wantErr  bool
 	}{
 		{"empty selects plain ZIP", "", false},
-		{"minimum", strings.Repeat("a", BackupPasswordMinBytes), false},
-		{"maximum", strings.Repeat("b", BackupPasswordMaxBytes), false},
-		{"short", "too-short", true},
-		{"too long", strings.Repeat("c", BackupPasswordMaxBytes+1), true},
-		{"invalid UTF-8", strings.Repeat("\xff", BackupPasswordMinBytes), true},
+		{"eleven code points", strings.Repeat("a", 11), true},
+		{"twelve code points", strings.Repeat("a", 12), false},
+		{"eleven multi-byte code points", strings.Repeat("é", 11), true},
+		{"twelve multi-byte code points", strings.Repeat("é", 12), false},
+		{"twelve astral code points", strings.Repeat("😀", 12), false},
+		{"maximum bytes", strings.Repeat("b", BackupPasswordMaxBytes), false},
+		{"over maximum bytes", strings.Repeat("c", BackupPasswordMaxBytes+1), true},
+		{"invalid UTF-8", strings.Repeat("\xff", 12), true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			err := ValidateBackupPassword(testCase.password)
@@ -598,7 +603,20 @@ func TestBackupArchiveExternalDatabase(t *testing.T) {
 		_, err := io.WriteString(w, dump)
 		return err
 	}
-	cfg := config.Config{Gorm: config.Gorm{Type: config.TypeMysql}}
+	// The dump client command is constructed before streaming starts, so the
+	// test provides both the client and the settings it needs.
+	previousLookPath := backupLookPath
+	t.Cleanup(func() { backupLookPath = previousLookPath })
+	backupLookPath = func(name string) (string, error) {
+		if name == "mysqldump" {
+			return "/usr/bin/mysqldump", nil
+		}
+		return "", errors.New("not found")
+	}
+	cfg := config.Config{
+		Gorm:  config.Gorm{Type: config.TypeMysql},
+		Mysql: config.Mysql{Dbname: "deskforge"},
+	}
 	data, _, err := fixture.export(t, func(request *BackupRequest) {
 		request.DB = nil
 		request.Config = &cfg
@@ -709,5 +727,215 @@ func TestBackupManifestKeepsNonUTF8EntryNames(t *testing.T) {
 	}
 	if _, err := zip.NewReader(bytes.NewReader(data), int64(len(data))); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestBackupExcludesEverySQLiteSidecar is the export half of the canonical
+// sidecar model: a rollback journal, a WAL, shared memory and a master journal
+// are never archived next to a live database.
+func TestBackupExcludesEverySQLiteSidecar(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	masterJournal := fixture.paths.NativeDBPath + "-mj H9X2Z4"
+	for _, name := range []string{
+		fixture.paths.APIDBPath + "-journal",
+		fixture.paths.APIDBPath + "-wal",
+		fixture.paths.APIDBPath + "-shm",
+		masterJournal,
+	} {
+		writeBackupTestFile(t, name, "sidecar", 0o600)
+	}
+	data, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	reader := openBackupTestZip(t, data)
+	manifest := decodeBackupTestManifest(t, reader)
+	archived := make(map[string]bool, len(manifest.Entries))
+	for _, entry := range manifest.Entries {
+		archived[entry.Name] = true
+	}
+	exclusions := make(map[string]string, len(manifest.Exclusions))
+	for _, exclusion := range manifest.Exclusions {
+		exclusions[exclusion.Path] = exclusion.Reason
+	}
+	for name, archiveName := range map[string]string{
+		fixture.paths.APIDBPath + "-journal": "files/app-data/rustdeskapi.db-journal",
+		fixture.paths.APIDBPath + "-wal":     "files/app-data/rustdeskapi.db-wal",
+		fixture.paths.APIDBPath + "-shm":     "files/app-data/rustdeskapi.db-shm",
+		masterJournal:                        "files/data/db_v2.sqlite3-mj H9X2Z4",
+	} {
+		if archived[archiveName] {
+			t.Fatalf("sidecar %q was archived", name)
+		}
+		if exclusions[archiveName] != BackupExclusionDatabaseJournal {
+			t.Fatalf("exclusion %q = %q, want %q", archiveName, exclusions[archiveName], BackupExclusionDatabaseJournal)
+		}
+	}
+}
+
+// TestBackupSkipsVanishedTreeFile covers the walk/open race: an optional tree
+// file that disappears is recorded and skipped, not an export abort.
+func TestBackupSkipsVanishedTreeFile(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	target := filepath.Join(fixture.paths.NativeDataDir, "extra.txt")
+	previous := backupWalkDir
+	t.Cleanup(func() { backupWalkDir = previous })
+	backupWalkDir = func(root string, fn fs.WalkDirFunc) error {
+		return filepath.WalkDir(root, func(current string, entry fs.DirEntry, err error) error {
+			if err == nil && current == target {
+				if removeErr := os.Remove(current); removeErr != nil {
+					return removeErr
+				}
+			}
+			return fn(current, entry, err)
+		})
+	}
+	data, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatalf("export with a vanished tree file: %v", err)
+	}
+	manifest := decodeBackupTestManifest(t, openBackupTestZip(t, data))
+	for _, entry := range manifest.Entries {
+		if entry.Name == "files/data/extra.txt" {
+			t.Fatal("vanished file was archived")
+		}
+	}
+	found := false
+	for _, exclusion := range manifest.Exclusions {
+		if exclusion.Path == "files/data/extra.txt" && exclusion.Reason == BackupExclusionVanished {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("vanished file has no bounded manifest note: %+v", manifest.Exclusions)
+	}
+}
+
+// TestBackupLoggerAtDataRootKeepsTree is the regression for a log file placed
+// directly in a data root: only the log files are excluded, never the root.
+func TestBackupLoggerAtDataRootKeepsTree(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	fixture.paths.LoggerPath = filepath.Join(fixture.paths.NativeDataDir, "hbbs.log")
+	writeBackupTestFile(t, fixture.paths.LoggerPath, "log line", 0o640)
+	writeBackupTestFile(t, fixture.paths.LoggerPath+".1", "rotated", 0o640)
+	data, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	manifest := decodeBackupTestManifest(t, openBackupTestZip(t, data))
+	archived := make(map[string]bool, len(manifest.Entries))
+	for _, entry := range manifest.Entries {
+		archived[entry.Name] = true
+	}
+	if !archived["files/data/extra.txt"] {
+		t.Fatal("a logger at a data root excluded the whole tree")
+	}
+	for _, name := range []string{"files/data/hbbs.log", "files/data/hbbs.log.1"} {
+		if archived[name] {
+			t.Fatalf("log file %q was archived", name)
+		}
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	for _, testCase := range []struct{ in, want string }{
+		{"plain", "'plain'"},
+		{"with space", "'with space'"},
+		{"it's", `'it'\''s'`},
+		{"", "''"},
+	} {
+		if got := shellQuote(testCase.in); got != testCase.want {
+			t.Fatalf("shellQuote(%q) = %q, want %q", testCase.in, got, testCase.want)
+		}
+	}
+}
+
+func TestParseDotenv(t *testing.T) {
+	values := parseDotenv([]byte("A=1\nexport B=two\nC='three four'\nD=\"five # six\"\nE=seven # comment\n# skipped\nBAD-NAME=x\n"))
+	want := map[string]string{"A": "1", "B": "two", "C": "three four", "D": "five # six", "E": "seven"}
+	if len(values) != len(want) {
+		t.Fatalf("values = %v, want %v", values, want)
+	}
+	for name, value := range want {
+		if values[name] != value {
+			t.Fatalf("%s = %q, want %q", name, values[name], value)
+		}
+	}
+}
+
+// TestBackupCommandErrorRedactsBeforeTruncating is the regression for
+// redaction after truncation: a credential that straddles the 300-byte
+// diagnostics limit must be redacted while it is still whole.
+func TestBackupCommandErrorRedactsBeforeTruncating(t *testing.T) {
+	secret := strings.Repeat("s", 400)
+	previous := backupRunCommand
+	t.Cleanup(func() { backupRunCommand = previous })
+	backupRunCommand = func(cmd *exec.Cmd) error {
+		_, _ = io.WriteString(cmd.Stderr, strings.Repeat("x", 290)+secret)
+		return errors.New("exit status 1")
+	}
+	command := backupDatabaseCommand{client: "mysqldump", path: "/bin/true", env: []string{"MYSQL_PWD=" + secret}}
+	err := runBackupDatabaseCommand(command, nil, io.Discard)
+	if err == nil {
+		t.Fatal("command failure was not reported")
+	}
+	// Truncating first would keep only a 10-byte prefix of the secret, which
+	// redaction can no longer match.
+	if strings.Contains(err.Error(), strings.Repeat("s", 10)) {
+		t.Fatalf("error leaks a credential prefix: %q", err)
+	}
+	if !strings.Contains(err.Error(), "[redacted]") {
+		t.Fatalf("error does not mark the redacted credential: %q", err)
+	}
+}
+
+// TestRestoreKeepsNonUTF8NamesAndArtifactFiles restores into fresh roots and
+// checks a raw (non-UTF-8) upload name and a non-empty artifact file survive.
+func TestRestoreKeepsNonUTF8NamesAndArtifactFiles(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	rawName := "odd-\xff-name.txt"
+	writeBackupTestFile(t, filepath.Join(fixture.paths.UploadsDir, rawName), "odd-bytes", 0o644)
+	data, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(t.TempDir(), "archive.zip")
+	if err := os.WriteFile(archivePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	restored := BackupPaths{
+		APIDataDir:     filepath.Join(base, "api-data"),
+		APIDBPath:      filepath.Join(base, "api-data", "rustdeskapi.db"),
+		NativeDataDir:  filepath.Join(base, "native-data"),
+		NativeDBPath:   filepath.Join(base, "native-data", "db_v2.sqlite3"),
+		UploadsDir:     filepath.Join(base, "uploads"),
+		ArtifactsDir:   filepath.Join(base, "rdgen-data"),
+		DeploymentDir:  filepath.Join(base, "deployment"),
+		ConfigFile:     filepath.Join(base, "config.yaml"),
+		PublicKeyFile:  filepath.Join(base, "native-data", "id_ed25519.pub"),
+		PrivateKeyFile: filepath.Join(base, "native-data", "id_ed25519"),
+		LoggerPath:     filepath.Join(base, "api.log"),
+		DatabaseEngine: "sqlite",
+	}
+	if _, err := (&BackupService{}).Restore(BackupRestoreOptions{
+		ArchivePath:    archivePath,
+		Paths:          restored,
+		Config:         &config.Config{Gorm: config.Gorm{Type: config.TypeSqlite}},
+		ConfigFile:     restored.ConfigFile,
+		CurrentVersion: "v9.9.9",
+		CurrentCommit:  "abcdef0",
+		Stdout:         io.Discard,
+	}); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(restored.UploadsDir, rawName)); err != nil || string(got) != "odd-bytes" {
+		t.Fatalf("non-UTF-8 upload = %q (%v)", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(restored.ArtifactsDir, "output", "1", "build.zip")); err != nil || string(got) != "build-bytes" {
+		t.Fatalf("artifact file = %q (%v)", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(restored.UploadsDir, "logo.png")); err != nil || string(got) != "png-bytes" {
+		t.Fatalf("upload = %q (%v)", got, err)
 	}
 }

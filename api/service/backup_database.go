@@ -109,7 +109,9 @@ func runBackupDatabaseCommand(command backupDatabaseCommand, stdin io.Reader, st
 	stderr := &boundedBackupBuffer{limit: 2048}
 	cmd.Stderr = stderr
 	if err := backupRunCommand(cmd); err != nil {
-		detail := redactBackupCredentials(oneLine(stderr.String()), command.env)
+		// Redact the full diagnostics first: truncating before redaction could
+		// keep only a credential prefix and leak it.
+		detail := oneLine(redactBackupCredentials(stderr.String(), command.env))
 		if detail != "" {
 			return fmt.Errorf("backup: %s failed: %w: %s", command.client, err, detail)
 		}
@@ -295,7 +297,11 @@ func postgresDumpCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 	}, nil
 }
 
-// postgresRestoreCommand builds pg_restore reading the custom dump from stdin.
+// postgresRestoreCommand builds pg_restore reading the custom dump from
+// stdin. The target database must already exist; --clean --if-exists makes
+// restoring over an existing one defined (dumped objects are dropped and
+// recreated) and --single-transaction makes it atomic: a failure leaves the
+// target unchanged.
 func postgresRestoreCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 	if cfg == nil {
 		return backupDatabaseCommand{}, errors.New("backup: configuration is unavailable")
@@ -310,7 +316,7 @@ func postgresRestoreCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 	return backupDatabaseCommand{
 		client: "pg_restore",
 		path:   clientPath,
-		args:   []string{"--dbname=" + cfg.Postgresql.Dbname},
+		args:   []string{"--clean", "--if-exists", "--single-transaction", "--dbname=" + cfg.Postgresql.Dbname},
 		env:    postgresConnectionEnv(cfg),
 	}, nil
 }

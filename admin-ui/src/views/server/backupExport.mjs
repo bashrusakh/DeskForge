@@ -25,12 +25,43 @@ export function backupFilename (disposition, encrypted, now = new Date()) {
   return `deskforge-backup-${stamp}.zip${encrypted ? '.age' : ''}`
 }
 
-// A successful archive response is binary. A JSON or HTML body means the
-// download did not produce an archive and must never be saved as one.
+// A successful archive response is a non-empty binary body with an archive
+// content type. A JSON, HTML or empty body means the download did not produce
+// an archive and must never be saved as one.
 export function isBackupArchiveResponse (response) {
   const data = response?.data
-  if (!data || typeof data !== 'object') return false
+  if (!data || typeof data !== 'object' || !(data.size > 0)) return false
   const contentType = String(response?.headers?.['content-type'] || '')
     .split(';', 1)[0].trim().toLowerCase()
-  return !contentType || ARCHIVE_TYPES.includes(contentType)
+  return ARCHIVE_TYPES.includes(contentType)
+}
+
+const passwordEncoder = new TextEncoder()
+
+// The server validates the password as UTF-8 text: at least 12 Unicode code
+// points and at most 1024 UTF-8 bytes. Count code points, not UTF-16 units, so
+// an astral character is one character; count bytes for the upper bound.
+export function backupPasswordError (password) {
+  const value = typeof password === 'string' ? password : ''
+  if (!value) return 'required'
+  if (!isWellFormed(value)) return 'invalid'
+  if (Array.from(value).length < 12) return 'tooShort'
+  if (passwordEncoder.encode(value).length > 1024) return 'tooLong'
+  return ''
+}
+
+// An unpaired surrogate is not valid UTF-8. TextEncoder would silently replace
+// it, so reject it instead of validating a different password.
+function isWellFormed (value) {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false
+      i++
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false
+    }
+  }
+  return true
 }

@@ -30,6 +30,8 @@ type options struct {
 	stdin         io.Reader
 	stdout        io.Writer
 	getenv        func(string) string
+	// restoreRoots overrides the fixed mounted roots in tests.
+	restoreRoots []string
 }
 
 // NewCommand returns the `restore` subcommand. The caller registers it on the
@@ -91,15 +93,14 @@ func Run(opts options) error {
 	if _, err := config.LoadForRestore(&global.Config, opts.configPath); err != nil {
 		return fmt.Errorf("restore: read deployment configuration: %w", err)
 	}
-	paths, err := service.ResolveRestorePaths(&global.Config, opts.configPath, opts.getenv)
-	if err != nil {
-		return fmt.Errorf("restore: resolve deployment paths: %w", err)
+	roots := opts.restoreRoots
+	if len(roots) == 0 {
+		roots = defaultRestoreRoots()
 	}
 	app := &service.AppService{}
 	result, err := (&service.BackupService{}).Restore(service.BackupRestoreOptions{
 		ArchivePath:    opts.archivePath,
 		Password:       password,
-		Paths:          paths,
 		Config:         &global.Config,
 		ConfigFile:     opts.configPath,
 		CurrentVersion: app.GetAppVersion(),
@@ -108,6 +109,13 @@ func Run(opts options) error {
 		DryRun:         opts.dryRun,
 		WorkDir:        opts.workDir,
 		Stdout:         opts.stdout,
+		// The archive's deployment/.env decides where the restarted server
+		// will look for its keys and databases, so destinations are resolved
+		// only after it is read. The current environment wins; the archived
+		// file fills absence.
+		ResolvePaths: func(archivedEnv map[string]string) (service.BackupPaths, error) {
+			return resolveRestorePaths(&global.Config, opts.configPath, opts.getenv, archivedEnv, roots)
+		},
 	})
 	if err != nil {
 		return restoreError(err)
@@ -119,11 +127,56 @@ func Run(opts options) error {
 	if result.SafetyDir != "" {
 		fmt.Fprintf(opts.stdout, "Previous files are preserved in %s\n", result.SafetyDir)
 	}
+	if result.StagedConfigPath != "" {
+		fmt.Fprintf(opts.stdout, "Configuration is staged at %s; install it at the API configuration path for a non-container deployment.\n", result.StagedConfigPath)
+	}
 	if result.StagedDeploymentDir != "" {
 		fmt.Fprintf(opts.stdout, "Deployment files are staged in %s; copy them to the Compose project directory before starting the services.\n", result.StagedDeploymentDir)
 	}
 	fmt.Fprintln(opts.stdout, "Start the services again (for example: docker compose up -d).")
 	return nil
+}
+
+// defaultRestoreRoots are the fixed mounted roots a restore may write to in
+// the deployment image. Anything the archive's deployment environment can
+// influence must resolve inside one of them.
+func defaultRestoreRoots() []string {
+	return []string{"/data", "/app/data", "/app/resources/public/upload", "/rdgen-data"}
+}
+
+// resolveRestorePaths resolves destinations from the current environment over
+// the archived deployment .env (which fills absence), applies that same view
+// to the configuration fields path resolution and identity validation read,
+// and validates every destination against the fixed mounted roots.
+func resolveRestorePaths(cfg *config.Config, configFile string, getenv func(string) string, archived map[string]string, roots []string) (service.BackupPaths, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	merged := func(key string) string {
+		if value := getenv(key); value != "" {
+			return value
+		}
+		return archived[key]
+	}
+	// Environment values outrank the YAML file, so the merged view is applied
+	// even when the baked configuration already supplied a default.
+	if value := merged("RUSTDESK_API_RUSTDESK_KEY_FILE"); value != "" {
+		cfg.Rustdesk.KeyFile = value
+	}
+	if value := merged("RUSTDESK_API_GIN_RESOURCES_PATH"); value != "" {
+		cfg.Gin.ResourcesPath = value
+	}
+	if value := merged("RUSTDESK_API_GORM_TYPE"); value != "" {
+		cfg.Gorm.Type = value
+	}
+	paths, err := service.ResolveRestorePaths(cfg, configFile, merged)
+	if err != nil {
+		return service.BackupPaths{}, err
+	}
+	if err := service.ValidateRestoreDestinations(paths, roots); err != nil {
+		return service.BackupPaths{}, err
+	}
+	return paths, nil
 }
 
 // readPassword reads the optional password from exactly one source. The value

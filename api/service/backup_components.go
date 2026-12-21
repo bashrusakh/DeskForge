@@ -3,10 +3,8 @@ package service
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -31,7 +29,7 @@ confidential.
 | --- | --- |
 | RESTORE.md | This file |
 | config/env.snapshot, config/env.json | Process environment at export time (dotenv and lossless JSON) |
-| config/config.yaml | API configuration file, when it existed |
+| config/config.yaml | API configuration file, staged for the operator; the restore tool does not apply it |
 | database/api.sqlite3 | Consistent snapshot of the API database (SQLite deployments) |
 | database/api.mysql.sql, database/api.postgresql.dump | Logical dump of the API database (MySQL/PostgreSQL deployments) |
 | database/native.sqlite3 | Consistent snapshot of the hbbs/hbbr database |
@@ -43,14 +41,16 @@ confidential.
 | deployment/... | .env and Compose files from /deployment, when mounted |
 | manifest.json | Entry names, sizes, SHA-256 digests and exclusions |
 
-Live databases, their -wal/-shm files, logs, symlinks, sockets and devices are
-not archived as ordinary files; the manifest lists them as exclusions. The
-databases above are consistent snapshots taken during the export.
+Live databases and every SQLite sidecar (-journal, -wal, -shm), logs, symlinks,
+sockets and devices are not archived as ordinary files; the manifest lists them
+as exclusions. The databases above are consistent snapshots taken during the
+export. A restore removes a database's old sidecars before installing its
+snapshot, so they can never be replayed over the restored file.
 
 `)
 	fmt.Fprintf(&b, "The API database engine at export time was %s.\n\n", engine)
 	if paths.APIDBPath == "" {
-		b.WriteString("Because the engine is not SQLite, the API database is a logical dump: restore it with the engine's own client (`mysql` or `pg_restore`) into an existing database.\n\n")
+		b.WriteString("Because the engine is not SQLite, the API database is a logical dump. Restore it into an existing database: MySQL dumps drop and recreate their tables, and PostgreSQL is restored with `pg_restore --clean --if-exists`.\n\n")
 	}
 	b.WriteString(`## Restore outline
 
@@ -63,7 +63,9 @@ databases above are consistent snapshots taken during the export.
    database/native.sqlite3 to the native data directory (or the DB_URL target).
 5. Restore files/data, files/app-data, files/uploads and files/rdgen-data to
    their volumes.
-6. Start the services and verify admin access, client connectivity and logs.
+6. Install config/config.yaml at the API's configuration path if this
+   deployment uses a file configuration; it is staged, not applied.
+7. Start the services and verify admin access, client connectivity and logs.
 
 Check schema compatibility before starting an older image against restored
 data. Logs and runtime caches are intentionally not part of this archive.
@@ -98,46 +100,6 @@ func (a *backupArchive) addConfigFile(configFile string) error {
 	}
 	defer func() { _ = file.Close() }()
 	return a.addEntry(BackupConfigName, BackupModePrivate, info.ModTime(), file)
-}
-
-// addDatabases writes consistent SQLite snapshots through the existing
-// snapshot code, or streams a logical dump for an external engine. A dump
-// failure aborts the export: a silently incomplete archive is worse than none.
-func (a *backupArchive) addDatabases(req BackupRequest, tempDir string) error {
-	if req.Paths.APIDBPath == "" {
-		if err := a.addExternalDatabase(req); err != nil {
-			return err
-		}
-	} else {
-		destination := filepath.Join(tempDir, "api.sqlite3")
-		if err := snapshotAPIDatabase(req.DB, destination); err != nil {
-			return err
-		}
-		if err := a.addFile(BackupAPIDatabaseName, destination, BackupModePrivate); err != nil {
-			return err
-		}
-	}
-	destination := filepath.Join(tempDir, "native.sqlite3")
-	if err := snapshotNativeDatabase(req.Paths.NativeDBPath, destination); err != nil {
-		return err
-	}
-	return a.addFile(BackupNativeDatabaseName, destination, BackupModePrivate)
-}
-
-// addExternalDatabase streams the engine's dump straight into its archive
-// entry, so no whole-dump temporary file exists.
-func (a *backupArchive) addExternalDatabase(req BackupRequest) error {
-	engine := backupEngineName(req.Paths.DatabaseEngine)
-	name, err := BackupExternalDatabaseEntryName(engine)
-	if err != nil {
-		return err
-	}
-	if req.Config == nil {
-		return errors.New("backup: configuration is required for an external database")
-	}
-	return a.addStream(name, BackupModePrivate, a.created, func(w io.Writer) error {
-		return backupExternalDump(engine, req.Config, w)
-	})
 }
 
 // addKeyPair archives both halves under their fixed names and modes. The

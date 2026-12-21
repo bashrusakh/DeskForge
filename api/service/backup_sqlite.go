@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -15,6 +17,60 @@ import (
 // backupSQLiteBusyTimeout bounds waiting for a lock held by the live server,
 // in milliseconds (the go-sqlite3 DSN unit).
 const backupSQLiteBusyTimeout = 5000
+
+// sqliteSidecarSuffixes is the one canonical SQLite sidecar model: the files
+// SQLite may keep beside a database and replay over it on the next open. The
+// export walk never archives them and the restore removes them before it
+// installs a snapshot, so a stale sidecar can never be combined with a
+// replaced database. Extend this list when SQLite adds a sidecar.
+var sqliteSidecarSuffixes = []string{"-journal", "-wal", "-shm"}
+
+// sqliteMasterJournalPrefix marks a multi-database master journal
+// ("<db>-mj HHHHHHHH9"): its random suffix cannot be an exact name, so it is
+// matched by prefix.
+const sqliteMasterJournalPrefix = "-mj"
+
+// isSQLiteSidecar reports whether candidate is a sidecar of databasePath.
+func isSQLiteSidecar(databasePath, candidate string) bool {
+	if databasePath == "" {
+		return false
+	}
+	suffix, ok := strings.CutPrefix(candidate, databasePath)
+	if !ok || suffix == "" {
+		return false
+	}
+	for _, known := range sqliteSidecarSuffixes {
+		if suffix == known {
+			return true
+		}
+	}
+	return strings.HasPrefix(suffix, sqliteMasterJournalPrefix)
+}
+
+// sqliteSidecars lists the existing sidecars of one database, sorted. A
+// missing database directory has no sidecars.
+func sqliteSidecars(databasePath string) ([]string, error) {
+	if databasePath == "" {
+		return nil, nil
+	}
+	dir := filepath.Dir(databasePath)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	sidecars := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		candidate := filepath.Join(dir, entry.Name())
+		if isSQLiteSidecar(databasePath, candidate) {
+			sidecars = append(sidecars, candidate)
+		}
+	}
+	sort.Strings(sidecars)
+	return sidecars, nil
+}
 
 // snapshotAPIDatabase copies the live API database with VACUUM INTO, which
 // reads one consistent snapshot without blocking ordinary readers, then

@@ -133,3 +133,69 @@ func encodeEnvJSON(vars []backupEnvVar) ([]byte, error) {
 	}
 	return append(data, '\n'), nil
 }
+
+// parseDotenv reads KEY=value lines from a deployment .env. It accepts the
+// common form: comments and blank lines, an optional "export ", single or
+// double quoted values, and inline comments after unquoted values. The result
+// is untrusted input: every path derived from it must be constrained by its
+// caller.
+func parseDotenv(data []byte) map[string]string {
+	values := make(map[string]string)
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		name, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		name = strings.TrimSpace(name)
+		if !validEnvName(name) {
+			continue
+		}
+		values[name] = dotenvValueOf(strings.TrimSpace(value))
+	}
+	return values
+}
+
+// validEnvName accepts the portable shell identifier form.
+func validEnvName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c == '_', c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z':
+		case i > 0 && c >= '0' && c <= '9':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// dotenvValueOf unwraps one value: a quoted value keeps its content verbatim,
+// an unquoted value loses a trailing " # comment".
+func dotenvValueOf(value string) string {
+	if value == "" {
+		return ""
+	}
+	switch value[0] {
+	case '\'':
+		if end := strings.LastIndexByte(value[1:], '\''); end >= 0 {
+			return value[1 : 1+end]
+		}
+	case '"':
+		if end := strings.LastIndexByte(value[1:], '"'); end >= 0 {
+			return value[1 : 1+end]
+		}
+	}
+	if index := strings.Index(value, " #"); index >= 0 {
+		value = value[:index]
+	}
+	return strings.TrimSpace(value)
+}

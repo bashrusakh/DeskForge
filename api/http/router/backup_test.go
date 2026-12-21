@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -334,22 +335,167 @@ func TestBackupRouteAccess(t *testing.T) {
 		}
 	})
 
-	t.Run("failed export is audited", func(t *testing.T) {
-		if err := os.Remove("native/id_ed25519"); err != nil {
-			t.Fatal(err)
-		}
+	t.Run("concurrent export is rejected with 409", func(t *testing.T) {
+		writer := newBlockingBackupWriter()
+		request := httptest.NewRequest(http.MethodGet, "/api/admin/backup", nil)
+		request.Header.Set("api-token", fixture.adminRecent)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			fixture.router.ServeHTTP(writer, request)
+		}()
+		<-writer.started
 		recorder := fixture.request(http.MethodGet, fixture.adminRecent, "")
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("status = %d: headers were already sent", recorder.Code)
+		if recorder.Code != http.StatusConflict {
+			t.Fatalf("status = %d, want 409: %s", recorder.Code, recorder.Body.String())
+		}
+		if code, _ := backupRouteEnvelope(t, recorder); code != http.StatusConflict {
+			t.Fatalf("envelope code = %d, want 409: %s", code, recorder.Body.String())
 		}
 		var row model.ServerAudit
 		if err := fixture.db.Where("action = ?", model.ServerAuditActionBackupExport).Order("id desc").First(&row).Error; err != nil {
 			t.Fatal(err)
 		}
-		if row.Result != model.ServerAuditResultFailure || !strings.Contains(row.Context, "reason=export_failed") {
+		if row.Result != model.ServerAuditResultFailure || !strings.Contains(row.Context, "reason=busy") {
+			t.Fatalf("busy audit row = %+v (context %q)", row, row.Context)
+		}
+		close(writer.gate)
+		<-done
+	})
+
+	t.Run("failed export is audited", func(t *testing.T) {
+		if err := os.Remove("native/id_ed25519"); err != nil {
+			t.Fatal(err)
+		}
+		recorder := fixture.request(http.MethodGet, fixture.adminRecent, "")
+		// Setup failures happen before streaming, so the client still gets the
+		// JSON envelope with a non-2xx status instead of an empty 200 archive.
+		if recorder.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503: %s", recorder.Code, recorder.Body.String())
+		}
+		if code, _ := backupRouteEnvelope(t, recorder); code != http.StatusServiceUnavailable {
+			t.Fatalf("envelope code = %d: %s", code, recorder.Body.String())
+		}
+		if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+			t.Fatalf("Content-Type = %q, want the JSON envelope", got)
+		}
+		var row model.ServerAudit
+		if err := fixture.db.Where("action = ?", model.ServerAuditActionBackupExport).Order("id desc").First(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if row.Result != model.ServerAuditResultFailure || !strings.Contains(row.Context, "reason=setup_failed") {
 			t.Fatalf("failure audit row = %+v (context %q)", row, row.Context)
 		}
 	})
+}
+
+// blockingBackupWriter holds an export at its first body write so a concurrent
+// request observes the busy state.
+type blockingBackupWriter struct {
+	header  http.Header
+	gate    chan struct{}
+	started chan struct{}
+	once    sync.Once
+}
+
+func newBlockingBackupWriter() *blockingBackupWriter {
+	return &blockingBackupWriter{
+		header:  make(http.Header),
+		gate:    make(chan struct{}),
+		started: make(chan struct{}),
+	}
+}
+
+func (w *blockingBackupWriter) Header() http.Header { return w.header }
+
+func (w *blockingBackupWriter) WriteHeader(int) {}
+
+func (w *blockingBackupWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.started) })
+	<-w.gate
+	return len(p), nil
+}
+
+// TestBackupRestoreServesAuthenticatedAdminRequest proves a restored database
+// is a working API database, not merely an equal file: the admin route stack
+// authenticates a token read from it.
+func TestBackupRestoreServesAuthenticatedAdminRequest(t *testing.T) {
+	fixture := newBackupRouteFixture(t, true)
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := service.BackupPaths{
+		APIDataDir:     filepath.Join(root, "data"),
+		APIDBPath:      filepath.Join(root, "data", "rustdeskapi.db"),
+		NativeDataDir:  filepath.Join(root, "native"),
+		NativeDBPath:   filepath.Join(root, "native", "db_v2.sqlite3"),
+		UploadsDir:     filepath.Join(root, "resources", "public", "upload"),
+		ArtifactsDir:   filepath.Join(root, "rdgen-data"),
+		DeploymentDir:  filepath.Join(root, "deployment"),
+		ConfigFile:     filepath.Join(root, "config.yaml"),
+		PublicKeyFile:  filepath.Join(root, "native", "id_ed25519.pub"),
+		PrivateKeyFile: filepath.Join(root, "native", "id_ed25519"),
+		LoggerPath:     filepath.Join(root, "logs", "api.log"),
+		DatabaseEngine: config.TypeSqlite,
+	}
+	var archive bytes.Buffer
+	if _, err := (&service.BackupService{}).Export(service.BackupRequest{
+		Writer:      &archive,
+		Paths:       paths,
+		DB:          fixture.db,
+		Environment: []string{"SECRET=value"},
+		AppVersion:  "",
+		AppCommit:   "",
+	}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	archivePath := filepath.Join(root, "restore-archive.zip")
+	if err := os.WriteFile(archivePath, archive.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := fixture.db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll("data"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll("data", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&service.BackupService{}).Restore(service.BackupRestoreOptions{
+		ArchivePath: archivePath,
+		Paths:       paths,
+		Config:      &global.Config,
+		ConfigFile:  "config.yaml",
+		Stdout:      io.Discard,
+	}); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	restored, err := gorm.Open(
+		sqlite.Open(filepath.Join("data", "rustdeskapi.db")),
+		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+	)
+	if err != nil {
+		t.Fatalf("open restored database: %v", err)
+	}
+	restoredSQL, err := restored.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restoredSQL.Close() })
+	global.DB = restored
+	service.DB = restored
+
+	recorder := fixture.request(http.MethodGet, fixture.adminRecent, "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("authenticated admin request against the restored database: status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	assertBackupRouteZip(t, recorder.Body.Bytes())
 }
 
 func assertBackupRouteZip(t *testing.T, data []byte) {

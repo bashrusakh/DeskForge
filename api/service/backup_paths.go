@@ -215,3 +215,50 @@ func (p BackupPaths) validateRequiredKeys() error {
 	}
 	return nil
 }
+
+// ValidateRestoreDestinations refuses a restore destination outside the
+// deployment's fixed mounted roots. The deployment environment archived in a
+// backup is untrusted, so any path it influences must still resolve inside a
+// root the deployment actually mounts before anything is written.
+func ValidateRestoreDestinations(paths BackupPaths, roots []string) error {
+	cleaned := make([]string, 0, len(roots))
+	for _, root := range roots {
+		if root != "" {
+			cleaned = append(cleaned, absoluteClean(root))
+		}
+	}
+	if len(cleaned) == 0 {
+		return errors.New("backup restore: no destination roots are configured")
+	}
+	for _, destination := range []struct {
+		label string
+		path  string
+	}{
+		{"API data directory", paths.APIDataDir},
+		{"API database", paths.APIDBPath},
+		{"native data directory", paths.NativeDataDir},
+		{"native database", paths.NativeDBPath},
+		{"server public key", paths.PublicKeyFile},
+		{"server private key", paths.PrivateKeyFile},
+		{"uploads directory", paths.UploadsDir},
+	} {
+		if destination.path == "" {
+			continue
+		}
+		if !pathWithinAny(absoluteClean(destination.path), cleaned) {
+			return fmt.Errorf("backup restore: %s %q is outside the mounted roots %s",
+				destination.label, destination.path, strings.Join(cleaned, ", "))
+		}
+	}
+	return nil
+}
+
+// pathWithinAny reports whether candidate equals or is below one of roots.
+func pathWithinAny(candidate string, roots []string) bool {
+	for _, root := range roots {
+		if candidate == root || strings.HasPrefix(candidate, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}

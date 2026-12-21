@@ -69,11 +69,31 @@ func writeRestoreTestFile(t *testing.T, name, content string, mode os.FileMode) 
 	}
 }
 
+// restoreTestVariant configures the disposable deployment one test builds.
+type restoreTestVariant struct {
+	password   string
+	appVersion string
+	appCommit  string
+	// deploymentEnv is the archived deployment/.env content; nil keeps the
+	// plain default.
+	deploymentEnv func(root string, paths service.BackupPaths) string
+	// uploads are extra upload files keyed by their raw (possibly non-UTF-8)
+	// name.
+	uploads map[string]string
+	// configContent is the restore-side configuration file; nil keeps the
+	// full default that mirrors the deployment.
+	configContent func(root string, paths service.BackupPaths) string
+}
+
 func newRestoreTestEnv(t *testing.T, password string) *restoreTestEnv {
-	return newRestoreTestEnvVersion(t, password, "", "")
+	return newRestoreTestEnvVariant(t, restoreTestVariant{password: password})
 }
 
 func newRestoreTestEnvVersion(t *testing.T, password, appVersion, appCommit string) *restoreTestEnv {
+	return newRestoreTestEnvVariant(t, restoreTestVariant{password: password, appVersion: appVersion, appCommit: appCommit})
+}
+
+func newRestoreTestEnvVariant(t *testing.T, variant restoreTestVariant) *restoreTestEnv {
 	t.Helper()
 	root := t.TempDir()
 	t.Chdir(root)
@@ -111,7 +131,14 @@ func newRestoreTestEnvVersion(t *testing.T, password, appVersion, appCommit stri
 	writeRestoreTestFile(t, filepath.Join(nativeData, "id_ed25519"), "PRIVATE-KEY", 0o600)
 	writeRestoreTestFile(t, filepath.Join(nativeData, "id_ed25519.pub"), "PUBLIC-KEY", 0o644)
 	writeRestoreTestFile(t, filepath.Join(uploads, "logo.png"), "png-bytes", 0o644)
-	writeRestoreTestFile(t, filepath.Join(deployment, ".env"), "DEPLOY=1\n", 0o600)
+	for name, content := range variant.uploads {
+		writeRestoreTestFile(t, filepath.Join(uploads, name), content, 0o644)
+	}
+	deploymentEnv := "DEPLOY=1\n"
+	if variant.deploymentEnv != nil {
+		deploymentEnv = variant.deploymentEnv(root, service.BackupPaths{UploadsDir: uploads, NativeDataDir: nativeData})
+	}
+	writeRestoreTestFile(t, filepath.Join(deployment, ".env"), deploymentEnv, 0o600)
 	writeRestoreTestFile(t, filepath.Join(deployment, "compose.yaml"), "services: {}\n", 0o644)
 	writeRestoreTestFile(t, configFile, "lang: en\n", 0o600)
 
@@ -135,9 +162,9 @@ func newRestoreTestEnvVersion(t *testing.T, password, appVersion, appCommit stri
 		Paths:       paths,
 		DB:          db,
 		Environment: []string{"SECRET=value"},
-		Password:    password,
-		AppVersion:  appVersion,
-		AppCommit:   appCommit,
+		Password:    variant.password,
+		AppVersion:  variant.appVersion,
+		AppCommit:   variant.appCommit,
 	}); err != nil {
 		t.Fatalf("export: %v", err)
 	}
@@ -156,15 +183,21 @@ func newRestoreTestEnvVersion(t *testing.T, password, appVersion, appCommit stri
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(root, "restore-config.yaml")
-	writeRestoreTestFile(t, configPath, fmt.Sprintf(
-		"gorm:\n  type: sqlite\nrustdesk:\n  key-file: %s\ngin:\n  resources-path: %s\nlogger:\n  path: %s\n",
-		filepath.Join(nativeData, "id_ed25519.pub"), resources, filepath.Join(apiData, "api.log"),
-	), 0o600)
+	configContent := ""
+	if variant.configContent != nil {
+		configContent = variant.configContent(root, paths)
+	} else {
+		configContent = fmt.Sprintf(
+			"gorm:\n  type: sqlite\nrustdesk:\n  key-file: %s\ngin:\n  resources-path: %s\nlogger:\n  path: %s\n",
+			filepath.Join(nativeData, "id_ed25519.pub"), resources, filepath.Join(apiData, "api.log"),
+		)
+	}
+	writeRestoreTestFile(t, configPath, configContent, 0o600)
 	return &restoreTestEnv{
 		root:       root,
 		archive:    archivePath,
 		archiveRaw: buffer.Bytes(),
-		password:   password,
+		password:   variant.password,
 		paths:      paths,
 		configPath: configPath,
 	}
@@ -179,7 +212,12 @@ func (e *restoreTestEnv) run(opts options) (string, error) {
 	opts.archivePath = e.archive
 	opts.configPath = e.configPath
 	opts.stdout = &out
-	opts.getenv = func(string) string { return "" }
+	if opts.getenv == nil {
+		opts.getenv = func(string) string { return "" }
+	}
+	if opts.restoreRoots == nil {
+		opts.restoreRoots = []string{e.root}
+	}
 	err := Run(opts)
 	return out.String(), err
 }
@@ -224,12 +262,26 @@ func TestRestoreRoundTrip(t *testing.T) {
 	for name, want := range map[string]string{
 		filepath.Join(env.paths.UploadsDir, "logo.png"): "png-bytes",
 		filepath.Join(env.paths.PublicKeyFile):          "PUBLIC-KEY",
-		env.configPath:                                  "lang: en\n",
 	} {
 		got, err := os.ReadFile(name)
 		if err != nil || string(got) != want {
 			t.Fatalf("%s = %q (%v), want %q", name, got, err, want)
 		}
+	}
+	// The configuration is staged, never written to the running path: in the
+	// container flow that path is baked into the image.
+	if running, err := os.ReadFile(env.configPath); err != nil || strings.Contains(string(running), "lang: en") {
+		t.Fatalf("restore overwrote the running configuration path: %q (%v)", running, err)
+	}
+	stagedConfig, err := filepath.Glob(filepath.Join(env.paths.APIDataDir, service.BackupRestoreDirName, "safety-*", "config", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stagedConfig) != 1 {
+		t.Fatalf("staged configuration files = %v", stagedConfig)
+	}
+	if got, err := os.ReadFile(stagedConfig[0]); err != nil || string(got) != "lang: en\n" {
+		t.Fatalf("staged configuration = %q (%v)", got, err)
 	}
 
 	staged, err := filepath.Glob(filepath.Join(env.paths.APIDataDir, service.BackupRestoreDirName, "safety-*", "deployment", "*"))
@@ -336,12 +388,14 @@ func TestRestoreEngineCheck(t *testing.T) {
 		"gorm:\n  type: mysql\nrustdesk:\n  key-file: %s\ngin:\n  resources-path: %s\n",
 		filepath.Join(env.paths.NativeDataDir, "id_ed25519.pub"), env.paths.UploadsDir,
 	), 0o600)
-	if _, err := env.run(options{dryRun: true}); !errors.Is(err, service.ErrBackupRestoreEngine) {
+	// An external engine keeps its data under the packaged /app/data root.
+	roots := []string{env.root, "/app/data"}
+	if _, err := env.run(options{dryRun: true, restoreRoots: roots}); !errors.Is(err, service.ErrBackupRestoreEngine) {
 		t.Fatalf("engine mismatch error = %v", err)
 	}
 	// --force accepts a different app version only: a cross-engine restore
 	// could write files and keys before the database step fails.
-	if _, err := env.run(options{dryRun: true, force: true}); !errors.Is(err, service.ErrBackupRestoreEngine) {
+	if _, err := env.run(options{dryRun: true, force: true, restoreRoots: roots}); !errors.Is(err, service.ErrBackupRestoreEngine) {
 		t.Fatalf("forced engine mismatch error = %v", err)
 	}
 }
@@ -473,4 +527,199 @@ func rewriteRestoreArchive(t *testing.T, raw []byte, name, replacement string) [
 		t.Fatalf("archive has no entry %q", name)
 	}
 	return out.Bytes()
+}
+
+// createHotRollbackJournal leaves a synced rollback journal next to dbPath, as
+// a crash during a write transaction would: the next open replays it over
+// whatever database file is there.
+func createHotRollbackJournal(t *testing.T, dbPath string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db := openRestoreTestDB(t, dbPath) // default rollback journal mode
+	if err := db.Exec("CREATE TABLE later_state (value TEXT)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO later_state (value) VALUES ('older')").Error; err != nil {
+		t.Fatal(err)
+	}
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	if err := tx.Exec("INSERT INTO later_state (value) VALUES ('uncommitted')").Error; err != nil {
+		t.Fatal(err)
+	}
+	journal, err := os.ReadFile(dbPath + "-journal")
+	if err != nil {
+		t.Fatalf("read rollback journal: %v", err)
+	}
+	if len(journal) == 0 {
+		t.Fatal("rollback journal is empty")
+	}
+	if err := tx.Rollback().Error; err != nil {
+		t.Fatal(err)
+	}
+	// Rollback deletes the journal; the synced copy is put back so the next
+	// open treats it as hot.
+	if err := os.WriteFile(dbPath+"-journal", journal, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closeRestoreTestDB(t, db)
+}
+
+// TestRestoreRemovesStaleRollbackJournal is the replay regression: a rollback
+// journal left by an older database state must never survive next to the
+// restored snapshot, or the next open replays it into the restored file.
+func TestRestoreRemovesStaleRollbackJournal(t *testing.T) {
+	env := newRestoreTestEnv(t, "")
+	createHotRollbackJournal(t, env.paths.APIDBPath)
+	if _, err := env.run(options{}); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if _, err := os.Stat(env.paths.APIDBPath + "-journal"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale rollback journal survived the restore: %v", err)
+	}
+	db := openRestoreTestDB(t, env.paths.APIDBPath)
+	var integrity string
+	if err := db.Raw("PRAGMA integrity_check").Scan(&integrity).Error; err != nil || integrity != "ok" {
+		t.Fatalf("restored database integrity = %q (%v)", integrity, err)
+	}
+	var replayed []string
+	if err := db.Raw("SELECT name FROM sqlite_master WHERE name = 'later_state'").Scan(&replayed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(replayed) != 0 {
+		t.Fatalf("restored database kept the journal's state: %v", replayed)
+	}
+	var values []string
+	if err := db.Raw("SELECT value FROM sample").Scan(&values).Error; err != nil || len(values) != 1 || values[0] != "api-row" {
+		t.Fatalf("restored rows = %v (%v)", values, err)
+	}
+}
+
+func TestRestoreRefusesSymlinkedIntermediateDirectory(t *testing.T) {
+	env := newRestoreTestEnv(t, "")
+	target := filepath.Join(env.root, "elsewhere")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(env.paths.NativeDataDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, env.paths.NativeDataDir); err != nil {
+		t.Fatal(err)
+	}
+	_, err := env.run(options{})
+	if !errors.Is(err, service.ErrBackupRestoreInvalid) || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("error = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(target, "id_ed25519")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("restore wrote through the symlink: %v", statErr)
+	}
+}
+
+// TestRestoreUsesArchivedDeploymentEnvForPaths covers the full-loss flow: the
+// running .env is a placeholder, so the archived deployment/.env decides where
+// the restarted server will look for its keys.
+func TestRestoreUsesArchivedDeploymentEnvForPaths(t *testing.T) {
+	t.Setenv("RUSTDESK_API_RUSTDESK_KEY_FILE", "")
+	env := newRestoreTestEnvVariant(t, restoreTestVariant{
+		deploymentEnv: func(root string, paths service.BackupPaths) string {
+			return "RUSTDESK_API_RUSTDESK_KEY_FILE=" + filepath.Join(root, "archived-server", "id_ed25519.pub") + "\n"
+		},
+		configContent: func(root string, paths service.BackupPaths) string {
+			return "gorm:\n  type: sqlite\n"
+		},
+	})
+	if _, err := env.run(options{}); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	private := filepath.Join(env.root, "archived-server", "id_ed25519")
+	if got, err := os.ReadFile(private); err != nil || string(got) != "PRIVATE-KEY" {
+		t.Fatalf("archived key path = %q (%v)", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(env.root, "server", "id_ed25519")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restore used the placeholder path: %v", err)
+	}
+}
+
+// TestRestoreCurrentEnvironmentWinsOverArchivedEnv pins the precedence: the
+// current environment is authoritative and the archived .env only fills
+// absence.
+func TestRestoreCurrentEnvironmentWinsOverArchivedEnv(t *testing.T) {
+	t.Setenv("RUSTDESK_API_RUSTDESK_KEY_FILE", "")
+	env := newRestoreTestEnvVariant(t, restoreTestVariant{
+		deploymentEnv: func(root string, paths service.BackupPaths) string {
+			return "RUSTDESK_API_RUSTDESK_KEY_FILE=" + filepath.Join(root, "archived", "id_ed25519.pub") + "\n"
+		},
+		configContent: func(root string, paths service.BackupPaths) string {
+			return "gorm:\n  type: sqlite\n"
+		},
+	})
+	current := filepath.Join(env.root, "current", "id_ed25519.pub")
+	if _, err := env.run(options{getenv: func(key string) string {
+		if key == "RUSTDESK_API_RUSTDESK_KEY_FILE" {
+			return current
+		}
+		return ""
+	}}); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(env.root, "current", "id_ed25519")); err != nil || string(got) != "PRIVATE-KEY" {
+		t.Fatalf("current key path = %q (%v)", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(env.root, "archived", "id_ed25519")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("archived path was used despite the current environment: %v", err)
+	}
+}
+
+func TestRestoreRejectsArchivePathOutsideMountedRoots(t *testing.T) {
+	t.Setenv("RUSTDESK_API_RUSTDESK_KEY_FILE", "")
+	env := newRestoreTestEnvVariant(t, restoreTestVariant{
+		deploymentEnv: func(root string, paths service.BackupPaths) string {
+			return "RUSTDESK_API_RUSTDESK_KEY_FILE=" + filepath.Join(root, "..", "escape", "id_ed25519.pub") + "\n"
+		},
+		configContent: func(root string, paths service.BackupPaths) string {
+			return "gorm:\n  type: sqlite\n"
+		},
+	})
+	_, err := env.run(options{})
+	if err == nil || !strings.Contains(err.Error(), "outside the mounted roots") {
+		t.Fatalf("error = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(filepath.Dir(env.root), "escape", "id_ed25519")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("restore wrote outside its roots: %v", statErr)
+	}
+}
+
+func TestRestoreRejectsNonCanonicalDeploymentEntries(t *testing.T) {
+	env := newRestoreTestEnv(t, "")
+	for _, name := range []string{
+		"deployment/evil.sh",
+		"deployment/.env\nX=1",
+		"deployment/.e'v",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(env.archive, craftRestoreArchive(t, name), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := env.run(options{dryRun: true})
+			if !errors.Is(err, service.ErrBackupRestoreInvalid) || !strings.Contains(err.Error(), "unsupported deployment entry") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestRestoreRejectsUnsupportedEntry(t *testing.T) {
+	env := newRestoreTestEnv(t, "")
+	if err := os.WriteFile(env.archive, craftRestoreArchive(t, "unexpected/entry.txt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := env.run(options{dryRun: true})
+	if !errors.Is(err, service.ErrBackupRestoreInvalid) || !strings.Contains(err.Error(), "unsupported archive entry") {
+		t.Fatalf("error = %v", err)
+	}
 }

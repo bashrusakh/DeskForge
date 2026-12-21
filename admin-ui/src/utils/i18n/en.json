@@ -4132,6 +4132,12 @@
   "BackupPasswordTooShort": {
     "One": "Use at least 12 characters."
   },
+  "BackupPasswordTooLong": {
+    "One": "The password is too long. Use at most 1024 bytes of UTF-8."
+  },
+  "BackupPasswordInvalid": {
+    "One": "The password contains invalid Unicode characters."
+  },
   "BackupPasswordConfirmRequired": {
     "One": "Repeat the password."
   },
@@ -4148,10 +4154,10 @@
     "One": "Creating the backup archive…"
   },
   "BackupDownloaded": {
-    "One": "Saved {filename}."
+    "One": "Downloaded {filename}."
   },
   "BackupDownloadedEncrypted": {
-    "One": "Saved the encrypted archive {filename}."
+    "One": "Downloaded the encrypted archive {filename}."
   },
   "BackupConfirmTitle": {
     "One": "Download server backup"
@@ -4163,7 +4169,7 @@
     "One": "The archive will be encrypted with your password. It still contains the private key and all secrets. Continue?"
   },
   "BackupErrorPassword": {
-    "One": "The server rejected the password. Use at least 12 characters and at most 1024 bytes."
+    "One": "The server rejected the password. Use at least 12 characters and at most 1024 UTF-8 bytes."
   },
   "BackupErrorRecentLogin": {
     "One": "A recent full login is required. Sign in again, then retry the export."
@@ -4182,6 +4188,9 @@
   },
   "BackupErrorUnavailable": {
     "One": "Backup paths are unavailable on this server. Check the deployment configuration."
+  },
+  "BackupErrorNotArchive": {
+    "One": "The server did not return a backup archive. Nothing was saved."
   },
   "BackupErrorFailed": {
     "One": "The backup could not be downloaded. Try again."

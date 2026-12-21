@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -25,6 +26,7 @@ const (
 	backupAuditReasonUnavailable = "setup_failed"
 	backupAuditReasonExport      = "export_failed"
 	backupAuditReasonDisconnect  = "client_disconnect"
+	backupAuditReasonBusy        = "busy"
 )
 
 // Backup serves the administrator backup export.
@@ -57,7 +59,7 @@ func (b *Backup) Download(c *gin.Context) {
 // non-empty password is supplied.
 // @Tags ADMIN
 // @Summary Download a server backup archive, optionally encrypted
-// @Description Admin-only and requires backup.enabled plus a recent full login. A non-empty password (12 to 1024 bytes of UTF-8) encrypts the whole ZIP stream with age scrypt; an empty password returns the plain ZIP. The password is never logged, stored or echoed. Treat the response as a secret.
+// @Description Admin-only and requires backup.enabled plus a recent full login. A non-empty password (at least 12 characters and at most 1024 bytes of UTF-8) encrypts the whole ZIP stream with age scrypt; an empty password returns the plain ZIP. The password is never logged, stored or echoed. Treat the response as a secret.
 // @Accept json
 // @Produce application/octet-stream
 // @Param body body admin.BackupPasswordForm true "Optional encryption password"
@@ -67,6 +69,7 @@ func (b *Backup) Download(c *gin.Context) {
 // @Failure 400 {object} response.Response "Invalid request body or password bounds"
 // @Failure 403 {object} response.Response "Administrator privilege or a recent full login is required"
 // @Failure 404 {object} response.Response "Backup export is disabled"
+// @Failure 409 {object} response.Response "Another export is in progress"
 // @Failure 503 {object} response.Response "Backup paths are unavailable"
 // @Router /admin/backup [post]
 // @Security token
@@ -124,17 +127,10 @@ func (b *Backup) run(c *gin.Context, password string) {
 		return
 	}
 
-	filename := service.BackupFilename(time.Now(), encrypted)
-	contentType := "application/zip"
-	if encrypted {
-		contentType = "application/octet-stream"
-	}
-	c.Header("Content-Type", contentType)
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
-	c.Header("X-DeskForge-Backup-Encrypted", strconv.FormatBool(encrypted))
-
-	result, err = service.AllService.BackupService.Export(service.BackupRequest{
-		Writer:      c.Writer,
+	// Every fallible pre-stream step runs before a single header or body byte
+	// is committed, so a setup failure still gets the JSON envelope with a
+	// non-2xx status instead of an empty 200 archive.
+	prepared, err := service.AllService.BackupService.Prepare(service.BackupRequest{
 		Paths:       paths,
 		DB:          global.DB,
 		Config:      &global.Config,
@@ -144,10 +140,40 @@ func (b *Backup) run(c *gin.Context, password string) {
 		AppCommit:   service.AllService.AppService.GetAppCommit(),
 	})
 	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrBackupBusy):
+			reason = backupAuditReasonBusy
+			response.FailStatus(c, http.StatusConflict, http.StatusConflict, "BackupBusy")
+		case errors.Is(err, service.ErrBackupPasswordInvalid):
+			response.FailStatus(c, http.StatusBadRequest, http.StatusBadRequest, "InvalidBackupPassword")
+		default:
+			reason = backupAuditReasonUnavailable
+			if global.Logger != nil {
+				global.Logger.Warn(fmt.Sprintf("backup export: %s", err))
+			}
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "BackupUnavailable")
+		}
+		return
+	}
+	defer prepared.Close()
+
+	filename := service.BackupFilename(time.Now(), encrypted)
+	contentType := "application/zip"
+	if encrypted {
+		contentType = "application/octet-stream"
+	}
+	c.Header("Content-Type", contentType)
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	c.Header("X-DeskForge-Backup-Encrypted", strconv.FormatBool(encrypted))
+
+	result, err = prepared.Stream(c.Writer)
+	if err != nil {
 		if c.Request.Context().Err() != nil {
 			reason = backupAuditReasonDisconnect
 		}
-		// The headers are already sent: only log and stop.
+		// The headers are already sent: only log and stop. The manifest is
+		// written last, so the truncated stream cannot look like a complete
+		// archive to a restore.
 		if global.Logger != nil {
 			global.Logger.Warn(fmt.Sprintf("backup export: %s", err))
 		}

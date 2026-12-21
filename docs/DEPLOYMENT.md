@@ -286,7 +286,7 @@ RUSTDESK_API_BACKUP_ENABLED=true
 
 The export is disabled by default. An administrator then downloads it from `GET /api/admin/backup` (plain ZIP) or `POST /api/admin/backup` with an optional password (age-encrypted, file suffix `.zip.age`). Both routes are admin-only, require a recent full login (not a 2FA challenge step), and each attempt is audited.
 
-The optional password must be 12 to 1024 bytes of UTF-8 and encrypts the whole archive with age scrypt; an empty password returns a plain ZIP. The password is never stored in the archive, logged or echoed, and cannot be recovered: keep it separately from the archive.
+The optional password must be valid UTF-8, at least 12 characters (Unicode code points) and at most 1024 bytes, and encrypts the whole archive with age scrypt; an empty password returns a plain ZIP. The password is never stored in the archive, logged or echoed, and cannot be recovered: keep it separately from the archive.
 
 The archive contains **all** server secrets:
 
@@ -298,20 +298,24 @@ The archive contains **all** server secrets:
 - `.env` and the Compose files from `/deployment`, when the deployment directory is mounted,
 - `manifest.json` with entry sizes, SHA-256 digests and exclusions.
 
-Logs, runtime caches and live database journals are not archived; the manifest lists them as exclusions. Without the `/deployment` mount, Compose files and `.env` are not included either.
+Logs, runtime caches and live database sidecars (`-journal`, `-wal`, `-shm`) are not archived; the manifest lists them as exclusions. Without the `/deployment` mount, Compose files and `.env` are not included either.
 
 > [!IMPORTANT]
 > Download over HTTPS and keep every archive and its password in private storage. Anyone holding the archive holds the server's private key and every secret in `.env`; a leaked archive is a leaked server identity.
 
 #### Restore
 
-A restore replaces the key pair, configuration and databases, so stop the services first. The command validates the whole archive (entry names, sizes, SHA-256 digests and the trailing manifest) before writing anything. Existing files are copied to `data/api/restore/safety-<stamp>/` first; deployment files are staged there too because `/deployment` is read-only.
+A restore replaces the key pair and databases (and stages the configuration), so stop the services first. The command validates the whole archive (entry names, sizes, SHA-256 digests and the trailing manifest) before writing anything. Existing files are copied to `data/api/restore/safety-<stamp>/` first; deployment files and `config/config.yaml` are staged there too because `/deployment` is read-only and the running configuration path is baked into the image. Every destination is checked against the mounted roots (`/data`, `/app/data`, `/app/resources/public/upload`, `/rdgen-data`) and a path that would leave them, or that would traverse a symlinked directory, is refused before anything is written.
+
+The restore reads the archived `deployment/.env` to resolve destinations: the current environment wins, and the archived file only fills variables it does not set. This is what makes a full loss work: the keys and databases are written where the restarted server will look after you install the staged `.env`.
 
 ```sh
 apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] [--force] [--work-dir DIR]
 ```
 
 Run it in the image. The password is accepted only from a file or stdin, never as an argument (arguments appear in the process list and shell history), and it is never printed.
+
+A setup failure (unreadable key, database snapshot failure, missing dump client) returns the normal JSON error envelope with a non-2xx status before any archive bytes are sent. A second export started while one is running gets `409` instead of waiting. Once the archive stream has started, a failure aborts the transfer: the manifest is written last, so an interrupted download can never look like a complete archive.
 
 **Same host** (the deployment files are still in place):
 
@@ -354,12 +358,15 @@ unset BACKUP_PASSWORD
 
    For a plain ZIP you may instead extract the original deployment files first: `unzip -d recovered <archive> 'deployment/*'` and copy them into the directory.
 2. Put the archive and password file in the directory, then run the dry run and the restore as above.
-3. Copy the staged deployment files over the placeholders. The restore prints the exact commands, for example:
+3. Copy the staged deployment files over the placeholders, and install the staged configuration if this deployment uses a file configuration. The restore prints the exact commands, for example:
 
    ```sh
    install -m 0600 'data/api/restore/safety-<stamp>/deployment/.env' '.env'
    install -m 0644 'data/api/restore/safety-<stamp>/deployment/compose.yaml' 'compose.yaml'
+   install -m 0600 'data/api/restore/safety-<stamp>/config/config.yaml' 'conf/config.yaml'
    ```
+
+   The last line applies only to a non-container deployment whose configuration directory is durable; in the container flow `conf/config.yaml` is baked into the image, so the restore stages it instead of claiming it was applied.
 
 4. Start the deployment: `docker compose up -d`.
 
@@ -376,11 +383,11 @@ After a restore, verify:
 
 **Rollback:** keep the archive and the safety directory until verification passes. To return to the pre-restore state, stop the services, copy the files from `data/api/restore/safety-<stamp>/` back to their original paths (the directory mirrors the archive layout) and start again. A restore is not transactional: a failure can leave a mix of restored and preserved files, which is what the safety copies and `restore.log` are for.
 
-**Version compatibility:** the archive's database engine must always match the configuration; this is never forced. By default the app version and commit must also exactly match the running binary. `--force` accepts a different version/commit after you check schema compatibility (for example, restoring an older archive on a newer image). An archive from a newer release may not be readable by an older binary. For a full loss, restore `.env` (or configure the same engine) before running.
+**Version compatibility:** the archive's database engine must always match the configuration; this is never forced. By default the app version and commit must also exactly match the running binary. `--force` accepts a different version/commit after you check schema compatibility (for example, restoring an older archive on a newer image). An archive from a newer release may not be readable by an older binary. For a full loss, the archived `deployment/.env` supplies the engine and paths that the placeholder `.env` does not set.
 
-**External databases:** the archive holds a logical dump (`database/api.mysql.sql` or `database/api.postgresql.dump`), not a database file. The target database must already exist; the image includes the `mysqldump`/`mysql` and `pg_dump`/`pg_restore` clients. Connection settings come from `RUSTDESK_API_MYSQL_*` / `RUSTDESK_API_POSTGRESQL_*` (see [Environment notes](#environment-notes)); during a full loss, restore `.env` (or set them explicitly) before running, because the restore must connect to the existing database. The pre-restore safety dump is best effort: when the database is unreachable the restore continues and records the failure in `restore.log`.
+**External databases:** the archive holds a logical dump (`database/api.mysql.sql` or `database/api.postgresql.dump`), not a database file. The target database must already exist; the image includes the `mysqldump`/`mysql` and `pg_dump`/`pg_restore` clients. Connection settings come from `RUSTDESK_API_MYSQL_*` / `RUSTDESK_API_POSTGRESQL_*` (see [Environment notes](#environment-notes)); during a full loss, set them explicitly (the archived `.env` supplies only path and engine variables before it is installed), because the restore must connect to the existing database. Restoring over an existing target is defined: MySQL dumps drop and recreate their tables, and PostgreSQL runs `pg_restore --clean --if-exists --single-transaction`, so dumped objects are replaced atomically and a failure leaves the target unchanged (unrelated objects are untouched; the database itself must exist). The pre-restore safety dump is best effort: when the database is unreachable the restore continues and records the failure in `restore.log`.
 
-The restore rejects a truncated archive, a modified entry (checksum mismatch), an unsafe entry name (absolute path, `..` or backslash), and a missing or wrong password with a specific error and a non-zero exit status.
+The restore rejects a truncated archive, a modified entry (checksum mismatch), an unsafe entry name (absolute path, `..` or backslash), an entry outside the known component set, a non-canonical deployment file name, and a missing or wrong password with a specific error and a non-zero exit status.
 
 ## Image channels
 

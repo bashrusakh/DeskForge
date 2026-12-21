@@ -17,13 +17,23 @@ type backupExcludedDir struct {
 	reason string
 }
 
+// backupExcludedPrefix excludes files in one directory whose name starts with
+// base (rotated logs), without excluding the directory itself.
+type backupExcludedPrefix struct {
+	dir    string
+	base   string
+	reason string
+}
+
 // backupWalkExclusions classifies paths a file-tree walk must skip. Live
 // databases, their journals, logs and staging directories are never archived
 // as ordinary files: the databases are captured as consistent snapshots and
 // the rest is runtime state.
 type backupWalkExclusions struct {
-	exact map[string]string
-	dirs  []backupExcludedDir
+	exact     map[string]string
+	databases []string
+	prefixes  []backupExcludedPrefix
+	dirs      []backupExcludedDir
 }
 
 func newBackupWalkExclusions(paths BackupPaths, tempDir string) *backupWalkExclusions {
@@ -34,8 +44,7 @@ func newBackupWalkExclusions(paths BackupPaths, tempDir string) *backupWalkExclu
 		}
 		abs := absoluteClean(databasePath)
 		exclusions.exact[abs] = BackupExclusionLiveDatabase
-		exclusions.exact[abs+"-wal"] = BackupExclusionDatabaseJournal
-		exclusions.exact[abs+"-shm"] = BackupExclusionDatabaseJournal
+		exclusions.databases = append(exclusions.databases, abs)
 	}
 	addDatabase(paths.APIDBPath)
 	addDatabase(paths.NativeDBPath)
@@ -54,10 +63,26 @@ func newBackupWalkExclusions(paths BackupPaths, tempDir string) *backupWalkExclu
 		}
 		exclusions.dirs = append(exclusions.dirs, backupExcludedDir{path: absoluteClean(dir), reason: reason})
 	}
+	dataRoots := make([]string, 0, 4)
+	for _, root := range []string{paths.NativeDataDir, paths.APIDataDir, paths.UploadsDir, paths.ArtifactsDir} {
+		if root != "" {
+			dataRoots = append(dataRoots, absoluteClean(root))
+		}
+	}
 	if paths.LoggerPath != "" {
 		abs := absoluteClean(paths.LoggerPath)
 		exclusions.exact[abs] = BackupExclusionLogger
-		addDir(filepath.Dir(abs), BackupExclusionLogger)
+		loggerDir := filepath.Dir(abs)
+		// Excluding the logger's directory would silently drop a whole data
+		// tree when the log sits at (or above) a data root. Then only the log
+		// files themselves, including rotations, are excluded by name.
+		if pathIsAncestorOfAny(loggerDir, dataRoots) {
+			exclusions.prefixes = append(exclusions.prefixes, backupExcludedPrefix{
+				dir: loggerDir, base: filepath.Base(abs), reason: BackupExclusionLogger,
+			})
+		} else {
+			addDir(loggerDir, BackupExclusionLogger)
+		}
 	}
 	addDir(tempDir, BackupExclusionBackupTemp)
 	for _, root := range []string{paths.APIDataDir, paths.NativeDataDir} {
@@ -70,6 +95,16 @@ func newBackupWalkExclusions(paths BackupPaths, tempDir string) *backupWalkExclu
 	// Most specific first keeps overlapping exclusions deterministic.
 	sortDirsByLength(exclusions.dirs)
 	return exclusions
+}
+
+// pathIsAncestorOfAny reports whether parent equals or contains one of paths.
+func pathIsAncestorOfAny(parent string, paths []string) bool {
+	for _, candidate := range paths {
+		if parent == candidate || strings.HasPrefix(candidate, parent+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func sortDirsByLength(dirs []backupExcludedDir) {
@@ -92,6 +127,18 @@ func absoluteClean(p string) string {
 func (e *backupWalkExclusions) reason(abs string, isDir bool) (string, bool) {
 	if reason, ok := e.exact[abs]; ok {
 		return reason, true
+	}
+	for _, database := range e.databases {
+		if isSQLiteSidecar(database, abs) {
+			return BackupExclusionDatabaseJournal, true
+		}
+	}
+	if !isDir {
+		for _, prefix := range e.prefixes {
+			if filepath.Dir(abs) == prefix.dir && strings.HasPrefix(filepath.Base(abs), prefix.base) {
+				return prefix.reason, true
+			}
+		}
 	}
 	for _, dir := range e.dirs {
 		if abs == dir.path || strings.HasPrefix(abs, dir.path+string(filepath.Separator)) {
@@ -122,6 +169,10 @@ func (a *backupArchive) addDataTrees(paths BackupPaths, tempDir string) error {
 	return nil
 }
 
+// backupWalkDir is the directory walk seam: tests replace one callback to
+// simulate an entry that vanishes between the walk and the open.
+var backupWalkDir = filepath.WalkDir
+
 // addTree walks one root without following symlinks. Regular files are
 // archived with their own mode; symlinks, sockets and devices are recorded and
 // skipped; an unreadable entry aborts the export.
@@ -144,7 +195,7 @@ func (a *backupArchive) addTree(root, prefix string, exclusions *backupWalkExclu
 	if !info.IsDir() {
 		return fmt.Errorf("backup: data root %q is not a directory", absRoot)
 	}
-	return filepath.WalkDir(absRoot, func(current string, entry fs.DirEntry, walkErr error) error {
+	return backupWalkDir(absRoot, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return fmt.Errorf("backup: walk %q: %w", current, walkErr)
 		}
@@ -178,10 +229,22 @@ func (a *backupArchive) addTree(root, prefix string, exclusions *backupWalkExclu
 			return nil
 		}
 		file, err := os.Open(current)
+		if errors.Is(err, os.ErrNotExist) {
+			// A file may vanish between the walk and the open (a rotated
+			// log, a deleted upload). Optional tree content is skipped with a
+			// bounded manifest note instead of aborting the whole export.
+			a.exclude(name, BackupExclusionVanished)
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("backup: read %q: %w", current, err)
 		}
 		entryInfo, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			_ = file.Close()
+			a.exclude(name, BackupExclusionVanished)
+			return nil
+		}
 		if err != nil {
 			_ = file.Close()
 			return fmt.Errorf("backup: stat %q: %w", current, err)

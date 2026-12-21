@@ -4118,6 +4118,12 @@
   "BackupPasswordTooShort": {
     "One": "至少使用 12 个字符。"
   },
+  "BackupPasswordTooLong": {
+    "One": "密码过长。最多使用 1024 个 UTF-8 字节。"
+  },
+  "BackupPasswordInvalid": {
+    "One": "密码包含无效的 Unicode 字符。"
+  },
   "BackupPasswordConfirmRequired": {
     "One": "请再次输入密码。"
   },
@@ -4134,10 +4140,10 @@
     "One": "正在创建备份归档…"
   },
   "BackupDownloaded": {
-    "One": "已保存 {filename}。"
+    "One": "已下载 {filename}。"
   },
   "BackupDownloadedEncrypted": {
-    "One": "已保存加密归档 {filename}。"
+    "One": "已下载加密归档 {filename}。"
   },
   "BackupConfirmTitle": {
     "One": "下载服务器备份"
@@ -4149,7 +4155,7 @@
     "One": "归档将使用您的密码加密，但仍包含私钥和所有密钥。是否继续？"
   },
   "BackupErrorPassword": {
-    "One": "服务器拒绝了该密码。请使用至少 12 个字符且不超过 1024 字节。"
+    "One": "服务器拒绝了该密码。请使用至少 12 个字符且不超过 1024 个 UTF-8 字节。"
   },
   "BackupErrorRecentLogin": {
     "One": "需要最近一次完整登录。请重新登录后重试导出。"
@@ -4168,6 +4174,9 @@
   },
   "BackupErrorUnavailable": {
     "One": "此服务器上的备份路径不可用。请检查部署配置。"
+  },
+  "BackupErrorNotArchive": {
+    "One": "服务器未返回备份归档，未保存任何文件。"
   },
   "BackupErrorFailed": {
     "One": "无法下载备份。请重试。"
