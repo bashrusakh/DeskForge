@@ -496,10 +496,10 @@ impl AdmissionAttempts {
     }
 
     /// Select the live punch/local attempt that a target's relay decision
-    /// answers, returning its key and a copy. The attempt is not marked here:
-    /// a failed admission or grant push leaves it reusable, and
-    /// [`Self::mark_punch_relay_replied`] closes it only after the reply was
-    /// granted and forwarded.
+    /// answers. The attempt is not marked here: a failed admission, grant push
+    /// or send leaves it reusable, and [`Self::mark_punch_relay_replied`]
+    /// closes every equivalent attempt only after the reply was granted and
+    /// forwarded.
     ///
     /// The reply arrives on the target's own connection, so only its IP can be
     /// bound to the attempt's target registration. The claimed controller must
@@ -507,16 +507,19 @@ impl AdmissionAttempts {
     /// punch decision alone never becomes a relay.
     ///
     /// Several matching attempts are ordinary punch retries when they are
-    /// equivalent (same target GUID, operator, token, switch code and relay
-    /// server): the one with the newest expiry is used. Attempts that differ
-    /// materially are ambiguous and are dropped rather than guessed.
+    /// equivalent (same target GUID, operator, token and switch code). The
+    /// relay server is deliberately not part of that key: HBBS rotates it per
+    /// punch request, so retries can differ only in the internal relay choice.
+    /// The attempt with the newest expiry is used, and its relay server is the
+    /// one forwarded. Attempts that differ materially are ambiguous and are
+    /// dropped rather than guessed.
     fn take_punch_relay_match(
         &mut self,
         sender: SocketAddr,
         controller: SocketAddr,
         relay_uuid: &str,
         now: Instant,
-    ) -> Option<(u64, Attempt)> {
+    ) -> Option<Attempt> {
         self.purge(now);
         if relay_uuid.is_empty() {
             return None;
@@ -529,30 +532,44 @@ impl AdmissionAttempts {
                 && try_into_v4(attempt.controller) == controller
                 && try_into_v4(attempt.target_addr).ip() == sender_ip
         });
-        let mut chosen = matched.next()?;
-        for (key, attempt) in matched {
-            if attempt.target_guid != chosen.1.target_guid
-                || attempt.operator != chosen.1.operator
-                || attempt.token != chosen.1.token
-                || attempt.switch_code != chosen.1.switch_code
-                || attempt.relay_server != chosen.1.relay_server
+        let mut chosen = matched.next()?.1;
+        for (_, attempt) in matched {
+            if attempt.target_guid != chosen.target_guid
+                || attempt.operator != chosen.operator
+                || attempt.token != chosen.token
+                || attempt.switch_code != chosen.switch_code
             {
                 log::debug!("Drop relay response: conflicting punch attempts match");
                 return None;
             }
-            if attempt.expires > chosen.1.expires {
-                chosen = (key, attempt);
+            if attempt.expires > chosen.expires {
+                chosen = attempt;
             }
         }
-        Some((*chosen.0, chosen.1.clone()))
+        Some(chosen.clone())
     }
 
-    /// Mark a selected punch attempt as relay-replied once its relay decision
-    /// was granted and forwarded, so a repeat cannot mint another grant or
-    /// forward again.
-    fn mark_punch_relay_replied(&mut self, key: u64) {
-        if let Some(attempt) = self.entries.get_mut(&key) {
-            attempt.relay_replied = true;
+    /// Mark every attempt equivalent to `matched` as relay-replied, in one
+    /// lock operation. Equivalent means the same controller, target
+    /// registration IP, target GUID, operator, token and switch code: exactly
+    /// the set one relay decision could have matched (the relay server is
+    /// excluded because HBBS rotates it per punch request). A repeat then
+    /// cannot mint another grant or forward again.
+    fn mark_punch_relay_replied(&mut self, matched: &Attempt) {
+        let controller = try_into_v4(matched.controller);
+        let target_ip = try_into_v4(matched.target_addr).ip();
+        for attempt in self.entries.values_mut() {
+            if !attempt.relay_replied
+                && matches!(attempt.route, AdmissionRoute::Punch | AdmissionRoute::Local)
+                && try_into_v4(attempt.controller) == controller
+                && try_into_v4(attempt.target_addr).ip() == target_ip
+                && attempt.target_guid == matched.target_guid
+                && attempt.operator == matched.operator
+                && attempt.token == matched.token
+                && attempt.switch_code == matched.switch_code
+            {
+                attempt.relay_replied = true;
+            }
         }
     }
 }
@@ -1374,7 +1391,7 @@ impl RendezvousServer {
                         &relay_uuid,
                         now,
                     );
-                    let mut punch_key = None;
+                    let mut punch_initiated = false;
                     let attempt = match relay_attempt {
                         Some(attempt) => attempt,
                         None => {
@@ -1382,18 +1399,18 @@ impl RendezvousServer {
                             // decision answers a punch/local attempt, but it
                             // is admitted again on the Relay route: a punch
                             // decision alone never becomes a relay.
-                            let Some((key, attempt)) = self
-                                .attempts
-                                .lock()
-                                .await
-                                .take_punch_relay_match(addr, addr_b, &relay_uuid, now)
-                            else {
+                            let Some(attempt) = self.attempts.lock().await.take_punch_relay_match(
+                                addr,
+                                addr_b,
+                                &relay_uuid,
+                                now,
+                            ) else {
                                 log::debug!(
                                     "Drop relay response without a live authorized attempt"
                                 );
                                 return false;
                             };
-                            punch_key = Some(key);
+                            punch_initiated = true;
                             // The attempt was authorized for one registration;
                             // a re-registered target does not inherit it.
                             match self.admitted_peer(&attempt.target_id, false).await {
@@ -1483,12 +1500,18 @@ impl RendezvousServer {
                         match self.get_pk(&rr.version, id.clone()).await {
                             Ok(pk) => rr.set_pk(pk),
                             Err(err) => {
+                                log::error!("Failed to sign peer key: {err}");
+                                // The stock client ignores refuse_reason on the
+                                // punch-initiated path, so answer it visibly.
+                                if punch_initiated {
+                                    self.refuse_punch_relay(addr_b).await;
+                                    return false;
+                                }
                                 // Answer the initiator instead of closing the
                                 // connection: the client bails with refuse_reason,
                                 // while a close only costs retries and a timeout.
                                 // Keep pk unset so success and refusal fields
                                 // never mix.
-                                log::error!("Failed to sign peer key: {err}");
                                 rr.refuse_reason =
                                     String::from("server database error, please retry");
                             }
@@ -1518,22 +1541,33 @@ impl RendezvousServer {
                     let mut msg_out = RendezvousMessage::new();
                     rr.relay_server = relay_server;
                     msg_out.set_relay_response(rr);
-                    if keep_webrtc_signaling {
-                        if !self.send_to_tcp_keep(msg_out, addr_b).await {
+                    let forwarded = if keep_webrtc_signaling {
+                        let forwarded = self.send_to_tcp_keep(msg_out, addr_b).await;
+                        if !forwarded {
                             log::debug!(
                                 "dropping WebRTC relay answer for {} because its TCP signaling connection is gone",
                                 addr_b
                             );
                         }
+                        forwarded
                     } else {
-                        allow_err!(self.send_to_tcp_sync(msg_out, addr_b).await);
-                    }
-                    // Close the punch attempt only now: a failed admission or
-                    // grant push above left it reusable. The create-once grant
-                    // plus this mark keep a repeat from minting or forwarding
-                    // again.
-                    if let Some(key) = punch_key {
-                        self.attempts.lock().await.mark_punch_relay_replied(key);
+                        match self.send_to_tcp_sync(msg_out, addr_b).await {
+                            Ok(forwarded) => forwarded,
+                            Err(err) => {
+                                log::debug!("dropping relay answer for {}: {err}", addr_b);
+                                false
+                            }
+                        }
+                    };
+                    // Close every equivalent punch attempt only now: a failed
+                    // admission, grant push or send above left them reusable.
+                    // One lock marks the whole equivalent set, and the
+                    // create-once grant keeps a concurrent repeat harmless.
+                    if punch_initiated && forwarded {
+                        self.attempts
+                            .lock()
+                            .await
+                            .mark_punch_relay_replied(&attempt);
                     }
                 }
                 Some(rendezvous_message::Union::PunchHoleSent(mut phs)) => {
@@ -2774,19 +2808,21 @@ impl RendezvousServer {
         Self::send_to_shared_sink(sink.clone(), msg).await
     }
 
+    /// Deliver to a native-TCP signaling sink or WebSocket route. Reports
+    /// whether a route actually accepted the message: `Ok(false)` means the
+    /// controller's signaling connection is gone.
     #[inline]
     async fn send_to_tcp_sync(
         &mut self,
         msg: RendezvousMessage,
         addr: SocketAddr,
-    ) -> ResultType<()> {
+    ) -> ResultType<bool> {
         let route = self.ws_map.lock().await.get(&try_into_v4(addr)).cloned();
         if let Some(tx) = route {
-            return Self::queue_to_ws(tx, msg, addr);
+            return Self::queue_to_ws(tx, msg, addr).map(|_| true);
         }
         let mut sink = self.tcp_punch.lock().await.remove(&try_into_v4(addr));
-        Self::send_to_sink(&mut sink, msg).await;
-        Ok(())
+        Ok(Self::send_to_sink(&mut sink, msg).await)
     }
 
     /// Refuse one relay request on the controller's sink. The response carries
@@ -7144,6 +7180,164 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn punch_retries_with_rotated_relay_servers_forward_once() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "127.0.0.74:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.75:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        let (relay_cmd, mut commands) = fake_hbbr_command_port("OK").await;
+        use_fake_hbbr_port(&mut ts.server, &relay_cmd);
+        let relay_a = "relay-a.example:21117".to_owned();
+        let relay_b = "relay-b.example:21117".to_owned();
+
+        // Two ordinary punch retries. HBBS rotates its relay entries between
+        // them, so the attempts differ only in that internal choice.
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        ts.server.relay_servers = Arc::new(vec![relay_a.clone()]);
+        tcp_punch_request(&mut ts.server, "123456789", controller, &mut sink).await;
+        ts.server.relay_servers = Arc::new(vec![relay_b.clone()]);
+        tcp_punch_request(&mut ts.server, "123456789", controller, &mut sink).await;
+        assert!(matches!(ts.rx.try_recv(), Ok(Data::Msg(..))));
+        assert!(matches!(ts.rx.try_recv(), Ok(Data::Msg(..))));
+
+        // Not conflicting: the retry pair is equivalent and forwards once,
+        // with the newest attempt's relay server.
+        let sender: SocketAddr = "127.0.0.74:40000".parse().unwrap();
+        let bytes = relay_response_msg("123456789", "punch-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut None, &mut KxState::default(), sender, "", None)
+                .await
+        );
+        assert_eq!(ts.policy.admission_calls().len(), 3);
+        assert!(timeout(1000, commands.recv()).await.is_ok());
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::RelayResponse(rr)) = response.union else {
+            panic!("unexpected response");
+        };
+        assert_eq!(rr.relay_server, relay_b);
+
+        // Every equivalent attempt was marked in one operation: no retry can
+        // mint another grant or forward again.
+        assert!(ts
+            .server
+            .attempts
+            .lock()
+            .await
+            .take_punch_relay_match(sender, controller, "punch-uuid", Instant::now())
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn a_failed_forward_leaves_the_punch_attempt_reusable() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "127.0.0.76:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.77:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        let (relay, mut commands) = fake_hbbr_command_port("OK").await;
+        use_fake_hbbr_port(&mut ts.server, &relay);
+        ts.server.relay_servers = Arc::new(vec![relay]);
+
+        let (sink, _controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        tcp_punch_request(&mut ts.server, "123456789", controller, &mut sink).await;
+        assert!(matches!(ts.rx.try_recv(), Ok(Data::Msg(..))));
+        // The controller's signaling connection is gone when the reply
+        // arrives.
+        ts.server
+            .tcp_punch
+            .lock()
+            .await
+            .remove(&try_into_v4(controller));
+
+        let sender: SocketAddr = "127.0.0.76:40000".parse().unwrap();
+        let bytes = relay_response_msg("123456789", "punch-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut None, &mut KxState::default(), sender, "", None)
+                .await
+        );
+        // The grant reached HBBR, but the forward failed: the attempts stay
+        // reusable.
+        assert!(timeout(1000, commands.recv()).await.is_ok());
+        assert!(ts
+            .server
+            .attempts
+            .lock()
+            .await
+            .take_punch_relay_match(sender, controller, "punch-uuid", Instant::now())
+            .is_some());
+
+        // A reconnected controller gets the retried reply.
+        let (sink, mut controller_end) = tcp_sink().await;
+        ts.server
+            .tcp_punch
+            .lock()
+            .await
+            .insert(try_into_v4(controller), sink);
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut None, &mut KxState::default(), sender, "", None)
+                .await
+        );
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        assert!(matches!(
+            response.union,
+            Some(rendezvous_message::Union::RelayResponse(_))
+        ));
+        // The successful forward closes the attempt set.
+        assert!(ts
+            .server
+            .attempts
+            .lock()
+            .await
+            .take_punch_relay_match(sender, controller, "punch-uuid", Instant::now())
+            .is_none());
+        assert_eq!(ts.policy.admission_calls().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_punch_relay_key_failure_answers_other_failure() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "127.0.0.78:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.79:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        let (relay, _commands) = fake_hbbr_command_port("OK").await;
+        use_fake_hbbr_port(&mut ts.server, &relay);
+        ts.server.relay_servers = Arc::new(vec![relay]);
+
+        let (sink, mut controller_end) = tcp_sink().await;
+        let mut sink = Some(sink);
+        tcp_punch_request(&mut ts.server, "123456789", controller, &mut sink).await;
+        assert!(matches!(ts.rx.try_recv(), Ok(Data::Msg(..))));
+        // The target registration stays cached and fresh; the reply names an
+        // uncached id, and the database is gone, so get_pk fails.
+        ts.server.pm.db.pool.close().await;
+
+        let sender: SocketAddr = "127.0.0.78:40000".parse().unwrap();
+        let bytes = relay_response_msg("111111111", "punch-uuid", controller)
+            .write_to_bytes()
+            .unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(&bytes, &mut None, &mut KxState::default(), sender, "", None)
+                .await
+        );
+        // The stock client ignores refuse_reason here: the punch path must
+        // answer other_failure instead.
+        let response = next_tcp_message(&mut controller_end).await.unwrap();
+        let Some(rendezvous_message::Union::PunchHoleResponse(p)) = response.union else {
+            panic!("unexpected response");
+        };
+        assert_eq!(p.other_failure, "Connection not permitted");
+    }
+
+    #[tokio::test]
     async fn a_re_registered_target_does_not_inherit_a_punch_relay_attempt() {
         let mut ts = test_server_policy().await;
         let target: SocketAddr = "127.0.0.70:5000".parse().unwrap();
@@ -7369,7 +7563,7 @@ mod tests {
         assert!(relay_punch
             .take_punch_relay_match(target, "127.0.0.9:5000".parse().unwrap(), "punch-uuid", now)
             .is_none());
-        let (key, matched) = relay_punch
+        let matched = relay_punch
             .take_punch_relay_match(target, controller, "punch-uuid", now)
             .unwrap();
         assert_eq!(matched.target_id, "123456789");
@@ -7379,26 +7573,36 @@ mod tests {
             .take_punch_relay_match(target, controller, "punch-uuid", now)
             .is_some());
         // The mark closes it only after the grant and forward succeeded.
-        relay_punch.mark_punch_relay_replied(key);
+        relay_punch.mark_punch_relay_replied(&matched);
         assert!(relay_punch
             .take_punch_relay_match(target, controller, "punch-uuid", now)
             .is_none());
 
-        // Ordinary punch retries duplicate an attempt. Equivalent duplicates
-        // are not ambiguous: the newest expiry is used.
+        // Ordinary punch retries duplicate an attempt, and HBBS may rotate the
+        // relay server between them. Such equivalents are not ambiguous: the
+        // newest expiry is used, with its relay server.
         let mut equivalent = AdmissionAttempts::default();
         equivalent.record(base.clone(), now);
         equivalent.record(
             Attempt {
+                relay_server: "relay2.example:21117".to_owned(),
                 expires: now + ATTEMPT_TTL + Duration::from_secs(1),
                 ..base.clone()
             },
             now,
         );
-        let (_, matched) = equivalent
+        let matched = equivalent
             .take_punch_relay_match(target, controller, "punch-uuid", now)
             .unwrap();
         assert_eq!(matched.expires, now + ATTEMPT_TTL + Duration::from_secs(1));
+        assert_eq!(matched.relay_server, "relay2.example:21117");
+
+        // Marking closes the whole equivalent set, including the rotated
+        // entry, in one operation.
+        equivalent.mark_punch_relay_replied(&matched);
+        assert!(equivalent
+            .take_punch_relay_match(target, controller, "punch-uuid", now)
+            .is_none());
 
         // Attempts that differ materially stay ambiguous: dropped rather than
         // guessed.

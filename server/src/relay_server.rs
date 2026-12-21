@@ -98,11 +98,13 @@ fn parse_max_relay_connections(value: &str) -> ResultType<usize> {
     }
 }
 
-/// How long an HBBS-issued relay grant stays usable, and the longest a first
-/// relay leg is parked waiting for its peer. HBBS records the authorized
-/// attempt for the same 30 seconds and HBBR parks a leg for at most the
-/// grant's remaining lifetime, so pairing cannot outlive the authorization it
-/// came from.
+/// How long an HBBS-issued relay grant stays usable. This is one bounded
+/// stage, not a shared deadline with the leg: a first relay leg waits up to
+/// [`GRANT_WAIT`] for the push, then is parked for at most the grant's
+/// remaining lifetime, so pairing cannot outlive the grant. HBBS's attempt
+/// authorization is a separate 30-second window starting at the punch
+/// request, so a parked leg can outlast that attempt record while still
+/// staying within its own grant.
 const GRANT_TTL: Duration = Duration::from_secs(30);
 
 /// How long a first relay leg waits for HBBS to push its grant. The
