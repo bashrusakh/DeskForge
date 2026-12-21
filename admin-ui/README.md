@@ -12,7 +12,9 @@ Vue 3.5 · TypeScript 5.9 · Vite 8 · Element Plus 2.8 · Pinia · Vue Router �
 
 TypeScript is the standard for all admin-ui source: `.ts` scripts and
 `<script setup lang="ts">` in every SFC. `strict` is enabled, there are no `.js`
-sources left under `src/`, and `allowJs` stays off.
+or `.mjs` sources left under `src/`, and `allowJs` stays off. A test
+(`tests/typescript-migration.test.mjs`) fails if a JavaScript module or an
+untyped SFC is added back.
 
 ```bash
 bun run typecheck     # vue-tsc --noEmit: TS scripts and SFC templates

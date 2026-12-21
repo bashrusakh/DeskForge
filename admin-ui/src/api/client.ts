@@ -910,16 +910,11 @@ export const rustdeskSendCmd = (body: RustdeskSendBody, options: AdminRequestOpt
 type AccessPolicyUpdateBody = operations['AdminAccessPolicyUpdate']['requestBody']['content']['application/json']
 type AccessUserGroupRuleListQuery = NonNullable<operations['AdminAccessUserGroupRuleList']['parameters']['query']>
 type AccessUserGroupRuleCreateBody = operations['AdminAccessUserGroupRuleCreate']['requestBody']['content']['application/json']
-type AccessUserGroupRuleDeleteBody = operations['AdminAccessUserGroupRuleDelete']['requestBody']['content']['application/json']
 type AccessDeviceGroupGrantListQuery = NonNullable<operations['AdminAccessDeviceGroupGrantList']['parameters']['query']>
 type AccessDeviceGroupGrantCreateBody = operations['AdminAccessDeviceGroupGrantCreate']['requestBody']['content']['application/json']
-type AccessDeviceGroupGrantDeleteBody = operations['AdminAccessDeviceGroupGrantDelete']['requestBody']['content']['application/json']
 type AccessReportQuery = NonNullable<operations['AdminAccessReport']['parameters']['query']>
 type DeviceTokenListQuery = NonNullable<operations['AdminDeviceTokenList']['parameters']['query']>
 type DeviceTokenCreateBody = operations['AdminDeviceTokenCreate']['requestBody']['content']['application/json']
-type DeviceTokenRevokeBody = operations['AdminDeviceTokenRevoke']['requestBody']['content']['application/json']
-type LicenseImportBody = operations['AdminLicenseImport']['requestBody']['content']['application/json']
-type LicenseProfileBody = operations['AdminLicenseProfile']['requestBody']['content']['application/json']
 type MetricsQuery = NonNullable<operations['AdminMetrics']['parameters']['query']>
 
 export const accessPolicy = () =>
@@ -937,8 +932,10 @@ export const accessUserGroupRuleList = (query: AccessUserGroupRuleListQuery) =>
 export const accessUserGroupRuleCreate = (body: AccessUserGroupRuleCreateBody) =>
   adminRequest(signal => adminApi.POST('/admin/access/user_group_rule/create', { body, signal }))
 
-export const accessUserGroupRuleDelete = (body: AccessUserGroupRuleDeleteBody) =>
-  adminRequest(signal => adminApi.POST('/admin/access/user_group_rule/delete', { body, signal }))
+// A delete or revoke names one row: the id is the natural argument, and the
+// single-field form object the API requires is built here at the wire boundary.
+export const accessUserGroupRuleDelete = (id: number) =>
+  adminRequest(signal => adminApi.POST('/admin/access/user_group_rule/delete', { body: { id }, signal }))
 
 export const accessDeviceGroupGrantList = (query: AccessDeviceGroupGrantListQuery) =>
   adminRequest(signal => adminApi.GET('/admin/access/device_group_grant/list', { params: { query }, signal }))
@@ -946,8 +943,8 @@ export const accessDeviceGroupGrantList = (query: AccessDeviceGroupGrantListQuer
 export const accessDeviceGroupGrantCreate = (body: AccessDeviceGroupGrantCreateBody) =>
   adminRequest(signal => adminApi.POST('/admin/access/device_group_grant/create', { body, signal }))
 
-export const accessDeviceGroupGrantDelete = (body: AccessDeviceGroupGrantDeleteBody) =>
-  adminRequest(signal => adminApi.POST('/admin/access/device_group_grant/delete', { body, signal }))
+export const accessDeviceGroupGrantDelete = (id: number) =>
+  adminRequest(signal => adminApi.POST('/admin/access/device_group_grant/delete', { body: { id }, signal }))
 
 // The HBBS MUST_LOGIN read can fail with HTTP 503; the caller renders an error
 // state from the server message, never a zero-filled report.
@@ -963,8 +960,8 @@ export const deviceTokenList = (query: DeviceTokenListQuery) =>
 export const deviceTokenCreate = (body: DeviceTokenCreateBody) =>
   adminRequest(signal => adminApi.POST('/admin/device_token/create', { body, signal }))
 
-export const deviceTokenRevoke = (body: DeviceTokenRevokeBody) =>
-  adminRequest(signal => adminApi.POST('/admin/device_token/revoke', { body, signal }))
+export const deviceTokenRevoke = (id: number) =>
+  adminRequest(signal => adminApi.POST('/admin/device_token/revoke', { body: { id }, signal }))
 
 // Commercial activation API. The status payload is secret-free (no artifact,
 // signature or public keys), and each call renders the bounded server message.
@@ -973,11 +970,14 @@ const licenseRequestOptions: AdminRequestOptions = { skipErrorMessage: true, use
 export const licenseStatus = () =>
   adminRequest(signal => adminApi.GET('/admin/license/status', { signal }), licenseRequestOptions)
 
-export const licenseImport = (body: LicenseImportBody) =>
-  adminRequest(signal => adminApi.POST('/admin/license/import', { body, signal }), licenseRequestOptions)
+export const licenseImport = (artifact: string) =>
+  adminRequest(signal => adminApi.POST('/admin/license/import', { body: { artifact }, signal }), licenseRequestOptions)
 
-export const licenseProfileUpdate = (body: LicenseProfileBody) =>
-  adminRequest(signal => adminApi.POST('/admin/license/profile', { body, signal }), licenseRequestOptions)
+export const licenseProfileUpdate = (profile: string, confirm?: boolean) =>
+  adminRequest(signal => adminApi.POST('/admin/license/profile', {
+    body: { profile, confirm },
+    signal,
+  }), licenseRequestOptions)
 
 export const licenseRevoke = () =>
   adminRequest(signal => adminApi.POST('/admin/license/revoke', { body: { confirm: true }, signal }), licenseRequestOptions)

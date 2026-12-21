@@ -106,7 +106,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
@@ -116,11 +116,12 @@ import DataTable from '@/components/ui/DataTable.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import RowActions from '@/components/ui/RowActions.vue'
 import CopyableText from '@/components/ui/CopyableText.vue'
-import { createLatestListLoader } from '@/utils/serverSort.ts'
+import { createLatestListLoader, type ListState } from '@/utils/serverSort.ts'
 import { formatTime } from '@/utils/time'
 import { useReactiveNow } from '@/composables/useReactiveNow'
 import { loadAllUsers } from '@/global'
 import { deviceTokenCreate as createToken, deviceTokenList as tokenList, deviceTokenRevoke as revokeToken } from '@/api/client'
+import type { Schema } from '@/types/api'
 import {
   DEVICE_TOKEN_SCOPES,
   buildTokenPayload,
@@ -130,17 +131,28 @@ import {
   tokenStateKey,
   tokenStateTagType,
   validateTokenForm,
-} from './deviceToken.mjs'
+} from './deviceToken.ts'
+
+type TokenRow = Schema<'model.DeviceApiTokenSafe'>
+
+interface CreateDialog {
+  visible: boolean
+  submitting: boolean
+  name: string
+  scopes: string[]
+  expiresAt: Date | null
+}
 
 const { allUsers, getAllUsers } = loadAllUsers()
-const userName = id => allUsers.value.find(user => user.id === Number(id))?.username || '#' + id
+const userName = (id: unknown): string =>
+  allUsers.value.find(user => user.id === Number(id))?.username || '#' + id
 
 // Expiry is a live local clock: a row turns expired without a reload.
 const now = useReactiveNow(30000)
-const stateOf = row => tokenState(row, now.value)
-const formatUnix = value => formatTime(Number(value) * 1000)
+const stateOf = (row: TokenRow) => tokenState(row, now.value)
+const formatUnix = (value: number): string => formatTime(Number(value) * 1000)
 
-const listRes = reactive({ list: [], total: 0, loading: false, error: false })
+const listRes = reactive<ListState<TokenRow>>({ list: [], total: 0, loading: false, error: false })
 const listQuery = reactive({ page: 1, page_size: 10 })
 const getList = createLatestListLoader(listQuery, listRes, tokenList)
 
@@ -154,12 +166,12 @@ const columns = computed(() => [
   { label: T('Actions'), slot: 'actions', width: 150 },
 ])
 
-const createDialog = reactive({
+const createDialog = reactive<CreateDialog>({
   visible: false, submitting: false, name: '', scopes: [], expiresAt: null,
 })
-const createErrors = ref([])
+const createErrors = ref<string[]>([])
 
-const openCreate = () => {
+const openCreate = (): void => {
   createDialog.name = ''
   createDialog.scopes = []
   createDialog.expiresAt = null
@@ -167,7 +179,7 @@ const openCreate = () => {
   createDialog.visible = true
 }
 
-const submitCreate = async () => {
+const submitCreate = async (): Promise<void> => {
   if (createDialog.submitting) return
   createErrors.value = validateTokenForm(createDialog)
   if (createErrors.value.length) return
@@ -175,7 +187,7 @@ const submitCreate = async () => {
   if (!payload) return
   createDialog.submitting = true
   try {
-    const res = await createToken(payload).catch(() => false)
+    const res = await createToken(payload).catch(() => null)
     if (!res) return
     const secret = res.data?.secret
     if (!secret) {
@@ -195,18 +207,19 @@ const submitCreate = async () => {
 }
 
 const secretDialog = reactive({ visible: false, secret: '' })
-const clearSecret = () => {
+const clearSecret = (): void => {
   secretDialog.secret = ''
 }
 
-const revokeRow = async row => {
-  if (row.revoked_at > 0) return
+const revokeRow = async (row: TokenRow): Promise<void> => {
+  if ((row.revoked_at ?? 0) > 0) return
   const confirmed = await ElMessageBox.confirm(
     T('DeviceTokenRevokeConfirm', { name: row.name || '#' + row.id }),
     { confirmButtonText: T('DeviceTokenRevoke'), cancelButtonText: T('Cancel'), type: 'warning' },
   ).catch(() => false)
   if (!confirmed) return
-  const res = await revokeToken(row.id).catch(() => false)
+  if (row.id === undefined) return
+  const res = await revokeToken(row.id).catch(() => null)
   if (res) {
     ElMessage.success(T('DeviceTokenRevokedSuccess'))
     getList()

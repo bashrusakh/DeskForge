@@ -65,7 +65,7 @@
           <div class="metrics-subtitle">{{ T('MetricsDatabasePool') }}</div>
           <el-descriptions :column="1" border size="small" label-width="40%">
             <el-descriptions-item v-for="field in DB_FIELDS" :key="field.key" :label="T(field.label)">
-              {{ formatValue(api.database[field.key]) }}
+              {{ formatValue(api.database?.[field.key]) }}
             </el-descriptions-item>
           </el-descriptions>
         </div>
@@ -112,23 +112,71 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
 import { serverMetrics as fetchMetrics } from '@/api/client'
+import type { Schema } from '@/types/api'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import LoadingState from '@/components/ui/LoadingState.vue'
+
+type MetricsSnapshot = Schema<'service.MetricsSnapshot'>
+type DatabasePoolMetrics = Schema<'service.DatabasePoolMetrics'>
+
+interface RateLimitDenialRow {
+  class: string
+  scope: string
+  count: string
+}
+
+interface ApiMetricsView {
+  version: string
+  uptime_seconds: number | null
+  rate_limit_denials: RateLimitDenialRow[]
+  body_limit_rejections: number | null
+  banned_sources: number | null
+  database: DatabasePoolMetrics | null
+}
+
+interface MetricEntry {
+  name: string
+  value: string
+}
+
+interface MetricGroup {
+  key: string
+  label: string
+  entries: MetricEntry[]
+}
+
+interface ServerMetricsView {
+  available: boolean
+  port: number | null
+  error: string
+  groups: MetricGroup[]
+}
+
+interface DbField {
+  key: keyof DatabasePoolMetrics
+  label: string
+}
+
+interface MetricGroupRule {
+  key: string
+  label: string
+  match: RegExp | null
+}
 
 const REFRESH_MS = 10 * 1000
 const refreshSeconds = REFRESH_MS / 1000
 // Same bound the API applies to a server metrics error text.
 const MAX_ERROR_TEXT = 200
 // Dates and numbers follow the interface language, not the browser locale.
-const appLocale = () => document.documentElement.lang || undefined
+const appLocale = (): string | undefined => document.documentElement.lang || undefined
 
-const DB_FIELDS = [
+const DB_FIELDS: DbField[] = [
   { key: 'max_open_connections', label: 'MetricsDBMaxOpen' },
   { key: 'open_connections', label: 'MetricsDBOpen' },
   { key: 'in_use', label: 'MetricsDBInUse' },
@@ -142,7 +190,7 @@ const DB_FIELDS = [
 
 // Presentation-only grouping of the flat server metric map. Unknown fields
 // from a newer server fall into "Other" instead of being hidden.
-const METRIC_GROUPS = [
+const METRIC_GROUPS: MetricGroupRule[] = [
   { key: 'admission', label: 'MetricsGroupAdmission', match: /admission|reject|drop/ },
   { key: 'bandwidth', label: 'MetricsGroupBandwidth', match: /bandwidth|fair_share/ },
   { key: 'accounting', label: 'MetricsGroupAccounting', match: /_total$|sessions|bytes/ },
@@ -150,26 +198,29 @@ const METRIC_GROUPS = [
   { key: 'other', label: 'MetricsGroupOther', match: null },
 ]
 
-const snapshot = ref(null)
+const snapshot = ref<MetricsSnapshot | null>(null)
 const loading = ref(false)
 const error = ref('')
-const lastUpdated = ref(null)
+const lastUpdated = ref<Date | null>(null)
 const paused = ref(false)
 
-let timer = null
+let timer: ReturnType<typeof setInterval> | null = null
 let inFlight = false
 
-const bounded = text => {
+const bounded = (text: unknown): string => {
   const value = String(text || '').trim()
   return value.length > MAX_ERROR_TEXT ? value.slice(0, MAX_ERROR_TEXT) : value
 }
 
-const errorText = e => {
-  const message = e?.response?.data?.message || e?.data?.message || e?.message || ''
+const errorText = (error: unknown): string => {
+  const source = error && typeof error === 'object'
+    ? error as { response?: { data?: { message?: unknown } }, data?: { message?: unknown }, message?: unknown }
+    : {}
+  const message = source.response?.data?.message || source.data?.message || source.message || ''
   return bounded(message) || T('FailedToLoad')
 }
 
-const formatValue = value => {
+const formatValue = (value: unknown): string => {
   if (value === null || value === undefined || value === '') return '—'
   if (typeof value === 'boolean') return value ? T('MetricsTrue') : T('MetricsFalse')
   if (typeof value === 'number') {
@@ -178,15 +229,15 @@ const formatValue = value => {
   return String(value)
 }
 
-const formatUptime = seconds => {
-  if (!Number.isFinite(seconds) || seconds < 0) return '—'
+const formatUptime = (seconds: number | null): string => {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return '—'
   let rest = Math.floor(seconds)
-  const parts = []
+  const parts: string[] = []
   for (const [key, size] of [
     ['MetricsDurationDay', 86400],
     ['MetricsDurationHour', 3600],
     ['MetricsDurationMinute', 60],
-  ]) {
+  ] as const) {
     const count = Math.floor(rest / size)
     rest %= size
     if (count > 0) parts.push(T(key, { count }))
@@ -195,17 +246,21 @@ const formatUptime = seconds => {
   return parts.join(' ')
 }
 
-const groupMetrics = metrics => {
-  const buckets = new Map()
+const groupMetrics = (metrics: Record<string, unknown>): MetricGroup[] => {
+  const buckets = new Map<string, MetricGroup>()
   Object.entries(metrics).forEach(([name, value]) => {
-    const rule = METRIC_GROUPS.find(group => !group.match || group.match.test(name))
-    if (!buckets.has(rule.key)) buckets.set(rule.key, { key: rule.key, label: rule.label, entries: [] })
-    buckets.get(rule.key).entries.push({ name, value: formatValue(value) })
+    const rule = METRIC_GROUPS.find(group => !group.match || group.match.test(name)) ?? METRIC_GROUPS[METRIC_GROUPS.length - 1]
+    let bucket = buckets.get(rule.key)
+    if (!bucket) {
+      bucket = { key: rule.key, label: rule.label, entries: [] }
+      buckets.set(rule.key, bucket)
+    }
+    bucket.entries.push({ name, value: formatValue(value) })
   })
   return METRIC_GROUPS
     .filter(group => buckets.has(group.key))
     .map(group => {
-      const bucket = buckets.get(group.key)
+      const bucket = buckets.get(group.key) as MetricGroup
       bucket.entries.sort((a, b) => a.name.localeCompare(b.name))
       return bucket
     })
@@ -213,8 +268,8 @@ const groupMetrics = metrics => {
 
 // An unavailable server is unknown, never zero: its metrics are dropped even
 // if a malformed response carries some.
-const normalizeServer = raw => {
-  const source = raw && typeof raw === 'object' ? raw : {}
+const normalizeServer = (raw: unknown): ServerMetricsView => {
+  const source = raw && typeof raw === 'object' ? raw as Schema<'service.ServerMetrics'> : {}
   const available = source.available === true
   const metrics = available && source.metrics && typeof source.metrics === 'object' && !Array.isArray(source.metrics)
     ? source.metrics
@@ -227,7 +282,7 @@ const normalizeServer = raw => {
   }
 }
 
-const api = computed(() => {
+const api = computed<ApiMetricsView>(() => {
   const source = snapshot.value?.api
   const raw = source && typeof source === 'object' ? source : {}
   const denials = Array.isArray(raw.rate_limit_denials) ? raw.rate_limit_denials : []
@@ -258,7 +313,7 @@ const lastUpdatedText = computed(() => lastUpdated.value
   ? new Intl.DateTimeFormat(appLocale(), { timeStyle: 'medium' }).format(lastUpdated.value)
   : '')
 
-const load = async () => {
+const load = async (): Promise<void> => {
   if (inFlight) return
   inFlight = true
   loading.value = true
@@ -267,27 +322,27 @@ const load = async () => {
     snapshot.value = res?.data && typeof res.data === 'object' ? res.data : {}
     lastUpdated.value = new Date()
     error.value = ''
-  } catch (e) {
-    error.value = errorText(e)
+  } catch (caught) {
+    error.value = errorText(caught)
   } finally {
     loading.value = false
     inFlight = false
   }
 }
 
-const stopTimer = () => {
+const stopTimer = (): void => {
   if (timer !== null) {
     clearInterval(timer)
     timer = null
   }
 }
 
-const startTimer = () => {
+const startTimer = (): void => {
   stopTimer()
   timer = setInterval(load, REFRESH_MS)
 }
 
-const togglePause = () => {
+const togglePause = (): void => {
   paused.value = !paused.value
   if (paused.value) stopTimer()
   else startTimer()
