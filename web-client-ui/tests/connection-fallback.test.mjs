@@ -1,210 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inspect } from 'node:util'
-import { rolldown } from 'rolldown'
-import { makeFixture } from './webrtc-handshake-fixtures.mjs'
-import * as rendezvous from '../../api/resources/web/js/src/rendezvous.ts'
-import * as message from '../../api/resources/web/js/src/message.ts'
-import { encodeWebRtcEndpoint } from '../../api/resources/web/js/src/webrtc.ts'
+import {
+  Connection, FakePeer, FakeWebSocket, answer, directStats, fixture, flush, punchResponse,
+  removeConnectionBundle, rendezvousStart, setup, trackTimers, waitFor,
+} from './connection-test-fixtures.mjs'
 import { DIRECT_ATTEMPT_DEADLINE_MS, encodeCandidate } from '../../api/resources/web/js/src/webrtc-connect.ts'
+import { encodeWebRtcEndpoint } from '../../api/resources/web/js/src/webrtc.ts'
+import * as rendezvous from '../../api/resources/web/js/src/rendezvous.ts'
 
-const dir = mkdtempSync(join(tmpdir(), 'connection-fallback-'))
-const outfile = join(dir, 'connection.mjs')
-const bundle = await rolldown({ input: fileURLToPath(new URL('../../api/resources/web/js/src/connection.ts', import.meta.url)) })
-try { await bundle.write({ file: outfile, format: 'esm' }) }
-finally { await bundle.close() }
-globalThis.localStorage = { getItem: () => null, setItem() {} }
-globalThis.location = { protocol: 'https:', hostname: 'example.test', host: 'example.test' }
-globalThis.window = { ArrayBuffer }
-const { default: Connection } = await import(pathToFileURL(outfile).href)
-test.after(() => rmSync(dir, { recursive: true, force: true }))
-
-const flush = async (rounds = 20) => {
-  for (let i = 0; i < rounds; i++) await new Promise(resolve => setImmediate(resolve))
-}
-async function waitFor(predicate, label = 'condition') {
-  for (let i = 0; i < 500; i++) {
-    if (predicate()) return
-    await new Promise(resolve => setImmediate(resolve))
-  }
-  throw Error('timed out waiting for ' + label)
-}
-
-// Track mock timer handles so a test can assert that nothing survives close().
-function trackTimers(t) {
-  const originalSet = globalThis.setTimeout
-  const originalClear = globalThis.clearTimeout
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const mockSet = globalThis.setTimeout
-  const mockClear = globalThis.clearTimeout
-  const pending = new Set()
-  globalThis.setTimeout = (callback, delay, ...args) => {
-    const handle = mockSet(() => {
-      pending.delete(handle)
-      callback()
-    }, delay, ...args)
-    pending.add(handle)
-    return handle
-  }
-  globalThis.clearTimeout = handle => {
-    pending.delete(handle)
-    mockClear(handle)
-  }
-  t.after(() => {
-    globalThis.setTimeout = originalSet
-    globalThis.clearTimeout = originalClear
-  })
-  return pending
-}
-
-class FakeWebSocket {
-  static CONNECTING = 0
-  static OPEN = 1
-  static CLOSING = 2
-  static CLOSED = 3
-  static instances = []
-  constructor(uri) {
-    this.uri = uri
-    this.readyState = FakeWebSocket.CONNECTING
-    this.sent = []
-    this.closeCount = 0
-    FakeWebSocket.instances.push(this)
-  }
-  send(data) { this.sent.push(new Uint8Array(data)) }
-  close() {
-    this.closeCount++
-    this.readyState = FakeWebSocket.CLOSED
-  }
-  get closed() { return this.readyState === FakeWebSocket.CLOSED }
-  open() {
-    this.readyState = FakeWebSocket.OPEN
-    this.onopen?.({})
-  }
-  deliver(bytes) {
-    const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-    this.onmessage?.({ data })
-  }
-  deliverRendezvous(value) {
-    this.deliver(rendezvous.RendezvousMessage.encode(rendezvous.RendezvousMessage.fromPartial(value)).finish())
-  }
-  deliverMessage(value) {
-    this.deliver(message.Message.encode(message.Message.fromPartial(value)).finish())
-  }
-}
-globalThis.WebSocket = FakeWebSocket
-
-class FakeChannel extends EventTarget {
-  readyState = 'open'
-  bufferedAmount = 0
-  binaryType = 'blob'
-  bufferedAmountLowThreshold = 0
-  sent = []
-  listening = 0
-  addEventListener(type, ...rest) {
-    if (type === 'message') this.listening++
-    super.addEventListener(type, ...rest)
-  }
-  send(bytes) { this.sent.push(new Uint8Array(bytes)) }
-  deliver(bytes) {
-    const frame = new Uint8Array(bytes.length + 1)
-    frame.set(bytes, 1)
-    this.dispatchEvent(new MessageEvent('message', { data: frame.buffer }))
-  }
-}
-
-function directStats({ local = 'host', remote = 'srflx' } = {}) {
-  return new Map([
-    ['transport', { type: 'transport', selectedCandidatePairId: 'pair' }],
-    ['pair', { type: 'candidate-pair', localCandidateId: 'local', remoteCandidateId: 'remote' }],
-    ['local', { type: 'local-candidate', candidateType: local }],
-    ['remote', { type: 'remote-candidate', candidateType: remote }],
-  ])
-}
-
-let certificate
-class FakePeer extends EventTarget {
-  static instances = []
-  constructor(configuration = {}) {
-    super()
-    this.configuration = configuration
-    this.connectionState = 'new'
-    this.iceConnectionState = 'new'
-    this.localDescription = null
-    this.remoteDescription = null
-    this.addedCandidates = []
-    this.closes = 0
-    this.channel = new FakeChannel()
-    this.stats = directStats()
-    this.sctp = { maxMessageSize: 65536, transport: { state: 'connected', getRemoteCertificates: () => [certificate] } }
-    FakePeer.instances.push(this)
-  }
-  createDataChannel(label, options) { this.label = label; this.options = options; return this.channel }
-  async createOffer() {
-    return { type: 'offer', sdp: 'v=0\r\na=fingerprint:sha-256 11:22\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n' }
-  }
-  async setLocalDescription(description) { this.localDescription = description }
-  getConfiguration() { return this.configuration }
-  async setRemoteDescription(description) { this.remoteDescription = description }
-  async addIceCandidate(candidate) { this.addedCandidates.push(candidate) }
-  async getStats() { return this.stats }
-  connect() {
-    this.connectionState = 'connected'
-    this.iceConnectionState = 'connected'
-    this.dispatchEvent(new Event('connectionstatechange'))
-  }
-  close() {
-    if (this.connectionState === 'closed') return
-    this.closes++
-    this.connectionState = 'closed'
-    this.iceConnectionState = 'closed'
-    this.dispatchEvent(new Event('connectionstatechange'))
-  }
-  emitCandidate(candidate) { this.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate })) }
-}
-globalThis.RTCPeerConnection = FakePeer
-
-function setup(t) {
-  FakeWebSocket.instances = []
-  FakePeer.instances = []
-  const events = []
-  const c = new Connection({ emit: event => events.push(event), msgbox: (...args) => events.push(args) })
-  c._options = {}
-  c.loadVideoDecoder = () => {}
-  return { c, events }
-}
-
-const certificateBytes = Uint8Array.of(1, 2, 3, 4)
-certificate = certificateBytes.buffer
-const fingerprint = 'sha-256 ' + createHash('sha256').update(certificateBytes).digest('hex').match(/../g).join(':')
-const answer = encodeWebRtcEndpoint({ type: 'answer', sdp: 'v=0\r\ns=answer\r\n' }, 'all')
-
-async function fixture(t) {
-  const f = await makeFixture(fingerprint)
-  const rootKey = Buffer.from(f.serverKey).toString('base64')
-  const previous = globalThis.localStorage.getItem
-  globalThis.localStorage.getItem = name => (name === 'key' ? rootKey : null)
-  t.after(() => { globalThis.localStorage.getItem = previous })
-  return f
-}
-
-// Start a connection and drive the rendezvous socket to the first response.
-async function rendezvousStart(t, f, response) {
-  const { c, events } = setup(t)
-  const done = c.start('peer')
-  await waitFor(() => FakeWebSocket.instances.length === 1, 'rendezvous socket')
-  const raw = FakeWebSocket.instances[0]
-  raw.open()
-  await flush()
-  const request = rendezvous.RendezvousMessage.decode(raw.sent[0]).punch_hole_request
-  raw.deliverRendezvous(response)
-  await flush()
-  return { c, events, done, raw, request }
-}
+test.after(removeConnectionBundle)
 
 // Start a connection and stop while the rendezvous response is pending.
 async function rendezvousPending(t) {
@@ -231,11 +36,6 @@ const relayResponse = f => ({
   },
 })
 
-// A punch-only answer: no relay leg is offered alongside the direct attempt.
-const punchResponse = f => ({
-  punch_hole_response: { webrtc_sdp_answer: answer, pk: f.signedPeerKey },
-})
-
 test('a verified direct attempt wins the race over a ready relay', async t => {
   const f = await fixture(t)
   const { c, events, done, raw } = await rendezvousStart(t, f, relayResponse(f))
@@ -253,7 +53,7 @@ test('a verified direct attempt wins the race over a ready relay', async t => {
   peer.channel.deliver(f.firstMessage)
   await waitFor(() => events.some(event => event.name === 'connection_ready'), 'connection_ready')
   assert.deepEqual(events.find(event => event.name === 'connection_ready'),
-    { name: 'connection_ready', payload: { secure: true, direct: true } })
+    { name: 'connection_ready', payload: { secure: true, direct: true, route: { transport: 'direct', local: 'host', remote: 'srflx' } } })
   assert.equal(relayRaw.closed, true, 'losing relay socket is closed')
   c.close()
   await done
@@ -273,7 +73,7 @@ test('a relay ready first wins after the window and retires the direct attempt',
   t.mock.timers.tick(2500)
   await flush()
   assert.deepEqual(events.find(event => event.name === 'connection_ready'),
-    { name: 'connection_ready', payload: { secure: true, direct: false } })
+    { name: 'connection_ready', payload: { secure: true, direct: false, route: { transport: 'relay' } } })
   assert.ok(peer.closes >= 1, 'direct peer closed')
   assert.equal(raw.closed, true, 'rendezvous signaling socket closed')
   c.close()
@@ -312,7 +112,7 @@ test('a direct network failure falls back to the relay session', async t => {
   relayRaw.deliver(f.firstMessage)
   await waitFor(() => events.some(event => event.name === 'connection_ready'), 'connection_ready')
   assert.deepEqual(events.find(event => event.name === 'connection_ready'),
-    { name: 'connection_ready', payload: { secure: true, direct: false } })
+    { name: 'connection_ready', payload: { secure: true, direct: false, route: { transport: 'relay' } } })
   assert.ok(peer.closes >= 1, 'failed direct peer closed')
   c.close()
   await done
@@ -349,7 +149,7 @@ test('without a WebRTC answer the legacy relay path is unchanged', async t => {
   relayRaw.deliver(f.firstMessage)
   await waitFor(() => events.some(event => event.name === 'connection_ready'), 'connection_ready')
   assert.deepEqual(events.find(event => event.name === 'connection_ready'),
-    { name: 'connection_ready', payload: { secure: true, direct: false } })
+    { name: 'connection_ready', payload: { secure: true, direct: false, route: { transport: 'relay' } } })
   c.close()
   await done
 })
@@ -376,7 +176,7 @@ test('a punch-only answer authenticates the direct session without creating a re
   peer.channel.deliver(f.firstMessage)
   await waitFor(() => events.some(event => event.name === 'connection_ready'), 'connection_ready')
   assert.deepEqual(events.find(event => event.name === 'connection_ready'),
-    { name: 'connection_ready', payload: { secure: true, direct: true } })
+    { name: 'connection_ready', payload: { secure: true, direct: true, route: { transport: 'direct', local: 'host', remote: 'srflx' } } })
   assert.equal(FakeWebSocket.instances.length, 1, 'no relay socket for a punch-only answer')
   c.close()
   await done
@@ -497,7 +297,7 @@ test('an unauthenticated relay never wins the race while direct is pending', asy
   peer.channel.deliver(f.firstMessage)
   await waitFor(() => events.some(event => event.name === 'connection_ready'), 'connection_ready')
   assert.deepEqual(events.find(event => event.name === 'connection_ready'),
-    { name: 'connection_ready', payload: { secure: true, direct: true } })
+    { name: 'connection_ready', payload: { secure: true, direct: true, route: { transport: 'direct', local: 'host', remote: 'srflx' } } })
   c.close()
   await done
 })
@@ -539,7 +339,7 @@ test('an ICE candidate forwarded before the relay response reaches the direct at
   peer.channel.deliver(f.firstMessage)
   await waitFor(() => events.some(event => event.name === 'connection_ready'), 'connection_ready')
   assert.deepEqual(events.find(event => event.name === 'connection_ready'),
-    { name: 'connection_ready', payload: { secure: true, direct: true } })
+    { name: 'connection_ready', payload: { secure: true, direct: true, route: { transport: 'direct', local: 'host', remote: 'srflx' } } })
   c.close()
   await done
 })
@@ -603,7 +403,7 @@ test('the legacy relay keeps its non-secure fallback when no WebRTC answer was o
   await flush()
   await waitFor(() => events.some(event => event.name === 'connection_ready'), 'connection_ready')
   assert.deepEqual(events.find(event => event.name === 'connection_ready'),
-    { name: 'connection_ready', payload: { secure: false, direct: false } })
+    { name: 'connection_ready', payload: { secure: false, direct: false, route: { transport: 'relay' } } })
   c.close()
   await done
 })

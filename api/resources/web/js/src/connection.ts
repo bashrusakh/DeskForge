@@ -7,6 +7,7 @@ import { probeDecoding, buildSupportedDecoding, CODEC_PREFERENCE, WebCodecsPipel
 import { passwordHash, credentialHash, challengeResponse } from "./password";
 import type { SharedPeer, ShareCredential } from "./share";
 import { SessionSink } from "./session-sink";
+import type { ConnectionReadyPayload } from "./session-sink";
 import { toDecodePath } from "./decode-path";
 import type { NativeFrame, YuvFrame } from "./frame-sink";
 import { QualityMonitor } from "./quality-monitor";
@@ -28,10 +29,12 @@ import {
   type Attempt,
   type WebRtcOffer,
 } from "./webrtc-connect";
+import { formatTransportRoute, type TransportRoute } from "./transport-route";
+import { MAX_RECONNECT_ATTEMPTS, ReconnectBudget, reconnectDelay } from "./reconnect-budget";
 
 // What one racing transport hands to the session once selected.
 type SelectedLeg =
-  | { transport: "direct"; session: WebRtcSession }
+  | { transport: "direct"; session: WebRtcSession; route: TransportRoute }
   | { transport: "relay"; ws: Websock; secure: boolean };
 
 const PORT = 21116;
@@ -88,6 +91,17 @@ export default class Connection {
   // The offer peer until a direct attempt adopts it; close() must release it
   // even while the rendezvous response is still pending.
   private offerPeer?: WebRtcOffer;
+  // A bounded reconnect cycle after an established session loses its
+  // transport. Every retry is a new attempt (start), never a migration of the
+  // retired one.
+  private reconnectBudget = new ReconnectBudget();
+  private reconnectActive = false;
+  // Set by a failed attempt that should become a bounded retry; close()
+  // consumes it after tearing that attempt down.
+  private reconnectWanted: { error: unknown } | undefined;
+  // This Connection has authenticated a session at least once: a later leg
+  // must not select a non-secure relay after that.
+  private sessionSecure = false;
   //_cursors: { [name: number]: any };
 
   constructor(sink: SessionSink, share?: SharedPeer) {
@@ -133,15 +147,23 @@ export default class Connection {
       // socket status. That is not a peer error, so no dialog and no phase
       // flip. A genuine remote close keeps the original reporting.
       if (!this.ownsAttempt(attempt) || this.sessionAttempt === attempt) return;
+      // An established session's transport failure gets a bounded retry
+      // instead of the dialog; close() schedules it after this attempt ends.
+      if (this.requestReconnect(e)) return;
       this.msgbox(
         "error",
         "Connection Error",
-        e?.type == "close" ? "Reset by the peer" : String(e)
+        this.failureText(e)
       );
     } finally {
       // A refused, failed or completed attempt must release its socket,
       // but never the socket installed by a newer attempt.
       if (this.ownsAttempt(attempt) && this.sessionAttempt !== attempt) this.close();
+      // An attempt that ended a reconnect cycle without scheduling its next
+      // retry (e.g. a definitive punch failure) leaves nothing active.
+      if (this.reconnectActive && !this.reconnectBudget.pending && !this._peerInfo) {
+        this.reconnectActive = false;
+      }
     }
   }
 
@@ -318,7 +340,13 @@ export default class Connection {
     await this.withSession(ws, attempt, async () => {
       const secure = await this.runRelayHandshake(ws, rr, attempt, () => this.ownsAttempt(attempt, ws));
       if (!this.ownsAttempt(attempt, ws)) return;
-      await this.runSession(ws, attempt, secure, false);
+      // Once a session was authenticated, a later leg must not silently
+      // downgrade to a non-secure relay. Ordinary first connects keep the
+      // legacy fallback for older peers.
+      if (!secure && this.sessionSecure) {
+        throw new WebRtcConnectError("identity", "Relay transport is not authenticated");
+      }
+      await this.runSession(ws, attempt, secure, false, { transport: "relay" });
     });
   }
 
@@ -415,22 +443,24 @@ export default class Connection {
       const cancel = () => directAttempt.cancel();
       this.cancelRace = cancel;
       try {
-        const session = await directAttempt.promise;
+        const { session, route } = await directAttempt.promise;
         if (!this.ownsAttempt(attempt)) {
           session.close();
           return;
         }
-        await this.withSession(session, attempt, () => this.runSession(session, attempt, true, true));
+        await this.withSession(session, attempt, () => this.runSession(session, attempt, true, true, route));
       } catch (error) {
         if (!this.ownsAttempt(attempt)) return;
-        this.msgbox("error", "Connection Error", String(error));
+        if (!this.requestReconnect(error)) {
+          this.msgbox("error", "Connection Error", String(error));
+        }
       } finally {
         if (this.cancelRace === cancel) this.cancelRace = undefined;
       }
       return;
     }
     const direct: Attempt<SelectedLeg> = {
-      promise: directAttempt.promise.then(session => ({ transport: "direct" as const, session })),
+      promise: directAttempt.promise.then(({ session, route }) => ({ transport: "direct" as const, session, route })),
       cancel: () => directAttempt.cancel(),
     };
     const relayAttempt = this.startRelayAttempt(rr, attempt);
@@ -445,7 +475,9 @@ export default class Connection {
     } catch (error) {
       if (!this.ownsAttempt(attempt)) return;
       // Identity failure is terminal: never continue on the relay.
-      this.msgbox("error", "Connection Error", String(error));
+      if (!this.requestReconnect(error)) {
+        this.msgbox("error", "Connection Error", String(error));
+      }
       return;
     } finally {
       if (this.cancelRace === cancel) this.cancelRace = undefined;
@@ -456,9 +488,11 @@ export default class Connection {
       return;
     }
     if (selected.transport === "direct") {
-      await this.withSession(selected.session, attempt, () => this.runSession(selected.session, attempt, true, true));
+      await this.withSession(selected.session, attempt,
+        () => this.runSession(selected.session, attempt, true, true, selected.route));
     } else {
-      await this.withSession(selected.ws, attempt, () => this.runSession(selected.ws, attempt, selected.secure, false));
+      await this.withSession(selected.ws, attempt,
+        () => this.runSession(selected.ws, attempt, selected.secure, false, { transport: "relay" }));
     }
   }
 
@@ -511,15 +545,29 @@ export default class Connection {
       if (this.ownsAttempt(attempt, ws)) await run();
     } catch (e: any) {
       if (this.ownsAttempt(attempt, ws)) {
-        this.msgbox("error", "Connection Error", e?.type == "close" ? "Reset by the peer" : String(e));
+        if (!this.requestReconnect(e)) {
+          this.msgbox("error", "Connection Error", this.failureText(e));
+        }
       }
     } finally {
       if (this.ownsAttempt(attempt, ws)) this.close();
     }
   }
 
-  private async runSession(ws: SessionTransport, attempt: number, secure: boolean, direct: boolean) {
-    this._sink.emit({ name: "connection_ready", payload: { secure, direct } });
+  private async runSession(
+    ws: SessionTransport,
+    attempt: number,
+    secure: boolean,
+    direct: boolean,
+    route?: TransportRoute,
+  ) {
+    // The floor only rises: a later leg never selects a weaker authentication
+    // than one this Connection already completed.
+    if (secure) this.sessionSecure = true;
+    if (route) console.info("[DeskForge] transport route: " + formatTransportRoute(route));
+    const payload: ConnectionReadyPayload = { secure, direct };
+    if (route) payload.route = route;
+    this._sink.emit({ name: "connection_ready", payload });
     await this.msgLoop(ws, attempt);
   }
 
@@ -739,6 +787,15 @@ export default class Connection {
   }
 
   close() {
+    // A bounded retry set by the failed attempt is consumed here, after the
+    // teardown below, so an internal close never cancels it. Any other close
+    // (user, teardown, terminal path) ends the cycle.
+    const wanted = this.reconnectWanted;
+    this.reconnectWanted = undefined;
+    if (!wanted) {
+      this.reconnectBudget.cancel();
+      this.reconnectActive = false;
+    }
     // A pending direct/relay race owns sockets, a peer and timers of its own;
     // the attempt bump below makes both legs' liveness checks fail.
     this.cancelRace?.();
@@ -768,6 +825,7 @@ export default class Connection {
     // A reconnect starts a new session state: let it report its decode
     // path again instead of inheriting this session's logged label.
     this._decodePathLogged = false;
+    if (wanted) this.scheduleReconnect(wanted);
   }
 
   refresh() {
@@ -797,7 +855,50 @@ export default class Connection {
 
   async reconnect() {
     this.close();
+    // A manual reconnect (toolbar/Retry) starts with a fresh retry budget.
+    this.reconnectBudget.reset();
     await this.start(this._id);
+  }
+
+  private failureText(error: unknown): string {
+    const reason = error as { type?: unknown } | undefined;
+    return reason?.type == "close" ? "Reset by the peer" : String(error);
+  }
+
+  // Decides whether a failed attempt gets another bounded attempt. True means
+  // close() should schedule it after teardown; false leaves the caller to
+  // report the failure as before.
+  private requestReconnect(error: unknown): boolean {
+    if (!this.reconnectActive && !this._peerInfo) return false;
+    // Identity/security failure is terminal: never retry and never fall back
+    // to a weaker transport.
+    if (error instanceof WebRtcConnectError && error.kind === "identity") {
+      this.reconnectBudget.block();
+      this.reconnectActive = false;
+      return false;
+    }
+    if (this.reconnectBudget.blocked) return false;
+    this.reconnectWanted = { error };
+    return true;
+  }
+
+  // Runs after the failed attempt is torn down: schedules the next fresh
+  // attempt, or reports the last failure once when the budget is exhausted.
+  private scheduleReconnect(wanted: { error: unknown }): void {
+    this.reconnectActive = true;
+    const scheduled = this.reconnectBudget.schedule(() => {
+      if (!this.reconnectActive) return;
+      console.info("[DeskForge] reconnecting to " + this._id + " (attempt " +
+        this.reconnectBudget.attempts + "/" + MAX_RECONNECT_ATTEMPTS + ")");
+      void this.start(this._id);
+    });
+    if (!scheduled) {
+      this.reconnectActive = false;
+      this.msgbox("error", "Connection Error", this.failureText(wanted.error));
+      return;
+    }
+    console.info("[DeskForge] transport lost; retrying in " +
+      reconnectDelay(this.reconnectBudget.attempts) + " ms");
   }
 
   _sendLoginMessage(password: Uint8Array | undefined = undefined) {
@@ -985,6 +1086,10 @@ export default class Connection {
 
   handlePeerInfo(pi: message.PeerInfo) {
     this._peerInfo = pi;
+    // A delivered application session ends any reconnect cycle and restores
+    // the full budget for a later transport loss.
+    this.reconnectBudget.reset();
+    this.reconnectActive = false;
     if (pi.displays.length == 0) {
       this.msgbox("error", "Remote Error", "No Display");
       return;

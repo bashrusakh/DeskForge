@@ -18,6 +18,11 @@ import {
   waitForVerifiedDirect,
 } from '../../api/resources/web/js/src/webrtc-connect.ts'
 import { decodeWebRtcEndpoint, encodeWebRtcEndpoint } from '../../api/resources/web/js/src/webrtc.ts'
+import {
+  formatTransportRoute,
+  iceCandidateType,
+  routeFromSelectedPair,
+} from '../../api/resources/web/js/src/transport-route.ts'
 import { makeFixture } from './webrtc-handshake-fixtures.mjs'
 
 const OFFER_SDP = 'v=0\r\na=fingerprint:sha-256 AA:BB\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n'
@@ -270,7 +275,7 @@ test('verified direct resolves only for a connected non-relay selected pair', as
     const peer = new FakePeer()
     peer.stats = statsReport({ local, remote })
     peer.connect()
-    await waitForVerifiedDirect(peer, 1000)
+    assert.deepEqual(await waitForVerifiedDirect(peer, 1000), { transport: 'direct', local, remote })
   }
 })
 
@@ -280,7 +285,8 @@ test('verified direct rejects relayed and unknown stats', async () => {
     peer.stats = statsReport({ local, remote })
     peer.connect()
     await assert.rejects(waitForVerifiedDirect(peer, 1000),
-      error => error instanceof WebRtcConnectError && error.kind === 'network' && /relayed/.test(error.message))
+      error => error instanceof WebRtcConnectError && error.kind === 'network' &&
+        /relayed/.test(error.message) && error.message.includes(local) && error.message.includes(remote))
   }
   // A missing or incomplete snapshot is retried, so it fails at the deadline.
   const missing = new FakePeer()
@@ -296,6 +302,48 @@ test('verified direct rejects relayed and unknown stats', async () => {
   unknown.connect()
   unknown.getStats = async () => { throw new Error('stats failed') }
   await assert.rejects(waitForVerifiedDirect(unknown, 1000), /statistics/)
+})
+
+test('an unknown candidate type is retried until the deadline and never reported as direct', async t => {
+  const pending = trackTimers(t)
+  // A connected pair that never names its types proves nothing, even though
+  // the connection itself looks healthy.
+  const peer = new FakePeer()
+  peer.stats = statsReport({ remote: 'host' })
+  peer.stats.get('local').candidateType = undefined
+  peer.connect()
+  const attempt = waitForVerifiedDirect(peer, 1000)
+  await settle()
+  assert.equal(peer.connectionState, 'connected', 'the transport itself is healthy')
+  t.mock.timers.tick(1000)
+  await assert.rejects(attempt,
+    error => error instanceof WebRtcConnectError && error.kind === 'network' && /timed out/.test(error.message))
+  assert.equal(pending.size, 0, 'no timer survives the deadline')
+})
+
+test('route classification reports the actual pair and never assumes direct', () => {
+  assert.equal(iceCandidateType('host'), 'host')
+  assert.equal(iceCandidateType('srflx'), 'srflx')
+  assert.equal(iceCandidateType('prflx'), 'prflx')
+  assert.equal(iceCandidateType('relay'), 'relay')
+  for (const value of [undefined, null, '', 'unknown', 'server-reflexive']) {
+    assert.equal(iceCandidateType(value), 'unknown', String(value))
+  }
+  for (const [local, remote] of [['host', 'srflx'], ['srflx', 'prflx'], ['prflx', 'host']]) {
+    assert.deepEqual(routeFromSelectedPair(local, remote), { transport: 'direct', local, remote })
+  }
+  assert.deepEqual(routeFromSelectedPair('relay', 'host'), { transport: 'relay', local: 'relay', remote: 'host' })
+  assert.deepEqual(routeFromSelectedPair('host', 'relay'), { transport: 'relay', local: 'host', remote: 'relay' })
+  // Relay on one side stays decisive even when the other side is unknown.
+  assert.deepEqual(routeFromSelectedPair('unknown', 'relay'), { transport: 'relay', local: 'unknown', remote: 'relay' })
+  for (const [local, remote] of [['unknown', 'host'], ['host', 'unknown'], ['unknown', 'unknown']]) {
+    assert.equal(routeFromSelectedPair(local, remote), undefined)
+  }
+  assert.equal(formatTransportRoute({ transport: 'direct', local: 'host', remote: 'srflx' }),
+    'direct (local host, remote srflx)')
+  assert.equal(formatTransportRoute({ transport: 'relay' }), 'relay')
+  assert.equal(formatTransportRoute({ transport: 'relay', local: 'relay', remote: 'host' }),
+    'relay (local relay, remote host)')
 })
 
 test('verified direct retries an incomplete snapshot until the selected pair appears', async t => {
