@@ -256,8 +256,8 @@
     page: 1,
     page_size: 10,
     sort_by: "", sort_order: "",
-    time_ago: null,
-    presence: null,
+    time_ago: null as number | null,
+    presence: null as string | null,
     id: '',
     hostname: '',
   })
@@ -375,11 +375,16 @@
   ])
 
   const toExport = async () => {
-    const q = { ...listQuery }
-    q.page_size = 10000
-    q.page = 1
-    // The list serializer drops null filters, which the generated query type omits.
-    const res = await list(q as unknown as Parameters<typeof list>[0]).catch(_ => null)
+    // The list serializer drops null filters, which the generated query type
+    // omits.
+    const q = {
+      ...listQuery,
+      page_size: 10000,
+      page: 1,
+      time_ago: listQuery.time_ago ?? undefined,
+      presence: listQuery.presence ?? undefined,
+    }
+    const res = await list(q).catch(_ => null)
     const rows = csvResponseRows(res)
     if (rows !== null) {
       const data = rows.map(item => {
@@ -491,11 +496,16 @@
       ElMessage.warning(T(issue))
       return false
     }
-    if (collectionId(batchABFormData.value.collection_id) === null) {
+    const collection = collectionId(batchABFormData.value.collection_id)
+    if (collection === null) {
       ElMessage.warning(T('ParamRequired', { param: T('AddressBook') }))
       return false
     }
-    const res = await batchCreateFromPeers(batchABFormData.value as unknown as Parameters<typeof batchCreateFromPeers>[0]).catch(_ => false)
+    const res = await batchCreateFromPeers({
+      ...batchABFormData.value,
+      collection_id: collection,
+      user_id: batchABFormData.value.user_id ?? undefined,
+    }).catch(_ => false)
     if (res) {
       ElMessage.success(T('OperationSuccess'))
       batchABFormVisible.value = false

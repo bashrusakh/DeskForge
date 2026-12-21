@@ -28,6 +28,44 @@ export function createContactDraft (): ContactDraft {
   }
 }
 
+const text = (value: unknown): string => typeof value === 'string' ? value : ''
+const flag = (value: unknown): boolean => value === true
+const count = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : 0
+const optionalId = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null
+const textList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+const idList = (value: unknown): number[] =>
+  Array.isArray(value) ? value.filter((item): item is number => typeof item === 'number') : []
+
+// Hydrate the editable draft from one address-book row. The response view is
+// typed field by field so a missing or malformed value falls back to the draft
+// default instead of entering the form as an unknown; stored credentials are
+// never part of a row view and stay empty for the user to re-enter.
+export function contactDraftFromRow (row: Record<string, unknown>): ContactDraft {
+  return {
+    row_id: count(row.row_id),
+    alias: text(row.alias),
+    forceAlwaysRelay: flag(row.forceAlwaysRelay),
+    hash: '',
+    hostname: text(row.hostname),
+    id: text(row.id),
+    loginName: text(row.loginName),
+    online: flag(row.online),
+    password: '',
+    platform: text(row.platform),
+    rdpPort: text(row.rdpPort),
+    rdpUsername: text(row.rdpUsername),
+    sameServer: flag(row.sameServer),
+    tags: textList(row.tags),
+    user_id: optionalId(row.user_id),
+    user_ids: idList(row.user_ids),
+    username: text(row.username),
+    collection_id: optionalId(row.collection_id),
+  }
+}
+
 export interface PeerIdentity {
   os?: unknown
   id?: unknown

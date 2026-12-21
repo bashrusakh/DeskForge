@@ -1161,9 +1161,7 @@ export default defineComponent({
         }
       }
       try {
-        const fd = new FormData()
-        fd.append('file', file)
-        const res = await uploadFile(fd)
+        const res = await uploadFile(file)
         const data = res?.data as { url?: string } | undefined
         if (data?.url) {
           form[field] = data.url

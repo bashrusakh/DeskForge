@@ -8,14 +8,18 @@ import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
 import { isValidAccountPassword, buildCreateAccountPayload } from './accountActions.ts'
 import { accountFormSnapshot, userListRouteQuery } from './accountFormContext.ts'
 
+type AccountStatus = Parameters<typeof update>[0]['status']
+
 export interface AccountFormState extends Record<string, unknown> {
+  id?: number
+  avatar?: string
   username: string
   email: string
   nickname: string
   remark: string
   group_id: number | null
   is_admin: boolean
-  status: number
+  status: AccountStatus
   password: string
   confirmPassword: string
   withoutLocalPassword: boolean
@@ -50,10 +54,17 @@ export function useGetDetail (id: number) {
       if (res?.code !== 0 || res.data?.id !== id) return
       item.value = { ...res.data }
       form.value = {
-        ...res.data,
+        ...defaultForm(),
+        id: res.data.id,
+        avatar: res.data.avatar,
+        username: res.data.username ?? '',
+        email: res.data.email ?? '',
+        nickname: res.data.nickname ?? '',
+        remark: res.data.remark ?? '',
+        group_id: res.data.group_id ?? null,
         is_admin: !!res.data.is_admin,
         status: res.data.status === ENABLE_STATUS ? ENABLE_STATUS : DISABLE_STATUS,
-      } as AccountFormState
+      }
       markClean()
       ready.value = true
     } finally {
@@ -137,15 +148,41 @@ export function useSubmit (
   // `res.message` toast and rejects the promise,
   // turning `res` into `false` here. Returning false is enough — adding
   // another `OperationFailed` toast would duplicate the real error.
+  // The form keeps an unselected group as null for the select; the API
+  // requires a selected group and its own status codes.
+  const accountBody = (form: AccountFormState): Parameters<typeof update>[0] | null => {
+    if (form.group_id === null) return null
+    return {
+      id: form.id,
+      avatar: form.avatar,
+      username: form.username,
+      email: form.email,
+      nickname: form.nickname,
+      remark: form.remark,
+      group_id: form.group_id,
+      is_admin: form.is_admin,
+      status: form.status,
+    }
+  }
+
   const submitCreate = async () => {
-    const payload = buildCreateAccountPayload(form.value)
+    const account = accountBody(form.value)
+    if (!account) return false
+    const payload = buildCreateAccountPayload({
+      ...account,
+      password: form.value.password,
+      confirmPassword: form.value.confirmPassword,
+      withoutLocalPassword: form.value.withoutLocalPassword,
+    })
     if (!payload) return false
-    const res = await create(payload as unknown as Parameters<typeof create>[0]).catch(() => null)
+    const res = await create(payload).catch(() => null)
     return !!res && res.code === 0
   }
 
   const submitUpdate = async () => {
-    const res = await update(form.value as unknown as Parameters<typeof update>[0]).catch(() => null)
+    const account = accountBody(form.value)
+    if (!account) return false
+    const res = await update(account).catch(() => null)
     return !!res && res.code === 0
   }
   const submitFunc = id > 0 ? submitUpdate : submitCreate

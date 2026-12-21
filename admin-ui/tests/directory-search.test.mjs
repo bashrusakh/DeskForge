@@ -29,7 +29,7 @@ test('device and group filters are sent through the paginated list query', () =>
   assert.match(groupField(peer), /valueOnClear: null/)
   assert.match(groupField(peer), /\{ value: 0, label: T\('UngroupedDevices'\) \}/)
   assert.match(peer, /\{ key: 'alias', label: T\('Alias'\)/)
-  assert.match(peer, /group_id: null,/)
+  assert.match(peer, /group_id: null/)
   for (const path of ['group/index.vue','group/deviceGroupList.vue']) {
     const text = src(path)
     assert.match(text, /<filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery"/)

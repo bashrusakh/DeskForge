@@ -156,9 +156,20 @@ type LoginLogDeleteBody = operations['AdminLoginLogDelete']['requestBody']['cont
 type LoginLogIds = operations['AdminLoginLogBatchDelete']['requestBody']['content']['application/json']
 type FileUploadBody = NonNullable<operations['AdminFileUpload']['requestBody']>['content']['multipart/form-data']
 
-export const uploadFile = (formData: FormData) =>
+// openapi-typescript models a multipart body as its field object, so the
+// binary `file` part is typed as string. The browser sends a FormData body and
+// openapi-fetch passes it through unchanged; carrying the part metadata on that
+// FormData satisfies the generated body type without changing the request or
+// asserting a value the runtime does not have.
+const fileUploadBody = (file: File): FileUploadBody => {
+  const formData = new FormData()
+  formData.append('file', file)
+  return Object.assign(formData, { file: file.name })
+}
+
+export const uploadFile = (file: File) =>
   adminRequest(signal => adminApi.POST('/admin/file/upload', {
-    body: formData as unknown as FileUploadBody,
+    body: fileUploadBody(file),
     signal,
   }), { skipErrorMessage: true })
 

@@ -48,11 +48,14 @@ export interface ListResponse<T> {
 export type LatestListLoader = (() => Promise<void>) & { reset: () => void }
 
 // A late response may neither overwrite newer rows nor change loading state.
+// Without a normalizer the loader stores the fetched rows; with one it stores
+// the normalized rows. The list therefore holds either shape, and the state
+// object's declared row type is the display type the caller reads back.
 export function createLatestListLoader<T, R = T> (
   query: Record<string, unknown>,
-  state: ListState<R>,
+  state: { list: R[] | NoInfer<T>[]; total: number; loading: boolean; refreshing?: boolean; error: boolean },
   fetchList: (params: Record<string, unknown>) => Promise<ListResponse<T>>,
-  normalize: (rows: T[]) => R[] | Promise<R[]> = rows => rows as unknown as R[],
+  normalize?: (rows: T[]) => R[] | Promise<R[]>,
   onLoaded: (data: ListData<T>) => void = () => {},
 ): LatestListLoader {
   let generation = 0
@@ -77,7 +80,7 @@ export function createLatestListLoader<T, R = T> (
       const rows = res.data.list ?? []
       const offset = (Math.max(1, Number(params.page) || 1) - 1) * (Number(params.page_size) || 10)
       if (!Array.isArray(rows) || (res.data.total > offset && res.data.list == null)) throw new Error('Invalid list rows')
-      const normalized = await normalize(rows)
+      const normalized = normalize ? await normalize(rows) : rows
       if (current !== generation) return
       onLoaded(res.data)
       state.list = normalized

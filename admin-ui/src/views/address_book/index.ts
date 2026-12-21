@@ -8,7 +8,7 @@ import { useRepositories as useCollectionRepositories } from '@/views/address_bo
 import { useRepositories as useTagRepositories } from '@/views/tag/index'
 import { peerSimpleData as simpleData } from '@/api/client'
 import { normalizeDeviceId } from '@/utils/deviceConnection.ts'
-import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials, type ContactDraft, type PeerIdentity } from './contactDraft.ts'
+import { createContactDraft, contactDraftFromRow, contactDraftFromPeer, contactCredentialScope, clearContactCredentials, type ContactDraft, type PeerIdentity } from './contactDraft.ts'
 import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from './contactDirectoryScope.ts'
 
 const apis = {
@@ -146,10 +146,7 @@ export function useRepositories (api_type: AddressBookScope = 'my') {
     originalScope.value = contactCredentialScope(row)
     formVisible.value = true
     //将row中的数据赋值给formData
-    const target = formData as unknown as Record<string, unknown>
-    Object.keys(formData).forEach(key => {
-      target[key] = key === 'hash' || key === 'password' ? '' : row[key]
-    })
+    Object.assign(formData, contactDraftFromRow(row))
     collectionListQueryForUpdate.user_id = ownerId(row.user_id)
     tagListQuery.user_id = ownerId(row.user_id)
     tagListQuery.collection_id = collectionId(row.collection_id)

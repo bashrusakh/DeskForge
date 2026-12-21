@@ -128,7 +128,14 @@
     submitting.value = true
     emits('busy', true)
     try {
-      const res = await batchCreate({ ...ABFormData, user_ids: [...ABFormData.user_ids], tags: [...ABFormData.tags] } as unknown as Parameters<typeof batchCreate>[0]).catch(() => null)
+      const payload = {
+        ...ABFormData,
+        user_ids: [...ABFormData.user_ids],
+        tags: [...ABFormData.tags],
+        user_id: ABFormData.user_id ?? undefined,
+        collection_id: ABFormData.collection_id ?? undefined,
+      }
+      const res = await batchCreate(payload).catch(() => null)
       if (res?.code === 0) {
         const { created, skipped, failed } = (res.data || {}) as { created?: number; skipped?: number; failed?: number }
         if (![created, skipped, failed].every(Number.isInteger)) {

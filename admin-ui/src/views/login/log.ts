@@ -83,10 +83,15 @@ export function useRepositories (api_type: LoginLogScope = 'my') {
     if (api_type !== 'admin') {
       return false
     }
-    const q = { ...listQuery }
-    q.page_size = 1000000
-    q.page = 1
-    const res = await admin_list(q as unknown as Parameters<typeof admin_list>[0]).catch(() => null)
+    const q = {
+      ...listQuery,
+      page_size: 1000000,
+      page: 1,
+      // The list serializer drops null filters, which the generated query
+      // type omits.
+      user_id: listQuery.user_id ?? undefined,
+    }
+    const res = await admin_list(q).catch(() => null)
     const rows = csvResponseRows(res)
     if (rows !== null && res) downloadCsvRows(rows, 'loginLog.csv', res.data!.total)
   }

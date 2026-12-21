@@ -532,13 +532,13 @@
     page: 1,
     page_size: 10,
     sort_by: "", sort_order: "",
-    time_ago: null,
-    presence: null,
-    match_state: null,
+    time_ago: null as number | null,
+    presence: null as string | null,
+    match_state: null as number | null,
     id: '',
     hostname: '',
     alias: '',
-    group_id: null,
+    group_id: null as number | null,
     username: '',
     ip: '',
   })
@@ -717,13 +717,22 @@
     // responsive if pagination is misbehaving server-side.
     const PAGE_SIZE = 1000
     const MAX_ROWS = 100000
-    const q = { ...listQuery, page_size: PAGE_SIZE, page: 1 }
+    // The list serializer drops null filters, which the generated query type
+    // omits.
+    const q = {
+      ...listQuery,
+      page_size: PAGE_SIZE,
+      page: 1,
+      time_ago: listQuery.time_ago ?? undefined,
+      presence: listQuery.presence ?? undefined,
+      match_state: listQuery.match_state ?? undefined,
+      group_id: listQuery.group_id ?? undefined,
+    }
     const all = []
     let truncated = false
     let pageFailed = false
     while (all.length < MAX_ROWS) {
-      // The list serializer drops null filters, which the generated query type omits.
-      const res = await list(q as unknown as Parameters<typeof list>[0]).catch(_ => null)
+      const res = await list(q).catch(_ => null)
       if (res?.code === 0 && res.data?.total === 0 && res.data.list == null) break
       if (res?.code !== 0 || !res.data || !Array.isArray(res.data.list)) {
         pageFailed = true

@@ -4,8 +4,6 @@ export interface AccountRow {
   [key: string]: unknown
 }
 
-export type AccountForm = Record<string, unknown>
-
 export interface StatusUpdate {
   id?: number
   status: unknown
@@ -35,7 +33,7 @@ export async function requestStatusChange (
 }
 
 // Match the current API's 4–32 character constraint and bcrypt's byte limit.
-export function isValidAccountPassword (value: unknown): boolean {
+export function isValidAccountPassword (value: unknown): value is string {
   if (typeof value !== 'string') return false
   const length = Array.from(value).length
   return length >= 4 && length <= 32 && new TextEncoder().encode(value).length <= 72
@@ -47,16 +45,18 @@ export function canManageAccount (row: unknown, currentId: number): boolean {
   return typeof id === 'number' && Number.isSafeInteger(id) && currentId > 0 && id > 0 && id !== currentId
 }
 
-export interface AccountFormInput {
+export interface AccountFormInput extends Record<string, unknown> {
   password?: unknown
   confirmPassword?: unknown
   withoutLocalPassword?: unknown
-  [key: string]: unknown
 }
+
+export type AccountPayload<T extends AccountFormInput> =
+  Omit<T, 'password' | 'confirmPassword' | 'withoutLocalPassword'> & { password?: string }
 
 // Only the creation request carries a local password. Never send the confirmation
 // field or an old password after the administrator chooses passwordless provisioning.
-export function buildCreateAccountPayload (form: AccountFormInput): AccountForm | null {
+export function buildCreateAccountPayload<T extends AccountFormInput> (form: T): AccountPayload<T> | null {
   const { password, confirmPassword, withoutLocalPassword, ...account } = form
   if (withoutLocalPassword === true) return account
   if (!isValidAccountPassword(password) || password !== confirmPassword) return null

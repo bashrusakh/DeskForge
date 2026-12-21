@@ -10,15 +10,24 @@ export interface SidebarRoute {
   children?: SidebarRoute[]
 }
 
+// A router record is a menu entry only when it carries the presentation shape
+// the sidebar reads: a string name, string title/icon, boolean hide and
+// recursively valid children. Redirect-only and catch-all records are not menu
+// entries. The check narrows the union of router record shapes without
+// rebuilding the already authorized route objects.
+const isSidebarRoute = (route: RouteRecordRaw): route is RouteRecordRaw & SidebarRoute =>
+  typeof route.name === 'string' &&
+  (route.meta?.title === undefined || typeof route.meta.title === 'string') &&
+  (route.meta?.icon === undefined || typeof route.meta.icon === 'string') &&
+  (route.meta?.hide === undefined || typeof route.meta.hide === 'boolean') &&
+  (route.children === undefined || route.children.every(isSidebarRoute))
+
 // A presentation-only projection of the already authorized route tree.
 // Route registration, URLs, names and server authorization are unchanged.
 export function buildSidebarRoutes (routeRecords: RouteRecordRaw[]): SidebarRoute[] {
-  // The menu only reads name, path, meta and children; normalizing the union
-  // of router record shapes to this projection changes no runtime object.
-  const routes = routeRecords as unknown as SidebarRoute[]
+  const routes = routeRecords.filter(isSidebarRoute)
   const visible = (route: SidebarRoute) => !route.meta?.hide
-  const named = routes.filter((route): route is SidebarRoute & { name: string } => typeof route.name === 'string')
-  const roots = new Map(named.map(route => [route.name, route]))
+  const roots = new Map(routes.map(route => [route.name, route]))
   const childrenOf = (name: string) => (roots.get(name)?.children || []).filter(visible)
   const accountRoutes = new Set(['MyInfo', 'MyLoginLog'])
   const find = (root: string, name: string) => childrenOf(root).find(route => route.name === name)
@@ -69,7 +78,7 @@ const containsRoute = (route: SidebarRoute | null | undefined, activeName: strin
 
 export function findSidebarContext (routeRecords: RouteRecordRaw[], activeName?: string): string {
   if (!activeName || !Array.isArray(routeRecords)) return ''
-  const routes = routeRecords as unknown as SidebarRoute[]
+  const routes = routeRecords.filter(isSidebarRoute)
   for (const entry of buildSidebarRoutes(routeRecords)) {
     if (containsRoute(entry, activeName)) return entry.meta?.title || ''
   }

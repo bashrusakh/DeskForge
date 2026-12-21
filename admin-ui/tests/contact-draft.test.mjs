@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from '../src/views/address_book/contactDraft.ts'
+import { createContactDraft, contactDraftFromRow, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from '../src/views/address_book/contactDraft.ts'
 
 test('add from peer never inherits previous draft or edit state', () => {
   const form = contactDraftFromPeer({ id: 'one', username: 'operator', hostname: 'host', os: 'Windows 11' })
@@ -17,6 +17,21 @@ test('draft collections and tags are independent arrays', () => {
   a.user_ids.push(1)
   assert.deepEqual(b.tags, [])
   assert.deepEqual(b.user_ids, [])
+})
+
+test('row hydration keeps typed metadata and never inherits stored credentials', () => {
+  const draft = contactDraftFromRow({
+    row_id: 3, id: 'peer', username: 'operator', hostname: 'host', alias: 'alias',
+    platform: 'Linux', tags: ['one', 2], user_id: 7, collection_id: 0,
+    online: true, forceAlwaysRelay: true, hash: 'stored', password: 'stored',
+  })
+  assert.deepEqual(draft, {
+    ...createContactDraft(), row_id: 3, id: 'peer', username: 'operator',
+    hostname: 'host', alias: 'alias', platform: 'Linux', tags: ['one'],
+    user_id: 7, collection_id: 0, online: true, forceAlwaysRelay: true,
+  })
+  assert.equal(draft.hash, '')
+  assert.equal(draft.password, '')
 })
 
 test('contact credentials are bound to device, owner and collection, not metadata', () => {
