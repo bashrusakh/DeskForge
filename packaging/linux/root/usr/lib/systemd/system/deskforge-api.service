@@ -45,6 +45,9 @@ RestrictRealtime=yes
 RestrictNamespaces=yes
 LockPersonality=yes
 RemoveIPC=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# AF_NETLINK: Go's net.Interfaces() (used for server address configuration)
+# opens a netlink socket. hbbs/hbbr run without it: their tested lifecycle
+# did not need netlink, so they keep the narrower set.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 SystemCallArchitectures=native
 ReadWritePaths=/app/data /app/resources/public/upload /rdgen-data /run/deskforge

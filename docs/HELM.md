@@ -90,6 +90,11 @@ helm upgrade deskforge charts/deskforge -n deskforge \
   --set native.service.nodePorts.relay=30017
 ```
 
+In NodePort mode `nodePorts.id` is required. hbbs's port model is NAT = ID - 1
+and the UDP ID socket shares the TCP ID port number, so the chart derives
+NAT=30015 and UDP=30016 from `id=30016`. Explicit `nat`/`idUdp` values are
+accepted only when they match; inconsistent combinations are rejected.
+
 Set `api.trustedProxies` to the Ingress controller's actual Pod/Node CIDR so
 rate limits and audit logs see client IPs instead of the proxy address (for
 example `--set api.trustedProxies=10.244.0.0/16`; use your cluster's CIDR, not
@@ -164,9 +169,13 @@ holds logs and ACME certificates. See
 | API Service ports | `21114` | `80` and `443` |
 | Ingress | allowed | rejected (`ingress.enabled` must be false) |
 | Certificates | your Ingress / cert-manager | Let's Encrypt, stored in `/app/data/acme` |
+| API Service type | any | `LoadBalancer` by default; `NodePort` is rejected |
 
 Built-in TLS needs a bare public DNS name, TCP 80/443 reachable from the
-internet, and the API Service LoadBalancer address as the DNS target:
+internet, and the API Service LoadBalancer address as the DNS target.
+`tls.mode=builtin` with `api.service.type=NodePort` is rejected: ACME HTTP-01
+cannot complete without an external mapping of ports 80/443. Use the default
+LoadBalancer, or terminate TLS at an Ingress (`tls.mode=ingress`).
 
 ```sh
 helm install deskforge charts/deskforge -n deskforge \
@@ -258,7 +267,7 @@ Defaults from [`values.yaml`](../charts/deskforge/values.yaml). Use
 | `api.trustedProxies` | `""` | `RUSTDESK_API_GIN_TRUST_PROXY`; set the Ingress CIDR behind a proxy |
 | `api.requireAdminMfa` | `true` | `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA`; matches fresh installs |
 | `api.loggerPath` | `/app/data/log/api.log` | API log file on the `/app/data` volume |
-| `api.service.type` | `""` | ClusterIP in ingress mode, LoadBalancer in builtin |
+| `api.service.type` | `""` | ClusterIP in ingress mode, LoadBalancer in builtin; NodePort rejected in builtin |
 | `api.service.annotations` | `{}` | |
 | `api.service.nodePorts.{api,http,https}` | `""` | Only with NodePort/LoadBalancer |
 | `native.trustedProxies` | `127.0.0.1` | `TRUSTED_PROXIES` for hbbs/hbbr |
@@ -266,7 +275,7 @@ Defaults from [`values.yaml`](../charts/deskforge/values.yaml). Use
 | `native.service.loadBalancerIP` | `""` | Also announced for type LoadBalancer |
 | `native.service.externalAddress` | `""` | Announced host; required for NodePort |
 | `native.service.websocketPorts` | `false` | Publish 21118/21119 |
-| `native.service.nodePorts.*` | `""` | Announced as the port in NodePort mode |
+| `native.service.nodePorts.*` | `""` | NodePort mode requires `id`; `nat` = `id - 1` and `idUdp` = `id` are derived |
 
 ### Database and secrets
 
@@ -394,7 +403,7 @@ kubectl -n deskforge delete secret <application-secret> # same, for the keys
 | Pod `Pending` | PVC events: missing StorageClass or no provisioner |
 | `CreateContainerConfigError` | Missing `deskforge-secrets` or DB Secret/keys |
 | CrashLoopBackOff | `kubectl logs deploy/deskforge -c deskforge`: keypair, DB or config-init error |
-| Admin page unreachable | API Service/Ingress wiring. Ingress mode: `kubectl port-forward svc/deskforge-api 21114:21114`. Builtin mode: `kubectl port-forward svc/deskforge-api 8443:443` and open `https://127.0.0.1:8443/admin/` (accept the certificate warning) |
+| Admin page unreachable | API Service/Ingress wiring. Ingress mode: `kubectl port-forward svc/deskforge-api 21114:21114` and open `http://127.0.0.1:21114/admin/`. Builtin mode: `kubectl port-forward svc/deskforge-api 8443:443` then `curl -k --connect-to <tls.domain>:443:127.0.0.1:8443 https://<tls.domain>/admin/` (autocert rejects any other SNI; a browser needs `<tls.domain>` mapped to 127.0.0.1 and `https://<tls.domain>:8443/admin/`) |
 | Native clients cannot connect | Ingress cannot carry TCP/UDP; check the native Service external address, firewall and UDP 21116 |
 | Certificate not issued | DNS points at the API LoadBalancer, TCP 80/443 reachable, API logs show ACME errors |
 | Web client WebSocket fails | Ingress controller must allow WebSocket upgrades; the gateway path is `/ws/id`, `/ws/relay` |

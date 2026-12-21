@@ -135,6 +135,9 @@ jobs:
           (cd web-client-ui && bun install --frozen-lockfile --ignore-scripts)
           (cd api/resources/web/js && bun install --frozen-lockfile --ignore-scripts)
           (cd web-client-ui && bun run build)
+          # The built UI is the only runtime output. The shared sources'
+          # node_modules are dev dependencies and must never enter a package.
+          rm -rf api/resources/web/js/node_modules
       - name: Assemble release tree
         run: |
           set -eu

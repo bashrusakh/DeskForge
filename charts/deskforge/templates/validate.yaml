@@ -48,11 +48,20 @@ renders no resources.
 {{- fail "endpoints.idServer and endpoints.relayServer are host[:port] values, not URLs" }}
 {{- end }}
 {{- if eq .Values.native.service.type "NodePort" }}
+{{- if not .Values.native.service.nodePorts.id }}
+{{- fail "native.service.type=NodePort requires native.service.nodePorts.id: hbbs uses NAT = ID - 1 and the same port number for TCP and UDP" }}
+{{- end }}
+{{- if le (int .Values.native.service.nodePorts.id) 1 }}
+{{- fail "native.service.nodePorts.id must be greater than 1 so the NAT port can be id - 1" }}
+{{- end }}
+{{- if and .Values.native.service.nodePorts.nat (ne (int .Values.native.service.nodePorts.nat) (sub (int .Values.native.service.nodePorts.id) 1)) }}
+{{- fail "native.service.nodePorts.nat must equal nodePorts.id - 1 (hbbs NAT test port)" }}
+{{- end }}
+{{- if and .Values.native.service.nodePorts.idUdp (ne (int .Values.native.service.nodePorts.idUdp) (int .Values.native.service.nodePorts.id)) }}
+{{- fail "native.service.nodePorts.idUdp must equal nodePorts.id (hbbs uses one port number for TCP and UDP)" }}
+{{- end }}
 {{- if and (not .Values.endpoints.idServer) (not .Values.native.service.externalAddress) }}
 {{- fail "native.service.type=NodePort requires native.service.externalAddress (a node address) or endpoints.idServer" }}
-{{- end }}
-{{- if and (not .Values.endpoints.idServer) (not .Values.native.service.nodePorts.id) }}
-{{- fail "native.service.type=NodePort requires native.service.nodePorts.id or endpoints.idServer" }}
 {{- end }}
 {{- if and (not .Values.endpoints.relayServer) (not .Values.native.service.externalAddress) }}
 {{- fail "native.service.type=NodePort requires native.service.externalAddress (a node address) or endpoints.relayServer" }}
@@ -60,6 +69,9 @@ renders no resources.
 {{- if and (not .Values.endpoints.relayServer) (not .Values.native.service.nodePorts.relay) }}
 {{- fail "native.service.type=NodePort requires native.service.nodePorts.relay or endpoints.relayServer" }}
 {{- end }}
+{{- end }}
+{{- if and (eq .Values.tls.mode "builtin") (eq .Values.api.service.type "NodePort") }}
+{{- fail "tls.mode=builtin cannot use api.service.type=NodePort: ACME HTTP-01 requires ports 80/443 to be reachable; use the default LoadBalancer or terminate TLS at an Ingress (tls.mode=ingress)" }}
 {{- end }}
 {{- if lt (int .Values.terminationGracePeriodSeconds) 40 }}
 {{- fail "terminationGracePeriodSeconds must be at least 40 (API drain plus s6 shutdown)" }}

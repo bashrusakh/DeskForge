@@ -205,6 +205,31 @@ required_paths() {
     if [ -e "$root/etc/deskforge/deskforge.env" ]; then
         die "package must not ship /etc/deskforge/deskforge.env (generated on first install)"
     fi
+
+    # No development-only trees (web client dependencies, caches, VCS data).
+    dev_tree=$(find "$root" -type d \
+        \( -name node_modules -o -name .bun -o -name __pycache__ -o -name .git \) \
+        -print -quit 2>/dev/null || true)
+    [ -z "$dev_tree" ] || die "package contains a development-only tree: $dev_tree"
+}
+
+check_unit_contract() {
+    root=$1
+    unit_dir=$root/usr/lib/systemd/system
+    # Go's net.Interfaces() opens an AF_NETLINK socket; without it
+    # /admin/config/server_addresses fails on packaged installs.
+    grep -Eq '^RestrictAddressFamilies=.*AF_NETLINK' "$unit_dir/deskforge-api.service" ||
+        die "deskforge-api.service does not allow AF_NETLINK"
+    # The init service may migrate an external MySQL/PostgreSQL database.
+    grep -Eq '^Wants=.*network-online.target' "$unit_dir/deskforge-init.service" ||
+        die "deskforge-init.service does not want network-online.target"
+    grep -Eq '^After=.*network-online.target' "$unit_dir/deskforge-init.service" ||
+        die "deskforge-init.service does not order after network-online.target"
+    # A shared RuntimeDirectory would let one service stop delete another's
+    # runtime state (/run/deskforge is owned by tmpfiles.d).
+    if grep -rq '^RuntimeDirectory=' "$unit_dir"; then
+        die "units must not declare RuntimeDirectory (tmpfiles.d owns /run/deskforge)"
+    fi
 }
 
 check_deb() {
@@ -212,6 +237,7 @@ check_deb() {
     extract_deb "$deb" "$root"
     required_paths "$root"
     check_glibc_baseline "$root"
+    check_unit_contract "$root"
 
     control=$root/DEBIAN/control
     [ -f "$control" ] || die "missing DEBIAN/control"
@@ -248,6 +274,7 @@ check_rpm() {
     extract_rpm "$rpm" "$root"
     required_paths "$root"
     check_glibc_baseline "$root"
+    check_unit_contract "$root"
 
     command -v rpm >/dev/null 2>&1 || die "rpm is required to inspect $rpm"
     name=$(rpm -qp --qf '%{NAME}' "$rpm")

@@ -69,6 +69,16 @@ assert_relay() {
         fail "$(basename "$file"): RELAY is not $expected"
 }
 
+assert_node_port() {
+    local file="$1" port_name="$2" expected="$3" actual
+    actual="$(awk -v want="$port_name" '
+        $1 == "-" && $2 == "name:" { current = $3 }
+        current == want && $1 == "nodePort:" { print $2 }
+    ' "$file")"
+    [ "$actual" = "$expected" ] ||
+        fail "$(basename "$file"): $port_name nodePort is ${actual:-<missing>}, want $expected"
+}
+
 echo "== helm lint"
 "$HELM" lint "$CHART"
 
@@ -146,6 +156,11 @@ render native-nodeport \
     --set native.service.nodePorts.relay=30017
 assert_contains "$TMP/native-nodeport.yaml" 'value: "203.0.113.10:30016"'
 assert_relay "$TMP/native-nodeport.yaml" '"203.0.113.10:30017"'
+# hbbs port model: NAT = ID - 1 and UDP ID shares the ID nodePort.
+assert_node_port "$TMP/native-nodeport.yaml" nat 30015
+assert_node_port "$TMP/native-nodeport.yaml" id 30016
+assert_node_port "$TMP/native-nodeport.yaml" id-udp 30016
+assert_node_port "$TMP/native-nodeport.yaml" relay 30017
 
 echo "== external PostgreSQL, persistence off"
 render postgres \
@@ -215,7 +230,20 @@ expect_render_failure invalid-native-type --set native.service.type=ExternalName
 assert_contains "$TMP/invalid-native-type.err" 'native.service.type must be'
 expect_render_failure nodeport-without-ports \
     --set native.service.type=NodePort --set native.service.externalAddress=203.0.113.10
-assert_contains "$TMP/nodeport-without-ports.err" 'nodePorts.id or endpoints.idServer'
+assert_contains "$TMP/nodeport-without-ports.err" 'nodePorts.id'
+expect_render_failure nodeport-inconsistent-nat \
+    --set native.service.type=NodePort --set native.service.externalAddress=203.0.113.10 \
+    --set native.service.nodePorts.id=30016 --set native.service.nodePorts.relay=30017 \
+    --set native.service.nodePorts.nat=30100
+assert_contains "$TMP/nodeport-inconsistent-nat.err" 'nodePorts.nat must equal nodePorts.id - 1'
+expect_render_failure nodeport-inconsistent-udp \
+    --set native.service.type=NodePort --set native.service.externalAddress=203.0.113.10 \
+    --set native.service.nodePorts.id=30016 --set native.service.nodePorts.relay=30017 \
+    --set native.service.nodePorts.idUdp=30100
+assert_contains "$TMP/nodeport-inconsistent-udp.err" 'nodePorts.idUdp must equal nodePorts.id'
+expect_render_failure builtin-nodeport \
+    --set tls.mode=builtin --set tls.domain=desk.example.org --set api.service.type=NodePort
+assert_contains "$TMP/builtin-nodeport.err" 'cannot use api.service.type=NodePort'
 expect_render_failure native-address-url --set native.service.externalAddress=https://native.example.org
 assert_contains "$TMP/native-address-url.err" 'must be a host or IP'
 expect_render_failure ingress-pathless \

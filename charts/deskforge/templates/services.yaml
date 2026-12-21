@@ -4,6 +4,17 @@ mode exposes 80/443 because the API terminates TLS itself.
 */}}
 {{- $apiType := include "deskforge.apiServiceType" . }}
 {{- $nativeType := .Values.native.service.type }}
+{{- /*
+hbbs's port model: NAT = ID - 1 and the UDP ID socket shares the ID number.
+In NodePort mode derive the missing values so the published ports stay
+consistent (validate.yaml rejects explicit contradictions).
+*/}}
+{{- $natNodePort := .Values.native.service.nodePorts.nat }}
+{{- $idUdpNodePort := .Values.native.service.nodePorts.idUdp }}
+{{- if and (eq $nativeType "NodePort") .Values.native.service.nodePorts.id }}
+{{- $natNodePort = default (sub (int .Values.native.service.nodePorts.id) 1) $natNodePort }}
+{{- $idUdpNodePort = default .Values.native.service.nodePorts.id $idUdpNodePort }}
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -103,7 +114,7 @@ spec:
       targetPort: nat
       protocol: TCP
       {{- if has $nativeType (list "LoadBalancer" "NodePort") }}
-      {{- with .Values.native.service.nodePorts.nat }}
+      {{- with $natNodePort }}
       nodePort: {{ . | int }}
       {{- end }}
       {{- end }}
@@ -121,7 +132,7 @@ spec:
       targetPort: id-udp
       protocol: UDP
       {{- if has $nativeType (list "LoadBalancer" "NodePort") }}
-      {{- with .Values.native.service.nodePorts.idUdp }}
+      {{- with $idUdpNodePort }}
       nodePort: {{ . | int }}
       {{- end }}
       {{- end }}

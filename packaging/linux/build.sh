@@ -117,6 +117,14 @@ for format in $formats; do
     [ "$format" = deb ] || [ "$format" = rpm ] || die "unsupported format: $format"
 done
 
+# Dev dependency trees are not runtime resources. Refuse them here as well as
+# in CI so a local assembly cannot silently produce a huge package.
+for dev_tree in node_modules .bun; do
+    if [ -n "$(find "$release_tree/app/resources" -type d -name "$dev_tree" -print -quit 2>/dev/null)" ]; then
+        die "release tree contains $dev_tree under app/resources; remove dev dependency trees before packaging"
+    fi
+done
+
 command -v "$nfpm" >/dev/null 2>&1 || die "nFPM not found: $nfpm (install nfpm or pass --nfpm)"
 
 # Resolve paths now: packaging changes directory to this script's directory.

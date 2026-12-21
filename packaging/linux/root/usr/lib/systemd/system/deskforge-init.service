@@ -1,7 +1,8 @@
 [Unit]
 Description=DeskForge initialization (directories, server keypair, database)
 Documentation=https://github.com/bashrusakh/DeskForge/blob/main/docs/PACKAGING-LINUX.md
-After=local-fs.target systemd-tmpfiles-setup.service
+After=local-fs.target systemd-tmpfiles-setup.service network-online.target
+Wants=network-online.target
 Before=deskforge-hbbs.service deskforge-hbbr.service deskforge-api.service
 PartOf=deskforge.target
 

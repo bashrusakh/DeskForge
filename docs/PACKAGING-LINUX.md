@@ -18,7 +18,7 @@ The package needs systemd, glibc and a 64-bit little-endian Linux:
 
 | Distribution | Minimum release | Architectures | Verified in this change |
 | --- | --- | --- | --- |
-| Debian | 12 | amd64, arm64 | amd64: install/upgrade/uninstall smoke test. arm64: not tested |
+| Debian | 12 | amd64, arm64 | amd64: independent review passed install/upgrade/reinstall/purge on a locally built candidate (the final CI package was not re-run here). arm64: not tested |
 | Ubuntu | 22.04 | amd64, arm64 | Not tested |
 | Rocky Linux / AlmaLinux | 9 | amd64, arm64 | amd64 (Rocky 9): install/upgrade/uninstall smoke test. arm64: not tested |
 
@@ -138,11 +138,12 @@ packaged units enforce the ordering (`deskforge-api.service` requires
 `deskforge-hbbs.service`).
 
 When `HBBS_PORT` is not 21116, hbbs moves its command/NAT port to
-`HBBS_PORT - 1`, but the API keeps using `admin.id-server-port - 1`. Set
-`RUSTDESK_API_ADMIN_ID_SERVER_PORT` to the same value in that case (for example
-`HBBS_PORT=30000` and `RUSTDESK_API_ADMIN_ID_SERVER_PORT=29999`). The API does
-not read `HBBS_PORT` directly; that deeper invariant belongs to the API
-follow-up, not to this package.
+`HBBS_PORT - 1`, and the API computes the same port as
+`admin.id-server-port - 1`. Set `RUSTDESK_API_ADMIN_ID_SERVER_PORT` **equal to
+`HBBS_PORT`** (not to `HBBS_PORT - 1`): for example `HBBS_PORT=30000` and
+`RUSTDESK_API_ADMIN_ID_SERVER_PORT=30000`. The default is 21116 (command port
+21115). The API does not read `HBBS_PORT` directly; that deeper invariant
+belongs to the API follow-up, not to this package.
 
 ## Data layout
 
@@ -358,19 +359,14 @@ systemd containers:
 
 | Environment | Format | Result |
 | --- | --- | --- |
-| Debian 12 (systemd container, amd64) | `.deb` | An earlier build passed install, services active, `/api/version` 200, `/admin/` 200, upgrade and remove/purge. The final build was **not** re-run here because the container registry/apt was unavailable; its static checks pass. |
+| Debian 12 (systemd container, amd64) | `.deb` | Independent review: passed install, services active, `/api/version` 200, `/admin/` 200, upgrade, reinstall and purge on a locally built candidate package. The final CI package was **not** re-run in this environment (container registry/apt unavailable); its static checks pass. |
 | Rocky Linux 9 (systemd container, amd64) | `.rpm` | Final build passed: install, all services active, `/api/version` 200, `/admin/` 200, API restart kept hbbs/hbbr runtime state, upgrade preserved config/data, removal preserved config/data |
 
-These are local container runs, not independent external test runs. The final
-Debian purge branch (keep the env file while data remains) is covered by the
-package test but was not executed in this environment. Ubuntu
+The Rocky run is a local container run from this environment. The Debian
+result is the independent reviewer's run, not a run made here. Ubuntu
 22.04, arm64 installs, MySQL/PostgreSQL and a real external reverse proxy were
 **not** executed. The glibc baseline is checked statically against 2.34 for the
 amd64 binaries; validate other targets before relying on them.
-
-Ubuntu 22.04, arm64, MySQL/PostgreSQL and a real external reverse proxy were
-**not** executed here. The glibc baseline check above is what justifies listing
-them as targets; validate them before relying on them.
 
 ## Troubleshooting
 
