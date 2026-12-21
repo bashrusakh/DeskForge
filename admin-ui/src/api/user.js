@@ -25,10 +25,11 @@ export function current () {
   })
 }
 
-export function list (params) {
+export function list (params, options = {}) {
   return request({
     url: '/user/list',
     params,
+    ...options,
   })
 }
 

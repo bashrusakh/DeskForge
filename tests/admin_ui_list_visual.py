@@ -25,9 +25,9 @@ COLLECTIONS = [
     for i in range(2)
 ]
 USERS = [
-    dict(id=1, username="a-current-user", nickname="Current account", is_admin=True, status=1),
-    dict(id=2, username="b-other-user", nickname="Other account", is_admin=False, status=1),
-    dict(id=3, username="c-other-user", nickname="Other account", is_admin=False, status=1),
+    dict(id=1, username="a-current-user", nickname="Current account", role="admin", status=1),
+    dict(id=2, username="b-other-user", nickname="Other account", role="self-service", status=1),
+    dict(id=3, username="c-other-user", nickname="Other account", role="self-service", status=1),
 ]
 
 

@@ -17,11 +17,6 @@ const docTemplateadmin = `{
     "paths": {
         "/admin/access/device_group_grant/create": {
             "post": {
-                "security": [
-                    {
-                        "token": []
-                    }
-                ],
                 "description": "Creates a grant of one device group to a user or a group after checking both objects exist and the triple is unique.",
                 "consumes": [
                     "application/json"
@@ -69,16 +64,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/access/device_group_grant/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/access/device_group_grant/delete": {
+            "post": {
                 "description": "Deletes one grant and records an audit entry.",
                 "consumes": [
                     "application/json"
@@ -114,16 +109,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/access/device_group_grant/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/access/device_group_grant/list": {
+            "get": {
                 "description": "One page of grants, optionally filtered by device_group_id, grantee_type or grantee_id.",
                 "consumes": [
                     "application/json"
@@ -192,16 +187,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/access/policy": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/access/policy": {
+            "get": {
                 "description": "Returns the singleton unassigned-device mode, the read-only switch bypass flag, the new-registration deployment gate and whether the stored mode is valid.",
                 "consumes": [
                     "application/json"
@@ -238,14 +233,14 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            },
+            "post": {
                 "description": "Updates AccessPolicy.Unassigned after validating any, logged_in or admin_only, and RequireDeployment when the optional boolean is present. RequireDeployment gates only new registrations; enabling it does not cancel existing ones. switch_bypass stays read-only.",
                 "consumes": [
                     "application/json"
@@ -281,16 +276,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/access/policy/reset": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/access/policy/reset": {
+            "post": {
                 "description": "Re-derives AccessPolicy.Unassigned from the CURRENT HBBS MUST_LOGIN value (Y -\u003e logged_in, N -\u003e any) and audits the change like POST /policy. Startup initialization stays one-way; this is the explicit reset-to-inheritance path. MUST_LOGIN remains HBBS's outer anonymous gate: the unassigned policy applies after it and can only be stricter. HBBS unreachable is 503.",
                 "consumes": [
                     "application/json"
@@ -327,16 +322,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/access/report": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/access/report": {
+            "get": {
                 "description": "Reports the actual HBBS MUST_LOGIN value, the current or would-be unassigned mode, matched-device counts and a bounded list of assigned-unverified devices with their before/after access consequence. HBBS unreachable is 503.",
                 "consumes": [
                     "application/json"
@@ -387,16 +382,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/access/user_group_rule/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/access/user_group_rule/create": {
+            "post": {
                 "description": "Creates a directional group-to-group rule after checking both groups exist and the pair is unique. A self pair is the intra-group rule.",
                 "consumes": [
                     "application/json"
@@ -444,16 +439,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/access/user_group_rule/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/access/user_group_rule/delete": {
+            "post": {
                 "description": "Deletes one directional rule and records an audit entry.",
                 "consumes": [
                     "application/json"
@@ -489,16 +484,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/access/user_group_rule/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/access/user_group_rule/list": {
+            "get": {
                 "description": "One page of directional rules, optionally filtered by from_group_id or to_group_id.",
                 "consumes": [
                     "application/json"
@@ -561,16 +556,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book/batchCreate": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book/batchCreate": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -604,17 +599,17 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book/batchCreateFromPeers": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
-                "description": "Admin-only batch creation of address-book entries from existing peers.",
+                ]
+            }
+        },
+        "/admin/address_book/batchCreateFromPeers": {
+            "post": {
+                "description": "Batch creation of address-book entries from existing peers for administrators and operators.",
                 "consumes": [
                     "application/json"
                 ],
@@ -648,16 +643,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book/create": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -691,16 +686,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -734,16 +729,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -816,16 +811,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book/shareByWebClient": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book/shareByWebClient": {
+            "post": {
                 "description": "Authenticated web-client share route; requires the admin API token but not AdminPrivilege.",
                 "consumes": [
                     "application/json"
@@ -860,16 +855,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -903,16 +898,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book_collection/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book_collection/create": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -946,16 +941,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book_collection/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book_collection/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -989,16 +984,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book_collection/detail/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book_collection/detail/{id}": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1030,16 +1025,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book_collection/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book_collection/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1112,16 +1107,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book_collection/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book_collection/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1155,16 +1150,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book_collection_rule/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book_collection_rule/create": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1198,16 +1193,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book_collection_rule/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book_collection_rule/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1241,16 +1236,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book_collection_rule/detail/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book_collection_rule/detail/{id}": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1294,16 +1289,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book_collection_rule/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book_collection_rule/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1370,16 +1365,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/address_book_collection_rule/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/address_book_collection_rule/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1413,16 +1408,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/audit_conn/batchDelete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/audit_conn/batchDelete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1456,16 +1451,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/audit_conn/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/audit_conn/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1499,16 +1494,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/audit_conn/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/audit_conn/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1605,16 +1600,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/audit_file/batchDelete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/audit_file/batchDelete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1648,16 +1643,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/audit_file/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/audit_file/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1691,16 +1686,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/audit_file/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/audit_file/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1797,7 +1792,12 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "token": []
+                    }
+                ]
             }
         },
         "/admin/captcha": {
@@ -1854,11 +1854,6 @@ const docTemplateadmin = `{
         },
         "/admin/config/all": {
             "get": {
-                "security": [
-                    {
-                        "token": []
-                    }
-                ],
                 "description": "Admin-only configuration used by the admin panel. The public_* keys are optional external/public addresses used only to prefill the Custom Client Builder's server fields; they are distinct from the operational id_server/relay_server/api_server values, which may hold internal/Docker addresses.",
                 "produces": [
                     "application/json"
@@ -1880,16 +1875,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/config/app": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/config/app": {
+            "get": {
                 "description": "APP",
                 "consumes": [
                     "application/json"
@@ -1914,16 +1909,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/config/connection_diagnostics": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/config/connection_diagnostics": {
+            "get": {
                 "produces": [
                     "application/json"
                 ],
@@ -1938,16 +1933,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/config/product_settings": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/config/product_settings": {
+            "get": {
                 "produces": [
                     "application/json"
                 ],
@@ -1968,16 +1963,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/config/product_settings/apply": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/config/product_settings/apply": {
+            "post": {
                 "produces": [
                     "application/json"
                 ],
@@ -1992,16 +1987,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/config/product_settings/reset": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/config/product_settings/reset": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -2025,16 +2020,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/config/product_settings/save": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/config/product_settings/save": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -2058,16 +2053,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/config/server": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/config/server": {
+            "get": {
                 "description": ",webclientapi-server",
                 "consumes": [
                     "application/json"
@@ -2092,16 +2087,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/config/server_addresses": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/config/server_addresses": {
+            "get": {
                 "description": "Admin-only, server-side enumeration of the server's own network interface addresses, each labeled with its interface name and address family (ipv4/ipv6). Interfaces that are down or loopback and loopback/unspecified/multicast/link-local addresses are excluded; the remaining addresses may still be internal or Docker bridge/container addresses, so the client must present them as the server's own interface addresses. No external address lookup is performed.",
                 "produces": [
                     "application/json"
@@ -2123,16 +2118,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/custom_build/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/custom_build/create": {
+            "post": {
                 "description": "Admin-only build request. The display version and platform are user-selected capabilities; provider workflow refs, release identity, and dispatch details are resolved server-side.",
                 "consumes": [
                     "application/json"
@@ -2198,16 +2193,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/custom_build/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/custom_build/delete": {
+            "post": {
                 "description": "Admin-only deletion of a custom-build record and its published artifacts.",
                 "consumes": [
                     "application/json"
@@ -2243,16 +2238,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/custom_build/download/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/custom_build/download/{id}": {
+            "get": {
                 "description": "Admin-only download by build ID. BackendUserAuth and AdminPrivilege authorize the request; the build must have a complete immutable publication proof. The response is the exact redacted ZIP bytes served by this response, not the stored publication output digest and not a signature.",
                 "produces": [
                     "application/zip"
@@ -2331,16 +2326,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/custom_build/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/custom_build/list": {
+            "get": {
                 "description": "Admin-only paginated list. The response uses the redacted CustomBuildSafeList view; provider credentials and storage-only identity fields are not serialized.",
                 "produces": [
                     "application/json"
@@ -2400,16 +2395,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/custom_build/manifest/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/custom_build/manifest/{id}": {
+            "get": {
                 "description": "Admin-only redacted handoff data. The BuildHandoffManifest contains no secrets, raw custom configuration, filesystem paths, or signature claim. The published digest covers stored canonical output and is distinct from the SHA-256 header over these response bytes.",
                 "produces": [
                     "application/json"
@@ -2470,7 +2465,12 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "token": []
+                    }
+                ]
             }
         },
         "/admin/custom_build/public/detailByKey/{key}": {
@@ -2605,11 +2605,6 @@ const docTemplateadmin = `{
         },
         "/admin/custom_build/versions": {
             "get": {
-                "security": [
-                    {
-                        "token": []
-                    }
-                ],
                 "description": "Admin-only provider capability list. Only display versions and release labels are returned; provider refs and commit SHAs remain server-side.",
                 "produces": [
                     "application/json"
@@ -2637,16 +2632,16 @@ const docTemplateadmin = `{
                             ]
                         }
                     }
-                }
-            }
-        },
-        "/admin/custom_preset/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/custom_preset/create": {
+            "post": {
                 "description": "Administrators with AdminPrivilege may save a custom preset; provider-derived build references are resolved server-side.",
                 "consumes": [
                     "application/json"
@@ -2694,16 +2689,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/custom_preset/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/custom_preset/delete": {
+            "post": {
                 "description": "Administrators with AdminPrivilege may delete their own custom preset.",
                 "consumes": [
                     "application/json"
@@ -2739,16 +2734,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/custom_preset/detail/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/custom_preset/detail/{id}": {
+            "get": {
                 "description": "Administrators with AdminPrivilege may read their own redacted custom preset.",
                 "produces": [
                     "application/json"
@@ -2791,16 +2786,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/custom_preset/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/custom_preset/list": {
+            "get": {
                 "description": "Administrators with AdminPrivilege receive a paginated redacted custom-preset list.",
                 "produces": [
                     "application/json"
@@ -2848,16 +2843,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/custom_preset/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/custom_preset/update": {
+            "post": {
                 "description": "Administrators with AdminPrivilege may update their own custom preset; provider-derived build references are resolved server-side.",
                 "consumes": [
                     "application/json"
@@ -2905,16 +2900,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/dashboard/health": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/dashboard/health": {
+            "get": {
                 "description": "Authenticated server health and bandwidth data for the admin dashboard.",
                 "produces": [
                     "application/json"
@@ -2936,16 +2931,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/dashboard/stats": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/dashboard/stats": {
+            "get": {
                 "description": "Authenticated dashboard counters for users, peers, groups, and logins.",
                 "produces": [
                     "application/json"
@@ -2967,16 +2962,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/device_group/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/device_group/create": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -3022,16 +3017,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/device_group/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/device_group/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -3065,16 +3060,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/device_group/detail/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/device_group/detail/{id}": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -3118,16 +3113,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/device_group/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/device_group/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -3194,16 +3189,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/device_group/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/device_group/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -3249,16 +3244,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/device_token/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/device_token/create": {
+            "post": {
                 "description": "Creates one token with canonical scopes and an optional future Unix expiry (a passed or exactly-now expiry is rejected). The response contains the plaintext secret exactly once; only its SHA-256 hash is stored. The creation is audited.",
                 "consumes": [
                     "application/json"
@@ -3306,16 +3301,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/device_token/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/device_token/list": {
+            "get": {
                 "description": "One page of token metadata, newest first. The stored hash and the secret are never returned.",
                 "consumes": [
                     "application/json"
@@ -3366,16 +3361,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/device_token/revoke": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/device_token/revoke": {
+            "post": {
                 "description": "Marks one token revoked and audits the change. Revoking an already revoked token is an idempotent success.",
                 "consumes": [
                     "application/json"
@@ -3411,16 +3406,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/file/upload": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/file/upload": {
+            "post": {
                 "consumes": [
                     "multipart/form-data"
                 ],
@@ -3452,16 +3447,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/github_build_config/approve_workflow_ref": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/github_build_config/approve_workflow_ref": {
+            "post": {
                 "description": "Admin confirmation for a provider-derived, verified, protected workflow tag. The workflow_tag must be selected from workflow_tags; raw refs and SHAs are not accepted. The response is the secret-free GithubBuildConfigSafe view.",
                 "consumes": [
                     "application/json"
@@ -3527,16 +3522,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/github_build_config/dispatch_test": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/github_build_config/dispatch_test": {
+            "post": {
                 "description": "Admin-only provider mutation that dispatches the configured Windows workflow with server-derived parameters after explicit confirmation. The response contains provider run metadata, not credentials.",
                 "consumes": [
                     "application/json"
@@ -3586,16 +3581,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/github_build_config/generate_key": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/github_build_config/generate_key": {
+            "post": {
                 "description": "Admin-only operation that creates and stores a new workflow payload key. The generated key is returned once so it can be copied to the provider secret store; later configuration reads are secret-free.",
                 "produces": [
                     "application/json"
@@ -3623,16 +3618,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/github_build_config/get": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/github_build_config/get": {
+            "get": {
                 "description": "Admin-only secret-free GitHub build configuration view. Credentials are represented only by has_token and has_payload_key flags.",
                 "produces": [
                     "application/json"
@@ -3666,16 +3661,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/github_build_config/save": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/github_build_config/save": {
+            "post": {
                 "description": "Admin-only configuration update. Repository is user-authored; workflow selectors and resolved provider identities remain system/provider-derived. Empty secrets preserve stored values, and the response is secret-free.",
                 "consumes": [
                     "application/json"
@@ -3735,16 +3730,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/github_build_config/sync_secret": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/github_build_config/sync_secret": {
+            "post": {
                 "description": "Admin-only provider mutation that synchronizes the stored workflow payload key to the configured GitHub Actions secret. The key is not returned.",
                 "produces": [
                     "application/json"
@@ -3772,16 +3767,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/github_build_config/test": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/github_build_config/test": {
+            "post": {
                 "description": "Admin-only read-only provider connectivity check. The stored PAT is used server-side and is never returned.",
                 "produces": [
                     "application/json"
@@ -3809,16 +3804,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/github_build_config/workflow_tags": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/github_build_config/workflow_tags": {
+            "get": {
                 "description": "Admin-only capability catalog. Each WorkflowTagOption is a safe provider-derived label; credentials, raw refs, SHAs, and provider verification objects remain server-side. Approval must select one of these options.",
                 "produces": [
                     "application/json"
@@ -3870,16 +3865,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/group/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/group/create": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -3925,16 +3920,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/group/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/group/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -3968,16 +3963,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/group/detail/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/group/detail/{id}": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -4021,16 +4016,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/group/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/group/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -4097,16 +4092,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/group/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/group/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -4152,16 +4147,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/license/import": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/license/import": {
+            "post": {
                 "description": "Admin-only import of a signed offline license file. Only payload-derived fields and the payload hash are stored; the file and signature are discarded.",
                 "consumes": [
                     "application/json"
@@ -4215,16 +4210,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/license/profile": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/license/profile": {
+            "post": {
                 "description": "Admin-only activation profile change. \"off\" preserves existing behavior; \"self_hosted\" and \"cloud\" enforce the imported license and require confirmation.",
                 "consumes": [
                     "application/json"
@@ -4278,16 +4273,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/license/reset-clock": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/license/reset-clock": {
+            "post": {
                 "description": "Admin-only recovery from a forward clock error. Requires confirmation; lowers only the watermark and recomputes the state.",
                 "consumes": [
                     "application/json"
@@ -4341,16 +4336,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/license/revoke": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/license/revoke": {
+            "post": {
                 "description": "Admin-only local revocation. Effective state becomes \"revoked\" and no commercial feature is granted until a new license is imported.",
                 "consumes": [
                     "application/json"
@@ -4404,16 +4399,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/license/status": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/license/status": {
+            "get": {
                 "description": "Admin-only secret-free license status. Commercial mode is opt-in; profile \"off\" preserves an unrestricted installation.",
                 "produces": [
                     "application/json"
@@ -4447,7 +4442,12 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "token": []
+                    }
+                ]
             }
         },
         "/admin/login": {
@@ -4576,11 +4576,6 @@ const docTemplateadmin = `{
         },
         "/admin/login_log/batchDelete": {
             "post": {
-                "security": [
-                    {
-                        "token": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -4614,16 +4609,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/login_log/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/login_log/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -4657,16 +4652,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/login_log/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/login_log/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -4745,16 +4740,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/logout": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/logout": {
+            "post": {
                 "description": "Clears the supplied admin access token when it identifies a current user; the route is registered before the admin authentication middleware.",
                 "consumes": [
                     "application/json"
@@ -4779,17 +4774,17 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/metrics": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
-                "description": "Admin-only observability snapshot: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.",
+                ]
+            }
+        },
+        "/admin/metrics": {
+            "get": {
+                "description": "Privileged observability snapshot for administrators, operators and auditors: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.",
                 "produces": [
                     "application/json"
                 ],
@@ -4830,16 +4825,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book/batchCreateFromPeers": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book/batchCreateFromPeers": {
+            "post": {
                 "description": "Personal batch creation of address-book entries from the current user's peers.",
                 "consumes": [
                     "application/json"
@@ -4874,16 +4869,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book/batchUpdateTags": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book/batchUpdateTags": {
+            "post": {
                 "description": "Authenticated users may update tags on their own address-book entries.",
                 "consumes": [
                     "application/json"
@@ -4919,16 +4914,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book/create": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -4962,16 +4957,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5005,16 +5000,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5081,16 +5076,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5124,16 +5119,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book_collection/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book_collection/create": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5167,16 +5162,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book_collection/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book_collection/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5210,16 +5205,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book_collection/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book_collection/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5280,16 +5275,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book_collection/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book_collection/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5323,16 +5318,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book_collection_rule/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book_collection_rule/create": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5366,16 +5361,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book_collection_rule/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book_collection_rule/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5409,16 +5404,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book_collection_rule/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book_collection_rule/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5485,16 +5480,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/address_book_collection_rule/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/address_book_collection_rule/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5528,16 +5523,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/groupUsers": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/groupUsers": {
+            "post": {
                 "description": "Authenticated users receive only the group and user entries allowed for personal sharing.",
                 "produces": [
                     "application/json"
@@ -5559,16 +5554,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/login_log/batchDelete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/login_log/batchDelete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5602,16 +5597,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/login_log/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/login_log/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5645,16 +5640,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/login_log/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/login_log/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5721,16 +5716,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/peer/batchDelete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/peer/batchDelete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5764,16 +5759,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/peer/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/peer/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5807,16 +5802,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/peer/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/peer/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5907,16 +5902,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/share_record/batchDelete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/share_record/batchDelete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5950,16 +5945,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/share_record/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/share_record/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -5993,16 +5988,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/share_record/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/share_record/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -6063,16 +6058,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/tag/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/tag/create": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -6118,16 +6113,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/tag/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/tag/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -6161,16 +6156,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/tag/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/tag/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -6243,16 +6238,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/my/tag/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/my/tag/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -6298,16 +6293,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/oauth/bind": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/oauth/bind": {
+            "post": {
                 "description": "Authenticated users receive a short-lived binding code and provider URL.",
                 "consumes": [
                     "application/json"
@@ -6358,16 +6353,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/oauth/bindConfirm": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/oauth/bindConfirm": {
+            "post": {
                 "description": "Authenticated users attach the confirmed OAuth identity to their account.",
                 "consumes": [
                     "application/json"
@@ -6403,16 +6398,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/oauth/confirm": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/oauth/confirm": {
+            "post": {
                 "description": "Authenticated users confirm a short-lived OAuth handoff before binding.",
                 "consumes": [
                     "application/json"
@@ -6448,16 +6443,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/oauth/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/oauth/create": {
+            "post": {
                 "description": "Oauth",
                 "consumes": [
                     "application/json"
@@ -6505,16 +6500,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/oauth/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/oauth/delete": {
+            "post": {
                 "description": "Oauth",
                 "consumes": [
                     "application/json"
@@ -6550,16 +6545,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/oauth/detail/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/oauth/detail/{id}": {
+            "get": {
                 "description": "Oauth",
                 "consumes": [
                     "application/json"
@@ -6605,16 +6600,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/oauth/info": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/oauth/info": {
+            "get": {
                 "description": "Authenticated OAuth handoff lookup by short-lived code.",
                 "produces": [
                     "application/json"
@@ -6645,16 +6640,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/oauth/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/oauth/list": {
+            "get": {
                 "description": "Oauth",
                 "consumes": [
                     "application/json"
@@ -6705,16 +6700,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/oauth/unbind": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/oauth/unbind": {
+            "post": {
                 "description": "Authenticated users remove one OAuth provider binding from their account.",
                 "consumes": [
                     "application/json"
@@ -6750,16 +6745,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/oauth/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/oauth/update": {
+            "post": {
                 "description": "Oauth",
                 "consumes": [
                     "application/json"
@@ -6807,7 +6802,12 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "token": []
+                    }
+                ]
             }
         },
         "/admin/oidc/auth": {
@@ -6894,11 +6894,6 @@ const docTemplateadmin = `{
         },
         "/admin/peer/assign": {
             "post": {
-                "security": [
-                    {
-                        "token": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -6944,16 +6939,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/peer/batchDelete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/peer/batchDelete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -6987,16 +6982,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/peer/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/peer/create": {
+            "post": {
                 "description": "Deprecated: update-only alias of /admin/peer/import for one existing HBBS registration. Never creates an HBBS registration or device identity (the derived projection of a known registration may be created); row_id, uuid and group_id are ignored and empty form fields clear their column.",
                 "consumes": [
                     "application/json"
@@ -7043,16 +7038,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/peer/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/peer/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -7086,16 +7081,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/peer/detail/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/peer/detail/{id}": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -7139,16 +7134,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/peer/import": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/peer/import": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -7203,16 +7198,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/peer/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/peer/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -7327,16 +7322,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/peer/simpleData": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/peer/simpleData": {
+            "post": {
                 "description": "Authenticated peer version lookup used by the admin panel.",
                 "consumes": [
                     "application/json"
@@ -7384,16 +7379,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/peer/status": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/peer/status": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -7427,16 +7422,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/peer/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/peer/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -7482,16 +7477,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/rustdesk/cmdAuditList": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/rustdesk/cmdAuditList": {
+            "get": {
                 "description": "Admin-only paginated audit history for server-command executions.",
                 "produces": [
                     "application/json"
@@ -7539,16 +7534,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/rustdesk/cmdCreate": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/rustdesk/cmdCreate": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -7583,16 +7578,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/rustdesk/cmdDelete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/rustdesk/cmdDelete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -7627,16 +7622,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/rustdesk/cmdList": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/rustdesk/cmdList": {
+            "get": {
                 "description": "Admin-only paginated list of built-in and configured server commands.",
                 "produces": [
                     "application/json"
@@ -7684,16 +7679,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/rustdesk/cmdUpdate": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/rustdesk/cmdUpdate": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -7728,16 +7723,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/rustdesk/sendCmd": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/rustdesk/sendCmd": {
+            "post": {
                 "description": "Admin-only command execution against the selected ID or relay server.",
                 "consumes": [
                     "application/json"
@@ -7773,16 +7768,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/server_audit/batchDelete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/server_audit/batchDelete": {
+            "post": {
                 "description": "Permanently removes the given audit rows; unknown ids are ignored. Deletion is the retention mechanism. The deletion itself is not audited.",
                 "consumes": [
                     "application/json"
@@ -7818,16 +7813,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/server_audit/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/server_audit/delete": {
+            "post": {
                 "description": "Permanently removes one audit row. Deletion is the retention mechanism: audit history is kept until an administrator deletes it. The deletion itself is not audited.",
                 "consumes": [
                     "application/json"
@@ -7863,17 +7858,17 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/server_audit/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
-                "description": "Admin-only history of actions a trusted server process performed, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is the only retention mechanism; there is no personal list or export.",
+                ]
+            }
+        },
+        "/admin/server_audit/list": {
+            "get": {
+                "description": "History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only and is the only retention mechanism; there is no personal list or export.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7971,16 +7966,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/share_record/batchDelete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/share_record/batchDelete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8014,16 +8009,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/share_record/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/share_record/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8057,16 +8052,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/share_record/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/share_record/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8145,16 +8140,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/tag/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/tag/create": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8200,16 +8195,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/tag/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/tag/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8243,16 +8238,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/tag/detail/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/tag/detail/{id}": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8296,16 +8291,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/tag/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/tag/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8378,16 +8373,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/tag/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/tag/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8433,16 +8428,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/2fa": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/2fa": {
+            "get": {
                 "description": "Returns enrollment, encryption-key availability and whether server policy requires 2FA for the account.",
                 "produces": [
                     "application/json"
@@ -8470,16 +8465,16 @@ const docTemplateadmin = `{
                             ]
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/2fa/disable": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/2fa/disable": {
+            "post": {
                 "description": "Requires a recent full login; forbidden when administrator policy requires the factor. Clears the factor and revokes API sessions.",
                 "produces": [
                     "application/json"
@@ -8495,16 +8490,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/2fa/enable": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/2fa/enable": {
+            "post": {
                 "description": "Requires a recent full login and valid enrollment proof and TOTP. Returns ten one-time recovery codes and revokes API sessions.",
                 "consumes": [
                     "application/json"
@@ -8546,16 +8541,16 @@ const docTemplateadmin = `{
                             ]
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/2fa/recovery": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/2fa/recovery": {
+            "post": {
                 "description": "Requires a recent full login. Returns ten new one-time recovery codes, invalidates the previous codes and revokes API sessions.",
                 "produces": [
                     "application/json"
@@ -8583,16 +8578,16 @@ const docTemplateadmin = `{
                             ]
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/2fa/setup": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/2fa/setup": {
+            "post": {
                 "description": "Requires a recent full login and encryption key. Returns a manual secret, QR image and session-bound enrollment proof.",
                 "produces": [
                     "application/json"
@@ -8620,16 +8615,16 @@ const docTemplateadmin = `{
                             ]
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/changeCurPwd": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/changeCurPwd": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8663,16 +8658,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/changePwd": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/changePwd": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8706,16 +8701,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/create": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/create": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8761,16 +8756,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/current": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/current": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8805,16 +8800,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8848,16 +8843,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/detail/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/detail/{id}": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -8901,17 +8896,17 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/groupUsers": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
-                "description": "Admin-only group and user picker data.",
+                ]
+            }
+        },
+        "/admin/user/groupUsers": {
+            "post": {
+                "description": "Group and user picker data for administrators and operators.",
                 "produces": [
                     "application/json"
                 ],
@@ -8932,16 +8927,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -9014,16 +9009,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/myOauth": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/myOauth": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -9061,7 +9056,12 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "token": []
+                    }
+                ]
             }
         },
         "/admin/user/register": {
@@ -9106,11 +9106,6 @@ const docTemplateadmin = `{
         },
         "/admin/user/status": {
             "post": {
-                "security": [
-                    {
-                        "token": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -9138,16 +9133,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/update": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/update": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -9193,16 +9188,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user/updateCurrent": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user/updateCurrent": {
+            "post": {
                 "description": "Authenticated users may update only their nickname and email.",
                 "consumes": [
                     "application/json"
@@ -9238,16 +9233,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user_token/batchDelete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user_token/batchDelete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -9281,16 +9276,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user_token/delete": {
-            "post": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user_token/delete": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -9324,16 +9319,16 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/admin/user_token/list": {
-            "get": {
+                },
                 "security": [
                     {
                         "token": []
                     }
-                ],
+                ]
+            }
+        },
+        "/admin/user_token/list": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -9400,7 +9395,12 @@ const docTemplateadmin = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "token": []
+                    }
+                ]
             }
         }
     },
@@ -9620,9 +9620,6 @@ const docTemplateadmin = `{
                 "id": {
                     "type": "integer"
                 },
-                "is_admin": {
-                    "type": "boolean"
-                },
                 "nickname": {
                     "type": "string"
                 },
@@ -9633,6 +9630,19 @@ const docTemplateadmin = `{
                 },
                 "remark": {
                     "type": "string"
+                },
+                "role": {
+                    "enum": [
+                        "admin",
+                        "operator",
+                        "auditor",
+                        "self-service"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.Role"
+                        }
+                    ]
                 },
                 "status": {
                     "minimum": 0,
@@ -9885,6 +9895,9 @@ const docTemplateadmin = `{
                 "nickname": {
                     "type": "string"
                 },
+                "role": {
+                    "$ref": "#/definitions/model.Role"
+                },
                 "route_names": {
                     "type": "array",
                     "items": {
@@ -9925,6 +9938,9 @@ const docTemplateadmin = `{
                 },
                 "nickname": {
                     "type": "string"
+                },
+                "role": {
+                    "$ref": "#/definitions/model.Role"
                 },
                 "route_names": {
                     "type": "array",
@@ -10027,6 +10043,9 @@ const docTemplateadmin = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "role": {
+                    "$ref": "#/definitions/model.Role"
                 },
                 "route_names": {
                     "type": "array",
@@ -10465,14 +10484,24 @@ const docTemplateadmin = `{
                 "id": {
                     "type": "integer"
                 },
-                "is_admin": {
-                    "type": "boolean"
-                },
                 "nickname": {
                     "type": "string"
                 },
                 "remark": {
                     "type": "string"
+                },
+                "role": {
+                    "enum": [
+                        "admin",
+                        "operator",
+                        "auditor",
+                        "self-service"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.Role"
+                        }
+                    ]
                 },
                 "status": {
                     "minimum": 0,
@@ -11657,6 +11686,21 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "model.Role": {
+            "type": "string",
+            "enum": [
+                "admin",
+                "operator",
+                "auditor",
+                "self-service"
+            ],
+            "x-enum-varnames": [
+                "RoleAdmin",
+                "RoleOperator",
+                "RoleAuditor",
+                "RoleSelfService"
+            ]
+        },
         "model.ServerAudit": {
             "type": "object",
             "properties": {
@@ -11950,14 +11994,14 @@ const docTemplateadmin = `{
                 "id": {
                     "type": "integer"
                 },
-                "is_admin": {
-                    "type": "boolean"
-                },
                 "nickname": {
                     "type": "string"
                 },
                 "remark": {
                     "type": "string"
+                },
+                "role": {
+                    "$ref": "#/definitions/model.Role"
                 },
                 "status": {
                     "$ref": "#/definitions/model.StatusCode"

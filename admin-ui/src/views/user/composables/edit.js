@@ -11,7 +11,7 @@ import { accountFormSnapshot, userListRouteQuery } from './accountFormContext.mj
 
 const defaultForm = () => ({
   username: '', email: '', nickname: '', remark: '',
-  group_id: null, is_admin: false, status: ENABLE_STATUS,
+  group_id: null, role: 'self-service', status: ENABLE_STATUS,
   password: '', confirmPassword: '', withoutLocalPassword: false,
 })
 
@@ -32,7 +32,7 @@ export function useGetDetail (id) {
       const res = await detail(id).catch(() => false)
       if (res?.code !== 0 || res.data?.id !== id) return
       item.value = { ...res.data }
-      form.value = { ...res.data, is_admin: !!res.data.is_admin, status: res.data.status === ENABLE_STATUS ? ENABLE_STATUS : DISABLE_STATUS }
+      form.value = { ...res.data, role: res.data.role || 'self-service', status: res.data.status === ENABLE_STATUS ? ENABLE_STATUS : DISABLE_STATUS }
       markClean()
       ready.value = true
     } finally {

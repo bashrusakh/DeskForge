@@ -54,17 +54,21 @@ and [deployment controls](DEPLOYMENT.md#interactive-api-documentation).
 public login/OIDC/mfa endpoints (`LoginBind`) and `POST /user/register`, then
 applies `NoCache` + `BackendUserAuth` (valid `api-token` access-token lookup,
 see below) to the group and binds the authenticated resources. Privileged
-sub-groups additionally use `AdminPrivilege` (current user must be an admin,
-[`api/http/middleware/admin_privilege.go`](../api/http/middleware/admin_privilege.go)):
-user/group/device-group/tag administration, address-book administration,
-peer administration, login-log and audit lists, collections and rules,
-user tokens, dashboard stats/health, share records, custom builds/presets,
-GitHub build config, and the `/rustdesk` server-command endpoints (which also
-carry `ServerCmdAudit` on mutating calls). Two
-`custom_build/public/*` download routes are deliberately registered outside
-the authenticated group and authorized by a download key (capability URL).
-Personal (`/my/...`) and self-service (`/user/current`, `/user/2fa*`, ...)
-routes sit under the authenticated group without `AdminPrivilege`.
+sub-groups additionally use `RequireRoles`
+([`api/http/middleware/admin_privilege.go`](../api/http/middleware/admin_privilege.go)),
+which reads the account's stored role: `admin` alone for account, user-group
+and policy administration, OAuth provider administration, server config and
+product settings, user tokens, custom builds/presets, GitHub build config,
+license and the `/rustdesk` server-command endpoints (which also carry
+`ServerCmdAudit` on mutating calls); `admin` or `operator` for peer,
+device-group, tag, address-book, collection/rule and device-token
+administration plus the group/user picker; `admin` or `auditor` for the
+audit, share-record and server-observed-audit reads; and all three privileged
+roles for the dashboard, metrics, login-log reads and the account directory.
+Two `custom_build/public/*` download routes are deliberately registered
+outside the authenticated group and authorized by a download key (capability
+URL). Personal (`/my/...`) and self-service (`/user/current`, `/user/2fa*`,
+...) routes sit under the authenticated group without a role guard.
 
 ### Native client routes — `/api` (`router.ApiInit`)
 
@@ -213,7 +217,7 @@ by reading `db_v2.sqlite3`. Treat cross-database consistency questions as
 
 1. An admin submits a build via `POST /api/admin/custom_build/create`
    (controller [`api/http/controller/admin/custom_build.go`](../api/http/controller/admin/custom_build.go),
-   `AdminPrivilege`-gated in [`api/http/router/admin.go`](../api/http/router/admin.go)).
+   guarded by the admin role (`adminGuard`) in [`api/http/router/admin.go`](../api/http/router/admin.go)).
  2. The controller normalizes the specification
     (`api/service/custom_build_spec.go`), resolves the immutable
     version/workflow identity, persists a `custom_builds` row with status,

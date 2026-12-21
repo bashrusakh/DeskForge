@@ -16,7 +16,7 @@ test('dirty snapshot includes editable fields only', () => {
   const form = { username: 'old', email: '', group_id: 1, password: '', confirmPassword: '', withoutLocalPassword: false }
   const baseline = accountFormSnapshot(form)
   assert.equal(accountFormSnapshot({ ...form, id: 1, created_at: 'new' }), baseline)
-  for (const [key, value] of [['username','new'],['group_id',2],['password','secret'],['withoutLocalPassword',true]]) {
+  for (const [key, value] of [['username','new'],['group_id',2],['role','admin'],['password','secret'],['withoutLocalPassword',true]]) {
     assert.notEqual(accountFormSnapshot({ ...form, [key]: value }), baseline)
   }
 })

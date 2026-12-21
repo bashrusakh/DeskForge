@@ -11,9 +11,9 @@ import (
 	"rustdesk-server/api/service"
 )
 
-// DeviceToken administers the device API credentials. Every route is
-// administrator-only; the secret is returned exactly once by Create and is
-// never listed, audited or logged.
+// DeviceToken administers the device API credentials. Its routes are guarded
+// to administrators and operators; the secret is returned exactly once by
+// Create and is never listed, audited or logged.
 type DeviceToken struct{}
 
 // deviceTokenFailed maps a device-token service error to the response

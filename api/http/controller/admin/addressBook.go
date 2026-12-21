@@ -336,7 +336,7 @@ func (ct *AddressBook) ShareByWebClient(c *gin.Context) {
 // BatchCreateFromPeers
 // @Tags
 // @Summary
-// @Description Admin-only batch creation of address-book entries from existing peers.
+// @Description Batch creation of address-book entries from existing peers for administrators and operators.
 // @Accept  json
 // @Produce  json
 // @Param body body admin.BatchCreateFromPeersForm true "Peer IDs and address-book destination payload"

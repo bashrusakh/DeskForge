@@ -44,11 +44,6 @@ const docTemplateapi = `{
         },
         "/ab/peer/add/{guid}": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -80,16 +75,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/ab/peer/update/{guid}": {
             "put": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -121,16 +116,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/ab/peer/{guid}": {
             "delete": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -162,16 +157,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/ab/peers": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/ab/peers": {
+            "post": {
                 "description": "Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.",
                 "consumes": [
                     "application/json"
@@ -216,16 +211,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/ab/personal": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -258,16 +253,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/ab/settings": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -300,16 +295,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/ab/shared/profiles": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/ab/shared/profiles": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -346,16 +341,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/ab/tag/add/{guid}": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -387,16 +382,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/ab/tag/rename/{guid}": {
             "put": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -428,16 +423,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/ab/tag/update/{guid}": {
             "put": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -469,16 +464,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/ab/tag/{guid}": {
             "delete": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -510,16 +505,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/ab/tags/{guid}": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/ab/tags/{guid}": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -551,7 +546,12 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/audit/conn": {
@@ -670,11 +670,6 @@ const docTemplateapi = `{
         },
         "/currentUser": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Returns the authenticated user for Rust client API requests.",
                 "consumes": [
                     "application/json"
@@ -699,16 +694,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/device-group/accessible": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/device-group/accessible": {
+            "get": {
                 "consumes": [
                     "application/json"
                 ],
@@ -757,16 +752,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/devices/cli": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/devices/cli": {
+            "post": {
                 "description": "The stock client's --assign flow, authenticated by a device API token with devices:write. Resolves the id/uuid claim against the HBBS registration and applies user_name (exact account; empty unassigns), device_group_name (exact device group; empty clears), device_name (administrator display name), note and device_username in one transaction. strategy_name, address_book_* and any other parameter are answered as not supported, never as applied. The answer is plain text, one line per requested field; unknown user/group or an invalid value aborts the whole transaction.",
                 "consumes": [
                     "application/json"
@@ -808,16 +803,16 @@ const docTemplateapi = `{
                             "type": "string"
                         }
                     }
-                }
-            }
-        },
-        "/devices/deploy": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/devices/deploy": {
+            "post": {
                 "description": "Announces the UUID and public key a stock client is about to register, authenticated by a device API token with devices:write. Answers exactly {\"result\":\"\u003cCODE\u003e\"} with OK (matching registration or stored deployment), NOT_ENABLED (RequireDeployment off), INVALID_INPUT, ID_TAKEN (the id is bound to another identity) or SERVER_ERROR. It never creates an HBBS registration.",
                 "consumes": [
                     "application/json"
@@ -859,12 +854,17 @@ const docTemplateapi = `{
                             "type": "string"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/heartbeat": {
             "post": {
-                "description": "The request body is limited to 64 KiB.",
+                "description": "The request body is limited to 64 KiB. The claim is validated and recorded in memory; no HBBS lookup and no database I/O happen on this path.",
                 "consumes": [
                     "application/json"
                 ],
@@ -964,11 +964,6 @@ const docTemplateapi = `{
         },
         "/logout": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -991,7 +986,12 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/oidc/auth": {
@@ -1126,11 +1126,6 @@ const docTemplateapi = `{
         },
         "/peers": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -1179,16 +1174,16 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
-            }
-        },
-        "/server-config": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/server-config": {
+            "post": {
                 "description": "Returns the ID server, public key, and the current user's web-client peers.",
                 "consumes": [
                     "application/json"
@@ -1213,7 +1208,12 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.Response"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/shared-peer": {
@@ -1376,11 +1376,6 @@ const docTemplateapi = `{
         },
         "/users": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -1444,7 +1439,12 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/version": {

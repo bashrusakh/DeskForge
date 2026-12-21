@@ -34,10 +34,9 @@ func TestCheckedRecipientScope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ordinary := false
-	current := &model.User{Username: "current", GroupId: shared.Id, IsAdmin: &ordinary}
-	other := &model.User{Username: "other", GroupId: shared.Id, IsAdmin: &ordinary}
-	foreign := &model.User{Username: "foreign", GroupId: private.Id, IsAdmin: &ordinary}
+	current := &model.User{Username: "current", GroupId: shared.Id, Role: model.RoleSelfService}
+	other := &model.User{Username: "other", GroupId: shared.Id, Role: model.RoleSelfService}
+	foreign := &model.User{Username: "foreign", GroupId: private.Id, Role: model.RoleSelfService}
 	for _, user := range []*model.User{current, other, foreign} {
 		if err := db.Create(user).Error; err != nil {
 			t.Fatal(err)

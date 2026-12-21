@@ -73,7 +73,11 @@ func startAdmissionServer(t *testing.T, logger internalcmd.Logger) string {
 
 func mustCreateAdmissionUser(t *testing.T, db *gorm.DB, username string, admin bool) *model.User {
 	t.Helper()
-	user := &model.User{Username: username, Status: model.COMMON_STATUS_ENABLE, IsAdmin: &admin}
+	role := model.RoleSelfService
+	if admin {
+		role = model.RoleAdmin
+	}
+	user := &model.User{Username: username, Status: model.COMMON_STATUS_ENABLE, Role: role}
 	if err := db.Create(user).Error; err != nil {
 		t.Fatalf("create user: %v", err)
 	}

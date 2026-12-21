@@ -821,7 +821,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: The request body is limited to 64 KiB.
+      description: The request body is limited to 64 KiB. The claim is validated and
+        recorded in memory; no HBBS lookup and no database I/O happen on this path.
       produces:
       - application/json
       responses:
