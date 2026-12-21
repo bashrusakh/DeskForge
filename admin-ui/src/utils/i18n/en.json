@@ -108,7 +108,7 @@
     "One": "Enter the artifact application name."
   },
   "CustomClientHostRequired": {
-    "One": "Provide the ID server endpoint (hostname/IP and optional port)."
+    "One": "Provide the ID server endpoint (host[:port])."
   },
   "CustomClientKeyRequired": {
     "One": "Provide the public key."
@@ -117,7 +117,7 @@
     "One": "Provide the API server URL."
   },
   "CustomClientRelayServerRequired": {
-    "One": "Provide the relay endpoint (hostname/IP and optional port)."
+    "One": "Provide the relay endpoint (host[:port])."
   },
   "CustomClientPermanentPasswordRequired": {
     "One": "Provide a permanent password when connection management is hidden."
@@ -126,13 +126,13 @@
     "One": "Key must be canonical base64 of a 32-byte public key."
   },
   "CustomClientHostInvalidFormat": {
-    "One": "Host must be a valid IP address or a host with an optional port (e.g. example.com or 1.2.3.4:21116)."
+    "One": "Host must be a valid IP address or host, optionally with a port (e.g. example.com)."
   },
   "CustomClientApiServerInvalidFormat": {
     "One": "API server must be an http:// or https:// URL with a host and no credentials."
   },
   "CustomClientRelayServerInvalidFormat": {
-    "One": "Relay server must be a valid IP address or a host with an optional port (e.g. relay.example.com or 1.2.3.4:21117)."
+    "One": "Relay server must be a valid IP address or host, optionally with a port (e.g. relay.example.com)."
   },
   "CustomClientWebsiteUrlInvalidFormat": {
     "One": "Website URL must be an absolute http:// or https:// URL."
@@ -337,6 +337,12 @@
   },
   "Alias": {
     "One": "Alias"
+  },
+  "Note": {
+    "One": "Note"
+  },
+  "PeerNoteHelp": {
+    "One": "Administrator-owned note: it is saved only from this dialog and is never overwritten by client updates."
   },
   "Hash": {
     "One": "Hash"
@@ -1028,10 +1034,10 @@
     "One": "Host"
   },
   "HostEndpointHint": {
-    "One": "Provide the ID server endpoint: a hostname or IP address with an optional port. RustDesk uses port 21116 when omitted."
+    "One": "ID server address: host, or host:port for a non-default port (default 21116)."
   },
   "HostEndpointPlaceholder": {
-    "One": "e.g. your-server.com or your-server.com:21116 (default when omitted)"
+    "One": "e.g. your-server.com"
   },
   "ApiServer": {
     "One": "API Server"
@@ -1040,10 +1046,10 @@
     "One": "Relay Server"
   },
   "RelayEndpointHint": {
-    "One": "Provide the relay endpoint: a hostname or IP address with an optional port. RustDesk uses port 21117 when omitted."
+    "One": "Relay address: host, or host:port for a non-default port (default 21117)."
   },
   "RelayEndpointPlaceholder": {
-    "One": "e.g. your-server.com or your-server.com:21117 (default when omitted)"
+    "One": "e.g. relay.your-server.com"
   },
   "Key": {
     "One": "Key"
@@ -1380,8 +1386,7 @@
   },
   "AccountPasswordLength": {
     "One": "Use 4–32 characters, no more than 72 UTF-8 bytes."
-  }
-,
+  },
   "AccountRole": {
     "One": "Role"
   },
@@ -1390,19 +1395,16 @@
   },
   "AccountSelfProtection": {
     "One": "You cannot disable, demote or delete your own account."
-  }
-,
+  },
   "AccountWithoutLocalPassword": {
     "One": "Create without a local password (SSO)"
   },
   "AccountWithoutLocalPasswordHelp": {
     "One": "Use only when the account will sign in through an external identity provider."
-  }
-,
+  },
   "AccountSetPassword": {
     "One": "Set password"
-  }
-,
+  },
   "AccountIdentity": {
     "One": "Account details"
   },
@@ -1459,8 +1461,7 @@
   },
   "AccountBlockConfirm": {
     "One": "Block the account “{username}” and prevent it from signing in?"
-  }
-,
+  },
   "UsersAndGroups": {
     "One": "Users and groups"
   },
@@ -1478,8 +1479,7 @@
   },
   "PersonalResources": {
     "One": "Personal resources"
-  }
-,
+  },
   "UnsavedChanges": {
     "One": "Discard unsaved changes?"
   },
@@ -1594,8 +1594,12 @@
   "AddressBookHashHelp": {
     "One": "Optional precomputed device credential; not a plaintext password. Leave blank to keep it for the same device, owner and book."
   },
-  "AddressBookSharedPasswordHelp": { "One": "Optional device password. Leave blank to keep it for the same device, owner and book." },
-  "AddressBookCredentialScopeChanged": { "One": "Changing the device, owner or book clears saved credentials unless you enter a replacement." },
+  "AddressBookSharedPasswordHelp": {
+    "One": "Optional device password. Leave blank to keep it for the same device, owner and book."
+  },
+  "AddressBookCredentialScopeChanged": {
+    "One": "Changing the device, owner or book clears saved credentials unless you enter a replacement."
+  },
   "RevokeSession": {
     "One": "Revoke session"
   },
@@ -1851,6 +1855,9 @@
   "RecordCount": {
     "One": "Records: {count}"
   },
+  "RecordCountUnknown": {
+    "One": "Count unavailable"
+  },
   "LoginClient": {
     "One": "Client"
   },
@@ -1963,10 +1970,10 @@
     "One": "Device status, ownership and connection actions."
   },
   "DeviceSnapshotAt": {
-    "One": "Heartbeat snapshot (UTC): {time}"
+    "One": "Presence snapshot (UTC): {time}"
   },
   "DeviceSnapshotStale": {
-    "One": "Out of date or unavailable; refresh for current status."
+    "One": "Snapshot older than the server presence window; device status may be outdated."
   },
   "DeviceOnline": {
     "One": "Online"
@@ -2015,6 +2022,18 @@
   },
   "MyDevicesHelp": {
     "One": "Review and connect to your devices."
+  },
+  "RevokeSessions": {
+    "One": "Revoke sessions"
+  },
+  "RevokeSelectedSessions": {
+    "One": "Revoke selected sessions"
+  },
+  "RevokeDeviceSessionsConfirm": {
+    "One": "Revoke your sessions for this device? The device itself is not removed."
+  },
+  "RevokeDeviceSessionsBatchConfirm": {
+    "One": "Revoke your sessions for the selected devices? The devices themselves are not removed."
   },
   "MySharedSessionsHelp": {
     "One": "Review and revoke your web-client sharing links."
@@ -2094,63 +2113,6 @@
   "BuilderNewBuildHelp": {
     "One": "Configure the build payload and optionally save or load reusable presets."
   },
-  "BuilderTabClient": {
-    "One": "Client"
-  },
-  "BuilderSectionTarget": {
-    "One": "Target"
-  },
-  "BuilderSectionLinks": {
-    "One": "Client links"
-  },
-  "BuilderSectionEndpoints": {
-    "One": "Server endpoints"
-  },
-  "BuilderSectionApproval": {
-    "One": "Connection approval"
-  },
-  "BuilderSectionConnectionPolicy": {
-    "One": "Connection behavior"
-  },
-  "BuilderSectionTransferDirection": {
-    "One": "One-way transfer"
-  },
-  "BuilderTransferDirectionHint": {
-    "One": "One-way restrictions apply when the matching transfer permission is enabled."
-  },
-  "BuilderSectionAccessRestrictions": {
-    "One": "Client access restrictions"
-  },
-  "BuilderSectionAppearance": {
-    "One": "Appearance"
-  },
-  "BuilderSectionMainWindow": {
-    "One": "Main window"
-  },
-  "BuilderSectionAdvanced": {
-    "One": "Advanced"
-  },
-  "BuilderSectionImages": {
-    "One": "Images"
-  },
-  "BuilderSettingsAccessHint": {
-    "One": "Hides pages inside the client settings. Connection Manager visibility is configured under Security."
-  },
-  "BuilderUnsavedChanges": {
-    "One": "Unsaved changes"
-  },
-  "BuilderNoPreset": {
-    "One": "No preset"
-  },
-  "BuilderBuildActions": {
-    "One": "Build actions"
-  },
-  "BuilderPlatformUnavailableShort": {
-    "One": "Platform unavailable for production builds"
-  },
-  "BuilderVersionsReady": {
-    "One": "Versions available"
-  },
   "BuilderSelectPreset": {
     "One": "Select preset"
   },
@@ -2171,93 +2133,6 @@
   },
   "BuilderDownloadFailed": {
     "One": "Download failed"
-  },
-  "BuilderGroupInterface": {
-    "One": "Interface"
-  },
-  "BuilderGroupSettingsAccess": {
-    "One": "Settings access"
-  },
-  "BuilderGroupSessionData": {
-    "One": "Session data"
-  },
-  "BuilderGroupAccessControl": {
-    "One": "Access control"
-  },
-  "BuilderHidePoweredBy": {
-    "One": "Hide \"Powered by RustDesk\""
-  },
-  "BuilderHideHelpCards": {
-    "One": "Hide help cards"
-  },
-  "BuilderHideUsernameOnCard": {
-    "One": "Hide username on device cards"
-  },
-  "BuilderMainWindowAlwaysOnTop": {
-    "One": "Keep main window on top"
-  },
-  "BuilderMainWindowAlwaysOnTopHint": {
-    "One": "Keeps the main window above other windows."
-  },
-  "BuilderHideAccountPasswordLogin": {
-    "One": "Hide account-password login"
-  },
-  "BuilderHideGeneralSettings": {
-    "One": "Hide General settings"
-  },
-  "BuilderHideSecuritySettings": {
-    "One": "Hide Security settings"
-  },
-  "BuilderHideNetworkSettings": {
-    "One": "Hide Network settings"
-  },
-  "BuilderHideServerSettings": {
-    "One": "Hide Server settings"
-  },
-  "BuilderHideProxySettings": {
-    "One": "Hide Proxy settings"
-  },
-  "BuilderHideRemotePrinterSettings": {
-    "One": "Hide Remote printer settings"
-  },
-  "BuilderHideWebsocketSettings": {
-    "One": "Hide WebSocket settings"
-  },
-  "BuilderHideStopService": {
-    "One": "Hide Stop service"
-  },
-  "BuilderHideStopServiceHint": {
-    "One": "Hides the Stop service action."
-  },
-  "BuilderOneWayClipboardRedirection": {
-    "One": "One-way clipboard"
-  },
-  "BuilderOneWayClipboardRedirectionHint": {
-    "One": "Restricts clipboard synchronization to one direction."
-  },
-  "BuilderOneWayFileTransfer": {
-    "One": "One-way file transfer"
-  },
-  "BuilderOneWayFileTransferHint": {
-    "One": "Restricts file transfer to one direction."
-  },
-  "BuilderAllowLogonScreenPassword": {
-    "One": "Allow logon-screen password"
-  },
-  "BuilderAllowLogonScreenPasswordHint": {
-    "One": "Allows connections from the logon or locked screen."
-  },
-  "BuilderDisableChangeId": {
-    "One": "Disable ID change"
-  },
-  "BuilderDisableChangeIdHint": {
-    "One": "Prevents changing the device ID."
-  },
-  "BuilderDisableChangePermanentPassword": {
-    "One": "Disable permanent password change"
-  },
-  "BuilderDisableChangePermanentPasswordHint": {
-    "One": "Prevents changing the permanent password."
   },
   "GithubBuildPageTitle": {
     "One": "GitHub Build Integration"
@@ -2613,146 +2488,1495 @@
   "MyLoginLog": {
     "One": "My Login History"
   },
-  "ProductSettingsHelp": { "One": "Manage server behavior. Deployment settings remain on the host." },
-  "ProductPublicKeyHelp": { "One": "Use this key when configuring RustDesk clients." },
-  "ProductGeneral": { "One": "General" },
-  "ProductGeneralHelp": { "One": "Panel appearance and available features." },
-  "ProductTitleHelp": { "One": "Name displayed in the administration panel." },
-  "ProductWebClientHelp": { "One": "Allow browser-based remote control." },
-  "ProductConnection": { "One": "Client connection" },
-  "ProductConnectionHelp": { "One": "Advertised addresses and browser connection mode. Manage the relay list in ID server control." },
-  "ProductIdEndpoint": { "One": "ID server address" },
-  "ProductIdHelp": { "One": "Host or host:port used by clients." },
-  "ProductRelayEndpoint": { "One": "Client relay address" },
-  "ProductRelayHelp": { "One": "Endpoint advertised by the API; the native relay list remains in relay control." },
-  "ProductApiEndpoint": { "One": "API address" },
-  "ProductApiHelp": { "One": "HTTP(S) URL clients use for account services." },
-  "ProductWebsocketMode": { "One": "Browser connection mode" },
-  "ProductGatewayHelp": { "One": "Use the same server origin and its HTTP/HTTPS transport for WebSocket connections." },
-  "ProductDirectWebsocket": { "One": "Direct WebSocket address" },
-  "ProductDirectWebsocketHelp": { "One": "Direct mode requires separate externally reachable WS/WSS endpoints." },
-  "ProductTrustedProxies": { "One": "Trusted reverse proxies" },
-  "ProductTrustedProxiesHelp": { "One": "Comma-separated proxy IPs or CIDRs. Empty means do not trust forwarded IP headers." },
-  "ProductSecurity": { "One": "Account security" },
-  "ProductSecurityHelp": { "One": "Registration, administrator authentication and login protection." },
-  "ProductRegistration": { "One": "Allow self-registration" },
-  "ProductRegistrationHelp": { "One": "Allow new accounts to register without manual creation." },
-  "ProductAdminMFA": { "One": "Require administrator 2FA" },
-  "ProductAdminMFAHelp": { "One": "Administrators must enroll a second factor; ensure HTTPS and the encryption key are configured." },
-  "ProductCaptcha": { "One": "CAPTCHA threshold" },
-  "ProductCaptchaHelp": { "One": "Failed attempts before CAPTCHA; -1 disables it, 0 always requires it." },
-  "ProductBan": { "One": "Login ban threshold" },
-  "ProductBanHelp": { "One": "Failed attempts before an IP ban; 0 disables the ban." },
-  "ProductSessionMinutes": { "One": "Session lifetime (minutes)" },
-  "ProductSessionHelp": { "One": "Lifetime of new or refreshed API sessions." },
-  "ProductIntegrations": { "One": "External services" },
-  "ProductIntegrationsHelp": { "One": "Outgoing connections used by OAuth/OIDC integrations." },
-  "ProductOutgoingProxy": { "One": "Use outgoing proxy" },
-  "ProductOutgoingProxyHelp": { "One": "Route OAuth/OIDC connections through the configured proxy." },
-  "ProductProxyAddress": { "One": "Proxy address" },
-  "ProductProxyAddressHelp": { "One": "HTTP(S) or SOCKS5 URL without credentials. Authenticated proxies remain deployment-managed." },
-  "ProductBuilder": { "One": "Client builder" },
-  "ProductBuilderHelp": { "One": "Optional public endpoints used to prefill generated clients." },
-  "ProductPublicId": { "One": "Public ID server" },
-  "ProductPublicRelay": { "One": "Public relay server" },
-  "ProductPublicApi": { "One": "Public API server" },
-  "ProductOptionalAddress": { "One": "Leave empty to use the operational address." },
-  "ProductPublicApiHelp": { "One": "Public HTTP(S) origin for client builds and runner-fetched branding assets." },
-  "ProductSourceOverride": { "One": "Saved in server settings" },
-  "ProductSourceEnv": { "One": "Set during deployment" },
-  "ProductSourceDefault": { "One": "Configuration default" },
-  "ProductSourceLocked": { "One": "Managed by deployment" },
-  "ProductRedacted": { "One": "Deployment-managed value (hidden)" },
-  "ProductChanges": { "One": "Apply settings" },
-  "ProductChangesHelp": { "One": "Save each changed setting, then apply all saved changes together." },
-  "ProductPending": { "One": "Saved changes require an API restart." },
-  "ProductNoPending": { "One": "No saved changes awaiting restart." },
-  "ProductPendingField": { "One": "Pending restart" },
-  "ProductApply": { "One": "Apply and restart API" },
-  "ProductApplyConfirm": { "One": "The API will briefly disconnect. Native ID and relay services remain running; browser remote sessions may disconnect. Continue?" },
-  "ProductExternalRestart": { "One": "Restart the API through your deployment manager to apply these changes." },
-  "ProductUnsaved": { "One": "Save or discard unsaved fields before applying." },
-  "ProductDiscardDrafts": { "One": "Discard unsaved edits" },
-  "ProductDiscardConfirm": { "One": "Discard unsaved edits? Saved settings are retained." },
-  "ProductResetConfirm": { "One": "Remove this override and use the deployment fallback after restart?" },
-  "ProductSaved": { "One": "Saved. Apply pending changes when ready." },
-  "ProductSaveFailed": { "One": "Could not save or refresh the setting. Refresh to check the stored value." },
-  "ProductApplyFailed": { "One": "Could not request an API restart. Check the configuration and recent login." },
-  "ProductApplied": { "One": "API restarted and saved settings are active." },
-  "ProductApplyIncomplete": { "One": "API restarted but some saved settings are still pending. Review them." },
-  "ProductApplyUnknown": { "One": "Could not confirm the new API configuration. Reconnect and refresh to verify." },
-  "ProductReauth": { "One": "A recent full login is required to change or apply server settings." },
-  "ProductSignInAgain": { "One": "Sign in again" },
-  "ProductDiagnostics": { "One": "Connection status" },
-  "ProductDiagnosticsHelp": { "One": "Current deployment and browser transport, separate from staged changes." },
-  "ProductHttpsMode": { "One": "HTTPS configuration" },
-  "ProductStandalone": { "One": "Built-in HTTPS / ACME" },
-  "ProductExternalMode": { "One": "External TLS or HTTP" },
-  "ProductConfiguredDomain": { "One": "Configured standalone domain" },
-  "ProductBrowserTransport": { "One": "Browser transport" },
-  "ProductGateway": { "One": "Same-origin gateway" },
-  "ProductDirect": { "One": "Direct WebSocket" },
-  "ProductDiagnosticsLimit": { "One": "Standalone checks observe container DNS and local TLS, not external reachability. External proxy certificates are managed outside DeskForge." },
-  "ProductCheckGateway": { "One": "Check WebSocket gateway" },
-  "ProductGatewayReachable": { "One": "Both browser WebSocket handshakes succeeded." },
-  "ProductGatewayUnreachable": { "One": "At least one WebSocket handshake failed." },
-  "ProductCurrentValue": { "One": "Current value: {value}" },
-  "ProductEnabled": { "One": "Enabled" },
-  "ProductDisabled": { "One": "Disabled" },
-  "ProductCheckTLS": { "One": "Check DNS and certificate" },
-  "ProductCheckFailed": { "One": "Could not complete the connection check." },
-  "ProductDNSStatus": { "One": "DNS from this server" },
-  "ProductDNSResolved": { "One": "Resolved" },
-  "ProductDNSUnavailable": { "One": "Not resolved or unavailable" },
-  "ProductCertificateStatus": { "One": "Local HTTPS certificate" },
-  "ProductCertificateVerified": { "One": "Verified for configured domain" },
-  "ProductCertificateUnavailable": { "One": "Could not verify certificate" },
-  "ProductCertificateExpiry": { "One": "Expires: {value}" },
-  "ProductLDAP": { "One": "LDAP directory" },
-  "ProductLDAPHelp": { "One": "Configure directory access and group policy. Enable only after configuring verified LDAPS. Existing host-managed settings remain fallbacks." },
-  "ProductLDAPEnable": { "One": "Enable LDAP" },
-  "ProductLDAPEnableHelp": { "One": "Use directory authentication. Local-password accounts keep their own identity." },
-  "ProductLDAPURL": { "One": "Directory URL" },
-  "ProductLDAPURLHelp": { "One": "ldaps://hostname:636; CA and certificate verification are managed on the host." },
-  "ProductLDAPBase": { "One": "Base DN" },
-  "ProductLDAPBaseHelp": { "One": "Directory search base, e.g. dc=example,dc=org." },
-  "ProductLDAPBind": { "One": "Bind identity" },
-  "ProductLDAPBindHelp": { "One": "Service account DN or UPN. Empty for anonymous bind if supported." },
-  "ProductLDAPPassword": { "One": "Bind password" },
-  "ProductLDAPPasswordHelp": { "One": "Encrypted at rest; never returned. Leave the input empty to keep the saved password." },
-  "ProductLDAPUserBase": { "One": "User search base DN" },
-  "ProductLDAPUserBaseHelp": { "One": "Empty uses the directory base DN." },
-  "ProductLDAPAllow": { "One": "Allowed group DN" },
-  "ProductLDAPAllowHelp": { "One": "Restrict directory login to group members; administrators are exempt." },
-  "ProductLDAPAdmin": { "One": "Administrator group DN" },
-  "ProductLDAPAdminHelp": { "One": "Members receive administrator role when mapped. Empty disables LDAP administrator assignment." },
-  "ProductLDAPSync": { "One": "Synchronize existing directory users" },
-  "ProductLDAPSyncHelp": { "One": "Update mapped account information and role on login." },
-  "ProductLDAPMapping": { "One": "LDAP user attributes" },
-  "ProductLDAPMappingHelp": { "One": "Directory schema and user search filter." },
-  "ProductLDAPFilter": { "One": "User search filter" },
-  "ProductLDAPFilterHelp": { "One": "LDAP filter, e.g. (objectClass=person)." },
-  "ProductLDAPUsername": { "One": "Username attribute" },
-  "ProductLDAPEmail": { "One": "Email attribute" },
-  "ProductLDAPFirstName": { "One": "First name attribute" },
-  "ProductLDAPLastName": { "One": "Last name attribute" },
-  "ProductLDAPAttributeHelp": { "One": "Directory attribute name; empty uses the built-in mapping." },
-  "ProductLDAPEnabledAttr": { "One": "Account status attribute" },
-  "ProductLDAPEnabledAttrHelp": { "One": "For Active Directory use userAccountControl." },
-  "ProductLDAPEnabledValue": { "One": "Enabled account value" },
-  "ProductLDAPEnabledValueHelp": { "One": "Expected attribute value; for AD any nonempty value enables account flag checking." },
-  "ProductSecretConfigured": { "One": "Password configured" },
-  "ProductSecretNotConfigured": { "One": "No password configured" },
-  "ProductSecretReplacement": { "One": "Enter new password" },
-  "ProductSecretClear": { "One": "Clear password" },
-  "ProductSecretClearConfirm": { "One": "Save an explicitly empty password? This is not a reset to the deployment value." },
-  "ProductBuilderRelayHelp": {"One":"Leave empty to use the single configured relay. For a multi-relay deployment, specify the public endpoint for generated clients."},
-  "CommandRelayConfigLocked": {"One":"The relay list is managed by standalone deployment."},
-  "CommandRelayConfigUnavailable": {"One":"The configured list is unavailable. Editing is disabled to avoid replacing it with a health-filtered list."},
-  "CommandRelayConfigUnconfirmed": {"One":"Saved command sent, but the live configuration could not be confirmed. Refresh before retrying."},
-  "ServerVersion": { "One": "Version" },
-  "ServerVersionBeta": { "One": "Beta" },
-  "ServerVersionLoading": { "One": "Loading…" },
-  "ServerVersionUnknown": { "One": "Unknown" },
-  "ServerVersionUnavailable": { "One": "Unavailable" }
+  "ProductSettingsHelp": {
+    "One": "Manage server behavior. Deployment settings remain on the host."
+  },
+  "ProductPublicKeyHelp": {
+    "One": "Use this key when configuring RustDesk clients."
+  },
+  "ProductGeneral": {
+    "One": "General"
+  },
+  "ProductGeneralHelp": {
+    "One": "Panel appearance and available features."
+  },
+  "ProductTitleHelp": {
+    "One": "Name displayed in the administration panel."
+  },
+  "ProductWebClientHelp": {
+    "One": "Allow browser-based remote control."
+  },
+  "ProductConnection": {
+    "One": "Client connection"
+  },
+  "ProductConnectionHelp": {
+    "One": "Advertised addresses and browser connection mode. Manage the relay list in ID server control."
+  },
+  "ProductIdEndpoint": {
+    "One": "ID server address"
+  },
+  "ProductIdHelp": {
+    "One": "Host, or host:port for a non-default port (default 21116)."
+  },
+  "ProductRelayEndpoint": {
+    "One": "Client relay address"
+  },
+  "ProductRelayHelp": {
+    "One": "Endpoint advertised by the API; the native relay list remains in relay control."
+  },
+  "ProductApiEndpoint": {
+    "One": "API address"
+  },
+  "ProductApiHelp": {
+    "One": "HTTP(S) URL for account services: http://host:21114 or https://host. HTTPS clients drop :21114."
+  },
+  "ProductWebsocketMode": {
+    "One": "Browser connection mode"
+  },
+  "ProductGatewayHelp": {
+    "One": "Use the same server origin and its HTTP/HTTPS transport for WebSocket connections."
+  },
+  "ProductDirectWebsocket": {
+    "One": "Direct WebSocket address"
+  },
+  "ProductDirectWebsocketHelp": {
+    "One": "Direct mode requires separate externally reachable WS/WSS endpoints."
+  },
+  "ProductTrustedProxies": {
+    "One": "Trusted reverse proxies"
+  },
+  "ProductTrustedProxiesHelp": {
+    "One": "Comma-separated proxy IPs or CIDRs. Empty means do not trust forwarded IP headers."
+  },
+  "ProductSecurity": {
+    "One": "Account security"
+  },
+  "ProductSecurityHelp": {
+    "One": "Registration, administrator authentication and login protection."
+  },
+  "ProductRegistration": {
+    "One": "Allow self-registration"
+  },
+  "ProductRegistrationHelp": {
+    "One": "Allow new accounts to register without manual creation."
+  },
+  "ProductAdminMFA": {
+    "One": "Require administrator 2FA"
+  },
+  "ProductAdminMFAHelp": {
+    "One": "Administrators must enroll a second factor; ensure HTTPS and the encryption key are configured."
+  },
+  "ProductCaptcha": {
+    "One": "CAPTCHA threshold"
+  },
+  "ProductCaptchaHelp": {
+    "One": "Failed attempts before CAPTCHA; -1 disables it, 0 always requires it."
+  },
+  "ProductBan": {
+    "One": "Login ban threshold"
+  },
+  "ProductBanHelp": {
+    "One": "Failed attempts before an IP ban; 0 disables the ban."
+  },
+  "ProductSessionMinutes": {
+    "One": "Session lifetime (minutes)"
+  },
+  "ProductSessionHelp": {
+    "One": "Lifetime of new or refreshed API sessions."
+  },
+  "ProductIntegrations": {
+    "One": "External services"
+  },
+  "ProductIntegrationsHelp": {
+    "One": "Outgoing connections used by OAuth/OIDC integrations."
+  },
+  "ProductOutgoingProxy": {
+    "One": "Use outgoing proxy"
+  },
+  "ProductOutgoingProxyHelp": {
+    "One": "Route OAuth/OIDC connections through the configured proxy."
+  },
+  "ProductProxyAddress": {
+    "One": "Proxy address"
+  },
+  "ProductProxyAddressHelp": {
+    "One": "HTTP(S) or SOCKS5 URL without credentials. Authenticated proxies remain deployment-managed."
+  },
+  "ProductBuilder": {
+    "One": "Client builder"
+  },
+  "ProductBuilderHelp": {
+    "One": "Optional public endpoints used to prefill generated clients."
+  },
+  "ProductPublicId": {
+    "One": "Public ID server"
+  },
+  "ProductPublicRelay": {
+    "One": "Public relay server"
+  },
+  "ProductPublicApi": {
+    "One": "Public API server"
+  },
+  "ProductOptionalAddress": {
+    "One": "Leave empty to use the operational address. For ID/relay use host and add :port only for a non-default port (defaults 21116/21117)."
+  },
+  "ProductPublicApiHelp": {
+    "One": "Public HTTP(S) origin for client builds and runner-fetched branding assets."
+  },
+  "ProductSourceOverride": {
+    "One": "Saved in server settings"
+  },
+  "ProductSourceEnv": {
+    "One": "Set during deployment"
+  },
+  "ProductSourceDefault": {
+    "One": "Configuration default"
+  },
+  "ProductSourceLocked": {
+    "One": "Managed by deployment"
+  },
+  "ProductRedacted": {
+    "One": "Deployment-managed value (hidden)"
+  },
+  "ProductChanges": {
+    "One": "Apply settings"
+  },
+  "ProductChangesHelp": {
+    "One": "Save each changed setting, then apply all saved changes together."
+  },
+  "ProductPending": {
+    "One": "Saved changes require an API restart."
+  },
+  "ProductNoPending": {
+    "One": "No saved changes awaiting restart."
+  },
+  "ProductPendingField": {
+    "One": "Pending restart"
+  },
+  "ProductApply": {
+    "One": "Apply and restart API"
+  },
+  "ProductApplyConfirm": {
+    "One": "The API will briefly disconnect. Native ID and relay services remain running; browser remote sessions may disconnect. Continue?"
+  },
+  "ProductExternalRestart": {
+    "One": "Restart the API through your deployment manager to apply these changes."
+  },
+  "ProductUnsaved": {
+    "One": "Save or discard unsaved fields before applying."
+  },
+  "ProductDiscardDrafts": {
+    "One": "Discard unsaved edits"
+  },
+  "ProductDiscardConfirm": {
+    "One": "Discard unsaved edits? Saved settings are retained."
+  },
+  "ProductResetConfirm": {
+    "One": "Remove this override and use the deployment fallback after restart?"
+  },
+  "ProductSaved": {
+    "One": "Saved. Apply pending changes when ready."
+  },
+  "ProductSaveFailed": {
+    "One": "Could not save or refresh the setting. Refresh to check the stored value."
+  },
+  "ProductApplyFailed": {
+    "One": "Could not request an API restart. Check the configuration and recent login."
+  },
+  "ProductApplied": {
+    "One": "API restarted and saved settings are active."
+  },
+  "ProductApplyIncomplete": {
+    "One": "API restarted but some saved settings are still pending. Review them."
+  },
+  "ProductApplyUnknown": {
+    "One": "Could not confirm the new API configuration. Reconnect and refresh to verify."
+  },
+  "ProductReauth": {
+    "One": "A recent full login is required to change or apply server settings."
+  },
+  "ProductSignInAgain": {
+    "One": "Sign in again"
+  },
+  "ProductDiagnostics": {
+    "One": "Connection status"
+  },
+  "ProductDiagnosticsHelp": {
+    "One": "Current deployment and browser transport, separate from staged changes."
+  },
+  "ProductHttpsMode": {
+    "One": "HTTPS configuration"
+  },
+  "ProductStandalone": {
+    "One": "Built-in HTTPS / ACME"
+  },
+  "ProductExternalMode": {
+    "One": "External TLS or HTTP"
+  },
+  "ProductConfiguredDomain": {
+    "One": "Configured standalone domain"
+  },
+  "ProductBrowserTransport": {
+    "One": "Browser transport"
+  },
+  "ProductGateway": {
+    "One": "Same-origin gateway"
+  },
+  "ProductDirect": {
+    "One": "Direct WebSocket"
+  },
+  "ProductDiagnosticsLimit": {
+    "One": "Standalone checks observe container DNS and local TLS, not external reachability. External proxy certificates are managed outside DeskForge."
+  },
+  "ProductCheckGateway": {
+    "One": "Check WebSocket gateway"
+  },
+  "ProductGatewayReachable": {
+    "One": "Both browser WebSocket handshakes succeeded."
+  },
+  "ProductGatewayUnreachable": {
+    "One": "At least one WebSocket handshake failed."
+  },
+  "ProductCurrentValue": {
+    "One": "Current value: {value}"
+  },
+  "ProductEnabled": {
+    "One": "Enabled"
+  },
+  "ProductDisabled": {
+    "One": "Disabled"
+  },
+  "ProductCheckTLS": {
+    "One": "Check DNS and certificate"
+  },
+  "ProductCheckFailed": {
+    "One": "Could not complete the connection check."
+  },
+  "ProductDNSStatus": {
+    "One": "DNS from this server"
+  },
+  "ProductDNSResolved": {
+    "One": "Resolved"
+  },
+  "ProductDNSUnavailable": {
+    "One": "Not resolved or unavailable"
+  },
+  "ProductCertificateStatus": {
+    "One": "Local HTTPS certificate"
+  },
+  "ProductCertificateVerified": {
+    "One": "Verified for configured domain"
+  },
+  "ProductCertificateUnavailable": {
+    "One": "Could not verify certificate"
+  },
+  "ProductCertificateExpiry": {
+    "One": "Expires: {value}"
+  },
+  "ProductLDAP": {
+    "One": "LDAP directory"
+  },
+  "ProductLDAPHelp": {
+    "One": "Configure directory access and group policy. Enable only after configuring verified LDAPS. Existing host-managed settings remain fallbacks."
+  },
+  "ProductLDAPEnable": {
+    "One": "Enable LDAP"
+  },
+  "ProductLDAPEnableHelp": {
+    "One": "Use directory authentication. Local-password accounts keep their own identity."
+  },
+  "ProductLDAPURL": {
+    "One": "Directory URL"
+  },
+  "ProductLDAPURLHelp": {
+    "One": "ldaps://hostname:636; CA and certificate verification are managed on the host."
+  },
+  "ProductLDAPBase": {
+    "One": "Base DN"
+  },
+  "ProductLDAPBaseHelp": {
+    "One": "Directory search base, e.g. dc=example,dc=org."
+  },
+  "ProductLDAPBind": {
+    "One": "Bind identity"
+  },
+  "ProductLDAPBindHelp": {
+    "One": "Service account DN or UPN. Empty for anonymous bind if supported."
+  },
+  "ProductLDAPPassword": {
+    "One": "Bind password"
+  },
+  "ProductLDAPPasswordHelp": {
+    "One": "Encrypted at rest; never returned. Leave the input empty to keep the saved password."
+  },
+  "ProductLDAPUserBase": {
+    "One": "User search base DN"
+  },
+  "ProductLDAPUserBaseHelp": {
+    "One": "Empty uses the directory base DN."
+  },
+  "ProductLDAPAllow": {
+    "One": "Allowed group DN"
+  },
+  "ProductLDAPAllowHelp": {
+    "One": "Restrict directory login to group members; administrators are exempt."
+  },
+  "ProductLDAPAdmin": {
+    "One": "Administrator group DN"
+  },
+  "ProductLDAPAdminHelp": {
+    "One": "Members receive administrator role when mapped. Empty disables LDAP administrator assignment."
+  },
+  "ProductLDAPSync": {
+    "One": "Synchronize existing directory users"
+  },
+  "ProductLDAPSyncHelp": {
+    "One": "Update mapped account information and role on login."
+  },
+  "ProductLDAPMapping": {
+    "One": "LDAP user attributes"
+  },
+  "ProductLDAPMappingHelp": {
+    "One": "Directory schema and user search filter."
+  },
+  "ProductLDAPFilter": {
+    "One": "User search filter"
+  },
+  "ProductLDAPFilterHelp": {
+    "One": "LDAP filter, e.g. (objectClass=person)."
+  },
+  "ProductLDAPUsername": {
+    "One": "Username attribute"
+  },
+  "ProductLDAPEmail": {
+    "One": "Email attribute"
+  },
+  "ProductLDAPFirstName": {
+    "One": "First name attribute"
+  },
+  "ProductLDAPLastName": {
+    "One": "Last name attribute"
+  },
+  "ProductLDAPAttributeHelp": {
+    "One": "Directory attribute name; empty uses the built-in mapping."
+  },
+  "ProductLDAPEnabledAttr": {
+    "One": "Account status attribute"
+  },
+  "ProductLDAPEnabledAttrHelp": {
+    "One": "For Active Directory use userAccountControl."
+  },
+  "ProductLDAPEnabledValue": {
+    "One": "Enabled account value"
+  },
+  "ProductLDAPEnabledValueHelp": {
+    "One": "Expected attribute value; for AD any nonempty value enables account flag checking."
+  },
+  "ProductSecretConfigured": {
+    "One": "Password configured"
+  },
+  "ProductSecretNotConfigured": {
+    "One": "No password configured"
+  },
+  "ProductSecretReplacement": {
+    "One": "Enter new password"
+  },
+  "ProductSecretClear": {
+    "One": "Clear password"
+  },
+  "ProductSecretClearConfirm": {
+    "One": "Save an explicitly empty password? This is not a reset to the deployment value."
+  },
+  "ProductBuilderRelayHelp": {
+    "One": "Leave empty to use the single configured relay. For a multi-relay deployment, specify the public endpoint for generated clients. Add :port only when the relay uses a non-default port (default 21117)."
+  },
+  "CommandRelayConfigLocked": {
+    "One": "The relay list is managed by standalone deployment."
+  },
+  "CommandRelayConfigUnavailable": {
+    "One": "The configured list is unavailable. Editing is disabled to avoid replacing it with a health-filtered list."
+  },
+  "CommandRelayConfigUnconfirmed": {
+    "One": "Saved command sent, but the live configuration could not be confirmed. Refresh before retrying."
+  },
+  "DashboardPresence": {
+    "One": "Device presence"
+  },
+  "DashboardPresenceHelp": {
+    "One": "From the last HBBS registration snapshot. Online, offline and unknown are separate states."
+  },
+  "DashboardTotalDevices": {
+    "One": "Total devices"
+  },
+  "DashboardPresenceSnapshotAt": {
+    "One": "Presence snapshot (UTC): {time}"
+  },
+  "DashboardPresenceSnapshotUnavailable": {
+    "One": "Presence snapshot unavailable"
+  },
+  "DeviceHbbsSeen": {
+    "One": "Last HBBS seen"
+  },
+  "DeviceHttpActivity": {
+    "One": "HTTP activity"
+  },
+  "DeviceInventoryUpdated": {
+    "One": "Inventory update"
+  },
+  "DeviceRegistrationState": {
+    "One": "Registration state"
+  },
+  "DeviceGuid": {
+    "One": "GUID"
+  },
+  "DeviceQuarantineReason": {
+    "One": "Quarantine reason"
+  },
+  "DeviceIdentityReadOnly": {
+    "One": "Device ID and UUID are registered by the client and cannot be edited here."
+  },
+  "PeerMatchStateUnreconciled": {
+    "One": "Unreconciled"
+  },
+  "PeerMatchStateMatched": {
+    "One": "Matched"
+  },
+  "PeerMatchStateQuarantined": {
+    "One": "Quarantined"
+  },
+  "PeerMatchStateRegistrationGone": {
+    "One": "Registration gone"
+  },
+  "DeviceStatus": {
+    "One": "Device status"
+  },
+  "PeerStatusEnabled": {
+    "One": "Enabled"
+  },
+  "PeerStatusDisabled": {
+    "One": "Disabled"
+  },
+  "PeerStatusUnknownHint": {
+    "One": "HBBS has not confirmed this device's status."
+  },
+  "PeerStatusConfirmedAt": {
+    "One": "Confirmed at {time}"
+  },
+  "EnableDevice": {
+    "One": "Enable device"
+  },
+  "DisableDevice": {
+    "One": "Disable device"
+  },
+  "PeerEnableConfirm": {
+    "One": "Enable device {id}? Current status: {current}."
+  },
+  "PeerDisableConfirm": {
+    "One": "Disable device {id}? Current status: {current}."
+  },
+  "PeerEnabled": {
+    "One": "Device enabled."
+  },
+  "PeerDisabled": {
+    "One": "Device disabled."
+  },
+  "Assign": {
+    "One": "Assign"
+  },
+  "PeerAssignTitle": {
+    "One": "Assign device"
+  },
+  "PeerAssignState": {
+    "One": "Assignment state"
+  },
+  "PeerAssignmentNone": {
+    "One": "None"
+  },
+  "PeerAssignmentUnverified": {
+    "One": "Unverified"
+  },
+  "PeerAssignmentVerified": {
+    "One": "Verified"
+  },
+  "PeerAssignmentStateHint": {
+    "One": "Unverified is a legacy owner, not a permission. Naming an owner verifies the assignment; clearing it removes it."
+  },
+  "PeerAssignUser": {
+    "One": "Owner"
+  },
+  "PeerAssignUnassignUser": {
+    "One": "Unassign (clear owner)"
+  },
+  "PeerAssignGroup": {
+    "One": "Device group"
+  },
+  "PeerAssignClearGroup": {
+    "One": "Clear group"
+  },
+  "PeerAssignNoChanges": {
+    "One": "Change the owner or device group before saving."
+  },
+  "PeerDeleteConfirm": {
+    "One": "Delete the registration of device {id}? Its HBBS registration ends and its user/group assignment is cleared. History and metadata are kept; connected sessions are not forcibly closed."
+  },
+  "PeerDeleteDone": {
+    "One": "Device registration deleted. The row is kept as history."
+  },
+  "PeerDeleteAlreadyGone": {
+    "One": "The registration was already gone; the row was already reconciled."
+  },
+  "PeerDeleteAlreadyAbsent": {
+    "One": "HBBS no longer had the registration; the row was reconciled."
+  },
+  "PeerDeleteUnknown": {
+    "One": "The deletion could not be confirmed; the row was kept unchanged."
+  },
+  "PeerDeleteNotFound": {
+    "One": "The device row was not found."
+  },
+  "PeerBatchDeleteConfirm": {
+    "One": "Delete the registrations of {count} selected devices? For each: the HBBS registration ends and its user/group assignment is cleared. History and metadata are kept; connected sessions are not forcibly closed."
+  },
+  "PeerBatchDeleteResult": {
+    "One": "Batch delete result"
+  },
+  "PeerBatchDeleteSummary": {
+    "One": "Deleted: {deleted}; unknown: {unknown}; not found: {notFound}."
+  },
+  "PeerBatchDeletePartial": {
+    "One": "Some registrations were not deleted. Review each row before retrying."
+  },
+  "PeerBatchDeleteAllDeleted": {
+    "One": "Deleted {count} device registrations. Their rows are kept as history."
+  },
+  "PeerBatchDeleteUnknownResult": {
+    "One": "The server did not report per-row delete results. Refresh the list before retrying."
+  },
+  "PeerImportGroupIgnored": {
+    "One": "The group_id column is accepted for legacy exports but ignored; change device groups with Assign."
+  },
+  "PeerImportResultTitle": {
+    "One": "CSV import result"
+  },
+  "PeerImportResultSummary": {
+    "One": "Rows: {total}; updated: {updated}; not found: {notFound}; invalid: {invalid}; error: {error}."
+  },
+  "PeerImportErrorsHelp": {
+    "One": "Rows that were not imported:"
+  },
+  "PeerImportRequestFailed": {
+    "One": "The import request failed; no per-row result was reported. Check the device list before retrying."
+  },
+  "Index": {
+    "One": "Index"
+  },
+  "Reason": {
+    "One": "Reason"
+  },
+  "AccessControl": {
+    "One": "Access control"
+  },
+  "AccessControlHelp": {
+    "One": "Unassigned-device policy, user-group rules, device-group grants and the pre-activation report."
+  },
+  "AccessPolicy": {
+    "One": "Access policy"
+  },
+  "AccessPolicyHelp": {
+    "One": "Applied to matched devices without a verified owner or device group."
+  },
+  "AccessPolicyUnset": {
+    "One": "Not configured (fail-closed)"
+  },
+  "AccessPolicyModeRequired": {
+    "One": "Select an unassigned-device mode."
+  },
+  "AccessPolicyUnconfiguredWarning": {
+    "One": "The stored mode is missing or unknown. Unassigned devices are denied until an administrator sets a mode."
+  },
+  "UnassignedMode": {
+    "One": "Unassigned devices"
+  },
+  "UnassignedModeHelp": {
+    "One": "Any allows everyone, including anonymous clients. Signed-in requires an authenticated account. Administrators only requires an administrator."
+  },
+  "UnassignedModeAny": {
+    "One": "Any (anonymous included)"
+  },
+  "UnassignedModeLoggedIn": {
+    "One": "Any signed-in account"
+  },
+  "UnassignedModeAdminOnly": {
+    "One": "Administrators only"
+  },
+  "RequireDeployment": {
+    "One": "Require deployment for new registrations"
+  },
+  "RequireDeploymentHelp": {
+    "One": "Gates only new registrations. Existing registrations keep working."
+  },
+  "SwitchBypass": {
+    "One": "Switch bypass"
+  },
+  "SwitchBypassReadOnly": {
+    "One": "Read-only. When enabled on the server, a live switch grant may bypass pure permission denials."
+  },
+  "AccessPolicySaved": {
+    "One": "Saved"
+  },
+  "AccessPolicyNotApplied": {
+    "One": "Not applied: the server reports different values"
+  },
+  "AccessPolicySaveFailed": {
+    "One": "Not saved"
+  },
+  "AccessUserGroupRules": {
+    "One": "User-group rules"
+  },
+  "AccessUserGroupRulesHelp": {
+    "One": "Directional allow rules: members of the from group may access devices assigned to a member of the to group. Equal groups are the intra-group rule."
+  },
+  "FromGroup": {
+    "One": "From group"
+  },
+  "ToGroup": {
+    "One": "To group"
+  },
+  "AccessAddRule": {
+    "One": "Add rule"
+  },
+  "AccessRuleSelectGroups": {
+    "One": "Select both groups."
+  },
+  "AccessDeleteRuleConfirm": {
+    "One": "Delete the rule {from} → {to}?"
+  },
+  "AccessDeviceGroupGrants": {
+    "One": "Device-group grants"
+  },
+  "AccessDeviceGroupGrantsHelp": {
+    "One": "A grant gives one user or user group access to every device in the selected device group. Grants are additive."
+  },
+  "GranteeType": {
+    "One": "Grantee type"
+  },
+  "Grantee": {
+    "One": "Grantee"
+  },
+  "AccessAddGrant": {
+    "One": "Add grant"
+  },
+  "AccessGrantSelect": {
+    "One": "Select a device group, a grantee type and a grantee."
+  },
+  "AccessDeleteGrantConfirm": {
+    "One": "Delete the grant for {grantee} on {group}?"
+  },
+  "AccessReport": {
+    "One": "Pre-activation report"
+  },
+  "AccessReportHelp": {
+    "One": "Unverified assignments are not permissions. Review each device with the Assign dialog before activation."
+  },
+  "AccessReportUnavailable": {
+    "One": "HBBS MUST_LOGIN is unavailable; the report cannot be shown."
+  },
+  "AccessReportFailed": {
+    "One": "The report could not be loaded."
+  },
+  "MustLogin": {
+    "One": "HBBS MUST_LOGIN"
+  },
+  "MustLoginOn": {
+    "One": "On (Y)"
+  },
+  "MustLoginOff": {
+    "One": "Off (N)"
+  },
+  "AccessModeStored": {
+    "One": "Stored mode"
+  },
+  "AccessModeWouldBe": {
+    "One": "Would-be mode (initialization)"
+  },
+  "AccessCountTotal": {
+    "One": "Matched devices"
+  },
+  "AssignedVerified": {
+    "One": "Assigned and verified"
+  },
+  "AssignedUnverified": {
+    "One": "Assigned but unverified"
+  },
+  "GroupAssigned": {
+    "One": "Device group assigned"
+  },
+  "AccessCountUnassigned": {
+    "One": "Unassigned"
+  },
+  "HbbsDisabled": {
+    "One": "HBBS disabled"
+  },
+  "AccessUnverifiedList": {
+    "One": "Assigned-unverified devices"
+  },
+  "AccessUnverifiedBefore": {
+    "One": "Before the ACL"
+  },
+  "AccessUnverifiedAfter": {
+    "One": "After the ACL"
+  },
+  "AccessNoUnverified": {
+    "One": "No assigned-unverified devices."
+  },
+  "DeviceId": {
+    "One": "Device ID"
+  },
+  "UserId": {
+    "One": "User ID"
+  },
+  "Guid": {
+    "One": "GUID"
+  },
+  "DeviceTokens": {
+    "One": "Device tokens"
+  },
+  "DeviceTokensHelp": {
+    "One": "API credentials for the device management endpoints. The secret is shown once at creation and never listed."
+  },
+  "DeviceTokenCreate": {
+    "One": "Create token"
+  },
+  "DeviceTokenName": {
+    "One": "Token name"
+  },
+  "DeviceTokenScopes": {
+    "One": "Scopes"
+  },
+  "DeviceTokenCreatedBy": {
+    "One": "Created by"
+  },
+  "DeviceTokenExpiresAt": {
+    "One": "Expires at"
+  },
+  "DeviceTokenLastUsed": {
+    "One": "Last used"
+  },
+  "DeviceTokenActive": {
+    "One": "Active"
+  },
+  "DeviceTokenExpired": {
+    "One": "Expired"
+  },
+  "DeviceTokenRevoked": {
+    "One": "Revoked"
+  },
+  "DeviceTokenNever": {
+    "One": "Never"
+  },
+  "DeviceTokenScopeDevicesRead": {
+    "One": "Read devices"
+  },
+  "DeviceTokenScopeDevicesWrite": {
+    "One": "Write devices"
+  },
+  "DeviceTokenExpiry": {
+    "One": "Expiry (optional)"
+  },
+  "DeviceTokenExpiryHelp": {
+    "One": "Leave empty for a token without expiry."
+  },
+  "DeviceTokenSecretTitle": {
+    "One": "New device token"
+  },
+  "DeviceTokenSecretWarning": {
+    "One": "Copy this secret now. It is shown only once and cannot be recovered."
+  },
+  "DeviceTokenSecretHelp": {
+    "One": "Use it as the device API credential. Only its hash is stored on the server."
+  },
+  "DeviceTokenCreated": {
+    "One": "Token created"
+  },
+  "DeviceTokenRevoke": {
+    "One": "Revoke token"
+  },
+  "DeviceTokenRevokedSuccess": {
+    "One": "Token revoked"
+  },
+  "DeviceTokenRevokeConfirm": {
+    "One": "Revoke {name}? Devices using this token lose access immediately."
+  },
+  "DeviceTokenNameRequired": {
+    "One": "Enter a token name."
+  },
+  "DeviceTokenScopesRequired": {
+    "One": "Select at least one scope."
+  },
+  "DeviceTokenScopeUnknown": {
+    "One": "Unknown scope."
+  },
+  "DeviceTokenExpiryPast": {
+    "One": "The expiry must be in the future."
+  },
+  "DeviceTokenScopeUnknownRaw": {
+    "One": "Unknown scope: {scope}"
+  },
+  "DeviceToken": {
+    "One": "Device tokens"
+  },
+  "BuilderTabClient": {
+    "One": "Client"
+  },
+  "BuilderSectionTarget": {
+    "One": "Target"
+  },
+  "BuilderSectionLinks": {
+    "One": "Client links"
+  },
+  "BuilderSectionEndpoints": {
+    "One": "Server endpoints"
+  },
+  "BuilderSectionApproval": {
+    "One": "Connection approval"
+  },
+  "BuilderSectionConnectionPolicy": {
+    "One": "Connection behavior"
+  },
+  "BuilderSectionTransferDirection": {
+    "One": "One-way transfer"
+  },
+  "BuilderTransferDirectionHint": {
+    "One": "One-way restrictions apply when the matching transfer permission is enabled."
+  },
+  "BuilderSectionAccessRestrictions": {
+    "One": "Client access restrictions"
+  },
+  "BuilderSectionAppearance": {
+    "One": "Appearance"
+  },
+  "BuilderSectionMainWindow": {
+    "One": "Main window"
+  },
+  "BuilderSectionAdvanced": {
+    "One": "Advanced"
+  },
+  "BuilderSectionImages": {
+    "One": "Images"
+  },
+  "BuilderSettingsAccessHint": {
+    "One": "Hides pages inside the client settings. Connection Manager visibility is configured under Security."
+  },
+  "BuilderUnsavedChanges": {
+    "One": "Unsaved changes"
+  },
+  "BuilderNoPreset": {
+    "One": "No preset"
+  },
+  "BuilderBuildActions": {
+    "One": "Build actions"
+  },
+  "BuilderPlatformUnavailableShort": {
+    "One": "Platform unavailable for production builds"
+  },
+  "BuilderVersionsReady": {
+    "One": "Versions available"
+  },
+  "BuilderGroupInterface": {
+    "One": "Interface"
+  },
+  "BuilderGroupSettingsAccess": {
+    "One": "Settings access"
+  },
+  "BuilderGroupSessionData": {
+    "One": "Session data"
+  },
+  "BuilderGroupAccessControl": {
+    "One": "Access control"
+  },
+  "BuilderHidePoweredBy": {
+    "One": "Hide \"Powered by RustDesk\""
+  },
+  "BuilderHideHelpCards": {
+    "One": "Hide help cards"
+  },
+  "BuilderHideUsernameOnCard": {
+    "One": "Hide username on device cards"
+  },
+  "BuilderMainWindowAlwaysOnTop": {
+    "One": "Keep main window on top"
+  },
+  "BuilderMainWindowAlwaysOnTopHint": {
+    "One": "Keeps the main window above other windows."
+  },
+  "BuilderHideAccountPasswordLogin": {
+    "One": "Hide account-password login"
+  },
+  "BuilderHideGeneralSettings": {
+    "One": "Hide General settings"
+  },
+  "BuilderHideSecuritySettings": {
+    "One": "Hide Security settings"
+  },
+  "BuilderHideNetworkSettings": {
+    "One": "Hide Network settings"
+  },
+  "BuilderHideServerSettings": {
+    "One": "Hide Server settings"
+  },
+  "BuilderHideProxySettings": {
+    "One": "Hide Proxy settings"
+  },
+  "BuilderHideRemotePrinterSettings": {
+    "One": "Hide Remote printer settings"
+  },
+  "BuilderHideWebsocketSettings": {
+    "One": "Hide WebSocket settings"
+  },
+  "BuilderHideStopService": {
+    "One": "Hide Stop service"
+  },
+  "BuilderHideStopServiceHint": {
+    "One": "Hides the Stop service action."
+  },
+  "BuilderOneWayClipboardRedirection": {
+    "One": "One-way clipboard"
+  },
+  "BuilderOneWayClipboardRedirectionHint": {
+    "One": "Restricts clipboard synchronization to one direction."
+  },
+  "BuilderOneWayFileTransfer": {
+    "One": "One-way file transfer"
+  },
+  "BuilderOneWayFileTransferHint": {
+    "One": "Restricts file transfer to one direction."
+  },
+  "BuilderAllowLogonScreenPassword": {
+    "One": "Allow logon-screen password"
+  },
+  "BuilderAllowLogonScreenPasswordHint": {
+    "One": "Allows connections from the logon or locked screen."
+  },
+  "BuilderDisableChangeId": {
+    "One": "Disable ID change"
+  },
+  "BuilderDisableChangeIdHint": {
+    "One": "Prevents changing the device ID."
+  },
+  "BuilderDisableChangePermanentPassword": {
+    "One": "Disable permanent password change"
+  },
+  "BuilderDisableChangePermanentPasswordHint": {
+    "One": "Prevents changing the permanent password."
+  },
+  "ServerVersion": {
+    "One": "Version"
+  },
+  "ServerVersionBeta": {
+    "One": "Beta"
+  },
+  "ServerVersionLoading": {
+    "One": "Loading…"
+  },
+  "ServerVersionUnknown": {
+    "One": "Unknown"
+  },
+  "ServerVersionUnavailable": {
+    "One": "Unavailable"
+  },
+  "License": {
+    "One": "License"
+  },
+  "LicensePageHelp": {
+    "One": "Commercial mode is opt-in. With the activation profile off this installation keeps every feature. An offline license is a signed file verified with the server's configured public key."
+  },
+  "LicenseStatusTitle": {
+    "One": "License status"
+  },
+  "LicenseStatusHelp": {
+    "One": "Evaluated from the stored license, the activation profile and the system clock. The stored state is a snapshot; the effective state is recomputed."
+  },
+  "LicenseProfile": {
+    "One": "Activation profile"
+  },
+  "LicenseProfileOff": {
+    "One": "Off (no restrictions)"
+  },
+  "LicenseProfileSelfHosted": {
+    "One": "Self-hosted"
+  },
+  "LicenseProfileCloud": {
+    "One": "Cloud account"
+  },
+  "LicenseProfileUnknown": {
+    "One": "Unknown"
+  },
+  "LicenseState": {
+    "One": "State"
+  },
+  "LicenseStateNotActivated": {
+    "One": "Not activated"
+  },
+  "LicenseStateValid": {
+    "One": "Valid"
+  },
+  "LicenseStateGrace": {
+    "One": "Grace period"
+  },
+  "LicenseStateExpired": {
+    "One": "Expired"
+  },
+  "LicenseStateInvalid": {
+    "One": "Invalid"
+  },
+  "LicenseStateRevoked": {
+    "One": "Revoked"
+  },
+  "LicenseStateClockRollback": {
+    "One": "Clock rollback detected"
+  },
+  "LicenseStateUnknown": {
+    "One": "Unknown"
+  },
+  "LicenseStateReasonNoLicense": {
+    "One": "No license is applied."
+  },
+  "LicenseStateReasonValid": {
+    "One": "The license is valid."
+  },
+  "LicenseStateReasonGrace": {
+    "One": "Within the grace period after expiry."
+  },
+  "LicenseStateReasonExpired": {
+    "One": "The license has expired."
+  },
+  "LicenseStateReasonRevoked": {
+    "One": "The license was revoked."
+  },
+  "LicenseStateReasonClockRollback": {
+    "One": "The system clock moved backwards."
+  },
+  "LicenseStateReasonScopeMismatch": {
+    "One": "The license scope does not match the activation profile."
+  },
+  "LicenseStateReasonInvalidClaims": {
+    "One": "The license claims are invalid."
+  },
+  "LicenseStateReasonNotYetValid": {
+    "One": "The license is not valid yet."
+  },
+  "LicenseStateReasonUnknownProfile": {
+    "One": "The activation profile is unknown."
+  },
+  "LicenseStateReasonInvalidQuotas": {
+    "One": "The stored license quotas are unreadable; the license is treated as invalid."
+  },
+  "LicenseSource": {
+    "One": "Source"
+  },
+  "LicenseSourceOfflineFile": {
+    "One": "Offline license file"
+  },
+  "LicenseSourceCloud": {
+    "One": "Cloud account"
+  },
+  "LicenseFeatures": {
+    "One": "Granted features"
+  },
+  "LicenseNoFeatures": {
+    "One": "No commercial feature is granted."
+  },
+  "LicenseQuotas": {
+    "One": "Quotas"
+  },
+  "LicenseQuotasUnset": {
+    "One": "No quotas are set (unlimited)."
+  },
+  "LicenseRelayCaps": {
+    "One": "Effective relay caps"
+  },
+  "LicenseRelayFreeCaps": {
+    "One": "Free: {channels} channels, {bandwidth} Mb/s per pair"
+  },
+  "LicenseRelayProCaps": {
+    "One": "Pro: {bandwidth} Mb/s per pair"
+  },
+  "LicenseNoCap": {
+    "One": "no cap"
+  },
+  "LicenseExpiresAt": {
+    "One": "Expires at"
+  },
+  "LicenseIssuedAt": {
+    "One": "Issued at"
+  },
+  "LicenseNotBefore": {
+    "One": "Valid from"
+  },
+  "LicenseGraceUntil": {
+    "One": "Grace until"
+  },
+  "LicenseDaysLeft": {
+    "One": "{count} day(s) left"
+  },
+  "LicenseGracePeriod": {
+    "One": "{days} day grace period"
+  },
+  "LicenseScope": {
+    "One": "Scope"
+  },
+  "LicenseId": {
+    "One": "License ID"
+  },
+  "LicensePolicyVersion": {
+    "One": "Policy version"
+  },
+  "LicenseArtifactHash": {
+    "One": "Applied artifact hash (SHA-256)"
+  },
+  "LicenseImportedAt": {
+    "One": "Imported at"
+  },
+  "LicenseLastSeenAt": {
+    "One": "Clock watermark"
+  },
+  "LicenseServerTime": {
+    "One": "Server time"
+  },
+  "LicensePublicKeys": {
+    "One": "Verification keys"
+  },
+  "LicensePublicKeysConfigured": {
+    "One": "{count} configured"
+  },
+  "LicenseOffNotice": {
+    "One": "Commercial mode is off: no feature or quota is restricted."
+  },
+  "LicenseImportTitle": {
+    "One": "Import license"
+  },
+  "LicenseImportHelp": {
+    "One": "Select or paste the signed offline license file. The file and its signature are verified and then discarded; only the payload fields and its hash are stored."
+  },
+  "LicenseChooseFile": {
+    "One": "Choose file"
+  },
+  "LicenseArtifactPlaceholder": {
+    "One": "Paste the license artifact JSON here"
+  },
+  "LicenseImportAction": {
+    "One": "Import"
+  },
+  "LicenseImported": {
+    "One": "License imported."
+  },
+  "LicenseFileTooLarge": {
+    "One": "The license file exceeds the 64 KiB limit."
+  },
+  "LicenseFileReadFailed": {
+    "One": "The license file could not be read."
+  },
+  "LicenseProfileTitle": {
+    "One": "Activation"
+  },
+  "LicenseProfileHelp": {
+    "One": "Choose whether commercial licensing is enforced. Off keeps the current unrestricted behavior; changing away from off requires confirmation."
+  },
+  "LicenseProfileConfirm": {
+    "One": "Activate the {profile} profile and start enforcing the imported license?"
+  },
+  "LicenseProfileSaved": {
+    "One": "Activation profile saved."
+  },
+  "LicenseConfirmTitle": {
+    "One": "Confirm action"
+  },
+  "LicenseRevokeTitle": {
+    "One": "Revoke license"
+  },
+  "LicenseRevokeHelp": {
+    "One": "Revocation keeps the license record as evidence and drops the installation to Free until a new license is imported."
+  },
+  "LicenseRevokeAction": {
+    "One": "Revoke license"
+  },
+  "LicenseRevokeConfirm": {
+    "One": "Revoke the applied license? Commercial features stop until a new license is imported."
+  },
+  "LicenseRevoked": {
+    "One": "License revoked."
+  },
+  "LicenseOperationFailed": {
+    "One": "The license operation failed."
+  },
+  "LicenseWarningExpiring": {
+    "One": "The license expires in {count} day(s)."
+  },
+  "LicenseWarningGrace": {
+    "One": "The license expired; the grace period ends in {count} day(s)."
+  },
+  "LicenseWarningExpired": {
+    "One": "The license has expired."
+  },
+  "LicenseWarningRevoked": {
+    "One": "The license has been revoked."
+  },
+  "LicenseWarningClockRollback": {
+    "One": "The system clock moved backwards; commercial features are disabled until it catches up."
+  },
+  "LicenseWarningInvalid": {
+    "One": "The license is invalid."
+  },
+  "LicenseWarningQuotasInvalid": {
+    "One": "The stored license quotas are unreadable; the license is treated as invalid."
+  },
+  "LicenseWarningNotActivated": {
+    "One": "Commercial mode is active but no license has been imported."
+  },
+  "LicenseWarningProfileUnknown": {
+    "One": "The stored activation profile is unknown; commercial features are disabled."
+  },
+  "LicenseWarningSSOLoginEntry": {
+    "One": "Password login is disabled: SSO sign-in stays available as the login entry even when the license does not include the sso feature. Only SSO administration is gated."
+  },
+  "LicenseFeatureSSO": {
+    "One": "SSO"
+  },
+  "LicenseFeatureLDAP": {
+    "One": "LDAP"
+  },
+  "LicenseFeatureAudit": {
+    "One": "Audit log"
+  },
+  "LicenseFeatureWebClient": {
+    "One": "Web client"
+  },
+  "LicenseFeatureCustomClientBuilder": {
+    "One": "Custom client builder"
+  },
+  "LicenseFeatureAddressBook": {
+    "One": "Address book"
+  },
+  "LicenseFeatureDeviceGroups": {
+    "One": "Device groups"
+  },
+  "LicenseFeatureAPITokens": {
+    "One": "API tokens"
+  },
+  "LicenseFeatureMultiUser": {
+    "One": "Multiple users"
+  },
+  "LicenseFeatureConcurrentRelayLimit": {
+    "One": "Concurrent relay limit"
+  },
+  "LicenseFeatureRelayBandwidthLimit": {
+    "One": "Relay bandwidth limit"
+  },
+  "LicenseQuotaUsers": {
+    "One": "Users"
+  },
+  "LicenseQuotaManagedDevices": {
+    "One": "Managed devices"
+  },
+  "LicenseQuotaRelayChannels": {
+    "One": "Relay channels"
+  },
+  "LicenseQuotaAddressBookEntries": {
+    "One": "Address book entries"
+  },
+  "LicenseQuotaAssignments": {
+    "One": "Assignments"
+  },
+  "LicenseArtifactLabel": {
+    "One": "License artifact"
+  },
+  "LicenseDeniedFeatures": {
+    "One": "Not included"
+  },
+  "LicenseNoDeniedFeatures": {
+    "One": "No known feature is excluded."
+  },
+  "LicenseQuotaUsage": {
+    "One": "{used} of {limit} used"
+  },
+  "LicenseOverQuotaTitle": {
+    "One": "Over quota"
+  },
+  "LicenseOverQuotaHelp": {
+    "One": "Existing data is kept and stays manageable; only new operations above the limit are blocked."
+  },
+  "LicenseOverQuotaEntry": {
+    "One": "{name}: {used} of {limit} used"
+  },
+  "LicenseImportConfirmTitle": {
+    "One": "Import this license?"
+  },
+  "LicenseImportConfirmExpired": {
+    "One": "This license is already expired (expires {time}). It will not enable commercial features now."
+  },
+  "LicenseImportConfirmNotYetValid": {
+    "One": "This license is not valid yet (starts {time}). It will not enable commercial features now."
+  },
+  "LicenseImportConfirmScope": {
+    "One": "This license is for scope \"{scope}\" but the active profile is \"{profile}\". The server will reject it."
+  },
+  "LicenseImportConfirmContinue": {
+    "One": "Import anyway"
+  },
+  "LicenseResetClockTitle": {
+    "One": "Clock watermark"
+  },
+  "LicenseResetClockHelp": {
+    "One": "After a forward clock error the saved watermark can block a valid license. Resetting lowers only the watermark; the license is kept."
+  },
+  "LicenseResetClockAction": {
+    "One": "Reset clock watermark"
+  },
+  "LicenseResetClockConfirm": {
+    "One": "Lower the saved clock watermark to the current time? Do this only after fixing the system clock."
+  },
+  "LicenseResetClockDone": {
+    "One": "Clock watermark reset."
+  },
+  "Metrics": {
+    "One": "Metrics"
+  },
+  "MetricsPageHelp": {
+    "One": "Point-in-time snapshot of API protection counters and the ID/relay servers' own metrics. Values a server does not report are omitted, never shown as zero."
+  },
+  "MetricsAutoRefresh": {
+    "One": "Auto-refresh every {seconds} s"
+  },
+  "MetricsPaused": {
+    "One": "Auto-refresh paused"
+  },
+  "MetricsPause": {
+    "One": "Pause"
+  },
+  "MetricsResume": {
+    "One": "Resume"
+  },
+  "MetricsUpdatedAt": {
+    "One": "Updated {time}"
+  },
+  "MetricsAPITitle": {
+    "One": "API protection"
+  },
+  "MetricsAPIHelp": {
+    "One": "Rate-limit and body-limit counters of the API, plus database pool state when the server exposes it."
+  },
+  "MetricsRateLimitDenials": {
+    "One": "Rate-limit denials"
+  },
+  "MetricsClass": {
+    "One": "Class"
+  },
+  "MetricsScope": {
+    "One": "Scope"
+  },
+  "MetricsCount": {
+    "One": "Count"
+  },
+  "MetricsNoDenials": {
+    "One": "No rate-limit denials recorded."
+  },
+  "MetricsBodyLimitRejections": {
+    "One": "Body-limit rejections"
+  },
+  "MetricsBannedSources": {
+    "One": "Banned sources"
+  },
+  "MetricsDatabasePool": {
+    "One": "Database pool"
+  },
+  "MetricsUptime": {
+    "One": "Uptime"
+  },
+  "MetricsPort": {
+    "One": "Port"
+  },
+  "MetricsIDServer": {
+    "One": "ID server"
+  },
+  "MetricsRelayServer": {
+    "One": "Relay server"
+  },
+  "MetricsServerHelp": {
+    "One": "Reported by the server's metrics command. Not available means unknown, not zero."
+  },
+  "MetricsServerUnavailable": {
+    "One": "Metrics not available"
+  },
+  "MetricsServerError": {
+    "One": "The server did not return a readable metrics document."
+  },
+  "MetricsNoMetrics": {
+    "One": "The server reported no metrics."
+  },
+  "MetricsGroupAdmission": {
+    "One": "Admission and drops"
+  },
+  "MetricsGroupCapacity": {
+    "One": "Capacity and connections"
+  },
+  "MetricsGroupBandwidth": {
+    "One": "Bandwidth and fair share"
+  },
+  "MetricsGroupAccounting": {
+    "One": "Accounting"
+  },
+  "MetricsGroupOther": {
+    "One": "Other"
+  },
+  "MetricsTrue": {
+    "One": "Yes"
+  },
+  "MetricsFalse": {
+    "One": "No"
+  },
+  "MetricsDurationDay": {
+    "One": "{count}d"
+  },
+  "MetricsDurationHour": {
+    "One": "{count}h"
+  },
+  "MetricsDurationMinute": {
+    "One": "{count}m"
+  },
+  "MetricsDurationSecond": {
+    "One": "{count}s"
+  },
+  "MetricsDBMaxOpen": {
+    "One": "Max open connections"
+  },
+  "MetricsDBOpen": {
+    "One": "Open connections"
+  },
+  "MetricsDBInUse": {
+    "One": "In use"
+  },
+  "MetricsDBIdle": {
+    "One": "Idle"
+  },
+  "MetricsDBWaitCount": {
+    "One": "Wait count"
+  },
+  "MetricsDBWaitDuration": {
+    "One": "Wait duration (ms)"
+  },
+  "MetricsDBMaxIdleClosed": {
+    "One": "Closed by idle cap"
+  },
+  "MetricsDBMaxIdleTimeClosed": {
+    "One": "Closed by idle time cap"
+  },
+  "MetricsDBMaxLifetimeClosed": {
+    "One": "Closed by lifetime cap"
+  },
+  "ServerMetrics": {
+    "One": "Metrics"
+  },
+  "ServerLicense": {
+    "One": "License"
+  }
 }

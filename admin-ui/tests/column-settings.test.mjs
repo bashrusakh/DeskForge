@@ -64,6 +64,12 @@ test('dialog edits a draft, table and sort watcher use committed settings; reord
   assert.match(text, /:aria-label="T\('MoveColumnDown'/)
 })
 
+test('administrator note is an optional column, hidden by default', () => {
+  const text = readFileSync(new URL('../src/views/peer/index.vue', import.meta.url), 'utf8')
+  assert.match(text, /\{ name: 'note', visible: false, label: 'Note' \}/)
+  assert.match(text, /note: \{ prop: 'note', label: T\('Note'\)/)
+})
+
 test('reorder restores focus to the moved row and aligns controls independently of label width', () => {
   const text = readFileSync(new URL('../src/views/peer/index.vue', import.meta.url), 'utf8')
   assert.match(text, /@click="reorderColumn\(index, -1, \$event\)"/)

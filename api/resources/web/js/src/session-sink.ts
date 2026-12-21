@@ -5,13 +5,18 @@ import type * as message from "./message";
 import type { NativeFrame, YuvFrame } from "./frame-sink";
 import type { DecodePath } from "./decode-path";
 import type { QualityStatus } from "./quality-monitor";
+import type { TransportRoute } from "./transport-route";
 export type { QualityStatus } from "./quality-monitor";
 
 export type { DecodePath } from "./decode-path";
+export type { IceCandidateType, TransportRoute } from "./transport-route";
 
 export interface ConnectionReadyPayload {
   secure: boolean;
   direct: boolean;
+  // The actual selected route when the transport proved one (ICE pair or the
+  // WSS relay leg). Omitted when only the transport kind is known.
+  route?: TransportRoute;
 }
 
 export type PermissionPayload = Partial<Record<"keyboard" | "clipboard" | "audio", boolean>>;

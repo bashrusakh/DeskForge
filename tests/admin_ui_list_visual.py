@@ -71,6 +71,30 @@ def exercise(page, route, title, expected_rows, protected_first, fixture_text, r
     # Each exercise starts in a fresh document. A generic three-row locator
     # must never match the outgoing page during the router's out-in transition.
     heading = page.locator(".page-header h1")
+    table = page.locator(".data-table").first
+    expect(table).to_be_visible()
+    if revision == "base" and not page.locator(".actions-toolbar__live").count():
+        # Older base bundles predate the shared selection toolbar. They still
+        # render the list and row selection, so verify that and capture it.
+        if heading.count():
+            expect(heading).to_have_text(translate(title))
+        rows = table.locator(".el-table__body-wrapper tbody tr")
+        expect(rows).to_have_count(expected_rows)
+        expect(table).to_contain_text(fixture_text)
+        page.wait_for_load_state("networkidle")
+        box = rows.first.locator(".el-checkbox")
+        if not box.count() or box.locator("input").is_disabled():
+            box = rows.nth(1).locator(".el-checkbox")
+        expect(box.locator("input")).to_be_enabled()
+        box.click()
+        expect(box.locator("input")).to_be_checked()
+        box.click()
+        expect(box.locator("input")).not_to_be_checked()
+        if output:
+            page.screenshot(path=str(output / f"{revision}-{label}-legacy.png"),
+                            full_page=True, animations="disabled")
+        report.append(dict(label=label, revision=revision, legacy=True))
+        return
     expect(heading).to_have_text(translate(title))
     expect(heading).to_be_visible()
     section = page.locator(".page-section").filter(has=page.locator(".actions-toolbar__live"))

@@ -62,6 +62,41 @@ func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) 
 // ListChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookList, error) {
 	res := &model.AddressBookList{AddressBooks: []*model.AddressBook{}}
+	res.SetRequest(page, pageSize)
+	tx := DB.Model(&model.AddressBook{})
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.AddressBooks).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// Native peer pages keep the historical 1000-entry response cap as both the
+// default and the maximum.
+const (
+	addressBookPeersDefaultPageSize uint = 1000
+	addressBookPeersMaxPageSize     uint = 1000
+)
+
+// ListPeersChecked pages a native address book for the peers protocol. It
+// keeps the historical 1000-entry default and cap, and orders the page by
+// primary key so walking an unchanged book delivers every entry exactly once.
+func (s *AddressBookService) ListPeersChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookList, error) {
+	res := &model.AddressBookList{AddressBooks: []*model.AddressBook{}}
+	if page == 0 {
+		page = 1
+	}
+	if pageSize == 0 {
+		pageSize = addressBookPeersDefaultPageSize
+	}
+	if pageSize > addressBookPeersMaxPageSize {
+		pageSize = addressBookPeersMaxPageSize
+	}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.AddressBook{})
@@ -71,7 +106,13 @@ func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gor
 	if err := tx.Count(&res.Total).Error; err != nil {
 		return res, err
 	}
-	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.AddressBooks).Error; err != nil {
+	// A page past the end is empty by definition. Returning it before the
+	// query also keeps an absurd page from overflowing Paginate's uint offset.
+	lastPage := (uint64(res.Total) + uint64(pageSize) - 1) / uint64(pageSize)
+	if uint64(page) > lastPage {
+		return res, nil
+	}
+	if err := tx.Order("row_id ASC").Scopes(Paginate(page, pageSize)).Find(&res.AddressBooks).Error; err != nil {
 		return res, err
 	}
 	return res, nil
@@ -87,18 +128,20 @@ func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 	return a
 }
 
-// Create
+// Create inserts one address-book entry under the address_book_entries quota.
 func (s *AddressBookService) Create(u *model.AddressBook) error {
-	stored, err := encryptedAddressBook(u)
-	if err != nil {
-		return err
-	}
-	if err := DB.Create(stored).Error; err != nil {
-		return errors.New("failed to create address book entry")
-	}
-	u.RowId = stored.RowId
-	u.TimeModel = stored.TimeModel
-	return nil
+	return license().WithQuotas([]string{model.LicenseQuotaAddressBookEntries}, func() error {
+		stored, err := encryptedAddressBook(u)
+		if err != nil {
+			return err
+		}
+		if err := DB.Create(stored).Error; err != nil {
+			return errors.New("failed to create address book entry")
+		}
+		u.RowId = stored.RowId
+		u.TimeModel = stored.TimeModel
+		return nil
+	})
 }
 
 // encryptedAddressBook copies the write input; only ciphertext reaches GORM.
@@ -255,8 +298,7 @@ func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *
 // ListCollectionChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListCollectionChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookCollectionList, error) {
 	res := &model.AddressBookCollectionList{AddressBookCollection: []*model.AddressBookCollection{}}
-	res.Page = int64(page)
-	res.PageSize = int64(pageSize)
+	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.AddressBookCollection{})
 	if where != nil {
 		where(tx)
@@ -374,8 +416,7 @@ func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) erro
 
 func (s *AddressBookService) ListRulesChecked(page, size uint, f func(tx *gorm.DB)) (*model.AddressBookCollectionRuleList, error) {
 	res := &model.AddressBookCollectionRuleList{AddressBookCollectionRule: []*model.AddressBookCollectionRule{}}
-	res.Page = int64(page)
-	res.PageSize = int64(size)
+	res.SetRequest(page, size)
 	tx := DB.Model(&model.AddressBookCollectionRule{})
 	if f != nil {
 		f(tx)

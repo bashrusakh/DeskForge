@@ -1,25 +1,32 @@
-﻿package router
+package router
 
 import (
 	"github.com/gin-gonic/gin"
+	"net/http"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/api"
 	"rustdesk-server/api/http/middleware"
-	"net/http"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 )
 
 func ApiInit(g *gin.Engine) {
 
-	//  HTML 
+	//  HTML
 	g.LoadHTMLGlob("resources/templates/*")
 
 	frg := g.Group("/api")
+	// Unauthenticated/public entry class; authenticated routes add the user
+	// class below, so each request is bounded at every boundary it crosses.
+	frg.Use(middleware.RateLimit(utils.RateClassPublic))
 
 	{
 		i := &api.Index{}
 		frg.GET("/", i.Index)
 		frg.GET("/version", i.Version)
 
+		// No per-IP budget here: the handler only records a bounded in-memory
+		// observation (service.HeartbeatPlane) that the admin surfaces overlay.
 		frg.POST("/heartbeat", i.Heartbeat)
 	}
 
@@ -43,8 +50,17 @@ func ApiInit(g *gin.Engine) {
 	{
 		pe := &api.Peer{}
 
-		frg.POST("/sysinfo", pe.SysInfo)
+		frg.POST("/sysinfo", middleware.PreLoginReportLimiter(utils.LimiterClassReport), pe.SysInfo)
 		frg.POST("/sysinfo_ver", pe.SysInfoVer)
+	}
+
+	{
+		sg := &api.SwitchGrant{}
+		//[method:POST] [uri:/api/switch-grant]
+		// The unauthenticated registration triggers a loopback HBBS lookup, so
+		// the bounded per-IP budget runs first: a limited request answers 429
+		// and never reaches the handler.
+		frg.POST("/switch-grant", middleware.PreLoginReportLimiter(utils.LimiterClassSwitchGrant), sg.Grant)
 	}
 
 	if global.Config.App.WebClient == 1 {
@@ -54,12 +70,17 @@ func ApiInit(g *gin.Engine) {
 	{
 		au := &api.Audit{}
 		//[method:POST] [uri:/api/audit/conn]
-		frg.POST("/audit/conn", au.AuditConn)
+		frg.POST("/audit/conn", middleware.PreLoginReportLimiter(utils.LimiterClassReport), au.AuditConn)
 		//[method:POST] [uri:/api/audit/file]
-		frg.POST("/audit/file", au.AuditFile)
+		frg.POST("/audit/file", middleware.PreLoginReportLimiter(utils.LimiterClassReport), au.AuditFile)
 	}
 
+	// Device management authenticates with a device API token, not a user
+	// session, so it is bound before the user-session middleware.
+	DeviceBind(frg)
+
 	frg.Use(middleware.RustAuth())
+	frg.Use(middleware.RateLimit(utils.RateClassUser))
 	{
 		u := &api.User{}
 		frg.POST("/currentUser", u.Info)
@@ -79,6 +100,18 @@ func ApiInit(g *gin.Engine) {
 	PersonalRoutes(frg)
 
 	g.StaticFS("/upload", http.Dir(global.Config.Gin.ResourcesPath+"/public/upload"))
+}
+
+// DeviceBind exposes the device management API. Its credential is a device API
+// token with the devices scope, never a user session; a read token cannot call
+// the write routes.
+func DeviceBind(frg *gin.RouterGroup) {
+	aR := frg.Group("/devices")
+	{
+		cont := &api.Device{}
+		aR.POST("/deploy", middleware.DeviceTokenAuth(model.DeviceTokenScopeDevicesWrite), cont.Deploy)
+		aR.POST("/cli", middleware.DeviceTokenAuth(model.DeviceTokenScopeDevicesWrite), cont.Cli)
+	}
 }
 
 func PersonalRoutes(frg *gin.RouterGroup) {
@@ -112,13 +145,19 @@ func PersonalRoutes(frg *gin.RouterGroup) {
 
 }
 
+// WebClientRoutes registers the API side of the optional web client. The
+// whole group is the commercial web_client feature; the static assets are
+// guarded in WebInit.
 func WebClientRoutes(frg *gin.RouterGroup) {
 	w := &api.WebClient{}
+	// Native client routes: a rejection keeps the native {"error": ...} shape.
+	wc := frg.Group("").Use(featureGuardNative(model.LicenseFeatureWebClient))
 	{
-		frg.POST("/shared-peer", w.SharedPeer)
+		wc.POST("/shared-peer", w.SharedPeer)
 	}
-	{
-		frg.POST("/server-config", middleware.RustAuth(), w.ServerConfig)
-	}
-
+	// /server-config authenticates before it checks the feature: registered
+	// outside the guarded group so an unauthenticated request fails as an auth
+	// error instead of a license rejection.
+	frg.POST("/server-config",
+		middleware.RustAuth(), featureGuardNative(model.LicenseFeatureWebClient), w.ServerConfig)
 }

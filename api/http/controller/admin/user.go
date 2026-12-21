@@ -65,6 +65,9 @@ func (ct *User) Create(c *gin.Context) {
 	u := f.ToUser()
 	err := service.AllService.UserService.Create(u)
 	if err != nil {
+		if response.FailEntitlement(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -220,7 +223,7 @@ func (ct *User) Delete(c *gin.Context) {
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+": cannot delete your own account")
 			return
 		}
-		err := service.AllService.UserService.Delete(u)
+		err := service.AllService.UserService.Delete(u, curUser)
 		if err == nil {
 			response.Success(c, nil)
 			return
@@ -510,6 +513,14 @@ func (ct *User) Register(c *gin.Context) {
 	// пјЊ
 	if regStatus != model.COMMON_STATUS_DISABLED && regStatus != model.COMMON_STATUS_ENABLE {
 		regStatus = model.COMMON_STATUS_ENABLE
+	}
+
+	// Register returns only the account, so report an entitlement rejection
+	// here with its distinct envelope instead of a generic failure. A quota
+	// check that failed for a database reason is a 500, never an empty 200.
+	if err := service.AllService.LicenseService.CheckQuota(model.LicenseQuotaUsers); err != nil {
+		response.FailEntitlementOrInternal(c, err)
+		return
 	}
 
 	u := service.AllService.UserService.Register(f.Username, f.Email, f.Password, regStatus)

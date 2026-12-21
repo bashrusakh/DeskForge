@@ -23,8 +23,11 @@ var serverCommandMutation sync.Mutex
 // Test seams over the service send call and startup replay delay. The defaults
 // preserve the production service call and replay timing.
 var (
-	sendServerCommand = func(port int, cmd, option string) (string, error) {
-		return service.AllService.ServerCmdService.SendCmd(port, cmd, option)
+	sendServerCommand = func(port int, target, cmd, option string) (string, error) {
+		if command, err := service.ParseServerCommand(target, cmd, option); err == nil {
+			return service.AllService.ServerCmdService.SendCmd(port, command)
+		}
+		return service.AllService.ServerCmdService.SendRaw(port, cmd, option)
 	}
 	replayServerCmdsDelay = 3 * time.Second
 )
@@ -241,10 +244,11 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 		port = global.Config.Admin.RelayServerPort
 	}
 
+	managed := os.Getenv("DESKFORGE_NATIVE_STARTUP") == "1"
+
 	serverCommandMutation.Lock()
 	defer serverCommandMutation.Unlock()
 	svc := service.AllService.ServerCmdService
-	managed := os.Getenv("DESKFORGE_NATIVE_STARTUP") == "1"
 	// Persist before delivery in the bundled deployment. A daemon can exit
 	// immediately after replying; its replacement must see the saved policy.
 	cmd, option, mutation := service.NativeStartupMutation(rc.Target, rc.Cmd, rc.Option)
@@ -258,18 +262,28 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 			return
 		}
 	}
-	if managed && mutation {
-		if err := service.ValidateNativeStartupMutation(cmd, option); err != nil {
+	if managed {
+		if mutation {
+			if err := service.ValidateNativeStartupMutation(cmd, option); err != nil {
+				response.Fail(c, 101, err.Error())
+				return
+			}
+		}
+		// The typed grammar is the merged send contract: validate before any
+		// persistence so a rejected command is never recorded.
+		if _, err := service.ParseServerCommand(rc.Target, rc.Cmd, rc.Option); err != nil {
 			response.Fail(c, 101, err.Error())
 			return
 		}
-		if err := svc.PersistCmd(rc.Target, cmd, option); err != nil {
-			global.Logger.Warn(fmt.Sprintf("PersistCmd(%s %s): %v", rc.Target, cmd, err))
-			response.Fail(c, 101, "Policy persistence failed; command was not sent")
-			return
+		if mutation {
+			if err := svc.PersistCmd(rc.Target, cmd, option); err != nil {
+				global.Logger.Warn(fmt.Sprintf("PersistCmd(%s %s): %v", rc.Target, cmd, err))
+				response.Fail(c, 101, "Policy persistence failed; command was not sent")
+				return
+			}
 		}
 	}
-	res, err := sendServerCommand(port, rc.Cmd, rc.Option)
+	res, err := sendServerCommand(port, rc.Target, rc.Cmd, rc.Option)
 	if err != nil {
 		if managed && mutation {
 			response.Fail(c, 101, "Policy saved, but live application failed or is unknown; inspect current state before retrying")
@@ -299,19 +313,35 @@ func (r *Rustdesk) SendCmd(c *gin.Context) {
 // если hbbs/hbbr ещё не подняли сокет — логируем и идём дальше. Небольшая задержка
 // даёт локальным серверам время забиндиться. Должен вызываться из cmd/apimain.go
 // ПОСЛЕ AutoMigrate.
-func ReplayServerCmds() {
+//
+// The returned channel is closed when the replay goroutine has finished
+// (including after a panic or a failed command). It is closed without the
+// startup delay when there is nothing to replay, so a caller that must read a
+// daemon value the replay can change (MUST_LOGIN) can order its read after it.
+func ReplayServerCmds() <-chan struct{} {
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer func() {
 			if r := recover(); r != nil {
 				global.Logger.Error(fmt.Sprintf("ReplayServerCmds panic: %v", r))
 			}
 		}()
+		states := service.AllService.ServerCmdService.AllCmdStates()
+		if len(states) == 0 {
+			return
+		}
 		time.Sleep(replayServerCmdsDelay)
 		serverCommandMutation.Lock()
 		defer serverCommandMutation.Unlock()
-		states := service.AllService.ServerCmdService.AllCmdStates()
 		for _, st := range states {
 			if os.Getenv("DESKFORGE_DOMAIN") != "" && st.Target == model.ServerCmdTargetIdServer && (st.Cmd == "rs" || st.Cmd == "relay-servers") {
+				continue
+			}
+			// relay-grant is internal to HBBS and never admin-sendable; a row
+			// persisted by an older version must not be replayed into HBBR.
+			if st.Cmd == "relay-grant" {
+				global.Logger.Warn("ReplayServerCmds: skipping relay-grant")
 				continue
 			}
 			port := 0
@@ -323,9 +353,10 @@ func ReplayServerCmds() {
 			default:
 				continue
 			}
-			if _, err := sendServerCommand(port, st.Cmd, st.Option); err != nil {
+			if _, err := sendServerCommand(port, st.Target, st.Cmd, st.Option); err != nil {
 				global.Logger.Warn(fmt.Sprintf("ReplayServerCmds: %s %s failed: %v", st.Target, st.Cmd, err))
 			}
 		}
 	}()
+	return done
 }

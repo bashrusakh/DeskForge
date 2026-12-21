@@ -109,3 +109,17 @@ test('my devices view applies device widths so copyable 12-digit IDs keep 140px'
   assert.equal(id.width, 140)
   assert.equal(id.showOverflowTooltip, true)
 })
+
+test('device-management columns keep bounded metadata widths', () => {
+  for (const prop of ['guid', 'match_state']) {
+    const column = deviceColumnWidth({ prop, width: 80 })
+    assert.ok(column.minWidth >= 150, prop)
+    assert.equal(column.width, undefined, prop)
+    assert.equal(column.showOverflowTooltip, true, prop)
+  }
+  for (const prop of ['last_hbbs_seen', 'last_sysinfo_at']) {
+    const column = deviceColumnWidth({ prop, minWidth: 120 })
+    assert.ok(column.width >= 170, prop)
+    assert.equal(column.minWidth, undefined, prop)
+  }
+})

@@ -35,6 +35,9 @@ func (s *ProductSettings) Change(userID uint, token, ip, name string, value json
 	if s.isLocked(f) {
 		return ErrProductSettingLocked
 	}
+	if err := requireLDAPAdministration(name); err != nil {
+		return err
+	}
 	if reset && len(value) != 0 {
 		return ErrProductSettingInvalid
 	}

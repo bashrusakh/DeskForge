@@ -287,7 +287,7 @@
                   <el-tooltip :content="requiredMessage('api_server')" :disabled="!isFieldInvalid('api_server')" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
                     <el-input
                       v-model="form.api_server"
-                      placeholder="https://your-server:21114"
+                      placeholder="https://your-server"
                       :id="fieldInputId('api_server')"
                       :aria-required="isRequiredField('api_server')"
                       :aria-invalid="isFieldInvalid('api_server')"

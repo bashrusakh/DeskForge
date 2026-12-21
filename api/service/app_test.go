@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"rustdesk-server/api/global"
 )
@@ -145,5 +146,15 @@ func TestIsBetaFalseForNonMarkerContent(t *testing.T) {
 		if (&AppService{}).IsBeta() {
 			t.Fatalf("IsBeta() = true for marker content %q, want false", content)
 		}
+	}
+}
+
+// A backward clock step must not surface as negative uptime.
+func TestUptimeClampsBackwardClock(t *testing.T) {
+	previous := startedAt
+	t.Cleanup(func() { startedAt = previous })
+	startedAt = time.Now().Add(time.Hour)
+	if got := (&AppService{}).Uptime(); got != 0 {
+		t.Fatalf("Uptime() = %v, want 0 for a start time in the future", got)
 	}
 }

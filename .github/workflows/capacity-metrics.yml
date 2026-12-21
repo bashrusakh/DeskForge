@@ -1,0 +1,243 @@
+name: Capacity metrics
+
+# Capacity measurement for one ref, on a clean runner: the shared dev host is
+# too noisy for comparable numbers. Run it once per state to compare
+# (before/after/...) and collect the artifact logs plus the job summaries.
+#
+# `workflow_dispatch` only runs workflows that exist on the default branch, so
+# while this file lives on a feature branch a push to `capacity-metrics/<ref>`
+# runs it instead: <ref> is the branch name, full SHA or short SHA to measure.
+#
+# The Rust load harness's pinned criteria are machine-specific safety bounds:
+# a criterion failure is recorded in the log and summary, not turned into a
+# job failure, because the raw numbers are the deliverable. Build errors and
+# benchmark errors still fail.
+on:
+  push:
+    branches:
+      - "capacity-metrics/*"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit or ref to measure
+        required: true
+        type: string
+      runs:
+        description: Repetitions of each metric
+        required: false
+        default: "5"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve measured ref
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      ref: ${{ steps.measured.outputs.ref }}
+      requested: ${{ steps.measured.outputs.requested }}
+    steps:
+      # Full history, so a short SHA or branch name resolves to exactly one
+      # commit before the measured checkouts fetch it by full SHA.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve measured ref
+        id: measured
+        env:
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+          DISPATCH_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = push ]; then
+            case "$BRANCH" in
+              capacity-metrics/*) ref="${BRANCH#capacity-metrics/}" ;;
+              *)
+                echo "::error::push runs must come from a capacity-metrics/* branch"
+                exit 1
+                ;;
+            esac
+          else
+            ref="$DISPATCH_REF"
+          fi
+          case "$ref" in
+            '' | -* | *..* | *[!A-Za-z0-9._/-]*)
+              echo "::error::measured ref '$ref' is not a safe branch name or SHA"
+              exit 1
+              ;;
+          esac
+          commit=$(git rev-parse --verify --quiet "$ref^{commit}" \
+            || git rev-parse --verify --quiet "origin/$ref^{commit}") || {
+            echo "::error::cannot resolve '$ref' to a commit; use a branch name, full SHA, or an unambiguous short SHA present in this repository"
+            exit 1
+          }
+          echo "Measuring '$ref' -> $commit"
+          echo "ref=$commit" >> "$GITHUB_OUTPUT"
+          echo "requested=$ref" >> "$GITHUB_OUTPUT"
+
+  rust-load:
+    name: Rust protective-limit load harness
+    needs: resolve
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            server -> target
+          cache-workspace-crates: false
+          cache-bin: false
+      - name: Build load harness
+        working-directory: server
+        run: cargo test --locked --test load_limits --no-run
+      - name: Run load harness with shipped caps
+        working-directory: server
+        env:
+          DESKFORGE_LOAD_TEST: "1"
+          DESKFORGE_LOAD_PENDING_CAP: "512"
+          DESKFORGE_LOAD_ACTIVE_CAP: "1024"
+          DESKFORGE_LOAD_HBBS_CONN_CAP: "2048"
+          DESKFORGE_LOAD_CYCLES: "2"
+          RUNS: ${{ inputs.runs || '5' }}
+          LOG_DIR: ${{ runner.temp }}/capacity-metrics
+        run: |
+          set -uo pipefail
+          # The runner shell starts with -e; a criterion failure must not stop
+          # the remaining repetitions. Build errors are checked separately.
+          set +e
+          if ! [[ "$RUNS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::runs must be a positive integer"
+            exit 1
+          fi
+          ulimit -n 65536 || true
+          mkdir -p "$LOG_DIR"
+          for i in $(seq 1 "$RUNS"); do
+            echo "::group::rust-load run $i of $RUNS"
+            cargo test --locked --test load_limits -- --ignored --nocapture 2>&1 \
+              | tee "$LOG_DIR/rust-run-$i.log"
+            rc=${PIPESTATUS[0]}
+            echo "run $i exit code: $rc" | tee -a "$LOG_DIR/rust-run-$i.log"
+            echo "::endgroup::"
+            if grep -q 'could not compile' "$LOG_DIR/rust-run-$i.log"; then
+              echo "::error::load harness build failed on run $i"
+              exit 1
+            fi
+          done
+          echo "All $RUNS runs finished; pinned-criterion failures are recorded in the logs and summary."
+      - name: Upload rust-load logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-load-logs
+          path: ${{ runner.temp }}/capacity-metrics/rust-run-*.log
+          if-no-files-found: warn
+      - name: Append rust-load results to summary
+        if: always()
+        env:
+          REF: ${{ needs.resolve.outputs.requested }}
+          LOG_DIR: ${{ runner.temp }}/capacity-metrics
+        run: |
+          set -uo pipefail
+          shopt -s nullglob
+          for log in "$LOG_DIR"/rust-run-*.log; do
+            run="${log##*rust-run-}"
+            run="${run%.log}"
+            rc=$(sed -n 's/^run [0-9]* exit code: \([0-9]*\)$/\1/p' "$log" | tail -n 1)
+            {
+              echo "### rust-load - ref $REF - run $run - exit ${rc:-unknown}"
+              echo '```'
+              section=$(awk '/^## Load harness results/{show=1; next} show' "$log")
+              if [ -n "$section" ]; then
+                printf '%s\n' "$section"
+              else
+                tail -n 50 "$log"
+              fi
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  go-projection:
+    name: Go peer projection sync (10k peers)
+    needs: resolve
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          # Full history so the benchmark can be read from the branch tip
+          # when the measured ref predates it.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: api/go.mod
+          cache: false
+      - name: Ensure the 10k projection benchmark at this ref
+        run: |
+          set -euo pipefail
+          bench=api/service/peer_projection_bench_10k_test.go
+          if [ ! -f "$bench" ]; then
+            git show "origin/feat/licensing-resource-governance-v2:$bench" > "$bench"
+          fi
+          test -s "$bench"
+      - name: Run the 10k projection benchmark
+        working-directory: api
+        env:
+          RUNS: ${{ inputs.runs || '5' }}
+          LOG_DIR: ${{ runner.temp }}/capacity-metrics
+        run: |
+          set -uo pipefail
+          set +e
+          if ! [[ "$RUNS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::runs must be a positive integer"
+            exit 1
+          fi
+          ulimit -n 65536 || true
+          mkdir -p "$LOG_DIR"
+          go test ./service -run '^$' -bench BenchmarkPeerProjection10k \
+            -benchtime 1x -count "$RUNS" -timeout 30m 2>&1 \
+            | tee "$LOG_DIR/go-run.log"
+          rc=${PIPESTATUS[0]}
+          echo "go-projection exit code: $rc" | tee -a "$LOG_DIR/go-run.log"
+          # Unlike the load harness bounds, a benchmark failure is a
+          # correctness signal, so keep the job's conclusion.
+          exit "$rc"
+      - name: Upload go-projection log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-projection-log
+          path: ${{ runner.temp }}/capacity-metrics/go-run.log
+          if-no-files-found: warn
+      - name: Append go-projection results to summary
+        if: always()
+        env:
+          REF: ${{ needs.resolve.outputs.requested }}
+          LOG_DIR: ${{ runner.temp }}/capacity-metrics
+        run: |
+          set -uo pipefail
+          log="$LOG_DIR/go-run.log"
+          [ -f "$log" ] || exit 0
+          rc=$(sed -n 's/^go-projection exit code: \([0-9]*\)$/\1/p' "$log" | tail -n 1)
+          {
+            echo "### go-projection - ref $REF - BenchmarkPeerProjection10k - exit ${rc:-unknown}"
+            echo '```'
+            grep -E '^(goos|goarch|pkg|cpu|Benchmark|PASS|FAIL|ok |exit status|--- FAIL)|_test\.go:' "$log" \
+              || tail -n 50 "$log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

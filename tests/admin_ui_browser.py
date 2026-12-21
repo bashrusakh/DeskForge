@@ -480,13 +480,15 @@ def verify_refresh_stability(browser):
 
         kpi = page.locator(".kpi-grid")
         expect(kpi.locator(".kpi-value").first).to_have_text("0 / 0")
-        stats = dict.fromkeys(("online_ids", "registered_ids", "online_peers", "total_peers",
+        expect(kpi.locator(".kpi-value").nth(1)).to_have_text("0 / 0")
+        stats = dict.fromkeys(("online_peers", "offline_peers", "unknown_peers", "total_peers",
                                "total_users", "total_groups", "recent_logins", "total_logins"), 0)
-        stats.update(online_ids=2, registered_ids=3)
+        stats.update(online_peers=2, offline_peers=1, total_peers=3)
         verify_delayed_refresh(page, "dashboard/stats", page.locator(".kpi-panel__meta button"),
                                kpi, stats,
                                lambda: expect(kpi.locator(".kpi-value").first).to_have_text("0 / 0"))
         expect(kpi.locator(".kpi-value").first).to_have_text("2 / 3")
+        expect(kpi.locator(".kpi-value").nth(1)).to_have_text("1 / 0")
 
         login = page.locator(".login-card")
         empty = login.locator(".el-empty")
@@ -635,14 +637,14 @@ def verify_product_settings(browser):
                 f"connection tab titles lost diagnostics or duplicated the group title: {connection_titles}")
         expect(connection_panel.locator(".page-section__subtitle").first).to_contain_text("Advertised addresses and browser connection mode.")
         id_row = editor.locator(".setting-row").filter(has=page.get_by_role("textbox", name="ID server address", exact=True))
-        id_help = id_row.get_by_text("Host or host:port used by clients.", exact=True)
+        id_help = id_row.get_by_text("Host, or host:port for a non-default port (default 21116).", exact=True)
         expect(id_help).to_be_visible()
         id_hint = id_row.locator(".info-hint__trigger")
         expect(id_hint).to_have_accessible_name("ID server address: Details")
         id_hint.focus()
         expect(hint_popup).to_be_visible()
         expect(hint_popup).to_contain_text("Saved source: Set during deployment")
-        expect(hint_popup).not_to_contain_text("Host or host:port used by clients.")
+        expect(hint_popup).not_to_contain_text("Host, or host:port for a non-default port (default 21116).")
         expect(id_help).to_be_visible()
         page.keyboard.press("Tab")
         expect(hint_popup).to_have_count(0)

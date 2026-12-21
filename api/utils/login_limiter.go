@@ -191,6 +191,24 @@ func (ll *LoginLimiter) CheckSecurityStatus(ip string) (banned bool, captchaRequ
 	return
 }
 
+// BannedCount reports how many source addresses are currently banned,
+// dropping expired records first. It exposes a count only, never the banned
+// addresses.
+func (ll *LoginLimiter) BannedCount() int {
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+	ll.pruneBans(time.Now())
+	return len(ll.bannedIPs)
+}
+
+func (ll *LoginLimiter) pruneBans(now time.Time) {
+	for ip, record := range ll.bannedIPs {
+		if now.After(record.ExpiresAt) {
+			delete(ll.bannedIPs, ip)
+		}
+	}
+}
+
 func (ll *LoginLimiter) cleanupRoutine() {
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
@@ -255,11 +273,7 @@ func (ll *LoginLimiter) cleanupExpired() {
 
 	now := time.Now()
 
-	for ip, record := range ll.bannedIPs {
-		if now.After(record.ExpiresAt) {
-			delete(ll.bannedIPs, ip)
-		}
-	}
+	ll.pruneBans(now)
 
 	for ip := range ll.attempts {
 		ll.pruneAttempts(ip, now.Add(-ll.policy.AttemptsWindow))
