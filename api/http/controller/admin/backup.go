@@ -49,7 +49,7 @@ type BackupPasswordForm struct {
 // @Failure 403 {object} response.Response "Administrator privilege or a recent full login is required"
 // @Failure 404 {object} response.Response "Backup export is disabled"
 // @Failure 409 {object} response.Response "Another export is in progress"
-// @Failure 503 {object} response.Response "Backup paths are unavailable"
+// @Failure 503 {object} response.Response "Backup export is unavailable or failed"
 // @Router /admin/backup [get]
 // @Security token
 func (b *Backup) Download(c *gin.Context) {
@@ -71,7 +71,7 @@ func (b *Backup) Download(c *gin.Context) {
 // @Failure 403 {object} response.Response "Administrator privilege or a recent full login is required"
 // @Failure 404 {object} response.Response "Backup export is disabled"
 // @Failure 409 {object} response.Response "Another export is in progress"
-// @Failure 503 {object} response.Response "Backup paths are unavailable"
+// @Failure 503 {object} response.Response "Backup export is unavailable or failed"
 // @Router /admin/backup [post]
 // @Security token
 func (b *Backup) DownloadEncrypted(c *gin.Context) {
@@ -128,9 +128,10 @@ func (b *Backup) run(c *gin.Context, password string) {
 		return
 	}
 
-	// Every fallible pre-stream step runs before a single header or body byte
-	// is committed, so a setup failure still gets the JSON envelope with a
-	// non-2xx status instead of an empty 200 archive.
+	// Every fallible step runs before a single header or body byte is
+	// committed: the complete archive is generated into a private temporary
+	// file, so a failure returns the JSON envelope and no partial archive can
+	// ever be delivered.
 	prepared, err := service.AllService.BackupService.Prepare(service.BackupRequest{
 		Paths:       paths,
 		DB:          global.DB,
@@ -156,7 +157,38 @@ func (b *Backup) run(c *gin.Context, password string) {
 		}
 		return
 	}
-	defer prepared.Close()
+
+	spool, err := newBackupSpool(paths.APIDataDir)
+	if err != nil {
+		prepared.Close()
+		reason = backupAuditReasonUnavailable
+		if global.Logger != nil {
+			global.Logger.Warn(fmt.Sprintf("backup export: %s", err))
+		}
+		response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "BackupUnavailable")
+		return
+	}
+	defer spool.Close()
+
+	result, err = prepared.Stream(spool)
+	// Release the export lock before serving: the download may take minutes.
+	prepared.Close()
+	if err != nil {
+		reason = backupAuditReasonExport
+		if global.Logger != nil {
+			global.Logger.Warn(fmt.Sprintf("backup export: %s", err))
+		}
+		response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "BackupUnavailable")
+		return
+	}
+	if err := spool.Seal(); err != nil {
+		reason = backupAuditReasonExport
+		if global.Logger != nil {
+			global.Logger.Warn(fmt.Sprintf("backup export: %s", err))
+		}
+		response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "BackupUnavailable")
+		return
+	}
 
 	filename := service.BackupFilename(time.Now(), encrypted)
 	contentType := "application/zip"
@@ -166,25 +198,15 @@ func (b *Backup) run(c *gin.Context, password string) {
 	c.Header("Content-Type", contentType)
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	c.Header("X-DeskForge-Backup-Encrypted", strconv.FormatBool(encrypted))
-
-	result, err = prepared.Stream(c.Writer)
-	if err != nil {
-		if c.Request.Context().Err() != nil {
-			reason = backupAuditReasonDisconnect
-		}
-		// The headers are already sent, so returning normally would end a
-		// valid chunked 200 response with a truncated body that a browser
-		// could save as success. Aborting the connection is the only way to
-		// make the truncation visible; net/http treats ErrAbortHandler as a
-		// deliberate abort without logging a stack trace. The manifest is
-		// written last, so the partial stream can never look complete.
-		if global.Logger != nil {
-			global.Logger.Warn(fmt.Sprintf("backup export: %s", err))
-		}
-		c.Abort()
-		panic(http.ErrAbortHandler)
+	// The archive holds every server secret: no store, and ServeContent adds
+	// Content-Length and Range support for the complete file.
+	c.Header("Cache-Control", "no-store")
+	http.ServeContent(c.Writer, c.Request, filename, time.Now(), spool.file)
+	if c.Request.Context().Err() != nil {
+		reason = backupAuditReasonDisconnect
+	} else {
+		reason = ""
 	}
-	reason = ""
 }
 
 // recordBackupAudit writes the outcome of one attempt, best effort. The

@@ -64,7 +64,6 @@ type BackupRestoreOptions struct {
 	// directory removed at the end.
 	WorkDir string
 	Stdout  io.Writer
-	Stderr  io.Writer
 	// Now overrides the safety-directory timestamp in tests.
 	Now func() time.Time
 }

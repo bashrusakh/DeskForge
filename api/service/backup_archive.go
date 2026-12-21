@@ -471,7 +471,7 @@ func (a *backupArchive) addFile(name, source string, mode fs.FileMode) error {
 
 // exclude records one skipped path with a fixed reason class.
 func (a *backupArchive) exclude(name, reason string) {
-	a.exclusions = append(a.exclusions, BackupExclusion{Path: name, Reason: reason})
+	a.exclusions = append(a.exclusions, newBackupExclusion(name, reason))
 }
 
 // writeManifest emits the manifest as the final entry, so a truncated stream
@@ -489,6 +489,9 @@ func (a *backupArchive) writeManifest(req BackupRequest) error {
 	sort.Slice(exclusions, func(i, j int) bool {
 		if exclusions[i].Path != exclusions[j].Path {
 			return exclusions[i].Path < exclusions[j].Path
+		}
+		if exclusions[i].PathBase64 != exclusions[j].PathBase64 {
+			return exclusions[i].PathBase64 < exclusions[j].PathBase64
 		}
 		return exclusions[i].Reason < exclusions[j].Reason
 	})

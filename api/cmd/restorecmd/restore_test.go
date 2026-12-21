@@ -217,7 +217,10 @@ func (e *restoreTestEnv) run(opts options) (string, error) {
 		opts.getenv = func(string) string { return "" }
 	}
 	if opts.restoreRoots == nil {
-		opts.restoreRoots = []string{e.root}
+		// Mirror the production mount layout: artifacts always resolve to the
+		// fixed /rdgen-data root, which the fixture never writes to because
+		// it archives no artifact entries.
+		opts.restoreRoots = []string{e.root, "/rdgen-data"}
 	}
 	err := Run(opts)
 	return out.String(), err
@@ -390,7 +393,7 @@ func TestRestoreEngineCheck(t *testing.T) {
 		filepath.Join(env.paths.NativeDataDir, "id_ed25519.pub"), env.paths.UploadsDir,
 	), 0o600)
 	// An external engine keeps its data under the packaged /app/data root.
-	roots := []string{env.root, "/app/data"}
+	roots := []string{env.root, "/app/data", "/rdgen-data"}
 	if _, err := env.run(options{dryRun: true, restoreRoots: roots}); !errors.Is(err, service.ErrBackupRestoreEngine) {
 		t.Fatalf("engine mismatch error = %v", err)
 	}

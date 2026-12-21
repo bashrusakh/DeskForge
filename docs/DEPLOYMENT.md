@@ -315,7 +315,7 @@ apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] 
 
 Run it in the image. The password is accepted only from a file or stdin, never as an argument (arguments appear in the process list and shell history), and it is never printed.
 
-A setup failure (unreadable key, database snapshot failure, missing dump client) returns the normal JSON error envelope with a non-2xx status before any archive bytes are sent. A second export started while one is running gets `409` instead of waiting. Once the archive stream has started, a failure aborts the transfer: the manifest is written last, so an interrupted download can never look like a complete archive.
+Every failure (unreadable key, database snapshot failure, missing dump client, a source that changed mid-export, or too little temporary disk space) returns the normal JSON error envelope with a non-2xx status: the complete archive is generated into a private temporary file under the API data directory before any header or body byte is sent, so no partial archive is ever delivered. A second export started while one is generating gets `409` instead of waiting. Generating the archive needs temporary free space on the API data volume for roughly one complete archive (removed after the download), and a large SQLite `VACUUM INTO` snapshot can briefly block database writes, so run exports at low traffic.
 
 **Same host** (the deployment files are still in place):
 

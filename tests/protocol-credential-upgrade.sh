@@ -30,15 +30,23 @@ export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres p
 export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
 go test -count=1 -v ./cmd -run '^TestProtocolCredentialUpgrade$'
 
-# Backup dump/restore needs the host client binaries (CI installs them) and
-# scopes itself to disposable tables, so it can share the main database.
+# Backup dump/restore needs the host client binaries and scopes itself to
+# disposable tables, so it can share the main database. CI sets
+# DESKFORGE_REQUIRE_DATABASE_CLIENTS=1: there a missing client fails the job.
+# Local runs skip this phase loudly and continue with the other suites.
+missing_clients=()
 for client in mysqldump mysql pg_dump pg_restore; do
-  command -v "$client" >/dev/null || {
-    echo "$client is required for backup integration tests" >&2
-    exit 1
-  }
+  command -v "$client" >/dev/null || missing_clients+=("$client")
 done
-go test -count=1 -v ./service -run '^Test(MySQL|Postgres)DumpRestoreIntegration$'
+if ((${#missing_clients[@]})); then
+  if [[ "${DESKFORGE_REQUIRE_DATABASE_CLIENTS:-0}" == 1 ]]; then
+    echo "Missing database clients required for backup integration tests: ${missing_clients[*]}" >&2
+    exit 1
+  fi
+  echo "SKIP backup dump/restore integration tests: missing client(s): ${missing_clients[*]}" >&2
+else
+  go test -count=1 -v ./service -run '^Test(MySQL|Postgres)DumpRestoreIntegration$'
+fi
 
 # Reuse both containers but keep MFA fixtures separate from migration data.
 docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_mfa'

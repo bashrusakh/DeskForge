@@ -276,6 +276,24 @@ func (a *backupArchive) addTreeFile(name, current string, entry fs.DirEntry) err
 		_ = file.Close()
 		return fmt.Errorf("backup: stat %q: %w", current, err)
 	}
+	// The open follows the path, so the walk's dirent is not proof of what was
+	// opened: a post-open fstat rejects a swapped non-regular file, and the
+	// identity check rejects a swap to a symlink pointing at another file.
+	openedInfo, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return fmt.Errorf("backup: inspect opened %q: %w", current, err)
+	}
+	if !openedInfo.Mode().IsRegular() {
+		_ = file.Close()
+		a.exclude(name, BackupExclusionSpecialFile)
+		return nil
+	}
+	if !os.SameFile(entryInfo, openedInfo) {
+		_ = file.Close()
+		a.exclude(name, BackupExclusionVanished)
+		return nil
+	}
 	entryErr := a.addEntry(name, archiveFileMode(entryInfo.Mode()), entryInfo.ModTime(), file)
 	closeErr := file.Close()
 	if entryErr != nil {

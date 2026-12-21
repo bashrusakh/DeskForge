@@ -241,6 +241,7 @@ func ValidateRestoreDestinations(paths BackupPaths, roots []string) error {
 		{"server public key", paths.PublicKeyFile},
 		{"server private key", paths.PrivateKeyFile},
 		{"uploads directory", paths.UploadsDir},
+		{"artifacts directory", paths.ArtifactsDir},
 	} {
 		if destination.path == "" {
 			continue

@@ -1851,7 +1851,7 @@ const docTemplateadmin = `{
                         }
                     },
                     "503": {
-                        "description": "Backup paths are unavailable",
+                        "description": "Backup export is unavailable or failed",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
                         }
@@ -1928,7 +1928,7 @@ const docTemplateadmin = `{
                         }
                     },
                     "503": {
-                        "description": "Backup paths are unavailable",
+                        "description": "Backup export is unavailable or failed",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
                         }

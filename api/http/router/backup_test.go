@@ -4,14 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -169,6 +167,9 @@ func newBackupRouteFixture(t *testing.T, enabled bool) *backupRouteFixture {
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	// Model the production chain (api/http/http.go): gin.Recovery() is
+	// installed there, so a test without it can hide a panic-based bug.
+	engine.Use(gin.Recovery())
 	group := engine.Group("/api/admin")
 	group.Use(middleware.BackendUserAuth())
 	BackupBind(group)
@@ -275,6 +276,12 @@ func TestBackupRouteAccess(t *testing.T) {
 		if got := recorder.Header().Get("X-DeskForge-Backup-Encrypted"); got != "false" {
 			t.Fatalf("encryption header = %q", got)
 		}
+		if recorder.Header().Get("Content-Length") == "" {
+			t.Fatal("complete archive was served without Content-Length")
+		}
+		if got := recorder.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("Cache-Control = %q, want no-store", got)
+		}
 		assertBackupRouteZip(t, recorder.Body.Bytes())
 	})
 
@@ -337,18 +344,62 @@ func TestBackupRouteAccess(t *testing.T) {
 	})
 
 	t.Run("concurrent export is rejected with 409", func(t *testing.T) {
-		writer := newBlockingBackupWriter()
-		request := httptest.NewRequest(http.MethodGet, "/api/admin/backup", nil)
-		request.Header.Set("api-token", fixture.adminRecent)
+		// Hold an exclusive lock on the native database so the first export
+		// stays inside Prepare while it owns the export lock. Its private
+		// temporary directory appearing in TMPDIR proves the lock is held.
+		lockDB, err := gorm.Open(
+			sqlite.Open(filepath.Join("native", "db_v2.sqlite3")),
+			&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lockSQL, err := lockDB.DB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		lockSQL.SetMaxOpenConns(1)
+		if err := lockDB.Exec("BEGIN EXCLUSIVE").Error; err != nil {
+			t.Fatal(err)
+		}
+		released := false
+		release := func() {
+			if released {
+				return
+			}
+			released = true
+			_ = lockDB.Exec("ROLLBACK").Error
+			_ = lockSQL.Close()
+		}
+		defer release()
+
+		tempRoot := t.TempDir()
+		t.Setenv("TMPDIR", tempRoot)
+		first := httptest.NewRequest(http.MethodGet, "/api/admin/backup", nil)
+		first.Header.Set("api-token", fixture.adminRecent)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			fixture.router.ServeHTTP(writer, request)
+			fixture.router.ServeHTTP(httptest.NewRecorder(), first)
 		}()
-		<-writer.started
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			entries, readErr := os.ReadDir(tempRoot)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if len(entries) > 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the first export did not start")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+
 		recorder := fixture.request(http.MethodGet, fixture.adminRecent, "")
 		if recorder.Code != http.StatusConflict {
-			t.Fatalf("status = %d, want 409: %s", recorder.Code, recorder.Body.String())
+			t.Fatalf("status = %d, want 409", recorder.Code)
 		}
 		if code, _ := backupRouteEnvelope(t, recorder); code != http.StatusConflict {
 			t.Fatalf("envelope code = %d, want 409: %s", code, recorder.Body.String())
@@ -360,30 +411,46 @@ func TestBackupRouteAccess(t *testing.T) {
 		if row.Result != model.ServerAuditResultFailure || !strings.Contains(row.Context, "reason=busy") {
 			t.Fatalf("busy audit row = %+v (context %q)", row, row.Context)
 		}
-		close(writer.gate)
+		release()
 		<-done
 	})
 
-	t.Run("stream failure aborts the connection", func(t *testing.T) {
-		writer := &failingBackupWriter{header: make(http.Header)}
-		request := httptest.NewRequest(http.MethodGet, "/api/admin/backup", nil)
-		request.Header.Set("api-token", fixture.adminRecent)
-		var recovered any
-		func() {
-			defer func() { recovered = recover() }()
-			fixture.router.ServeHTTP(writer, request)
-		}()
-		// A normal return would end a valid chunked 200 with a truncated body;
-		// net/http's abort sentinel is the only way to signal truncation.
-		if recovered != http.ErrAbortHandler {
-			t.Fatalf("stream failure did not abort the connection: recovered %v", recovered)
+	t.Run("late generation failure returns JSON without a partial archive", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses file permissions")
+		}
+		// An unreadable configuration file fails the export near the middle,
+		// after several entries were already written to the temporary archive.
+		if err := os.Chmod("config.yaml", 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod("config.yaml", 0o600) })
+		recorder := fixture.request(http.MethodGet, fixture.adminRecent, "")
+		if recorder.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503", recorder.Code)
+		}
+		if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+			t.Fatalf("Content-Type = %q, want the JSON envelope", got)
+		}
+		if bytes.HasPrefix(recorder.Body.Bytes(), []byte("PK")) {
+			t.Fatal("a partial archive was delivered")
+		}
+		if code, _ := backupRouteEnvelope(t, recorder); code != http.StatusServiceUnavailable {
+			t.Fatalf("envelope code = %d: %s", code, recorder.Body.String())
+		}
+		leftovers, err := filepath.Glob(filepath.Join("data", service.BackupStagingDirName, "serve-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(leftovers) != 0 {
+			t.Fatalf("temporary archive was not removed: %v", leftovers)
 		}
 		var row model.ServerAudit
 		if err := fixture.db.Where("action = ?", model.ServerAuditActionBackupExport).Order("id desc").First(&row).Error; err != nil {
 			t.Fatal(err)
 		}
 		if row.Result != model.ServerAuditResultFailure || !strings.Contains(row.Context, "reason=export_failed") {
-			t.Fatalf("stream-failure audit row = %+v (context %q)", row, row.Context)
+			t.Fatalf("failure audit row = %+v (context %q)", row, row.Context)
 		}
 	})
 
@@ -411,47 +478,6 @@ func TestBackupRouteAccess(t *testing.T) {
 			t.Fatalf("failure audit row = %+v (context %q)", row, row.Context)
 		}
 	})
-}
-
-// blockingBackupWriter holds an export at its first body write so a concurrent
-// request observes the busy state.
-type blockingBackupWriter struct {
-	header  http.Header
-	gate    chan struct{}
-	started chan struct{}
-	once    sync.Once
-}
-
-func newBlockingBackupWriter() *blockingBackupWriter {
-	return &blockingBackupWriter{
-		header:  make(http.Header),
-		gate:    make(chan struct{}),
-		started: make(chan struct{}),
-	}
-}
-
-func (w *blockingBackupWriter) Header() http.Header { return w.header }
-
-func (w *blockingBackupWriter) WriteHeader(int) {}
-
-func (w *blockingBackupWriter) Write(p []byte) (int, error) {
-	w.once.Do(func() { close(w.started) })
-	<-w.gate
-	return len(p), nil
-}
-
-// failingBackupWriter fails every body write, forcing a post-header stream
-// error.
-type failingBackupWriter struct {
-	header http.Header
-}
-
-func (w *failingBackupWriter) Header() http.Header { return w.header }
-
-func (w *failingBackupWriter) WriteHeader(int) {}
-
-func (w *failingBackupWriter) Write([]byte) (int, error) {
-	return 0, errors.New("forced stream failure")
 }
 
 // TestBackupRestoreServesAuthenticatedAdminRequest proves a restored database

@@ -1033,6 +1033,38 @@ func TestBackupExcludesUnsafeTreeNames(t *testing.T) {
 	}
 }
 
+// TestBackupExclusionKeepsNonUTF8Name keeps an excluded path lossless: a name
+// that is not valid UTF-8 moves to path_base64 instead of being replaced.
+func TestBackupExclusionKeepsNonUTF8Name(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	rawName := "odd-\xff-link"
+	if err := os.Symlink("/etc/passwd", filepath.Join(fixture.paths.NativeDataDir, rawName)); err != nil {
+		t.Fatal(err)
+	}
+	data, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	manifest := decodeBackupTestManifest(t, openBackupTestZip(t, data))
+	want := BackupFilesNativePrefix + "/" + rawName
+	for _, exclusion := range manifest.Exclusions {
+		if exclusion.PathBase64 == "" {
+			continue
+		}
+		decoded, err := base64.StdEncoding.DecodeString(exclusion.PathBase64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(decoded) == want {
+			if exclusion.Path != "" {
+				t.Fatalf("exclusion kept both representations: %+v", exclusion)
+			}
+			return
+		}
+	}
+	t.Fatalf("manifest lost the non-UTF-8 exclusion %q", want)
+}
+
 // TestBackupDeploymentSymlinkPolicy covers both sides: a symlink to a regular
 // file inside the deployment root is archived, anything else is excluded.
 func TestBackupDeploymentSymlinkPolicy(t *testing.T) {

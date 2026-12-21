@@ -242,6 +242,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends mariadb-client postgresql-client
       - name: Database engine integration tests
         if: ${{ needs.changes.outputs.go == 'true' }}
+        env:
+          # A missing client must fail the job, not skip the backup tests.
+          DESKFORGE_REQUIRE_DATABASE_CLIENTS: "1"
         run: bash ../tests/protocol-credential-upgrade.sh
       - run: go vet ./...
         id: go-vet

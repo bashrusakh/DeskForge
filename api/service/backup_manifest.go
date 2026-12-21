@@ -1,6 +1,10 @@
 package service
 
-import "encoding/json"
+import (
+	"encoding/base64"
+	"encoding/json"
+	"unicode/utf8"
+)
 
 // BackupSchemaVersion identifies the manifest and archive layout. A restore
 // tool must refuse a version it does not know.
@@ -36,11 +40,25 @@ type BackupManifestEntry struct {
 	NameBase64 string `json:"name_base64,omitempty"`
 }
 
-// BackupExclusion records why a path was not archived. Path is archive-relative
-// and Reason is a fixed token.
+// BackupExclusion records why a path was not archived. Reason is a fixed
+// token. A path that is not valid UTF-8 cannot be represented by a JSON
+// string: it moves to PathBase64, so an exclusion never silently loses its
+// name.
 type BackupExclusion struct {
-	Path   string `json:"path"`
-	Reason string `json:"reason"`
+	Path       string `json:"path"`
+	Reason     string `json:"reason"`
+	PathBase64 string `json:"path_base64,omitempty"`
+}
+
+// newBackupExclusion builds one exclusion without losing a non-UTF-8 name.
+func newBackupExclusion(path, reason string) BackupExclusion {
+	exclusion := BackupExclusion{Reason: reason}
+	if utf8.ValidString(path) {
+		exclusion.Path = path
+	} else {
+		exclusion.PathBase64 = base64.StdEncoding.EncodeToString([]byte(path))
+	}
+	return exclusion
 }
 
 // encode renders the manifest deterministically (struct order, indented).
