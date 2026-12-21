@@ -58,7 +58,9 @@ func TestAddressBookUpdateAllPreservesCredentialsOmittedBySafeResponse(t *testin
 	for _, scope := range []model.AddressBook{
 		{Id: "another-peer"}, {Id: "peer-id", UserId: 7}, {Id: "peer-id", CollectionId: 5},
 	} {
-		entry := &model.AddressBook{Id: "peer-id", Hash: "hash", Password: "password"}
+		// A distinct source identity: the unique index forbids seeding a row
+		// that already shares the target's (user, collection, peer id).
+		entry := &model.AddressBook{Id: "source-peer", Hash: "hash", Password: "password"}
 		if err := (&AddressBookService{}).Create(entry); err != nil {
 			t.Fatal(err)
 		}

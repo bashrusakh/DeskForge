@@ -2,6 +2,12 @@ package model
 
 import "rustdesk-server/api/model/custom_types"
 
+// AddressBookPeerUniqueIndex is the identity of an address-book peer row: one
+// row per (user_id, collection_id, id). The peer id alone is not an identity -
+// the same device may be filed in the personal book (collection 0) and in
+// several shared collections - and a row is never shared between users.
+const AddressBookPeerUniqueIndex = "idx_address_books_user_id_collection_id_id"
+
 // final String id;
 // String hash; // personal ab hash password
 // String password; // shared ab password
@@ -20,7 +26,7 @@ import "rustdesk-server/api/model/custom_types"
 // AddressBook Personal
 type AddressBook struct {
 	RowId            uint                   `gorm:"primaryKey" json:"row_id"`
-	Id               string                 `json:"id" gorm:"default:0;not null;index"`
+	Id               string                 `json:"id" gorm:"default:0;not null;index;uniqueIndex:idx_address_books_user_id_collection_id_id,priority:3"`
 	Username         string                 `json:"username" gorm:"default:'';not null;"`
 	Password         string                 `json:"-" gorm:"type:text;not null;"` // encrypted in storage
 	Hostname         string                 `json:"hostname" gorm:"default:'';not null;"`
@@ -28,14 +34,14 @@ type AddressBook struct {
 	Platform         string                 `json:"platform" gorm:"default:'';not null;"`
 	Tags             custom_types.AutoJson  `json:"tags" gorm:"not null;" swaggertype:"array,string"`
 	Hash             string                 `json:"-" gorm:"type:text;not null;"` // encrypted in storage
-	UserId           uint                   `json:"user_id" gorm:"default:0;not null;index"`
+	UserId           uint                   `json:"user_id" gorm:"default:0;not null;index;uniqueIndex:idx_address_books_user_id_collection_id_id,priority:1"`
 	ForceAlwaysRelay bool                   `json:"forceAlwaysRelay" gorm:"default:0;not null;"`
 	RdpPort          string                 `json:"rdpPort" gorm:"default:'';not null;"`
 	RdpUsername      string                 `json:"rdpUsername" gorm:"default:'';not null;"`
 	Online           bool                   `json:"online" gorm:"default:0;not null;"`
 	LoginName        string                 `json:"loginName" gorm:"default:'';not null;"`
 	SameServer       bool                   `json:"sameServer" gorm:"default:0;not null;"`
-	CollectionId     uint                   `json:"collection_id" gorm:"default:0;not null;index"`
+	CollectionId     uint                   `json:"collection_id" gorm:"default:0;not null;index;uniqueIndex:idx_address_books_user_id_collection_id_id,priority:2"`
 	Collection       *AddressBookCollection `json:"collection,omitempty"`
 	TimeModel
 }

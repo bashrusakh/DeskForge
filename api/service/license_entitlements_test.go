@@ -169,7 +169,10 @@ func TestQuotaBoundaryAddressBookEntries(t *testing.T) {
 	env.proLicense(t, nil, map[string]uint64{model.LicenseQuotaAddressBookEntries: 2})
 
 	for i := 0; i < 2; i++ {
-		if err := AllService.AddressBookService.Create(&model.AddressBook{Id: "peer", UserId: 1}); err != nil {
+		// One row per identity: address_books is unique on
+		// (user_id, collection_id, id), so the two quota-consuming rows need
+		// distinct peer ids.
+		if err := AllService.AddressBookService.Create(&model.AddressBook{Id: "peer-" + string(rune('a'+i)), UserId: 1}); err != nil {
 			t.Fatalf("create entry %d: %v", i, err)
 		}
 	}
@@ -180,6 +183,10 @@ func TestQuotaBoundaryAddressBookEntries(t *testing.T) {
 	// The native add path is the same quota.
 	if err := AllService.AddressBookService.AddAddressBook(&model.AddressBook{Id: "peer-native", UserId: 1}); !IsEntitlementError(err) {
 		t.Fatalf("N+1 native add error = %v", err)
+	}
+	// Updating an existing identity adds no row, so it stays allowed at quota.
+	if err := AllService.AddressBookService.AddAddressBook(&model.AddressBook{Id: "peer-a", UserId: 1, Alias: "renamed"}); err != nil {
+		t.Fatalf("update at quota: %v", err)
 	}
 }
 
