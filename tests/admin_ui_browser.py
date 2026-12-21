@@ -523,7 +523,7 @@ def verify_refresh_stability(browser):
                                devices.locator(".data-table"), next_peers, during_devices)
         expect(rows.first).to_contain_text("987654321")
         # A refresh clears selection, not the persistent bulk-action toolbar.
-        expect(actions).to_have_count(2)
+        expect(actions).to_have_text(["Batch Add To Address Book", "Batch assign", "Delete selected"])
         for action in actions.all():
             expect(action).to_be_disabled()
         expect(devices.locator(".actions-toolbar__count strong")).to_have_text("0")

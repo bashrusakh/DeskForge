@@ -422,6 +422,9 @@
   "Group": {
     "One": "Group"
   },
+  "OwnerGroup": {
+    "One": "Owner / Group"
+  },
   "CommonGroup": {
     "One": "Common Group"
   },
@@ -3015,6 +3018,84 @@
   },
   "PeerAssignNoChanges": {
     "One": "Change the owner or device group before saving."
+  },
+  "PeerAssignVerifyOwner": {
+    "One": "Verify owner and grant access"
+  },
+  "PeerAssignVerifyOwnerHint": {
+    "One": "Unverified is a legacy owner, not a permission. This names the current owner explicitly and saves the selected group in the same request."
+  },
+  "PeerAssignStillUnverified": {
+    "One": "Saved, but the device remains blocked: the owner is still unverified."
+  },
+  "PeerBatchAssign": {
+    "One": "Batch assign"
+  },
+  "PeerBatchAssignTitle": {
+    "One": "Batch assignment"
+  },
+  "PeerBatchAssignSelected": {
+    "One": "Selected devices: {count}"
+  },
+  "PeerBatchAssignNoChange": {
+    "One": "No change"
+  },
+  "PeerAssignNoOwner": {
+    "One": "No owner"
+  },
+  "PeerBatchAssignUnverified": {
+    "One": "Unverified assignments in the selection: {count}"
+  },
+  "PeerBatchAssignUnverifiedHint": {
+    "One": "An unverified owner is not a permission. Naming an owner verifies it and grants access; a group-only save leaves the state unchanged."
+  },
+  "PeerBatchAssignOwnerlessHint": {
+    "One": "Rows without an owner cannot be verified: select an owner in the Owner field."
+  },
+  "PeerBatchAssignUnverifiedNext": {
+    "One": "Unverified rows stay blocked. Check Verify owner for rows that have one, or select an owner for rows without one, then save again."
+  },
+  "PeerBatchAssignVerifyOwner": {
+    "One": "Verify these owners and grant access"
+  },
+  "PeerBatchAssignMore": {
+    "One": "and {count} more"
+  },
+  "PeerBatchAssignSummary": {
+    "One": "Assigned: {assigned}; cleared: {cleared}; still unverified: {unverified}; unchanged: {unchanged}; failed: {failed}."
+  },
+  "PeerBatchAssignPartial": {
+    "One": "Some devices were not assigned. Review each row before retrying."
+  },
+  "PeerBatchAssignResult": {
+    "One": "Batch assignment result"
+  },
+  "PeerBatchAssignResultAssigned": {
+    "One": "assigned"
+  },
+  "PeerBatchAssignResultUnchanged": {
+    "One": "unchanged"
+  },
+  "PeerBatchAssignResultCleared": {
+    "One": "owner cleared"
+  },
+  "PeerBatchAssignResultUnverified": {
+    "One": "assigned, but the owner is still unverified"
+  },
+  "PeerBatchAssignResultUnverifiedNoOwner": {
+    "One": "assigned, but still unverified and without an owner"
+  },
+  "PeerBatchAssignResultFailed": {
+    "One": "failed: {reason}"
+  },
+  "PeerBatchAssignDone": {
+    "One": "Assigned {count} devices."
+  },
+  "PeerBatchAssignCleared": {
+    "One": "Cleared the owner of {count} devices."
+  },
+  "PeerBatchAssignDoneMixed": {
+    "One": "Assigned {assigned} devices; cleared {cleared} owners."
   },
   "PeerDeleteConfirm": {
     "One": "Delete the registration of device {id}? Its HBBS registration ends and its user/group assignment is cleared. History and metadata are kept; connected sessions are not forcibly closed."

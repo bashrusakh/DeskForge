@@ -425,6 +425,9 @@
   "Group": {
     "One": "组"
   },
+  "OwnerGroup": {
+    "One": "所有者 / 分组"
+  },
   "CommonGroup": {
     "One": "普通组"
   },
@@ -3001,6 +3004,84 @@
   },
   "PeerAssignNoChanges": {
     "One": "保存前请更改所有者或设备分组。"
+  },
+  "PeerAssignVerifyOwner": {
+    "One": "验证所有者并授予访问权限"
+  },
+  "PeerAssignVerifyOwnerHint": {
+    "One": "“未验证”是遗留的所有者，不是权限。此操作会显式指定当前所有者，并在同一请求中保存所选分组。"
+  },
+  "PeerAssignStillUnverified": {
+    "One": "已保存，但设备仍被阻止：所有者仍未验证。"
+  },
+  "PeerBatchAssign": {
+    "One": "批量分配"
+  },
+  "PeerBatchAssignTitle": {
+    "One": "批量分配"
+  },
+  "PeerBatchAssignSelected": {
+    "One": "已选设备：{count}"
+  },
+  "PeerBatchAssignNoChange": {
+    "One": "不更改"
+  },
+  "PeerAssignNoOwner": {
+    "One": "无所有者"
+  },
+  "PeerBatchAssignUnverified": {
+    "One": "所选设备中未验证的分配：{count}"
+  },
+  "PeerBatchAssignUnverifiedHint": {
+    "One": "“未验证”是遗留的所有者，不是权限。指定所有者会验证并授予访问权限；仅保存分组不会改变状态。"
+  },
+  "PeerBatchAssignOwnerlessHint": {
+    "One": "没有所有者的设备无法验证：请在“所有者”字段中选择所有者。"
+  },
+  "PeerBatchAssignUnverifiedNext": {
+    "One": "未验证的设备仍被阻止。有所有者的设备请勾选“验证所有者”，没有所有者的设备请选择所有者，然后再次保存。"
+  },
+  "PeerBatchAssignVerifyOwner": {
+    "One": "验证这些所有者并授予访问权限"
+  },
+  "PeerBatchAssignMore": {
+    "One": "另有 {count} 项"
+  },
+  "PeerBatchAssignSummary": {
+    "One": "已分配：{assigned}；已清除：{cleared}；仍未验证：{unverified}；未更改：{unchanged}；失败：{failed}。"
+  },
+  "PeerBatchAssignPartial": {
+    "One": "部分设备未分配。重试前请检查各条目。"
+  },
+  "PeerBatchAssignResult": {
+    "One": "批量分配结果"
+  },
+  "PeerBatchAssignResultAssigned": {
+    "One": "已分配"
+  },
+  "PeerBatchAssignResultUnchanged": {
+    "One": "未更改"
+  },
+  "PeerBatchAssignResultCleared": {
+    "One": "已清除所有者"
+  },
+  "PeerBatchAssignResultUnverified": {
+    "One": "已分配，但所有者仍未验证"
+  },
+  "PeerBatchAssignResultUnverifiedNoOwner": {
+    "One": "已分配，但仍未验证且没有所有者"
+  },
+  "PeerBatchAssignResultFailed": {
+    "One": "失败：{reason}"
+  },
+  "PeerBatchAssignDone": {
+    "One": "已分配 {count} 台设备。"
+  },
+  "PeerBatchAssignCleared": {
+    "One": "已清除 {count} 台设备的所有者。"
+  },
+  "PeerBatchAssignDoneMixed": {
+    "One": "已分配 {assigned} 台设备；已清除 {cleared} 个所有者。"
   },
   "PeerDeleteConfirm": {
     "One": "删除设备 {id} 的注册？其 HBBS 注册将结束，用户和分组分配将被清除。历史记录和元数据会保留；已连接的会话不会被强制关闭。"

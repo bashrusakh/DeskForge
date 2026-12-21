@@ -44,13 +44,72 @@ export function peerIsMatched(row) {
   return row?.match_state === 1
 }
 
-// peerAssignPayload sends only the fields the operator changed. An explicit 0
-// (clear) is a real change and is included; unchanged fields keep their value.
-export function peerAssignPayload(row, userId, groupId) {
+// peerAssignPayload sends only the fields the operator changed, plus the
+// owner when that is the only way to resolve an unverified assignment.
+// assignment_state is authoritative stored state: an omitted user_id
+// preserves it, so an unverified owner stays unverified unless the owner is
+// named (non-zero verifies even the current owner, 0 unassigns). A group-only
+// save must not verify or clear the owner as a side effect; verifyOwner is the
+// dialog's explicit intent to do both in one request.
+//
+// An unchanged save names the owner only to verify one that exists: naming 0
+// would clear the state instead, and an ownerless unverified row is
+// fail-closed. A clear therefore requires an actual owner change (an explicit
+// 0 selected for a row that has an owner), never state 1 plus unchanged
+// fields.
+export function peerAssignPayload(row, userId, groupId, verifyOwner = false) {
   const payload = { row_id: row?.row_id }
-  if (Number(userId) !== (Number(row?.user_id) || 0)) payload.user_id = Number(userId)
-  if (Number(groupId) !== (Number(row?.group_id) || 0)) payload.group_id = Number(groupId)
+  const owner = Number(userId) || 0
+  const group = Number(groupId) || 0
+  const ownerChanged = owner !== (Number(row?.user_id) || 0)
+  const groupChanged = group !== (Number(row?.group_id) || 0)
+  const hasOwner = Number(row?.user_id) > 0
+  if (ownerChanged || (verifyOwner && owner > 0) ||
+      (row?.assignment_state === 1 && !groupChanged && hasOwner)) {
+    payload.user_id = owner
+  }
+  if (groupChanged) payload.group_id = group
   return payload
+}
+
+// PEER_ASSIGN_KEEP is the bulk dialog's "no change" selection: the row keeps
+// its stored value instead of receiving an explicit 0 (clear) or a new id.
+export const PEER_ASSIGN_KEEP = -1
+
+// peerBulkAssignPlan resolves one bulk selection into a per-row payload using
+// the same rules as the single Assign dialog. Both selections default to "keep"
+// so an omitted value can never resolve to 0 and clear the stored field.
+// verifyOwner names an unverified row's current owner only when the owner is
+// left unchanged and the row has one; an explicit owner is named anyway, and a
+// group-only save never changes the stored assignment state.
+export function peerBulkAssignPlan(rows, {
+  userId = PEER_ASSIGN_KEEP, groupId = PEER_ASSIGN_KEEP, verifyOwner = false,
+} = {}) {
+  return (Array.isArray(rows) ? rows : []).map(row => {
+    const owner = userId === PEER_ASSIGN_KEEP ? row?.user_id : userId
+    const group = groupId === PEER_ASSIGN_KEEP ? row?.group_id : groupId
+    const verify = verifyOwner && userId === PEER_ASSIGN_KEEP &&
+      row?.assignment_state === 1 && Number(row?.user_id) > 0
+    const payload = peerAssignPayload(row, owner, group, verify)
+    return { row, payload, unchanged: Object.keys(payload).length === 1 }
+  })
+}
+
+// summarizeAssignOutcomes counts per-row bulk assignment results. A failed or
+// still-unverified row is never folded into success; a clear keeps its own
+// count instead of being reported as an assignment.
+export function summarizeAssignOutcomes(outcomes) {
+  const rows = Array.isArray(outcomes) ? outcomes.filter(item => item && typeof item === 'object') : []
+  const count = result => rows.filter(item => item.result === result).length
+  return {
+    rows,
+    total: rows.length,
+    assigned: count('assigned'),
+    cleared: count('cleared'),
+    unverified: count('unverified'),
+    unchanged: count('unchanged'),
+    failed: count('failed'),
+  }
 }
 
 export function peerAssignmentStateKey(state) {
@@ -64,6 +123,21 @@ export function peerAssignmentStateTagType(state) {
   if (state === 2) return 'success'
   if (state === 1) return 'warning'
   return 'info'
+}
+
+// Owner and device-group cells resolve a stored id to its display name. An
+// unknown id stays visible as #id instead of disappearing; 0 is no assignment
+// and returns null so the view renders its own empty convention.
+export function peerOwnerLabel(userId, users) {
+  const id = Number(userId) || 0
+  if (!id) return null
+  return users?.find(user => user.id === id)?.username || `#${id}`
+}
+
+export function peerGroupLabel(groupId, groups) {
+  const id = Number(groupId) || 0
+  if (!id) return null
+  return groups?.find(group => group.id === id)?.name || `#${id}`
 }
 
 // summarizeDeleteOutcomes keeps every per-row outcome: a batch response is not
