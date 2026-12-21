@@ -237,10 +237,10 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue'
   import { peerBatchDelete as batchRemove, peerCreate as create, peerList as list, peerRemove as remove, peerUpdate as update, deviceGroupList as groupList } from '@/api/client'
-  import { ElMessage, ElMessageBox } from 'element-plus'
+  import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
   import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.ts'
@@ -266,18 +266,23 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
+  import { applyServerSort, sortableColumn, type ListState, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import { ownerId, collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.ts'
   import { loadDirectoryRows } from '@/utils/directoryRows.ts'
-  import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings, defaultPeerColumnSettings } from './columnSettings.ts'
-  import { createPeerForm } from './peerForm.ts'
+  import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings, defaultPeerColumnSettings, type ColumnSetting } from './columnSettings.ts'
+  import { createPeerForm, type PeerForm } from './peerForm.ts'
 
   const appStore = useAppStore()
 
+  interface DirectoryRow {
+    id: number
+    name?: string
+  }
+
   //group
-  const groupListRes = reactive({
+  const groupListRes = reactive<ListState<DirectoryRow>>({
     list: [], total: 0, loading: false, error: false,
   })
   const getGroupList = async () => {
@@ -300,7 +305,7 @@
   onActivated(getGroupList)
   //
 
-  const listRes = reactive({
+  const listRes = reactive<ListState<Record<string, unknown>>>({
     list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
@@ -319,7 +324,7 @@
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
   const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
     if (listQuery.page === 1) {
@@ -329,7 +334,7 @@
     }
   }
 
-  const del = async (row) => {
+  const del = async (row: { row_id: number }) => {
     const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
@@ -353,11 +358,11 @@
   watch(() => listQuery.page_size, handlerQuery)
 
   const formVisible = ref(false)
-  const form = ref(null)
+  const form = ref<FormInstance>()
   const submitting = ref(false)
-  const formData = reactive(createPeerForm())
+  const formData = reactive<PeerForm>(createPeerForm())
 
-  const toEdit = (row) => {
+  const toEdit = (row: Record<string, unknown>) => {
     Object.assign(formData, createPeerForm(row))
     formVisible.value = true
   }
@@ -371,7 +376,7 @@
     try {
       if (!await form.value?.validate().catch(() => false)) return
       const api = formData.row_id ? update : create
-      const res = await api({ ...formData }).catch(() => false)
+      const res = await api({ ...formData }).catch(() => null)
       if (res?.code === 0) {
         ElMessage.success(T('OperationSuccess'))
         formVisible.value = false
@@ -457,7 +462,7 @@
     let truncated = false
     let pageFailed = false
     while (all.length < MAX_ROWS) {
-      const res = await list(q).catch(_ => false)
+      const res = await list(q).catch(_ => null)
       if (res?.code === 0 && res.data?.total === 0 && res.data.list == null) break
       if (res?.code !== 0 || !res.data || !Array.isArray(res.data.list)) {
         pageFailed = true
@@ -492,7 +497,7 @@
 
   const showImport = ref(false)
   const importing = ref(false)
-  const parseCsv = async file => {
+  const parseCsv = async (file: File) => {
     if (importing.value) return false
     importing.value = true
     try {
@@ -536,20 +541,21 @@
 
   const ABFormVisible = ref(false)
   const ABFormBusy = ref(false)
-  const clickRow = ref({})
-  const toAddressBook = (row) => {
+  const clickRow = ref<Record<string, unknown>>({})
+  const toAddressBook = (row: Record<string, unknown>) => {
     clickRow.value = row
     ABFormVisible.value = true
   }
 
-  const multipleSelection = ref([])
-  const handleSelectionChange = (val) => {
+  const multipleSelection = ref<{ row_id: number }[]>([])
+  const handleSelectionChange = (val: { row_id: number }[]) => {
     multipleSelection.value = val
   }
   const { confirmAndRemove: batchRemovePeers } = useBatchRemove({
     batchApi: batchRemove,
     buildPayload: (rows) => ({ row_ids: rows.map(i => i.row_id) }),
     getList,
+    label: undefined,
     selectionRef: multipleSelection,
   })
   const toBatchDelete = () => batchRemovePeers(multipleSelection.value)
@@ -563,11 +569,17 @@
     getList: getCollectionListForBatchCreateAB,
   } = useCollectionRepositories('admin')
   collectionListQueryForBatchCreateAB.page_size = 9999
-  const batchABForm = ref(null)
+  const batchABForm = ref<FormInstance>()
   const batchABSubmitting = ref(false)
   const batchABFormVisible = ref(false)
-  const batchABFormData = ref({ collection_id: null, tags: [], peer_ids: [], user_id: null })
-  const changeUserForBatchCreateAB = (val) => {
+  interface BatchABFormData {
+    collection_id: number | null
+    tags: string[]
+    peer_ids: number[]
+    user_id: number | null
+  }
+  const batchABFormData = ref<BatchABFormData>({ collection_id: null, tags: [], peer_ids: [], user_id: null })
+  const changeUserForBatchCreateAB = (val: number | null) => {
     batchABFormData.value.collection_id = null
     getCollectionListForBatchCreateAB.reset()
     collectionListQueryForBatchCreateAB.user_id = ownerId(val)
@@ -610,7 +622,7 @@
         return
       }
       if (!peer_ids.length) { ElMessage.warning(T('PleaseSelectData')); return }
-      const res = await batchCreateFromPeers({ user_id: owner, collection_id: collection, peer_ids: [...peer_ids], tags: [] }).catch(() => false)
+      const res = await batchCreateFromPeers({ user_id: owner, collection_id: collection, peer_ids: [...peer_ids], tags: [] }).catch(() => null)
       if (res?.code === 0) {
         const { created, skipped, failed } = res.data || {}
         if ([created, skipped, failed].every(Number.isInteger)) {
@@ -629,9 +641,9 @@
   // 批量添加到地址簿 end
 
   const columnSettingVisible = ref(false)
-  const allColumns = ref(cloneColumnSettings(defaultPeerColumnSettings))
-  const visibleColumns = ref(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
-  const columnDraft = ref([])
+  const allColumns = ref<ColumnSetting[]>(cloneColumnSettings(defaultPeerColumnSettings))
+  const visibleColumns = ref<ColumnSetting[]>(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
+  const columnDraft = ref<ColumnSetting[]>([])
 
   const columnProps = {
     id: { prop: 'id', label: 'ID', type: 'text', slot: 'id' },
@@ -664,9 +676,12 @@
     columnDraft.value = cloneColumnSettings(visibleColumns.value)
     columnSettingVisible.value = true
   }
-  const reorderColumn = async (index, direction, event) => {
-    const button = event?.currentTarget
-    const row = button?.closest('.column-setting-row')
+  interface ColumnRow extends HTMLElement {
+    querySelector(selectors: 'button:not(:disabled)'): HTMLButtonElement | null
+  }
+  const reorderColumn = async (index: number, direction: number, event?: MouseEvent) => {
+    const button = event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null
+    const row = button?.closest<ColumnRow>('.column-setting-row')
     if (!moveColumn(columnDraft.value, index, direction)) return
     await nextTick()
     if (!row?.isConnected) return

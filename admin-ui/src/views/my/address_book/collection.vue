@@ -13,7 +13,7 @@
       <el-tag type="danger" effect="light" style="margin-bottom: 10px">{{ T('MyAddressBookTips') }}</el-tag>
       <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
-          <el-button type="danger" :disabled="disabled || selected.some(row => row.id === 0)" @click="bulkDel">
+          <el-button type="danger" :disabled="disabled || selected.some((row: { id: number }) => row.id === 0)" @click="bulkDel">
             {{ T('DeleteSelected') }}
           </el-button>
         </template>
@@ -81,7 +81,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { T } from '@/utils/i18n'
   import { computed, ref } from 'vue'
   import { useRepositories } from '@/views/address_book/collection'
@@ -94,7 +94,7 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
+  import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const {
@@ -111,13 +111,15 @@
     submit,
   } = useRepositories('my')
 
-  const selectedRows = ref([])
+  const selectedRows = ref<Record<string, unknown>[]>([])
 
   const { bulkRemove } = useBulkRemove({
     removeApi: apiRemove,
     getList,
     label: T('Collections'),
+    onAfterRemove: undefined,
     selectionRef: selectedRows,
+    getRemovePayload: undefined,
     warningMessage: T('DeletingCollectionsWarning') !== 'DeletingCollectionsWarning' ? T('DeletingCollectionsWarning') : 'Deleting this collection will also permanently remove ALL address book entries and sharing rules within it.',
   })
 
@@ -127,7 +129,7 @@
   }
 
   const sortFields = ["name","created_at"]
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'name')
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, 'name')
 
   onMounted(getList)
   onActivated(getList)
@@ -135,7 +137,7 @@
   watch(() => listQuery.page, getList)
 
   watch(() => listQuery.page_size, handlerQuery)
-  const list = computed(_ => {
+  const list = computed<Record<string, unknown>[]>(_ => {
     if (listQuery.page > 1) {
       return listRes.list
     } else {
@@ -145,9 +147,9 @@
       ]
     }
   })
-  const clickRow = ref({})
+  const clickRow = ref<Record<string, unknown>>({})
   const rulesVisible = ref(false)
-  const showRules = (row) => {
+  const showRules = (row: Record<string, unknown>) => {
     clickRow.value = row
     rulesVisible.value = true
   }

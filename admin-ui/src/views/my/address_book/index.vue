@@ -50,7 +50,7 @@
       >
         <template #id="{ row }">
           <div class="device-id-cell">
-            <PlatformIcons :name="platformList.find(p=>p.label===row.platform)?.icon" style="width: 20px;height: 20px;display: inline-block" color="var(--basicBlack)"/>
+            <PlatformIcons :name="platformIcon(row.platform)" style="width: 20px;height: 20px;display: inline-block" color="var(--basicBlack)"/>
             <copyable-text :text="row.id" />
           </div>
         </template>
@@ -171,7 +171,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
   import { useBatchUpdateTagsRepositories, useRepositories } from '@/views/address_book'
   import { toWebClientLink } from '@/utils/webclient'
@@ -189,7 +189,7 @@
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
+  import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import ContactCredentials from '@/views/address_book/components/ContactCredentials.vue'
@@ -222,9 +222,16 @@
 
   } = useRepositories('my')
 
+  const platformIcons = ['windows', 'linux', 'mac', 'android'] as const
+  type PlatformIconName = typeof platformIcons[number] | ''
+  const platformIcon = (platform: string): PlatformIconName => {
+    const icon = platformList.find(p => p.label === platform)?.icon
+    return platformIcons.find(name => name === icon) || ''
+  }
+
   onMounted(getCollectionList)
   const sortFields = ["alias","id","hostname"]
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'alias')
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, 'alias')
 
   onMounted(getList)
   onActivated(getList)
@@ -238,7 +245,7 @@
   const shareToWebClientForm = reactive({
     id: '',
   })
-  const toShowShare = (row) => {
+  const toShowShare = (row: { id: string }) => {
     if (sharePending.value) return
     shareToWebClientForm.id = row.id
     shareToWebClientVisible.value = true
@@ -285,8 +292,8 @@
     { key: 'hostname', label: T('Hostname'), component: 'el-input', advanced: true },
   ])
 
-  const multipleSelection = ref([])
-  const handleSelectionChange = (val) => {
+  const multipleSelection = ref<Record<string, unknown>[]>([])
+  const handleSelectionChange = (val: Record<string, unknown>[]) => {
     multipleSelection.value = val
 
     batchEditTagsFormData.value.row_ids = val.map(v => v.row_id)
@@ -299,6 +306,7 @@
     onAfterRemove: () => { multipleSelection.value = [] },
     selectionRef: multipleSelection,
     getRemovePayload: (r) => ({ row_id: r.row_id }),
+    warningMessage: undefined,
   })
 
 </script>

@@ -59,14 +59,14 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { onActivated, onMounted, watch } from 'vue'
   import { T } from '@/utils/i18n'
   import { useRepositories } from '@/views/share_record'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
+  import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
   const {
@@ -85,14 +85,14 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   } = useRepositories('my')
 
   const sortFields = ["created_at", "expires_at"]
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
   onMounted(getList)
   onActivated(getList)
 
   watch(() => listQuery.page, getList)
 
   watch(() => listQuery.page_size, handlerQuery)
-  const handleSelectionChange = (val) => {
+  const handleSelectionChange = (val: Record<string, unknown>[]) => {
     multipleSelection.value = val
   }
 

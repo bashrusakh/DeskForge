@@ -213,7 +213,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { Refresh } from '@element-plus/icons-vue'
   import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
   import { myPeerList as list, myPeerRemove as remove, myPeerBatchDelete as batchRemove } from '@/api/client'
@@ -237,13 +237,13 @@
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
+  import { applyServerSort, sortableColumn, type ListState, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.ts'
 
   const appStore = useAppStore()
-  const listRes = reactive({
+  const listRes = reactive<ListState<Record<string, unknown>>>({
     list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
@@ -258,7 +258,7 @@
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
   const { getList, presence, snapshotLabel, snapshotStale, lastSeenLabel, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
     if (listQuery.page === 1) {
@@ -320,7 +320,7 @@
     version: '',
   })
 
-  const toView = (row) => {
+  const toView = (row: Record<string, unknown>) => {
     formVisible.value = true
     //将row中的数据赋值给formData
     Object.keys(formData).forEach(key => {
@@ -371,7 +371,7 @@
     const q = { ...listQuery }
     q.page_size = 10000
     q.page = 1
-    const res = await list(q).catch(_ => false)
+    const res = await list(q).catch(_ => null)
     const rows = csvResponseRows(res)
     if (rows !== null) {
       const data = rows.map(item => {
@@ -397,13 +397,13 @@
     submit: ABSubmit,
     fromPeer,
   } = useABRepositories('my')
-  const toAddressBook = (peer) => {
+  const toAddressBook = (peer: Record<string, unknown>) => {
     fromPeer(peer)
     ABFormVisible.value = true
   }
 
-  const multipleSelection = ref([])
-  const handleSelectionChange = (val) => {
+  const multipleSelection = ref<{ row_id: number }[]>([])
+  const handleSelectionChange = (val: { row_id: number }[]) => {
     multipleSelection.value = val
   }
   /*const toBatchDelete = async () => {
@@ -430,6 +430,7 @@
     batchApi: batchRemove,
     buildPayload: (rows) => ({ row_ids: rows.map(i => i.row_id) }),
     getList,
+    label: undefined,
     selectionRef: multipleSelection,
   })
   const toBatchDelete = () => batchRemovePeers(multipleSelection.value)
@@ -441,12 +442,18 @@
     changeCollectionForUpdate(0)
     batchABFormVisible.value = true
   }
-  const batchABFormData = ref({
+  interface BatchABFormData {
+    collection_id: number | null
+    tags: string[]
+    peer_ids: number[]
+    user_id?: number | null
+  }
+  const batchABFormData = ref<BatchABFormData>({
     collection_id: 0,
     tags: [],
     peer_ids: [],
   })
-  const changeCollectionForBatchCreateAB = (val) => {
+  const changeCollectionForBatchCreateAB = (val: number | null) => {
     batchABFormData.value.tags = []
     changeCollectionForUpdate(val)
   }
