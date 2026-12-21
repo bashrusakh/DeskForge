@@ -1,14 +1,18 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"rustdesk-server/api/config"
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
 
@@ -51,11 +55,16 @@ func (e *CustomBuildCleanupPending) Error() string {
 func (e *CustomBuildCleanupPending) Unwrap() error { return e.Cause }
 
 // BuildOutputDir returns the on-disk directory for a build's published artifacts.
-// The API stores provider-backed artifacts under `/rdgen-data/output/<id>`.
+// It is derived from the artifact storage root, so local publication, download
+// and cleanup all share one path owner.
 // Keep this helper as the single source of truth for publication, download
 // and cleanup paths.
 var BuildOutputDir = func(id uint) string {
-	return filepath.Join("/rdgen-data", "output", fmt.Sprintf("%d", id))
+	root := strings.TrimSpace(global.Config.Storage.Local.Root)
+	if root == "" {
+		root = config.DefaultStorageLocalRoot
+	}
+	return filepath.Join(root, "output", strconv.FormatUint(uint64(id), 10))
 }
 
 func (is *CustomBuildService) List(page, pageSize uint) (*model.CustomBuildList, error) {
@@ -111,8 +120,27 @@ func (is *CustomBuildService) Delete(u *model.CustomBuild) error {
 	} else if !os.IsNotExist(err) {
 		return &CustomBuildCleanupPending{Directory: dir, Cause: fmt.Errorf("verify cleanup: %w", err)}
 	}
+	if err := removeBuildArtifactStoreData(context.Background(), id); err != nil {
+		return &CustomBuildCleanupPending{Directory: dir, Cause: err}
+	}
 	if err := removeBuildOutputDeletionTombstoneIfPresent(tombstone); err != nil {
 		return &CustomBuildCleanupPending{Directory: dir, Cause: fmt.Errorf("remove cleanup tombstone: %w", err)}
+	}
+	return nil
+}
+
+// removeBuildArtifactStoreData drops the canonical output, its commit marker,
+// and any in-progress upload after the database row is gone. The database
+// deletion is authoritative; a store failure is reported as pending cleanup.
+func removeBuildArtifactStoreData(ctx context.Context, id uint) error {
+	store, err := ArtifactStoreFor()
+	if err != nil {
+		return fmt.Errorf("open artifact store: %w", err)
+	}
+	for _, prefix := range []string{artifactOutputPrefix(id), artifactStatePrefix(id), artifactStagingPrefix(id)} {
+		if err := store.DeletePrefix(ctx, prefix); err != nil {
+			return fmt.Errorf("delete artifact store prefix %q: %w", prefix, err)
+		}
 	}
 	return nil
 }
@@ -772,7 +800,8 @@ func (is *CustomBuildService) RecordPublishedOutput(buildID uint, expectedRunID,
 	if err := validateStoredProducerManifestOutput(&publicationBuild, outputDir); err != nil {
 		return &BuildProgressPersistenceError{BuildID: buildID, Cause: err}
 	}
-	_, digest, err := publishedOutputManifest(outputDir, &publicationBuild)
+	var outputFiles []OutputFile
+	_, digest, err := publishedOutputManifestCapture(outputDir, &publicationBuild, &outputFiles)
 	if err != nil {
 		return &BuildProgressPersistenceError{BuildID: buildID, Cause: err}
 	}
@@ -781,6 +810,12 @@ func (is *CustomBuildService) RecordPublishedOutput(buildID uint, expectedRunID,
 			return &BuildProgressPersistenceError{BuildID: buildID, Cause: fmt.Errorf("published output marker and digest are incomplete or mismatched")}
 		}
 		return nil
+	}
+	// The store marker is the commit point: it is written only after every
+	// canonical file is durably stored and verified. The guarded DB update
+	// below remains last.
+	if err := publishPublishedOutput(context.Background(), &publicationBuild, digest, outputFiles, manifestJSON); err != nil {
+		return &BuildProgressPersistenceError{BuildID: buildID, Cause: err}
 	}
 
 	marker := time.Now().Unix()

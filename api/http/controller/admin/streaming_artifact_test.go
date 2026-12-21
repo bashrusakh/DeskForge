@@ -1092,7 +1092,7 @@ func TestCollectDownloadSnapshotUsesRestrictedServiceOwnedLifecycle(t *testing.T
 	if err := os.WriteFile(filepath.Join(dir, "artifact.bin"), []byte("snapshot"), 0600); err != nil {
 		t.Fatalf("write output: %v", err)
 	}
-	snapshotDir, files, err := collectDownloadSnapshot(context.Background(), dir, buildID)
+	snapshotDir, files, err := collectDownloadSnapshotFromSource(context.Background(), service.NewDirectoryOutputSource(dir), dir, buildID)
 	if err != nil {
 		t.Fatalf("collectDownloadSnapshot() error = %v", err)
 	}
