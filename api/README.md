@@ -94,6 +94,12 @@ an operation with an unknown outcome.
 
 The native API supports the personal and shared address-book contract (`/api/ab/personal`, `/api/ab/shared/profiles` and per-book peer/tag operations). The legacy `GET /api/ab` and `POST /api/ab` snapshot contract is no longer supported. RustDesk 1.2.3 and other clients requiring that contract must be upgraded; RustDesk 1.2.4 introduced support for the modern API.
 
+An address-book row is identified by `(user_id, collection_id, peer id)`:
+`POST /api/ab/peer/add` upserts that row (the stock client keys the book by peer
+id and keeps the last duplicate), a unique index enforces it, and a blank
+`hash`/`password` keeps the stored credential. Upgrading collapses pre-existing
+duplicate rows to the newest one per identity.
+
 The authorized `/api/ab/peers` response returns the original personal `hash`
 or shared `password` protocol value according to the requested book. Personal
 hashes are reusable authentication material, not account password verifiers.
@@ -919,6 +925,8 @@ recovery commands do not run this migration. Canonical
 non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
+
+Schema 308 makes an address-book peer row unique per `(user_id, collection_id, peer id)` with the `idx_address_books_user_id_collection_id_id` unique index; before the index is created, existing duplicates are collapsed to the highest `row_id` of each group. `POST /api/ab/peer/add` upserts that row instead of appending a shadow copy. The 305 migration below is not rerun by it.
 
 Schema 305 adds `device_deployments` (one pending identity deployment per peer id: UUID and public key as hex, the requesting token id, a bounded expiry and a consumption instant) and `access_policies.require_deployment` (false by default; it gates only new registrations and enabling it does not cancel existing ones). The 304 migration below is not rerun by it.
 

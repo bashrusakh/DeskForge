@@ -26,6 +26,17 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 308 gives an address-book peer row one identity,
+// (user_id, collection_id, id), enforced by a unique index. The address book
+// is a map keyed by peer id (the stock client keeps the last duplicate per
+// id), and /api/ab/peer/add now upserts that row instead of appending shadow
+// copies. Existing duplicates are collapsed deterministically before the
+// index is created: the highest row_id of each group survives, because it is
+// the newest write and the row the upsert resolves to. It is renumbered from
+// 306 because main already recorded 306 (license tables) and 307 (audit text
+// widening); a database already at 307 must enter Migrate once more, or the
+// dedupe and the unique index would never run on it.
+//
 // DatabaseVersion 307 widens the stored audit file columns (path, info) to
 // text so MySQL holds the bounded request-side values (path up to 1024 bytes,
 // info up to 4096 bytes) that strict mode rejects on varchar(256). It is a
@@ -171,7 +182,8 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 307
+	DatabaseVersion                         = 308
+	addressBookPeerIdentityVersion          = 308
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
 	peerProjectionMigrationVersion          = 295
@@ -663,6 +675,9 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 			return errors.New("duplicate OAuth identities; resolve conflicting bindings before migration")
 		}
 	}
+	if err := dedupeAddressBookPeers(db, version); err != nil {
+		return fmt.Errorf("address book peer dedupe: %w", err)
+	}
 	if err := migrate(db); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}
@@ -1001,6 +1016,40 @@ func preflightCustomPresetUniqueIndex(db *gorm.DB, version uint) error {
 	}
 	if len(duplicateGroups) > 0 {
 		return fmt.Errorf("%w: a group contains %d rows", errDuplicateCustomPresetNames, duplicateGroups[0].Count)
+	}
+	return nil
+}
+
+// dedupeAddressBookPeers collapses address-book duplicates that predate the
+// 308 unique index so AutoMigrate can create it. A group is
+// (user_id, collection_id, id); the survivor is the highest row_id, the newest
+// write and the row both the stock client's last-wins map and the add upsert
+// resolve to. It is idempotent: a later run finds no non-maximum row.
+func dedupeAddressBookPeers(db *gorm.DB, version uint) error {
+	if version < addressBookPeerIdentityVersion ||
+		!db.Migrator().HasTable(&model.AddressBook{}) ||
+		db.Migrator().HasIndex(&model.AddressBook{}, model.AddressBookPeerUniqueIndex) {
+		return nil
+	}
+	newest := db.Model(&model.AddressBook{}).
+		Select("MAX(row_id)").
+		Group("user_id, collection_id, id")
+	var stale []uint
+	if err := db.Model(&model.AddressBook{}).
+		Where("row_id NOT IN (?)", newest).
+		Pluck("row_id", &stale).Error; err != nil {
+		return fmt.Errorf("query duplicate rows: %w", err)
+	}
+	const batchSize = 500
+	for start := 0; start < len(stale); start += batchSize {
+		end := min(start+batchSize, len(stale))
+		if err := db.Where("row_id IN ?", stale[start:end]).
+			Delete(&model.AddressBook{}).Error; err != nil {
+			return fmt.Errorf("delete duplicate rows: %w", err)
+		}
+	}
+	if len(stale) > 0 && global.Logger != nil {
+		global.Logger.Info(fmt.Sprintf("address book peer dedupe: removed %d duplicate rows", len(stale)))
 	}
 	return nil
 }

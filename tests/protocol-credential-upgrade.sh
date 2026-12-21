@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Disposable database engines for startup upgrade and account MFA integration tests.
+# Disposable database engines for startup upgrade, account MFA and address-book
+# identity integration tests.
 set -euo pipefail
 cd "$(dirname "$0")/../api"
 containers=()
@@ -35,3 +36,11 @@ docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_mfa; GRA
 export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_mfa sslmode=disable TimeZone=UTC"
 export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_mfa?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
 go test -count=1 -v ./http/router -run '^TestAccountMFALoginRoutes$/(mysql|postgresql)$'
+
+# Address-book identity fixtures drop and recreate every table, so they get
+# their own database.
+docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_ab'
+docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_ab; GRANT ALL PRIVILEGES ON deskforge_ab.* TO 'fixture'@'%';"
+export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_ab sslmode=disable TimeZone=UTC"
+export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_ab?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
+go test -p 1 -count=1 -v ./service ./cmd -run '^(TestAddressBookAddPeerKeepsOneRowPerIdentity|TestDatabaseAutoUpdateCollapsesDuplicateAddressBookPeers)$'
