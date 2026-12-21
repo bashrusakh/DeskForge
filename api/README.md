@@ -497,10 +497,15 @@ and a retry can insert another row.
 `close` and update events match only open rows (`close_time = 0`) with the same
 registration GUID and `conn_id`, comparing the payload UUID by decoded bytes so
 a different client representation of the same UUID still matches. When the
-payload carries a session id, only rows carrying it are candidates: no such row
-is 404 and never falls back to a different row. Without a session id exactly one
-candidate is required. No candidate is 404; an ambiguous match is a logged
-no-op answered with 409. A guarded update that loses to a concurrent close is
+payload carries a session id, open rows carrying that exact session id are
+candidates first; when none does, open rows with an empty stored session id are
+candidates, because the stock client posts `new` before login is parsed (with
+`session_id` 0). Rows carrying a different non-empty session id are never
+matched, and an exact session row takes precedence over an empty-session row.
+Without a session id every open row with the same UUID is a candidate. Exactly
+one candidate is required: no candidate is 404; an ambiguous candidate set
+(including several empty-session rows) is a logged no-op answered with 409. A
+guarded update that loses to a concurrent close or different session claim is
 also 404, never a confirmed success. A closed row whose `conn_id` was reused is
 never rewritten. Rows with a NULL GUID (created before schema 290) are never
 matched, so no GUID is attributed retroactively.
