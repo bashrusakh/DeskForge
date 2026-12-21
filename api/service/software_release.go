@@ -3,11 +3,13 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"slices"
 	"sort"
@@ -72,11 +74,13 @@ func IsSoftwareReleaseErrorKind(err error, kind string) bool {
 }
 
 // SoftwareReleaseSettingsChange is one non-secret settings field difference
-// between the previously active release and the approved build.
+// between the previously active release and the approved build. NotDelivered
+// marks a field an update payload cannot carry, so a reinstall is required.
 type SoftwareReleaseSettingsChange struct {
-	Field string `json:"field"`
-	Old   string `json:"old"`
-	New   string `json:"new"`
+	Field        string `json:"field"`
+	Old          string `json:"old"`
+	New          string `json:"new"`
+	NotDelivered bool   `json:"not_delivered"`
 }
 
 // SoftwareReleaseApproval is the result of an approval: the stored release view
@@ -90,25 +94,71 @@ type SoftwareReleaseApproval struct {
 const (
 	// maxSoftwareReleaseRevokeReasonBytes matches the stored column bound.
 	maxSoftwareReleaseRevokeReasonBytes = 255
+	// softwareReleaseChannelLength is the generated capability key length. It
+	// sits inside the accepted 16-64 token range.
+	softwareReleaseChannelLength = 32
 	// softwareReleaseApproveAttempts bounds retries when two approvals race on
 	// the unique (channel, platform) insert; the loser retries against the row
 	// the winner committed.
 	softwareReleaseApproveAttempts = 3
 )
 
-var softwareReleaseChannelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+// softwareReleaseChannelPattern is the opaque capability vocabulary: a
+// mixed-case token long enough that an operator name or channel label cannot be
+// guessed. It is deliberately not a human-readable channel name.
+var softwareReleaseChannelPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
-// NormalizeSoftwareReleaseChannel canonicalizes the operator channel identifier
-// (trimmed, lowercase) and validates its bounded vocabulary.
+// softwareReleaseChannelAlphabet excludes characters that would need escaping
+// in a query string or path segment.
+const softwareReleaseChannelAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+// NormalizeSoftwareReleaseChannel validates the opaque update-channel
+// capability. Only surrounding whitespace is normalized: the key is a bearer
+// capability, so its case is significant and must be preserved.
 func NormalizeSoftwareReleaseChannel(value string) (string, error) {
-	channel := strings.ToLower(strings.TrimSpace(value))
+	channel := strings.TrimSpace(value)
 	if !softwareReleaseChannelPattern.MatchString(channel) {
 		return "", &SoftwareReleaseError{
 			Kind: SoftwareReleaseErrorInvalid,
-			Err:  errors.New("channel must match [a-z0-9][a-z0-9._-]{0,63}"),
+			Err:  errors.New("channel must be 16-64 characters of [A-Za-z0-9_-]"),
 		}
 	}
 	return channel, nil
+}
+
+// newSoftwareReleaseChannel returns one cryptographically random capability
+// key. crypto/rand.Int keeps every alphabet character equally likely.
+func newSoftwareReleaseChannel() (string, error) {
+	key := make([]byte, softwareReleaseChannelLength)
+	alphabetSize := big.NewInt(int64(len(softwareReleaseChannelAlphabet)))
+	for i := range key {
+		index, err := rand.Int(rand.Reader, alphabetSize)
+		if err != nil {
+			return "", fmt.Errorf("generate update channel key: %w", err)
+		}
+		key[i] = softwareReleaseChannelAlphabet[index.Int64()]
+	}
+	return string(key), nil
+}
+
+// uniqueSoftwareReleaseChannel generates a key that no stored release uses.
+// A collision is astronomically unlikely, but a duplicate would silently bind
+// two unrelated templates, so it is checked rather than assumed.
+func uniqueSoftwareReleaseChannel() (string, error) {
+	for attempt := 0; attempt < softwareReleaseApproveAttempts; attempt++ {
+		key, err := newSoftwareReleaseChannel()
+		if err != nil {
+			return "", err
+		}
+		var count int64
+		if err := DB.Model(&model.SoftwareRelease{}).Where("channel = ?", key).Count(&count).Error; err != nil {
+			return "", fmt.Errorf("check update channel key: %w", err)
+		}
+		if count == 0 {
+			return key, nil
+		}
+	}
+	return "", errors.New("could not allocate a unique update channel key")
 }
 
 func normalizeSoftwareReleasePlatform(value string) (string, error) {
@@ -178,10 +228,21 @@ func (s *SoftwareReleaseService) List(page, pageSize uint) (*model.SoftwareRelea
 }
 
 // Approve creates or supersedes the approved release for one (channel,
-// platform). The build must be completed and its canonical published output
-// must be fully readable on this administrative path; the approval snapshots
-// the version, digest, asset list and settings fingerprint.
+// platform). An empty channel allocates a fresh opaque capability key; a
+// provided key must be a valid token the administrator deliberately chose
+// (normally the one shown by the list). The build must be completed and its
+// canonical published output must be fully readable on this administrative
+// path; the approval snapshots the version, digest, asset list and settings
+// fingerprint.
 func (s *SoftwareReleaseService) Approve(buildID uint, channel string, operator *model.User, replace bool) (*SoftwareReleaseApproval, error) {
+	channel = strings.TrimSpace(channel)
+	if channel == "" {
+		generated, err := uniqueSoftwareReleaseChannel()
+		if err != nil {
+			return nil, err
+		}
+		channel = generated
+	}
 	normalizedChannel, err := NormalizeSoftwareReleaseChannel(channel)
 	if err != nil {
 		return nil, err
@@ -268,21 +329,25 @@ func approveSoftwareRelease(build *model.CustomBuild, channel string, operator *
 		if err := verifySoftwareReleaseBuildSnapshot(tx, build, fingerprint); err != nil {
 			return err
 		}
+		privateChanged := false
+		if lookup.Error == nil {
+			previousPrivate, err := softwareReleasePrivateAssetDigests(previous.AssetsJSON)
+			if err != nil {
+				return &SoftwareReleaseError{Kind: SoftwareReleaseErrorConflict, Err: fmt.Errorf("previous release asset snapshot is unreadable: %w", err)}
+			}
+			candidatePrivate, err := softwareReleasePrivateAssetDigests(model.SoftwareReleaseAssetsJSON(assetsJSON))
+			if err != nil {
+				return &SoftwareReleaseError{Kind: SoftwareReleaseErrorConflict, Err: err}
+			}
+			privateChanged = !slices.Equal(previousPrivate, candidatePrivate)
+		}
 		settingsDiff := []SoftwareReleaseSettingsChange{}
 		switch {
 		case lookup.Error == nil:
 			switch previous.State {
 			case model.SoftwareReleaseStateActive:
-				previousPrivate, err := softwareReleasePrivateAssetDigests(previous.AssetsJSON)
-				if err != nil {
-					return &SoftwareReleaseError{Kind: SoftwareReleaseErrorConflict, Err: fmt.Errorf("previous release asset snapshot is unreadable: %w", err)}
-				}
-				candidatePrivate, err := softwareReleasePrivateAssetDigests(model.SoftwareReleaseAssetsJSON(assetsJSON))
-				if err != nil {
-					return &SoftwareReleaseError{Kind: SoftwareReleaseErrorConflict, Err: err}
-				}
 				if previous.PresetId != build.PresetId || previous.AppName != build.AppName ||
-					previous.SettingsFingerprint != fingerprint || !slices.Equal(previousPrivate, candidatePrivate) {
+					previous.SettingsFingerprint != fingerprint || privateChanged {
 					return &SoftwareReleaseError{Kind: SoftwareReleaseErrorConflict, Err: errors.New("channel is bound to a different client template; revoke the active release first")}
 				}
 				if !replace {
@@ -298,6 +363,9 @@ func approveSoftwareRelease(build *model.CustomBuild, channel string, operator *
 				return err
 			}
 			settingsDiff = diff
+			if privateChanged {
+				settingsDiff = markUndeliveredSoftwareReleaseSettings(settingsDiff)
+			}
 			if err := tx.Model(&previous).Updates(map[string]any{
 				"app_name":             build.AppName,
 				"preset_id":            build.PresetId,
@@ -404,6 +472,31 @@ func softwareReleasePrivateAssetDigests(assetsJSON model.SoftwareReleaseAssetsJS
 	}
 	sort.Strings(digests)
 	return digests, nil
+}
+
+// softwareReleaseUndeliverableSettings are applied only by a full client
+// install: the public custom_.txt transform removes them, so an update cannot
+// carry their values.
+var softwareReleaseUndeliverableSettings = []string{"password", "allow-hide-cm", "verification-method"}
+
+// markUndeliveredSoftwareReleaseSettings flags the undeliverable fields without
+// ever adding their values.
+func markUndeliveredSoftwareReleaseSettings(diff []SoftwareReleaseSettingsChange) []SoftwareReleaseSettingsChange {
+	marked := make(map[string]struct{}, len(diff))
+	for i := range diff {
+		for _, field := range softwareReleaseUndeliverableSettings {
+			if diff[i].Field == field {
+				diff[i].NotDelivered = true
+				marked[field] = struct{}{}
+			}
+		}
+	}
+	for _, field := range softwareReleaseUndeliverableSettings {
+		if _, ok := marked[field]; !ok {
+			diff = append(diff, SoftwareReleaseSettingsChange{Field: field, NotDelivered: true})
+		}
+	}
+	return diff
 }
 
 // softwareReleaseSettingsDiff compares the redacted settings of the previous

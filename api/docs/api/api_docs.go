@@ -864,7 +864,7 @@ const docTemplateapi = `{
         },
         "/heartbeat": {
             "post": {
-                "description": "The request body is limited to 64 KiB.",
+                "description": "The request body is limited to 64 KiB. The claim is validated and recorded in memory; no HBBS lookup and no database I/O happen on this path.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1240,6 +1240,216 @@ const docTemplateapi = `{
                         "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/software/download/{channel}/{platform}/{name}": {
+            "get": {
+                "description": "Public asset route. Resolves the active release, then streams the exact local artifact (Range and HEAD supported) or redirects to a short-lived signed URL on S3. Unknown, private or traversing names answer 404.",
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "SoftwareUpdate"
+                ],
+                "summary": "Download an approved release asset",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Opaque update channel capability",
+                        "name": "channel",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Client platform",
+                        "name": "platform",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Flat asset name from the approved snapshot",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Artifact bytes",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "302": {
+                        "description": "Short-lived signed URL on a remote backend",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "Asset is not available",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/software/releases/latest": {
+            "get": {
+                "description": "Public permanent update URL. Redirects (relative Location) to /api/software/releases/tag/\u003cversion\u003e?channel=...\u0026platform=... and answers 404 when nothing is active for the channel.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "SoftwareUpdate"
+                ],
+                "summary": "Redirect to the latest approved release",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Opaque update channel capability",
+                        "name": "channel",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Client platform; without it the highest active version is chosen",
+                        "name": "platform",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "302": {
+                        "description": "Relative redirect to the release tag",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "No active release",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/software/releases/tag/{version}": {
+            "get": {
+                "description": "Public release description built from the approved snapshot. Accept: text/html renders a minimal link page, otherwise JSON. Malformed versions answer 400; versions not active for the channel answer 404.",
+                "produces": [
+                    "application/json",
+                    "text/html"
+                ],
+                "tags": [
+                    "SoftwareUpdate"
+                ],
+                "summary": "Describe an approved release",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Release version",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Opaque update channel capability",
+                        "name": "channel",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Limit assets to one platform",
+                        "name": "platform",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Release description",
+                        "schema": {
+                            "$ref": "#/definitions/service.SoftwareUpdateTag"
+                        }
+                    },
+                    "400": {
+                        "description": "Malformed version",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Version is not active",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/software/version/latest": {
+            "post": {
+                "description": "Public update probe. The body is ignored. Returns an absolute URL to the approved release tag for the channel, or an empty URL when nothing is active. Only administrator-approved releases are advertised.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "SoftwareUpdate"
+                ],
+                "summary": "Probe the latest approved client version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Opaque update channel capability",
+                        "name": "channel",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Client platform; without it the highest active version is chosen",
+                        "name": "platform",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Update URL, empty when no release is active",
+                        "schema": {
+                            "$ref": "#/definitions/api.SoftwareUpdateVersionAnswer"
+                        }
+                    },
+                    "500": {
+                        "description": "Update resolution failed",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -1696,6 +1906,14 @@ const docTemplateapi = `{
                 }
             }
         },
+        "api.SoftwareUpdateVersionAnswer": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
         "api.SwitchGrantAnswer": {
             "type": "object",
             "properties": {
@@ -1854,6 +2072,46 @@ const docTemplateapi = `{
                 },
                 "data": {},
                 "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.SoftwareUpdateAsset": {
+            "type": "object",
+            "properties": {
+                "browser_download_url": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "private": {
+                    "type": "boolean"
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.SoftwareUpdateTag": {
+            "type": "object",
+            "properties": {
+                "assets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.SoftwareUpdateAsset"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "published_at": {
+                    "type": "integer"
+                },
+                "tag_name": {
                     "type": "string"
                 }
             }

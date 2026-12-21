@@ -6,11 +6,13 @@ type SoftwareReleaseQuery struct {
 }
 
 // SoftwareReleaseApproveForm approves one completed build for a channel.
-// Channel is normalized by the service; Replace supersedes an active release
-// of the same client template.
+// Channel is the opaque capability key: empty allocates a fresh one, while a
+// provided key must be an existing channel or a valid token the administrator
+// chose deliberately. Replace supersedes an active release of the same client
+// template.
 type SoftwareReleaseApproveForm struct {
 	BuildId uint   `json:"build_id" validate:"required"`
-	Channel string `json:"channel" validate:"required,max=64"`
+	Channel string `json:"channel" validate:"max=64"`
 	Replace bool   `json:"replace"`
 }
 

@@ -111,23 +111,23 @@ func TestSoftwareReleaseTableMigratesThroughStartupGate(t *testing.T) {
 			}
 
 			row := &model.SoftwareRelease{
-				Channel: "stable", Platform: "windows", BuildId: 7,
+				Channel: "ChannelStable0001", Platform: "windows", BuildId: 7,
 				AssetsJSON: "[]", State: model.SoftwareReleaseStateActive,
 			}
 			if err := db.Create(row).Error; err != nil {
 				t.Fatalf("insert release after migration: %v", err)
 			}
-			if err := db.Create(&model.SoftwareRelease{Channel: "stable", Platform: "windows"}).Error; err == nil {
+			if err := db.Create(&model.SoftwareRelease{Channel: "ChannelStable0001", Platform: "windows"}).Error; err == nil {
 				t.Fatal("a second release for the same channel and platform was accepted")
 			}
-			if err := db.Create(&model.SoftwareRelease{Channel: "stable", Platform: "linux"}).Error; err != nil {
+			if err := db.Create(&model.SoftwareRelease{Channel: "ChannelStable0001", Platform: "linux"}).Error; err != nil {
 				t.Fatalf("a release for another platform was rejected: %v", err)
 			}
 			var saved model.SoftwareRelease
 			if err := db.First(&saved, row.Id).Error; err != nil {
 				t.Fatalf("read release after migration: %v", err)
 			}
-			if saved.Channel != "stable" || saved.State != model.SoftwareReleaseStateActive {
+			if saved.Channel != "ChannelStable0001" || saved.State != model.SoftwareReleaseStateActive {
 				t.Fatalf("release after migration = %+v", saved)
 			}
 		})

@@ -2602,7 +2602,7 @@
                         "token": []
                     }
                 ],
-                "description": "Admin-only approval of a completed custom build for an update channel. The build must be done with a committed publication marker matching its published digest. Re-approving an active channel requires replace, and a different client template requires revoking first. The response carries the safe release view and a non-secret settings diff.",
+                "description": "Admin-only approval of a completed custom build for an update channel. The build must be done with a committed publication marker matching its published digest. The channel is an opaque capability: empty allocates a 32-character random key, a provided key must be an existing channel or a valid deliberately chosen token. Re-approving an active channel requires replace, and a different client template requires revoking first. The response carries the safe release view (channel key and relative update URL) and a non-secret settings diff.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2677,7 +2677,7 @@
                         "token": []
                     }
                 ],
-                "description": "Admin-only revocation of the approved release for one (channel, platform). The release stops being advertised immediately; repeating the revocation of an already revoked release is rejected.",
+                "description": "Admin-only revocation of the approved release for one (channel, platform). The release stops being advertised immediately; repeating the revocation of an already revoked release returns the stored revoked view.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2746,7 +2746,7 @@
                         "token": []
                     }
                 ],
-                "description": "Admin-only list of the administrator-approved client releases per update channel and platform. The safe view never includes custom_json, secrets, download keys or store paths.",
+                "description": "Admin-only list of the administrator-approved client releases per update channel and platform. Each row carries the opaque channel capability and its relative update URL; the safe view never includes custom_json, secrets, download keys or store paths.",
                 "produces": [
                     "application/json"
                 ],
@@ -10592,8 +10592,7 @@
         "admin.SoftwareReleaseApproveForm": {
             "type": "object",
             "required": [
-                "build_id",
-                "channel"
+                "build_id"
             ],
             "properties": {
                 "build_id": {
@@ -12173,6 +12172,9 @@
                     "type": "string"
                 },
                 "state": {
+                    "type": "string"
+                },
+                "update_url": {
                     "type": "string"
                 },
                 "updated_at": {

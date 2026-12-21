@@ -145,7 +145,7 @@ func TestSoftwareReleaseApproveRequiresCompletedPublishedBuild(t *testing.T) {
 		{"unpublished", unpublished.Id},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := (&SoftwareReleaseService{}).Approve(tc.buildID, "stable", softwareReleaseOperator(), false)
+			_, err := (&SoftwareReleaseService{}).Approve(tc.buildID, "channel-stable-0", softwareReleaseOperator(), false)
 			if !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
 				t.Fatalf("Approve(%s) error = %v, want typed conflict", tc.name, err)
 			}
@@ -175,7 +175,7 @@ func TestSoftwareReleaseApproveRejectsMismatchedCommittedMarker(t *testing.T) {
 	if _, err := store.Put(context.Background(), publishedOutputMarkerKey(build.Id), bytes.NewReader(encoded), int64(len(encoded))); err != nil {
 		t.Fatalf("replace marker: %v", err)
 	}
-	if _, err := (&SoftwareReleaseService{}).Approve(build.Id, "stable", softwareReleaseOperator(), false); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
+	if _, err := (&SoftwareReleaseService{}).Approve(build.Id, "channel-stable-0", softwareReleaseOperator(), false); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
 		t.Fatalf("Approve() error = %v, want typed conflict for a mismatched marker", err)
 	}
 }
@@ -186,13 +186,13 @@ func TestSoftwareReleaseApproveRejectsMismatchedCommittedMarker(t *testing.T) {
 func TestSoftwareReleaseChannelRejectsTemplateSwitchUntilRevoke(t *testing.T) {
 	newSoftwareReleaseTestDB(t)
 	base := newSoftwareReleaseCandidate(t, `{"enable_audio":true,"permanent_password":"template-secret-a"}`, 3)
-	approveRelease(t, base.Id, "stable", false)
+	approveRelease(t, base.Id, "channel-stable-0", false)
 
-	_, err := (&SoftwareReleaseService{}).Approve(base.Id, "stable", softwareReleaseOperator(), false)
+	_, err := (&SoftwareReleaseService{}).Approve(base.Id, "channel-stable-0", softwareReleaseOperator(), false)
 	if !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
 		t.Fatalf("approve without replace on an active channel error = %v, want typed conflict", err)
 	}
-	if approval := approveRelease(t, base.Id, "stable", true); approval.Release.Id == 0 {
+	if approval := approveRelease(t, base.Id, "channel-stable-0", true); approval.Release.Id == 0 {
 		t.Fatal("replace did not return the active release")
 	}
 
@@ -205,18 +205,18 @@ func TestSoftwareReleaseChannelRejectsTemplateSwitchUntilRevoke(t *testing.T) {
 		{"different app name", newSoftwareReleaseCandidateForApp(t, "other", `{"enable_audio":true}`, 3)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := (&SoftwareReleaseService{}).Approve(tc.build.Id, "stable", softwareReleaseOperator(), true)
+			_, err := (&SoftwareReleaseService{}).Approve(tc.build.Id, "channel-stable-0", softwareReleaseOperator(), true)
 			if !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
 				t.Fatalf("Approve() error = %v, want typed conflict requiring revoke", err)
 			}
 		})
 	}
 
-	if _, err := (&SoftwareReleaseService{}).Revoke("stable", "windows", softwareReleaseOperator(), "retire template"); err != nil {
+	if _, err := (&SoftwareReleaseService{}).Revoke("channel-stable-0", "windows", softwareReleaseOperator(), "retire template"); err != nil {
 		t.Fatalf("Revoke() error = %v", err)
 	}
 	switched := newSoftwareReleaseCandidate(t, `{"enable_audio":false,"permanent_password":"template-secret-b"}`, 4)
-	approval := approveRelease(t, switched.Id, "stable", false)
+	approval := approveRelease(t, switched.Id, "channel-stable-0", false)
 	if approval.Release.State != model.SoftwareReleaseStateActive || approval.Release.PresetId != 4 {
 		t.Fatalf("re-approved release = %#v", approval.Release)
 	}
@@ -249,25 +249,25 @@ func TestSoftwareReleaseChannelRejectsTemplateSwitchUntilRevoke(t *testing.T) {
 func TestSoftwareReleaseRevokeStopsActiveImmediately(t *testing.T) {
 	db := newSoftwareReleaseTestDB(t)
 	build := newSoftwareReleaseCandidate(t, "", 0)
-	approveRelease(t, build.Id, "stable", false)
+	approveRelease(t, build.Id, "channel-stable-0", false)
 
-	active, err := (&SoftwareReleaseService{}).ActiveFor("stable", "windows")
+	active, err := (&SoftwareReleaseService{}).ActiveFor("channel-stable-0", "windows")
 	if err != nil {
 		t.Fatalf("ActiveFor() before revoke error = %v", err)
 	}
 	approvedDigest := active.PublishedDigest
 
-	revoked, err := (&SoftwareReleaseService{}).Revoke("stable", "windows", softwareReleaseOperator(), "superseded")
+	revoked, err := (&SoftwareReleaseService{}).Revoke("channel-stable-0", "windows", softwareReleaseOperator(), "superseded")
 	if err != nil {
 		t.Fatalf("Revoke() error = %v", err)
 	}
 	if revoked.State != model.SoftwareReleaseStateRevoked || revoked.RevokeReason != "superseded" || revoked.PublishedDigest != approvedDigest {
 		t.Fatalf("revoked release = %#v, want revoked state with the preserved snapshot", revoked)
 	}
-	if _, err := (&SoftwareReleaseService{}).ActiveFor("stable", "windows"); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
+	if _, err := (&SoftwareReleaseService{}).ActiveFor("channel-stable-0", "windows"); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
 		t.Fatalf("ActiveFor() after revoke error = %v, want typed not-found", err)
 	}
-	repeated, err := (&SoftwareReleaseService{}).Revoke("stable", "windows", softwareReleaseOperator(), "again")
+	repeated, err := (&SoftwareReleaseService{}).Revoke("channel-stable-0", "windows", softwareReleaseOperator(), "again")
 	if err != nil {
 		t.Fatalf("second Revoke() error = %v, want the revoked view", err)
 	}
@@ -275,7 +275,7 @@ func TestSoftwareReleaseRevokeStopsActiveImmediately(t *testing.T) {
 		t.Fatalf("second Revoke() view = %#v, want the original revoked state", repeated)
 	}
 	var stored model.SoftwareRelease
-	if err := db.Where("channel = ? AND platform = ?", "stable", "windows").First(&stored).Error; err != nil {
+	if err := db.Where("channel = ? AND platform = ?", "channel-stable-0", "windows").First(&stored).Error; err != nil {
 		t.Fatalf("read release: %v", err)
 	}
 	if stored.State != model.SoftwareReleaseStateRevoked || stored.PublishedDigest != approvedDigest || stored.RevokeReason != "superseded" {
@@ -292,40 +292,40 @@ func TestSoftwareReleaseActiveForFailsClosedOnStaleSnapshot(t *testing.T) {
 
 	t.Run("version", func(t *testing.T) {
 		build := newSoftwareReleaseCandidate(t, "", 0)
-		approveRelease(t, build.Id, "stale-version", false)
+		approveRelease(t, build.Id, "channel-stale-v0", false)
 		if err := db.Model(&model.CustomBuild{}).Where("id = ?", build.Id).Update("version", "9.9.9").Error; err != nil {
 			t.Fatalf("mutate version: %v", err)
 		}
-		if _, err := svc.ActiveFor("stale-version", "windows"); err == nil {
+		if _, err := svc.ActiveFor("channel-stale-v0", "windows"); err == nil {
 			t.Fatal("ActiveFor() accepted a changed build version")
 		}
 	})
 
 	t.Run("published digest", func(t *testing.T) {
 		build := newSoftwareReleaseCandidate(t, "", 0)
-		approveRelease(t, build.Id, "stale-digest", false)
+		approveRelease(t, build.Id, "channel-stale-d0", false)
 		if err := db.Model(&model.CustomBuild{}).Where("id = ?", build.Id).Update("published_digest", strings.Repeat("b", 64)).Error; err != nil {
 			t.Fatalf("mutate digest: %v", err)
 		}
-		if _, err := svc.ActiveFor("stale-digest", "windows"); err == nil {
+		if _, err := svc.ActiveFor("channel-stale-d0", "windows"); err == nil {
 			t.Fatal("ActiveFor() accepted a changed published digest")
 		}
 	})
 
 	t.Run("settings fingerprint", func(t *testing.T) {
 		build := newSoftwareReleaseCandidate(t, "", 0)
-		approval := approveRelease(t, build.Id, "stale-settings", false)
+		approval := approveRelease(t, build.Id, "channel-stale-s0", false)
 		if err := db.Model(&model.SoftwareRelease{}).Where("id = ?", approval.Release.Id).Update("settings_fingerprint", strings.Repeat("c", 64)).Error; err != nil {
 			t.Fatalf("mutate fingerprint: %v", err)
 		}
-		if _, err := svc.ActiveFor("stale-settings", "windows"); err == nil {
+		if _, err := svc.ActiveFor("channel-stale-s0", "windows"); err == nil {
 			t.Fatal("ActiveFor() accepted a changed settings fingerprint")
 		}
 	})
 
 	t.Run("committed marker", func(t *testing.T) {
 		build := newSoftwareReleaseCandidate(t, "", 0)
-		approveRelease(t, build.Id, "stale-marker", false)
+		approveRelease(t, build.Id, "channel-stale-m0", false)
 		store, err := ArtifactStoreFor()
 		if err != nil {
 			t.Fatalf("artifact store: %v", err)
@@ -333,7 +333,7 @@ func TestSoftwareReleaseActiveForFailsClosedOnStaleSnapshot(t *testing.T) {
 		if err := store.DeletePrefix(context.Background(), artifactStatePrefix(build.Id)); err != nil {
 			t.Fatalf("delete publication marker: %v", err)
 		}
-		if _, err := svc.ActiveFor("stale-marker", "windows"); err == nil {
+		if _, err := svc.ActiveFor("channel-stale-m0", "windows"); err == nil {
 			t.Fatal("ActiveFor() accepted a missing committed marker")
 		}
 	})
@@ -345,7 +345,7 @@ func TestSoftwareReleaseActiveForFailsClosedOnStaleSnapshot(t *testing.T) {
 func TestSoftwareReleaseAssetsSnapshotRedactsPrivateEntries(t *testing.T) {
 	newSoftwareReleaseTestDB(t)
 	build := newSoftwareReleaseCandidate(t, "", 0)
-	approval := approveRelease(t, build.Id, "stable", false)
+	approval := approveRelease(t, build.Id, "channel-stable-0", false)
 
 	privateSeen, publicSeen := false, false
 	for _, asset := range approval.Release.Assets {
@@ -380,19 +380,19 @@ func TestSoftwareReleaseAssetsSnapshotRedactsPrivateEntries(t *testing.T) {
 func TestSoftwareReleaseApproveRevokeConcurrent(t *testing.T) {
 	db := newSoftwareReleaseTestDB(t)
 	build := newSoftwareReleaseCandidate(t, "", 0)
-	approveRelease(t, build.Id, "race", false)
+	approveRelease(t, build.Id, "channel-race-000", false)
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, err := (&SoftwareReleaseService{}).Approve(build.Id, "race", softwareReleaseOperator(), true)
+		_, err := (&SoftwareReleaseService{}).Approve(build.Id, "channel-race-000", softwareReleaseOperator(), true)
 		errs <- err
 	}()
 	go func() {
 		defer wg.Done()
-		_, err := (&SoftwareReleaseService{}).Revoke("race", "windows", softwareReleaseOperator(), "race")
+		_, err := (&SoftwareReleaseService{}).Revoke("channel-race-000", "windows", softwareReleaseOperator(), "race")
 		errs <- err
 	}()
 	wg.Wait()
@@ -404,13 +404,13 @@ func TestSoftwareReleaseApproveRevokeConcurrent(t *testing.T) {
 	}
 
 	var rows []model.SoftwareRelease
-	if err := db.Where("channel = ? AND platform = ?", "race", "windows").Find(&rows).Error; err != nil {
+	if err := db.Where("channel = ? AND platform = ?", "channel-race-000", "windows").Find(&rows).Error; err != nil {
 		t.Fatalf("read racing rows: %v", err)
 	}
 	if len(rows) != 1 {
 		t.Fatalf("racing operations left %d rows, want 1", len(rows))
 	}
-	_, activeErr := (&SoftwareReleaseService{}).ActiveFor("race", "windows")
+	_, activeErr := (&SoftwareReleaseService{}).ActiveFor("channel-race-000", "windows")
 	switch rows[0].State {
 	case model.SoftwareReleaseStateActive:
 		if activeErr != nil {
@@ -431,7 +431,7 @@ func TestSoftwareReleaseApproveRevokeConcurrent(t *testing.T) {
 func TestSoftwareReleaseDeleteRevokesInSameTransaction(t *testing.T) {
 	db := newSoftwareReleaseTestDB(t)
 	build := newSoftwareReleaseCandidate(t, "", 0)
-	approval := approveRelease(t, build.Id, "stable", false)
+	approval := approveRelease(t, build.Id, "channel-stable-0", false)
 
 	rollback := errors.New("simulated later failure")
 	err := db.Transaction(func(tx *gorm.DB) error {
@@ -454,7 +454,7 @@ func TestSoftwareReleaseDeleteRevokesInSameTransaction(t *testing.T) {
 	// The standalone helper shares the same revocation contract for callers
 	// outside a build-deletion transaction.
 	standalone := newSoftwareReleaseCandidate(t, "", 0)
-	approveRelease(t, standalone.Id, "standalone", false)
+	approveRelease(t, standalone.Id, "channel-stand-00", false)
 	if err := (&SoftwareReleaseService{}).RevokeForBuild(standalone.Id); err != nil {
 		t.Fatalf("RevokeForBuild() error = %v", err)
 	}
@@ -476,8 +476,51 @@ func TestSoftwareReleaseDeleteRevokesInSameTransaction(t *testing.T) {
 	if stored.State != model.SoftwareReleaseStateRevoked || stored.RevokeReason != "build deleted" {
 		t.Fatalf("release after delete = %#v, want revoked for build deletion", stored)
 	}
-	if _, err := (&SoftwareReleaseService{}).ActiveFor("stable", "windows"); err == nil {
+	if _, err := (&SoftwareReleaseService{}).ActiveFor("channel-stable-0", "windows"); err == nil {
 		t.Fatal("deleted build is still advertised")
+	}
+}
+
+// TestSoftwareReleaseSettingsDiffMarksUndeliveredFields pins that a private
+// settings change reports the fields an update cannot carry as metadata only.
+func TestSoftwareReleaseSettingsDiffMarksUndeliveredFields(t *testing.T) {
+	newSoftwareReleaseTestDB(t)
+	base := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.3",
+		`{"enable_audio":true,"permanent_password":"secret-a"}`, 2, "settings-a")
+	approveRelease(t, base.Id, "CapabilityChannelNotDelivered01", false)
+	if _, err := (&SoftwareReleaseService{}).Revoke("CapabilityChannelNotDelivered01", "windows", softwareReleaseOperator(), "switch"); err != nil {
+		t.Fatalf("Revoke() error = %v", err)
+	}
+	changed := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.4",
+		`{"enable_audio":true,"permanent_password":"secret-b"}`, 2, "settings-b")
+	approval := approveRelease(t, changed.Id, "CapabilityChannelNotDelivered01", false)
+
+	seen := map[string]bool{"password": false, "allow-hide-cm": false, "verification-method": false}
+	for _, change := range approval.SettingsDiff {
+		if _, ok := seen[change.Field]; !ok {
+			continue
+		}
+		seen[change.Field] = change.NotDelivered
+		if change.Old != "" || change.New != "" {
+			t.Fatalf("not-delivered field exposed values: %#v", change)
+		}
+	}
+	for field, marked := range seen {
+		if !marked {
+			t.Fatalf("settings diff = %#v, want %q marked not_delivered", approval.SettingsDiff, field)
+		}
+	}
+	encoded, err := json.Marshal(approval)
+	if err != nil {
+		t.Fatalf("marshal approval: %v", err)
+	}
+	if !strings.Contains(string(encoded), `"not_delivered":true`) {
+		t.Fatalf("approval JSON = %s, want not_delivered metadata", encoded)
+	}
+	for _, secret := range []string{"secret-a", "secret-b"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("approval JSON leaked %q: %s", secret, encoded)
+		}
 	}
 }
 
@@ -522,21 +565,22 @@ func TestSettingsFingerprintIsDeterministicAndSecretIndependent(t *testing.T) {
 	}
 }
 
-// TestSoftwareReleaseChannelValidation pins the bounded lowercase channel
-// identifier.
+// TestSoftwareReleaseChannelValidation pins the opaque capability vocabulary:
+// mixed-case tokens of 16-64 characters, preserved verbatim.
 func TestSoftwareReleaseChannelValidation(t *testing.T) {
 	for _, tc := range []struct {
 		input string
 		want  string
 		ok    bool
 	}{
-		{" Stable ", "stable", true},
-		{"beta-1.2_x", "beta-1.2_x", true},
+		{" CapabilityKey_0123 ", "CapabilityKey_0123", true},
+		{"abcDEF0123456789", "abcDEF0123456789", true},
 		{"", "", false},
-		{"-leading", "", false},
-		{".dot", "", false},
+		{"operator-name", "", false},
+		{"short-key", "", false},
+		{"bad channel key 0000", "", false},
+		{"channel.with.dots00", "", false},
 		{strings.Repeat("a", 65), "", false},
-		{"bad channel", "", false},
 	} {
 		got, err := NormalizeSoftwareReleaseChannel(tc.input)
 		if tc.ok && (err != nil || got != tc.want) {
@@ -557,7 +601,7 @@ func TestSoftwareReleaseApproveClassifiesStoreFailureAsUnavailable(t *testing.T)
 	ArtifactStoreFor = func() (artifactstore.Store, error) { return nil, errors.New("store offline") }
 	t.Cleanup(func() { ArtifactStoreFor = previous })
 
-	_, err := (&SoftwareReleaseService{}).Approve(build.Id, "store-down", softwareReleaseOperator(), false)
+	_, err := (&SoftwareReleaseService{}).Approve(build.Id, "channel-store-00", softwareReleaseOperator(), false)
 	if !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorUnavailable) {
 		t.Fatalf("Approve() error = %v, want typed unavailable", err)
 	}
@@ -581,12 +625,12 @@ func TestSoftwareReleaseApproveRejectsBuildDeletedBeforeTransaction(t *testing.T
 		})
 	}
 
-	_, err := (&SoftwareReleaseService{}).Approve(build.Id, "race-delete", softwareReleaseOperator(), false)
+	_, err := (&SoftwareReleaseService{}).Approve(build.Id, "channel-del-0000", softwareReleaseOperator(), false)
 	if !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
 		t.Fatalf("Approve() error = %v, want typed conflict after deletion", err)
 	}
 	var count int64
-	if err := DB.Model(&model.SoftwareRelease{}).Where("channel = ? AND platform = ?", "race-delete", "windows").Count(&count).Error; err != nil {
+	if err := DB.Model(&model.SoftwareRelease{}).Where("channel = ? AND platform = ?", "channel-del-0000", "windows").Count(&count).Error; err != nil {
 		t.Fatalf("count releases: %v", err)
 	}
 	if count != 0 {
@@ -614,12 +658,12 @@ func TestSoftwareReleaseApproveRejectsBuildMutatedBeforeTransaction(t *testing.T
 		})
 	}
 
-	_, err := (&SoftwareReleaseService{}).Approve(build.Id, "race-mutate", softwareReleaseOperator(), false)
+	_, err := (&SoftwareReleaseService{}).Approve(build.Id, "channel-mut-0000", softwareReleaseOperator(), false)
 	if !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
 		t.Fatalf("Approve() error = %v, want typed conflict after mutation", err)
 	}
 	var count int64
-	if err := DB.Model(&model.SoftwareRelease{}).Where("channel = ? AND platform = ?", "race-mutate", "windows").Count(&count).Error; err != nil {
+	if err := DB.Model(&model.SoftwareRelease{}).Where("channel = ? AND platform = ?", "channel-mut-0000", "windows").Count(&count).Error; err != nil {
 		t.Fatalf("count releases: %v", err)
 	}
 	if count != 0 {
@@ -632,7 +676,7 @@ func TestSoftwareReleaseApproveRejectsBuildMutatedBeforeTransaction(t *testing.T
 func TestSoftwareReleaseActiveForRejectsTamperedMarker(t *testing.T) {
 	newSoftwareReleaseTestDB(t)
 	build := newSoftwareReleaseCandidate(t, "", 0)
-	approveRelease(t, build.Id, "tampered", false)
+	approveRelease(t, build.Id, "channel-tamper-0", false)
 
 	store, err := ArtifactStoreFor()
 	if err != nil {
@@ -650,7 +694,7 @@ func TestSoftwareReleaseActiveForRejectsTamperedMarker(t *testing.T) {
 	if _, err := store.Put(context.Background(), publishedOutputMarkerKey(build.Id), bytes.NewReader(encoded), int64(len(encoded))); err != nil {
 		t.Fatalf("write tampered marker: %v", err)
 	}
-	if _, err := (&SoftwareReleaseService{}).ActiveFor("tampered", "windows"); err == nil {
+	if _, err := (&SoftwareReleaseService{}).ActiveFor("channel-tamper-0", "windows"); err == nil {
 		t.Fatal("ActiveFor() accepted a marker that disagrees with the approved snapshot")
 	}
 }
@@ -662,7 +706,7 @@ func TestSoftwareReleaseSecretOnlyChangeIsTemplateChange(t *testing.T) {
 	newSoftwareReleaseTestDB(t)
 	base := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.3",
 		`{"enable_audio":true,"permanent_password":"secret-a"}`, 2, "settings-a")
-	approveRelease(t, base.Id, "secret-only", false)
+	approveRelease(t, base.Id, "channel-secret-0", false)
 	changed := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.4",
 		`{"enable_audio":true,"permanent_password":"secret-b"}`, 2, "settings-b")
 
@@ -678,13 +722,13 @@ func TestSoftwareReleaseSecretOnlyChangeIsTemplateChange(t *testing.T) {
 		t.Fatal("test setup: the redacted fingerprints must be identical")
 	}
 
-	if _, err := (&SoftwareReleaseService{}).Approve(changed.Id, "secret-only", softwareReleaseOperator(), true); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
+	if _, err := (&SoftwareReleaseService{}).Approve(changed.Id, "channel-secret-0", softwareReleaseOperator(), true); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
 		t.Fatalf("Approve(secret-only, replace) error = %v, want typed conflict", err)
 	}
-	if _, err := (&SoftwareReleaseService{}).Revoke("secret-only", "windows", softwareReleaseOperator(), "switch template"); err != nil {
+	if _, err := (&SoftwareReleaseService{}).Revoke("channel-secret-0", "windows", softwareReleaseOperator(), "switch template"); err != nil {
 		t.Fatalf("Revoke() error = %v", err)
 	}
-	approval := approveRelease(t, changed.Id, "secret-only", false)
+	approval := approveRelease(t, changed.Id, "channel-secret-0", false)
 	if approval.Release.BuildId != changed.Id {
 		t.Fatalf("re-approved release = %#v, want the changed build", approval.Release)
 	}
@@ -695,13 +739,13 @@ func TestSoftwareReleaseSecretOnlyChangeIsTemplateChange(t *testing.T) {
 func TestSoftwareReleaseApproveUpdatesActiveVersion(t *testing.T) {
 	newSoftwareReleaseTestDB(t)
 	first := newSoftwareReleaseCandidateVersion(t, "1.2.3", "", 0)
-	approveRelease(t, first.Id, "updates", false)
+	approveRelease(t, first.Id, "channel-updates0", false)
 	second := newSoftwareReleaseCandidateVersion(t, "2.0.0", "", 0)
-	approval := approveRelease(t, second.Id, "updates", true)
+	approval := approveRelease(t, second.Id, "channel-updates0", true)
 	if approval.Release.Version != "2.0.0" || approval.Release.BuildId != second.Id {
 		t.Fatalf("replacement release = %#v, want version 2.0.0", approval.Release)
 	}
-	active, err := (&SoftwareReleaseService{}).ActiveFor("updates", "windows")
+	active, err := (&SoftwareReleaseService{}).ActiveFor("channel-updates0", "windows")
 	if err != nil {
 		t.Fatalf("ActiveFor() after replacement = %v", err)
 	}
@@ -714,7 +758,7 @@ func TestSoftwareReleaseApproveUpdatesActiveVersion(t *testing.T) {
 // pagination over the unique channel identity.
 func TestSoftwareReleaseListOrdersAndPages(t *testing.T) {
 	newSoftwareReleaseTestDB(t)
-	for _, channel := range []string{"beta", "alpha", "stable"} {
+	for _, channel := range []string{"channel-beta-000", "channel-alpha-00", "channel-stable-0"} {
 		build := newSoftwareReleaseCandidate(t, "", 0)
 		approveRelease(t, build.Id, channel, false)
 	}
@@ -723,14 +767,14 @@ func TestSoftwareReleaseListOrdersAndPages(t *testing.T) {
 		t.Fatalf("List(1) error = %v", err)
 	}
 	if first.Total != 3 || len(first.Releases) != 2 ||
-		first.Releases[0].Channel != "alpha" || first.Releases[1].Channel != "beta" {
+		first.Releases[0].Channel != "channel-alpha-00" || first.Releases[1].Channel != "channel-beta-000" {
 		t.Fatalf("List(1) = %#v, want total 3 and alpha, beta", first)
 	}
 	second, err := (&SoftwareReleaseService{}).List(2, 2)
 	if err != nil {
 		t.Fatalf("List(2) error = %v", err)
 	}
-	if len(second.Releases) != 1 || second.Releases[0].Channel != "stable" {
+	if len(second.Releases) != 1 || second.Releases[0].Channel != "channel-stable-0" {
 		t.Fatalf("List(2) = %#v, want stable", second)
 	}
 }
@@ -739,7 +783,7 @@ func TestSoftwareReleaseListOrdersAndPages(t *testing.T) {
 func TestSoftwareReleaseApprovalViewIsRedacted(t *testing.T) {
 	newSoftwareReleaseTestDB(t)
 	build := newSoftwareReleaseCandidate(t, `{"enable_audio":true,"permanent_password":"approval-secret"}`, 0)
-	approval := approveRelease(t, build.Id, "stable", false)
+	approval := approveRelease(t, build.Id, "channel-stable-0", false)
 	encoded, err := json.Marshal(approval)
 	if err != nil {
 		t.Fatalf("marshal approval: %v", err)

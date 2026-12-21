@@ -51,8 +51,8 @@ func TestSoftwareReleaseRoutesRequireAdminPrivilege(t *testing.T) {
 				body   string
 			}{
 				{http.MethodGet, "/api/admin/custom_build/releases", ""},
-				{http.MethodPost, "/api/admin/custom_build/release/approve", `{"build_id":1,"channel":"stable"}`},
-				{http.MethodPost, "/api/admin/custom_build/release/revoke", `{"channel":"stable","platform":"windows"}`},
+				{http.MethodPost, "/api/admin/custom_build/release/approve", `{"build_id":1,"channel":"ChannelStable0001"}`},
+				{http.MethodPost, "/api/admin/custom_build/release/revoke", `{"channel":"ChannelStable0001","platform":"windows"}`},
 			} {
 				recorder := httptest.NewRecorder()
 				req := httptest.NewRequest(request.method, request.path, strings.NewReader(request.body))
@@ -112,7 +112,7 @@ func TestSoftwareReleaseAdminLifecycleIsRedacted(t *testing.T) {
 	build := newAdminReleasableBuild(t, db)
 
 	router := newSoftwareReleaseRouter(&model.User{IdModel: model.IdModel{Id: 7}, IsAdmin: boolPointer(true)})
-	approveBody := []byte(`{"build_id":` + strconv.FormatUint(uint64(build.Id), 10) + `,"channel":"Stable"}`)
+	approveBody := []byte(`{"build_id":` + strconv.FormatUint(uint64(build.Id), 10) + `,"channel":"ChannelStable0001"}`)
 	approve := httptest.NewRecorder()
 	approveRequest := httptest.NewRequest(http.MethodPost, "/api/admin/custom_build/release/approve", bytes.NewReader(approveBody))
 	approveRequest.Header.Set("Content-Type", "application/json")
@@ -124,10 +124,11 @@ func TestSoftwareReleaseAdminLifecycleIsRedacted(t *testing.T) {
 		Code int `json:"code"`
 		Data struct {
 			Release struct {
-				BuildId uint                         `json:"build_id"`
-				Channel string                       `json:"channel"`
-				State   string                       `json:"state"`
-				Assets  []model.SoftwareReleaseAsset `json:"assets"`
+				BuildId   uint                         `json:"build_id"`
+				Channel   string                       `json:"channel"`
+				UpdateUrl string                       `json:"update_url"`
+				State     string                       `json:"state"`
+				Assets    []model.SoftwareReleaseAsset `json:"assets"`
 			} `json:"release"`
 		} `json:"data"`
 	}
@@ -135,7 +136,8 @@ func TestSoftwareReleaseAdminLifecycleIsRedacted(t *testing.T) {
 		t.Fatalf("approve response JSON: %v", err)
 	}
 	if approvalEnvelope.Code != 0 || approvalEnvelope.Data.Release.BuildId != build.Id ||
-		approvalEnvelope.Data.Release.Channel != "stable" ||
+		approvalEnvelope.Data.Release.Channel != "ChannelStable0001" ||
+		approvalEnvelope.Data.Release.UpdateUrl != "/api/software/releases/latest?channel=ChannelStable0001" ||
 		approvalEnvelope.Data.Release.State != model.SoftwareReleaseStateActive {
 		t.Fatalf("approve response = %s", approve.Body.String())
 	}
@@ -156,7 +158,7 @@ func TestSoftwareReleaseAdminLifecycleIsRedacted(t *testing.T) {
 
 	list := httptest.NewRecorder()
 	router.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/api/admin/custom_build/releases", nil))
-	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), `"channel":"stable"`) {
+	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), `"channel":"ChannelStable0001"`) {
 		t.Fatalf("list HTTP status = %d, body=%s", list.Code, list.Body.String())
 	}
 	for _, forbidden := range []string{"router-secret", "custom_json", "download_key", "rdgen-data"} {
@@ -166,7 +168,7 @@ func TestSoftwareReleaseAdminLifecycleIsRedacted(t *testing.T) {
 	}
 
 	revoke := httptest.NewRecorder()
-	revokeRequest := httptest.NewRequest(http.MethodPost, "/api/admin/custom_build/release/revoke", strings.NewReader(`{"channel":"stable","platform":"windows","reason":"superseded"}`))
+	revokeRequest := httptest.NewRequest(http.MethodPost, "/api/admin/custom_build/release/revoke", strings.NewReader(`{"channel":"ChannelStable0001","platform":"windows","reason":"superseded"}`))
 	revokeRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(revoke, revokeRequest)
 	if revoke.Code != http.StatusOK || !strings.Contains(revoke.Body.String(), `"state":"revoked"`) {

@@ -149,6 +149,11 @@ definitions:
       version:
         type: string
     type: object
+  api.SoftwareUpdateVersionAnswer:
+    properties:
+      url:
+        type: string
+    type: object
   api.SwitchGrantAnswer:
     properties:
       accepted:
@@ -253,6 +258,32 @@ definitions:
         type: integer
       data: {}
       message:
+        type: string
+    type: object
+  service.SoftwareUpdateAsset:
+    properties:
+      browser_download_url:
+        type: string
+      name:
+        type: string
+      private:
+        type: boolean
+      sha256:
+        type: string
+      size:
+        type: integer
+    type: object
+  service.SoftwareUpdateTag:
+    properties:
+      assets:
+        items:
+          $ref: '#/definitions/service.SoftwareUpdateAsset'
+        type: array
+      name:
+        type: string
+      published_at:
+        type: integer
+      tag_name:
         type: string
     type: object
 info:
@@ -817,7 +848,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: The request body is limited to 64 KiB.
+      description: The request body is limited to 64 KiB. The claim is validated and
+        recorded in memory; no HBBS lookup and no database I/O happen on this path.
       produces:
       - application/json
       responses:
@@ -1070,6 +1102,153 @@ paths:
       summary: Exchange a web-client share token
       tags:
       - WEBCLIENT
+  /software/download/{channel}/{platform}/{name}:
+    get:
+      description: Public asset route. Resolves the active release, then streams the
+        exact local artifact (Range and HEAD supported) or redirects to a short-lived
+        signed URL on S3. Unknown, private or traversing names answer 404.
+      parameters:
+      - description: Opaque update channel capability
+        in: path
+        name: channel
+        required: true
+        type: string
+      - description: Client platform
+        in: path
+        name: platform
+        required: true
+        type: string
+      - description: Flat asset name from the approved snapshot
+        in: path
+        name: name
+        required: true
+        type: string
+      produces:
+      - application/octet-stream
+      responses:
+        "200":
+          description: Artifact bytes
+          schema:
+            type: file
+        "302":
+          description: Short-lived signed URL on a remote backend
+          schema:
+            type: string
+        "404":
+          description: Asset is not available
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Download an approved release asset
+      tags:
+      - SoftwareUpdate
+  /software/releases/latest:
+    get:
+      description: Public permanent update URL. Redirects (relative Location) to /api/software/releases/tag/<version>?channel=...&platform=...
+        and answers 404 when nothing is active for the channel.
+      parameters:
+      - description: Opaque update channel capability
+        in: query
+        name: channel
+        required: true
+        type: string
+      - description: Client platform; without it the highest active version is chosen
+        in: query
+        name: platform
+        type: string
+      produces:
+      - application/json
+      responses:
+        "302":
+          description: Relative redirect to the release tag
+          schema:
+            type: string
+        "404":
+          description: No active release
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Redirect to the latest approved release
+      tags:
+      - SoftwareUpdate
+  /software/releases/tag/{version}:
+    get:
+      description: 'Public release description built from the approved snapshot. Accept:
+        text/html renders a minimal link page, otherwise JSON. Malformed versions
+        answer 400; versions not active for the channel answer 404.'
+      parameters:
+      - description: Release version
+        in: path
+        name: version
+        required: true
+        type: string
+      - description: Opaque update channel capability
+        in: query
+        name: channel
+        required: true
+        type: string
+      - description: Limit assets to one platform
+        in: query
+        name: platform
+        type: string
+      produces:
+      - application/json
+      - text/html
+      responses:
+        "200":
+          description: Release description
+          schema:
+            $ref: '#/definitions/service.SoftwareUpdateTag'
+        "400":
+          description: Malformed version
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Version is not active
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Describe an approved release
+      tags:
+      - SoftwareUpdate
+  /software/version/latest:
+    post:
+      consumes:
+      - application/json
+      description: Public update probe. The body is ignored. Returns an absolute URL
+        to the approved release tag for the channel, or an empty URL when nothing
+        is active. Only administrator-approved releases are advertised.
+      parameters:
+      - description: Opaque update channel capability
+        in: query
+        name: channel
+        required: true
+        type: string
+      - description: Client platform; without it the highest active version is chosen
+        in: query
+        name: platform
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Update URL, empty when no release is active
+          schema:
+            $ref: '#/definitions/api.SoftwareUpdateVersionAnswer'
+        "500":
+          description: Update resolution failed
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Probe the latest approved client version
+      tags:
+      - SoftwareUpdate
   /switch-grant:
     post:
       consumes:

@@ -39,7 +39,7 @@ func softwareReleaseFailed(c *gin.Context, err error) {
 // List returns the paginated approved-release rows.
 // @Tags CustomBuild
 // @Summary List approved software releases
-// @Description Admin-only list of the administrator-approved client releases per update channel and platform. The safe view never includes custom_json, secrets, download keys or store paths.
+// @Description Admin-only list of the administrator-approved client releases per update channel and platform. Each row carries the opaque channel capability and its relative update URL; the safe view never includes custom_json, secrets, download keys or store paths.
 // @Produce json
 // @Param page query int false "Page number"
 // @Param page_size query int false "Rows per page (max 100)"
@@ -68,10 +68,10 @@ func (ct *SoftwareRelease) List(c *gin.Context) {
 
 // Approve approves one completed and published build for a channel. The full
 // canonical output is read on this administrative path before the snapshot is
-// stored.
+// stored. An empty channel allocates a new opaque capability key.
 // @Tags CustomBuild
 // @Summary Approve a software release
-// @Description Admin-only approval of a completed custom build for an update channel. The build must be done with a committed publication marker matching its published digest. Re-approving an active channel requires replace, and a different client template requires revoking first. The response carries the safe release view and a non-secret settings diff.
+// @Description Admin-only approval of a completed custom build for an update channel. The build must be done with a committed publication marker matching its published digest. The channel is an opaque capability: empty allocates a 32-character random key, a provided key must be an existing channel or a valid deliberately chosen token. Re-approving an active channel requires replace, and a different client template requires revoking first. The response carries the safe release view (channel key and relative update URL) and a non-secret settings diff.
 // @Accept json
 // @Produce json
 // @Param body body admin.SoftwareReleaseApproveForm true "Release approval"
