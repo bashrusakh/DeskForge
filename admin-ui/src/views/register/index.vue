@@ -43,7 +43,7 @@
 
 <script setup lang="ts">
   import { reactive, ref } from 'vue'
-  import { ElMessage, type FormInstance } from 'element-plus'
+  import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { useRoute, useRouter } from 'vue-router'
   import { userRegister as register } from '@/api/client'
@@ -68,7 +68,7 @@
     password: '',
     confirm_password: '',
   })
-  const rules = {
+  const rules: FormRules = {
     username: [
       { required: true, message: T('ParamRequired', { param: T('Username') }), trigger: 'blur' },
     ],
@@ -93,7 +93,7 @@
   }
   const f = ref<FormInstance | null>(null)
   const submit = async () => {
-    const v = await f.value.validate().catch(_ => false)
+    const v = await f.value!.validate().catch(_ => false)
     if (!v) {
       return
     }

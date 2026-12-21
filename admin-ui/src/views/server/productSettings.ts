@@ -81,11 +81,10 @@ export const settingGroups: SettingGroup[] = [
 ]
 
 export const settingFields: SettingField[] = settingGroups.flatMap(group => group.fields)
+const ldapMappingGroup = settingGroups.find(item => item.title === 'ProductLDAPMapping')
 export const settingTabs: SettingTab[] = settingGroups.filter(group => group.title !== 'ProductLDAPMapping').map(group => ({
   ...group,
-  sections: group.title === 'ProductLDAP'
-    ? [group, settingGroups.find(item => item.title === 'ProductLDAPMapping')]
-    : [group],
+  sections: group.title === 'ProductLDAP' && ldapMappingGroup ? [group, ldapMappingGroup] : [group],
 }))
 export const sourceLabels: Record<string, string> = {
   override: 'ProductSourceOverride',
@@ -116,7 +115,7 @@ const isInteger = (value: unknown): value is number => Number.isInteger(value)
 export function validDraft (field: SettingField, value: unknown): boolean {
   if (field.type === 'secret') return typeof value === 'string' && value.length > 0 && value.length <= 2048
   if (field.type === 'duration') return isInteger(value) && value >= 1 && value <= 525600
-  if (field.type === 'number') return isInteger(value) && value >= field.min && value <= 1000000
+  if (field.type === 'number') return isInteger(value) && field.min !== undefined && value >= field.min && value <= 1000000
   if (field.type === 'flag') return value === 0 || value === 1
   if (field.type === 'switch' || field.type === 'gateway') return typeof value === 'boolean'
   return typeof value === 'string'

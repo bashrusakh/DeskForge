@@ -49,11 +49,11 @@ test('cancelling MFA leaves single-provider OIDC login available without restart
 
 test('blocked OIDC exchange preserves the error and disables only automatic retry', async () => {
   const storeSource = readFileSync(new URL('../src/store/user.ts', import.meta.url), 'utf8')
-  const query = storeSource.slice(storeSource.indexOf('    async query (code)'), storeSource.indexOf('\n  },\n})'))
+  const query = storeSource.slice(storeSource.indexOf('    async query (code'), storeSource.indexOf('\n  },\n})'))
   const blocked = { code: 423, message: 'MFA temporarily blocked' }
   const storeContext = { oidcQuery: async () => { throw blocked } }
   vm.createContext(storeContext)
-  vm.runInContext('globalThis.store = {' + query + '}', storeContext)
+  vm.runInContext(ts('globalThis.store = {' + query + '}'), storeContext)
   await assert.rejects(storeContext.store.query('state'), error => error === blocked)
 
   const calls = []
@@ -89,7 +89,7 @@ test('enrollment completion returns recovery codes without persisting an access 
     useAppStore: () => assert.fail('enrollment must not load protected config'),
   }
   vm.createContext(ctx)
-  vm.runInContext('globalThis.store = {' + verify + '}', ctx)
+  vm.runInContext(ts('globalThis.store = {' + verify + '}'), ctx)
   ctx.store.saveUserData = () => assert.fail('enrollment must not create a session')
   const result = await ctx.store.verifyMFA('enroll:challenge', '123456', 'proof')
   assert.equal(result.recovery_codes, recovery)

@@ -43,7 +43,7 @@ const normalizeKey = (key: unknown): string => String(key || '')
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase()
 
-const leafKey = (column: TableColumn | null | undefined): string => normalizeKey(column.prop || column.slot || '').split('.').pop()
+const leafKey = (column: TableColumn | null | undefined): string => normalizeKey(column?.prop || column?.slot || '').split('.').pop() ?? ''
 
 const isColumnType = (value: unknown): value is ColumnType =>
   typeof value === 'string' && (COLUMN_TYPES as readonly string[]).includes(value)
@@ -92,36 +92,39 @@ const numeric = (value: unknown): number | null => {
 function applyConstraint (props: ColumnProps, constraint: ColumnConstraint): void {
   const width = numeric(props.width)
   const minWidth = numeric(props.minWidth)
-  if (constraint.width !== undefined) {
+  const widthConstraint = constraint.width
+  const minWidthConstraint = constraint.minWidth
+  if (widthConstraint !== undefined) {
     if (width !== null) {
-      if (width < constraint.width) props.width = constraint.width
+      if (width < widthConstraint) props.width = widthConstraint
     } else if (minWidth !== null) {
-      if (minWidth < constraint.width) props.minWidth = constraint.width
+      if (minWidth < widthConstraint) props.minWidth = widthConstraint
     } else {
-      props.width = constraint.width
+      props.width = widthConstraint
     }
   } else if (width !== null) {
-    if (width < constraint.minWidth) {
+    if (minWidthConstraint !== undefined && width < minWidthConstraint) {
       delete props.width
-      props.minWidth = constraint.minWidth
+      props.minWidth = minWidthConstraint
     }
   } else if (minWidth !== null) {
-    if (minWidth < constraint.minWidth) props.minWidth = constraint.minWidth
-  } else {
-    props.minWidth = constraint.minWidth
+    if (minWidthConstraint !== undefined && minWidth < minWidthConstraint) props.minWidth = minWidthConstraint
+  } else if (minWidthConstraint !== undefined) {
+    props.minWidth = minWidthConstraint
   }
-  const floor = constraint.minWidth ?? constraint.width
-  if (numeric(props.minWidth) !== null && numeric(props.minWidth) < floor) {
+  const floor = minWidthConstraint ?? widthConstraint
+  const currentMinWidth = numeric(props.minWidth)
+  if (floor !== undefined && currentMinWidth !== null && currentMinWidth < floor) {
     props.minWidth = floor
   }
-  if (props.width === undefined && props.minWidth === undefined) {
+  if (props.width === undefined && props.minWidth === undefined && floor !== undefined) {
     props.minWidth = floor
   }
 }
 
 export function getColumnProps (column: TableColumn, { fixedActions = true }: { fixedActions?: boolean } = {}): ColumnProps {
   const { slot: _slot, wrap, align: _align, headerAlign: _headerAlign, ...rest } = column
-  if (BUILTIN_TYPES.has(rest.type)) {
+  if (rest.type !== undefined && BUILTIN_TYPES.has(rest.type)) {
     const props: ColumnProps = { ...rest }
     if (props.type === 'index' || props.type === 'selection') {
       props.align = 'center'

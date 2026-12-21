@@ -284,7 +284,7 @@
       getList()
     }
   }*/
-  const del = async (row) => {
+  const del = async (row: { row_id: number }) => {
     const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
@@ -323,8 +323,9 @@
   const toView = (row: Record<string, unknown>) => {
     formVisible.value = true
     //将row中的数据赋值给formData
+    const editable = formData as Record<string, unknown>
     Object.keys(formData).forEach(key => {
-      formData[key] = row[key]
+      editable[key] = row[key]
     })
   }
 
@@ -371,16 +372,18 @@
     const q = { ...listQuery }
     q.page_size = 10000
     q.page = 1
-    const res = await list(q).catch(_ => null)
+    // The list serializer drops null filters, which the generated query type omits.
+    const res = await list(q as unknown as Parameters<typeof list>[0]).catch(_ => null)
     const rows = csvResponseRows(res)
     if (rows !== null) {
       const data = rows.map(item => {
-        item.last_online_time = item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-'
-        delete item.user_id
-        delete item.user
-        return item
+        const row: Record<string, unknown> = { ...item }
+        row.last_online_time = item.last_online_time ? new Date(Number(item.last_online_time) * 1000).toLocaleString() : '-'
+        delete row.user_id
+        delete row.user
+        return row
       })
-      downloadCsvRows(data, 'peers.csv', res.data.total)
+      downloadCsvRows(data, 'peers.csv', res!.data!.total)
     }
   }
 
@@ -403,8 +406,8 @@
   }
 
   const multipleSelection = ref<{ row_id: number }[]>([])
-  const handleSelectionChange = (val: { row_id: number }[]) => {
-    multipleSelection.value = val
+  const handleSelectionChange = (val: Record<string, unknown>[]) => {
+    multipleSelection.value = val.map(row => ({ row_id: row.row_id as number }))
   }
   /*const toBatchDelete = async () => {
     if (!multipleSelection.value.length) {
@@ -428,7 +431,7 @@
   }*/
   const { confirmAndRemove: batchRemovePeers } = useBatchRemove({
     batchApi: batchRemove,
-    buildPayload: (rows) => ({ row_ids: rows.map(i => i.row_id) }),
+    buildPayload: (rows: { row_id: number }[]) => ({ row_ids: rows.map((i: { row_id: number }) => i.row_id) }),
     getList,
     label: undefined,
     selectionRef: multipleSelection,
@@ -477,7 +480,7 @@
       ElMessage.warning(T('ParamRequired', { param: T('AddressBook') }))
       return false
     }
-    const res = await batchCreateFromPeers(batchABFormData.value).catch(_ => false)
+    const res = await batchCreateFromPeers(batchABFormData.value as unknown as Parameters<typeof batchCreateFromPeers>[0]).catch(_ => false)
     if (res) {
       ElMessage.success(T('OperationSuccess'))
       batchABFormVisible.value = false

@@ -104,7 +104,7 @@
     if (submitting.value) return
     submitting.value = true
     try {
-      if (!await cpwd.value.validate().catch(() => false)) return
+      if (!await cpwd.value!.validate().catch(() => false)) return
       const action = T(needsOldPassword.value ? 'ChangePassword' : 'AccountSetPassword')
       const confirm = await ElMessageBox.confirm(T('Confirm?', { param: action }), {
         confirmButtonText: T('Confirm'),

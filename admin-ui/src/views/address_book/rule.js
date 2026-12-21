@@ -47,6 +47,7 @@ export function useRepositories (api_type = 'my') {
     }
   }
 
+  /** @type {import('vue').ComputedRef<Array<{ label: string, value: number }>>} */
   const rules = computed(_ => [
     { label: T('Read'), value: 1 },
     { label: T('ReadWrite'), value: 2 },
@@ -54,6 +55,7 @@ export function useRepositories (api_type = 'my') {
   ])
   const TYPE_U = 1
   const TYPE_G = 2
+  /** @type {import('vue').ComputedRef<Array<{ label: string, value: number }>>} */
   const types = computed(_ => [
     { label: T('Group'), value: TYPE_G },
     { label: T('User'), value: TYPE_U },
@@ -119,7 +121,9 @@ export function useRepositories (api_type = 'my') {
       submitting.value = false
     }
   }
+  /** @type {import('vue').Ref<Array<{ id: number, name?: string, children?: Array<{ id: number, username?: string }> }>>} */
   const groups = ref([])
+  /** @type {import('vue').Ref<Array<{ id: number, username?: string, group_id?: number }>>} */
   const users = ref([])
   const recipientsLoading = ref(true)
   const recipientsError = ref(false)

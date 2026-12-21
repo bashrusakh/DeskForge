@@ -118,6 +118,14 @@
     auto_oidc: boolean
   }
 
+  interface LoginOutcome {
+    token?: string
+    mfa_required?: boolean
+    challenge?: string
+    enrollment?: MfaEnrollment | null
+    recovery_codes?: string[]
+  }
+
   const oauthInfo = ref({})
   const userStore = useUserStore()
   const route = useRoute()
@@ -161,7 +169,7 @@
   const mfaBusy = ref(false)
   const loginBusy = ref(false)
 
-  const acceptLogin = (res) => {
+  const acceptLogin = (res: LoginOutcome | undefined) => {
     if (res?.mfa_required && res.challenge) {
       mfaChallenge.value = res.challenge
       mfaEnrollment.value = res.enrollment || null
@@ -245,7 +253,7 @@
     await loadLoginOptions(false)
   }
 
-  const handleOIDCLogin = async (provider) => {
+  const handleOIDCLogin = async (provider: string) => {
     if (loginBusy.value || mfaChallenge.value || loginOptionsState.value !== 'ready' || !options.some(o => o.name === provider)) return
     loginBusy.value = true
     try {
@@ -270,7 +278,7 @@
     default: defaultImage,
   }
 
-  const getProviderImage = (provider) => {
+  const getProviderImage = (provider: string) => {
     return providerImageMap[provider.toLowerCase()] || providerImageMap.default
   }
 
@@ -287,7 +295,7 @@
       const res = await loginOptions()
       const data = res?.data as LoginOptionsPayload | undefined
       if (res?.code !== 0 || !Array.isArray(data?.ops) || !data.ops.every(name => typeof name === 'string' && name.trim()) ||
-          !['disable_pwd', 'register', 'need_captcha', 'auto_oidc'].every(key => typeof data[key] === 'boolean')) {
+          !(['disable_pwd', 'register', 'need_captcha', 'auto_oidc'] as const).every(key => typeof data[key] === 'boolean')) {
         throw new Error('Invalid login options')
       }
       options.splice(0, options.length, ...data.ops.map(name => ({ name })))
@@ -321,7 +329,9 @@
         }
       } catch (error) {
         // The interceptor already displays the translated lockout message.
-        if (error?.code === 423) allowAutoOIDC = false
+        // Matches optional chaining on any non-null value, including primitives.
+        const code = error == null ? undefined : (error as { code?: unknown }).code
+        if (code === 423) allowAutoOIDC = false
       } finally {
         loginBusy.value = false
       }
@@ -338,7 +348,7 @@
   }
   const blocksEnrollmentNavigation = () =>
     (mfaBusy.value && !!mfaEnrollment.value) || mfaRecovery.value.length > 0
-  const beforeUnload = event => {
+  const beforeUnload = (event: BeforeUnloadEvent) => {
     if (!blocksEnrollmentNavigation()) return
     event.preventDefault()
     event.returnValue = ''

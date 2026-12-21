@@ -64,7 +64,7 @@ export const useUserStore = defineStore('user', {
 
     saveUserData (userData: CurrentUser) {
       // useAppStore().getAppConfig()
-      setToken(userData.token)
+      setToken(userData.token!)
       //
       localStorage.setItem('user_info', JSON.stringify({ name: userData.username }))
       this.$patch({
@@ -88,7 +88,7 @@ export const useUserStore = defineStore('user', {
         return Promise.reject(res)
       }
     },
-    async verifyMFA (challenge, code, proof) {
+    async verifyMFA (challenge: string, code: string, proof?: string) {
       const res = await verifyMFA({ challenge, code, ...(proof ? { proof } : {}) })
       // Required enrollment is not a login. Never persist its challenge or
       // recovery codes as account data; a separate full login follows.
@@ -105,12 +105,12 @@ export const useUserStore = defineStore('user', {
       const res = await current().catch((): false => false)
       if (res) {
         useAppStore().loadConfig()
-        const userData = res.data
-        setToken(userData.token)
+        const userData = res.data!
+        setToken(userData.token!)
         this.$patch({
           ...userData,
         })
-        useRouteStore().addRoutes(userData.route_names)
+        useRouteStore().addRoutes(userData.route_names!)
         return userData
       }
       return false
@@ -129,7 +129,7 @@ export const useUserStore = defineStore('user', {
       }
       const res = await oidcAuth(data).catch((): false => false)
       if (res) {
-        const { code, url } = res.data
+        const { code, url } = res.data!
         setCode(code)
         if (provider == 'webauth') {
           window.open(url)
@@ -138,18 +138,20 @@ export const useUserStore = defineStore('user', {
         }
       }
     },
-    async query (code) {
+    async query (code: string) {
       const params = { 'code': code, uuid: '' }
       let res
       try {
         res = await oidcQuery(params)
       } catch (error) {
-        if (error?.code === 423) throw error
+        // Matches optional chaining on any non-null value, including primitives.
+        const code = error == null ? undefined : (error as { code?: unknown }).code
+        if (code === 423) throw error
         return false
       }
       if (res) {
         removeCode()
-        const userData = res.data
+        const userData = res.data!
         if (userData.mfa_required) return userData
         if (!userData.token) throw new Error('Missing access token')
         this.saveUserData(userData)

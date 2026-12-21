@@ -21,7 +21,7 @@ export function useRepositories (api_type = 'my') {
   const route = useRoute()
   const user_id = route.query?.user_id
   const listRes = reactive({
-    list: [], total: 0, loading: false, error: false,
+    list: /** @type {Array<{ name: string, [key: string]: unknown }>} */ ([]), total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,

@@ -39,8 +39,8 @@
                       <label :for="'product-' + field.name" class="setting-label">{{ T(field.label) }}</label>
                       <info-hint :label="T(field.label) + ': ' + T('ProductFieldDetails')">
                         <span v-if="!criticalHelp.has(field.name)">{{ T(field.help) }}</span>
-                        <span>{{ T('ProductDesiredSource', { value: T(sourceLabels[rows[field.name].desired_source] || 'ProductSourceDefault') }) }}</span>
-                        <span v-if="rows[field.name].pending">{{ T('ProductActiveSource', { value: T(sourceLabels[rows[field.name].source] || 'ProductSourceDefault') }) }}</span>
+                        <span>{{ T('ProductDesiredSource', { value: T(sourceLabels[rows[field.name].desired_source || ''] || 'ProductSourceDefault') }) }}</span>
+                        <span v-if="rows[field.name].pending">{{ T('ProductActiveSource', { value: T(sourceLabels[rows[field.name].source || ''] || 'ProductSourceDefault') }) }}</span>
                       </info-hint>
                     </div>
                     <span v-if="criticalHelp.has(field.name)" class="setting-hint">{{ T(field.help) }}</span>
@@ -48,8 +48,8 @@
                     <span v-else-if="rows[field.name].saved" class="setting-hint">{{ T('ProductSourceOverride') }}</span>
                     <span v-if="isDirty(field, rows[field.name], drafts)" class="setting-hint">{{ T('ProductDraftField') }}</span>
                     <template v-if="rows[field.name].pending && rows[field.name].source !== rows[field.name].desired_source">
-                      <span class="setting-hint">{{ T('ProductDesiredSource', { value: T(sourceLabels[rows[field.name].desired_source] || 'ProductSourceDefault') }) }}</span>
-                      <span class="setting-hint">{{ T('ProductActiveSource', { value: T(sourceLabels[rows[field.name].source] || 'ProductSourceDefault') }) }}</span>
+                      <span class="setting-hint">{{ T('ProductDesiredSource', { value: T(sourceLabels[rows[field.name].desired_source || ''] || 'ProductSourceDefault') }) }}</span>
+                      <span class="setting-hint">{{ T('ProductActiveSource', { value: T(sourceLabels[rows[field.name].source || ''] || 'ProductSourceDefault') }) }}</span>
                     </template>
                     <el-tag v-if="rows[field.name].pending" type="warning" size="small">{{ T('ProductPendingField') }}</el-tag>
                     <span v-if="rows[field.name].pending && isDirty(field, rows[field.name], drafts) && !rows[field.name].redacted" class="setting-hint">
@@ -181,8 +181,13 @@ interface ConnectionDiagnostics {
 }
 
 interface PendingFocus {
-  candidates: () => FocusElement[]
+  candidates: () => (FocusElement | null | undefined)[]
 }
+
+// Rejections reach catches as untyped values; read their optional fields only
+// after this object check.
+const apiFailure = (error: unknown): ApiFailure | undefined =>
+  typeof error === 'object' && error !== null ? error : undefined
 
 // Tabs are presentation only: all drafts, pending state and API operations retain one owner.
 const tabs = settingTabs
@@ -232,9 +237,10 @@ onBeforeUnmount(() => { alive = false })
 
 const activeTab = () => editor.value?.querySelector('.product-settings-tabs [role="tab"][aria-selected="true"]') || null
 const fieldControl = (name: string) => document.getElementById('product-' + name)
-const runFocused = async (event, run: () => Promise<unknown>, candidates: (origin: FocusElement) => FocusElement[]) => {
+const runFocused = async (event: Event, run: () => Promise<unknown>, candidates: (origin: FocusElement) => (FocusElement | null | undefined)[]) => {
   if (!triggeredWithFocus(event)) return run()
-  const origin = event.currentTarget
+  // triggeredWithFocus succeeded, so currentTarget is the element-like origin.
+  const origin = event.currentTarget as FocusElement
   const token = { candidates: () => candidates(origin) }
   pendingFocus = token
   try {
@@ -295,7 +301,7 @@ function activeDisplay (field: SettingField, value: unknown) {
   return value === '' || value == null ? '—' : value
 }
 
-async function discardDrafts (event) {
+async function discardDrafts (event: Event) {
   const initiatedWithFocus = triggeredWithFocus(event)
   if (snapshot.value) install(snapshot.value)
   if (!initiatedWithFocus) return
@@ -303,7 +309,8 @@ async function discardDrafts (event) {
   if (alive) restoreFocusWhenLost(editor.value, [activeTab()])
 }
 
-function fail (e: ApiFailure, fallback: string) {
+function fail (caught: unknown, fallback: string) {
+  const e = apiFailure(caught)
   const message = e?.response?.data?.message || e?.message
   if (message === 'RecentLoginRequired' || e?.response?.status === 403 || e?.code === 403) {
     reauth.value = true
@@ -360,14 +367,14 @@ async function mutate (field: SettingField, remove: boolean, clear = false) {
     if (alive) fail(e, 'ProductSaveFailed')
   } finally { busy.value = false }
 }
-const save = (field: SettingField, event) => {
+const save = (field: SettingField, event: Event) => {
   const group = activeGroup.value
   return runFocused(event, () => mutate(field, false), () => activeGroup.value === group
     ? [fieldControl(field.name), activeTab()]
     : [activeTab()])
 }
-const reset = (field: SettingField, event) => runFocused(event, () => mutate(field, true), () => [fieldControl(field.name), activeTab()])
-const clearSecret = (field: SettingField, event) => runFocused(event, () => mutate(field, false, true), () => [fieldControl(field.name), activeTab()])
+const reset = (field: SettingField, event: Event) => runFocused(event, () => mutate(field, true), () => [fieldControl(field.name), activeTab()])
+const clearSecret = (field: SettingField, event: Event) => runFocused(event, () => mutate(field, false, true), () => [fieldControl(field.name), activeTab()])
 
 async function signInAgain () {
   if (busy.value) return
@@ -399,10 +406,11 @@ async function applyChanges () {
     try {
       await applyProductSettings()
     } catch (e) {
+      const failure = apiFailure(e)
       // A restart can interrupt delivery of the response. Never retry the POST.
-      if (e?.response?.data?.code || e?.code === 403 ||
-          (e?.response && ![502, 503, 504].includes(e.response.status))) {
-        fail(e, 'ProductApplyFailed')
+      if (failure?.response?.data?.code || failure?.code === 403 ||
+          (failure?.response && ![502, 503, 504].includes(failure.response.status ?? 0))) {
+        fail(failure, 'ProductApplyFailed')
         return
       }
     }
@@ -420,7 +428,8 @@ async function applyChanges () {
           return
         }
       } catch (e) {
-        if (e?.response?.status === 403 || e?.code === 403 || e?.response?.status === 401) {
+        const failure = apiFailure(e)
+        if (failure?.response?.status === 403 || failure?.code === 403 || failure?.response?.status === 401) {
           reauth.value = true
           notice.value = 'ProductApplyUnknown'
           return
@@ -430,9 +439,9 @@ async function applyChanges () {
     if (alive) notice.value = 'ProductApplyUnknown'
   } finally { busy.value = applying.value = false }
 }
-const apply = event => runFocused(event, applyChanges, origin => [origin, activeTab()])
+const apply = (event: Event) => runFocused(event, applyChanges, origin => [origin, activeTab()])
 
-async function checkTLS (event) {
+async function checkTLS (event: Event) {
   if (checkingTLS.value || !snapshot.value?.domain) return
   const initiatedWithFocus = triggeredWithFocus(event)
   const focused = document.activeElement
@@ -456,9 +465,10 @@ async function checkTLS (event) {
 
 function probeSocket (path: string) {
   return new Promise<boolean>(resolve => {
-    let ws, timer
+    let ws: WebSocket | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
     let done = false
-    const finish = ok => {
+    const finish = (ok: boolean) => {
       if (done) return
       done = true
       clearTimeout(timer)
@@ -474,7 +484,7 @@ function probeSocket (path: string) {
     } catch (_) { finish(false) }
   })
 }
-async function probeGateway (event) {
+async function probeGateway (event: Event) {
   if (probing.value || !activeGateway.value || !activeWebClient.value) return
   const initiatedWithFocus = triggeredWithFocus(event)
   const focused = document.activeElement

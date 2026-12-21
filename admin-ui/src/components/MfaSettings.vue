@@ -87,7 +87,7 @@ const setup = async () => {
   if (busy.value) return
   busy.value = true
   try {
-    enrollment.value = (await userMfaSetup()).data
+    enrollment.value = (await userMfaSetup()).data ?? null
     code.value = ''
     enrollDialog.value = true
   } catch (_) {
@@ -100,7 +100,7 @@ const enable = async () => {
   if (busy.value || !enrollment.value) return
   busy.value = true
   try {
-    recovery.value = (await userMfaEnable({ proof: enrollment.value.proof, code: code.value })).data.recovery_codes
+    recovery.value = (await userMfaEnable({ proof: enrollment.value.proof, code: code.value })).data!.recovery_codes!
     enrollDialog.value = false
     clearEnrollment()
     recoveryDialog.value = true
@@ -114,7 +114,7 @@ const regenerate = async () => {
   if (busy.value) return
   busy.value = true
   try {
-    recovery.value = (await userMfaRecovery()).data.recovery_codes
+    recovery.value = (await userMfaRecovery()).data!.recovery_codes!
     regenerateDialog.value = false
     recoveryDialog.value = true
   } catch (_) {

@@ -92,7 +92,7 @@
                      :disabled="collectionListResForUpdate.loading || collectionListResForUpdate.error"
                      @change="changeCollectionForUpdate">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
-            <el-option v-if="formData.collection_id > 0 && !collectionListResForUpdate.list.some(c => c.id === formData.collection_id)"
+            <el-option v-if="(formData.collection_id ?? 0) > 0 && !collectionListResForUpdate.list.some(c => c.id === formData.collection_id)"
                        :value="formData.collection_id" :label="'#' + formData.collection_id"/>
             <el-option v-for="c in collectionListResForUpdate.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
@@ -278,8 +278,9 @@
       },
       get options() {
         const options = [{ value: 0, label: T('MyAddressBook') }]
-        if (listQuery.collection_id > 0 && !collectionListRes.list.some(c => c.id === listQuery.collection_id)) {
-          options.push({ value: listQuery.collection_id, label: '#' + listQuery.collection_id })
+        const selectedCollectionId = listQuery.collection_id
+        if (selectedCollectionId !== null && selectedCollectionId > 0 && !collectionListRes.list.some(c => c.id === selectedCollectionId)) {
+          options.push({ value: selectedCollectionId, label: '#' + selectedCollectionId })
         }
         for (const c of collectionListRes.list) {
           options.push({ value: c.id, label: c.name })
@@ -296,7 +297,7 @@
   const handleSelectionChange = (val: Record<string, unknown>[]) => {
     multipleSelection.value = val
 
-    batchEditTagsFormData.value.row_ids = val.map(v => v.row_id)
+    batchEditTagsFormData.value.row_ids = val.map(v => v.row_id as number)
   }
 
   const { bulkRemove: bulkDel } = useBulkRemove({
@@ -305,7 +306,7 @@
     label: T('AddressBook'),
     onAfterRemove: () => { multipleSelection.value = [] },
     selectionRef: multipleSelection,
-    getRemovePayload: (r) => ({ row_id: r.row_id }),
+    getRemovePayload: (r: { row_id: number }) => ({ row_id: r.row_id }),
     warningMessage: undefined,
   })
 

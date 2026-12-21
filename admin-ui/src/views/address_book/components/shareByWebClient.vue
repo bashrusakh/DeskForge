@@ -119,7 +119,8 @@
     emits('loading-change', true)
     failed.value = false
     try {
-      const res = await shareByWebClient(payload)
+      // The API ignores a missing id for the create flow; the form keeps it optional.
+      const res = await shareByWebClient(payload as Parameters<typeof shareByWebClient>[0])
       if (!mounted || current !== generation) return
       const token = confirmedShareToken(res)
       if (!token) {

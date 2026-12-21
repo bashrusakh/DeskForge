@@ -203,11 +203,11 @@
       canControlMustLogin.value = help.mustLoginSupported
     }
   }
-  const refreshCapabilities = async (event) => {
+  const refreshCapabilities = async (event: Event) => {
     if (checkingCapabilities.value) return
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
-    const scope = event?.currentTarget?.closest('.server-control-page') || null
+    const scope = (event.currentTarget as HTMLElement | null)?.closest('.server-control-page') || null
     checkingCapabilities.value = true
     if (initiatedWithFocus) nextTick(() => { if (checkingCapabilities.value) keepFocusIn(scope) })
     try {
@@ -253,16 +253,16 @@
         return
       }
       listRes.list = res.data.list.map(row => ({ ...row, commandKey: row.id ? 'saved-' + row.id : row.target + '-' + row.cmd }))
-      listRes.total = res.data.total
+      listRes.total = res.data.total as number
     } finally {
       listRes.loading = false
     }
   }
-  const refreshList = async (event) => {
+  const refreshList = async (event: Event) => {
     if (listRes.loading) return
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
-    const scope = event?.currentTarget?.closest('.list-body') || null
+    const scope = (event.currentTarget as HTMLElement | null)?.closest('.list-body') || null
     const run = getList()
     if (!initiatedWithFocus) return run
     await nextTick()
@@ -279,7 +279,7 @@
     }
   }
   onMounted(getList)
-  const del = async (row) => {
+  const del = async (row: { id: number }) => {
     const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), T('Delete'), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
@@ -312,7 +312,7 @@
     formVisible.value = true
     Object.assign(formData, { id: 0, cmd: '', alias: '', option: '', target: '', explain: '' })
   }
-  const toUpdate = (row) => {
+  const toUpdate = (row: { id: number; cmd: string; alias: string; option: string; target: string; explain: string }) => {
     formVisible.value = true
     formData.id = row.id
     formData.cmd = row.cmd

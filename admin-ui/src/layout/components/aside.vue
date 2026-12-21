@@ -43,7 +43,7 @@
       let observer: ResizeObserver | undefined
       onMounted(() => {
         observer = new ResizeObserver(() => menu.value?.revealVisibleItem())
-        observer.observe(scrollArea.value)
+        observer.observe(scrollArea.value!)
       })
       onBeforeUnmount(() => observer?.disconnect())
       const revealActive = () => menu.value?.revealActive()

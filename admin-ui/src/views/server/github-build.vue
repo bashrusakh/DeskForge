@@ -434,8 +434,9 @@ async function retryWorkflowLoad () {
 function applyApprovalState (data: GithubBuildConfig) {
   info.workflow_ref = data.workflow_ref || ''
   info.workflow_ref_approved = !!data.workflow_ref_approved
-  info.workflow_ref_status = ['approval-required', 'provider-policy-unverified', 'approved'].includes(data.workflow_ref_status)
-    ? data.workflow_ref_status
+  const status = data.workflow_ref_status
+  info.workflow_ref_status = status !== undefined && ['approval-required', 'provider-policy-unverified', 'approved'].includes(status)
+    ? status
     : (info.workflow_ref_approved ? 'provider-policy-unverified' : 'approval-required')
   currentWorkflowTag.value = info.workflow_ref
 }
@@ -518,8 +519,11 @@ async function onSave () {
   await load()
 }
 
-function extractApiError (error: ApiFailure | null | undefined, fallbackKey: string) {
-  const envelopes = [error?.response?.data, Number.isInteger(error?.code) ? error : null]
+function extractApiError (error: unknown, fallbackKey: string) {
+  // Rejections reach catches as untyped values; read their optional fields
+  // only after this object check.
+  const failure = (typeof error === 'object' && error !== null ? error : undefined) as ApiFailure | undefined
+  const envelopes = [failure?.response?.data, Number.isInteger(failure?.code) ? failure : null]
   for (const envelope of envelopes) {
     const messages = [envelope?.message, envelope?.data?.message]
     const message = messages.find(value => typeof value === 'string' && value.trim())
@@ -541,7 +545,7 @@ async function onGenerate () {
   try {
     const res = await githubBuildGenerateKey()
     const d = (res.data || res) as GithubBuildConfig
-    generatedKey.value = d.payload_key
+    generatedKey.value = d.payload_key as string
     info.has_payload_key = true
     generatedKeyStatus.value = T('GeneratedKeyCreated')
     await nextTick()

@@ -133,7 +133,7 @@
 <script setup lang="ts">
   import { onMounted, reactive, watch, ref, onActivated } from 'vue'
   import { oauthList as list, oauthCreate as create, oauthUpdate as update, oauthRemove as remove } from '@/api/client'
-  import { ElMessage, type FormInstance } from 'element-plus'
+  import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { handleClipboard } from '@/utils/clipboard'
   import { useAppStore } from '@/store/app'
@@ -150,12 +150,12 @@
   const app = useAppStore()
 
   interface OauthRow {
-    id?: number
-    op?: string
-    oauth_type?: string
-    issuer?: string
-    client_id?: string
-    scopes?: string
+    id: number
+    op: string
+    oauth_type: string
+    issuer: string
+    client_id: string
+    scopes: string
     auto_register?: unknown
     pkce_enable?: unknown
     pkce_method?: string
@@ -220,7 +220,7 @@
     pkce_enable: false,
     pkce_method: 'S256' as 'S256' | 'plain',
   })
-  const rules = {
+  const rules: FormRules = {
     client_id: [{ required: true, message: T('ParamRequired', { param: 'client_id' }), trigger: 'blur' }],
     client_secret: [{ validator: (_rule, value, callback) => {
       if (!formData.id && !value) callback(new Error(T('ParamRequired', { param: T('OAuthClientSecret') })))
@@ -294,7 +294,7 @@
     if (submitting.value) return
     submitting.value = true
     try {
-      if (!await form.value.validate().catch(() => false)) return
+      if (!await form.value!.validate().catch(() => false)) return
       const api = formData.id ? update : create
       const res = await api({ ...formData }).catch((): false => false)
       if (res && res.code === 0) {

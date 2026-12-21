@@ -32,11 +32,11 @@ export function useRepositories (api_type = 'my') {
     page: 1,
     page_size: 10,
     sort_by: 'alias', sort_order: 'asc',
-    id: null,
-    user_id: null,
-    username: null,
-    hostname: null,
-    collection_id: null,
+    id: /** @type {string | null} */ (null),
+    user_id: /** @type {number | null} */ (null),
+    username: /** @type {string | null} */ (null),
+    hostname: /** @type {string | null} */ (null),
+    collection_id: /** @type {number | null} */ (null),
   })
 
   const getList = createLatestListLoader(listQuery, listRes, apis[api_type].list, async rows => {
@@ -167,6 +167,7 @@ export function useRepositories (api_type = 'my') {
     }
   }
 
+  /** @param {unknown} val */
   const changeQueryUser = (val) => {
     listQuery.collection_id = null
     collectionListQuery.user_id = ownerId(val)
@@ -250,8 +251,8 @@ export function useBatchUpdateTagsRepositories () {
     visible.value = true
   }
   const formData = ref({
-    tags: [],
-    row_ids: [],
+    tags: /** @type {string[]} */ ([]),
+    row_ids: /** @type {number[]} */ ([]),
   })
   const submit = async () => {
     if (formData.value.row_ids.length === 0) {

@@ -70,7 +70,7 @@
       if (current === generation) loading.value = false
     }
   }
-  const refresh = async (event) => {
+  const refresh = async (event: Event) => {
     if (!props.canSend || loading.value || saving.value) return
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
@@ -82,7 +82,7 @@
     await nextTick()
     restoreFocusWhenLost(panel(), [focused, refreshButton.value, saveButton.value])
   }
-  const save = async (event) => {
+  const save = async (event: Event) => {
     if (!props.canSend || locked.value || !ready.value || loading.value || saving.value || !form.option.trim()) return
     const option = relayOption(form.option)
     if (!option) return

@@ -50,7 +50,7 @@
   const panel = () => refreshButton.value?.$el?.closest('.command-panel') || saveButton.value?.$el?.closest('.command-panel') || null
   const switchInput = () => panel()?.querySelector('.el-switch__input') || null
   watch(() => props.canSend, controller.setAvailable, { immediate: true })
-  const refresh = async (event) => {
+  const refresh = async (event: Event) => {
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
     const run = controller.refresh()
@@ -61,7 +61,7 @@
     await nextTick()
     restoreFocusWhenLost(panel(), [focused, refreshButton.value, switchInput()])
   }
-  const save = async (event) => {
+  const save = async (event: Event) => {
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
     const run = controller.save()

@@ -13,7 +13,7 @@
       <el-tag type="danger" effect="light" style="margin-bottom: 10px">{{ T('MyAddressBookTips') }}</el-tag>
       <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
-          <el-button type="danger" :disabled="disabled || selected.some((row: { id: number }) => row.id === 0)" @click="bulkDel">
+          <el-button type="danger" :disabled="disabled || selected.some(isUngroupedRow)" @click="bulkDel">
             {{ T('DeleteSelected') }}
           </el-button>
         </template>
@@ -112,6 +112,7 @@
   } = useRepositories('my')
 
   const selectedRows = ref<Record<string, unknown>[]>([])
+  const isUngroupedRow = (row: unknown) => (row as { id?: number }).id === 0
 
   const { bulkRemove } = useBulkRemove({
     removeApi: apiRemove,

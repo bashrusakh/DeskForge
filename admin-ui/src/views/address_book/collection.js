@@ -11,16 +11,18 @@ const apis = {
   my: { list: my_list, remove: my_remove, create: my_create, update: my_update },
 }
 
+/** @typedef {{ id: number, name: string, [key: string]: unknown }} CollectionListRow */
+
 export function useRepositories (api_type = 'my') {
   const listRes = reactive({
-    list: [], total: 0, loading: false, error: false,
+    list: /** @type {CollectionListRow[]} */ ([]), total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
     sort_by: 'name', sort_order: 'asc',
     name: null,
-    user_id: null,
+    user_id: /** @type {number | null} */ (null),
   })
 
   const getList = createLatestListLoader(listQuery, listRes, apis[api_type].list)

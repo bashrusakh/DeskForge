@@ -45,7 +45,7 @@
     // router.push('/')
   }
   const getInfo = async () => {
-    const res = await info({ code }).catch((): false => false)
+    const res = await info({ code: code! }).catch((): false => false)
     if (res) {
       oauthInfo.value = res.data as OauthInfo
     } else {
@@ -55,11 +55,11 @@
   getInfo()
   const resStatus = ref(0)
   const toConfirm = async () => {
-    const res = await confirm({ code }).catch(_ => false)
+    const res = await confirm({ code: code! }).catch(_ => false)
     if (res) {
       resStatus.value = 1
       ElMessage.success(T('OperationSuccessAndCloseAfter3Seconds'))
-      setTimeout(_ => {
+      setTimeout((_: unknown) => {
         out()
       }, 3000)
     }

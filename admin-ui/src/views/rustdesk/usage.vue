@@ -81,7 +81,7 @@
       // Hidden tabs have zero width; retain their last valid presentation.
       if (width > 0) narrow.value = width < tableMinWidth.value
     })
-    observer.observe(panel.value)
+    observer.observe(panel.value!)
   })
   onBeforeUnmount(() => observer?.disconnect())
   const getList = async () => {
@@ -101,7 +101,7 @@
       if (current !== generation && props.canSend) getList()
     }
   }
-  const refresh = async (event) => {
+  const refresh = async (event: Event) => {
     if (!props.canSend || loading.value) return
     const initiatedWithFocus = event?.currentTarget === document.activeElement
     await getList()

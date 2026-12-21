@@ -4,6 +4,10 @@ import { jsonToCsv, downBlob } from './file'
 
 // Empty directories may omit list entirely; do not confuse that with a
 // malformed response or a positive total whose rows failed to load.
+/**
+ * @param {unknown} response
+ * @returns {Array<Record<string, unknown>> | null}
+ */
 export function csvResponseRows(response) {
   if (response?.code !== 0) return null
   const data = response.data

@@ -13,7 +13,7 @@
       <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
       <actions-toolbar :selected="selectedRows" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled, selected }">
-          <el-button type="danger" :disabled="disabled || selected.some((row: AccountRow) => !canManage(row))" @click="removeSelected">
+          <el-button type="danger" :disabled="disabled || selected.some(canManage)" @click="removeSelected">
             {{ T('DeleteSelected') }}
           </el-button>
           <span class="account-action-hint">{{ T('AccountSelfProtection') }}</span>
@@ -158,7 +158,7 @@
   })
 
   const userStore = useUserStore()
-  const canManage = (row: AccountRow) => canManageAccount(row, userStore.id)
+  const canManage = (row: unknown) => canManageAccount(row, userStore.id)
   const removeSelected = () => {
     if (selectedRows.value.length && selectedRows.value.every(canManage)) return bulkRemove()
   }

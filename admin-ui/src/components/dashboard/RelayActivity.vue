@@ -26,7 +26,7 @@
               <span>{{ T('DashboardBandwidthTotal') }}</span>
               <span>{{ fmtKbps(currentTotalKbps) }} / {{ fmtMbps(totalBW) }}</span>
             </div>
-            <div v-if="totalBW > 0 && currentTotalKbps !== null" class="bw-track">
+            <div v-if="(totalBW ?? 0) > 0 && currentTotalKbps !== null" class="bw-track">
               <div class="bw-fill bw-total" :style="{ width: bwPct(currentTotalKbps, totalBW) + '%' }"></div>
             </div>
           </div>
@@ -35,7 +35,7 @@
               <span>{{ T('DashboardBandwidthPeak') }}</span>
               <span>{{ fmtKbps(currentPeakKbps) }} / {{ fmtMbps(singleBW) }}</span>
             </div>
-            <div v-if="singleBW > 0 && currentPeakKbps !== null" class="bw-track">
+            <div v-if="(singleBW ?? 0) > 0 && currentPeakKbps !== null" class="bw-track">
               <div class="bw-fill bw-single" :style="{ width: bwPct(currentPeakKbps, singleBW) + '%' }"></div>
             </div>
           </div>
@@ -146,7 +146,7 @@ export default defineComponent({
 
     const bwPct = (kbps: number | null, limitMbps: number | null) => {
       if (!limitMbps) return 0
-      return Math.min(100, Math.round((kbps / (limitMbps * 1024)) * 100))
+      return Math.min(100, Math.round(((kbps ?? 0) / (limitMbps * 1024)) * 100))
     }
 
     return {

@@ -91,7 +91,7 @@
   interface DeviceGroupRow {
     id: number
     name: string
-    type?: number
+    type: number
   }
 
   const listRes = reactive({

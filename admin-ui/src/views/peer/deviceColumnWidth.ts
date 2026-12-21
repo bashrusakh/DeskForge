@@ -23,7 +23,7 @@ const dimensions: Record<string, ColumnDimension> = {
 }
 
 export function deviceColumnWidth (column: DeviceColumn): DeviceColumn {
-  const key = column.prop || column.slot
+  const key = column.prop || column.slot || ''
   const size = dimensions[key]
   if (!size) return column
   const { width, minWidth, ...rest } = column

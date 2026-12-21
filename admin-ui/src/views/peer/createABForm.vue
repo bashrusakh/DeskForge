@@ -128,9 +128,9 @@
     submitting.value = true
     emits('busy', true)
     try {
-      const res = await batchCreate({ ...ABFormData, user_ids: [...ABFormData.user_ids], tags: [...ABFormData.tags] }).catch(() => null)
+      const res = await batchCreate({ ...ABFormData, user_ids: [...ABFormData.user_ids], tags: [...ABFormData.tags] } as unknown as Parameters<typeof batchCreate>[0]).catch(() => null)
       if (res?.code === 0) {
-        const { created, skipped, failed } = res.data || {}
+        const { created, skipped, failed } = (res.data || {}) as { created?: number; skipped?: number; failed?: number }
         if (![created, skipped, failed].every(Number.isInteger)) {
           ElMessage.warning(T('ABBatchUnknownResult'))
           return

@@ -1,5 +1,10 @@
+import type { RouteRecordRaw } from 'vue-router'
+
+// Presentation-only shape of an authorized route in the sidebar. The router
+// records this projection consumes are named in this app, so the name is a
+// string by the time it reaches the menu.
 export interface SidebarRoute {
-  name?: string | null
+  name: string
   path?: string
   meta?: { title?: string; icon?: string; hide?: boolean }
   children?: SidebarRoute[]
@@ -7,17 +12,20 @@ export interface SidebarRoute {
 
 // A presentation-only projection of the already authorized route tree.
 // Route registration, URLs, names and server authorization are unchanged.
-export function buildSidebarRoutes (routes: SidebarRoute[]): SidebarRoute[] {
+export function buildSidebarRoutes (routeRecords: RouteRecordRaw[]): SidebarRoute[] {
+  // The menu only reads name, path, meta and children; normalizing the union
+  // of router record shapes to this projection changes no runtime object.
+  const routes = routeRecords as unknown as SidebarRoute[]
+  const visible = (route: SidebarRoute) => !route.meta?.hide
   const named = routes.filter((route): route is SidebarRoute & { name: string } => typeof route.name === 'string')
   const roots = new Map(named.map(route => [route.name, route]))
-  const visible = (route: SidebarRoute) => !route.meta?.hide
   const childrenOf = (name: string) => (roots.get(name)?.children || []).filter(visible)
   const accountRoutes = new Set(['MyInfo', 'MyLoginLog'])
   const find = (root: string, name: string) => childrenOf(root).find(route => route.name === name)
-  const remaining = (root: string, names: string[]) => childrenOf(root).filter(route => !names.includes(route.name))
+  const remaining = (root: string, names: string[]) => childrenOf(root).filter(route => !names.some(name => name === route.name))
 
   const section = (name: string, title: string, icon: string, children: (SidebarRoute | null | undefined)[]): SidebarRoute | null => {
-    const allowed = children.filter(Boolean) as SidebarRoute[]
+    const allowed = children.filter((route): route is SidebarRoute => Boolean(route))
     return allowed.length ? { name, meta: { title, icon }, children: allowed } : null
   }
 
@@ -53,15 +61,16 @@ export function buildSidebarRoutes (routes: SidebarRoute[]): SidebarRoute[] {
     roots.get('AdminServer'),
     personalResources,
     ...routes.filter(route => visible(route) && !handled.has(route.name)),
-  ].filter(Boolean)
+  ].filter((route): route is SidebarRoute => Boolean(route))
 }
 
 const containsRoute = (route: SidebarRoute | null | undefined, activeName: string): boolean =>
   route?.name === activeName || (route?.children || []).some(child => containsRoute(child, activeName))
 
-export function findSidebarContext (routes: SidebarRoute[], activeName?: string): string {
-  if (!activeName || !Array.isArray(routes)) return ''
-  for (const entry of buildSidebarRoutes(routes)) {
+export function findSidebarContext (routeRecords: RouteRecordRaw[], activeName?: string): string {
+  if (!activeName || !Array.isArray(routeRecords)) return ''
+  const routes = routeRecords as unknown as SidebarRoute[]
+  for (const entry of buildSidebarRoutes(routeRecords)) {
     if (containsRoute(entry, activeName)) return entry.meta?.title || ''
   }
   for (const route of routes) {

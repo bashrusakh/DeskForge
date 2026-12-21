@@ -22,6 +22,6 @@ export function formatAuditConnRow (row: AuditConnRow, unknownTimezone: string):
   return {
     ...rest,
     created_at: created ?? legacy,
-    close_time: row.close_time > 0 ? (formatAuditInstant(row.close_time) ?? '-') : '-',
+    close_time: (row.close_time ?? 0) > 0 ? (formatAuditInstant(row.close_time) ?? '-') : '-',
   }
 }

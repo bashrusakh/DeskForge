@@ -27,8 +27,8 @@ export function partitionRowActions<T extends RowAction> (actions: T[]): RowActi
 
 export const tableActionBusyKey = Symbol('data-table-action-busy')
 
-export function invokeRowAction (actions: RowAction[], id: string, busy = false): unknown {
+export function invokeRowAction (actions: RowAction[], id: string | undefined, busy = false): unknown {
   if (busy) return
   const action = actions.find(item => item.id === id)
-  if (action && action.visible !== false && !action.disabled && !action.loading) return action.run()
+  if (action && action.visible !== false && !action.disabled && !action.loading) return action.run?.()
 }

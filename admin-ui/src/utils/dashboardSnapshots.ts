@@ -52,8 +52,8 @@ export interface SnapshotState<T> {
 // receipt timestamp. The caller labels it as stale. Never overlap requests.
 export function createSnapshotLoader<T> (
   state: SnapshotState<T>,
-  fetchSnapshot: () => Promise<unknown>,
-  readSnapshot: (response: unknown) => T,
+  fetchSnapshot: () => Promise<ApiResponse>,
+  readSnapshot: (response: ApiResponse) => T,
   now: () => number = Date.now,
 ): () => Promise<boolean> {
   return async () => {

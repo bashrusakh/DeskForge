@@ -130,7 +130,7 @@
         </el-form-item>
         <el-form-item :label="T('Group')" prop="group_id">
           <el-select v-model="formData.group_id" filterable :loading="groupListRes.loading" :disabled="groupListRes.error || groupListRes.loading">
-            <el-option v-if="formData.group_id > 0 && !groupListRes.list.some(group => group.id === formData.group_id)"
+            <el-option v-if="(formData.group_id ?? 0) > 0 && !groupListRes.list.some(group => group.id === formData.group_id)"
                        :value="formData.group_id" :label="'#' + formData.group_id"/>
             <el-option
                 v-for="item in groupListRes.list"
@@ -376,7 +376,8 @@
     try {
       if (!await form.value?.validate().catch(() => false)) return
       const api = formData.row_id ? update : create
-      const res = await api({ ...formData }).catch(() => null)
+      // group_id is nullable in the form; the endpoint accepts it as an optional number.
+      const res = await api({ ...formData } as Parameters<typeof create>[0]).catch(() => null)
       if (res?.code === 0) {
         ElMessage.success(T('OperationSuccess'))
         formVisible.value = false
@@ -414,8 +415,9 @@
       },
       get options() {
         const options = [{ value: 0, label: T('UngroupedDevices') }]
-        if (listQuery.group_id > 0 && !groupListRes.list.some(group => group.id === listQuery.group_id)) {
-          options.push({ value: listQuery.group_id, label: '#' + listQuery.group_id })
+        const groupId = listQuery.group_id
+        if (groupId !== null && groupId > 0 && !groupListRes.list.some(group => group.id === groupId)) {
+          options.push({ value: groupId, label: '#' + groupId })
         }
         for (const group of groupListRes.list) {
           options.push({ value: group.id, label: group.name })
@@ -462,7 +464,8 @@
     let truncated = false
     let pageFailed = false
     while (all.length < MAX_ROWS) {
-      const res = await list(q).catch(_ => null)
+      // The list serializer drops null filters, which the generated query type omits.
+      const res = await list(q as unknown as Parameters<typeof list>[0]).catch(_ => null)
       if (res?.code === 0 && res.data?.total === 0 && res.data.list == null) break
       if (res?.code !== 0 || !res.data || !Array.isArray(res.data.list)) {
         pageFailed = true
@@ -481,10 +484,10 @@
     }
     if (all.length) {
       const data = all.slice(0, MAX_ROWS).map(item => {
-        item.last_online_time = item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-'
-        delete item.user_id
-        delete item.user
-        return item
+        const { user_id: _userId, user: _user, ...rest } = item
+        // Overwriting an existing key keeps its position, so the CSV column
+        // order is unchanged from the mutating version.
+        return { ...rest, last_online_time: item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-' }
       })
       downloadCsvRows(data, 'peers.csv')
       if (truncated) {
@@ -521,7 +524,7 @@
       } else {
         const skipped = prepared.skipped.map(row => '#' + row.record)
         const failed = unconfirmed.map(row => '#' + row.record + ' (' + row.payload.id + ')')
-        const describe = (items) => items.slice(0, 20).join(', ') +
+        const describe = (items: string[]) => items.slice(0, 20).join(', ') +
           (items.length > 20 ? ' (+' + (items.length - 20) + ')' : '')
         const details = [message]
         if (skipped.length) details.push(T('PeerImportSkipped', { rows: describe(skipped) }))
@@ -548,12 +551,12 @@
   }
 
   const multipleSelection = ref<{ row_id: number }[]>([])
-  const handleSelectionChange = (val: { row_id: number }[]) => {
-    multipleSelection.value = val
+  const handleSelectionChange = (val: Record<string, unknown>[]) => {
+    multipleSelection.value = val.map(row => ({ row_id: row.row_id as number }))
   }
   const { confirmAndRemove: batchRemovePeers } = useBatchRemove({
     batchApi: batchRemove,
-    buildPayload: (rows) => ({ row_ids: rows.map(i => i.row_id) }),
+    buildPayload: (rows: { row_id: number }[]) => ({ row_ids: rows.map((i: { row_id: number }) => i.row_id) }),
     getList,
     label: undefined,
     selectionRef: multipleSelection,
@@ -624,7 +627,7 @@
       if (!peer_ids.length) { ElMessage.warning(T('PleaseSelectData')); return }
       const res = await batchCreateFromPeers({ user_id: owner, collection_id: collection, peer_ids: [...peer_ids], tags: [] }).catch(() => null)
       if (res?.code === 0) {
-        const { created, skipped, failed } = res.data || {}
+        const { created, skipped, failed } = (res.data || {}) as { created?: number; skipped?: number; failed?: number }
         if ([created, skipped, failed].every(Number.isInteger)) {
           ElMessage[failed ? 'warning' : 'success'](T('ABBatchResult', { created, skipped, failed }))
           if (failed) return
@@ -645,7 +648,7 @@
   const visibleColumns = ref<ColumnSetting[]>(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
   const columnDraft = ref<ColumnSetting[]>([])
 
-  const columnProps = {
+  const columnProps: Record<string, { prop: string; label?: string; type?: string; slot?: string }> = {
     id: { prop: 'id', label: 'ID', type: 'text', slot: 'id' },
     cpu: { prop: 'cpu', label: 'CPU', type: 'text' },
     hostname: { prop: 'hostname', label: T('Hostname'), type: 'text' },
@@ -685,6 +688,8 @@
     if (!moveColumn(columnDraft.value, index, direction)) return
     await nextTick()
     if (!row?.isConnected) return
+    // A row can only exist when its trigger button did.
+    if (!button) return
     // Keep focus on the moved record, including at the first/last boundary.
     if (!button.disabled) button.focus()
     else row.querySelector('button:not(:disabled)')?.focus()

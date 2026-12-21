@@ -40,7 +40,9 @@ adminApi.use({
 // request failure from an unexpected JS error whose details must be logged.
 export type AdminApiError = Error & {
   isAdminApiError: true
-  code?: string
+  // Envelope rejections carry the numeric envelope code; transport errors use
+  // string codes such as ECONNABORTED.
+  code?: string | number
   response?: { status: number; data: unknown }
 }
 
@@ -658,7 +660,8 @@ type AuditFileBatchDeleteBody = operations['AdminAuditFileBatchDelete']['request
 
 export const auditConnList = (query: AuditConnListQueryInput) =>
   adminRequest(signal => adminApi.GET('/admin/audit_conn/list', {
-    params: { query: historyRangeParams(query) },
+    // The serializer drops null filters, which the generated query type omits.
+    params: { query: historyRangeParams(query) as AuditConnListQuery },
     signal,
   }))
 
@@ -670,7 +673,8 @@ export const auditConnBatchDelete = (body: AuditConnBatchDeleteBody) =>
 
 export const auditFileList = (query: AuditFileListQueryInput) =>
   adminRequest(signal => adminApi.GET('/admin/audit_file/list', {
-    params: { query: historyRangeParams(query) },
+    // The serializer drops null filters, which the generated query type omits.
+    params: { query: historyRangeParams(query) as AuditFileListQuery },
     signal,
   }))
 

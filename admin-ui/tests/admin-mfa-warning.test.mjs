@@ -40,9 +40,9 @@ test('admin warning distinguishes policy, account enrollment and encryption key'
     assert.equal(s.calls[0].skipAuthRedirect, true)
     assert.equal(s.calls[0].skipErrorMessage, true)
   }
-  assert.match(source, /v-if="status.required === false"/)
-  assert.match(source, /v-if="status.enabled === false"/)
-  assert.match(source, /v-if="status.configured === false"/)
+  assert.match(source, /v-if="status\??\.required === false"/)
+  assert.match(source, /v-if="status\??\.enabled === false"/)
+  assert.match(source, /v-if="status\??\.configured === false"/)
   assert.match(source, /name: 'MyInfo'/)
 })
 

@@ -131,14 +131,19 @@ const getMyOauth = async () => {
   try {
     const res = await myOauth().catch(() => null)
     const rows = res?.data
-    if (res?.code !== 0 || !Array.isArray(rows) ||
-        !rows.every(row => typeof row?.op === 'string' && row.op.length > 0 && (row.status === 0 || row.status === 1)) ||
-        new Set(rows.map(row => row.op)).size !== rows.length) {
+    if (res?.code !== 0 || !Array.isArray(rows)) {
       oidcData.value = []
       oidcError.value = true
       return
     }
-    oidcData.value = rows
+    const providers = rows.filter((row): row is OauthProvider =>
+      typeof row?.op === 'string' && row.op.length > 0 && (row.status === 0 || row.status === 1))
+    if (providers.length !== rows.length || new Set(providers.map(row => row.op)).size !== rows.length) {
+      oidcData.value = []
+      oidcError.value = true
+      return
+    }
+    oidcData.value = providers
   } finally {
     oidcInitialized.value = true
     oidcLoading.value = false
@@ -179,7 +184,9 @@ const toBind = async (row: OauthProvider) => {
     popup.opener = null
     const res = await bind({ op: row.op }).catch(() => null)
     if (res?.code !== 0 || popup.closed) return
-    const url = new URL(res.data?.url)
+    const urlText = res.data?.url
+    if (!urlText) throw new Error('Invalid provider URL')
+    const url = new URL(urlText)
     if (!['https:', 'http:'].includes(url.protocol)) throw new Error('Invalid provider URL')
     popup.location.replace(url.href)
     redirected = true

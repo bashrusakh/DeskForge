@@ -11,7 +11,7 @@ export interface SortEvent {
 // Element Plus uses custom sorting; the API orders the full filtered result.
 export function applyServerSort (query: SortQuery, event: SortEvent | null | undefined, allowed: string[], reload: () => void, fallback = '', fallbackOrder = 'asc'): boolean {
   const { prop, order } = event || {}
-  if (order && (!allowed.includes(prop) || !['ascending', 'descending'].includes(order))) return false
+  if (order && (!prop || !allowed.includes(prop) || !['ascending', 'descending'].includes(order))) return false
   const field = order ? prop : fallback
   const direction = order ? (order === 'descending' ? 'desc' : 'asc') : field ? fallbackOrder : ''
   if (query.sort_by === field && query.sort_order === direction) return false
@@ -22,7 +22,7 @@ export function applyServerSort (query: SortQuery, event: SortEvent | null | und
 }
 
 export function sortableColumn<T extends { prop?: string }> (column: T, allowed: string[]) {
-  return allowed.includes(column.prop)
+  return column.prop !== undefined && allowed.includes(column.prop)
     ? { ...column, sortable: 'custom', sortOrders: ['ascending', 'descending'] }
     : column
 }

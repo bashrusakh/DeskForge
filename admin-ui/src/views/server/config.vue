@@ -59,7 +59,8 @@ export default defineComponent({
         cfg.value = res.data as ServerConfig
       } catch (e) {
         // Bounded diagnostic: a raw request error can carry the api-token.
-        console.error('Failed to load server config:', e?.message || String(e))
+        const message = (e as { message?: string } | undefined)?.message
+        console.error('Failed to load server config:', message || String(e))
         cfg.value = {}
         error.value = true
       } finally {
@@ -76,7 +77,7 @@ export default defineComponent({
     const editor = ref<{ refresh?: () => Promise<void> } | null>(null)
     const refreshButton = ref<ButtonInstance | null>(null)
     const refreshing = ref(false)
-    const refreshAll = async event => {
+    const refreshAll = async (event: Event) => {
       if (refreshing.value) return
       const initiatedWithFocus = triggeredWithFocus(event)
       const focused = document.activeElement
@@ -84,7 +85,7 @@ export default defineComponent({
       const run = (async () => {
         refreshing.value = true
         try {
-          await Promise.all([loadData(), editor.value?.refresh()])
+          await Promise.all([loadData(), editor.value?.refresh?.()])
         } finally {
           refreshing.value = false
         }

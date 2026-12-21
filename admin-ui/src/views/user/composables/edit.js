@@ -20,6 +20,7 @@ export function useGetDetail (id) {
   const baseline = ref(accountFormSnapshot(form.value))
   const markClean = () => { baseline.value = accountFormSnapshot(form.value) }
   const dirty = computed(() => baseline.value !== accountFormSnapshot(form.value))
+  /** @type {import('vue').Ref<Array<{ id: number, name: string }>>} */
   const groupsList = ref([])
   const ready = ref(!(id > 0))
   const detailLoading = ref(false)
@@ -75,6 +76,7 @@ export function useGetDetail (id) {
 }
 
 export function useSubmit (form, id, ready, groupsLoading, groupsFailed, markClean) {
+  /** @type {import('vue').Ref<import('element-plus').FormInstance | null>} */
   const root = ref(null)
   const submitting = ref(false)
   const router = useRouter()
@@ -100,7 +102,7 @@ export function useSubmit (form, id, ready, groupsLoading, groupsFailed, markCle
   })
 
   const validate = async () => {
-    const res = await root.value.validate().catch(err => false)
+    const res = await /** @type {import('element-plus').FormInstance} */ (root.value).validate().catch(err => false)
     return res
   }
 

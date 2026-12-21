@@ -44,7 +44,7 @@ test('unavailable group directory does not trap an active filter', () => {
   assert.ok(peer.includes("key: 'group_id'"))
   assert.doesNotMatch(filter, /disabled:/)
   assert.match(filter, /valueOnClear: null/)
-  assert.match(filter, /label: '#' \+ listQuery\.group_id/)
+  assert.match(filter, /label: '#' \+ groupId/)
   assert.match(peer, /groupListRes.error = true\s+groupListRes.list = \[\]/)
 })
 

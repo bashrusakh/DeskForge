@@ -113,7 +113,7 @@
       if (el && !el.disabled) { el.focus(); return }
     }
   }
-  const refresh = async (event) => {
+  const refresh = async (event: Event) => {
     if (!props.canSend || loading.value || busy.value) return
     const initiatedWithFocus = event?.currentTarget === document.activeElement
     await getList()

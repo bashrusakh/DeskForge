@@ -29,7 +29,7 @@ export function cloneColumnSettings (columns: readonly ColumnSetting[]): ColumnS
 // flags or duplicates. Preserve known ordering and include new defaults.
 export function readColumnSettings (read: () => string | null, defaults: readonly ColumnSetting[]): ColumnSetting[] {
   try {
-    const saved: unknown = JSON.parse(read())
+    const saved: unknown = JSON.parse(read() ?? 'null')
     if (!Array.isArray(saved)) return cloneColumnSettings(defaults)
     const byName = new Map(defaults.map(column => [column.name, column]))
     const result: ColumnSetting[] = []

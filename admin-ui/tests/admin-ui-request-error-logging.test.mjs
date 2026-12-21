@@ -267,15 +267,15 @@ const customClientSlices = {
   loadPresets: between(customClientSource,
     '    const loadPresets = async () => {', '\n    // Single source of truth for the fields persisted inside custom_json.'),
   deletePreset: between(customClientSource,
-    '    const deletePreset = async (preset) => {', '\n    const submitBuild = async () => {'),
+    '    const deletePreset = async (preset: PresetRow) => {', '\n    const submitBuild = async () => {'),
   deleteBuild: between(customClientSource,
-    '    const deleteBuild = async (row) => {', '\n    const resetForm = () => {'),
+    '    const deleteBuild = async (row: BuildRow) => {', '\n    const resetForm = () => {'),
   loadConfig: between(customClientSource,
     '    const loadConfig = async () => {', '\n    onMounted(async () => {'),
   loadPresetIntoForm: between(customClientSource,
-    '    const loadPresetIntoForm = (preset, prepared) => {', '\n    const onPresetSelect = async (id) => {'),
+    '    const loadPresetIntoForm = (preset: PresetRow, prepared: ReturnType<typeof preparePresetDraft>) => {', '\n    const onPresetSelect = async (id: number | null) => {'),
   onPresetSelect: between(customClientSource,
-    '    const onPresetSelect = async (id) => {', '\n    const savingPreset = ref(false)'),
+    '    const onPresetSelect = async (id: number | null) => {', '\n    const savingPreset = ref(false)'),
 }
 
 function customClientFixture (apis) {

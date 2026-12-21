@@ -1,5 +1,5 @@
 export interface AccountRow {
-  id?: number
+  id: number
   status?: unknown
   [key: string]: unknown
 }
@@ -42,9 +42,9 @@ export function isValidAccountPassword (value: unknown): boolean {
 }
 
 // Fail closed if identity has not been loaded; never compare mutable usernames.
-export function canManageAccount (row: AccountRow | null | undefined, currentId: number): boolean {
-  return Number.isSafeInteger(currentId) && currentId > 0 &&
-    Number.isSafeInteger(row?.id) && row.id > 0 && row.id !== currentId
+export function canManageAccount (row: unknown, currentId: number): boolean {
+  const id = (row as AccountRow | null | undefined)?.id
+  return typeof id === 'number' && Number.isSafeInteger(id) && currentId > 0 && id > 0 && id !== currentId
 }
 
 export interface AccountFormInput {

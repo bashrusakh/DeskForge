@@ -54,7 +54,7 @@
 
         // The native host survives Element Plus's keyed menu replacements.
         // Match the current route, not a possibly stale .is-active marker.
-        const item = [...host.querySelectorAll<HTMLElement>('[data-menu-route]')]
+        const item = [...host!.querySelectorAll<HTMLElement>('[data-menu-route]')]
           .find(el => el.dataset.menuRoute === activeIndex.value && el.getClientRects().length)
         const active = item || groupElement()?.querySelector('.el-sub-menu__title')
         if (!active?.getClientRects().length) return
@@ -83,7 +83,7 @@
         // is unreliable. Observe the menu content box itself and re-reveal
         // whenever its layout changes (expansion, fonts, locale, permissions).
         contentObserver = new ResizeObserver(() => revealVisibleItem())
-        contentObserver.observe(menuHost.value)
+        contentObserver.observe(menuHost.value!)
         revealActive()
       })
       onBeforeUnmount(() => contentObserver?.disconnect())

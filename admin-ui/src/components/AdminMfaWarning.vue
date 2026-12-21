@@ -5,12 +5,12 @@
   </div>
   <el-alert v-else-if="showWarning" class="mfa-warning" type="warning"
             :title="T('MFASecurityWarning')" :closable="false" show-icon>
-    <p v-if="status.required === false">{{ T('MFAAdminPolicyOff') }}</p>
-    <p v-if="status.enabled === false">
+    <p v-if="status?.required === false">{{ T('MFAAdminPolicyOff') }}</p>
+    <p v-if="status?.enabled === false">
       {{ T('MFAAccountNotEnabled') }}
       <router-link :to="{ name: 'MyInfo' }">{{ T('AccountInfo') }}</router-link>
     </p>
-    <p v-if="status.configured === false">{{ T('MFAKeyRequired') }}</p>
+    <p v-if="status?.configured === false">{{ T('MFAKeyRequired') }}</p>
   </el-alert>
 </template>
 

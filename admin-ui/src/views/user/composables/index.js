@@ -14,7 +14,7 @@ export function useRepositories (initialQuery = {}) {
 
   const listRes = reactive({
     list: [], total: 0, loading: false, error: false,
-    groups: [], groupsLoading: false, groupsError: false,
+    groups: /** @type {Array<{ id: number, name: string, [key: string]: unknown }>} */ ([]), groupsLoading: false, groupsError: false,
   })
   const listQuery = reactive({
     page: 1,

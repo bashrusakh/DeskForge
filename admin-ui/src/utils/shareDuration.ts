@@ -13,10 +13,11 @@ function unitFormatter (locale: string, unit: DurationUnit, unitDisplay: 'short'
   // The persisted app language is not necessarily a valid locale tag.
   const language = supportedLocales.has(locale) ? locale : 'en'
   const key = language + ':' + unit + ':' + unitDisplay
-  if (!formatters.has(key)) {
-    formatters.set(key, new Intl.NumberFormat(language, { style: 'unit', unit, unitDisplay }))
-  }
-  return formatters.get(key)
+  const existing = formatters.get(key)
+  if (existing) return existing
+  const formatter = new Intl.NumberFormat(language, { style: 'unit', unit, unitDisplay })
+  formatters.set(key, formatter)
+  return formatter
 }
 
 // Durations are seconds, not dates. Keep every nonzero unit so that a

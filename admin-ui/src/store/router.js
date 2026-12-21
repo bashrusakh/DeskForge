@@ -1,6 +1,14 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
 import { lastRoutes, asyncRoutes, router } from '@/router'
 
+/** @typedef {import('vue-router').RouteRecordRaw} RouteRecordRaw */
+/** @typedef {import('vue-router').RouteRecordNameGeneric} RouteRecordNameGeneric */
+
+/**
+ * @param {RouteRecordRaw[]} routes
+ * @param {RouteRecordNameGeneric[]} enableNames
+ * @returns {RouteRecordRaw[]}
+ */
 function filterRoute (routes, enableNames) {
   return routes.filter(route => {
     if (route.children && route.children.length) {
@@ -21,13 +29,14 @@ function filterRoute (routes, enableNames) {
 }
 
 export const useRouteStore = defineStore('router', {
-  state: () => ({
+  state: () => /** @type {{ routes: RouteRecordRaw[], activeRoute: string, loaded: number, keepAlive: RouteRecordNameGeneric[] }} */ ({
     routes: [],
     activeRoute: '',
     loaded: 0,
     keepAlive: [],
   }),
   actions: {
+    /** @param {string[]} accessRouteNames */
     addRoutes (accessRouteNames) {
       if (accessRouteNames.includes('*')) {
         this.routes = asyncRoutes
@@ -43,6 +52,7 @@ export const useRouteStore = defineStore('router', {
       })
       this.addKeepAlive(this.routes)
     },
+    /** @param {RouteRecordRaw | RouteRecordRaw[]} route */
     addKeepAlive (route) {
       if (route instanceof Array) {
         route.forEach(r => {

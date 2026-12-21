@@ -14,8 +14,9 @@ export interface ShareRow {
 // creation date or the duration alone. Unknown expiry must not look active.
 export function shareExpiry (row: ShareRow | null | undefined, now: number = Date.now()): ShareExpiry {
   if (row?.expire === 0) return { kind: 'forever', label: '' }
-  if (!Number.isSafeInteger(row?.expires_at)) return { kind: 'unknown', label: '—' }
-  const date = new Date(row.expires_at * 1000)
+  const expiresAt = row?.expires_at
+  if (typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt)) return { kind: 'unknown', label: '—' }
+  const date = new Date(expiresAt * 1000)
   if (!Number.isFinite(date.getTime())) return { kind: 'unknown', label: '—' }
   return {
     kind: date.getTime() < now ? 'expired' : 'active',

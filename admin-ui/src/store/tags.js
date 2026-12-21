@@ -1,7 +1,24 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
 
+/**
+ * @typedef {object} Tag
+ * @property {string} name
+ * @property {string} path
+ * @property {string} title
+ * @property {boolean} active
+ * @property {boolean} closeable
+ * @property {boolean} [keepAlive]
+ */
+
+/**
+ * @typedef {object} TagRoute
+ * @property {import('vue-router').RouteRecordNameGeneric} name
+ * @property {string} fullPath
+ * @property {import('vue-router').RouteMeta} [meta]
+ */
+
 export const useTagsStore = defineStore('tags', {
-  state: () => ({
+  state: () => /** @type {{ tags: Tag[], cached: string[] }} */ ({
     tags: [],
     cached: [],
   }),
@@ -17,46 +34,50 @@ export const useTagsStore = defineStore('tags', {
       //     keepAlive: false,
       //   })
     },
+    /** @param {TagRoute} route */
     addTag (route) {
       const tags = this.tags
-      if (tags.find(t => t.name === route.name)) {
+      const name = /** @type {string} */ (route.name)
+      const existing = tags.find(t => t.name === name)
+      if (existing) {
         tags.forEach(t => t.active = false)
-        tags.find(t => t.name === route.name).active = true
+        existing.active = true
       } else {
         tags.forEach(t => t.active = false)
         if (route.meta?.keepAlive) {
-          this.addCachedTag(route.name)
+          this.addCachedTag(name)
         }
         tags.push({
-          name: route.name,
+          name,
           path: route.fullPath,
-          title: route.meta?.title || route.name,
+          title: /** @type {string} */ (route.meta?.title || name),
           active: true,
           closeable: true,
-          keepAlive: route.meta?.keepAlive,
+          keepAlive: /** @type {boolean | undefined} */ (route.meta?.keepAlive),
         })
 
       }
       this.$patch({ tags })
     },
+    /** @param {{ name: string }} tag */
     removeTag (tag) {
-      let tags = this.tags
-      if (tags.find(t => t.name === tag.name)) {
-        const index = tags.findIndex(t => t.name === tag.name)
-        if (index > -1) {
-          if (tags[index].keepAlive) {
-            this.removeCachedTag(tags[index].name)
-          }
-          tags.splice(index, 1)
+      const tags = this.tags
+      const index = tags.findIndex(t => t.name === tag.name)
+      if (index > -1) {
+        if (tags[index].keepAlive) {
+          this.removeCachedTag(tags[index].name)
         }
+        tags.splice(index, 1)
       }
       this.$patch({ tags })
     },
+    /** @param {string} name */
     addCachedTag (name) {
       if (!this.cached.includes(name)) {
         this.cached.push(name)
       }
     },
+    /** @param {string} name */
     removeCachedTag (name) {
       if (this.cached.includes(name)) {
         this.cached.splice(this.cached.indexOf(name), 1)

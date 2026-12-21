@@ -127,8 +127,8 @@ export default defineComponent({
     const loginClient = (log: DashboardLogRow) => T(({ webadmin: 'DashboardClientAdmin', webclient: 'ConfigWebClient', app: 'DashboardClientNative', client: 'DashboardClientNative' })[log.client as string] || 'DashboardUnknown')
     const statsSnapshot = reactive<SnapshotState<DashboardStats>>({ data: {} as DashboardStats, loading: false, error: false, receivedAt: null })
     const logsSnapshot = reactive<SnapshotState<DashboardLogRow[]>>({ data: [], loading: false, error: false, receivedAt: null })
-    const stats = computed(() => statsSnapshot.data)
-    const recentLogs = computed(() => logsSnapshot.data)
+    const stats = computed(() => statsSnapshot.data ?? {} as DashboardStats)
+    const recentLogs = computed(() => logsSnapshot.data ?? [])
     const quickId = ref('')
     const webClientEnabled = computed(() => Number(appStore.setting.appConfig.web_client) === 1)
 

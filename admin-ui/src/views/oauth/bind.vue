@@ -60,7 +60,7 @@
         router.push('/')
       } else {
         ElMessage.success(T('OperationSuccessAndCloseAfter3Seconds'))
-        setTimeout(_ => {
+        setTimeout((_: unknown) => {
           out()
         }, 3000)
       }

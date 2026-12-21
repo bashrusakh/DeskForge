@@ -140,7 +140,8 @@ const onDialogKeydown = (event: KeyboardEvent) => {
   if (!dialogOpen.value || event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return
   const container = dialogContainer()
   if (!container) return
-  const active = document.activeElement
+  // activeElement is focused content; only its DOM identity is compared here.
+  const active = document.activeElement as HTMLElement | null
   const activeDialog = active?.closest?.('.el-dialog')
   if (activeDialog && activeDialog !== container) return
   if (anotherLayerFocused(container, active)) return

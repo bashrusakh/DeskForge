@@ -49,6 +49,7 @@ export function useRepositories (api_type = 'my') {
     }
   }
 
+  /** @type {import('vue').Ref<Record<string, unknown>[]>} */
   const multipleSelection = ref([])
   const toBatchDelete = async () => {
     if (multipleSelection.value.length === 0) {

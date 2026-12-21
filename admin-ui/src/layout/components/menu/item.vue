@@ -18,7 +18,7 @@
   </el-sub-menu>
   <el-menu-item v-else-if="!parseRoute(route).meta?.hide" :route="parseRoute(route)" :index="parseRoute(route).name" :title="T(parseRoute(route).meta?.title) || T(parseRoute(route).name)" :data-menu-route="parseRoute(route).name">
     <el-icon v-if="parseRoute(route).meta?.icon">
-      <component :is="`el-icon-${parseRoute(route).meta.icon}`"></component>
+      <component :is="`el-icon-${parseRoute(route).meta?.icon}`"></component>
     </el-icon>
     <span :title="T(parseRoute(route).meta?.title) || T(parseRoute(route).name)">{{ T(parseRoute(route).meta?.title) || T(parseRoute(route).name) }}</span>
   </el-menu-item>
@@ -32,7 +32,7 @@
   export default defineComponent({
     name: 'MenuItem',
     props: {
-      route: { type: Object as PropType<SidebarRoute> },
+      route: { type: Object as PropType<SidebarRoute>, required: true },
     },
     mounted () {
     },

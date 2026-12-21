@@ -74,7 +74,7 @@ export function createRuntimeToggle (state: RuntimeToggleState, send: RuntimeSen
 
   async function save (): Promise<boolean> {
     const option = state.option
-    if (!available || busy() || !['Y', 'N'].includes(option) || state.confirmed === null || option === state.confirmed) return false
+    if (!available || busy() || option === null || state.confirmed === null || option === state.confirmed) return false
     const current = generation
     state.saving = true
     state.error = false
