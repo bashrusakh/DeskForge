@@ -36,7 +36,13 @@ export class FrameCoalescer<T> {
     this.pending = { item };
     if (superseded) this.discard(superseded.item);
     if (this.handle === undefined) {
-      this.handle = this.scheduler.request(() => this.flush());
+      // A synchronous scheduler may run flush() before request() returns.
+      let ran = false;
+      const handle = this.scheduler.request(() => {
+        ran = true;
+        this.flush();
+      });
+      if (!ran) this.handle = handle;
     }
   }
 

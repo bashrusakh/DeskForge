@@ -12,7 +12,7 @@
   "Remove": { "One": "移除" },
   "GuestSession": { "One": "访客会话" },
   "GuestSessionDescription": { "One": "已通过共享链接连接到 {id}。" },
-  "GuestNotSaved": { "One": "访客会话：这些设置不会保存在此浏览器中。" },
+  "GuestNotSaved": { "One": "访客会话中不保存。" },
   "Account": { "One": "账户" },
   "SignedIn": { "One": "已登录" },
   "SignOut": { "One": "退出登录" },

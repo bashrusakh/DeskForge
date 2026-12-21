@@ -12,7 +12,7 @@
   "Remove": { "One": "Remove" },
   "GuestSession": { "One": "Guest session" },
   "GuestSessionDescription": { "One": "Connected through a share link to {id}." },
-  "GuestNotSaved": { "One": "Guest session: these settings are not saved in this browser." },
+  "GuestNotSaved": { "One": "Not saved in guest sessions." },
   "Account": { "One": "Account" },
   "SignedIn": { "One": "Signed in" },
   "SignOut": { "One": "Sign out" },

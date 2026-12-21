@@ -78,3 +78,16 @@ test('every pushed item ends in exactly one delivery or discard', () => {
     ['deliver', 'a'], ['discard', 'b'], ['deliver', 'c'], ['discard', 'd'],
   ])
 })
+
+test('a synchronous scheduler still delivers a later push', () => {
+  const events = []
+  let requests = 0
+  const frame = new FrameCoalescer(
+    { request(callback) { requests += 1; callback(); return requests }, cancel() {} },
+    item => events.push(['deliver', item]),
+    item => events.push(['discard', item]))
+  frame.push(1)
+  frame.push(2)
+  assert.equal(requests, 2)
+  assert.deepEqual(events, [['deliver', 1], ['deliver', 2]])
+})
