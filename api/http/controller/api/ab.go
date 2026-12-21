@@ -455,7 +455,12 @@ func (a *Ab) Peers(c *gin.Context) {
 		return
 	}
 
-	al, err := service.AllService.AddressBookService.ListChecked(1, 1000, func(tx *gorm.DB) {
+	q := &requstform.AddressBookPeerQuery{}
+	if err := c.ShouldBindQuery(q); err != nil {
+		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	al, err := service.AllService.AddressBookService.ListPeersChecked(q.Current, q.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ? and collection_id = ?", uid, cid)
 	})
 	if err != nil {

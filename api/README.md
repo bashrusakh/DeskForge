@@ -103,6 +103,11 @@ device ID, owner and collection remain unchanged; a move clears omitted
 credentials. The editor accepts a precomputed hash for personal books and
 a device password for shared books.
 
+`POST /api/ab/peers` accepts `current` (1-based page) and `pageSize` query
+parameters. Both default to the first page and 1000 peers when omitted or zero,
+and `pageSize` is capped at 1000; `total` is the full filtered count on every
+page.
+
 ## Web-share credential contract
 
 New links from the admin UI submit `credential_format: "password"` to

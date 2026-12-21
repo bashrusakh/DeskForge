@@ -76,6 +76,48 @@ func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gor
 	return res, nil
 }
 
+// Native peer pages keep the historical 1000-entry response cap as both the
+// default and the maximum.
+const (
+	addressBookPeersDefaultPageSize uint = 1000
+	addressBookPeersMaxPageSize     uint = 1000
+)
+
+// ListPeersChecked pages a native address book for the peers protocol. It
+// keeps the historical 1000-entry default and cap, and orders the page by
+// primary key so walking an unchanged book delivers every entry exactly once.
+func (s *AddressBookService) ListPeersChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookList, error) {
+	res := &model.AddressBookList{AddressBooks: []*model.AddressBook{}}
+	if page == 0 {
+		page = 1
+	}
+	if pageSize == 0 {
+		pageSize = addressBookPeersDefaultPageSize
+	}
+	if pageSize > addressBookPeersMaxPageSize {
+		pageSize = addressBookPeersMaxPageSize
+	}
+	res.Page = int64(page)
+	res.PageSize = int64(pageSize)
+	tx := DB.Model(&model.AddressBook{})
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	// A page past the end is empty by definition. Returning it before the
+	// query also keeps an absurd page from overflowing Paginate's uint offset.
+	lastPage := (uint64(res.Total) + uint64(pageSize) - 1) / uint64(pageSize)
+	if uint64(page) > lastPage {
+		return res, nil
+	}
+	if err := tx.Order("row_id ASC").Scopes(Paginate(page, pageSize)).Find(&res.AddressBooks).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
 func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 	a = &model.AddressBook{}
 	a.Id = peer.Id
