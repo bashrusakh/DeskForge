@@ -1759,12 +1759,34 @@ function getrUriFromRs(
   if (window.deskforgeWsProxy) {
     return SCHEMA + location.host + "/ws/" + (isRelay ? "relay" : "id");
   }
-  if (uri.indexOf(":") > 0) {
-    const tmp = uri.split(":");
-    const port = parseInt(tmp[1]);
-    uri = tmp[0] + ":" + (port + (isRelay ? roffset || 3 : 2));
+  // Split host and optional port without the URL parser: a bare IPv6 literal
+  // is not a valid URL authority. A bracketed literal keeps its brackets, and
+  // several unbracketed colons mean an IPv6 address, never a host:port pair.
+  let host = uri;
+  let port = 0;
+  let hasPort = false;
+  const bracket = uri.indexOf("]");
+  if (uri.startsWith("[") && bracket > 0) {
+    host = uri.slice(0, bracket + 1);
+    const tail = uri.slice(bracket + 1);
+    if (tail.startsWith(":")) {
+      hasPort = true;
+      port = parseInt(tail.slice(1));
+    }
   } else {
-    uri += ":" + (PORT + (isRelay ? 3 : 2));
+    const colon = uri.indexOf(":");
+    if (colon > 0 && colon === uri.lastIndexOf(":")) {
+      host = uri.slice(0, colon);
+      hasPort = true;
+      port = parseInt(uri.slice(colon + 1));
+    } else if (colon >= 0 && colon !== uri.lastIndexOf(":")) {
+      host = "[" + uri + "]";
+    }
+  }
+  if (!hasPort) {
+    uri = host + ":" + (PORT + (isRelay ? 3 : 2));
+  } else {
+    uri = host + ":" + (port + (isRelay ? roffset || 3 : 2));
   }
   return SCHEMA + uri;
 }

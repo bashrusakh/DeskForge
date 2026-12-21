@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -1655,34 +1654,14 @@ func validateEndpoint(name, value string) error {
 	if strings.TrimSpace(value) != value {
 		return fmt.Errorf("%s must not contain surrounding whitespace", name)
 	}
-	if net.ParseIP(value) != nil {
+	err := validateEndpointAddress(value)
+	if err == nil {
 		return nil
 	}
-	if host, port, err := net.SplitHostPort(value); err == nil {
-		if port == "" {
-			return fmt.Errorf("%s has invalid endpoint %q", name, value)
-		}
-		portNumber, err := strconv.ParseUint(port, 10, 16)
-		if err != nil || portNumber == 0 {
-			return fmt.Errorf("%s has invalid endpoint %q", name, value)
-		}
-		if strings.HasPrefix(value, "[") && net.ParseIP(host) == nil {
-			return fmt.Errorf("%s has invalid endpoint %q", name, value)
-		}
-		if net.ParseIP(host) == nil {
-			if err := validateHost(host); err != nil {
-				return fmt.Errorf("%s has invalid endpoint %q: %w", name, value, err)
-			}
-		}
-		return nil
-	}
-	if strings.Contains(value, ":") {
+	if errors.Is(err, errEndpointInvalid) || errors.Is(err, errEndpointPort) {
 		return fmt.Errorf("%s has invalid endpoint %q", name, value)
 	}
-	if err := validateHost(value); err != nil {
-		return fmt.Errorf("%s has invalid endpoint %q: %w", name, value, err)
-	}
-	return nil
+	return fmt.Errorf("%s has invalid endpoint %q: %w", name, value, err)
 }
 
 func validateAPIURL(name, value string) error {
