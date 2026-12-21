@@ -126,13 +126,13 @@
     "One": "密钥必须是 32 字节公钥的规范 base64 编码。"
   },
   "CustomClientHostInvalidFormat": {
-    "One": "主机必须是有效的 IP 地址或主机名，可选端口（例如 example.com 或 1.2.3.4:21116）。"
+    "One": "主机必须是有效的 IP 地址或主机名，可选端口（例如 example.com）。"
   },
   "CustomClientApiServerInvalidFormat": {
     "One": "API 服务器 URL 必须以 http:// 或 https:// 开头，包含主机名，且不包含用户凭据。"
   },
   "CustomClientRelayServerInvalidFormat": {
-    "One": "中继服务器必须是有效的 IP 地址或主机名，可选端口（例如 relay.example.com 或 1.2.3.4:21117）。"
+    "One": "中继服务器必须是有效的 IP 地址或主机名，可选端口（例如 relay.example.com）。"
   },
   "CustomClientWebsiteUrlInvalidFormat": {
     "One": "网站 URL 必须是绝对地址，且以 http:// 或 https:// 开头。"
@@ -2514,7 +2514,7 @@
     "One": "API 地址"
   },
   "ProductApiHelp": {
-    "One": "客户端访问账户服务的 HTTP(S) URL；除非端口是协议默认值（HTTP 为 80，HTTPS 为 443），否则请保留端口。"
+    "One": "账户服务的 HTTP(S) URL：http://host:21114 或 https://host。HTTPS 客户端会丢弃 :21114。"
   },
   "ProductWebsocketMode": {
     "One": "浏览器连接模式"

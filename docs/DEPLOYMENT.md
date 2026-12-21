@@ -122,9 +122,10 @@ the ID server and 21117 for the relay; write `host:port` only for a
 non-default port. For IPv6, write `[addr]:port`; the direct browser
 WebSocket mode does not parse IPv6 addresses.
 
-The API server is a URL, so keep its port unless the scheme default applies
-(80 for HTTP, 443 for HTTPS). A standard HTTP deployment uses
-`http://host:21114`; standalone HTTPS uses `https://domain`.
+The API server is a URL. Use `http://host:21114` for plain HTTP or
+`https://host` for HTTPS. The shipped client drops a trailing `:21114` from
+HTTPS URLs unless it is built with the HTTPS-on-21114 option, so do not
+advertise `https://host:21114`. Other non-default ports are kept.
 
 ### Requiring key exchange v1
 

@@ -126,13 +126,13 @@
     "One": "Key must be canonical base64 of a 32-byte public key."
   },
   "CustomClientHostInvalidFormat": {
-    "One": "Host must be a valid IP address or host, optionally with a port (e.g. example.com or 1.2.3.4:21116)."
+    "One": "Host must be a valid IP address or host, optionally with a port (e.g. example.com)."
   },
   "CustomClientApiServerInvalidFormat": {
     "One": "API server must be an http:// or https:// URL with a host and no credentials."
   },
   "CustomClientRelayServerInvalidFormat": {
-    "One": "Relay server must be a valid IP address or host, optionally with a port (e.g. relay.example.com or 1.2.3.4:21117)."
+    "One": "Relay server must be a valid IP address or host, optionally with a port (e.g. relay.example.com)."
   },
   "CustomClientWebsiteUrlInvalidFormat": {
     "One": "Website URL must be an absolute http:// or https:// URL."
@@ -2528,7 +2528,7 @@
     "One": "API address"
   },
   "ProductApiHelp": {
-    "One": "HTTP(S) URL clients use for account services; keep the port unless it is the scheme default (80 for HTTP, 443 for HTTPS)."
+    "One": "HTTP(S) URL for account services: http://host:21114 or https://host. HTTPS clients drop :21114."
   },
   "ProductWebsocketMode": {
     "One": "Browser connection mode"
