@@ -425,6 +425,9 @@
   "Group": {
     "One": "Группа"
   },
+  "OwnerGroup": {
+    "One": "Владелец / Группа"
+  },
   "CommonGroup": {
     "One": "Общая группа"
   },
@@ -3041,6 +3044,84 @@
   },
   "PeerAssignNoChanges": {
     "One": "Перед сохранением измените владельца или группу устройств."
+  },
+  "PeerAssignVerifyOwner": {
+    "One": "Подтвердить владельца и предоставить доступ"
+  },
+  "PeerAssignVerifyOwnerHint": {
+    "One": "«Не проверено» — унаследованный владелец, а не разрешение. Владелец будет указан явно, а выбранная группа сохранится в том же запросе."
+  },
+  "PeerAssignStillUnverified": {
+    "One": "Сохранено, но устройство остаётся заблокированным: владелец по-прежнему не проверен."
+  },
+  "PeerBatchAssign": {
+    "One": "Массовое назначение"
+  },
+  "PeerBatchAssignTitle": {
+    "One": "Массовое назначение"
+  },
+  "PeerBatchAssignSelected": {
+    "One": "Выбрано устройств: {count}"
+  },
+  "PeerBatchAssignNoChange": {
+    "One": "Без изменений"
+  },
+  "PeerAssignNoOwner": {
+    "One": "Нет владельца"
+  },
+  "PeerBatchAssignUnverified": {
+    "One": "Непроверенных назначений в выборке: {count}"
+  },
+  "PeerBatchAssignUnverifiedHint": {
+    "One": "«Не проверено» — унаследованный владелец, а не разрешение. Указание владельца подтверждает его и предоставляет доступ; сохранение только группы не меняет состояние."
+  },
+  "PeerBatchAssignOwnerlessHint": {
+    "One": "Строки без владельца нельзя подтвердить: выберите владельца в поле «Владелец»."
+  },
+  "PeerBatchAssignUnverifiedNext": {
+    "One": "Непроверенные строки остаются заблокированными. Отметьте «Подтвердить владельца» для строк с владельцем или выберите владельца для строк без него, затем сохраните снова."
+  },
+  "PeerBatchAssignVerifyOwner": {
+    "One": "Подтвердить этих владельцев и предоставить доступ"
+  },
+  "PeerBatchAssignMore": {
+    "One": "и ещё {count}"
+  },
+  "PeerBatchAssignSummary": {
+    "One": "Назначено: {assigned}; снято: {cleared}; без подтверждения: {unverified}; без изменений: {unchanged}; с ошибкой: {failed}."
+  },
+  "PeerBatchAssignPartial": {
+    "One": "Некоторые устройства не назначены. Проверьте строки перед повтором."
+  },
+  "PeerBatchAssignResult": {
+    "One": "Результат массового назначения"
+  },
+  "PeerBatchAssignResultAssigned": {
+    "One": "назначено"
+  },
+  "PeerBatchAssignResultUnchanged": {
+    "One": "без изменений"
+  },
+  "PeerBatchAssignResultCleared": {
+    "One": "владелец снят"
+  },
+  "PeerBatchAssignResultUnverified": {
+    "One": "назначено, но владелец не подтверждён"
+  },
+  "PeerBatchAssignResultUnverifiedNoOwner": {
+    "One": "назначено, но не подтверждено и без владельца"
+  },
+  "PeerBatchAssignResultFailed": {
+    "One": "ошибка: {reason}"
+  },
+  "PeerBatchAssignDone": {
+    "One": "Назначено устройств: {count}."
+  },
+  "PeerBatchAssignCleared": {
+    "One": "Снят владелец у устройств: {count}."
+  },
+  "PeerBatchAssignDoneMixed": {
+    "One": "Назначено устройств: {assigned}; снято владельцев: {cleared}."
   },
   "PeerDeleteConfirm": {
     "One": "Удалить регистрацию устройства {id}? Регистрация в HBBS завершится, назначение пользователя и группы будет очищено. История и метаданные сохранятся; активные сеансы принудительно не закрываются."

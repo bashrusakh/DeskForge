@@ -146,6 +146,24 @@ test('selection counts stay in the toolbar instead of the action labels', () => 
   }
 })
 
+test('owner verification is opt-in, never pre-selected from an unverified row', () => {
+  const admin = src('views/peer/index.vue')
+  // A group-only save must never verify or clear the owner as a side effect.
+  assert.match(admin, /assignVerifyOwner\.value = false/)
+  assert.match(admin, /batchAssignVerifyOwner\.value = false/)
+  assert.doesNotMatch(admin, /VerifyOwner\.value = (assignCanVerifyOwner|batchAssignUnverifiedRows)/)
+  // The bulk verify control is offered only while the owner is kept: an
+  // explicit owner selection already decides the owner.
+  assert.match(admin, /v-if="batchAssignVerifiableRows\.length && batchAssignForm\.user_id === PEER_ASSIGN_KEEP"/)
+})
+
+test('an ownerless unverified row is not rendered as unassigned', () => {
+  const admin = src('views/peer/index.vue')
+  // The state line is outside the owner-only branch, so state 1 without an
+  // owner stays visible; state 0 without an owner stays plain.
+  assert.match(admin, /row\.assignment_state !== 2 && \(row\.user_id \|\| row\.assignment_state\)/)
+})
+
 test('device footers report an unknown count after a failed load', () => {
   for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
     const text = src(path)

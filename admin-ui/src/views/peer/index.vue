@@ -64,6 +64,9 @@
           <el-button :disabled="disabled" @click="toBatchAddToAB">
             {{ T('BatchAddToAB') }}
           </el-button>
+          <el-button :disabled="disabled" @click="toBatchAssign">
+            {{ T('PeerBatchAssign') }}
+          </el-button>
           <el-button type="danger" :disabled="disabled" @click="toBatchDelete">
             {{ T('DeleteSelected') }}
           </el-button>
@@ -129,8 +132,28 @@
           </div>
         </template>
         <template #group="{ row }">
-          <span v-if="row.group_id"> <el-tag>{{ groupListRes.list.find(g => g.id === row.group_id)?.name || '#' + row.group_id }} </el-tag> </span>
+          <span v-if="row.group_id"> <el-tag>{{ peerGroupLabel(row.group_id, groupListRes.list) }} </el-tag> </span>
           <span v-else> - </span>
+        </template>
+        <template #ownerGroup="{ row }">
+          <div class="device-owner-group">
+            <div class="device-owner-group__line">
+              <template v-if="row.user_id">
+                <el-tag :type="peerAssignmentStateTagType(row.assignment_state)">
+                  {{ peerOwnerLabel(row.user_id, allUsers) }}
+                </el-tag>
+              </template>
+              <span v-else class="device-muted">-</span>
+              <span v-if="row.assignment_state !== 2 && (row.user_id || row.assignment_state)"
+                    class="device-owner-group__state">
+                {{ T(peerAssignmentStateKey(row.assignment_state)) }}
+              </span>
+            </div>
+            <div class="device-owner-group__line">
+              <el-tag v-if="row.group_id">{{ peerGroupLabel(row.group_id, groupListRes.list) }}</el-tag>
+              <span v-else class="device-muted">-</span>
+            </div>
+          </div>
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
@@ -254,6 +277,55 @@
             <el-button text :disabled="assignSubmitting" @click="getGroupList">{{ T('Refresh') }}</el-button>
           </div>
         </el-form-item>
+        <el-form-item v-if="assignCanVerifyOwner">
+          <el-checkbox v-model="assignVerifyOwner">{{ T('PeerAssignVerifyOwner') }}</el-checkbox>
+          <p class="field-help">{{ T('PeerAssignVerifyOwnerHint') }}</p>
+        </el-form-item>
+      </el-form>
+    </app-dialog>
+
+    <app-dialog
+        v-model="batchAssignVisible"
+        :title="T('PeerBatchAssignTitle')"
+        :loading="batchAssignSubmitting"
+        width="640"
+        :confirm-text="T('Assign')"
+        @confirm="submitBatchAssign"
+    >
+      <el-form class="dialog-form" :disabled="batchAssignSubmitting" label-width="140px" @submit.prevent="submitBatchAssign">
+        <p class="dialog-hint">{{ T('PeerBatchAssignSelected', { count: batchAssignRows.length }) }}</p>
+        <el-form-item :label="T('PeerAssignUser')">
+          <el-select v-model="batchAssignForm.user_id" filterable>
+            <el-option :value="PEER_ASSIGN_KEEP" :label="T('PeerBatchAssignNoChange')"/>
+            <el-option :value="0" :label="T('PeerAssignUnassignUser')"/>
+            <el-option v-for="item in allUsers" :key="item.id" :label="item.username" :value="item.id"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="T('PeerAssignGroup')">
+          <el-select v-model="batchAssignForm.group_id" filterable>
+            <el-option :value="PEER_ASSIGN_KEEP" :label="T('PeerBatchAssignNoChange')"/>
+            <el-option :value="0" :label="T('PeerAssignClearGroup')"/>
+            <el-option v-for="item in groupListRes.list" :key="item.id" :label="item.name" :value="item.id"/>
+          </el-select>
+        </el-form-item>
+        <el-alert v-if="batchAssignUnverifiedRows.length"
+                  class="batch-assign-warning"
+                  type="warning" :closable="false" show-icon
+                  :title="T('PeerBatchAssignUnverified', { count: batchAssignUnverifiedRows.length })">
+          <ul class="batch-assign-warning__list">
+            <li v-for="row in batchAssignUnverifiedShown" :key="row.row_id">
+              {{ row.id || '#' + row.row_id }} · {{ peerOwnerLabel(row.user_id, allUsers) || T('PeerAssignNoOwner') }}
+            </li>
+          </ul>
+          <p v-if="batchAssignUnverifiedRows.length > batchAssignUnverifiedShown.length">
+            {{ T('PeerBatchAssignMore', { count: batchAssignUnverifiedRows.length - batchAssignUnverifiedShown.length }) }}
+          </p>
+          <p>{{ T('PeerBatchAssignUnverifiedHint') }}</p>
+          <p v-if="batchAssignOwnerlessRows.length">{{ T('PeerBatchAssignOwnerlessHint') }}</p>
+        </el-alert>
+        <el-form-item v-if="batchAssignVerifiableRows.length && batchAssignForm.user_id === PEER_ASSIGN_KEEP">
+          <el-checkbox v-model="batchAssignVerifyOwner">{{ T('PeerBatchAssignVerifyOwner') }}</el-checkbox>
+        </el-form-item>
       </el-form>
     </app-dialog>
 
@@ -369,9 +441,10 @@
   import { downloadCsvRows } from '@/utils/exportCsv'
   import { preparePeerImport, importPeerRows } from './peerCsvImport.mjs'
   import {
-    deleteOutcomeLine, deleteOutcomeMessageKey, peerAssignmentStateKey, peerAssignmentStateTagType,
-    peerAssignPayload, peerHbbsStatus, peerHbbsStatusKey, peerHbbsStatusTagType, peerIsMatched,
-    peerStatusActionDisabled, summarizeDeleteOutcomes, summarizeImportResults,
+    PEER_ASSIGN_KEEP, deleteOutcomeLine, deleteOutcomeMessageKey, peerAssignmentStateKey, peerAssignmentStateTagType,
+    peerAssignPayload, peerBulkAssignPlan, peerGroupLabel, peerHbbsStatus, peerHbbsStatusKey, peerHbbsStatusTagType,
+    peerIsMatched, peerOwnerLabel, peerStatusActionDisabled, summarizeAssignOutcomes, summarizeDeleteOutcomes,
+    summarizeImportResults,
   } from './peerManagement.mjs'
   import { loadAllUsers } from '@/global'
   import { useAppStore } from '@/store/app'
@@ -757,15 +830,21 @@
   const assignSubmitting = ref(false)
   const assignRow = ref(null)
   const assignForm = reactive({ user_id: 0, group_id: 0 })
+  const assignVerifyOwner = ref(false)
+  const assignCanVerifyOwner = computed(() =>
+    assignRow.value?.assignment_state === 1 && Number(assignRow.value?.user_id) > 0)
   const toAssign = (row) => {
     assignRow.value = row
     assignForm.user_id = Number(row.user_id) || 0
     assignForm.group_id = Number(row.group_id) || 0
+    // Verifying is an explicit, opted-in action: a save that changes only the
+    // group must not verify or clear the owner as a side effect.
+    assignVerifyOwner.value = false
     assignVisible.value = true
   }
   const submitAssign = async () => {
     if (assignSubmitting.value || !assignRow.value) return
-    const payload = peerAssignPayload(assignRow.value, assignForm.user_id, assignForm.group_id)
+    const payload = peerAssignPayload(assignRow.value, assignForm.user_id, assignForm.group_id, assignVerifyOwner.value)
     if (Object.keys(payload).length === 1) {
       ElMessage.info(T('PeerAssignNoChanges'))
       return
@@ -774,11 +853,136 @@
     try {
       const res = await assign(payload).catch(() => false)
       if (!res) return
-      ElMessage.success(T('OperationSuccess'))
       assignVisible.value = false
       getList()
+      // The API returns the stored post-state. An unverified owner is not a
+      // permission, so report the remaining block instead of success.
+      if (res.data?.assignment_state === 1) {
+        ElMessage.warning(T('PeerAssignStillUnverified'))
+      } else {
+        ElMessage.success(T('OperationSuccess'))
+      }
     } finally {
       assignSubmitting.value = false
+    }
+  }
+
+  // Batch assignment: the selection is snapshotted so the dialog keeps
+  // operating on the rows the operator saw when opening it. Each row goes
+  // through the same audited assignment endpoint as the single dialog.
+  const BATCH_ASSIGN_LIST_LIMIT = 8
+  const BATCH_ASSIGN_OUTCOME_LIMIT = 20
+  const batchAssignVisible = ref(false)
+  const batchAssignSubmitting = ref(false)
+  const batchAssignRows = ref([])
+  const batchAssignForm = reactive({ user_id: PEER_ASSIGN_KEEP, group_id: PEER_ASSIGN_KEEP })
+  const batchAssignVerifyOwner = ref(false)
+  const batchAssignUnverifiedRows = computed(() =>
+    batchAssignRows.value.filter(row => row.assignment_state === 1))
+  // Only a row that already has an owner can be verified by naming that owner;
+  // a row without one needs an owner selected first.
+  const batchAssignVerifiableRows = computed(() =>
+    batchAssignUnverifiedRows.value.filter(row => Number(row.user_id) > 0))
+  const batchAssignOwnerlessRows = computed(() =>
+    batchAssignUnverifiedRows.value.filter(row => !Number(row.user_id)))
+  const batchAssignUnverifiedShown = computed(() =>
+    batchAssignUnverifiedRows.value.slice(0, BATCH_ASSIGN_LIST_LIMIT))
+  const toBatchAssign = () => {
+    if (!multipleSelection.value.length) {
+      ElMessage.warning(T('PleaseSelectData'))
+      return
+    }
+    batchAssignRows.value = [...multipleSelection.value]
+    batchAssignForm.user_id = PEER_ASSIGN_KEEP
+    batchAssignForm.group_id = PEER_ASSIGN_KEEP
+    batchAssignVerifyOwner.value = false
+    batchAssignVisible.value = true
+  }
+  const batchAssignOutcomeLines = outcomes => {
+    // Failures and blocked rows first so a bounded list never hides the rows
+    // that need action.
+    const ordered = [
+      ...outcomes.filter(item => item.result === 'failed'),
+      ...outcomes.filter(item => item.result === 'unverified'),
+      ...outcomes.filter(item => item.result !== 'failed' && item.result !== 'unverified'),
+    ]
+    const shown = ordered.slice(0, BATCH_ASSIGN_OUTCOME_LIMIT)
+    const lines = shown.map(outcome => {
+      const id = outcome.row.id || `#${outcome.row.row_id}`
+      if (outcome.result === 'assigned') return `${id}: ${T('PeerBatchAssignResultAssigned')}`
+      if (outcome.result === 'cleared') return `${id}: ${T('PeerBatchAssignResultCleared')}`
+      if (outcome.result === 'unchanged') return `${id}: ${T('PeerBatchAssignResultUnchanged')}`
+      if (outcome.result === 'unverified') {
+        return `${id}: ${T(outcome.owner ? 'PeerBatchAssignResultUnverified' : 'PeerBatchAssignResultUnverifiedNoOwner')}`
+      }
+      return `${id}: ${T('PeerBatchAssignResultFailed', { reason: outcome.reason })}`
+    })
+    if (ordered.length > shown.length) {
+      lines.push(T('PeerBatchAssignMore', { count: ordered.length - shown.length }))
+    }
+    return lines
+  }
+  const reportBatchAssignOutcomes = outcomes => {
+    const { assigned, cleared, unverified, unchanged, failed } = summarizeAssignOutcomes(outcomes)
+    if (!failed && !unverified) {
+      if (assigned && cleared) ElMessage.success(T('PeerBatchAssignDoneMixed', { assigned, cleared }))
+      else if (assigned) ElMessage.success(T('PeerBatchAssignDone', { count: assigned }))
+      else if (cleared) ElMessage.success(T('PeerBatchAssignCleared', { count: cleared }))
+      else ElMessage.info(T('PeerAssignNoChanges'))
+      return
+    }
+    const lines = [T('PeerBatchAssignSummary', { assigned, cleared, unverified, unchanged, failed })]
+    if (failed) lines.push(T('PeerBatchAssignPartial'))
+    if (unverified) lines.push(T('PeerBatchAssignUnverifiedNext'))
+    lines.push(...batchAssignOutcomeLines(outcomes))
+    ElMessageBox.alert(lines.join('\n'), T('PeerBatchAssignResult'), {
+      type: assigned || cleared || unverified ? 'warning' : 'error',
+      confirmButtonText: T('Confirm'),
+    }).catch(() => {})
+  }
+  const submitBatchAssign = async () => {
+    if (batchAssignSubmitting.value || !batchAssignRows.value.length) return
+    const plan = peerBulkAssignPlan(batchAssignRows.value, {
+      userId: batchAssignForm.user_id,
+      groupId: batchAssignForm.group_id,
+      verifyOwner: batchAssignVerifyOwner.value,
+    })
+    if (plan.every(item => item.unchanged)) {
+      ElMessage.info(T('PeerAssignNoChanges'))
+      return
+    }
+    batchAssignSubmitting.value = true
+    try {
+      const outcomes = []
+      for (const item of plan) {
+        if (item.unchanged) {
+          outcomes.push({ row: item.row, result: 'unchanged' })
+          continue
+        }
+        const res = await assign(item.payload).catch(error => error)
+        if (res?.code === 0) {
+          // The stored post-state decides the outcome: a successful request
+          // that leaves the owner unverified is not an assignment success, and
+          // an explicit 0 is a clear, not an assignment.
+          if (res.data?.assignment_state === 1) {
+            outcomes.push({ row: item.row, result: 'unverified', owner: Number(res.data?.user_id) || 0 })
+          } else if (item.payload.user_id === 0) {
+            outcomes.push({ row: item.row, result: 'cleared' })
+          } else {
+            outcomes.push({ row: item.row, result: 'assigned' })
+          }
+        } else {
+          // Bounded server/transport message; the row identity stays visible.
+          const reason = String(res?.message || '').trim().slice(0, 160) || T('DashboardUnknown')
+          outcomes.push({ row: item.row, result: 'failed', reason })
+        }
+      }
+      batchAssignVisible.value = false
+      multipleSelection.value = []
+      getList()
+      reportBatchAssignOutcomes(outcomes)
+    } finally {
+      batchAssignSubmitting.value = false
     }
   }
 
@@ -878,6 +1082,7 @@
     last_online_ip: { prop: 'last_online_ip', label: T('LastOnlineIp'), type: 'text' },
     username: { prop: 'username', label: T('Username'), type: 'text' },
     group_id: { prop: 'group_id', label: T('Group'), type: 'tag', slot: 'group' },
+    owner_group: { prop: 'owner_group', label: T('OwnerGroup'), type: 'tag', slot: 'ownerGroup' },
     uuid: { prop: 'uuid', label: T('Uuid'), type: 'text' },
     version: { prop: 'version', label: T('Version'), type: 'text' },
     alias: { prop: 'alias', label: T('Alias'), type: 'text' },
@@ -969,11 +1174,19 @@
 
 .device-muted { color: var(--color-muted); }
 
+.device-owner-group { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.device-owner-group__line { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.device-owner-group__state { color: var(--color-muted); font-size: var(--font-size-secondary); white-space: nowrap; }
+
 .dialog-hint {
   margin: 0 0 var(--space-3);
   color: var(--color-muted);
   font-size: var(--font-size-secondary);
 }
+
+.batch-assign-warning { margin-bottom: var(--space-4); }
+.batch-assign-warning__list { margin: var(--space-2) 0; padding-left: var(--space-6); }
+.batch-assign-warning p { margin: var(--space-1) 0 0; }
 
 .field-help {
   margin: var(--space-1) 0 0;

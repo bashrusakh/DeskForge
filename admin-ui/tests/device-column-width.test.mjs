@@ -54,7 +54,7 @@ test('layout preserves sorting, slots and caller order with fixed action columns
   assert.equal(actions.fixed, 'right')
 })
 
-test('default seven device columns exactly fill the 1280px table budget and compact copyable IDs', () => {
+test('core device columns exactly fill the 1280px table budget and compact copyable IDs', () => {
   const columns = [
     { slot: 'status' }, { prop: 'id', slot: 'id' }, { prop: 'hostname' }, { prop: 'os' },
     { prop: 'username' }, { prop: 'last_online_time', slot: 'lastOnlineTime' }, { slot: 'rowActions' },
@@ -82,6 +82,14 @@ test('default seven device columns exactly fill the 1280px table budget and comp
     assert.equal(budget(ruSidebar), 926)
     assert.equal(sum, budget(ruSidebar))
   }
+
+  // Owner/group is an additional default projection: at the narrowest
+  // supported width its width exceeds the budget, and the table's own scroller
+  // owns that overflow so the page itself stays inside the workspace.
+  const ownerGroup = pipeline({ prop: 'owner_group', slot: 'ownerGroup' })
+  assert.ok(ownerGroup.minWidth >= 140)
+  assert.ok(sum + ownerGroup.minWidth > budget(240))
+  assert.match(src('components/ui/DataTable.vue'), /\.data-table__scroller \{[\s\S]*?overflow-x: auto;/)
 
   const copyable = src('components/ui/CopyableText.vue')
   assert.match(copyable, /padding:\s*5px\s+6px/)
