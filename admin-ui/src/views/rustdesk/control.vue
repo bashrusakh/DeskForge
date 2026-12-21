@@ -203,11 +203,11 @@
       canControlMustLogin.value = help.mustLoginSupported
     }
   }
-  const refreshCapabilities = async (event: Event) => {
+  const refreshCapabilities = async (event?: Event | null) => {
     if (checkingCapabilities.value) return
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
-    const scope = (event.currentTarget as HTMLElement | null)?.closest('.server-control-page') || null
+    const scope = (event?.currentTarget as HTMLElement | null)?.closest('.server-control-page') || null
     checkingCapabilities.value = true
     if (initiatedWithFocus) nextTick(() => { if (checkingCapabilities.value) keepFocusIn(scope) })
     try {
