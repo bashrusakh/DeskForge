@@ -624,7 +624,8 @@ mod tests {
 
     #[test]
     fn test_check_ws() {
-        let options = Config::get_options();
+        let _guard = crate::config::lock_config_test_state();
+        let _state_guard = crate::config::Config2TestStateGuard::new();
         // enable websocket
         Config::set_option(keys::OPTION_ALLOW_WEBSOCKET.to_string(), "Y".to_string());
 
@@ -798,8 +799,6 @@ mod tests {
             check_ws(&fallback),
             format!("wss://{}/ws/id", fallback_host)
         );
-        Config::set_serial(serial);
-        Config::set_options(options);
     }
     // A server-to-client frame is unmasked, so it can be put on the wire by hand: the header alone,
     // which is all it takes to ask tungstenite for the allocation, or with its payload. `head` is
