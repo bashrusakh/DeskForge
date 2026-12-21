@@ -111,7 +111,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { onMounted, reactive, watch, ref, onActivated, computed } from 'vue'
   import { useRepositories } from '@/views/tag/index'
   import { T } from '@/utils/i18n'
@@ -124,7 +124,7 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
+  import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const { allUsers, getAllUsers } = loadAllUsers()
@@ -152,7 +152,7 @@
     // getCollectionListForUpdate,
   } = useRepositories('admin')
 
-  const selectedRows = ref([])
+  const selectedRows = ref<Record<string, unknown>[]>([])
   const filterFields = computed(() => [
     {
       key: 'user_id',
@@ -176,11 +176,14 @@
     removeApi: apiRemove,
     getList,
     label: T('Tag'),
+    onAfterRemove: undefined,
     selectionRef: selectedRows,
+    getRemovePayload: undefined,
+    warningMessage: undefined,
   })
 
   const sortFields = ["name"]
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'name')
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, 'name')
 
   onMounted(getList)
   onMounted(initFilterCollections)

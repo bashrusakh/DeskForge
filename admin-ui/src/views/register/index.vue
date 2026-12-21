@@ -41,9 +41,9 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { reactive, ref } from 'vue'
-  import { ElMessage } from 'element-plus'
+  import { ElMessage, type FormInstance } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { useRoute, useRouter } from 'vue-router'
   import { userRegister as register } from '@/api/client'
@@ -51,10 +51,18 @@
   import { useAppStore } from '@/store/app'
   import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
+  import type { CurrentUser } from '@/types/api'
+
+  interface RegisterForm {
+    username: string
+    email: string
+    password: string
+    confirm_password: string
+  }
 
   const router = useRouter()
   const userStore = useUserStore()
-  const form = reactive({
+  const form = reactive<RegisterForm>({
     username: '',
     email: '',
     password: '',
@@ -83,17 +91,17 @@
       },
     ],
   }
-  const f = ref(null)
+  const f = ref<FormInstance | null>(null)
   const submit = async () => {
     const v = await f.value.validate().catch(_ => false)
     if (!v) {
       return
     }
-    const res = await register(form).catch(_ => false)
+    const res = await register(form).catch((): false => false)
     if (!res) {
       return
     }
-    userStore.saveUserData(res.data)
+    userStore.saveUserData(res.data as CurrentUser)
     useAppStore().loadConfig()
     ElMessage.success('Submit')
     router.push('/')

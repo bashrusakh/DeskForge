@@ -82,7 +82,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { reactive, onMounted, onBeforeUnmount, ref } from 'vue'
   import { useUserStore } from '@/store/user'
   import { ElMessage } from 'element-plus'
@@ -91,11 +91,38 @@
   import { loginOptions, captcha } from '@/api/client'
   import { getCode, removeCode } from '@/utils/auth'
 
+  interface LoginForm {
+    username: string
+    password: string
+    platform: string
+    captcha: string
+    captcha_id: string
+  }
+
+  interface CaptchaChallenge {
+    id: string
+    b64: string
+  }
+
+  interface MfaEnrollment {
+    qr?: string
+    secret?: string
+    proof?: string
+  }
+
+  interface LoginOptionsPayload {
+    ops: string[]
+    disable_pwd: boolean
+    register: boolean
+    need_captcha: boolean
+    auto_oidc: boolean
+  }
+
   const oauthInfo = ref({})
   const userStore = useUserStore()
   const route = useRoute()
   const router = useRouter()
-  const options = reactive([]) // 存储 OIDC 登录选项
+  const options = reactive<Array<{ name: string }>>([]) // 存储 OIDC 登录选项
 
   let platform = window.navigator.platform
   if (navigator.platform.indexOf('Mac') === 0) {
@@ -114,7 +141,7 @@
   else if (/safari/i.test(userAgent) && !/chrome/i.test(userAgent)) browser = 'Safari'
   else if (/edg/i.test(userAgent)) browser = 'Edge'
 
-  const form = reactive({
+  const form = reactive<LoginForm>({
     username: '',
     password: '',
     platform: platform,
@@ -122,15 +149,15 @@
     captcha_id: ''
   })
 
-  const captchaCode = ref(null)
+  const captchaCode = ref<CaptchaChallenge | null>(null)
   const captchaRequired = ref(false)
   const captchaState = ref('idle')
   let captchaGeneration = 0
-  const redirect = route.query?.redirect
+  const redirect = route.query?.redirect as string | undefined
   const mfaChallenge = ref('')
   const mfaCode = ref('')
-  const mfaEnrollment = ref(null)
-  const mfaRecovery = ref([])
+  const mfaEnrollment = ref<MfaEnrollment | null>(null)
+  const mfaRecovery = ref<string[]>([])
   const mfaBusy = ref(false)
   const loginBusy = ref(false)
 
@@ -200,7 +227,7 @@
     invalidateCaptcha()
     const generation = captchaGeneration
     captchaState.value = 'loading'
-    const res = await captcha().catch(() => false)
+    const res = await captcha().catch(() => false) as { code?: number; data?: { captcha?: CaptchaChallenge } }
     if (generation !== captchaGeneration) return
     const challenge = res?.data?.captcha
     if (res?.code !== 0 || !challenge || typeof challenge.id !== 'string' || !challenge.id ||
@@ -235,7 +262,7 @@
   import defaultImage from '@/assets/oidc.png'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
 
-  const providerImageMap = {
+  const providerImageMap: Record<string, string> = {
     google: googleImage,
     github: githubImage,
     oidc: oidcImage,
@@ -258,7 +285,7 @@
     disablePwd.value = false
     try {
       const res = await loginOptions()
-      const data = res?.data
+      const data = res?.data as LoginOptionsPayload | undefined
       if (res?.code !== 0 || !Array.isArray(data?.ops) || !data.ops.every(name => typeof name === 'string' && name.trim()) ||
           !['disable_pwd', 'register', 'need_captcha', 'auto_oidc'].every(key => typeof data[key] === 'boolean')) {
         throw new Error('Invalid login options')

@@ -14,7 +14,7 @@
   </main>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { T } from '@/utils/i18n'
   import { useRouter } from 'vue-router'
   import EmptyState from '@/components/ui/EmptyState.vue'

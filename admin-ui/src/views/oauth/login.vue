@@ -23,7 +23,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { ref, onMounted } from 'vue'
   import { oauthInfo as info, oauthConfirm as confirm } from '@/api/client'
   import { useRoute, useRouter } from 'vue-router'
@@ -32,17 +32,22 @@
   import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
 
-  const oauthInfo = ref({})
+  interface OauthInfo {
+    device_name?: string
+    id?: string
+  }
+
+  const oauthInfo = ref<OauthInfo>({})
   const route = useRoute()
   const router = useRouter()
-  const code = route.params?.code
+  const code = route.params?.code as string | undefined
   if (!code) {
     // router.push('/')
   }
   const getInfo = async () => {
-    const res = await info({ code }).catch(_ => false)
+    const res = await info({ code }).catch((): false => false)
     if (res) {
-      oauthInfo.value = res.data
+      oauthInfo.value = res.data as OauthInfo
     } else {
       // router.push('/')
     }

@@ -64,7 +64,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { Refresh } from '@element-plus/icons-vue'
   import { onActivated, onMounted, ref, watch, reactive, computed } from 'vue'
   import { loadAllUsers } from '@/global'
@@ -105,7 +105,7 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   watch(() => listQuery.page, getList)
 
   watch(() => listQuery.page_size, handlerQuery)
-  const handleSelectionChange = (val) => {
+  const handleSelectionChange = (val: Record<string, unknown>[]) => {
     multipleSelection.value = val
   }
 

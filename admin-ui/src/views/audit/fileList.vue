@@ -115,7 +115,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { onActivated, onMounted, ref, watch, computed } from 'vue'
   import { useFileRepositories } from '@/views/audit/reponsitories'
   import { T } from '@/utils/i18n'
@@ -127,7 +127,7 @@ import PageSection from '@/components/ui/PageSection.vue'
 import FilterBar from '@/components/ui/FilterBar.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import DataTable from '@/components/ui/DataTable.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
+  import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
 const showDirFileNum = 3
@@ -142,7 +142,7 @@ const {
 } = useFileRepositories()
 
 const sortFields = ["created_at"]
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
   onMounted(getList)
 onActivated(getList)
 
@@ -151,14 +151,14 @@ watch(() => listQuery.page, getList)
 watch(() => listQuery.page_size, handlerQuery)
 
 const allFilesVisible = ref(false)
-const showFiles = ref([])
-const showAllFile = (files) => {
+const showFiles = ref<Record<string, unknown>[]>([])
+const showAllFile = (files: Record<string, unknown>[]) => {
   showFiles.value = files
   allFilesVisible.value = true
 }
 
-const multipleSelection = ref([])
-const handleSelectionChange = (val) => {
+const multipleSelection = ref<Record<string, unknown>[]>([])
+const handleSelectionChange = (val: Record<string, unknown>[]) => {
   multipleSelection.value = val
 }
 const toBatchDelete = async () => {

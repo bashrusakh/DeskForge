@@ -101,7 +101,7 @@
   </div>
 </template>
 
-<script>
+<script lang="ts">
 import { computed, defineComponent, onMounted, reactive, ref } from 'vue'
 import { dashboardStats as fetchStats, loginLogList as fetchLoginLogs } from '@/api/client'
 import { Connection, Refresh } from '@element-plus/icons-vue'
@@ -113,7 +113,7 @@ import { normalizeDeviceId } from '@/utils/deviceConnection.ts'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
 import RelayActivity from '@/components/dashboard/RelayActivity.vue'
 import { useServerHealth } from '@/components/dashboard/useServerHealth'
-import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '@/utils/dashboardSnapshots.ts'
+import { createSnapshotLoader, readDashboardStats, readDashboardLogs, type DashboardLogRow, type DashboardStats, type SnapshotState } from '@/utils/dashboardSnapshots.ts'
 
 export default defineComponent({
   name: 'Home',
@@ -122,11 +122,11 @@ export default defineComponent({
     const appStore = useAppStore()
     const { state: health, refreshNow: refreshHealth } = useServerHealth()
     const { allUsers, getAllUsers } = loadAllUsers()
-    const accountLabel = log => allUsers.value?.find(user => user.id === log.user_id)?.username || (log.user_id ? T('DashboardAccountId', { id: log.user_id }) : T('DashboardUnknown'))
-    const loginMethod = log => T(({ account: 'DashboardLoginPassword', oauth: 'DashboardLoginFederated' })[log.type] || 'DashboardUnknown')
-    const loginClient = log => T(({ webadmin: 'DashboardClientAdmin', webclient: 'ConfigWebClient', app: 'DashboardClientNative', client: 'DashboardClientNative' })[log.client] || 'DashboardUnknown')
-    const statsSnapshot = reactive({ data: {}, loading: false, error: false, receivedAt: null })
-    const logsSnapshot = reactive({ data: [], loading: false, error: false, receivedAt: null })
+    const accountLabel = (log: DashboardLogRow) => allUsers.value?.find(user => user.id === log.user_id)?.username || (log.user_id ? T('DashboardAccountId', { id: log.user_id }) : T('DashboardUnknown'))
+    const loginMethod = (log: DashboardLogRow) => T(({ account: 'DashboardLoginPassword', oauth: 'DashboardLoginFederated' })[log.type as string] || 'DashboardUnknown')
+    const loginClient = (log: DashboardLogRow) => T(({ webadmin: 'DashboardClientAdmin', webclient: 'ConfigWebClient', app: 'DashboardClientNative', client: 'DashboardClientNative' })[log.client as string] || 'DashboardUnknown')
+    const statsSnapshot = reactive<SnapshotState<DashboardStats>>({ data: {} as DashboardStats, loading: false, error: false, receivedAt: null })
+    const logsSnapshot = reactive<SnapshotState<DashboardLogRow[]>>({ data: [], loading: false, error: false, receivedAt: null })
     const stats = computed(() => statsSnapshot.data)
     const recentLogs = computed(() => logsSnapshot.data)
     const quickId = ref('')

@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
 const source = readFileSync(new URL('../src/views/login/login.vue', import.meta.url), 'utf8')
+// The view is TypeScript; strip types before evaluating its slices as plain JS.
+const ts = code => new Bun.Transpiler({ loader: 'ts' }).transformSync(code)
 
 test('cancelling MFA leaves single-provider OIDC login available without restarting it', async () => {
   const calls = []
@@ -28,7 +30,7 @@ test('cancelling MFA leaves single-provider OIDC login available without restart
   assert.match(cancel, /const cancelMFA/)
   assert.match(load, /const loadLoginOptions/)
   vm.createContext(context)
-  vm.runInContext(cancel + load + '\n globalThis.api = { cancelMFA, loadLoginOptions, disablePwd };', context)
+  vm.runInContext(ts(cancel + load + '\n globalThis.api = { cancelMFA, loadLoginOptions, disablePwd };'), context)
   await context.api.loadLoginOptions()
   assert.deepEqual(calls, ['oidc'], 'initial login retains automatic OIDC')
   context.mfaChallenge.value = 'challenge'
@@ -66,7 +68,7 @@ test('blocked OIDC exchange preserves the error and disables only automatic retr
   }
   vm.createContext(context)
   const mount = source.slice(source.indexOf('  onMounted(async '), source.indexOf('  const acknowledgeEnrollment = '))
-  vm.runInContext(mount, context)
+  vm.runInContext(ts(mount), context)
   await context.mount()
   assert.deepEqual(calls, ['remove', false])
   assert.equal(context.loginBusy.value, false)
@@ -114,7 +116,7 @@ test('both navigation guards protect pending enrollment and unacknowledged recov
   const recovery = Array.from({ length: 10 }, (_, i) => 'recovery-' + i)
   let resolve, reject
   ctx.userStore = { verifyMFA: () => new Promise((ok, fail) => { resolve = ok; reject = fail }) }
-  const api = vm.runInNewContext(flow + guardCode + '\n;({ beforeUnload, completeMFA, acknowledgeEnrollment })', ctx)
+  const api = vm.runInNewContext(ts(flow + guardCode + '\nglobalThis.api = { beforeUnload, completeMFA, acknowledgeEnrollment }'), ctx)
   const check = blocked => {
     let prevented = false
     const event = { preventDefault: () => { prevented = true } }
