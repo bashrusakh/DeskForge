@@ -1,7 +1,8 @@
 # @deskforge/api-client
 
 Generated TypeScript schemas for both DeskForge API surfaces plus one small
-runtime client shared by the Admin UI and the web client.
+runtime client consumed by the web client. The Admin UI adopts the same client
+in the stacked PR #627.
 
 ## Ownership
 
@@ -67,10 +68,10 @@ const { data, error, response } = await client.GET("/admin/user/list", {
   guessing: each app builds the client for its surface.
 - `createApiClient<Paths>(options)` is the generic factory when another surface
   or a custom auth scheme is needed.
-- Results use openapi-fetch's native `{ data, error, response }` shape, so HTTP
-  error handling and per-call options (`throwOnError`, `fetch`, `baseUrl`,
-  `credentials`, `parseAs`, `middleware`) behave as documented by
-  openapi-fetch.
+- Results use openapi-fetch's native `{ data, error, response }` shape: a
+  non-2xx response resolves with `error` and `response` instead of throwing,
+  and per-call options (`fetch`, `baseUrl`, `credentials`, `parseAs`,
+  `middleware`) behave as documented by openapi-fetch 0.17.0.
 - A successful `{ code, message, data }` envelope is returned unchanged as
   `data`.
 - A JSON envelope with `code !== 0` **rejects** with an `ApiEnvelopeError`: the
@@ -100,17 +101,13 @@ rejected instead of being saved as a zip.
 
 ## How applications consume it
 
-Both frontends consume it through path aliases
+The web client consumes it through path aliases
 (`@deskforge/api-client/*` → `packages/api-client/src/*`) configured in
-`admin-ui/vite.config.js`, `web-client-ui/vite.config.ts`, `admin-ui/jsconfig.json`
-and the `tsconfig.json` files of `web-client-ui` and `api/resources/web/js`.
-Because the package has no build step (TS source plus
-`.d.ts` schemas), the consuming bundler compiles it directly; a consumer that
-prefers package resolution can instead add it as a local dependency:
-
-```json
-"@deskforge/api-client": "file:../packages/api-client"
-```
+`web-client-ui/vite.config.ts` and the `tsconfig.json` files of `web-client-ui`
+and `api/resources/web/js`. The Admin UI alias (`admin-ui/vite.config.js`,
+`admin-ui/jsconfig.json`) ships in the stacked PR #627. Because the package is
+private, has no build step (TS source plus `.d.ts` schemas) and declares no
+exports map, the consuming bundler compiles the aliased source directly:
 
 ```ts
 import { nativeClient } from "@deskforge/api-client/runtime/api-client";
@@ -129,7 +126,7 @@ document that owns it, or is derived from both at the consumer.
   with a binary/non-JSON content type, or a binary error body, is not parsed;
   inspect `response.status`/`content-type` for those.
 - Non-2xx non-JSON responses resolve to openapi-fetch's `{ error, response }`
-  instead of rejecting; pass `throwOnError: true` per call to throw.
+  instead of rejecting; inspect `error` or `response.status` at the call site.
 - Relative `baseUrl` values (e.g. `/api`) work in browsers. Bun and Node build a
   `Request` object internally, which requires an absolute URL, so non-browser
   tests and runtimes need an absolute base URL.

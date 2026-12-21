@@ -211,14 +211,14 @@ func (co *Config) ProductSettings(c *gin.Context) {
 // ProductSettingSave is the JSON body of the save route: the setting name and
 // its JSON-encoded value.
 type ProductSettingSave struct {
-	Name  string          `json:"name"`
-	Value json.RawMessage `json:"value"`
+	Name  string          `json:"name" validate:"required"`
+	Value json.RawMessage `json:"value" validate:"required"`
 }
 
-// ProductSettingReset is the JSON body of the reset route. Only the name is
-// read; a value field is accepted and ignored.
+// ProductSettingReset is the JSON body of the reset route: the name of the
+// override to remove. A non-empty value is rejected by the service.
 type ProductSettingReset struct {
-	Name string `json:"name"`
+	Name string `json:"name" validate:"required"`
 }
 
 // SaveProductSetting persists a validated override; it does not change the

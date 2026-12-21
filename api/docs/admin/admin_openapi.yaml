@@ -597,12 +597,17 @@ components:
       properties:
         name:
           type: string
+      required:
+        - name
       type: object
     admin.ProductSettingSave:
       properties:
         name:
           type: string
         value: {}
+      required:
+        - name
+        - value
       type: object
     admin.RegisterForm:
       properties:
@@ -7032,11 +7037,6 @@ paths:
           in: query
           name: code
           required: true
-          schema:
-            type: string
-        - description: Device ID
-          in: query
-          name: id
           schema:
             type: string
         - description: Device UUID
