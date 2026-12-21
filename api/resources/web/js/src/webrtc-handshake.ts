@@ -3,6 +3,9 @@ import { Message, PublicKey } from "./message";
 import { IdPk } from "./rendezvous";
 
 export class WebRtcIdentityError extends Error {}
+// The DTLS transport is not available yet or at all; this says nothing about
+// the peer's identity, so callers must treat it as a network failure.
+export class WebRtcTransportError extends Error {}
 
 // RustDesk 1.5.5 signs the peer identity and the SHA-256 SDP fingerprint.
 // Verify the fingerprint of the actual SCTP/DTLS peer certificate, rather
@@ -16,7 +19,7 @@ export async function createWebRtcKeyReply(
 ): Promise<Uint8Array> {
   try {
     const dtls = peer.sctp?.transport;
-    if (dtls?.state !== "connected") throw new WebRtcIdentityError("WebRTC DTLS is not connected");
+    if (dtls?.state !== "connected") throw new WebRtcTransportError("WebRTC DTLS is not connected");
     const certificate = dtls.getRemoteCertificates()[0];
     if (!certificate?.byteLength) throw new WebRtcIdentityError("WebRTC peer certificate unavailable");
 
@@ -56,7 +59,7 @@ export async function createWebRtcKeyReply(
       secretKey.fill(0);
     }
   } catch (error) {
-    if (error instanceof WebRtcIdentityError) throw error;
+    if (error instanceof WebRtcIdentityError || error instanceof WebRtcTransportError) throw error;
     throw new WebRtcIdentityError("WebRTC identity verification or key exchange failed");
   }
 }

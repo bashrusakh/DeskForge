@@ -36,6 +36,30 @@ remote sessions, but the connect screen renders without one.
 | `src/api/` | Account login, MFA and logout; challenge secrets stay in memory. |
 | `src/i18n/` | Shared catalog shape with the admin UI; no vue-i18n dependency. |
 
+## Transport selection
+
+A session prefers a direct WebRTC path only when one is verified: the client
+offers WebRTC over encrypted (`wss://`) rendezvous signaling, trickles ICE
+candidates, and reports `direct` only when the selected ICE pair is confirmed
+non-relayed on both sides. The direct attempt is bounded at 15 s for answer
+application, ICE and stats; the authenticated WebRTC handshake that follows has
+its own 12 s bound.
+
+The direct attempt races the legacy relay transport only when hbbs offers a
+relay leg (`RelayResponse`); a relayed result is then held briefly (2.5 s) so a
+still-racing direct attempt can win. A punch-only answer (`PunchHoleResponse`
+with a WebRTC answer) has no relay leg: a failed direct attempt ends in an
+error, and automatic retry or reconnect is left to the next change (C4). An
+identity or security failure never falls back to the relay.
+
+A direct path benefits from the deployment's STUN responder: hbbs answers STUN
+on its UDP port when `STUN=Y`. Behind the same-origin WS proxy no STUN is
+configured (the gateway exposes no UDP path), so the browser gathers no
+server-reflexive candidates there. Behind a TLS reverse proxy without the
+same-origin WS gateway marker, the derived STUN port may not answer: ICE then
+has no server-reflexive candidates either and the WSS relay remains the
+fallback. The client never contacts public STUN servers.
+
 ## Session video and quality monitor
 
 Display settings distinguish local scaling (fit or actual size, one decoded

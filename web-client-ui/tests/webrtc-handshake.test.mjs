@@ -14,7 +14,7 @@ const output = join(dir, 'handshake.mjs')
 const bundle = await rolldown({ input: fileURLToPath(new URL('./webrtc-handshake-fixtures.mjs', import.meta.url)) })
 try { await bundle.write({ file: output, format: 'esm' }) }
 finally { await bundle.close() }
-const { makeFixture, checkReply, createWebRtcKeyReply, WebRtcIdentityError } = await import(pathToFileURL(output).href)
+const { makeFixture, checkReply, createWebRtcKeyReply, WebRtcIdentityError, WebRtcTransportError } = await import(pathToFileURL(output).href)
 
 const certificate = Uint8Array.of(1, 2, 3, 4).buffer
 const fingerprint = 'sha-256 ' + createHash('sha256').update(new Uint8Array(certificate)).digest('hex').match(/../g).join(':').toUpperCase()
@@ -62,8 +62,8 @@ test('invalid signed device identity, message and fingerprint fail closed', asyn
 
 test('actual negotiated certificate and connected DTLS transport are required', async () => {
   const peer = connected()
-  await assert.rejects(reply({ sctp: null }), WebRtcIdentityError)
-  await assert.rejects(reply({ sctp: { transport: { state: 'connecting' } } }), WebRtcIdentityError)
+  await assert.rejects(reply({ sctp: null }), WebRtcTransportError)
+  await assert.rejects(reply({ sctp: { transport: { state: 'connecting' } } }), WebRtcTransportError)
   peer.sctp.transport.getRemoteCertificates = () => []
   await assert.rejects(reply(peer), WebRtcIdentityError)
   peer.sctp.transport.getRemoteCertificates = () => [Uint8Array.of(9).buffer, certificate]
