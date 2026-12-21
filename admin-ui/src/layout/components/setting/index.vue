@@ -51,7 +51,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { useUserStore } from '@/store/user'
   import { useAppStore } from '@/store/app'
   import changePwdDialog from '@/components/changePwdDialog.vue'
@@ -64,14 +64,14 @@
 
   const userStore = useUserStore()
   const user = userStore
-  const canAccess = name => canAccessRoute(userStore.route_names, name)
+  const canAccess = (name: string) => canAccessRoute(userStore.route_names, name)
   const appStore = useAppStore()
   // The wildcard route grant identifies a server administrator.
   const showApiDocs = computed(() => userStore.route_names.includes('*') &&
     appStore.setting.appConfig.show_swagger === 1)
-  const openApiDocs = path => window.open(path, '_blank', 'noopener,noreferrer')
+  const openApiDocs = (path: string) => window.open(path, '_blank', 'noopener,noreferrer')
   const router = useRouter()
-  let logoutPromise = null
+  let logoutPromise: Promise<void> | null = null
 
   const logout = () => {
     if (logoutPromise) {
@@ -93,7 +93,7 @@
   const showChangePwd = () => {
     changePwdVisible.value = true
   }
-  const changeLang = (v) => {
+  const changeLang = (v: string) => {
     appStore.changeLang(v)
   }
 </script>

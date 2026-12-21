@@ -18,7 +18,7 @@
   </div>
 </template>
 
-<script>
+<script lang="ts">
   import { defineComponent, computed } from 'vue'
   import HeaderMenu from '@/layout/components/menu/index.vue'
   import Setting from '@/layout/components/setting/index.vue'
@@ -35,13 +35,15 @@
     },
     components: { HeaderMenu, Setting, GTags },
     watch: {},
-    setup (props) {
+    setup () {
       const appStore = useAppStore()
       const routeStore = useRouteStore()
       const route = useRoute()
       const setting = computed(() => appStore.setting)
+      const activeMenu = typeof route.meta?.activeMenu === 'string' ? route.meta.activeMenu : undefined
+      const routeName = typeof route.name === 'string' ? route.name : undefined
       const headerContext = computed(() =>
-        findSidebarContext(routeStore.routes, route.meta?.activeMenu || route.name))
+        findSidebarContext(routeStore.routes, activeMenu || routeName))
       const toggleNavigation = () => {
         appStore.toggleNavigation()
       }

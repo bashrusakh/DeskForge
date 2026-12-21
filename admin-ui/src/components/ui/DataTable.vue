@@ -76,21 +76,24 @@
   </div>
 </template>
 
-<script setup>
-import { computed, provide } from 'vue'
+<script setup lang="ts">
+import { computed, provide, type PropType } from 'vue'
 import EmptyState from './EmptyState.vue'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
-import { getColumnProps } from './dataTableColumns.ts'
+import { getColumnProps, type TableColumn } from './dataTableColumns.ts'
 import { tableActionBusyKey } from './rowActions.ts'
+
+type TableRow = Record<string, unknown>
+type TableSort = { prop?: string, order?: 'ascending' | 'descending' }
 
 const props = defineProps({
   data: {
-    type: Array,
+    type: Array as PropType<TableRow[]>,
     required: true,
   },
   columns: {
-    type: Array,
+    type: Array as PropType<TableColumn[]>,
     required: true,
   },
   loading: {
@@ -98,9 +101,9 @@ const props = defineProps({
     default: false,
   },
   error: { type: Boolean, default: false },
-  defaultSort: { type: Object, default: undefined },
+  defaultSort: { type: Object as PropType<TableSort>, default: undefined },
   rowKey: {
-    type: [String, Function],
+    type: [String, Function] as PropType<string | ((row: TableRow) => string)>,
     default: '',
   },
   border: {
@@ -112,11 +115,11 @@ const props = defineProps({
     default: false,
   },
   height: {
-    type: [String, Number],
+    type: [String, Number] as PropType<string | number>,
     default: '',
   },
   maxHeight: {
-    type: [String, Number],
+    type: [String, Number] as PropType<string | number>,
     default: '',
   },
   scrollWidth: {
@@ -126,18 +129,18 @@ const props = defineProps({
   density: {
     type: String,
     default: 'normal',
-    validator: value => ['normal', 'compact'].includes(value),
+    validator: (value: string) => ['normal', 'compact'].includes(value),
   },
   selectable: {
     type: Boolean,
     default: false,
   },
   selectionWidth: {
-    type: [String, Number],
+    type: [String, Number] as PropType<string | number>,
     default: 36,
   },
   selectionFixed: {
-    type: [Boolean, String],
+    type: [Boolean, String] as PropType<boolean | string>,
     default: false,
   },
   reserveSelection: {
@@ -153,11 +156,11 @@ const props = defineProps({
     default: '#',
   },
   indexWidth: {
-    type: [String, Number],
+    type: [String, Number] as PropType<string | number>,
     default: 60,
   },
   indexFixed: {
-    type: [Boolean, String],
+    type: [Boolean, String] as PropType<boolean | string>,
     default: false,
   },
   emptyTitle: {
@@ -174,13 +177,13 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits([
-  'selection-change',
-  'sort-change',
-  'row-click',
-  'row-dblclick',
-  'retry',
-])
+defineEmits<{
+  'selection-change': [selection: TableRow[]]
+  'sort-change': [sort: TableSort]
+  'row-click': [row: TableRow]
+  'row-dblclick': [row: TableRow]
+  retry: [event: Event]
+}>()
 
 // The dropdown menu may be teleported outside the inert table DOM.
 provide(tableActionBusyKey, computed(() => props.loading || props.error))
@@ -196,14 +199,16 @@ const tableProps = computed(() => ({
   maxHeight: props.maxHeight || undefined,
 }))
 
-const getCell = (row, prop) => {
+const getCell = (row: unknown, prop?: string): unknown => {
   if (!prop) {
     return ''
   }
 
-  return String(prop)
+  const value = String(prop)
       .split('.')
-      .reduce((value, key) => value?.[key], row) ?? ''
+      .reduce<unknown>((current, key) =>
+        current === null || current === undefined ? undefined : Reflect.get(Object(current), key), row)
+  return value ?? ''
 }
 </script>
 

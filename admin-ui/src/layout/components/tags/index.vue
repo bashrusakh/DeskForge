@@ -11,27 +11,36 @@
   </el-tag>
 </template>
 
-<script>
+<script lang="ts">
   import { defineComponent, ref, onMounted, watch } from 'vue'
   import { useTagsStore } from '@/store/tags'
-  import { useRoute, useRouter } from 'vue-router'
+  import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
   import { T } from '@/utils/i18n'
+
+  interface Tag {
+    name: string
+    path?: string
+    title?: string
+    active?: boolean
+    closeable?: boolean
+    keepAlive?: boolean
+  }
 
   export default defineComponent({
     name: 'Index',
     setup () {
-      const tags = ref([])
+      const tags = ref<Tag[]>([])
       const tagsStore = useTagsStore()
       const route = useRoute()
       const router = useRouter()
       tags.value = tagsStore.tags
 
-      const addTag = (route) => {
+      const addTag = (route: RouteLocationNormalizedLoaded) => {
         if (!route.meta?.hide && route.name) {
           tagsStore.addTag(route)
         }
       }
-      const close = (tag) => {
+      const close = (tag: Tag) => {
         tagsStore.removeTag(tag)
         if (tag.active) {
           toLastTag()
@@ -49,7 +58,7 @@
         addTag(route)
       }
 
-      const toTag = (tag) => {
+      const toTag = (tag: Tag) => {
         if (tag.name !== route.name) {
           router.push({ name: tag.name })
         }

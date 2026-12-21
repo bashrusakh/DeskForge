@@ -24,20 +24,21 @@
   </el-menu-item>
 </template>
 
-<script>
-  import { defineComponent } from 'vue'
+<script lang="ts">
+  import { defineComponent, type PropType } from 'vue'
   import { T } from '@/utils/i18n'
+  import type { SidebarRoute } from './sidebarRoutes.ts'
 
   export default defineComponent({
     name: 'MenuItem',
     props: {
-      route: {},
+      route: { type: Object as PropType<SidebarRoute> },
     },
     mounted () {
     },
     setup (props) {
       //判断仅有一个子项的route
-      const parseRoute = (route) => {
+      const parseRoute = (route: SidebarRoute): SidebarRoute => {
         if (route.children && route.children.filter(c => !c.meta?.hide).length === 1) {
           return route.children.filter(c => !c.meta?.hide)[0]
         } else {

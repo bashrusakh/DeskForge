@@ -26,21 +26,26 @@
   </div>
 </template>
 
-<script setup>
-import { computed, inject, ref, unref } from 'vue'
+<script setup lang="ts">
+import { computed, inject, ref, unref, type ComponentPublicInstance, type Ref } from 'vue'
 import { MoreFilled } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
 import { focusElement } from '@/utils/focus.ts'
-import { partitionRowActions, invokeRowAction, tableActionBusyKey } from './rowActions.ts'
+import { partitionRowActions, invokeRowAction, tableActionBusyKey, type RowAction } from './rowActions.ts'
 
-const props = defineProps({ actions: { type: Array, required: true } })
-const tableBusy = inject(tableActionBusyKey, false)
+interface RowActionItem extends RowAction {
+  label?: string
+  divided?: boolean
+}
+
+const props = defineProps<{ actions: RowActionItem[] }>()
+const tableBusy = inject<boolean | Ref<boolean>>(tableActionBusyKey, false)
 const busy = computed(() => unref(tableBusy))
 const groups = computed(() => partitionRowActions(props.actions))
-const triggerRef = ref(null)
+const triggerRef = ref<ComponentPublicInstance | null>(null)
 // Overflow commands run from a teleported menu item that unmounts; restore the
 // surviving row trigger first so dialogs and message boxes return focus to it.
-const invokeOverflowAction = id => {
+const invokeOverflowAction = (id: string) => {
   const trigger = triggerRef.value?.$el
   if (trigger) focusElement(trigger)
   return invokeRowAction(props.actions, id, busy.value)

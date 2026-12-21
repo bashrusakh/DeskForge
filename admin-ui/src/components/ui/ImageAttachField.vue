@@ -62,35 +62,53 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Close, InfoFilled, Picture, WarningFilled } from '@element-plus/icons-vue'
 
-const props = defineProps({
-  modelValue: { type: String, default: '' },
-  inputId: { type: String, default: '' },
-  required: { type: Boolean, default: false },
-  invalid: { type: Boolean, default: false },
-  describedBy: { type: String, default: '' },
-  noteText: { type: String, default: '' },
-  fileButtonLabel: { type: String, default: '' },
-  linkPlaceholder: { type: String, default: '' },
-  clearLabel: { type: String, default: '' },
-  previewEmptyLabel: { type: String, default: '' },
+const props = withDefaults(defineProps<{
+  modelValue?: string
+  inputId?: string
+  required?: boolean
+  invalid?: boolean
+  describedBy?: string
+  noteText?: string
+  fileButtonLabel?: string
+  linkPlaceholder?: string
+  clearLabel?: string
+  previewEmptyLabel?: string
   // Explicit unavailable state for a preview URL that failed to load (404 or
   // otherwise unreachable): a warning message, never a validation error —
   // the field is optional and the file may only be temporarily unreachable.
-  unavailableLabel: { type: String, default: '' },
-  unavailableDetails: { type: String, default: '' },
+  unavailableLabel?: string
+  unavailableDetails?: string
   // Allowed-range hover text (variants/limits). Required format lives in the
   // permanent note below the input; mechanics live in the section note.
-  rangeHint: { type: String, default: '' },
+  rangeHint?: string
   // Upload submission stays in the owning view: the file flows back through
   // this handler into the existing guard/inline-error pipeline untouched.
-  uploadRequest: { type: Function, default: () => {} },
+  uploadRequest?: Function
+}>(), {
+  modelValue: '',
+  inputId: '',
+  required: false,
+  invalid: false,
+  describedBy: '',
+  noteText: '',
+  fileButtonLabel: '',
+  linkPlaceholder: '',
+  clearLabel: '',
+  previewEmptyLabel: '',
+  unavailableLabel: '',
+  unavailableDetails: '',
+  rangeHint: '',
+  uploadRequest: () => {},
 })
 
-const emit = defineEmits(['update:modelValue', 'input'])
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  input: [value: string]
+}>()
 
 // Preview failed-state flag, declared before the computed below that reads it:
 // it is a local ref, not a prop (props.previewFailed was always undefined),
@@ -114,11 +132,11 @@ const clear = () => {
   // field-level upload error in the owning view.
   emit('input', '')
 }
-const onInputValue = (value) => {
+const onInputValue = (value: string) => {
   previewFailed.value = false
   emit('update:modelValue', value)
 }
-const onInputEvent = (value) => {
+const onInputEvent = (value: string) => {
   emit('input', value)
 }
 </script>

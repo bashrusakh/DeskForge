@@ -13,18 +13,12 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { FolderOpened } from '@element-plus/icons-vue'
 
-  defineProps({
-    title: {
-      type: String,
-      default: 'Nothing here yet',
-    },
-    description: {
-      type: String,
-      default: '',
-    },
+  withDefaults(defineProps<{ title?: string, description?: string }>(), {
+    title: 'Nothing here yet',
+    description: '',
   })
 </script>
 

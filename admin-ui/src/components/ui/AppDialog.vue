@@ -36,74 +36,46 @@
   </el-dialog>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { T } from '@/utils/i18n'
 import { focusElement, focusableWithin, isFocusable } from '@/utils/focus.ts'
 
-const props = defineProps({
-  modelValue: {
-    type: Boolean,
-    required: true,
-  },
-  title: {
-    type: String,
-    default: '',
-  },
-  width: {
-    type: [String, Number],
-    default: '600',
-  },
-  danger: {
-    type: Boolean,
-    default: false,
-  },
-  loading: {
-    type: Boolean,
-    default: false,
-  },
-  confirmText: {
-    type: String,
-    default: undefined,
-  },
-  cancelText: {
-    type: String,
-    default: undefined,
-  },
-  showConfirm: {
-    type: Boolean,
-    default: true,
-  },
-  hideFooter: {
-    type: Boolean,
-    default: false,
-  },
-  closeOnClickModal: {
-    type: Boolean,
-    default: false,
-  },
-  closeOnPressEscape: {
-    type: Boolean,
-    default: true,
-  },
-  showClose: {
-    type: Boolean,
-    default: true,
-  },
-  destroyOnClose: {
-    type: Boolean,
-    default: false,
-  },
+const props = withDefaults(defineProps<{
+  modelValue: boolean
+  title?: string
+  width?: string | number
+  danger?: boolean
+  loading?: boolean
+  confirmText?: string
+  cancelText?: string
+  showConfirm?: boolean
+  hideFooter?: boolean
+  closeOnClickModal?: boolean
+  closeOnPressEscape?: boolean
+  showClose?: boolean
+  destroyOnClose?: boolean
+}>(), {
+  title: '',
+  width: '600',
+  danger: false,
+  loading: false,
+  showConfirm: true,
+  hideFooter: false,
+  closeOnClickModal: false,
+  closeOnPressEscape: true,
+  showClose: true,
+  destroyOnClose: false,
 })
 
-const emit = defineEmits([
-  'update:modelValue',
-  'confirm',
-  'open',
-  'close',
-])
+const emit = defineEmits<{
+  'update:modelValue': [value: boolean]
+  confirm: []
+  open: []
+  close: []
+}>()
 
-const bodyRef = ref(null)
+const bodyRef = ref<HTMLElement | null>(null)
 const dialogOpen = ref(props.modelValue)
 let focusCheck = 0
 let alive = true
@@ -119,22 +91,22 @@ const onDialogClose = () => {
 
 // Element Plus traps focus on .el-dialog, but a focused control that becomes
 // disabled or removed drops focus to <body> without a related target.
-const dialogContainer = () => bodyRef.value?.closest('.el-dialog') || null
-const overlayOf = el => el?.closest?.('.el-overlay') || null
-const anotherLayerFocused = (container, active) => {
-  if (active?.closest?.('.el-popper') && !container.contains(active)) return true
+const dialogContainer = (): Element | null => bodyRef.value?.closest('.el-dialog') || null
+const overlayOf = (el?: Element | null): Element | null => el?.closest('.el-overlay') || null
+const anotherLayerFocused = (container: Element, active: Element | null): boolean => {
+  if (active?.closest('.el-popper') && !container.contains(active)) return true
   const activeOverlay = overlayOf(active)
   return !!activeOverlay && activeOverlay !== overlayOf(container)
 }
-const firstDialogControl = container => {
-  const footer = container.querySelector('.el-dialog__footer')
-  const header = container.querySelector('.el-dialog__header')
+const firstDialogControl = (container: Element) => {
+  const footer = container.querySelector<HTMLElement>('.el-dialog__footer')
+  const header = container.querySelector<HTMLElement>('.el-dialog__header')
   return (bodyRef.value && focusableWithin(bodyRef.value)[0]) ||
     (footer && focusableWithin(footer)[0]) ||
     (header && focusableWithin(header)[0]) ||
     null
 }
-const focusInsideDialog = (container, preferControl) => {
+const focusInsideDialog = (container: Element | null, preferControl: boolean) => {
   if (!container || !dialogOpen.value) return
   const active = document.activeElement
   if (anotherLayerFocused(container, active)) return
@@ -156,15 +128,15 @@ const scheduleFocusCheck = (preferControl = false) => {
     focusInsideDialog(dialogContainer(), preferControl)
   })
 }
-const onDialogFocusOut = event => {
+const onDialogFocusOut = (event: FocusEvent) => {
   if (!dialogOpen.value) return
   const container = dialogContainer()
   if (!container) return
   const next = event.relatedTarget
-  if (next && container.contains(next)) return
+  if (next instanceof Node && container.contains(next)) return
   scheduleFocusCheck(false)
 }
-const onDialogKeydown = event => {
+const onDialogKeydown = (event: KeyboardEvent) => {
   if (!dialogOpen.value || event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return
   const container = dialogContainer()
   if (!container) return
@@ -196,7 +168,7 @@ const onDialogKeydown = event => {
     first.focus()
   }
 }
-watch(() => props.loading, loading => {
+watch(() => props.loading, (loading: boolean) => {
   if (!dialogOpen.value) return
   scheduleFocusCheck(!loading)
 }, { flush: 'post' })
@@ -205,7 +177,8 @@ watch(dialogOpen, open => {
   // Element returns focus to the trigger on close. If that trigger is disabled
   // or removed, release the hidden container so parent panels can restore focus.
   const container = dialogContainer()
-  if (container && container.contains(document.activeElement)) document.activeElement.blur()
+  const active = document.activeElement
+  if (container && active && container.contains(active) && 'blur' in active && typeof active.blur === 'function') active.blur()
 }, { flush: 'post' })
 </script>
 
