@@ -304,6 +304,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-bun-admin-
       - run: bun install --frozen-lockfile --ignore-scripts
+      - name: API client package checks
+        working-directory: packages/api-client
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run check
+          bun run typecheck
+          bun run test
       - run: bun run build
       - name: Cache browser smoke test pip packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -321,13 +328,6 @@ jobs:
           bun .github/scripts/check-bun-lock.mjs admin-ui
           bun .github/scripts/check-bun-lock.mjs api/swagger-ui
           bun .github/scripts/check-bun-lock.mjs packages/api-client
-      - name: API client package checks
-        working-directory: packages/api-client
-        run: |
-          bun install --frozen-lockfile --ignore-scripts
-          bun run check
-          bun run typecheck
-          bun run test
       # Compare against the actual PR base, only when Admin UI presentation can change.
       - name: Prepare Admin UI visual baseline
         id: visual-base
