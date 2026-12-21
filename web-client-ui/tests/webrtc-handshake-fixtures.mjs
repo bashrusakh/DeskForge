@@ -1,10 +1,10 @@
 // Shared by the Node contract tests and the real Chromium peer check.
-import { createWebRtcKeyReply, WebRtcIdentityError } from '../../api/resources/web/js/src/webrtc-handshake.ts'
+import { createWebRtcKeyReply, WebRtcIdentityError, WebRtcTransportError } from '../../api/resources/web/js/src/webrtc-handshake.ts'
 import { IdPk } from '../../api/resources/web/js/src/rendezvous.ts'
 import { Message } from '../../api/resources/web/js/src/message.ts'
 import { WebRtcSession } from '../../api/resources/web/js/src/webrtc-session.ts'
 
-export { createWebRtcKeyReply, WebRtcIdentityError, WebRtcSession, Message }
+export { createWebRtcKeyReply, WebRtcIdentityError, WebRtcTransportError, WebRtcSession, Message }
 
 const bytes = value => new Uint8Array(value)
 const assert = (ok, message) => { if (!ok) throw Error(message) }

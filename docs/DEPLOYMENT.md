@@ -412,6 +412,19 @@ Enable or disable it in Server settings → General; save and apply pending
 changes. The deployment fallback is `RUSTDESK_API_APP_WEB_CLIENT` (1 or 0).
 Disabling it removes browser sessions and gateway routes; native clients remain available.
 
+When the peer offers a WebRTC answer, the browser first tries a verified direct
+path with a bounded deadline and falls back to the WSS relay when the ID server
+offers one. HBBS answers STUN on its UDP port when `STUN=Y`, which the browser
+uses for ICE (it never contacts public STUN servers). The same-origin WS gateway
+deployment has no UDP path, so no STUN server is configured there and relay
+remains the fallback. When the web client is reached through a TLS reverse proxy
+without the same-origin WS gateway marker, the derived STUN port may not answer;
+ICE then has no server-reflexive candidates and the WSS relay remains the
+fallback.
+
+Acceptance evidence, the live-peer matrix and the rollout/rollback steps are
+in [WebRTC acceptance](WEBRTC-ACCEPTANCE.md).
+
 ## Interactive API documentation
 
 Swagger is enabled by default. Administrators can enable or disable it in

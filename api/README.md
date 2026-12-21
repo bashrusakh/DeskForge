@@ -409,10 +409,15 @@ Grants are create-once and consume-once. A repeated push for the same uuid and
 target is a no-op that does not extend the TTL; a push for the same uuid with a
 different target is refused and logged, leaving the original grant. HBBR pairs
 two relay legs only when both carry the same granted uuid, consumes the grant
-on pairing, closes a direct connection without a grant, and denies a second
-pair with the same uuid. A grant expires after 30 seconds, and a first leg is
-parked for at most the grant's remaining lifetime, so a parked leg cannot
-outlive its grant.
+on pairing, and denies a second pair with the same uuid. A first leg that
+arrives before its grant is pushed waits up to 5 seconds for it, holding
+bounded handshake and session permits and relaying no traffic before
+authorization; without a grant it closes after that wait. Sustained
+unauthenticated first legs can therefore occupy those permits for up to 5
+seconds each and throttle legitimate relays within the existing connection
+caps: the wait is deliberate and bounded. A grant expires after 30 seconds, and
+a first leg is parked for at most the grant's remaining lifetime, so a parked
+leg cannot outlive its grant.
 
 HBBR cannot verify the target or subject against the legs: the stock relay
 wire carries no verifiable identifier for them, so the guid and subject-id are
@@ -928,7 +933,7 @@ Schema 297 adds audit correlation and deduplication columns to `audit_conns` and
 
 Schema 296 adds `peers.last_sysinfo_at`, the unix seconds of the last accepted `/api/sysinfo` inventory report; it is a column addition only with no data transform, and the 295 projection below is not rerun by it.
 
-Schema 295 derives the peer GUID projection from HBBS registrations and records each row's match/assignment state; it runs once, only on the upgrade that crosses 295, after AutoMigrate and before the version row is recorded, requires HBBS to be reachable when peer rows exist, and never automatically merges or deletes ambiguous rows. HBBS paging is not a snapshot: the reported total is compared across pages and a change aborts the migration retryably, but a concurrent delete+insert with an unchanged total can still shift a window; affected rows are only quarantined, never falsely matched. `assignment_state` is 0 = none (no assigned user), 1 = unverified legacy assignment (not a permission), 2 = verified (only an explicit authoritative action sets it). Unverified assignments are not permissions: ACL must also require a matched registration (`guid` non-NULL, `match_state` matched) before considering any assignment state, so a quarantined row is denied regardless. The admin peer list accepts `match_state` and `assignment_state` filters for reviewing affected rows; the pre-ACL activation review is a later gated stage. After startup the projection is synchronized from HBBS every 10 seconds, so the
+Schema 295 derives the peer GUID projection from HBBS registrations and records each row's match/assignment state. It runs once: the schema migration records a pending marker in `data_migrations` whenever an install crosses 295, without contacting HBBS (so `config-init`/`prepare-native` succeeds before HBBS starts). The API startup gate then waits for HBBS with a bounded timeout, applies the projection when peer rows exist, and records completion in the same transaction before serving; an empty peer table completes trivially. A projection that cannot complete stops API startup and keeps the pending marker, so the next start retries it; an install that crossed 295 under the old versioned preflight is never rerun (its completion is recorded without contacting HBBS), while a pending projection left by a failed startup gate is retried on the next start. It never automatically merges or deletes ambiguous rows. HBBS paging is not a snapshot: the reported total is compared across pages and a change aborts the migration retryably, but a concurrent delete+insert with an unchanged total can still shift a window; affected rows are only quarantined, never falsely matched. `assignment_state` is 0 = none (no assigned user), 1 = unverified legacy assignment (not a permission), 2 = verified (only an explicit authoritative action sets it). Unverified assignments are not permissions: ACL must also require a matched registration (`guid` non-NULL, `match_state` matched) before considering any assignment state, so a quarantined row is denied regardless. The admin peer list accepts `match_state` and `assignment_state` filters for reviewing affected rows; the pre-ACL activation review is a later gated stage. After startup the projection is synchronized from HBBS every 10 seconds, so the
 Migration 292 adds the derived HBBS presence fields `peers.hbbs_online` and
 `peers.last_hbbs_seen` plus the singleton `presence_snapshots` table
 (`synced_at`); it is an addition only with no data transform, and old rows stay
