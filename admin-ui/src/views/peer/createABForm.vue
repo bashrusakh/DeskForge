@@ -70,7 +70,7 @@
   import { loadAllUsers } from '@/global'
   import { onMounted, ref } from 'vue'
   import { useRepositories as useABRepositories } from '@/views/address_book'
-  import { batchCreate } from '@/api/address_book'
+  import { addressBookBatchCreate as batchCreate } from '@/api/client'
   import { ElMessage } from 'element-plus'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'

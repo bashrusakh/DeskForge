@@ -75,7 +75,7 @@
 
 <script setup>
   import { onMounted, reactive, watch, ref, onActivated, computed } from 'vue'
-  import { list, create, update, remove } from '@/api/device_group'
+  import { deviceGroupList as list, deviceGroupCreate as create, deviceGroupUpdate as update, deviceGroupRemove as remove } from '@/api/client'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { useBulkRemove } from '@/composables/useBulkRemove'

@@ -25,7 +25,7 @@
 
 <script setup>
   import { ref, onMounted } from 'vue'
-  import { info, confirm, bindConfirm } from '@/api/oauth'
+  import { oauthInfo as info, oauthBindConfirm as bindConfirm } from '@/api/client'
   import { useRoute, useRouter } from 'vue-router'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'

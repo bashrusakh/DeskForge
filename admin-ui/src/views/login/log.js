@@ -1,11 +1,10 @@
 import { reactive, ref } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
-import { list as admin_fetchPeers } from '@/api/peer'
-import { list as my_fetchPeers } from '@/api/my/peer'
+import { peerList as admin_fetchPeers, myPeerList as my_fetchPeers } from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
-import { batchDelete as admin_batchDelete, list as admin_list, remove as admin_remove } from '@/api/login_log'
-import { batchDelete as my_batchDelete, list as my_list, remove as my_remove } from '@/api/my/login_log'
+import { loginLogBatchDelete as admin_batchDelete, loginLogList as admin_list, loginLogRemove as admin_remove } from '@/api/client'
+import { myLoginLogBatchDelete as my_batchDelete, myLoginLogList as my_list, myLoginLogRemove as my_remove } from '@/api/client'
 import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { useBatchRemove } from '@/composables/useBatchRemove'
 
@@ -23,16 +22,16 @@ export function useRepositories (api_type = 'my') {
     page: 1,
     page_size: 10,
     sort_by: 'created_at', sort_order: 'desc',
-    is_my: 0,
     user_id: null,
   })
 
   const getList = createLatestListLoader(listQuery, listRes, apis[api_type].list, async rows => {
     const uuids = [...new Set(rows.filter(item => item.uuid && item.client === 'client' && !item.device_id).map(item => item.uuid))]
     if (!uuids.length) return rows
-    const peers = await apis[api_type].fetchPeers({ uuids }).catch(() => false)
-    const peerRows = peers?.data?.list
-    if (!Array.isArray(peerRows)) return rows
+    // The peer list binds uuids as one exact device UUID, so query each UUID.
+    const peers = await Promise.all(uuids.map(uuid => apis[api_type].fetchPeers({ uuids: uuid }).catch(() => false)))
+    const peerRows = peers.flatMap(res => Array.isArray(res?.data?.list) ? res.data.list : [])
+    if (!peerRows.length) return rows
     return rows.map(item => ({ ...item, peer: peerRows.find(peer => peer.uuid === item.uuid) }))
   })
   const handlerQuery = () => {

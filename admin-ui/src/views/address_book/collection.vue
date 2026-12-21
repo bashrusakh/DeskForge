@@ -103,7 +103,7 @@
   import Rule from '@/views/address_book/rule.vue'
   import { loadAllUsers } from '@/global'
   import { useBulkRemove } from '@/composables/useBulkRemove'
-  import { remove as apiRemove } from '@/api/address_book_collection'
+  import { addressBookCollectionRemove as apiRemove } from '@/api/client'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'

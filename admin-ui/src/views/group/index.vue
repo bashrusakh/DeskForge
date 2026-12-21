@@ -88,7 +88,7 @@
 
 <script setup>
   import { onMounted, reactive, watch, ref, onActivated, computed } from 'vue'
-  import { list, create, update, detail, remove } from '@/api/group'
+  import { groupList as list, groupCreate as create, groupUpdate as update, groupDetail as detail, groupRemove as remove } from '@/api/client'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import PageHeader from '@/components/ui/PageHeader.vue'

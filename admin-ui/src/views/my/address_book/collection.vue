@@ -88,7 +88,7 @@
   import { onActivated, onMounted, watch } from 'vue'
   import Rule from '@/views/address_book/rule.vue'
   import { useBulkRemove } from '@/composables/useBulkRemove'
-  import { remove as apiRemove } from '@/api/my/address_book_collection'
+  import { myAddressBookCollectionRemove as apiRemove } from '@/api/client'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'

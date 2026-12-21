@@ -252,7 +252,16 @@
 
 <script setup>
 import { ref, onMounted, reactive, computed, nextTick } from 'vue'
-import * as api from '@/api/github_build_config'
+import {
+  githubBuildConfigGet,
+  githubBuildConfigSave,
+  githubBuildWorkflowTags,
+  githubBuildApproveWorkflowRef,
+  githubBuildGenerateKey,
+  githubBuildTest,
+  githubBuildSyncSecret,
+  githubBuildDispatchTest,
+} from '@/api/client'
 import { T } from '@/utils/i18n'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
@@ -353,7 +362,7 @@ async function load () {
   info.workflow_ref_status = 'approval-required'
   let configLoaded = false
   try {
-    const res = await api.get()
+    const res = await githubBuildConfigGet()
     const d = res.data || res
     form.repo = d.repo || ''
     savedRepo.value = form.repo
@@ -363,7 +372,7 @@ async function load () {
     applyApprovalState(d)
     configLoaded = true
 
-    const tagsRes = await api.getWorkflowTags()
+    const tagsRes = await githubBuildWorkflowTags()
     const tagsData = tagsRes.data || tagsRes
     workflowTags.value = Array.isArray(tagsData.tags)
       ? tagsData.tags.filter(option => option && typeof option.tag === 'string' && typeof option.label === 'string')
@@ -419,7 +428,7 @@ async function onApproveWorkflowRef () {
   approving.value = true
   approvalError.value = ''
   try {
-    const res = await api.approveWorkflowRef(selectedWorkflowTag.value)
+    const res = await githubBuildApproveWorkflowRef(selectedWorkflowTag.value)
     const d = res.data || res
     applyApprovalState(d)
     selectCurrentWorkflowTag()
@@ -460,7 +469,7 @@ async function onSave () {
     if (!await validateRepository()) return
     saveError.value = ''
     saveStatus.value = T('GithubBuildSaveSaving')
-    await api.save({
+    await githubBuildConfigSave({
       repo: form.repo.trim(),
       token: form.token,
       payload_key: form.payload_key,
@@ -507,7 +516,7 @@ async function onGenerate () {
   generateError.value = ''
   generatedKeyStatus.value = ''
   try {
-    const res = await api.generateKey()
+    const res = await githubBuildGenerateKey()
     const d = res.data || res
     generatedKey.value = d.payload_key
     info.has_payload_key = true
@@ -536,7 +545,7 @@ async function onSyncSecret () {
   syncing.value = true
   syncResult.value = null
   try {
-    const res = await api.syncSecret()
+    const res = await githubBuildSyncSecret()
     syncResult.value = res.data || res
   } catch (e) {
     syncResult.value = { ok: false, message: extractApiError(e, 'GithubBuildSaveError') }
@@ -550,7 +559,7 @@ async function onTest () {
   testing.value = true
   testResult.value = null
   try {
-    const res = await api.test()
+    const res = await githubBuildTest()
     testResult.value = res.data || res
   } catch (e) {
     testResult.value = { ok: false, message: extractApiError(e, 'GithubBuildSaveError') }
@@ -566,7 +575,7 @@ async function onDispatchTest () {
   dispatching.value = true
   dispatchResult.value = null
   try {
-    const res = await api.dispatchTest()
+    const res = await githubBuildDispatchTest()
     dispatchResult.value = res.data || res
   } catch (e) {
     dispatchResult.value = { message: extractApiError(e, 'GithubBuildSaveError') }

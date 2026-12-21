@@ -73,7 +73,6 @@
   import { useRepositories } from '@/views/login/log.js'
   import { T } from '@/utils/i18n'
 import { historyRangeField } from '@/utils/historyRange.mjs'
-  import { list } from '@/api/peer'
   import { downBlob, jsonToCsv } from '@/utils/file'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'

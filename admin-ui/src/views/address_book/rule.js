@@ -1,9 +1,8 @@
 import { computed, reactive, ref } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
-import { list as admin_list, create as admin_create, update as admin_update, remove as admin_remove } from '@/api/address_book_collection_rule'
-import { list as my_list, create as my_create, update as my_update, remove as my_remove } from '@/api/my/address_book_collection_rule'
-import { groupUsers as admin_groupUsers } from '@/api/user'
-import { groupUsers as my_groupUsers } from '@/api/my/user'
+import { addressBookCollectionRuleList as admin_list, addressBookCollectionRuleCreate as admin_create, addressBookCollectionRuleUpdate as admin_update, addressBookCollectionRuleRemove as admin_remove } from '@/api/client'
+import { myAddressBookCollectionRuleList as my_list, myAddressBookCollectionRuleCreate as my_create, myAddressBookCollectionRuleUpdate as my_update, myAddressBookCollectionRuleRemove as my_remove } from '@/api/client'
+import { userGroupUsers as admin_groupUsers, myGroupUsers as my_groupUsers } from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
 

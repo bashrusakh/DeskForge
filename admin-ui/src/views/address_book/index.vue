@@ -160,7 +160,7 @@
   import { connectByClient } from '@/utils/peer'
   import { useAppStore } from '@/store/app'
   import { useBulkRemove } from '@/composables/useBulkRemove'
-  import { remove as apiRemove } from '@/api/address_book'
+  import { addressBookRemove as apiRemove } from '@/api/client'
   import PlatformIcons from '@/components/icons/platform.vue'
   import { loadAllUsers } from '@/global'
   import PageHeader from '@/components/ui/PageHeader.vue'

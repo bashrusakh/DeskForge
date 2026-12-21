@@ -42,7 +42,7 @@
   import { T } from '@/utils/i18n'
   import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
   import { getV2ShareUrl } from '@/utils/webclient'
-  import { shareByWebClient } from '@/api/address_book'
+  import { addressBookShareByWebClient as shareByWebClient } from '@/api/client'
   import { CopyDocument } from '@element-plus/icons-vue'
   import { handleClipboard } from '@/utils/clipboard'
   import { sharePasswordRequired, confirmedShareToken } from './shareValidation.mjs'

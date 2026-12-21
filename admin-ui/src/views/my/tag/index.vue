@@ -102,7 +102,7 @@
   import { useRepositories } from '@/views/tag'
   import { T } from '@/utils/i18n'
   import { useBulkRemove } from '@/composables/useBulkRemove'
-  import { remove as apiRemove } from '@/api/my/tag'
+  import { myTagRemove as apiRemove } from '@/api/client'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'

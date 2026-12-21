@@ -33,7 +33,7 @@
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import InfoHint from '@/components/ui/InfoHint.vue'
-  import { sendCmd } from '@/api/rustdesk'
+  import { rustdeskSendCmd as sendCmd } from '@/api/client'
   import { ID_TARGET } from './options'
   import { createRuntimeToggle, runtimeToggleState } from './runtimeToggle.mjs'
   import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'

@@ -27,7 +27,7 @@
 <script>
 import { defineComponent, nextTick, ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { all as fetchAllConfig } from '@/api/config'
+import { allConfig as fetchAllConfig } from '@/api/client'
 import { T } from '@/utils/i18n'
 import { handleClipboard } from '@/utils/clipboard'
 import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
@@ -52,7 +52,7 @@ export default defineComponent({
         if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid configuration response')
         cfg.value = res.data
       } catch (e) {
-        // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
+        // Bounded diagnostic: a raw request error can carry the api-token.
         console.error('Failed to load server config:', e?.message || String(e))
         cfg.value = {}
         error.value = true

@@ -103,8 +103,7 @@
 
 <script>
 import { computed, defineComponent, onMounted, reactive, ref } from 'vue'
-import { stats as fetchStats } from '@/api/dashboard'
-import { list as fetchLoginLogs } from '@/api/login_log'
+import { dashboardStats as fetchStats, loginLogList as fetchLoginLogs } from '@/api/client'
 import { Connection, Refresh } from '@element-plus/icons-vue'
 import { loadAllUsers } from '@/global'
 import { T } from '@/utils/i18n'

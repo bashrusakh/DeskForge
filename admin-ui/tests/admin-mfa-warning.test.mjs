@@ -14,7 +14,7 @@ const setup = (roles, response) => {
     computed: getter => ({ get value() { return getter() } }),
     ref: value => ({ value }),
     useUserStore: () => user,
-    request: async config => { calls.push(config); return response() },
+    userMfaStatus: async options => { calls.push(options); return response() },
     watch: (_, fn) => { callback = fn },
   }
   const state = vm.runInNewContext(script + '\n;({ adminId, status, loadError, showWarning })', ctx)
@@ -35,7 +35,6 @@ test('admin warning distinguishes policy, account enrollment and encryption key'
     assert.equal(s.showWarning.value, expected)
     assert.equal(s.loadError.value, false)
     assert.equal(s.calls.length, 1)
-    assert.equal(s.calls[0].url, '/user/2fa')
     assert.equal(s.calls[0].skipAuthRedirect, true)
     assert.equal(s.calls[0].skipErrorMessage, true)
   }

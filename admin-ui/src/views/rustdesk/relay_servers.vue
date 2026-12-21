@@ -24,7 +24,7 @@
   import { T } from '@/utils/i18n'
   import InfoHint from '@/components/ui/InfoHint.vue'
   import { nextTick, reactive, ref, watch } from 'vue'
-  import { sendCmd } from '@/api/rustdesk'
+  import { rustdeskSendCmd as sendCmd } from '@/api/client'
   import { ElMessage } from 'element-plus'
   import { ID_TARGET } from '@/views/rustdesk/options'
   import { parseRelayConfig, relayOption } from './relayConfig.mjs'

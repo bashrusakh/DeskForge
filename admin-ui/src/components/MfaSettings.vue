@@ -46,7 +46,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { T } from '@/utils/i18n'
-import request from '@/utils/request'
+import { userMfaStatus, userMfaSetup, userMfaEnable, userMfaRecovery, userMfaDisable } from '@/api/client'
 import { removeToken, removeCode } from '@/utils/auth'
 import PageSection from '@/components/ui/PageSection.vue'
 
@@ -70,9 +70,8 @@ const beforeUnload = event => {
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
-const post = (path, data = {}) => request({ url: '/user/2fa/' + path, method: 'post', data })
 onMounted(async () => {
-  const res = await request({ url: '/user/2fa', method: 'get' }).catch(() => null)
+  const res = await userMfaStatus().catch(() => null)
   status.value = res?.data ?? null
 })
 
@@ -84,7 +83,7 @@ const setup = async () => {
   if (busy.value) return
   busy.value = true
   try {
-    enrollment.value = (await post('setup')).data
+    enrollment.value = (await userMfaSetup()).data
     code.value = ''
     enrollDialog.value = true
   } catch (_) {
@@ -97,7 +96,7 @@ const enable = async () => {
   if (busy.value || !enrollment.value) return
   busy.value = true
   try {
-    recovery.value = (await post('enable', { proof: enrollment.value.proof, code: code.value })).data.recovery_codes
+    recovery.value = (await userMfaEnable({ proof: enrollment.value.proof, code: code.value })).data.recovery_codes
     enrollDialog.value = false
     clearEnrollment()
     recoveryDialog.value = true
@@ -111,11 +110,11 @@ const regenerate = async () => {
   if (busy.value) return
   busy.value = true
   try {
-    recovery.value = (await post('recovery')).data.recovery_codes
+    recovery.value = (await userMfaRecovery()).data.recovery_codes
     regenerateDialog.value = false
     recoveryDialog.value = true
   } catch (_) {
-    // The request interceptor displays the server error.
+    // The admin client displays the server error.
   } finally {
     busy.value = false
   }
@@ -132,7 +131,7 @@ const disable = async () => {
   if (busy.value) return
   busy.value = true
   try {
-    await post('disable')
+    await userMfaDisable()
     signOut()
   } catch (_) {
     code.value = ''

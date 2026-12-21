@@ -132,7 +132,7 @@
 
 <script setup>
   import { onMounted, reactive, watch, ref, onActivated } from 'vue'
-  import { list, create, update, detail, remove } from '@/api/oauth'
+  import { oauthList as list, oauthCreate as create, oauthUpdate as update, oauthRemove as remove } from '@/api/client'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { handleClipboard } from '@/utils/clipboard'

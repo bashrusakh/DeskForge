@@ -45,7 +45,7 @@
   import { T } from '@/utils/i18n'
   import InfoHint from '@/components/ui/InfoHint.vue'
   import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-  import { sendCmd } from '@/api/rustdesk'
+  import { rustdeskSendCmd as sendCmd } from '@/api/client'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import DataTable from '@/components/ui/DataTable.vue'
   import { getColumnProps } from '@/components/ui/dataTableColumns.mjs'

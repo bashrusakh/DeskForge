@@ -1,9 +1,9 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
-import { current, login, logout as logoutRequest } from '@/api/user'
+import { currentUser as current, userLogin as login, userLogout as logoutRequest } from '@/api/client'
 import { getToken, setToken, removeToken, setCode, removeCode } from '@/utils/auth'
 import { useRouteStore } from '@/store/router'
 import { useAppStore } from '@/store/app'
-import { oidcAuth, oidcQuery, verifyMFA } from '@/api/login'
+import { oidcAuth, oidcQuery, verifyMFA } from '@/api/client'
 
 let pendingLogout = null
 

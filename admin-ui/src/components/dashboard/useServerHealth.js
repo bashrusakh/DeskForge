@@ -1,5 +1,5 @@
 import { reactive, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
-import { health as fetchHealth } from '@/api/dashboard'
+import { dashboardHealth as fetchHealth, isAdminApiError } from '@/api/client'
 import { knownNumber } from '@/utils/dashboardState'
 
 const REFRESH_SECONDS = 15
@@ -56,7 +56,7 @@ export function useServerHealth () {
         state.apiOnline = true
         state.databaseOnline = false
       } else if ([502, 503, 504].includes(status) ||
-        (e?.isAxiosError && !e.response && e.code !== 'ERR_CANCELED')) {
+        (isAdminApiError(e) && !e.response && e.code !== 'ERR_CANCELED')) {
         // Browser transport or upstream gateway unavailable; not proof of process death.
         state.apiOnline = false
       }

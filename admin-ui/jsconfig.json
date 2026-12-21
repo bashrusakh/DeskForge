@@ -4,6 +4,9 @@
     "paths": {
       "@/*": [
         "src/*"
+      ],
+      "@deskforge/api-client/*": [
+        "../packages/api-client/src/*"
       ]
     }
   },

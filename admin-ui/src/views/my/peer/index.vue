@@ -216,7 +216,7 @@
 <script setup>
   import { Refresh } from '@element-plus/icons-vue'
   import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
-  import { list, remove, batchRemove } from '@/api/my/peer'
+  import { myPeerList as list, myPeerRemove as remove, myPeerBatchDelete as batchRemove } from '@/api/client'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
@@ -229,7 +229,7 @@
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
   import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
-  import { batchCreateFromPeers } from '@/api/my/address_book'
+  import { myAddressBookBatchCreateFromPeers as batchCreateFromPeers } from '@/api/client'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'

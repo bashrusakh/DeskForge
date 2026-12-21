@@ -17,9 +17,14 @@ import { spawnSync } from 'node:child_process'
 import vm from 'node:vm'
 import { reactive, ref, computed, nextTick, watch } from 'vue'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
-import axios from 'axios'
 import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from '../src/views/custom-client/builderDraft.mjs'
 import { BUILDER_TABS, FIELD_TAB } from '../src/views/custom-client/builderTabs.mjs'
+
+// Mirrors src/api/client.ts isAdminApiError. The vm slices below can only see
+// globals, and client.ts itself cannot be imported here (it reads
+// import.meta.env and the pinia stores at module load).
+const isAdminApiError = error =>
+  typeof error === 'object' && error !== null && error.isAdminApiError === true
 
 const sfc = readFileSync(new URL('../src/views/custom-client/index.vue', import.meta.url), 'utf8')
 const between = (start, end) => {
@@ -179,7 +184,7 @@ function fixture(platform = 'linux') {
     serverConfigDefaults: reactive({ key: '' }),
     selectedPresetId: ref(null),
     document: { getElementById: () => null },
-    axios, console: { error: (...args) => logs.push(args) },
+    isAdminApiError, console: { error: (...args) => logs.push(args) },
     PRESET_FIELDS,
     // Overridden per test; a plain property so the vm's free-variable lookup
     // picks up the test's stub at call time.
@@ -226,7 +231,7 @@ function presetSaveFixture() {
     activeTab: ref('client'), FIELD_TAB,
     serverConfigDefaults: reactive({ key: '' }),
     document: { getElementById: () => null },
-    axios,
+    isAdminApiError,
     presetPasswordClearIntent: ref(false),
     submitting: ref(false),
     FORM_DEFAULTS,
@@ -324,12 +329,12 @@ test('without a selection Save preset keeps the blank editable new-preset prompt
 })
 
 test('the custom_preset create wrapper surfaces the bounded server message', () => {
-  const api = readFileSync(new URL('../src/api/custom_preset.js', import.meta.url), 'utf8')
-  const impl = api.match(/export function create \(data\) \{[\s\S]*?\n\}/)
-  assert.ok(impl, 'custom_preset create must exist')
-  assert.match(impl[0], /url: '\/custom_preset\/create'/)
+  const api = readFileSync(new URL('../src/api/client.ts', import.meta.url), 'utf8')
+  const impl = api.match(/export const customPresetCreate = [\s\S]*?\n\n/)
+  assert.ok(impl, 'customPresetCreate must exist in api/client.ts')
+  assert.match(impl[0], /'\/admin\/custom_preset\/create'/)
   assert.match(impl[0], /useServerErrorMessage: true/,
-    'a rejected preset save must toast the server envelope message, not the raw axios text')
+    'a rejected preset save must toast the server envelope message, not the raw HTTP text')
 })
 
 test('a rejected preset save maps pass_approve_mode/incompatible to the inline/ARIA pipeline', async () => {
@@ -355,7 +360,7 @@ test('a rejected preset save maps pass_approve_mode/incompatible to the inline/A
   }
   await ctx.api.saveCurrentAsPreset()
   assert.equal(ctx.calls.payloads.length, 1, 'the save must still send the preset payload')
-  assert.equal(ctx.logs.length, 0, 'a rejected preset save must not log the raw axios error')
+  assert.equal(ctx.logs.length, 0, 'a rejected preset save must not log the raw request error')
   assert.equal(ctx.api.serverFieldError('pass_approve_mode'), 'CustomClientPassApproveModeIncompatible')
   assert.equal(ctx.api.isFieldInvalid('pass_approve_mode'), true)
   await ctx.api.syncFieldAria()
@@ -435,7 +440,7 @@ function successFixture(platform = 'linux') {
     activeTab: ref('client'), FIELD_TAB,
     serverConfigDefaults: reactive({ key: '' }),
     document: { getElementById: () => null },
-    axios, console: { error: () => {}, warn: () => {} },
+    isAdminApiError, console: { error: () => {}, warn: () => {} },
     ElMessage: { success: () => { calls.success++ }, warning: () => {}, error: () => {} },
     create: async () => ({ data: {} }),
     submitting: ref(false),
@@ -861,14 +866,17 @@ test('submitBuild wires the bounded create-failure reporter with the snapshot', 
   assert.equal(submit.includes('console.error(e)'), false, 'submitBuild must not log the raw error object')
 })
 
-// Build a real axios 400 error whose config retains the submitted body and the
-// api-token header, the exact shape the response interceptor rejects.
-const staleCreateError = (fields) => new axios.AxiosError(
-  'Request failed with status code 400',
-  'ERR_BAD_REQUEST',
-  { data: JSON.stringify({ permanent_password: 'DUMMY_PASSWORD', key: 'DUMMY_KEY' }), headers: { 'api-token': 'DUMMY_TOKEN' } },
-  {},
-  { status: 400, data: { code: 101, data: { fields } } },
+// Build the 400 rejection shape of the admin client while retaining the
+// submitted body and the api-token header under config, so a raw-object log
+// would leak them.
+const staleCreateError = (fields) => Object.assign(
+  new Error('Request failed with status code 400'),
+  {
+    isAdminApiError: true,
+    code: 'ERR_BAD_REQUEST',
+    response: { status: 400, data: { code: 101, data: { fields } } },
+    config: { data: JSON.stringify({ permanent_password: 'DUMMY_PASSWORD', key: 'DUMMY_KEY' }), headers: { 'api-token': 'DUMMY_TOKEN' } },
+  },
 )
 const serializedLogs = (logs) => logs
   .map(args => args.map(value => {
@@ -877,7 +885,7 @@ const serializedLogs = (logs) => logs
   }).join(' '))
   .join('\n')
 
-test('a stale create response never logs the raw axios error (no secret leak)', async () => {
+test('a stale create response never logs the raw request error (no secret leak)', async () => {
   const ctx = fixture('linux')
   ctx.form.key = 'submitted-key'
   const snapshot = ctx.api.snapshotSubmittedFields()
@@ -900,12 +908,12 @@ test('a 400 field-error response for the unchanged form is handled, not logged',
 
 test('a transport/network failure is treated as interceptor-handled and not logged', async () => {
   const ctx = fixture('linux')
-  const error = new axios.AxiosError('Network Error', 'ERR_NETWORK', {}, {})
+  const error = Object.assign(new Error('Network Error'), { isAdminApiError: true, code: 'ERR_NETWORK' })
   await ctx.api.reportCreateBuildFailure(error, ctx.api.snapshotSubmittedFields())
   assert.equal(ctx.logs.length, 0, 'the interceptor already surfaced the transport failure')
 })
 
-test('an unexpected error is logged only in a bounded form without the raw axios object', async () => {
+test('an unexpected error is logged only in a bounded form without the raw error object', async () => {
   const ctx = fixture('linux')
   const error = Object.assign(new Error('kaboom'), {
     config: { data: 'DUMMY_PASSWORD', headers: { 'api-token': 'DUMMY_TOKEN' } },
@@ -919,8 +927,8 @@ test('an unexpected error is logged only in a bounded form without the raw axios
   assert.equal(rendered.includes('DUMMY_TOKEN'), false, 'the api-token must never be logged')
 })
 
-// request.js rejects a failed envelope as the raw body object (`res`), so an
-// envelope create error carries no axios markers and may have data: null: the
+// A failed envelope is rejected as the raw body object, so an
+// envelope create error carries no admin-client marker and may have data: null: the
 // controller returns {code:101,message:'OperationFailed',data:null} for an
 // expected create failure. The response interceptor has already toasted the
 // bounded message, so this must be handled and never logged as unexpected.
@@ -1266,9 +1274,9 @@ test('a picker failure reports one bounded localized message and leaves the fiel
   // Exactly one indication: the request suppresses the shared interceptor toast
   // (house style, same as getVersions) and the dialog shows the localized
   // alert — the raw server string is never toasted for this call.
-  const configApi = readFileSync(new URL('../src/api/config.js', import.meta.url), 'utf8')
-  const impl = configApi.match(/export function serverAddresses \(\) \{[\s\S]*?\n\}/)
-  assert.ok(impl, 'serverAddresses must exist in api/config.js')
+  const configApi = readFileSync(new URL('../src/api/client.ts', import.meta.url), 'utf8')
+  const impl = configApi.match(/export const serverAddresses = [\s\S]*?\n\n/)
+  assert.ok(impl, 'serverAddresses must exist in api/client.ts')
   assert.match(impl[0], /skipErrorMessage: true/)
 })
 

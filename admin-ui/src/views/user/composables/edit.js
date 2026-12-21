@@ -1,9 +1,8 @@
 import { computed, ref, onMounted, onBeforeUnmount, reactive } from 'vue'
-import { create, detail, update } from '@/api/user'
+import { userCreate as create, userDetail as detail, userUpdate as update, groupList as groups } from '@/api/client'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { getToken } from '@/utils/auth'
-import { list as groups } from '@/api/group'
 import { T } from '@/utils/i18n'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
 import { isValidAccountPassword, buildCreateAccountPayload } from './accountActions.mjs'
@@ -105,8 +104,8 @@ export function useSubmit (form, id, ready, groupsLoading, groupsFailed, markCle
     return res
   }
 
-  // On backend error the axios interceptor (utils/request.js) already
-  // shows the server's `res.message` toast and rejects the promise,
+  // On backend error the admin client already shows the server's
+  // `res.message` toast and rejects the promise,
   // turning `res` into `false` here. Returning false is enough — adding
   // another `OperationFailed` toast would duplicate the real error.
   const submitCreate = async () => {

@@ -157,7 +157,13 @@
 
 
 <script setup>
-  import { create, list, remove, sendCmd, update } from '@/api/rustdesk'
+  import {
+    rustdeskCmdCreate as create,
+    rustdeskCmdList as list,
+    rustdeskCmdRemove as remove,
+    rustdeskSendCmd as sendCmd,
+    rustdeskCmdUpdate as update,
+  } from '@/api/client'
   import { computed, nextTick, onMounted, reactive, ref } from 'vue'
   import { T } from '@/utils/i18n'
   import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'

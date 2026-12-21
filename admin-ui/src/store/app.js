@@ -3,7 +3,7 @@ import logo from '@/assets/logo.png'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import en from 'element-plus/es/locale/lang/en'
 import ruBase from 'element-plus/es/locale/lang/ru'
-import { admin, app, server } from '@/api/config'
+import { adminConfig, appConfig, serverConfig } from '@/api/client'
 import { readServerIdentity } from '@/utils/serverIdentity.mjs'
 
 const SIDEBAR_WIDTH = '240px'
@@ -130,14 +130,14 @@ export const useAppStore = defineStore('App', {
     },
     getAppConfig () {
       this.setting.appConfig.show_swagger = 0
-      return app().then(res => {
+      return appConfig().then(res => {
         this.setting.appConfig = res.data || { web_client: null, show_swagger: 0 }
       }).catch(() => {
         this.setting.appConfig = { web_client: null, show_swagger: 0 }
       })
     },
     getAdminConfig () {
-      return admin().then(res => {
+      return adminConfig().then(res => {
         this.replaceAdminTitle(res.data.title)
         this.setting.hello = res.data.hello
         this.setting.serverIdentity = readServerIdentity(res.data)
@@ -145,7 +145,7 @@ export const useAppStore = defineStore('App', {
         // Keep a previously loaded identity; only report a failure while unknown.
         const identity = this.setting?.serverIdentity
         if (identity && identity.state !== 'ready') identity.state = 'error'
-        // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
+        // Bounded diagnostic: a raw request error can carry the api-token.
         console.warn('Failed to load admin config:', err?.message || String(err))
       })
     },
@@ -154,7 +154,7 @@ export const useAppStore = defineStore('App', {
       this.setting.title = newTitle
     },
     async loadRustdeskConfig () {
-      const res = await server().catch(_ => false)
+      const res = await serverConfig().catch(_ => false)
       if (!res || !res.data) return
       this.setting.rustdeskConfig = res.data
     },

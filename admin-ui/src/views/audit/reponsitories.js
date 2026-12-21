@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
-import { list, remove, fileList, fileRemove, batchDelete, fileBatchDelete } from '@/api/audit'
+import { auditConnList as list, auditConnRemove as remove, auditFileList as fileList, auditFileRemove as fileRemove, auditConnBatchDelete as batchDelete, auditFileBatchDelete as fileBatchDelete } from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatAuditConnRow } from './auditTime.mjs'
 import { T } from '@/utils/i18n'

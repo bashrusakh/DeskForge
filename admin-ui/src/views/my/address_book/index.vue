@@ -180,7 +180,7 @@
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
   import { useBulkRemove } from '@/composables/useBulkRemove'
-  import { remove as apiRemove } from '@/api/my/address_book'
+  import { myAddressBookRemove as apiRemove } from '@/api/client'
   import PlatformIcons from '@/components/icons/platform.vue'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'

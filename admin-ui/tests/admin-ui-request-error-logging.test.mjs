@@ -1,12 +1,12 @@
 // Run with: bun test --isolate tests/*.test.mjs
 // Issue #96 regression guard: a failing admin-ui HTTP request must never print
-// the raw axios error.
+// the raw request error.
 //
-// A raw AxiosError carries `error.config`, and the shared axios request
-// interceptor attaches the session token to EVERY request as
-// `config.headers['api-token']` (src/utils/request.js). `config.data` carries
-// the request body. Printing the object therefore prints the API token and the
-// request body into devtools and into any console screenshot taken for support.
+// A raw request error can carry `error.config`, and the admin client attaches
+// the session token to EVERY request as the `api-token` header. `config.data`
+// carries the request body. Printing the object therefore prints the API token
+// and the request body into devtools and into any console screenshot taken for
+// support.
 //
 // The same holds for a JSON.parse failure: the V8 SyntaxError message quotes an
 // excerpt of the offending input, so a preset's custom_json (which can hold
@@ -14,8 +14,8 @@
 //
 // These tests drive the REAL implementations. Every audited module is read from
 // source, the relevant slice is extracted by string boundaries, evaluated in a
-// node:vm context with a stubbed console, and then called with an axios error
-// whose config carries a canary token and a canary body. Nothing here
+// node:vm context with a stubbed console, and then called with an admin error
+// whose request internals carry a canary token and a canary body. Nothing here
 // re-implements the production code path: if a site starts logging the raw
 // object again, the runtime assertions below fail.
 //
@@ -27,12 +27,11 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { ref, reactive, toRefs, nextTick } from 'vue'
-import axios from 'axios'
 import { preparePresetDraft } from '../src/views/custom-client/builderDraft.mjs'
 import { FIELD_TAB } from '../src/views/custom-client/builderTabs.mjs'
 
 // Canary secrets. These values appear nowhere else in the repository: if one of
-// them shows up in a console log, an axios error object reached the console.
+// them shows up in a console log, a raw error object reached the console.
 const LEAK_TOKEN = 'LEAK_CANARY_API_TOKEN_96'
 const LEAK_BODY = 'LEAK_CANARY_BODY_96'
 // The bounded diagnostic must still carry the useful part of the failure.
@@ -47,14 +46,23 @@ const between = (source, start, end) => {
   return source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)))
 }
 
-// A real axios error whose config retains the request body and the api-token
-// header — the exact shape the shared response interceptor rejects with.
-const axiosErrorWithSecrets = () => new axios.AxiosError(
-  BOUNDED_MESSAGE,
-  'ERR_BAD_RESPONSE',
-  { data: LEAK_BODY, headers: { 'api-token': LEAK_TOKEN } },
-  {},
-  { status: 500, data: { code: 101, message: 'OperationFailed', data: null } },
+// Mirrors src/api/client.ts isAdminApiError. The vm slices below can only see
+// globals, and client.ts itself cannot be imported here (it reads
+// import.meta.env and the pinia stores at module load).
+const isAdminApiError = error =>
+  typeof error === 'object' && error !== null && error.isAdminApiError === true
+
+// The admin HTTP layer's rejection shape, retaining under `config` the request
+// internals the raw-error guard is about: the submitted body and the api-token
+// header. A site that logs the raw object would print both canaries.
+const adminErrorWithSecrets = () => Object.assign(
+  new Error(BOUNDED_MESSAGE),
+  {
+    isAdminApiError: true,
+    code: 'ERR_BAD_RESPONSE',
+    response: { status: 500, data: { code: 101, message: 'OperationFailed', data: null } },
+    config: { data: LEAK_BODY, headers: { 'api-token': LEAK_TOKEN } },
+  },
 )
 
 // Capture every console channel so a site that logs through warn/error/info
@@ -273,7 +281,7 @@ const customClientSlices = {
 function customClientFixture (apis) {
   const { calls, console } = makeConsole()
   const context = {
-    ref, reactive, nextTick, axios,
+    ref, reactive, nextTick, isAdminApiError,
     console, calls,
     T: value => value,
     onUnmounted: () => {},
@@ -350,7 +358,7 @@ function serverHealthFixture (fetchHealth) {
   const timers = new Map()
   let timerId = 0
   const context = {
-    reactive, toRefs, console, calls, T: dashboardTranslate, fetchHealth, knownNumber,
+    reactive, toRefs, console, calls, T: dashboardTranslate, fetchHealth, knownNumber, isAdminApiError,
     onMounted: fn => { hooks.mounted = fn },
     onUnmounted: fn => { hooks.unmounted = fn },
     onActivated: fn => { hooks.activated = fn },
@@ -408,9 +416,9 @@ const appStoreSource = readSource('../src/store/app.js')
 const appStoreSlice = between(appStoreSource,
   '    getAdminConfig () {', '\n    replaceAdminTitle (newTitle) {')
 
-function appStoreFixture (admin) {
+function appStoreFixture (adminConfig) {
   const { calls, console } = makeConsole()
-  const context = { console, calls, admin }
+  const context = { console, calls, adminConfig }
   vm.createContext(context)
   vm.runInContext(
     `const __store = { ${appStoreSlice} };\n    globalThis.api = __store;`, context)
@@ -419,9 +427,9 @@ function appStoreFixture (admin) {
 
 // --- the four request paths named by issue #96 -------------------------------
 
-test('custom_build/list failure does not log the raw axios error', async () => {
+test('custom_build/list failure does not log the raw request error', async () => {
   const ctx = customClientFixture({
-    list: async () => { throw axiosErrorWithSecrets() },
+    list: async () => { throw adminErrorWithSecrets() },
     listPresets: async () => ({}),
     removePreset: async () => ({}),
     remove: async () => ({}),
@@ -433,10 +441,10 @@ test('custom_build/list failure does not log the raw axios error', async () => {
   assertNoRawErrorArgument(customClientSlices.loadBuilds, 'custom_build/list')
 })
 
-test('custom_preset/list failure does not log the raw axios error', async () => {
+test('custom_preset/list failure does not log the raw request error', async () => {
   const ctx = customClientFixture({
     list: async () => ({}),
-    listPresets: async () => { throw axiosErrorWithSecrets() },
+    listPresets: async () => { throw adminErrorWithSecrets() },
     removePreset: async () => ({}),
     remove: async () => ({}),
     fetchConfig: async () => ({}),
@@ -447,11 +455,11 @@ test('custom_preset/list failure does not log the raw axios error', async () => 
   assertNoRawErrorArgument(customClientSlices.loadPresets, 'custom_preset/list')
 })
 
-test('custom_preset/delete failure does not log the raw axios error', async () => {
+test('custom_preset/delete failure does not log the raw request error', async () => {
   const ctx = customClientFixture({
     list: async () => ({}),
     listPresets: async () => ({}),
-    removePreset: async () => { throw axiosErrorWithSecrets() },
+    removePreset: async () => { throw adminErrorWithSecrets() },
     remove: async () => ({}),
     fetchConfig: async () => ({}),
   })
@@ -461,12 +469,12 @@ test('custom_preset/delete failure does not log the raw axios error', async () =
   assertNoRawErrorArgument(customClientSlices.deletePreset, 'custom_preset/delete')
 })
 
-test('custom_build/delete failure does not log the raw axios error', async () => {
+test('custom_build/delete failure does not log the raw request error', async () => {
   const ctx = customClientFixture({
     list: async () => ({}),
     listPresets: async () => ({}),
     removePreset: async () => ({}),
-    remove: async () => { throw axiosErrorWithSecrets() },
+    remove: async () => { throw adminErrorWithSecrets() },
     fetchConfig: async () => ({}),
   })
   await ctx.api.deleteBuild({ id: 9 })
@@ -568,13 +576,13 @@ test('a malformed preset custom_json is diagnosed without the input-derived mess
 
 // --- the remaining audited request failures ----------------------------------
 
-test('the custom-client config load failure does not log the raw axios error', async () => {
+test('the custom-client config load failure does not log the raw request error', async () => {
   const ctx = customClientFixture({
     list: async () => ({}),
     listPresets: async () => ({}),
     removePreset: async () => ({}),
     remove: async () => ({}),
-    fetchConfig: async () => { throw axiosErrorWithSecrets() },
+    fetchConfig: async () => { throw adminErrorWithSecrets() },
   })
   await ctx.api.loadConfig()
   assertNoRequestSecretsLogged(ctx.calls, 'config/all')
@@ -582,8 +590,8 @@ test('the custom-client config load failure does not log the raw axios error', a
   assertNoRawErrorArgument(customClientSlices.loadConfig, 'config/all')
 })
 
-test('the server-health poll failure does not log the raw axios error', async () => {
-  const ctx = serverHealthFixture(async () => { throw axiosErrorWithSecrets() })
+test('the server-health poll failure does not log the raw request error', async () => {
+  const ctx = serverHealthFixture(async () => { throw adminErrorWithSecrets() })
   await ctx.api.load()
   assertNoRequestSecretsLogged(ctx.calls, 'dashboard/health')
   assertBoundedDiagnosticLogged(ctx.calls, 'dashboard/health')
@@ -595,7 +603,7 @@ test('server health preserves measured zero, clears a failed snapshot, and preve
   let finish
   const ctx = serverHealthFixture(() => {
     calls++
-    if (calls > 1) return Promise.reject(axiosErrorWithSecrets())
+    if (calls > 1) return Promise.reject(adminErrorWithSecrets())
     return new Promise(resolve => { finish = resolve })
   })
   const pending = ctx.api.load()
@@ -689,7 +697,9 @@ test('health distinguishes API gateway failure, auth database failure and unknow
   await api.load()
   assert.equal(api.apiOnline.value, true)
   assert.equal(api.databaseOnline.value, true)
-  const httpError = (status, data) => new axios.AxiosError('HTTP failure', 'ERR_BAD_RESPONSE', {}, {}, { status, data })
+  const httpError = (status, data) => Object.assign(new Error('HTTP failure'), {
+    isAdminApiError: true, code: 'ERR_BAD_RESPONSE', response: { status, data },
+  })
   for (const status of [502, 503, 504]) {
     failure = httpError(status, '<html>gateway unavailable</html>')
     await api.load()
@@ -698,7 +708,7 @@ test('health distinguishes API gateway failure, auth database failure and unknow
     assert.equal(api.idOnline.value, null)
     assert.equal(api.relayOnline.value, null)
   }
-  failure = new axios.AxiosError('Network Error', 'ERR_NETWORK')
+  failure = Object.assign(new Error('Network Error'), { isAdminApiError: true, code: 'ERR_NETWORK' })
   await api.load()
   assert.equal(api.apiOnline.value, false)
   failure = httpError(503, { code: 503, message: 'AuthDatabaseUnavailable', data: null })
@@ -707,7 +717,7 @@ test('health distinguishes API gateway failure, auth database failure and unknow
   assert.equal(api.databaseOnline.value, false)
   assert.equal(api.idOnline.value, null)
   assert.equal(api.error.value, true)
-  for (const err of [httpError(401, {}), httpError(403, {}), httpError(500, {}), new axios.AxiosError('canceled', 'ERR_CANCELED')]) {
+  for (const err of [httpError(401, {}), httpError(403, {}), httpError(500, {}), Object.assign(new Error('canceled'), { isAdminApiError: true, code: 'ERR_CANCELED' })]) {
     failure = err
     await api.load()
     assert.equal(api.apiOnline.value, null)
@@ -755,9 +765,9 @@ test('dashboard health starts one timer, stops on deactivation and resumes on ac
   assert.equal(ctx.timers.size, 0)
 })
 
-test('the dashboard load failure does not log the raw axios error', async () => {
+test('the dashboard load failure does not log the raw request error', async () => {
   const ctx = dashboardFixture(
-    async () => { throw axiosErrorWithSecrets() },
+    async () => { throw adminErrorWithSecrets() },
     async () => ({}),
   )
   await ctx.api.loadStats()
@@ -772,7 +782,7 @@ test('dashboard history failure is independent and does not log secrets', async 
   const ctx = dashboardFixture(async () => ({ code: 0, data: {
     online_ids: null, registered_ids: null, online_peers: 0, total_peers: 0,
     total_users: 0, total_groups: 0, recent_logins: 0, total_logins: 0,
-  } }), async () => { throw axiosErrorWithSecrets() })
+  } }), async () => { throw adminErrorWithSecrets() })
   await Promise.all([ctx.api.loadStats(), ctx.api.loadLogs()])
   assert.equal(ctx.statsSnapshot.data.total_users, 0)
   assert.equal(ctx.statsSnapshot.error, false)
@@ -783,8 +793,8 @@ test('dashboard history failure is independent and does not log secrets', async 
   assertNoRawErrorArgument(dashboardSnapshotsSource, 'dashboard/login_log')
 })
 
-test('the server-config load failure does not log the raw axios error', async () => {
-  const ctx = serverConfigFixture(async () => { throw axiosErrorWithSecrets() })
+test('the server-config load failure does not log the raw request error', async () => {
+  const ctx = serverConfigFixture(async () => { throw adminErrorWithSecrets() })
   await ctx.api.loadData()
   assert.equal(ctx.api.error.value, true)
   assert.equal(ctx.api.loading.value, false)
@@ -816,7 +826,7 @@ test('server-config retains accepted values while refreshing and prevents overla
   assert.equal(loading.value, false)
 
   const failed = loadData()
-  requests[2].reject(axiosErrorWithSecrets())
+  requests[2].reject(adminErrorWithSecrets())
   await failed
   assert.equal(error.value, true)
   assert.equal(loading.value, false)
@@ -832,8 +842,8 @@ test('server-config retains accepted values while refreshing and prevents overla
   assert.equal(loading.value, false)
 })
 
-test('the admin-config store load failure does not log the raw axios error', async () => {
-  const ctx = appStoreFixture(async () => { throw axiosErrorWithSecrets() })
+test('the admin-config store load failure does not log the raw request error', async () => {
+  const ctx = appStoreFixture(async () => { throw adminErrorWithSecrets() })
   await ctx.api.getAdminConfig()
   assertNoRequestSecretsLogged(ctx.calls, 'config/admin')
   assertBoundedDiagnosticLogged(ctx.calls, 'config/admin')
@@ -894,7 +904,7 @@ test('a superseded request is not logged at all', async () => {
   // generation logs, so two overlapping loads produce exactly one bounded
   // diagnostic, not two.
   const ctx = customClientFixture({
-    list: async () => { throw axiosErrorWithSecrets() },
+    list: async () => { throw adminErrorWithSecrets() },
     listPresets: async () => ({}),
     removePreset: async () => ({}),
     remove: async () => ({}),
@@ -909,8 +919,8 @@ test('a superseded request is not logged at all', async () => {
   assertNoRequestSecretsLogged(ctx.calls, 'superseded custom_build/list')
 })
 
-test('a non-axios failure still logs a bounded diagnostic with its message', async () => {
-  // A genuinely unexpected JS failure (no axios markers) must still be
+test('a non-admin-client failure still logs a bounded diagnostic with its message', async () => {
+  // A genuinely unexpected JS failure (no admin-client markers) must still be
   // visible to a developer, but only as a bounded string.
   const ctx = customClientFixture({
     list: async () => { throw new Error('boom in list') },

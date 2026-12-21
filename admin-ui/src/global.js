@@ -1,5 +1,5 @@
 import { ref, reactive, watch } from 'vue'
-import { list as fetchUsers } from '@/api/user'
+import { userList as fetchUsers } from '@/api/client'
 
 // todo 缓存所有用户信息
 export function loadAllUsers () {

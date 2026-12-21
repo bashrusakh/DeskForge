@@ -898,11 +898,20 @@ import { onBeforeRouteLeave } from 'vue-router'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from './builderDraft.mjs'
 import { BUILDER_TABS, FIELD_TAB } from './builderTabs.mjs'
-import { list, create, remove, download, getVersions } from '@/api/custom_client'
-import { list as listPresets, create as createPreset, remove as removePreset } from '@/api/custom_preset'
-import { all as fetchConfig, serverAddresses as fetchServerAddresses } from '@/api/config'
-import { upload as uploadFile } from '@/api/file'
-import axios from 'axios'
+import {
+  customBuildList as list,
+  customBuildCreate as create,
+  customBuildRemove as remove,
+  customBuildDownload as download,
+  customBuildVersions as getVersions,
+  customPresetList as listPresets,
+  customPresetCreate as createPreset,
+  customPresetRemove as removePreset,
+  allConfig as fetchConfig,
+  serverAddresses as fetchServerAddresses,
+  uploadFile,
+  isAdminApiError,
+} from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { downBlob } from '@/utils/file'
@@ -1182,10 +1191,10 @@ export default defineComponent({
           applyUploadFieldError(field, T('ImageFieldUploadFailedError'))
         }
       } catch (e) {
-        // The request is configured with skipErrorMessage, so the interceptor
+        // The request is configured with skipErrorMessage, so the admin client
         // does not toast here: the field inline error below is the only
-        // failure surface. Unexpected non-axios failures are still logged.
-        const isInterceptorHandledFailure = axios.isAxiosError(e)
+        // failure surface. Unexpected non-request failures are still logged.
+        const isInterceptorHandledFailure = isAdminApiError(e)
           || Boolean(e?.response || e?.request)
           || (Number.isInteger(e?.code) && e.code !== 0)
         if (isInterceptorHandledFailure) {
@@ -1292,24 +1301,24 @@ export default defineComponent({
     }
 
     // Classify a build-create or preset-save failure. A 400 carries
-    // machine-readable per-field reasons (data.fields) and the axios response
-    // interceptor has already toasted a bounded server message;
+    // machine-readable per-field reasons (data.fields) and the admin client
+    // has already toasted a bounded server message;
     // `applyServerFieldErrors` applies those reasons or, per F-B, intentionally
     // drops a stale response. Both outcomes are expected and already surfaced,
-    // so they are reported without an error object. Logging the raw AxiosError
-    // would expose config.data.custom_json (including permanent_password) and
-    // config.headers['api-token'] in the console. Only a genuinely unexpected
-    // failure is logged, in a bounded form that never includes the request
-    // config.
+    // so they are reported without an error object. Logging the raw request
+    // error would expose the submitted custom_json (including
+    // permanent_password) and the api-token in the console. Only a genuinely
+    // unexpected failure is logged, in a bounded form that never includes the
+    // request internals.
     const reportCreateBuildFailure = async (e, snapshot) => {
-      // A failed envelope arrives as the raw body object (request.js rejects
-      // `res`), so it carries neither axios markers nor necessarily data.fields.
-      // A numeric nonzero code is the interceptor's handled-envelope signal, the
+      // A failed envelope arrives as the raw body object, so it carries no
+      // admin-client marker and not necessarily data.fields.
+      // A numeric nonzero code is the handled-envelope signal, the
       // same predicate the upload flow uses (isInterceptorHandledFailure).
       const envelopeFailure = Number.isInteger(e?.code) && e.code !== 0
       const fields = e?.response?.data?.data?.fields
         || (envelopeFailure ? e?.data?.fields : null)
-      if (fields || envelopeFailure || axios.isAxiosError(e) || Boolean(e?.response || e?.request) || e?.interceptorHandled) {
+      if (fields || envelopeFailure || isAdminApiError(e) || Boolean(e?.response || e?.request) || e?.interceptorHandled) {
         await applyServerFieldErrors(fields, snapshot)
         return
       }
@@ -1655,9 +1664,9 @@ export default defineComponent({
         builds.value = nextBuilds
         total.value = res.data.total || 0
       } catch (e) {
-        // The response interceptor already toasted the bounded server message, so
-        // only a bounded diagnostic is logged here. Logging the raw AxiosError
-        // would print config.headers['api-token'] and the request body.
+        // The admin client already toasted the bounded server message, so only
+        // a bounded diagnostic is logged here. Logging the raw request error
+        // would print the api-token and the request body.
         if (lifecycleGuard.isCurrent('builds', generation)) {
           buildHistoryError.value = true
           console.error('Failed to load custom builds:', e?.message || String(e))
@@ -1740,7 +1749,7 @@ export default defineComponent({
         presetsError.value = false
         presets.value = res.data.list || []
       } catch (e) {
-        // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
+        // Bounded diagnostic: a raw request error can carry the api-token.
         if (lifecycleGuard.isCurrent('presets', generation)) {
           presetsError.value = true
           console.error('Failed to load custom presets:', e?.message || String(e))
@@ -1877,7 +1886,7 @@ export default defineComponent({
         // Prompt cancellation stays silent. Reuse the build-create failure
         // handling so data.fields (for example the hide_cm/pass_approve_mode
         // incompatibility) renders through the same inline/ARIA pipeline and
-        // the raw AxiosError — which can carry custom_json/permanent_password
+        // the raw request error — which can carry custom_json/permanent_password
         // and the api-token header — is never logged.
         if (e === 'cancel' || e === 'close') return
         await reportCreateBuildFailure(e, submittedSnapshot)
@@ -1903,9 +1912,9 @@ export default defineComponent({
         await nextTick()
         presetSelectRef.value?.focus?.()
       } catch (e) {
-        // Errors are toasted globally by the axios interceptor; log a bounded
-        // diagnostic only. The raw AxiosError carries config.headers['api-token']
-        // and the request body.
+        // Errors are toasted globally by the admin client; log a bounded
+        // diagnostic only. A raw request error can carry the api-token and the
+        // request body.
         if (e !== 'cancel' && e !== 'close') console.error('Failed to delete custom preset:', e?.message || String(e))
       } finally {
         switchingPreset.value = false
@@ -1964,7 +1973,7 @@ export default defineComponent({
       } catch (e) {
         // The server returns machine-readable per-field validation reasons
         // (data.fields) derived from the authoritative Go validators. Highlight
-        // those exact fields instead of one generic toast; the axios interceptor
+        // those exact fields instead of one generic toast; the admin client
         // still toasts the bounded server message. reportCreateBuildFailure also
         // drops a stale response (F-B) and never logs the raw request/response
         // object, which would leak custom_json/permanent_password and api-token.
@@ -1982,10 +1991,9 @@ export default defineComponent({
         ElMessage.success(T('OperationSuccess'))
         loadBuilds()
       } catch (e) {
-        // Backend/network errors are already toasted globally by the axios
-        // response interceptor (utils/request.js); log a bounded diagnostic only
-        // for unexpected JS errors. The raw AxiosError carries
-        // config.headers['api-token'] and the request body.
+        // Backend/network errors are already toasted globally by the admin
+        // client; log a bounded diagnostic only for unexpected JS errors. A raw
+        // request error can carry the api-token and the request body.
         if (e !== 'cancel') console.error('Failed to delete custom build:', e?.message || String(e))
       }
     }
@@ -2012,15 +2020,15 @@ export default defineComponent({
       downloadingBuildId.value = row.id
       try {
         const res = await download(row.id)
-        const contentType = (res.headers?.['content-type'] || '').split(';', 1)[0].trim().toLowerCase()
+        const contentType = (res.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase()
         if (!['application/zip', 'application/octet-stream'].includes(contentType)) {
           throw new Error('Download failed')
         }
-        const disposition = res.headers?.['content-disposition'] || ''
+        const disposition = res.headers.get('content-disposition') || ''
         const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || `custom-build-${row.id}.zip`
         downBlob(res.data, filename)
       } catch (e) {
-        const isInterceptorHandledFailure = axios.isAxiosError(e)
+        const isInterceptorHandledFailure = isAdminApiError(e)
           || Boolean(e?.interceptorHandled)
           || Boolean(e?.response || e?.request)
           || (Number.isInteger(e?.code) && e.code !== 0)
@@ -2108,7 +2116,7 @@ export default defineComponent({
           applyServerConfigDefaults()
         }
       } catch (e) {
-        // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
+        // Bounded diagnostic: a raw request error can carry the api-token.
         if (lifecycleGuard.isCurrent('config', generation)) {
           console.warn('fetchConfig failed:', e?.message || String(e))
         }

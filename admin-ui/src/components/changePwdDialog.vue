@@ -22,7 +22,7 @@
 
   import { computed, reactive, ref, watch } from 'vue'
   import { ElMessageBox } from 'element-plus'
-  import { changeCurPwd } from '@/api/user'
+  import { userChangeCurPwd as changeCurPwd } from '@/api/client'
   import { useUserStore } from '@/store/user'
   import { useRouter } from 'vue-router'
   import { T } from '@/utils/i18n'

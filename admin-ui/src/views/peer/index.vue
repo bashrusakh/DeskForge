@@ -239,8 +239,7 @@
 
 <script setup>
   import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue'
-  import { batchRemove, create, list, remove, update } from '@/api/peer'
-  import { list as groupList } from '@/api/device_group'
+  import { peerBatchDelete as batchRemove, peerCreate as create, peerList as list, peerRemove as remove, peerUpdate as update, deviceGroupList as groupList } from '@/api/client'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
@@ -256,7 +255,7 @@
   import { connectByClient } from '@/utils/peer'
   import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
   import { ArrowUp, ArrowDown, Setting, Refresh } from '@element-plus/icons-vue'
-  import { batchCreateFromPeers } from '@/api/address_book'
+  import { addressBookBatchCreateFromPeers as batchCreateFromPeers } from '@/api/client'
   import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
   import createABForm from '@/views/peer/createABForm.vue'
   import { UploadFilled } from '@element-plus/icons-vue'

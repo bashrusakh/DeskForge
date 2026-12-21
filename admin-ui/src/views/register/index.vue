@@ -46,7 +46,7 @@
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { useRoute, useRouter } from 'vue-router'
-  import { register } from '@/api/user'
+  import { userRegister as register } from '@/api/client'
   import { useUserStore } from '@/store/user'
   import { useAppStore } from '@/store/app'
   import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'

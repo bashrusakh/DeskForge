@@ -70,7 +70,6 @@
   import { loadAllUsers } from '@/global'
   import { T } from '@/utils/i18n'
 import { historyRangeField } from '@/utils/historyRange.mjs'
-  import { remove, list, batchDelete } from '@/api/share_record'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { useRepositories } from '@/views/share_record/index'
   import PageHeader from '@/components/ui/PageHeader.vue'

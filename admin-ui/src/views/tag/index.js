@@ -1,7 +1,9 @@
 import { reactive, ref } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
-import { create as admin_create, list as admin_list, remove as admin_remove, update as admin_update } from '@/api/tag'
-import { create as my_create, list as my_list, remove as my_remove, update as my_update } from '@/api/my/tag'
+import {
+  tagCreate as admin_create, tagList as admin_list, tagRemove as admin_remove, tagUpdate as admin_update,
+  myTagCreate as my_create, myTagList as my_list, myTagRemove as my_remove, myTagUpdate as my_update,
+} from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute } from 'vue-router'
 import { T } from '@/utils/i18n'

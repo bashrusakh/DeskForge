@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
-import { batchRemove, list, remove } from '@/api/user_token'
+import { userTokenBatchDelete as batchRemove, userTokenList as list, userTokenRemove as remove } from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute } from 'vue-router'
 import { T } from '@/utils/i18n'
@@ -17,7 +17,6 @@ export function useRepositories () {
     page: 1,
     page_size: 10,
     sort_by: 'created_at', sort_order: 'desc',
-    is_my: 0,
     user_id: user_id ? parseInt(user_id) : null,
   })
 

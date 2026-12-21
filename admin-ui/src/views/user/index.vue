@@ -100,7 +100,7 @@
   import { useRepositories, useDel, useToEditOrAdd, useChangePwd } from '@/views/user/composables'
   import { T } from '@/utils/i18n'
   import { DISABLE_STATUS, ENABLE_STATUS } from '@/utils/common_options'
-  import { updateStatus } from '@/api/user'
+  import { userUpdateStatus as updateStatus } from '@/api/client'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { computed, onMounted, reactive, watch } from 'vue'
   import { useRoute } from 'vue-router'
@@ -114,7 +114,7 @@
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import { useBulkRemove } from '@/composables/useBulkRemove'
-  import { remove as apiRemove } from '@/api/user'
+  import { userRemove as apiRemove } from '@/api/client'
 
   const route = useRoute()
   const {

@@ -50,7 +50,7 @@
   import { T } from '@/utils/i18n'
   import InfoHint from '@/components/ui/InfoHint.vue'
   import { computed, nextTick, reactive, ref, watch } from 'vue'
-  import { sendCmd } from '@/api/rustdesk'
+  import { rustdeskSendCmd as sendCmd } from '@/api/client'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import AppDialog from '@/components/ui/AppDialog.vue'

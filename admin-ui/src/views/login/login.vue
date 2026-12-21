@@ -88,7 +88,7 @@
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
-  import { loginOptions, captcha } from '@/api/login'
+  import { loginOptions, captcha } from '@/api/client'
   import { getCode, removeCode } from '@/utils/auth'
 
   const oauthInfo = ref({})
