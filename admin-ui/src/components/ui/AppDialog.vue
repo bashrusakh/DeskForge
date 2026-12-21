@@ -39,7 +39,7 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { T } from '@/utils/i18n'
-import { focusElement, focusableWithin, isFocusable } from '@/utils/focus.mjs'
+import { focusElement, focusableWithin, isFocusable } from '@/utils/focus.ts'
 
 const props = defineProps({
   modelValue: {

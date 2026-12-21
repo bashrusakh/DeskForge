@@ -220,7 +220,7 @@
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
-  import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
+  import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.ts'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
   import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
@@ -228,7 +228,7 @@
   import { useRepositories as useABRepositories } from '@/views/address_book/index'
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
-  import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
+  import { normalizeDeviceId } from '@/utils/deviceConnection.ts'
   import { myAddressBookBatchCreateFromPeers as batchCreateFromPeers } from '@/api/client'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
@@ -237,10 +237,10 @@
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
-  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
+  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.ts'
 
   const appStore = useAppStore()
   const listRes = reactive({

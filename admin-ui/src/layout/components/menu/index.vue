@@ -16,7 +16,7 @@
 
 <script>
   import { defineComponent, computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-  import { buildSidebarRoutes } from './sidebarRoutes.mjs'
+  import { buildSidebarRoutes } from './sidebarRoutes.ts'
   import { useRouteStore } from '@/store/router'
   import MenuItem from '@/layout/components/menu/item.vue'
   import { useRoute } from 'vue-router'

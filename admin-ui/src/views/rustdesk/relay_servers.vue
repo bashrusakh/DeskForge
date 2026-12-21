@@ -27,8 +27,8 @@
   import { rustdeskSendCmd as sendCmd } from '@/api/client'
   import { ElMessage } from 'element-plus'
   import { ID_TARGET } from '@/views/rustdesk/options'
-  import { parseRelayConfig, relayOption } from './relayConfig.mjs'
-  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
+  import { parseRelayConfig, relayOption } from './relayConfig.ts'
+  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.ts'
 
   const props = defineProps({
     canSend: Boolean,

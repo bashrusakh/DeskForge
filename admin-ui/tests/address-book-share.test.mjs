@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { sharePasswordRequired, confirmedShareToken } from '../src/views/address_book/components/shareValidation.mjs'
+import { sharePasswordRequired, confirmedShareToken } from '../src/views/address_book/components/shareValidation.ts'
 
 test('password validation rejects empty input without changing password bytes', () => {
   for (const value of ['', undefined, null, 0]) assert.equal(sharePasswordRequired(value), true)

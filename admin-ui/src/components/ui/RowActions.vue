@@ -30,8 +30,8 @@
 import { computed, inject, ref, unref } from 'vue'
 import { MoreFilled } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
-import { focusElement } from '@/utils/focus.mjs'
-import { partitionRowActions, invokeRowAction, tableActionBusyKey } from './rowActions.mjs'
+import { focusElement } from '@/utils/focus.ts'
+import { partitionRowActions, invokeRowAction, tableActionBusyKey } from './rowActions.ts'
 
 const props = defineProps({ actions: { type: Array, required: true } })
 const tableBusy = inject(tableActionBusyKey, false)

@@ -102,8 +102,9 @@ rejected instead of being saved as a zip.
 
 Both frontends consume it through path aliases
 (`@deskforge/api-client/*` → `packages/api-client/src/*`) configured in
-`admin-ui/vite.config.js`, `web-client-ui/vite.config.ts`, `admin-ui/jsconfig.json`
-and the `tsconfig.json` files of `web-client-ui` and `api/resources/web/js`.
+`admin-ui/vite.config.js`, `web-client-ui/vite.config.ts` and the
+`tsconfig.json` files of `admin-ui`, `web-client-ui` and
+`api/resources/web/js`.
 Because the package has no build step (TS source plus
 `.d.ts` schemas), the consuming bundler compiles it directly; a consumer that
 prefers package resolution can instead add it as a local dependency:

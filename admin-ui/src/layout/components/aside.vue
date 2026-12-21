@@ -27,7 +27,7 @@
   import { defineComponent, computed, ref, onMounted, onBeforeUnmount } from 'vue'
   import { useAppStore } from '@/store/app'
   import { T } from '@/utils/i18n'
-  import { serverVersionText } from '@/utils/serverIdentity.mjs'
+  import { serverVersionText } from '@/utils/serverIdentity.ts'
 
   export default defineComponent({
     name: 'GAside',

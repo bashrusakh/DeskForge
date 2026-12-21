@@ -1,5 +1,5 @@
 import { reactive, ref } from 'vue'
-import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { createLatestListLoader } from '@/utils/serverSort.ts'
 import { peerList as admin_fetchPeers, myPeerList as my_fetchPeers } from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'

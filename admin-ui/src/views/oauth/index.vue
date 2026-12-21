@@ -138,7 +138,7 @@
   import { handleClipboard } from '@/utils/clipboard'
   import { useAppStore } from '@/store/app'
   import { useBulkRemove } from '@/composables/useBulkRemove'
-  import { createLatestListLoader } from '@/utils/serverSort.mjs'
+  import { createLatestListLoader } from '@/utils/serverSort.ts'
   import { CopyDocument } from '@element-plus/icons-vue'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'

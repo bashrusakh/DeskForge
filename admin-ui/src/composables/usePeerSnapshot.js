@@ -1,6 +1,6 @@
 import { computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, ref } from 'vue'
-import { createLatestListLoader } from '@/utils/serverSort.mjs'
-import { peerInstant, peerPresence, peerSnapshotStale } from '@/utils/peerPresence.mjs'
+import { createLatestListLoader } from '@/utils/serverSort.ts'
+import { peerInstant, peerPresence, peerSnapshotStale } from '@/utils/peerPresence.ts'
 import { timeAgo } from '@/utils/time'
 
 export function usePeerSnapshot(query, state, fetchList) {

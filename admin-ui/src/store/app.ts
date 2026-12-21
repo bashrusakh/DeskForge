@@ -4,7 +4,7 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import en from 'element-plus/es/locale/lang/en'
 import ruBase from 'element-plus/es/locale/lang/ru'
 import { adminConfig, appConfig, serverConfig } from '@/api/client'
-import { readServerIdentity } from '@/utils/serverIdentity.mjs'
+import { readServerIdentity } from '@/utils/serverIdentity.ts'
 import type { AdminConfig, AppConfig, RustdeskConfig, ServerIdentity } from '@/types/api'
 
 const SIDEBAR_WIDTH = '240px'
@@ -161,7 +161,7 @@ export const useAppStore = defineStore('App', {
         const data = res.data as AdminConfig
         this.replaceAdminTitle(data.title)
         this.setting.hello = data.hello
-        this.setting.serverIdentity = readServerIdentity(res.data)
+        this.setting.serverIdentity = readServerIdentity(data)
       }).catch(err => {
         // Keep a previously loaded identity; only report a failure while unknown.
         const identity = this.setting?.serverIdentity

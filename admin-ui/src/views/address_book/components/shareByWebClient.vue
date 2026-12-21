@@ -45,7 +45,7 @@
   import { addressBookShareByWebClient as shareByWebClient } from '@/api/client'
   import { CopyDocument } from '@element-plus/icons-vue'
   import { handleClipboard } from '@/utils/clipboard'
-  import { sharePasswordRequired, confirmedShareToken } from './shareValidation.mjs'
+  import { sharePasswordRequired, confirmedShareToken } from './shareValidation.ts'
 
   const props = defineProps({
     id: String,

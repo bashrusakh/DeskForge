@@ -17,8 +17,8 @@ import { spawnSync } from 'node:child_process'
 import vm from 'node:vm'
 import { reactive, ref, computed, nextTick, watch } from 'vue'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
-import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from '../src/views/custom-client/builderDraft.mjs'
-import { BUILDER_TABS, FIELD_TAB } from '../src/views/custom-client/builderTabs.mjs'
+import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from '../src/views/custom-client/builderDraft.ts'
+import { BUILDER_TABS, FIELD_TAB } from '../src/views/custom-client/builderTabs.ts'
 
 // Mirrors src/api/client.ts isAdminApiError. The vm slices below can only see
 // globals, and client.ts itself cannot be imported here (it reads

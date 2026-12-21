@@ -124,7 +124,7 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const { allUsers, getAllUsers } = loadAllUsers()

@@ -189,7 +189,7 @@
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import ContactCredentials from '@/views/address_book/components/ContactCredentials.vue'

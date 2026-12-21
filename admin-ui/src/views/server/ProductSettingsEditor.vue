@@ -147,9 +147,9 @@ import { productSettings, saveProductSetting, resetProductSetting, applyProductS
 import PageSection from '@/components/ui/PageSection.vue'
 import InfoHint from '@/components/ui/InfoHint.vue'
 import AppTabs from '@/components/ui/AppTabs.vue'
-import { settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel } from './productSettings.mjs'
+import { settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel } from './productSettings.ts'
 
-import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
+import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.ts'
 
 // Tabs are presentation only: all drafts, pending state and API operations retain one owner.
 const tabs = settingTabs

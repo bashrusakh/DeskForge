@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyServerSort, sortableColumn, createLatestListLoader } from '../src/utils/serverSort.mjs'
+import { applyServerSort, sortableColumn, createLatestListLoader } from '../src/utils/serverSort.ts'
 
 test('sort changes preserve filters and delegate page reset to the existing query handler', () => {
   const query = { page: 4, page_size: 20, username: 'test', sort_by: 'username', sort_order: 'asc' }

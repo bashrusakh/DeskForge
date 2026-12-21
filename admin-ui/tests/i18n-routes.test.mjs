@@ -9,7 +9,7 @@ const locales = Object.fromEntries(['en', 'ru', 'zh_CN'].map(name => [
 ]))
 const sourceFiles = readdirSync(new URL('../src', import.meta.url), { recursive: true })
   .map(name => String(name))
-  .filter(name => /\.(vue|js|mjs)$/.test(name) && name !== 'utils/i18n.js')
+  .filter(name => /\.(vue|js|mjs|ts)$/.test(name) && name !== 'utils/i18n.js')
 
 test('every route title and route name exists in all locales', () => {
   const router = src('router/index.js')
@@ -51,7 +51,7 @@ test('en, ru and zh_CN catalogs have identical keys and non-empty One entries', 
 
 test('dynamic column settings label keys exist in all locales', () => {
   const keys = new Set(
-    [...src('views/peer/columnSettings.mjs').matchAll(/\blabel:\s*(['"])([^'"]+)\1/g)].map(match => match[2])
+    [...src('views/peer/columnSettings.ts').matchAll(/\blabel:\s*(['"])([^'"]+)\1/g)].map(match => match[2])
   )
   assert.ok(keys.size >= 14)
   for (const [lang, catalog] of Object.entries(locales)) {

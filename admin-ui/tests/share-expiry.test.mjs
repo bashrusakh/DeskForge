@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { shareExpiry } from '../src/utils/shareExpiry.mjs'
-import { applyServerSort, sortableColumn } from '../src/utils/serverSort.mjs'
+import { shareExpiry } from '../src/utils/shareExpiry.ts'
+import { applyServerSort, sortableColumn } from '../src/utils/serverSort.ts'
 
 test('share expiry uses the server timestamp and distinguishes unlimited and missing values', () => {
   const row = { expire: 3600, expires_at: 1700000000, created_at: 'not a date' }

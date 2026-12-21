@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { parseUsage, usageColumns } from '../src/views/rustdesk/usage.mjs'
-import { parseIpList, listActionsDisabled, ipListOption } from '../src/views/rustdesk/ipList.mjs'
-import { parseRelayConfig, relayOption } from '../src/views/rustdesk/relayConfig.mjs'
+import { parseUsage, usageColumns } from '../src/views/rustdesk/usage.ts'
+import { parseIpList, listActionsDisabled, ipListOption } from '../src/views/rustdesk/ipList.ts'
+import { parseRelayConfig, relayOption } from '../src/views/rustdesk/relayConfig.ts'
 import {
   COMMAND_AVAILABLE,
   COMMAND_HELP_MISSING,
@@ -11,8 +11,8 @@ import {
   commandHelpStatus,
   mustLoginSupported,
   classifyCommandHelp,
-} from '../src/views/rustdesk/commandCapabilities.mjs'
-import { getColumnProps } from '../src/components/ui/dataTableColumns.mjs'
+} from '../src/views/rustdesk/commandCapabilities.ts'
+import { getColumnProps } from '../src/components/ui/dataTableColumns.ts'
 
 const catalogs = Object.fromEntries(['en', 'ru', 'zh_CN'].map(lang => [
   lang,

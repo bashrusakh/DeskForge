@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
-import { describeBulkRow, runBulkRemove } from './bulkRemoveResults.mjs'
+import { describeBulkRow, runBulkRemove } from './bulkRemoveResults.ts'
 
 export function useBulkRemove ({ removeApi, getList, label, onAfterRemove, selectionRef, getRemovePayload, warningMessage }) {
   const _selectedRows = ref([])

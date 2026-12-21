@@ -97,7 +97,7 @@ import { ENABLE_STATUS } from '@/utils/common_options'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import FormSection from '@/components/ui/FormSection.vue'
-import { canManageAccount } from './composables/accountActions.mjs'
+import { canManageAccount } from './composables/accountActions.ts'
 import { useGetDetail, useSubmit } from './composables/edit'
 
 const props = defineProps({ accountId: { type: Number, required: true } })

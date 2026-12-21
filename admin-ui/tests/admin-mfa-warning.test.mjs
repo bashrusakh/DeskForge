@@ -4,7 +4,9 @@ import assert from 'node:assert/strict'
 import vm from 'node:vm'
 
 const source = readFileSync(new URL('../src/components/AdminMfaWarning.vue', import.meta.url), 'utf8')
-const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
+const script = new Bun.Transpiler({ loader: 'ts' })
+  .transformSync(source.match(/<script setup[^>]*>([\s\S]*?)<\/script>/)[1])
+  .replace(/^import .*$/gm, '')
 
 const setup = (roles, response) => {
   const user = { id: 1, route_names: roles }

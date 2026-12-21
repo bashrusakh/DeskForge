@@ -1,5 +1,5 @@
 import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
-import { createClockTicker } from './clockTicker.mjs'
+import { createClockTicker } from './clockTicker.ts'
 
 // A local expiry clock, not a server-presence probe. It does not reload rows,
 // reset selection or change pagination while the operator is working.

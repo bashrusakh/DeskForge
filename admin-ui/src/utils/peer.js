@@ -1,6 +1,6 @@
 import { ElMessage } from 'element-plus'
 import { T } from '@/utils/i18n'
-import { normalizeDeviceId, scheduleNativeLaunchHint } from './deviceConnection.mjs'
+import { normalizeDeviceId, scheduleNativeLaunchHint } from './deviceConnection.ts'
 
 let cancelLaunchHint = () => {}
 

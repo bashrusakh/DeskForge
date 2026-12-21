@@ -66,7 +66,7 @@
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
   const {

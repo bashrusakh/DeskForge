@@ -81,8 +81,8 @@ import { computed, provide } from 'vue'
 import EmptyState from './EmptyState.vue'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
-import { getColumnProps } from './dataTableColumns.mjs'
-import { tableActionBusyKey } from './rowActions.mjs'
+import { getColumnProps } from './dataTableColumns.ts'
+import { tableActionBusyKey } from './rowActions.ts'
 
 const props = defineProps({
   data: {

@@ -25,7 +25,7 @@
   import { useAppStore } from '@/store/app'
   import { useRouteStore } from '@/store/router'
   import GTags from '@/layout/components/tags/index.vue'
-  import { findSidebarContext } from '@/layout/components/menu/sidebarRoutes.mjs'
+  import { findSidebarContext } from '@/layout/components/menu/sidebarRoutes.ts'
   import { useRoute } from 'vue-router'
   import { T } from '@/utils/i18n'
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from '../src/views/address_book/contactDraft.mjs'
+import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from '../src/views/address_book/contactDraft.ts'
 
 test('add from peer never inherits previous draft or edit state', () => {
   const form = contactDraftFromPeer({ id: 'one', username: 'operator', hostname: 'host', os: 'Windows 11' })

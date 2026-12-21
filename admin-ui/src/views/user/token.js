@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { createLatestListLoader } from '@/utils/serverSort.ts'
 import { userTokenBatchDelete as batchRemove, userTokenList as list, userTokenRemove as remove } from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute } from 'vue-router'

@@ -1,14 +1,14 @@
 import { reactive } from 'vue'
-import { createLatestListLoader } from '@/utils/serverSort.mjs'
-import { loadDirectoryRows } from '@/utils/directoryRows.mjs'
+import { createLatestListLoader } from '@/utils/serverSort.ts'
+import { loadDirectoryRows } from '@/utils/directoryRows.ts'
 import { userList as list, userRemove as remove, userChangePwd as changePwd, groupList as groups } from '@/api/client'
 import { useRouter } from 'vue-router'
 import { ElMessageBox, ElMessage } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
-import { isValidAccountPassword } from './accountActions.mjs'
-import { readUserListContext, userListRouteQuery } from './accountFormContext.mjs'
+import { isValidAccountPassword } from './accountActions.ts'
+import { readUserListContext, userListRouteQuery } from './accountFormContext.ts'
 
 export function useRepositories (initialQuery = {}) {
 

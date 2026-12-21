@@ -896,8 +896,8 @@
 import { defineComponent, ref, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
-import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from './builderDraft.mjs'
-import { BUILDER_TABS, FIELD_TAB } from './builderTabs.mjs'
+import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from './builderDraft.ts'
+import { BUILDER_TABS, FIELD_TAB } from './builderTabs.ts'
 import {
   customBuildList as list,
   customBuildCreate as create,

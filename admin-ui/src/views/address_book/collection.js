@@ -1,10 +1,10 @@
 import { reactive, ref } from 'vue'
-import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { createLatestListLoader } from '@/utils/serverSort.ts'
 import { addressBookCollectionList as admin_list, addressBookCollectionCreate as admin_create, addressBookCollectionUpdate as admin_update, addressBookCollectionRemove as admin_remove } from '@/api/client'
 import { myAddressBookCollectionList as my_list, myAddressBookCollectionCreate as my_create, myAddressBookCollectionUpdate as my_update, myAddressBookCollectionRemove as my_remove } from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
-import { createCollectionForm } from './collectionForm.mjs'
+import { createCollectionForm } from './collectionForm.ts'
 
 const apis = {
   admin: { list: admin_list, remove: admin_remove, update: admin_update, create: admin_create },

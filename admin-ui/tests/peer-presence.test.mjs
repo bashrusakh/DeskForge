@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { peerPresence, peerSnapshotStale, peerInstant } from '../src/utils/peerPresence.mjs'
-import { createLatestListLoader } from '../src/utils/serverSort.mjs'
+import { peerPresence, peerSnapshotStale, peerInstant } from '../src/utils/peerPresence.ts'
+import { createLatestListLoader } from '../src/utils/serverSort.ts'
 
 test('presence matches the server 60-second boundary and marks missing/future heartbeats unknown', () => {
   for (const [heartbeat, expected] of [[940,'offline'],[941,'online'],[1000,'online'],[1001,'unknown'],[0,'unknown'],[-1,'unknown'],[null,'unknown']]) {

@@ -35,8 +35,8 @@
   import InfoHint from '@/components/ui/InfoHint.vue'
   import { rustdeskSendCmd as sendCmd } from '@/api/client'
   import { ID_TARGET } from './options'
-  import { createRuntimeToggle, runtimeToggleState } from './runtimeToggle.mjs'
-  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
+  import { createRuntimeToggle, runtimeToggleState } from './runtimeToggle.ts'
+  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.ts'
 
   const props = defineProps({
     canSend: Boolean,

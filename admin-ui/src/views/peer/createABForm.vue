@@ -73,7 +73,7 @@
   import { addressBookBatchCreate as batchCreate } from '@/api/client'
   import { ElMessage } from 'element-plus'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
-  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
+  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.ts'
 
   const emits = defineEmits(['cancel', 'success', 'busy'])
   const submitting = ref(false)

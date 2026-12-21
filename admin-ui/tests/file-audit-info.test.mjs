@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeFileAuditRow } from '../src/views/audit/fileAuditInfo.mjs'
+import { normalizeFileAuditRow } from '../src/views/audit/fileAuditInfo.ts'
 
 test('bad rows do not prevent valid records in the same list from loading', () => {
   const rows = [

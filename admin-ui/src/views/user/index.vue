@@ -104,7 +104,7 @@
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { computed, onMounted, reactive, watch } from 'vue'
   import { useRoute } from 'vue-router'
-  import { canManageAccount, requestStatusChange } from './composables/accountActions.mjs'
+  import { canManageAccount, requestStatusChange } from './composables/accountActions.ts'
   import { useUserStore } from '@/store/user'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
@@ -112,7 +112,7 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
   import { useBulkRemove } from '@/composables/useBulkRemove'
   import { userRemove as apiRemove } from '@/api/client'
 

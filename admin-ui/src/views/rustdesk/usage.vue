@@ -48,9 +48,9 @@
   import { rustdeskSendCmd as sendCmd } from '@/api/client'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import DataTable from '@/components/ui/DataTable.vue'
-  import { getColumnProps } from '@/components/ui/dataTableColumns.mjs'
+  import { getColumnProps } from '@/components/ui/dataTableColumns.ts'
   import EmptyState from '@/components/ui/EmptyState.vue'
-  import { parseUsage, usageColumns } from './usage.mjs'
+  import { parseUsage, usageColumns } from './usage.ts'
 
   const props = defineProps({
     canSend: Boolean,

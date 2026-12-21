@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { deviceColumnWidth } from '../src/views/peer/deviceColumnWidth.mjs'
-import { getColumnProps } from '../src/components/ui/dataTableColumns.mjs'
+import { deviceColumnWidth } from '../src/views/peer/deviceColumnWidth.ts'
+import { getColumnProps } from '../src/components/ui/dataTableColumns.ts'
 
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 const pipeline = column => getColumnProps(deviceColumnWidth(column))

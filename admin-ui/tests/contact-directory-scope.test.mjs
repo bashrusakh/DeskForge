@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from '../src/views/address_book/contactDraft.mjs'
-import { createLatestListLoader } from '../src/utils/serverSort.mjs'
-import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from '../src/views/address_book/contactDirectoryScope.mjs'
+import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from '../src/views/address_book/contactDraft.ts'
+import { createLatestListLoader } from '../src/utils/serverSort.ts'
+import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from '../src/views/address_book/contactDirectoryScope.ts'
 
 test('owner and collection parsing distinguishes no scope from default collection', () => {
   for (const invalid of [null, undefined, '', '2abc', '1.2', ['1'], 0, -1, Infinity]) assert.equal(ownerId(invalid), null)

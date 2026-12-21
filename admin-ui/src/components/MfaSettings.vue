@@ -42,17 +42,21 @@
   </page-section>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { T } from '@/utils/i18n'
 import { userMfaStatus, userMfaSetup, userMfaEnable, userMfaRecovery, userMfaDisable } from '@/api/client'
 import { removeToken, removeCode } from '@/utils/auth'
 import PageSection from '@/components/ui/PageSection.vue'
+import type { Schema } from '@/types/api'
 
-const status = ref(null)
-const enrollment = ref(null)
-const recovery = ref([])
+type MfaStatus = Schema<'admin.MFAStatusPayload'>
+type MfaEnrollment = Schema<'service.MFAEnrollment'>
+
+const status = ref<MfaStatus | null>(null)
+const enrollment = ref<MfaEnrollment | null>(null)
+const recovery = ref<string[]>([])
 const code = ref('')
 const busy = ref(false)
 const enrollDialog = ref(false)
@@ -62,7 +66,7 @@ const regenerateDialog = ref(false)
 let leaving = false
 const blocksNavigation = () => !leaving && (busy.value || recovery.value.length > 0)
 onBeforeRouteLeave(() => !blocksNavigation())
-const beforeUnload = event => {
+const beforeUnload = (event: BeforeUnloadEvent) => {
   if (!blocksNavigation()) return
   event.preventDefault()
   event.returnValue = ''

@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createClockTicker } from '../src/composables/clockTicker.mjs'
-import { sessionExpiry } from '../src/utils/sessionExpiry.mjs'
-import { shareExpiry } from '../src/utils/shareExpiry.mjs'
-import { shareDurationParts, formatShareDuration, formatShareDurationSeconds } from '../src/utils/shareDuration.mjs'
+import { createClockTicker } from '../src/composables/clockTicker.ts'
+import { sessionExpiry } from '../src/utils/sessionExpiry.ts'
+import { shareExpiry } from '../src/utils/shareExpiry.ts'
+import { shareDurationParts, formatShareDuration, formatShareDurationSeconds } from '../src/utils/shareDuration.ts'
 
 test('one ticker transitions both expiry kinds and stops when inactive', () => {
   let now = 1700000000000

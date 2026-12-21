@@ -1,5 +1,5 @@
 import { reactive, ref } from 'vue'
-import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { createLatestListLoader } from '@/utils/serverSort.ts'
 import {
   tagCreate as admin_create, tagList as admin_list, tagRemove as admin_remove, tagUpdate as admin_update,
   myTagCreate as my_create, myTagList as my_list, myTagRemove as my_remove, myTagUpdate as my_update,
@@ -8,7 +8,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute } from 'vue-router'
 import { T } from '@/utils/i18n'
 import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
-import { loadOwnerCollections, changeCollectionOwner } from './ownerCollectionScope.mjs'
+import { loadOwnerCollections, changeCollectionOwner } from './ownerCollectionScope.ts'
 
 const apis = {
   admin: { list: admin_list, remove: admin_remove, update: admin_update, create: admin_create },

@@ -8,7 +8,7 @@ import {
   triggeredWithFocus,
   keepFocusIn,
   restoreFocusWhenLost,
-} from '../src/utils/focus.mjs'
+} from '../src/utils/focus.ts'
 
 const body = { tagName: 'BODY', isConnected: true }
 const documentStub = { activeElement: body, body }

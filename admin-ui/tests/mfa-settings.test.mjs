@@ -8,7 +8,9 @@ import { test } from 'node:test'
 import vm from 'node:vm'
 
 const source = readFileSync(new URL('../src/components/MfaSettings.vue', import.meta.url), 'utf8')
-const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
+const script = new Bun.Transpiler({ loader: 'ts' })
+  .transformSync(source.match(/<script setup[^>]*>([\s\S]*?)<\/script>/)[1])
+  .replace(/^import .*$/gm, '')
 
 const EXPORTED = '({ setup, enable, regenerate, disable, status, enrollment, code, recovery, recoveryDialog, enrollDialog })'
 

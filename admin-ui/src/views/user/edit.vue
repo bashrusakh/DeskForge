@@ -12,7 +12,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { T } from '@/utils/i18n'
 import PageSection from '@/components/ui/PageSection.vue'
 import UserAccountForm from './UserAccountForm.vue'
-import { userListRouteQuery } from './composables/accountFormContext.mjs'
+import { userListRouteQuery } from './composables/accountFormContext.ts'
 
 const route = useRoute()
 const router = useRouter()

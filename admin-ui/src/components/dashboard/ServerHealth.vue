@@ -16,19 +16,37 @@
   </section>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
 import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
 import { probeStatus, probeLabel, healthLabel } from '@/utils/dashboardState'
 
-const props = defineProps({ health: { type: Object, required: true } })
-defineEmits(['refresh'])
+interface ServerHealthState {
+  idOnline: boolean | null
+  relayOnline: boolean | null
+  apiOnline: boolean | null
+  databaseOnline: boolean | null
+  idPort: number | null
+  relayPort: number | null
+  loading: boolean
+  hasSettled: boolean
+  error: boolean
+}
 
-const controlDetail = (label, online, port) =>
+interface HealthProbe {
+  name: string
+  online: boolean | null
+  detail: string
+}
+
+const props = defineProps<{ health: ServerHealthState }>()
+defineEmits<{ refresh: [] }>()
+
+const controlDetail = (label: string, online: boolean | null, port: number | null): string =>
   T(label) + ' — ' + T(probeLabel(online)) + ' · ' + T('LocalControlPort') + ': ' + (port ?? '—')
-const probes = computed(() => {
+const probes = computed<HealthProbe[]>(() => {
   const h = props.health
   return [
     { name: 'HBBS', online: h.idOnline, detail: controlDetail('CommandIdServer', h.idOnline, h.idPort) },

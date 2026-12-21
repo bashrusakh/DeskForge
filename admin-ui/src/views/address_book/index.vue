@@ -153,7 +153,7 @@
 <script setup>
   import { computed, onActivated, onMounted, ref, watch } from 'vue'
   import { useRepositories } from '@/views/address_book/index'
-  import { ownerId } from './contactDirectoryScope.mjs'
+  import { ownerId } from './contactDirectoryScope.ts'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
   import { useRoute } from 'vue-router'
@@ -170,7 +170,7 @@
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import ContactCredentials from '@/views/address_book/components/ContactCredentials.vue'

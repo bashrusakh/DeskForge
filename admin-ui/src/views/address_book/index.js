@@ -1,5 +1,5 @@
 import { computed, reactive, ref, watch } from 'vue'
-import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { createLatestListLoader } from '@/utils/serverSort.ts'
 import { addressBookCreate as admin_create, addressBookList as admin_list, addressBookRemove as admin_remove, addressBookUpdate as admin_update } from '@/api/client'
 import { myAddressBookBatchUpdateTags as batchUpdateTags, myAddressBookList as my_list, myAddressBookCreate as my_create, myAddressBookUpdate as my_update, myAddressBookRemove as my_remove } from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -7,9 +7,9 @@ import { T } from '@/utils/i18n'
 import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
 import { useRepositories as useTagRepositories } from '@/views/tag/index'
 import { peerSimpleData as simpleData } from '@/api/client'
-import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
-import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from './contactDraft.mjs'
-import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from './contactDirectoryScope.mjs'
+import { normalizeDeviceId } from '@/utils/deviceConnection.ts'
+import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from './contactDraft.ts'
+import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from './contactDirectoryScope.ts'
 
 const apis = {
   admin: { list: admin_list, remove: admin_remove, update: admin_update, create: admin_create },

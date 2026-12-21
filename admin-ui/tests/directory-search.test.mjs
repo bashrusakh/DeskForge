@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { loadDirectoryRows } from '../src/utils/directoryRows.mjs'
+import { loadDirectoryRows } from '../src/utils/directoryRows.ts'
 
 test('group selector loads all pages in stable order', async () => {
   const calls = []

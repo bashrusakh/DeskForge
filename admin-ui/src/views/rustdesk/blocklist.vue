@@ -54,7 +54,7 @@
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import AppDialog from '@/components/ui/AppDialog.vue'
-  import { parseIpList, listActionsDisabled, ipListOption } from './ipList.mjs'
+  import { parseIpList, listActionsDisabled, ipListOption } from './ipList.ts'
 
   const props = defineProps({
     canSend: Boolean,

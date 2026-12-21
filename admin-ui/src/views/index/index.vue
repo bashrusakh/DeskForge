@@ -109,11 +109,11 @@ import { loadAllUsers } from '@/global'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
 import { connectByClient } from '@/utils/peer'
-import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
+import { normalizeDeviceId } from '@/utils/deviceConnection.ts'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
 import RelayActivity from '@/components/dashboard/RelayActivity.vue'
 import { useServerHealth } from '@/components/dashboard/useServerHealth'
-import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '@/utils/dashboardSnapshots.mjs'
+import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '@/utils/dashboardSnapshots.ts'
 
 export default defineComponent({
   name: 'Home',

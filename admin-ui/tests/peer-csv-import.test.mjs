@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { preparePeerImport, importPeerRows } from '../src/views/peer/peerCsvImport.mjs'
+import { preparePeerImport, importPeerRows } from '../src/views/peer/peerCsvImport.ts'
 
 const header = ['id','cpu','hostname','memory','os','username','uuid','version','group_id']
 test('zero eligible records are counted as skipped, never imported', async () => {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { requestStatusChange, isValidAccountPassword, canManageAccount, buildCreateAccountPayload } from '../src/views/user/composables/accountActions.mjs'
+import { requestStatusChange, isValidAccountPassword, canManageAccount, buildCreateAccountPayload } from '../src/views/user/composables/accountActions.ts'
 
 test('status changes are submitted without mutating the confirmed row; duplicate requests are rejected', async () => {
   const row = { id: 7, status: 1, username: 'operator' }

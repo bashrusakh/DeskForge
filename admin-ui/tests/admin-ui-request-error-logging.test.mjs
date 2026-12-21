@@ -27,8 +27,8 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { ref, reactive, toRefs, nextTick } from 'vue'
-import { preparePresetDraft } from '../src/views/custom-client/builderDraft.mjs'
-import { FIELD_TAB } from '../src/views/custom-client/builderTabs.mjs'
+import { preparePresetDraft } from '../src/views/custom-client/builderDraft.ts'
+import { FIELD_TAB } from '../src/views/custom-client/builderTabs.ts'
 
 // Canary secrets. These values appear nowhere else in the repository: if one of
 // them shows up in a console log, a raw error object reached the console.
@@ -344,7 +344,9 @@ function customClientFixture (apis) {
 const serverHealthSource = readSource('../src/components/dashboard/useServerHealth.js')
 const serverHealthSlice = serverHealthSource.replace(/^import .*\n/gm, '').replace('export function ', 'function ')
 const relayActivitySource = readSource('../src/components/dashboard/RelayActivity.vue')
-const relayFormattingSlice = between(relayActivitySource, '    const fmtDuration', '\n    return {\n      ...toRefs')
+const relayFormattingSlice = new Bun.Transpiler({ loader: 'ts' }).transformSync(
+  between(relayActivitySource, '    const fmtDuration', '\n    return {\n      ...toRefs'),
+)
 const dashboardStateSource = readSource('../src/utils/dashboardState.js')
 const { knownNumber } = await import('data:text/javascript;base64,' + Buffer.from(dashboardStateSource).toString('base64'))
 
@@ -378,7 +380,8 @@ function serverHealthFixture (fetchHealth) {
 const dashboardSource = readSource('../src/views/index/index.vue')
 const dashboardSlice = between(dashboardSource,
   '    const loadStats = createSnapshotLoader(', '\n    const connectNative = () => {')
-const dashboardSnapshotsSource = readSource('../src/utils/dashboardSnapshots.mjs')
+// The helper is TypeScript now; transpile the slice before evaluating it in the VM.
+const dashboardSnapshotsSource = new Bun.Transpiler({ loader: 'ts' }).transformSync(readSource('../src/utils/dashboardSnapshots.ts'))
 
 function dashboardFixture (fetchStats, fetchLoginLogs) {
   const { calls, console } = makeConsole()

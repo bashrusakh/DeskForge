@@ -5,8 +5,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { getToken } from '@/utils/auth'
 import { T } from '@/utils/i18n'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
-import { isValidAccountPassword, buildCreateAccountPayload } from './accountActions.mjs'
-import { accountFormSnapshot, userListRouteQuery } from './accountFormContext.mjs'
+import { isValidAccountPassword, buildCreateAccountPayload } from './accountActions.ts'
+import { accountFormSnapshot, userListRouteQuery } from './accountFormContext.ts'
 
 const defaultForm = () => ({
   username: '', email: '', nickname: '', remark: '',

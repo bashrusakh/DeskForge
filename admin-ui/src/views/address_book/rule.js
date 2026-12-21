@@ -1,5 +1,5 @@
 import { computed, reactive, ref } from 'vue'
-import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { createLatestListLoader } from '@/utils/serverSort.ts'
 import { addressBookCollectionRuleList as admin_list, addressBookCollectionRuleCreate as admin_create, addressBookCollectionRuleUpdate as admin_update, addressBookCollectionRuleRemove as admin_remove } from '@/api/client'
 import { myAddressBookCollectionRuleList as my_list, myAddressBookCollectionRuleCreate as my_create, myAddressBookCollectionRuleUpdate as my_update, myAddressBookCollectionRuleRemove as my_remove } from '@/api/client'
 import { userGroupUsers as admin_groupUsers, myGroupUsers as my_groupUsers } from '@/api/client'

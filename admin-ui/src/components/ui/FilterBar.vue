@@ -74,7 +74,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { T } from '@/utils/i18n'
-import { countActiveFilters, resetDeclaredFilters } from './filterState.mjs'
+import { countActiveFilters, resetDeclaredFilters } from './filterState.ts'
 
 const props = defineProps({
   title: { type: String, default: '' },

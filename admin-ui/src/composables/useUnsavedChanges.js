@@ -2,7 +2,7 @@ import { onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { getToken } from '@/utils/auth'
-import { createDiscardGate } from './discardGate.mjs'
+import { createDiscardGate } from './discardGate.ts'
 
 export function useUnsavedChanges(dirty, busy) {
   const authenticated = () => !!getToken()

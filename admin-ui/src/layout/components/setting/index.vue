@@ -57,7 +57,7 @@
   import changePwdDialog from '@/components/changePwdDialog.vue'
   import { computed, ref } from 'vue'
   import { T } from '@/utils/i18n'
-  import { canAccessRoute } from '../menu/sidebarRoutes.mjs'
+  import { canAccessRoute } from '../menu/sidebarRoutes.ts'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
   import { useRouter } from 'vue-router'
   import { ElMessage } from 'element-plus'

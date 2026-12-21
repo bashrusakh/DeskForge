@@ -1,4 +1,4 @@
-export { jsonToCsv, parseCsvRows } from './csv.mjs'
+export { jsonToCsv, parseCsvRows } from './csv.ts'
 
 export function downBlob (blob, filename) {
   const url = window.URL.createObjectURL(blob)

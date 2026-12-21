@@ -85,7 +85,7 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const listRes = reactive({

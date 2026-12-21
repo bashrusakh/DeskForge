@@ -80,16 +80,36 @@
   </el-card>
 </template>
 
-<script>
-import { defineComponent, toRefs } from 'vue'
+<script lang="ts">
+import { defineComponent, toRefs, type PropType } from 'vue'
 import { T } from '@/utils/i18n'
 import { knownNumber } from '@/utils/dashboardState'
 
+interface RelayUsage {
+  ip: string
+  time: number
+  total: number
+  speed: number
+}
+
+interface RelayHealth {
+  activeConnections: number | null
+  totalBW: number | null
+  singleBW: number | null
+  limitSpeed: number | null
+  currentTotalKbps: number | null
+  currentPeakKbps: number | null
+  usage: RelayUsage[] | null
+  extraCount: number
+  hasSettled: boolean
+  error: boolean
+}
+
 export default defineComponent({
   name: 'RelayActivity',
-  props: { health: { type: Object, required: true } },
+  props: { health: { type: Object as PropType<RelayHealth>, required: true } },
   setup (props) {
-    const fmtDuration = (seconds) => {
+    const fmtDuration = (seconds: number) => {
       if (knownNumber(seconds) === null) return '—'
       if (seconds < 60) return T('DashboardSeconds', { seconds })
       const h = Math.floor(seconds / 3600)
@@ -98,33 +118,33 @@ export default defineComponent({
       return T('DashboardMinutes', { minutes: m })
     }
 
-    const fmtTotal = (mb) => {
+    const fmtTotal = (mb: number) => {
       if (knownNumber(mb) === null) return '—'
       if (mb >= 1024) return (mb / 1024).toFixed(1) + ' GB'
       return Number(mb.toFixed(2)) + ' MB'
     }
 
-    const fmtSpeed = (kbps) => {
+    const fmtSpeed = (kbps: number) => {
       if (knownNumber(kbps) === null) return '—'
       if (kbps === 0) return '0 kb/s'
       if (kbps >= 1024) return (kbps / 1024).toFixed(1) + ' Mb/s'
       return kbps.toFixed(1) + ' kb/s'
     }
 
-    const fmtMbps = (v) => {
+    const fmtMbps = (v: number | null) => {
       if (v === null) return '—'
       if (v === 0) return '0 Mb/s'
       return v.toFixed(v < 10 ? 1 : 0) + ' Mb/s'
     }
 
-    const fmtKbps = (kbps) => {
+    const fmtKbps = (kbps: number | null) => {
       if (kbps === null) return '—'
       if (!kbps) return '0 kb/s'
       if (kbps >= 1024) return (kbps / 1024).toFixed(1) + ' Mb/s'
       return Math.round(kbps) + ' kb/s'
     }
 
-    const bwPct = (kbps, limitMbps) => {
+    const bwPct = (kbps: number | null, limitMbps: number | null) => {
       if (!limitMbps) return 0
       return Math.min(100, Math.round((kbps / (limitMbps * 1024)) * 100))
     }

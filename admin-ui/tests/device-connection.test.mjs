@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { normalizeDeviceId, scheduleNativeLaunchHint } from '../src/utils/deviceConnection.mjs'
+import { normalizeDeviceId, scheduleNativeLaunchHint } from '../src/utils/deviceConnection.ts'
 
 test('numeric IDs normalize common grouping spaces without rewriting custom IDs', () => {
   for (const raw of ['123 456 789','123\u00a0456\u202f789',' 123\t456\n789 ','123456789']) {

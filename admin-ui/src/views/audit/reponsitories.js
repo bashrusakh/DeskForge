@@ -1,12 +1,12 @@
 import { reactive } from 'vue'
-import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { createLatestListLoader } from '@/utils/serverSort.ts'
 import { auditConnList as list, auditConnRemove as remove, auditFileList as fileList, auditFileRemove as fileRemove, auditConnBatchDelete as batchDelete, auditFileBatchDelete as fileBatchDelete } from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { formatAuditConnRow } from './auditTime.mjs'
+import { formatAuditConnRow } from './auditTime.ts'
 import { T } from '@/utils/i18n'
 import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { useBatchRemove } from '@/composables/useBatchRemove'
-import { normalizeFileAuditRow } from './fileAuditInfo.mjs'
+import { normalizeFileAuditRow } from './fileAuditInfo.ts'
 
 export function useRepositories () {
   const listRes = reactive({

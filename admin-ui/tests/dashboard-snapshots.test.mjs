@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '../src/utils/dashboardSnapshots.mjs'
+import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '../src/utils/dashboardSnapshots.ts'
 
 const stats = { online_ids: null, registered_ids: null, online_peers: 0, total_peers: 2, total_users: 3, total_groups: 1, recent_logins: 0, total_logins: 10 }
 
