@@ -350,6 +350,7 @@ export function startDirectAttempt(options: DirectAttemptOptions): Attempt<Direc
   let handedOff = false;
   let remoteApplied = false;
   let loopActive = false;
+  let session: WebRtcSession | undefined;
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   const resendTimers = new Set<ReturnType<typeof setTimeout>>();
   const pendingRemote: RTCIceCandidateInit[] = [];
@@ -372,9 +373,13 @@ export function startDirectAttempt(options: DirectAttemptOptions): Attempt<Direc
       // The signaling socket is already gone.
     }
   };
+  // Once the session is attached it owns the peer: retire it through the
+  // session so its listeners and the peer close together.
   const abandon = () => {
     releaseSignaling();
-    if (!handedOff) peer.close();
+    if (handedOff) return;
+    if (session) session.close();
+    else peer.close();
   };
 
   const sendLocal = (json: string) => {
@@ -480,26 +485,26 @@ export function startDirectAttempt(options: DirectAttemptOptions): Attempt<Direc
   const run = async (): Promise<DirectSession> => {
     const { description } = decodeWebRtcEndpoint(answer, "answer");
     if (cancelled) throw new WebRtcConnectError("network", "WebRTC direct attempt was cancelled");
-    await peer.setRemoteDescription(description);
-    remoteApplied = true;
-    for (const init of pendingRemote.splice(0)) addRemote(init);
-    if (cancelled) throw new WebRtcConnectError("network", "WebRTC direct attempt was cancelled");
-    const route = await waitForVerifiedDirect(peer, deadlineMs);
-    if (cancelled) throw new WebRtcConnectError("network", "WebRTC direct attempt was cancelled");
-    releaseSignaling();
-    const session = new WebRtcSession(peer, channel);
+    // Attach the session (and its channel listener) before applying the
+    // answer: the host may send SignedId as soon as the channel opens.
+    const attached = new WebRtcSession(peer, channel);
+    session = attached;
     try {
-      await session.authenticate(peerId, serverKey, signedPeerKey, isCurrent);
+      await peer.setRemoteDescription(description);
+      remoteApplied = true;
+      for (const init of pendingRemote.splice(0)) addRemote(init);
+      if (cancelled) throw new WebRtcConnectError("network", "WebRTC direct attempt was cancelled");
+      const route = await waitForVerifiedDirect(peer, deadlineMs);
+      if (cancelled) throw new WebRtcConnectError("network", "WebRTC direct attempt was cancelled");
+      releaseSignaling();
+      await attached.authenticate(peerId, serverKey, signedPeerKey, isCurrent);
+      if (cancelled) throw new WebRtcConnectError("network", "WebRTC direct attempt was cancelled");
+      handedOff = true;
+      return { session: attached, route };
     } catch (error) {
-      session.close();
+      attached.close();
       throw error;
     }
-    if (cancelled) {
-      session.close();
-      throw new WebRtcConnectError("network", "WebRTC direct attempt was cancelled");
-    }
-    handedOff = true;
-    return { session, route };
   };
 
   const promise = Promise.race([run(), expiry, cancellation]).catch((error: unknown) => {

@@ -552,6 +552,22 @@ test('an identity error on a dead transport is a network failure, so the relay c
   assert.deepEqual(await race, { winner: 'relay', value: 'relay' })
 })
 
+test('the first handshake message is received before the answer is applied', async () => {
+  // FakePeer's DTLS certificate is four zero bytes; the fixture must match it.
+  const fingerprint = 'sha-256 ' + createHash('sha256').update(new Uint8Array(4)).digest('hex').match(/../g).join(':')
+  const f = await makeFixture(fingerprint)
+  const options = attemptOptions({ serverKey: f.serverKey, signedPeerKey: f.signedPeerKey })
+  const attempt = startDirectAttempt(options)
+  // The host sends SignedId as soon as its channel opens: deliver it before
+  // the peer connects, ICE verifies and the signaling socket is released.
+  options.channel.deliver(f.firstMessage)
+  options.peer.connect()
+  const { session, route } = await attempt.promise
+  assert.deepEqual(route, { transport: 'direct', local: 'host', remote: 'srflx' })
+  assert.equal(options.channel.sent.length, 1, 'the identity reply was sent')
+  session.close()
+})
+
 test('a late success after cancel is closed, never handed out', async () => {
   const certificate = Uint8Array.of(1, 2, 3, 4).buffer
   const fingerprint = 'sha-256 ' + createHash('sha256').update(new Uint8Array(certificate)).digest('hex').match(/../g).join(':')
