@@ -284,7 +284,7 @@ The admin backup export is the consistent, complete alternative to copying the d
 RUSTDESK_API_BACKUP_ENABLED=true
 ```
 
-The export is disabled by default. An administrator then downloads it from `GET /api/admin/backup` (plain ZIP) or `POST /api/admin/backup` with an optional password (age-encrypted, file suffix `.zip.age`). Both routes are admin-only, require a recent full login (not a 2FA challenge step), and each attempt is audited.
+The export is disabled by default. An administrator then downloads it from `GET /api/admin/backup` (plain ZIP) or `POST /api/admin/backup` with an optional password (age-encrypted, file suffix `.zip.age`). Both routes are admin-only and require a recent full login (not a 2FA challenge step). An attempt that passes those guards is audited, including one that fails or is aborted; a disabled export, a rejected password, a stale login or a rate-limited request is answered without reaching the export and writes no audit row.
 
 The optional password must be valid UTF-8, at least 12 characters (Unicode code points) and at most 1024 bytes, and encrypts the whole archive with age scrypt; an empty password returns a plain ZIP. The password is never stored in the archive, logged or echoed, and cannot be recovered: keep it separately from the archive.
 
@@ -305,7 +305,7 @@ Logs, runtime caches and live database sidecars (`-journal`, `-wal`, `-shm`) are
 
 #### Restore
 
-A restore replaces the key pair and databases (and stages the configuration), so stop the services first. The command validates the whole archive (entry names, sizes, SHA-256 digests and the trailing manifest) before writing anything. Existing files are copied to `data/api/restore/safety-<stamp>/` first; deployment files and `config/config.yaml` are staged there too because `/deployment` is read-only and the running configuration path is baked into the image. Every destination is checked against the mounted roots (`/data`, `/app/data`, `/app/resources/public/upload`, `/rdgen-data`) and a path that would leave them, or that would traverse a symlinked directory, is refused before anything is written.
+A restore replaces the key pair and databases (and stages the configuration), so stop the services first. The command validates the whole archive (entry names, sizes, SHA-256 digests and the trailing manifest) before writing anything, and the resolved destinations are checked against the mounted roots (`/data`, `/app/data`, `/app/resources/public/upload`, `/rdgen-data`) before the first write. Existing files are copied to `data/api/restore/safety-<stamp>/` first; deployment files and `config/config.yaml` are staged there too because `/deployment` is read-only and the running configuration path is baked into the image. Symlinked path components are checked per entry during the write phase and refused; a restore is not transactional, so a refusal part-way can leave some files already restored, with the safety directory holding the originals.
 
 The restore reads the archived `deployment/.env` to resolve destinations: the current environment wins, and the archived file only fills variables it does not set. This is what makes a full loss work: the keys and databases are written where the restarted server will look after you install the staged `.env`.
 

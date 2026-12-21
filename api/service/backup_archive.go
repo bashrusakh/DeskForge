@@ -70,6 +70,10 @@ const (
 	// BackupExclusionVanished marks a path the walk listed but that was gone
 	// by the time it was opened; it is optional tree content, not an error.
 	BackupExclusionVanished = "vanished"
+	// BackupExclusionUnsafeName marks a filesystem name the archive format
+	// cannot carry safely (for example a backslash); it is one excluded path,
+	// not a failed export.
+	BackupExclusionUnsafeName = "unsafe_name"
 )
 
 // Archive permission modes. Anything derived from a secret gets 0600.

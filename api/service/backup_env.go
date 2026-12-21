@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -53,17 +54,28 @@ func (a *backupArchive) addEnvironment(environment []string) error {
 	return a.addBytes(BackupEnvJSONName, BackupModePrivate, encoded)
 }
 
-// renderEnvSnapshot writes one KEY=value line per entry. Unsafe values are
-// single-quoted (with embedded quotes escaped for POSIX shells), which keeps
-// spaces, '#' and newlines intact when the file is sourced.
+// renderEnvSnapshot writes one KEY=value line per entry whose name is a
+// portable shell identifier. Names that are not identifiers are omitted from
+// the sourceable form - they could break or inject shell syntax - and remain in
+// the lossless JSON form. Unsafe values are single-quoted (with embedded quotes
+// escaped for POSIX shells), which keeps spaces, '#' and newlines intact when
+// the file is sourced.
 func renderEnvSnapshot(vars []backupEnvVar) []byte {
 	var b strings.Builder
 	b.WriteString("# DeskForge environment snapshot. Contains secrets; keep it private.\n")
+	skipped := 0
 	for _, variable := range vars {
+		if !validEnvName(variable.Name) {
+			skipped++
+			continue
+		}
 		b.WriteString(variable.Name)
 		b.WriteByte('=')
 		b.WriteString(dotenvValue(variable.Value))
 		b.WriteByte('\n')
+	}
+	if skipped > 0 {
+		fmt.Fprintf(&b, "# %d entries with non-identifier names are kept in config/env.json only.\n", skipped)
 	}
 	return []byte(b.String())
 }

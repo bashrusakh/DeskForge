@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Disposable database engines for startup upgrade, account MFA and address-book
-# identity integration tests.
+# Disposable database engines for startup upgrade, account MFA, address-book
+# identity and backup dump/restore integration tests.
 set -euo pipefail
 cd "$(dirname "$0")/../api"
 containers=()
@@ -29,6 +29,16 @@ my_port=$(docker port "$my" 3306/tcp | cut -d: -f2)
 export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge sslmode=disable TimeZone=UTC"
 export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
 go test -count=1 -v ./cmd -run '^TestProtocolCredentialUpgrade$'
+
+# Backup dump/restore needs the host client binaries (CI installs them) and
+# scopes itself to disposable tables, so it can share the main database.
+for client in mysqldump mysql pg_dump pg_restore; do
+  command -v "$client" >/dev/null || {
+    echo "$client is required for backup integration tests" >&2
+    exit 1
+  }
+done
+go test -count=1 -v ./service -run '^Test(MySQL|Postgres)DumpRestoreIntegration$'
 
 # Reuse both containers but keep MFA fixtures separate from migration data.
 docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_mfa'

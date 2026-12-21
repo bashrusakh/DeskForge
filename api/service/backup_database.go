@@ -193,9 +193,9 @@ func mysqlRestoreCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 	if err != nil {
 		return backupDatabaseCommand{}, err
 	}
-	clientPath, err := backupLookPath("mysql")
+	clientPath, err := lookupMySQLClient()
 	if err != nil {
-		return backupDatabaseCommand{}, fmt.Errorf("backup: mysql client is not installed: %w", err)
+		return backupDatabaseCommand{}, err
 	}
 	args := []string{"--default-character-set=utf8mb4"}
 	args = append(args, connection...)
@@ -206,6 +206,17 @@ func mysqlRestoreCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 		args:   args,
 		env:    mysqlCredentialEnv(cfg),
 	}, nil
+}
+
+// lookupMySQLClient resolves the restore client with the same naming policy as
+// the dump: Oracle's mysql first, then MariaDB's mariadb.
+func lookupMySQLClient() (string, error) {
+	for _, name := range []string{"mysql", "mariadb"} {
+		if resolved, err := backupLookPath(name); err == nil {
+			return resolved, nil
+		}
+	}
+	return "", errors.New("backup: neither mysql nor mariadb client is installed")
 }
 
 func mysqlConnectionArgs(cfg *config.Config) ([]string, error) {

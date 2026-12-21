@@ -218,6 +218,11 @@ func (a *backupArchive) addTree(root, prefix string, exclusions *backupWalkExclu
 			return nil
 		}
 		if entry.IsDir() {
+			// An unsafe directory name would make every child unsafe too:
+			// one bounded exclusion skips the subtree.
+			if a.excludeUnsafeName(name) {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {
@@ -228,37 +233,58 @@ func (a *backupArchive) addTree(root, prefix string, exclusions *backupWalkExclu
 			a.exclude(name, BackupExclusionSpecialFile)
 			return nil
 		}
-		file, err := os.Open(current)
-		if errors.Is(err, os.ErrNotExist) {
-			// A file may vanish between the walk and the open (a rotated
-			// log, a deleted upload). Optional tree content is skipped with a
-			// bounded manifest note instead of aborting the whole export.
-			a.exclude(name, BackupExclusionVanished)
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("backup: read %q: %w", current, err)
-		}
-		entryInfo, err := entry.Info()
-		if errors.Is(err, os.ErrNotExist) {
-			_ = file.Close()
-			a.exclude(name, BackupExclusionVanished)
-			return nil
-		}
-		if err != nil {
-			_ = file.Close()
-			return fmt.Errorf("backup: stat %q: %w", current, err)
-		}
-		entryErr := a.addEntry(name, archiveFileMode(entryInfo.Mode()), entryInfo.ModTime(), file)
-		closeErr := file.Close()
-		if entryErr != nil {
-			return entryErr
-		}
-		if closeErr != nil {
-			return fmt.Errorf("backup: close %q: %w", current, closeErr)
-		}
-		return nil
+		return a.addTreeFile(name, current, entry)
 	})
+}
+
+// excludeUnsafeName records one bounded exclusion when the archive format
+// cannot carry name safely, and reports whether the caller must skip it.
+func (a *backupArchive) excludeUnsafeName(name string) bool {
+	if _, err := safeArchiveName(name); err != nil {
+		a.exclude(name, BackupExclusionUnsafeName)
+		return true
+	}
+	return false
+}
+
+// addTreeFile archives one regular tree file. A filesystem name the archive
+// format cannot carry safely is one bounded exclusion in the manifest: the
+// uploads tree keeps client basenames, which on Linux may contain a backslash,
+// and one such file must not fail the whole deployment backup.
+func (a *backupArchive) addTreeFile(name, current string, entry fs.DirEntry) error {
+	if a.excludeUnsafeName(name) {
+		return nil
+	}
+	file, err := os.Open(current)
+	if errors.Is(err, os.ErrNotExist) {
+		// A file may vanish between the walk and the open (a rotated log, a
+		// deleted upload). Optional tree content is skipped with a bounded
+		// manifest note instead of aborting the whole export.
+		a.exclude(name, BackupExclusionVanished)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("backup: read %q: %w", current, err)
+	}
+	entryInfo, err := entry.Info()
+	if errors.Is(err, os.ErrNotExist) {
+		_ = file.Close()
+		a.exclude(name, BackupExclusionVanished)
+		return nil
+	}
+	if err != nil {
+		_ = file.Close()
+		return fmt.Errorf("backup: stat %q: %w", current, err)
+	}
+	entryErr := a.addEntry(name, archiveFileMode(entryInfo.Mode()), entryInfo.ModTime(), file)
+	closeErr := file.Close()
+	if entryErr != nil {
+		return entryErr
+	}
+	if closeErr != nil {
+		return fmt.Errorf("backup: close %q: %w", current, closeErr)
+	}
+	return nil
 }
 
 // archiveFileMode keeps a readable default for files with no permission bits.
@@ -271,8 +297,10 @@ func archiveFileMode(mode fs.FileMode) fs.FileMode {
 }
 
 // addDeployment archives the whitelisted deployment files from the read-only
-// mount. Only regular files are accepted, in a bounded count and size; every
-// skipped entry is recorded.
+// mount. A regular file is archived directly; a symlink is followed only when
+// it resolves to a regular file inside the deployment root (the common
+// secret-management pattern), and anything else is recorded as an exclusion.
+// Every entry is bounded in count and size.
 func (a *backupArchive) addDeployment(dir string) error {
 	if dir == "" {
 		return nil
@@ -291,6 +319,11 @@ func (a *backupArchive) addDeployment(dir string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("backup: deployment path %q is not a directory", dir)
 	}
+	resolvedRoot, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return fmt.Errorf("backup: resolve deployment directory %q: %w", dir, err)
+	}
+	resolvedRoot = absoluteClean(resolvedRoot)
 	archived := 0
 	for _, name := range BackupDeploymentFiles {
 		entryName := path.Join(BackupDeploymentPrefix, name)
@@ -302,13 +335,21 @@ func (a *backupArchive) addDeployment(dir string) error {
 		if err != nil {
 			return fmt.Errorf("backup: inspect deployment file %q: %w", source, err)
 		}
-		switch {
-		case entryInfo.Mode()&fs.ModeSymlink != 0:
-			if name == ".env" {
-				return fmt.Errorf("backup: deployment .env must be a regular file, not a symlink")
+		if entryInfo.Mode()&fs.ModeSymlink != 0 {
+			resolved, resolveErr := filepath.EvalSymlinks(source)
+			if resolveErr != nil {
+				a.exclude(entryName, BackupExclusionSymlink)
+				continue
 			}
-			a.exclude(entryName, BackupExclusionSymlink)
-			continue
+			targetInfo, statErr := os.Stat(resolved)
+			if statErr != nil || !targetInfo.Mode().IsRegular() || !pathWithinAny(absoluteClean(resolved), []string{resolvedRoot}) {
+				a.exclude(entryName, BackupExclusionSymlink)
+				continue
+			}
+			source = resolved
+			entryInfo = targetInfo
+		}
+		switch {
 		case !entryInfo.Mode().IsRegular():
 			if name == ".env" {
 				return fmt.Errorf("backup: deployment .env must be a regular file")

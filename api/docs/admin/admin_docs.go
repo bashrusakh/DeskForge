@@ -1800,6 +1800,142 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "/admin/backup": {
+            "get": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only and requires backup.enabled plus a recent full login. The stream is a ZIP containing the environment, configuration, consistent database snapshots, server keys, data volumes and deployment files, with manifest.json written last. Treat the response as a secret.",
+                "produces": [
+                    "application/zip"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Download a server backup archive",
+                "responses": {
+                    "200": {
+                        "description": "Backup ZIP archive",
+                        "schema": {
+                            "type": "file"
+                        },
+                        "headers": {
+                            "Content-Disposition": {
+                                "type": "string",
+                                "description": "Attachment filename"
+                            },
+                            "X-DeskForge-Backup-Encrypted": {
+                                "type": "string",
+                                "description": "false"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Administrator privilege or a recent full login is required",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Backup export is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Another export is in progress",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Backup paths are unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "token": []
+                    }
+                ],
+                "description": "Admin-only and requires backup.enabled plus a recent full login. A non-empty password (at least 12 characters and at most 1024 bytes of UTF-8) encrypts the whole ZIP stream with age scrypt; an empty password returns the plain ZIP. The password is never logged, stored or echoed. Treat the response as a secret.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "ADMIN"
+                ],
+                "summary": "Download a server backup archive, optionally encrypted",
+                "parameters": [
+                    {
+                        "description": "Optional encryption password",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/admin.BackupPasswordForm"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Backup ZIP or age-encrypted archive",
+                        "schema": {
+                            "type": "file"
+                        },
+                        "headers": {
+                            "Content-Disposition": {
+                                "type": "string",
+                                "description": "Attachment filename"
+                            },
+                            "X-DeskForge-Backup-Encrypted": {
+                                "type": "string",
+                                "description": "true when the stream is age-encrypted"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request body or password bounds",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Administrator privilege or a recent full login is required",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Backup export is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Another export is in progress",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Backup paths are unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/captcha": {
             "get": {
                 "description": "Public pre-authentication route; a challenge is returned only when the client IP requires CAPTCHA verification.",
@@ -9528,6 +9664,14 @@ const docTemplateadmin = `{
                     "items": {
                         "type": "integer"
                     }
+                }
+            }
+        },
+        "admin.BackupPasswordForm": {
+            "type": "object",
+            "properties": {
+                "password": {
+                    "type": "string"
                 }
             }
         },

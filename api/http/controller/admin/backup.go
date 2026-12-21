@@ -48,6 +48,7 @@ type BackupPasswordForm struct {
 // @Header 200 {string} X-DeskForge-Backup-Encrypted "false"
 // @Failure 403 {object} response.Response "Administrator privilege or a recent full login is required"
 // @Failure 404 {object} response.Response "Backup export is disabled"
+// @Failure 409 {object} response.Response "Another export is in progress"
 // @Failure 503 {object} response.Response "Backup paths are unavailable"
 // @Router /admin/backup [get]
 // @Security token
@@ -171,14 +172,17 @@ func (b *Backup) run(c *gin.Context, password string) {
 		if c.Request.Context().Err() != nil {
 			reason = backupAuditReasonDisconnect
 		}
-		// The headers are already sent: only log and stop. The manifest is
-		// written last, so the truncated stream cannot look like a complete
-		// archive to a restore.
+		// The headers are already sent, so returning normally would end a
+		// valid chunked 200 response with a truncated body that a browser
+		// could save as success. Aborting the connection is the only way to
+		// make the truncation visible; net/http treats ErrAbortHandler as a
+		// deliberate abort without logging a stack trace. The manifest is
+		// written last, so the partial stream can never look complete.
 		if global.Logger != nil {
 			global.Logger.Warn(fmt.Sprintf("backup export: %s", err))
 		}
 		c.Abort()
-		return
+		panic(http.ErrAbortHandler)
 	}
 	reason = ""
 }

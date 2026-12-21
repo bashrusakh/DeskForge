@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -363,6 +364,29 @@ func TestBackupRouteAccess(t *testing.T) {
 		<-done
 	})
 
+	t.Run("stream failure aborts the connection", func(t *testing.T) {
+		writer := &failingBackupWriter{header: make(http.Header)}
+		request := httptest.NewRequest(http.MethodGet, "/api/admin/backup", nil)
+		request.Header.Set("api-token", fixture.adminRecent)
+		var recovered any
+		func() {
+			defer func() { recovered = recover() }()
+			fixture.router.ServeHTTP(writer, request)
+		}()
+		// A normal return would end a valid chunked 200 with a truncated body;
+		// net/http's abort sentinel is the only way to signal truncation.
+		if recovered != http.ErrAbortHandler {
+			t.Fatalf("stream failure did not abort the connection: recovered %v", recovered)
+		}
+		var row model.ServerAudit
+		if err := fixture.db.Where("action = ?", model.ServerAuditActionBackupExport).Order("id desc").First(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if row.Result != model.ServerAuditResultFailure || !strings.Contains(row.Context, "reason=export_failed") {
+			t.Fatalf("stream-failure audit row = %+v (context %q)", row, row.Context)
+		}
+	})
+
 	t.Run("failed export is audited", func(t *testing.T) {
 		if err := os.Remove("native/id_ed25519"); err != nil {
 			t.Fatal(err)
@@ -414,6 +438,20 @@ func (w *blockingBackupWriter) Write(p []byte) (int, error) {
 	w.once.Do(func() { close(w.started) })
 	<-w.gate
 	return len(p), nil
+}
+
+// failingBackupWriter fails every body write, forcing a post-header stream
+// error.
+type failingBackupWriter struct {
+	header http.Header
+}
+
+func (w *failingBackupWriter) Header() http.Header { return w.header }
+
+func (w *failingBackupWriter) WriteHeader(int) {}
+
+func (w *failingBackupWriter) Write([]byte) (int, error) {
+	return 0, errors.New("forced stream failure")
 }
 
 // TestBackupRestoreServesAuthenticatedAdminRequest proves a restored database

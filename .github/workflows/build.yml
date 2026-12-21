@@ -233,7 +233,14 @@ jobs:
           go run github.com/swaggo/swag/cmd/swag@"$version" init -g cmd/apimain.go --output "$generated/api" --instanceName api --exclude http/controller/admin --outputTypes json
           go run github.com/swaggo/swag/cmd/swag@"$version" init -g cmd/apimain.go --output "$generated/admin" --instanceName admin --exclude http/controller/api --outputTypes json
           DESKFORGE_SWAGGER_GENERATED="$generated" go test -count=1 ./docs/api ./docs/admin -run 'Test(Native)?MFASwaggerContract$'
-      - name: Protocol credential upgrade and MFA on supported database engines
+      # The backup dump/restore integration tests run the real clients; these
+      # packages match the client pair shipped in the production image.
+      - name: Install database clients for backup dump/restore tests
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mariadb-client postgresql-client
+      - name: Database engine integration tests
         if: ${{ needs.changes.outputs.go == 'true' }}
         run: bash ../tests/protocol-credential-upgrade.sh
       - run: go vet ./...

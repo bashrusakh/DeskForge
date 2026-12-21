@@ -4192,6 +4192,12 @@
   "BackupErrorNotArchive": {
     "One": "The server did not return a backup archive. Nothing was saved."
   },
+  "BackupErrorIncompleteArchive": {
+    "One": "The backup archive is incomplete or damaged. Nothing was saved. Try again."
+  },
+  "BackupErrorMissingManifest": {
+    "One": "The backup archive has no manifest, so it may be incomplete. Nothing was saved. Try again."
+  },
   "BackupErrorFailed": {
     "One": "The backup could not be downloaded. Try again."
   },

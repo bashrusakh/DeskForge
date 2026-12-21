@@ -192,7 +192,7 @@ import { T } from '@/utils/i18n'
 import { all as fetchAllConfig } from '@/api/config'
 import { download, downloadEncrypted } from '@/api/backup'
 import { downBlob } from '@/utils/file'
-import { backupFilename, backupPasswordError, isBackupArchiveResponse } from './backupExport.mjs'
+import { backupArchiveError, backupFilename, backupPasswordError } from './backupExport.mjs'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import SettingsList from '@/components/ui/SettingsList.vue'
@@ -278,6 +278,8 @@ const backupErrorText = error => {
     case 500: return T('BackupErrorServer')
     case 503: return T('BackupErrorUnavailable')
     case 'NOT_ARCHIVE': return T('BackupErrorNotArchive')
+    case 'INCOMPLETE_ARCHIVE': return T('BackupErrorIncompleteArchive')
+    case 'MISSING_MANIFEST': return T('BackupErrorMissingManifest')
     default: return T('BackupErrorFailed')
   }
 }
@@ -313,12 +315,13 @@ const runExport = async encrypted => {
   status.text = T('BackupExporting')
   try {
     const res = encrypted ? await downloadEncrypted(passwordForm.password) : await download()
-    if (!isBackupArchiveResponse(res)) {
-      throw Object.assign(new Error('Not a backup archive'), { code: 'NOT_ARCHIVE' })
-    }
     const headerEncrypted = res.headers?.['x-deskforge-backup-encrypted']
     const encryptedArchive = headerEncrypted === 'true' || (headerEncrypted !== 'false' && encrypted)
     const filename = backupFilename(res.headers?.['content-disposition'], encryptedArchive)
+    // A truncated stream can arrive as a completed 200, so check the body
+    // before saving it: the ZIP must be complete and list its manifest.
+    const archiveError = await backupArchiveError(res, encryptedArchive)
+    if (archiveError) throw Object.assign(new Error(archiveError), { code: archiveError })
     downBlob(res.data, filename)
     status.tone = 'success'
     status.text = T(encryptedArchive ? 'BackupDownloadedEncrypted' : 'BackupDownloaded', { filename })

@@ -123,7 +123,7 @@ func Run(opts options) error {
 	if opts.dryRun {
 		return nil
 	}
-	fmt.Fprintf(opts.stdout, "Restore complete: %d archive entries applied.\n", result.Entries)
+	fmt.Fprintf(opts.stdout, "Restore complete: %d archive entries applied.\n", result.AppliedEntries)
 	if result.SafetyDir != "" {
 		fmt.Fprintf(opts.stdout, "Previous files are preserved in %s\n", result.SafetyDir)
 	}

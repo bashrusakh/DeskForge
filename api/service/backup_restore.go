@@ -71,11 +71,15 @@ type BackupRestoreOptions struct {
 
 // BackupRestoreResult reports what one restore validated or applied.
 type BackupRestoreResult struct {
-	SchemaVersion       int
-	AppVersion          string
-	AppCommit           string
-	DatabaseEngine      string
+	SchemaVersion  int
+	AppVersion     string
+	AppCommit      string
+	DatabaseEngine string
+	// Entries is the number of validated archive entries. AppliedEntries
+	// counts only entries written to their runtime destination: reference
+	// files and staged configuration/deployment files are not applied.
 	Entries             int
+	AppliedEntries      int
 	SafetyDir           string
 	StagedDeploymentDir string
 	StagedConfigPath    string
@@ -177,10 +181,31 @@ func (s *BackupService) Restore(opts BackupRestoreOptions) (result BackupRestore
 		safety.logf("restore failed: %v", err)
 		return result, err
 	}
-	result.StagedDeploymentDir = safety.deploymentDir
+	if safety.deploymentStaged {
+		result.StagedDeploymentDir = safety.deploymentDir
+	}
 	result.StagedConfigPath = stagedConfig
+	result.AppliedEntries = appliedRestoreEntries(index)
 	safety.logf("restore complete; restart the DeskForge services")
 	return result, nil
+}
+
+// appliedRestoreEntries counts entries written to their runtime destination.
+// Reference files and staged configuration/deployment files are reported
+// separately, so a summary cannot claim they were applied.
+func appliedRestoreEntries(index *restoreArchiveIndex) int {
+	applied := 0
+	for name := range index.entries {
+		switch {
+		case isRestoreReferenceEntry(name), name == BackupConfigName:
+			continue
+		case strings.HasPrefix(name, BackupDeploymentPrefix+"/"):
+			continue
+		default:
+			applied++
+		}
+	}
+	return applied
 }
 
 // prepareRestoreWorkDir creates or reuses the staging directory.
@@ -531,10 +556,11 @@ func printRestorePlan(w io.Writer, opts BackupRestoreOptions, index *restoreArch
 // deployment files. Everything lives under the API data directory so it
 // survives the process.
 type restoreSafety struct {
-	root          string
-	deploymentDir string
-	logFile       *os.File
-	stdout        io.Writer
+	root             string
+	deploymentDir    string
+	deploymentStaged bool
+	logFile          *os.File
+	stdout           io.Writer
 }
 
 func openRestoreSafety(opts BackupRestoreOptions, now time.Time) (*restoreSafety, error) {
@@ -769,7 +795,25 @@ func writeRestoreStream(destination string, mode fs.FileMode, r io.Reader) error
 		cleanup()
 		return fmt.Errorf("backup restore: replace %s: %w", destination, err)
 	}
+	// The rename is only durable once the parent directory entry is synced.
+	if err := restoreSyncDir(dir); err != nil {
+		return fmt.Errorf("backup restore: sync %s: %w", dir, err)
+	}
 	return nil
+}
+
+// restoreSyncDir flushes a directory after a rename; tests replace it to prove
+// the call happens.
+var restoreSyncDir = syncDirectory
+
+// syncDirectory makes a completed rename in dir survive a crash.
+func syncDirectory(dir string) error {
+	handle, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = handle.Close() }()
+	return handle.Sync()
 }
 
 // validateRestorePath refuses a destination that traverses a symlink. Every
@@ -977,6 +1021,7 @@ func stageRestoreDeployment(index *restoreArchiveIndex, safety *restoreSafety) e
 		}
 	}
 	safety.logf("deployment files staged at %s (/deployment is read-only)", safety.deploymentDir)
+	safety.deploymentStaged = true
 	safety.logf("copy them to the host Compose project directory (the directory containing .env), for example:")
 	for _, name := range names {
 		rel := strings.TrimPrefix(name, BackupDeploymentPrefix+"/")

@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -77,6 +78,29 @@ func TestPostgresDumpCommand(t *testing.T) {
 	joined := strings.Join(command.args, " ")
 	if !strings.Contains(joined, "--format=custom") || !strings.Contains(joined, "--dbname=deskforge") {
 		t.Fatalf("pg_dump args = %v", command.args)
+	}
+}
+
+// TestMySQLRestoreCommandClientResolution keeps dump and restore symmetric: a
+// MariaDB-only installation resolves its client instead of failing.
+func TestMySQLRestoreCommandClientResolution(t *testing.T) {
+	dir := t.TempDir()
+	mariadb := filepath.Join(dir, "mariadb")
+	writeBackupTestFile(t, mariadb, "#!/bin/sh\n", 0o755)
+	previous := backupLookPath
+	t.Cleanup(func() { backupLookPath = previous })
+	backupLookPath = func(name string) (string, error) {
+		if name == "mariadb" {
+			return mariadb, nil
+		}
+		return "", errors.New("not found")
+	}
+	command, err := mysqlRestoreCommand(&config.Config{Mysql: config.Mysql{Dbname: "deskforge"}})
+	if err != nil {
+		t.Fatalf("mysqlRestoreCommand: %v", err)
+	}
+	if command.path != mariadb {
+		t.Fatalf("client path = %q, want %q", command.path, mariadb)
 	}
 }
 

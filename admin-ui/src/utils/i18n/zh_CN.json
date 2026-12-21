@@ -4178,6 +4178,12 @@
   "BackupErrorNotArchive": {
     "One": "服务器未返回备份归档，未保存任何文件。"
   },
+  "BackupErrorIncompleteArchive": {
+    "One": "备份归档不完整或已损坏。未保存任何文件。请重试。"
+  },
+  "BackupErrorMissingManifest": {
+    "One": "备份归档缺少清单，可能不完整。未保存任何文件。请重试。"
+  },
   "BackupErrorFailed": {
     "One": "无法下载备份。请重试。"
   },

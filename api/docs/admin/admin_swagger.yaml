@@ -83,6 +83,11 @@ definitions:
     required:
     - ids
     type: object
+  admin.BackupPasswordForm:
+    properties:
+      password:
+        type: string
+    type: object
   admin.BatchCreateFromPeersForm:
     properties:
       collection_id:
@@ -3454,6 +3459,101 @@ paths:
       - token: []
       tags:
       - ""
+  /admin/backup:
+    get:
+      description: Admin-only and requires backup.enabled plus a recent full login.
+        The stream is a ZIP containing the environment, configuration, consistent
+        database snapshots, server keys, data volumes and deployment files, with manifest.json
+        written last. Treat the response as a secret.
+      produces:
+      - application/zip
+      responses:
+        "200":
+          description: Backup ZIP archive
+          headers:
+            Content-Disposition:
+              description: Attachment filename
+              type: string
+            X-DeskForge-Backup-Encrypted:
+              description: "false"
+              type: string
+          schema:
+            type: file
+        "403":
+          description: Administrator privilege or a recent full login is required
+          schema:
+            $ref: '#/definitions/response.Response'
+        "404":
+          description: Backup export is disabled
+          schema:
+            $ref: '#/definitions/response.Response'
+        "409":
+          description: Another export is in progress
+          schema:
+            $ref: '#/definitions/response.Response'
+        "503":
+          description: Backup paths are unavailable
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Download a server backup archive
+      tags:
+      - ADMIN
+    post:
+      consumes:
+      - application/json
+      description: Admin-only and requires backup.enabled plus a recent full login.
+        A non-empty password (at least 12 characters and at most 1024 bytes of UTF-8)
+        encrypts the whole ZIP stream with age scrypt; an empty password returns the
+        plain ZIP. The password is never logged, stored or echoed. Treat the response
+        as a secret.
+      parameters:
+      - description: Optional encryption password
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/admin.BackupPasswordForm'
+      produces:
+      - application/octet-stream
+      responses:
+        "200":
+          description: Backup ZIP or age-encrypted archive
+          headers:
+            Content-Disposition:
+              description: Attachment filename
+              type: string
+            X-DeskForge-Backup-Encrypted:
+              description: true when the stream is age-encrypted
+              type: string
+          schema:
+            type: file
+        "400":
+          description: Invalid request body or password bounds
+          schema:
+            $ref: '#/definitions/response.Response'
+        "403":
+          description: Administrator privilege or a recent full login is required
+          schema:
+            $ref: '#/definitions/response.Response'
+        "404":
+          description: Backup export is disabled
+          schema:
+            $ref: '#/definitions/response.Response'
+        "409":
+          description: Another export is in progress
+          schema:
+            $ref: '#/definitions/response.Response'
+        "503":
+          description: Backup paths are unavailable
+          schema:
+            $ref: '#/definitions/response.Response'
+      security:
+      - token: []
+      summary: Download a server backup archive, optionally encrypted
+      tags:
+      - ADMIN
   /admin/captcha:
     get:
       description: Public pre-authentication route; a challenge is returned only when

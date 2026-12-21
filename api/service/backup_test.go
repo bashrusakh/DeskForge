@@ -889,12 +889,9 @@ func TestBackupCommandErrorRedactsBeforeTruncating(t *testing.T) {
 	}
 }
 
-// TestRestoreKeepsNonUTF8NamesAndArtifactFiles restores into fresh roots and
-// checks a raw (non-UTF-8) upload name and a non-empty artifact file survive.
-func TestRestoreKeepsNonUTF8NamesAndArtifactFiles(t *testing.T) {
-	fixture := newBackupTestFixture(t)
-	rawName := "odd-\xff-name.txt"
-	writeBackupTestFile(t, filepath.Join(fixture.paths.UploadsDir, rawName), "odd-bytes", 0o644)
+// exportBackupTestArchive exports the fixture once and returns the archive path.
+func exportBackupTestArchive(t *testing.T, fixture *backupTestFixture) string {
+	t.Helper()
 	data, _, err := fixture.export(t, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -903,8 +900,14 @@ func TestRestoreKeepsNonUTF8NamesAndArtifactFiles(t *testing.T) {
 	if err := os.WriteFile(archivePath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return archivePath
+}
+
+// freshRestorePaths is an empty deployment layout under a new temporary root.
+func freshRestorePaths(t *testing.T) BackupPaths {
+	t.Helper()
 	base := t.TempDir()
-	restored := BackupPaths{
+	return BackupPaths{
 		APIDataDir:     filepath.Join(base, "api-data"),
 		APIDBPath:      filepath.Join(base, "api-data", "rustdeskapi.db"),
 		NativeDataDir:  filepath.Join(base, "native-data"),
@@ -918,17 +921,34 @@ func TestRestoreKeepsNonUTF8NamesAndArtifactFiles(t *testing.T) {
 		LoggerPath:     filepath.Join(base, "api.log"),
 		DatabaseEngine: "sqlite",
 	}
-	if _, err := (&BackupService{}).Restore(BackupRestoreOptions{
+}
+
+// restoreBackupTestArchive restores one archive into paths.
+func restoreBackupTestArchive(t *testing.T, archivePath string, paths BackupPaths) BackupRestoreResult {
+	t.Helper()
+	result, err := (&BackupService{}).Restore(BackupRestoreOptions{
 		ArchivePath:    archivePath,
-		Paths:          restored,
+		Paths:          paths,
 		Config:         &config.Config{Gorm: config.Gorm{Type: config.TypeSqlite}},
-		ConfigFile:     restored.ConfigFile,
+		ConfigFile:     paths.ConfigFile,
 		CurrentVersion: "v9.9.9",
 		CurrentCommit:  "abcdef0",
 		Stdout:         io.Discard,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
+	return result
+}
+
+// TestRestoreKeepsNonUTF8NamesAndArtifactFiles restores into fresh roots and
+// checks a raw (non-UTF-8) upload name and a non-empty artifact file survive.
+func TestRestoreKeepsNonUTF8NamesAndArtifactFiles(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	rawName := "odd-\xff-name.txt"
+	writeBackupTestFile(t, filepath.Join(fixture.paths.UploadsDir, rawName), "odd-bytes", 0o644)
+	restored := freshRestorePaths(t)
+	restoreBackupTestArchive(t, exportBackupTestArchive(t, fixture), restored)
 	if got, err := os.ReadFile(filepath.Join(restored.UploadsDir, rawName)); err != nil || string(got) != "odd-bytes" {
 		t.Fatalf("non-UTF-8 upload = %q (%v)", got, err)
 	}
@@ -937,5 +957,151 @@ func TestRestoreKeepsNonUTF8NamesAndArtifactFiles(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(restored.UploadsDir, "logo.png")); err != nil || string(got) != "png-bytes" {
 		t.Fatalf("upload = %q (%v)", got, err)
+	}
+}
+
+// TestRestoreReportsStagingAndAppliedCounts covers the summary contract:
+// staging is reported only when entries were staged, and reference or staged
+// entries are never counted as applied.
+func TestRestoreReportsStagingAndAppliedCounts(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	fixture.paths.DeploymentDir = "" // nothing to stage
+	restored := freshRestorePaths(t)
+	result := restoreBackupTestArchive(t, exportBackupTestArchive(t, fixture), restored)
+	if result.StagedDeploymentDir != "" {
+		t.Fatalf("deployment staging reported without staged entries: %q", result.StagedDeploymentDir)
+	}
+	if result.StagedConfigPath == "" {
+		t.Fatal("configuration staging was not reported")
+	}
+	if result.AppliedEntries >= result.Entries {
+		t.Fatalf("applied = %d, validated = %d: reference or staged entries counted as applied", result.AppliedEntries, result.Entries)
+	}
+}
+
+// TestRestoreSyncsParentDirectoryAfterRename proves the durability step runs on
+// the renamed file's directory.
+func TestRestoreSyncsParentDirectoryAfterRename(t *testing.T) {
+	if err := syncDirectory(t.TempDir()); err != nil {
+		t.Fatalf("directory sync is not supported here: %v", err)
+	}
+	previous := restoreSyncDir
+	t.Cleanup(func() { restoreSyncDir = previous })
+	var synced []string
+	restoreSyncDir = func(dir string) error {
+		synced = append(synced, dir)
+		return nil
+	}
+	destination := filepath.Join(t.TempDir(), "nested", "file.txt")
+	if err := writeRestoreStream(destination, 0o600, strings.NewReader("data")); err != nil {
+		t.Fatal(err)
+	}
+	if len(synced) != 1 || synced[0] != filepath.Dir(destination) {
+		t.Fatalf("synced directories = %v, want %q", synced, filepath.Dir(destination))
+	}
+	if data, err := os.ReadFile(destination); err != nil || string(data) != "data" {
+		t.Fatalf("restored file = %q (%v)", data, err)
+	}
+}
+
+// TestBackupExcludesUnsafeTreeNames is the regression for a backslash in an
+// upload basename: it is one bounded manifest exclusion, not a failed export.
+func TestBackupExcludesUnsafeTreeNames(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	unsafeName := "odd\\name.txt"
+	writeBackupTestFile(t, filepath.Join(fixture.paths.UploadsDir, unsafeName), "unsafe", 0o644)
+	data, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatalf("export aborted on an unsafe tree name: %v", err)
+	}
+	manifest := decodeBackupTestManifest(t, openBackupTestZip(t, data))
+	entryName := BackupFilesUploadsPrefix + "/" + unsafeName
+	for _, entry := range manifest.Entries {
+		if entry.Name == entryName {
+			t.Fatalf("unsafe name %q was archived", entryName)
+		}
+	}
+	exclusions := make(map[string]string, len(manifest.Exclusions))
+	for _, exclusion := range manifest.Exclusions {
+		exclusions[exclusion.Path] = exclusion.Reason
+	}
+	if exclusions[entryName] != BackupExclusionUnsafeName {
+		t.Fatalf("exclusion %q = %q, want %q", entryName, exclusions[entryName], BackupExclusionUnsafeName)
+	}
+	if !strings.Contains(fmt.Sprint(manifest.Entries), BackupFilesUploadsPrefix+"/logo.png") {
+		t.Fatal("the export did not continue with the other uploads")
+	}
+}
+
+// TestBackupDeploymentSymlinkPolicy covers both sides: a symlink to a regular
+// file inside the deployment root is archived, anything else is excluded.
+func TestBackupDeploymentSymlinkPolicy(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	envSource := filepath.Join(fixture.paths.DeploymentDir, "env-source")
+	writeBackupTestFile(t, envSource, "INNER=1\n", 0o600)
+	envPath := filepath.Join(fixture.paths.DeploymentDir, ".env")
+	if err := os.Remove(envPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("env-source", envPath); err != nil {
+		t.Fatal(err)
+	}
+	data, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatalf("export with a deployment symlink: %v", err)
+	}
+	reader := openBackupTestZip(t, data)
+	if got := string(readBackupTestEntry(t, reader, BackupDeploymentPrefix+"/.env")); got != "INNER=1\n" {
+		t.Fatalf("deployment .env = %q, want the resolved target", got)
+	}
+
+	// An outside target is excluded, and the export still succeeds.
+	outside := newBackupTestFixture(t)
+	outsideEnv := filepath.Join(outside.paths.DeploymentDir, ".env")
+	if err := os.Remove(outsideEnv); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/passwd", outsideEnv); err != nil {
+		t.Fatal(err)
+	}
+	data, _, err = outside.export(t, nil)
+	if err != nil {
+		t.Fatalf("export with an outside deployment symlink: %v", err)
+	}
+	manifest := decodeBackupTestManifest(t, openBackupTestZip(t, data))
+	for _, entry := range manifest.Entries {
+		if entry.Name == BackupDeploymentPrefix+"/.env" {
+			t.Fatal("outside symlink target was archived")
+		}
+	}
+	found := false
+	for _, exclusion := range manifest.Exclusions {
+		if exclusion.Path == BackupDeploymentPrefix+"/.env" && exclusion.Reason == BackupExclusionSymlink {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("outside deployment symlink was not recorded as an exclusion")
+	}
+}
+
+// TestBackupEnvSnapshotOmitsNonIdentifierNames keeps the sourceable snapshot
+// safe: a name that is not a shell identifier cannot break or inject syntax.
+func TestBackupEnvSnapshotOmitsNonIdentifierNames(t *testing.T) {
+	snapshot := string(renderEnvSnapshot([]backupEnvVar{
+		{Name: "SAFE", Value: "value"},
+		{Name: "EVIL;rm -rf /", Value: "value"},
+		{Name: "MULTI\nLINE", Value: "value"},
+	}))
+	if !strings.Contains(snapshot, "SAFE=value\n") {
+		t.Fatalf("snapshot dropped the valid entry: %q", snapshot)
+	}
+	for _, unsafe := range []string{"EVIL", "MULTI"} {
+		if strings.Contains(snapshot, unsafe) {
+			t.Fatalf("snapshot contains unsafe name %q: %q", unsafe, snapshot)
+		}
+	}
+	if !strings.Contains(snapshot, "config/env.json only") {
+		t.Fatalf("snapshot does not explain the omission: %q", snapshot)
 	}
 }
