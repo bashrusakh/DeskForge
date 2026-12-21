@@ -567,7 +567,7 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter, persist_lists: bool) -> String 
     match command {
         RelayCommand::Help => {
             res = format!(
-                "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+                "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
                 "blacklist-add(ba) <ip>",
                 "blacklist-remove(br) <ip>",
                 "blacklist(b) <ip>",
@@ -580,8 +580,92 @@ async fn check_cmd(cmd: &[u8], limiter: Limiter, persist_lists: bool) -> String 
                 "total-bandwidth(tb) [value(Mb/s)]",
                 "single-bandwidth(sb) [value(Mb/s)]",
                 "usage(u)",
-                "relay-grant <uuid> <guid> <subject-id>"
+                "relay-grant <uuid> <guid> <subject-id>",
+                "metrics",
+                "limits(l)"
             )
+        }
+        RelayCommand::Metrics => {
+            // Aggregate counters only: no session id, IP or pair label is
+            // exported. Each value is read under a brief lock or a relaxed
+            // atomic load; no lock is held across an await.
+            let usage_entries = USAGE.read().await.len();
+            let blacklist_entries = BLACKLIST.read().await.len();
+            let blocklist_entries = BLOCKLIST.read().await.len();
+            let grant_entries = GRANTS.lock().await.entries.len();
+            let mut metrics = serde_json::Map::new();
+            metrics.insert("version".into(), crate::version::VERSION.into());
+            // The HTTP exporter owns the session/handshake/uptime gauges;
+            // this command reports only what it does not expose.
+            metrics.insert("usage_entries".into(), (usage_entries as u64).into());
+            metrics.insert(
+                "blacklist_entries".into(),
+                (blacklist_entries as u64).into(),
+            );
+            metrics.insert(
+                "blocklist_entries".into(),
+                (blocklist_entries as u64).into(),
+            );
+            metrics.insert("grant_entries".into(), (grant_entries as u64).into());
+            metrics.insert("grant_limit".into(), (MAX_GRANTS as u64).into());
+            metrics.insert(
+                "total_bandwidth_limit".into(),
+                (TOTAL_BANDWIDTH.load(Ordering::SeqCst) as u64).into(),
+            );
+            metrics.insert(
+                "single_bandwidth_limit".into(),
+                (SINGLE_BANDWIDTH.load(Ordering::SeqCst) as u64).into(),
+            );
+            metrics.insert(
+                "limit_speed".into(),
+                (LIMIT_SPEED.load(Ordering::SeqCst) as u64).into(),
+            );
+            metrics.insert(
+                "downgrade_threshold".into(),
+                (DOWNGRADE_THRESHOLD_100.load(Ordering::SeqCst) as u64).into(),
+            );
+            metrics.insert(
+                "downgrade_start_check_ms".into(),
+                (DOWNGRADE_START_CHECK.load(Ordering::SeqCst) as u64).into(),
+            );
+            // Exactly one line: the Go command channel is plain text.
+            res = format!("{}\n", serde_json::Value::Object(metrics));
+        }
+        RelayCommand::Limits => {
+            let _ = writeln!(
+                res,
+                "total bandwidth: {}Mb/s",
+                TOTAL_BANDWIDTH.load(Ordering::SeqCst) as f64 / 1024. / 1024.
+            );
+            let _ = writeln!(
+                res,
+                "single bandwidth: {}Mb/s",
+                SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64 / 1024. / 1024.
+            );
+            let _ = writeln!(
+                res,
+                "limit speed: {}Mb/s",
+                LIMIT_SPEED.load(Ordering::SeqCst) as f64 / 1024. / 1024.
+            );
+            let _ = writeln!(
+                res,
+                "downgrade threshold: {}Mb/s",
+                DOWNGRADE_THRESHOLD_100.load(Ordering::SeqCst) as f64 / 100.
+            );
+            let _ = writeln!(
+                res,
+                "downgrade start check: {}s",
+                DOWNGRADE_START_CHECK.load(Ordering::SeqCst) / 1000
+            );
+            let _ = writeln!(res, "blacklist: {} entries", BLACKLIST.read().await.len());
+            let _ = writeln!(res, "blocklist: {} entries", BLOCKLIST.read().await.len());
+            let _ = writeln!(res, "usage: {} entries", USAGE.read().await.len());
+            let _ = writeln!(
+                res,
+                "grants: {}/{}",
+                GRANTS.lock().await.entries.len(),
+                MAX_GRANTS
+            );
         }
         RelayCommand::BlacklistAdd(arg) => {
             if let Some(ips) = arg {
@@ -3283,5 +3367,47 @@ mod tests {
             libsodium_rs::utils::bin2hex(&target)
         );
         check_cmd(line.as_bytes(), limiter(), false).await
+    }
+
+    /// The metrics command is one JSON line of aggregates and limits is
+    /// readable text over the same configured state.
+    #[tokio::test]
+    async fn metrics_and_limits_commands_report_aggregates() {
+        assert!(
+            check_cmd(b"h", limiter(), false).await.contains("metrics"),
+            "help must list metrics"
+        );
+        let raw = check_cmd(b"metrics", limiter(), false).await;
+        assert_eq!(raw.trim_end().lines().count(), 1, "one JSON line: {raw}");
+        let value: serde_json::Value = serde_json::from_str(raw.trim()).unwrap();
+        for key in [
+            "usage_entries",
+            "blacklist_entries",
+            "blocklist_entries",
+            "grant_entries",
+            "grant_limit",
+            "total_bandwidth_limit",
+            "single_bandwidth_limit",
+            "limit_speed",
+            "downgrade_threshold",
+            "downgrade_start_check_ms",
+        ] {
+            assert!(value.get(key).is_some(), "missing {key}: {value}");
+        }
+
+        let limits = check_cmd(b"limits", limiter(), false).await;
+        for expected in [
+            "total bandwidth: ",
+            "single bandwidth: ",
+            "limit speed: ",
+            "downgrade threshold: ",
+            "downgrade start check: ",
+            "blacklist: ",
+            "blocklist: ",
+            "usage: ",
+            "grants: ",
+        ] {
+            assert!(limits.contains(expected), "missing {expected:?}: {limits}");
+        }
     }
 }

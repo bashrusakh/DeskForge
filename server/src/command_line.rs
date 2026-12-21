@@ -41,8 +41,11 @@
 //! ```text
 //! h
 //! peer-counts
+//! metrics
+//! limits | l
 //! peer-get id <peer-id> | peer-get guid <guid>
 //! peer-list <offset> <limit>
+//! peer-list-lean <offset> <limit>
 //! peer-status <guid> <0|1>
 //! peer-delete <guid>
 //! relay-servers | rs                     [host-list]
@@ -60,6 +63,8 @@
 //!
 //! ```text
 //! h
+//! metrics
+//! limits | l
 //! usage | u
 //! blacklist-add | ba                     [IP-list]
 //! blacklist-remove | br                  ["all" | IP-list]
@@ -387,8 +392,14 @@ pub enum IdCommand<'a> {
     TestGeo(IpAddr, Option<IpAddr>),
     MustLogin(Option<bool>),
     PeerCounts,
+    /// Aggregate runtime counters as one JSON line.
+    Metrics,
+    /// Current admission limits and per-IP usage.
+    Limits,
     PeerGet(PeerGetCommand<'a>),
     PeerList(PeerListCommand),
+    /// One page without the whole-table total and online count.
+    PeerListLean(PeerListCommand),
     /// Persisted registration status change: `disabled` is the new marker.
     PeerStatus {
         guid: [u8; 16],
@@ -444,6 +455,14 @@ pub fn parse_id_command(line: &str) -> Result<IdCommand<'_>, ParseError> {
             line.expect_args(0, 0)?;
             IdCommand::PeerCounts
         }
+        "metrics" => {
+            line.expect_args(0, 0)?;
+            IdCommand::Metrics
+        }
+        "limits" | "l" => {
+            line.expect_args(0, 0)?;
+            IdCommand::Limits
+        }
         "peer-get" => {
             let args = line.expect_args(2, 2)?;
             let command = match args[0] {
@@ -456,6 +475,13 @@ pub fn parse_id_command(line: &str) -> Result<IdCommand<'_>, ParseError> {
         "peer-list" => {
             let args = line.expect_args(2, 2)?;
             IdCommand::PeerList(PeerListCommand {
+                offset: parse_peer_list_offset(args[0])?,
+                limit: parse_peer_list_limit(args[1])?,
+            })
+        }
+        "peer-list-lean" => {
+            let args = line.expect_args(2, 2)?;
+            IdCommand::PeerListLean(PeerListCommand {
                 offset: parse_peer_list_offset(args[0])?,
                 limit: parse_peer_list_limit(args[1])?,
             })
@@ -564,6 +590,10 @@ pub fn parse_id_command_bytes(bytes: &[u8]) -> Result<IdCommand<'_>, ParseError>
 #[derive(Debug, PartialEq)]
 pub enum RelayCommand<'a> {
     Help,
+    /// Aggregate runtime counters as one JSON line.
+    Metrics,
+    /// Current admission limits and per-IP usage.
+    Limits,
     Usage,
     /// `None` lists the set; `Some(ip)` queries one entry.
     Blacklist(Option<&'a str>),
@@ -603,6 +633,14 @@ pub fn parse_relay_command(line: &str) -> Result<RelayCommand<'_>, ParseError> {
         "h" => {
             line.expect_args(0, 0)?;
             RelayCommand::Help
+        }
+        "metrics" => {
+            line.expect_args(0, 0)?;
+            RelayCommand::Metrics
+        }
+        "limits" | "l" => {
+            line.expect_args(0, 0)?;
+            RelayCommand::Limits
         }
         "usage" | "u" => {
             line.expect_args(0, 0)?;
@@ -1039,6 +1077,17 @@ mod tests {
                 limit: 500
             })
         );
+        // peer-list-lean shares the peer-list window grammar.
+        assert_eq!(
+            parse_id_command("peer-list-lean 10 50").unwrap(),
+            IdCommand::PeerListLean(PeerListCommand {
+                offset: 10,
+                limit: 50
+            })
+        );
+        assert_eq!(parse_id_command("metrics").unwrap(), IdCommand::Metrics);
+        assert_eq!(parse_id_command("limits").unwrap(), IdCommand::Limits);
+        assert_eq!(parse_id_command("l").unwrap(), IdCommand::Limits);
         assert_eq!(
             parse_id_command("peer-status 0123456789abcdef0123456789abcdef 1").unwrap(),
             IdCommand::PeerStatus {
@@ -1098,6 +1147,13 @@ mod tests {
             "peer-list 0 10 extra",
             "peer-list 0 10;drop",
             "peer-list 0 10' OR '1'='1",
+            "peer-list-lean",
+            "peer-list-lean 0",
+            "peer-list-lean 0 0",
+            "peer-list-lean 0 501",
+            "peer-list-lean 0 10 extra",
+            "metrics x",
+            "limits x",
             "peer-status",
             "peer-status 0123456789abcdef0123456789abcdef",
             "peer-status 0123456789abcdef0123456789abcdef 2",
@@ -1180,6 +1236,12 @@ mod tests {
         assert_eq!(parse_relay_command("h").unwrap(), RelayCommand::Help);
         assert_eq!(parse_relay_command("u").unwrap(), RelayCommand::Usage);
         assert_eq!(
+            parse_relay_command("metrics").unwrap(),
+            RelayCommand::Metrics
+        );
+        assert_eq!(parse_relay_command("limits").unwrap(), RelayCommand::Limits);
+        assert_eq!(parse_relay_command("l").unwrap(), RelayCommand::Limits);
+        assert_eq!(
             parse_relay_command("ba 1.2.3.4|::1").unwrap(),
             RelayCommand::BlacklistAdd(Some("1.2.3.4|::1"))
         );
@@ -1237,6 +1299,8 @@ mod tests {
             "",
             "h x",
             "u x",
+            "metrics x",
+            "limits x",
             "ba 1.2.3.4 -",
             "ba 1.2.3.4|",
             "ba all",

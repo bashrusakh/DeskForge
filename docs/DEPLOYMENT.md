@@ -293,6 +293,17 @@ loopback console's `ip-blocker <ip> [-]` command shows or clears one IP's
 tracked state. For the bundled Compose deployment, change `.env` and run
 `docker compose up -d`; direct binary deployments restart HBBS.
 
+`HBBS_MAX_TRACKED_IPS` (default 100000) caps the source IPs and peer IDs HBBS
+remembers for those limits. Entries are pruned when their windows end, least
+recently active entries are evicted over the cap, and a background sweep runs
+every 60 seconds so an idle map does not stay at its high-water mark. Invalid
+or zero values warn and keep the default.
+
+The loopback console also has `metrics` (one JSON line of aggregate counters;
+no peer ID, IP or UUID) and `limits` (the current bounds and per-source usage).
+Both are administrative and are served only on the local console, like
+`peer-list`.
+
 ### Logging
 
 The Go API writes standard slog text records with a timestamp including

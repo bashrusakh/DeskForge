@@ -115,6 +115,46 @@ fn parse_ip_blocker_limits(burst: &str, ids: &str) -> ResultType<(u32, usize)> {
     ))
 }
 
+/// Validate the registration fields before anything is stored. The bounds are
+/// protective infrastructure limits, not commercial quotas.
+fn validate_register_pk(rk: &RegisterPk) -> Result<(), register_pk_response::Result> {
+    let invalid = |reason: &str| {
+        INVALID_REGISTRATIONS.record_with(|total| {
+            format!(
+                "invalid registration of {:?}: {}, {} so far",
+                rk.id, reason, total
+            )
+        });
+        Err(INVALID_ID_FORMAT)
+    };
+    let valid_id = |id: &str| {
+        (MIN_ID_BYTES..=MAX_ID_BYTES).contains(&id.len())
+            && id.bytes().all(|byte| byte.is_ascii_graphic())
+    };
+    if !valid_id(&rk.id) {
+        return invalid(&format!(
+            "id must be {}..={} printable ASCII bytes without whitespace",
+            MIN_ID_BYTES, MAX_ID_BYTES
+        ));
+    }
+    if !rk.old_id.is_empty() && !valid_id(&rk.old_id) {
+        return invalid("old_id has the same shape limits as id");
+    }
+    if rk.uuid.is_empty() || rk.uuid.len() > MAX_UUID_BYTES {
+        return invalid(&format!("uuid must be 1..={} bytes", MAX_UUID_BYTES));
+    }
+    if rk.pk.is_empty() {
+        // The explicit id-change flow carries no key; every other
+        // registration must.
+        if rk.old_id.is_empty() || rk.old_id == rk.id {
+            return invalid("pk must be 1..=64 bytes");
+        }
+    } else if rk.pk.len() > MAX_PK_BYTES {
+        return invalid(&format!("pk must be 1..={} bytes", MAX_PK_BYTES));
+    }
+    Ok(())
+}
+
 fn parse_require_kx_v1(value: &str) -> ResultType<bool> {
     match value.trim().to_ascii_uppercase().as_str() {
         "" | "Y" => Ok(true),
@@ -230,6 +270,9 @@ fn is_same_intranet(
 // bound the client is answered immediately with TOO_FREQUENT instead of
 // another queued task.
 const DEFAULT_MAX_CONCURRENT_REGISTRATIONS: usize = 64;
+// Concurrent database-backed punch-hole lookups. Without a cap, every
+// datagram for an id not in memory spawns a task.
+const MAX_CONCURRENT_PUNCH_TASKS: usize = 256;
 const WS_RENDEZVOUS_QUEUE: usize = 32;
 const WS_RENDEZVOUS_SEND_TIMEOUT_MS: u64 = 3_000;
 // A native TCP signaling sink is kept for the lifetime of a WebRTC session, so
@@ -323,6 +366,11 @@ type RelayServers = Vec<String>;
 const CHECK_RELAY_TIMEOUT: u64 = 3_000;
 static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
 static MUST_LOGIN: AtomicBool = AtomicBool::new(false);
+lazy_static::lazy_static! {
+    static ref PUNCH_GATE: PunchGate = PunchGate::new(MAX_CONCURRENT_PUNCH_TASKS);
+}
+static PUNCH_DROPS: DropCounter = DropCounter::new("punch-hole lookup (task cap)");
+static INVALID_REGISTRATIONS: DropCounter = DropCounter::new("invalid registration");
 
 /// How long one authorized connection attempt stays matchable. A punch,
 /// local or relay reply follows its request within a round trip; 30 seconds
@@ -464,6 +512,30 @@ impl AdmissionAttempts {
     }
 }
 
+/// Caps how many punch-hole lookup tasks run at once. Permits are acquired
+/// without awaiting, because this is used from the consumer loop that owns
+/// the UDP socket.
+struct PunchGate {
+    permits: Arc<Semaphore>,
+}
+
+impl PunchGate {
+    fn new(max: usize) -> Self {
+        Self {
+            permits: Arc::new(Semaphore::new(max)),
+        }
+    }
+
+    fn try_enter(&self) -> Option<OwnedSemaphorePermit> {
+        self.permits.clone().try_acquire_owned().ok()
+    }
+
+    /// Free permits, exported by the `metrics` admin command.
+    fn available(&self) -> usize {
+        self.permits.available_permits()
+    }
+}
+
 /// The claimed operator of a presented session token: 0 for no token,
 /// [`Err`] for a token that does not verify against the server's JWT key.
 /// A failed verification never falls back to anonymous.
@@ -561,8 +633,10 @@ pub struct RendezvousServer {
     // default: forwarded client addresses are ignored.
     trusted_proxies: Arc<Vec<IpNetwork>>,
     // Registration work allowed at once, across UDP, TCP and WS; see
-    // handle_register_pk.
+    // handle_register_pk. `registration_limit` is that semaphore's total,
+    // which the semaphore itself does not expose.
     registration_slots: Arc<Semaphore>,
+    registration_limit: usize,
     max_message: usize,
     // Per-IP registration limits; see check_ip_blocker.
     ip_block_max_burst: u32,
@@ -605,6 +679,16 @@ impl RendezvousServer {
         }
         let trusted_proxies = Arc::new(parse_trusted_proxies(&get_arg("trusted-proxies"))?);
         log::info!("TRUSTED_PROXIES: {:?}", trusted_proxies);
+        // The IP tracking maps are bounded by this cap and swept every
+        // IP_TRACKING_SWEEP_SECS; see peer.rs.
+        set_max_tracked_ips(positive_usize_or_default(
+            "HBBS_MAX_TRACKED_IPS",
+            std::env::var("HBBS_MAX_TRACKED_IPS")
+                .or_else(|_| std::env::var("HBBS-MAX-TRACKED-IPS"))
+                .ok(),
+            DEFAULT_MAX_TRACKED_IPS,
+        ));
+        log::info!("HBBS_MAX_TRACKED_IPS: {}", max_tracked_ips());
         let (ip_block_max_burst, ip_block_max_ids) = parse_ip_blocker_limits(
             &get_arg("max-register-burst-per-ip"),
             &get_arg("max-new-ids-per-ip"),
@@ -682,6 +766,7 @@ impl RendezvousServer {
             webrtc_routes: Arc::new(Mutex::new(HashMap::new())),
             trusted_proxies,
             registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
+            registration_limit: DEFAULT_MAX_CONCURRENT_REGISTRATIONS,
             max_message,
             ip_block_max_burst,
             ip_block_max_ids,
@@ -802,6 +887,12 @@ impl RendezvousServer {
         // Spawned after every fallible startup step and aborted below, so a
         // failed startup or shutdown cannot leak the task.
         let sweep_task = spawn_peer_sweeper(rs.pm.clone());
+        // Expire and cap the IP tracking maps on a timer instead of only when
+        // the next new source happens to arrive.
+        let ip_sweep_task = spawn_ip_tracking_sweeper();
+        // One batched conditional UPDATE per second instead of one per
+        // registration packet; see `PeerMap::flush_last_seen`.
+        let last_seen_task = rs.pm.spawn_last_seen_flusher();
         let main_task = async move {
             loop {
                 log::info!("Start");
@@ -846,6 +937,8 @@ impl RendezvousServer {
             res = listen_signal => res,
         );
         sweep_task.abort();
+        ip_sweep_task.abort();
+        last_seen_task.abort();
         result
     }
 
@@ -1022,13 +1115,16 @@ impl RendezvousServer {
                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                     if self.pm.is_in_memory(&ph.id).await {
                         self.handle_udp_punch_hole_request(addr, ph, key).await?;
-                    } else {
+                    } else if let Some(permit) = PUNCH_GATE.try_enter() {
                         // not in memory, fetch from db with spawn in case blocking me
                         let mut me = self.clone();
                         let key = key.to_owned();
                         tokio::spawn(async move {
+                            let _permit = permit;
                             allow_err!(me.handle_udp_punch_hole_request(addr, ph, &key).await);
                         });
+                    } else {
+                        PUNCH_DROPS.record();
                     }
                 }
                 Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
@@ -1868,6 +1964,7 @@ impl RendezvousServer {
         addr: SocketAddr,
         ws: bool,
     ) -> Result<register_pk_response::Result, register_pk_response::Result> {
+        validate_register_pk(&rk)?;
         let ip = addr.ip().to_string();
         // Explicit ID-change flow (`check_id`): it carries the old id and an
         // empty pk. old_id == id is not a rename, it is a normal registration.
@@ -1957,23 +2054,7 @@ impl RendezvousServer {
             (changed, ip_changed, peer.socket_addr)
         };
         if ip_changed {
-            let mut lock = IP_CHANGES.lock().await;
-            if let Some((tm, ips)) = lock.get_mut(&id) {
-                if tm.elapsed().as_secs() > IP_CHANGE_DUR {
-                    *tm = Instant::now();
-                    ips.clear();
-                    ips.insert(ip.clone(), 1);
-                } else if let Some(v) = ips.get_mut(&ip) {
-                    *v += 1;
-                } else {
-                    ips.insert(ip.clone(), 1);
-                }
-            } else {
-                lock.insert(
-                    id.clone(),
-                    (Instant::now(), HashMap::from([(ip.clone(), 1)])),
-                );
-            }
+            record_ip_change(&id, &ip).await;
         }
         if changed || ws {
             // Update peer info, fix online time not updating during TCP process.
@@ -2032,7 +2113,7 @@ impl RendezvousServer {
             self.pm.refresh_status_locked(&id, &mut old).await;
             // A RegisterPeer is evidence the device is alive even when it is
             // disabled: presence is the registration contact, not admission.
-            self.pm.touch_last_seen(&id, &mut old).await;
+            self.pm.touch_last_seen(&id, &mut old);
             let ip = socket_addr.ip();
             let ip_change = if old.socket_addr.port() != 0 {
                 ip != old.socket_addr.ip()
@@ -2729,36 +2810,15 @@ impl RendezvousServer {
 
     async fn check_ip_blocker(&self, ip: &str, id: &str) -> bool {
         let mut lock = IP_BLOCKER.lock().await;
-        let now = Instant::now();
-        let old = lock
-            .entry(ip.to_owned())
-            .or_insert_with(|| ((0, now), (Default::default(), now)));
-        let counter = &mut old.0;
-        if counter.1.elapsed().as_secs() > IP_BLOCK_DUR {
-            counter.0 = 0;
-        }
-        // The limit is the number of registrations allowed, so the check
-        // runs against the count already made.
-        if counter.0 >= self.ip_block_max_burst {
-            return false;
-        }
-        counter.0 += 1;
-        counter.1 = now;
-
-        let counter = &mut old.1;
-        let is_new = counter.0.get(id).is_none();
-        if counter.1.elapsed().as_secs() > DAY_SECONDS {
-            counter.0.clear();
-        }
-        // Known IDs keep working at the limit; only new ones are refused.
-        if counter.0.len() >= self.ip_block_max_ids {
-            return !is_new;
-        }
-        if is_new {
-            counter.0.insert(id.to_owned());
-        }
-        counter.1 = now;
-        true
+        ip_blocker_allow(
+            &mut lock,
+            ip,
+            id,
+            Instant::now(),
+            max_tracked_ips(),
+            self.ip_block_max_burst,
+            self.ip_block_max_ids,
+        )
     }
 
     fn set_relay_servers(&mut self, relay_servers: Vec<String>) {
@@ -2877,7 +2937,7 @@ impl RendezvousServer {
         match command {
             IdCommand::Help => {
                 res = format!(
-                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+                    "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
                     "relay-servers(rs) <separated by ,>",
                     "reload-geo(rg)",
                     "ip-blocker(ib) [<ip>|<number>] [-]",
@@ -2886,6 +2946,10 @@ impl RendezvousServer {
                     "test-geo(tg) <ip1> <ip2>",
                     "must-login(ml) [Y|N]",
                     "peer-counts",
+                    "metrics",
+                    "limits(l)",
+                    "peer-list <offset> <limit>",
+                    "peer-list-lean <offset> <limit>",
                     "peer-status <guid> <0|1>",
                     "peer-delete <guid>",
                 )
@@ -3020,6 +3084,156 @@ impl RendezvousServer {
                     Err(err) => log::error!("peer-counts: {}", err),
                 }
             }
+            IdCommand::Metrics => {
+                // Aggregate counters only: no peer id, IP or UUID is exported.
+                // Each value is read under a brief lock or a relaxed atomic
+                // load; no lock is held across an await.
+                let peers_in_memory = self.pm.in_memory_count().await;
+                let online_peers = self.pm.online_count(REG_TIMEOUT as u128).await;
+                let registered_peers = match self.pm.db.count_peers().await {
+                    Ok(count) => Some(count),
+                    Err(err) => {
+                        // Unknown is omitted, never reported as zero.
+                        log::debug!("metrics: registered peers unavailable: {}", err);
+                        None
+                    }
+                };
+                let ip_blocker_entries = IP_BLOCKER.lock().await.len();
+                let ip_changes_entries = IP_CHANGES.lock().await.len();
+                let attempt_entries = self.attempts.lock().await.entries.len();
+                let webrtc_routes = self.webrtc_routes.lock().await.len();
+                let ws_routes = self.ws_map.lock().await.len();
+                let tcp_punch_entries = self.tcp_punch.lock().await.len();
+                let mut metrics = serde_json::Map::new();
+                metrics.insert("version".into(), crate::version::VERSION.into());
+                // The HTTP exporter owns the connection, queue and uptime
+                // gauges; this command reports only what it does not expose.
+                metrics.insert(
+                    "registration_slots_limit".into(),
+                    (self.registration_limit as u64).into(),
+                );
+                metrics.insert(
+                    "registration_slots_in_flight".into(),
+                    ((self.registration_limit - self.registration_slots.available_permits())
+                        as u64)
+                        .into(),
+                );
+                metrics.insert("peers_in_memory".into(), (peers_in_memory as u64).into());
+                metrics.insert("online_peers".into(), (online_peers as u64).into());
+                if let Some(registered_peers) = registered_peers {
+                    metrics.insert("registered_peers".into(), registered_peers.into());
+                }
+                metrics.insert(
+                    "ip_blocker_entries".into(),
+                    (ip_blocker_entries as u64).into(),
+                );
+                metrics.insert(
+                    "ip_changes_entries".into(),
+                    (ip_changes_entries as u64).into(),
+                );
+                metrics.insert("ip_tracked_limit".into(), (max_tracked_ips() as u64).into());
+                metrics.insert(
+                    "ip_block_max_burst".into(),
+                    (self.ip_block_max_burst as u64).into(),
+                );
+                metrics.insert(
+                    "ip_block_max_ids".into(),
+                    (self.ip_block_max_ids as u64).into(),
+                );
+                metrics.insert(
+                    "punch_tasks_limit".into(),
+                    (MAX_CONCURRENT_PUNCH_TASKS as u64).into(),
+                );
+                metrics.insert(
+                    "punch_tasks_available".into(),
+                    (PUNCH_GATE.available() as u64).into(),
+                );
+                metrics.insert("punch_drops".into(), (PUNCH_DROPS.total() as u64).into());
+                metrics.insert(
+                    "invalid_registrations".into(),
+                    (INVALID_REGISTRATIONS.total() as u64).into(),
+                );
+                metrics.insert("attempt_entries".into(), (attempt_entries as u64).into());
+                metrics.insert("attempt_limit".into(), (MAX_ATTEMPTS as u64).into());
+                metrics.insert("webrtc_routes".into(), (webrtc_routes as u64).into());
+                metrics.insert(
+                    "webrtc_routes_limit".into(),
+                    (MAX_WEBRTC_ROUTES as u64).into(),
+                );
+                metrics.insert(
+                    "webrtc_routes_per_ip_limit".into(),
+                    (MAX_WEBRTC_ROUTES_PER_IP as u64).into(),
+                );
+                metrics.insert(
+                    "webrtc_routes_per_peer_limit".into(),
+                    (MAX_WEBRTC_ROUTES_PER_PEER as u64).into(),
+                );
+                metrics.insert("ws_routes".into(), (ws_routes as u64).into());
+                metrics.insert(
+                    "tcp_punch_entries".into(),
+                    (tcp_punch_entries as u64).into(),
+                );
+                metrics.insert(
+                    "must_login".into(),
+                    MUST_LOGIN.load(Ordering::SeqCst).into(),
+                );
+                metrics.insert(
+                    "always_use_relay".into(),
+                    ALWAYS_USE_RELAY.load(Ordering::SeqCst).into(),
+                );
+                // Exactly one line: the Go command channel is plain text.
+                res = format!("{}\n", serde_json::Value::Object(metrics));
+            }
+            IdCommand::Limits => {
+                let available = self.registration_slots.available_permits();
+                let _ = writeln!(
+                    res,
+                    "registrations: {}/{}",
+                    self.registration_limit - available,
+                    self.registration_limit
+                );
+                let punch_in_use = MAX_CONCURRENT_PUNCH_TASKS - PUNCH_GATE.available();
+                let _ = writeln!(
+                    res,
+                    "punch tasks: {}/{}",
+                    punch_in_use, MAX_CONCURRENT_PUNCH_TASKS
+                );
+                let attempts = self.attempts.lock().await.entries.len();
+                let _ = writeln!(res, "attempts: {}/{}", attempts, MAX_ATTEMPTS);
+                let routes = self.webrtc_routes.lock().await.len();
+                let _ = writeln!(
+                    res,
+                    "webrtc routes: {}/{} (per ip {}, per peer {})",
+                    routes, MAX_WEBRTC_ROUTES, MAX_WEBRTC_ROUTES_PER_IP, MAX_WEBRTC_ROUTES_PER_PEER
+                );
+                let _ = writeln!(res, "peers in memory: {}", self.pm.in_memory_count().await);
+                let _ = writeln!(
+                    res,
+                    "ip tracked: {} blocker / {} changes, cap {}",
+                    IP_BLOCKER.lock().await.len(),
+                    IP_CHANGES.lock().await.len(),
+                    max_tracked_ips()
+                );
+                let _ = writeln!(
+                    res,
+                    "ip per source: burst {}, ids {}",
+                    self.ip_block_max_burst, self.ip_block_max_ids
+                );
+                // Busiest sources first, at most 20, aggregate fields only.
+                let mut per_ip: Vec<(String, u32, usize)> = IP_BLOCKER
+                    .lock()
+                    .await
+                    .iter()
+                    .map(|(ip, (attempt, ids))| (ip.clone(), attempt.0, ids.0.len()))
+                    .collect();
+                per_ip.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                for (ip, burst, ids) in per_ip.iter().take(20) {
+                    let _ = writeln!(res, "  {}: burst {}, ids {}", ip, burst, ids);
+                }
+                if per_ip.len() > 20 {
+                    let _ = writeln!(res, "  ... {} more", per_ip.len() - 20);
+                }
+            }
             IdCommand::PeerGet(command) => {
                 res = match command {
                     PeerGetCommand::Id(id) => self.peer_get_by_id(id).await,
@@ -3031,6 +3245,18 @@ impl RendezvousServer {
                     Ok(page) => page,
                     Err(err) => {
                         log::error!("peer-list: {}", err);
+                        "SERVER_ERROR".to_owned()
+                    }
+                }
+            }
+            IdCommand::PeerListLean(command) => {
+                res = match self
+                    .peer_list_lean_page(command.offset, command.limit)
+                    .await
+                {
+                    Ok(page) => page,
+                    Err(err) => {
+                        log::error!("peer-list-lean: {}", err);
                         "SERVER_ERROR".to_owned()
                     }
                 }
@@ -3217,6 +3443,27 @@ impl RendezvousServer {
         Ok(serde_json::to_string(&PeerRegistrationPageJson {
             total,
             online,
+            offset,
+            limit,
+            items,
+        })?)
+    }
+
+    /// One page of registrations without the whole-table facts `peer_list_page`
+    /// reports: no `COUNT(*)`, no scan of the whole peer map and no page total.
+    /// Presence is resolved only for the page's records, so the cost is one
+    /// bounded SELECT plus one presence lock per returned item.
+    async fn peer_list_lean_page(&self, offset: u32, limit: u32) -> ResultType<String> {
+        let records = self.pm.db.list_peer_records(offset, limit).await?;
+        let mut items = Vec::with_capacity(records.len());
+        for record in records {
+            let is_online = self
+                .pm
+                .is_peer_online(&record.id, REG_TIMEOUT as u128)
+                .await;
+            items.push(peer_registration_lean_json(&record, is_online));
+        }
+        Ok(serde_json::to_string(&PeerRegistrationLeanPageJson {
             offset,
             limit,
             items,
@@ -3634,6 +3881,27 @@ struct PeerRegistrationPageJson {
     items: Vec<PeerRegistrationJson>,
 }
 
+/// One `peer-list-lean` item: exactly the fields the projection sync consumes
+/// (identity, status marker and presence). `created_at` is not part of it.
+#[derive(serde_derive::Serialize)]
+struct PeerRegistrationLeanJson {
+    guid: String,
+    id: String,
+    uuid: String,
+    status: i64,
+    online: bool,
+    last_seen: i64,
+}
+
+/// One `peer-list-lean` page. It deliberately has no `total` or page-wide
+/// `online` count: the caller stops on a short page.
+#[derive(serde_derive::Serialize)]
+struct PeerRegistrationLeanPageJson {
+    offset: u32,
+    limit: u32,
+    items: Vec<PeerRegistrationLeanJson>,
+}
+
 /// Longest peer id echoed in a registration item. Registration itself does
 /// not enforce the command grammar's limit, so cap the field to keep one page
 /// bounded.
@@ -3664,6 +3932,18 @@ fn peer_registration_json(record: &PeerRecord, online: bool) -> PeerRegistration
         status: peer_status(record.status),
         online,
         created_at: record.created_at,
+        last_seen: record.last_seen,
+    }
+}
+
+fn peer_registration_lean_json(record: &PeerRecord, online: bool) -> PeerRegistrationLeanJson {
+    let uuid = &record.uuid[..record.uuid.len().min(MAX_RESPONSE_UUID_BYTES)];
+    PeerRegistrationLeanJson {
+        guid: bin2hex(&record.guid),
+        id: truncate_utf8(&record.id, MAX_RESPONSE_PEER_ID_BYTES).to_owned(),
+        uuid: bin2hex(uuid),
+        status: peer_status(record.status),
+        online,
         last_seen: record.last_seen,
     }
 }
@@ -3726,6 +4006,25 @@ fn spawn_peer_sweeper_with_interval(pm: PeerMap, period: Duration) -> tokio::tas
             if removed > 0 {
                 log::debug!("peer sweep evicted {} cached entries", removed);
             }
+        }
+    })
+}
+
+/// Periodic maintenance of `IP_BLOCKER`/`IP_CHANGES`: expired entries go and
+/// both maps stay under the configured cap even when no new source arrives.
+fn spawn_ip_tracking_sweeper() -> tokio::task::JoinHandle<()> {
+    spawn_ip_tracking_sweeper_with_interval(Duration::from_secs(IP_TRACKING_SWEEP_SECS))
+}
+
+/// [`spawn_ip_tracking_sweeper`] with an explicit period, for tests.
+fn spawn_ip_tracking_sweeper_with_interval(period: Duration) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = interval(period);
+        // An overrunning sweep delays the next one instead of bursting.
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            sweep_ip_tracking().await;
         }
     })
 }
@@ -4045,6 +4344,7 @@ mod tests {
                 trusted_proxies: Default::default(),
                 relay_servers_configured: String::new(),
                 registration_slots: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_REGISTRATIONS)),
+                registration_limit: DEFAULT_MAX_CONCURRENT_REGISTRATIONS,
                 max_message: DEFAULT_MAX_MESSAGE_KB << 10,
                 ip_block_max_burst: DEFAULT_MAX_REGISTER_BURST_PER_IP,
                 ip_block_max_ids: DEFAULT_MAX_NEW_IDS_PER_IP,
@@ -4917,8 +5217,9 @@ mod tests {
         ts.server.update_addr("123456789".to_owned(), addr).await;
 
         // Presence records contact with a disabled registration; admission
-        // still refuses it.
+        // still refuses it. The mark is persisted by the batched flush.
         assert!(peer.read().await.is_disabled());
+        assert_eq!(ts.server.pm.flush_last_seen().await, 1);
         assert!(
             ts.server
                 .pm
@@ -7930,6 +8231,7 @@ mod tests {
             webrtc_routes: Default::default(),
             trusted_proxies: Default::default(),
             registration_slots: Arc::new(Semaphore::new(limit)),
+            registration_limit: limit,
             max_message: DEFAULT_MAX_MESSAGE_KB << 10,
             attempts: Default::default(),
             policy: {
@@ -10636,6 +10938,250 @@ mod tests {
 
         server.pm.db.pool.close().await;
         let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn punch_gate_caps_concurrent_lookup_tasks() {
+        let gate = PunchGate::new(2);
+        let first = gate.try_enter().unwrap();
+        let second = gate.try_enter().unwrap();
+        assert!(gate.try_enter().is_none(), "the gate must cap its tasks");
+        assert_eq!(gate.available(), 0);
+        drop(first);
+        assert_eq!(gate.available(), 1);
+        assert!(gate.try_enter().is_some());
+        drop(second);
+    }
+
+    #[tokio::test]
+    async fn invalid_registration_is_rejected_without_a_db_write() {
+        let mut ts = test_server_policy().await;
+        let addr: SocketAddr = "198.51.100.70:21116".parse().unwrap();
+        let cases = vec![
+            register_pk_msg(
+                "12345",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                &"1".repeat(MAX_ID_BYTES + 1),
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                "12345\n",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg(
+                "12345 id",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg("123456", "", &Bytes::new(), &Bytes::from_static(b"pk")),
+            register_pk_msg(
+                "123456",
+                "",
+                &Bytes::from(vec![1; MAX_UUID_BYTES + 1]),
+                &Bytes::from_static(b"pk"),
+            ),
+            register_pk_msg("123456", "", &Bytes::from_static(b"uuid"), &Bytes::new()),
+            // An empty pk is only the explicit rename flow, with a valid,
+            // different old id.
+            register_pk_msg(
+                "123456",
+                "123456",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::new(),
+            ),
+            register_pk_msg(
+                "123456",
+                "bad\nold",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::new(),
+            ),
+            register_pk_msg(
+                "123456",
+                "",
+                &Bytes::from_static(b"uuid"),
+                &Bytes::from(vec![1; MAX_PK_BYTES + 1]),
+            ),
+        ];
+        for case in cases {
+            assert_eq!(
+                register(&mut ts.server, addr, case).await,
+                register_pk_response::Result::INVALID_ID_FORMAT
+            );
+        }
+        assert_eq!(ts.server.pm.db.count_peers().await.unwrap(), 0);
+        assert!(!ts.server.pm.is_in_memory("123456").await);
+    }
+
+    #[tokio::test]
+    async fn hostname_length_id_is_accepted() {
+        let mut ts = test_server_policy().await;
+        // hbb_common can derive the id from the hostname; 255 bytes is the
+        // DNS hostname limit on macOS and Windows, so a smaller bound would
+        // refuse real clients.
+        let id = "a".repeat(255);
+        let addr: SocketAddr = "198.51.100.71:21116".parse().unwrap();
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg(
+                    &id,
+                    "",
+                    &Bytes::from_static(b"uuid"),
+                    &Bytes::from_static(b"pk")
+                )
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+        assert_eq!(ts.server.pm.db.count_peers().await.unwrap(), 1);
+    }
+
+    /// The metrics command is one JSON line of aggregates (no id, IP or uuid)
+    /// and limits is readable text over the same bounded state.
+    #[tokio::test]
+    async fn metrics_and_limits_commands_report_aggregates() {
+        let mut ts = test_server_policy().await;
+        let addr: SocketAddr = "127.0.0.10:5000".parse().unwrap();
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg(
+                    "123456789",
+                    "",
+                    &Bytes::from_static(b"uuid-metrics"),
+                    &Bytes::from_static(b"pk")
+                )
+            )
+            .await,
+            register_pk_response::Result::OK
+        );
+
+        assert!(
+            ts.server.check_cmd(b"h").await.contains("metrics"),
+            "help must list metrics"
+        );
+        // The Go API sends the command and its (empty) argument
+        // space-separated; the first token selects the command.
+        let raw = ts.server.check_cmd(b"metrics ").await;
+        assert_eq!(raw.trim_end().lines().count(), 1, "one JSON line: {raw}");
+        let value: serde_json::Value = serde_json::from_str(raw.trim()).unwrap();
+        for key in [
+            "punch_tasks_limit",
+            "punch_tasks_available",
+            "punch_drops",
+            "invalid_registrations",
+            "ip_blocker_entries",
+            "ip_changes_entries",
+            "ip_tracked_limit",
+            "ip_block_max_burst",
+            "ip_block_max_ids",
+            "peers_in_memory",
+            "online_peers",
+            "registered_peers",
+            "registration_slots_limit",
+            "registration_slots_in_flight",
+            "attempt_entries",
+            "webrtc_routes",
+            "webrtc_routes_limit",
+            "ws_routes",
+            "tcp_punch_entries",
+            "must_login",
+            "always_use_relay",
+        ] {
+            assert!(value.get(key).is_some(), "missing {key}: {value}");
+        }
+        assert_eq!(value["registered_peers"], 1);
+        assert_eq!(value["online_peers"], 1);
+        // Aggregates only: the registration id and source IP stay out.
+        let text = value.to_string();
+        assert!(!text.contains("123456789"), "peer id leaked: {text}");
+        assert!(!text.contains("127.0.0.10"), "source IP leaked: {text}");
+        assert!(!text.contains("uuid-metrics"), "uuid leaked: {text}");
+
+        let limits = ts.server.check_cmd(b"limits").await;
+        for expected in [
+            "registrations: ",
+            "punch tasks: ",
+            "attempts: ",
+            "webrtc routes: ",
+            "peers in memory: ",
+            "ip tracked: ",
+            "ip per source: ",
+        ] {
+            assert!(limits.contains(expected), "missing {expected:?}: {limits}");
+        }
+        // The per-source list is aggregate state, not a registration record.
+        assert!(limits.contains("127.0.0.10: burst "), "{limits}");
+    }
+
+    #[tokio::test]
+    async fn peer_list_lean_page_matches_the_regular_page_without_a_full_scan() {
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server_policy().await;
+        let addr: SocketAddr = "127.0.0.13:5000".parse().unwrap();
+        for (index, id) in ["111111111", "222222222", "333333333"].iter().enumerate() {
+            let uuid = Bytes::from(format!("uuid-{index}"));
+            assert_eq!(
+                register(
+                    &mut ts.server,
+                    addr,
+                    register_pk_msg(id, "", &uuid, &Bytes::from_static(b"pk"))
+                )
+                .await,
+                OK
+            );
+        }
+
+        // Same items in the same order for the same window, but the lean page
+        // carries no whole-table total or online count and no created_at.
+        for (offset, limit) in [(0, 2), (1, 2), (3, 2)] {
+            let regular: serde_json::Value =
+                serde_json::from_str(&ts.server.peer_list_page(offset, limit).await.unwrap())
+                    .unwrap();
+            let lean: serde_json::Value =
+                serde_json::from_str(&ts.server.peer_list_lean_page(offset, limit).await.unwrap())
+                    .unwrap();
+            assert!(lean.get("total").is_none());
+            assert!(lean.get("online").is_none());
+            // The regular command still reports the whole-table facts.
+            assert_eq!(regular["total"], 3);
+            assert_eq!(regular["online"], 3);
+            assert_eq!(lean["offset"], regular["offset"]);
+            assert_eq!(lean["limit"], regular["limit"]);
+            let regular_items = regular["items"].as_array().unwrap();
+            let lean_items = lean["items"].as_array().unwrap();
+            assert_eq!(lean_items.len(), regular_items.len());
+            for (lean_item, regular_item) in lean_items.iter().zip(regular_items) {
+                let mut expected = regular_item.clone();
+                expected.as_object_mut().unwrap().remove("created_at");
+                assert_eq!(lean_item, &expected);
+                for field in ["guid", "id", "uuid", "status", "online", "last_seen"] {
+                    assert!(lean_item.get(field).is_some(), "missing {field}");
+                }
+            }
+        }
+
+        // A lean page resolves presence only for its own records: with three
+        // peers in the map a two-item page takes two presence locks, while the
+        // regular page scans the whole map and then the page.
+        ts.server.pm.reset_presence_locks();
+        let _ = ts.server.peer_list_lean_page(0, 2).await.unwrap();
+        assert_eq!(ts.server.pm.presence_locks(), 2);
+        ts.server.pm.reset_presence_locks();
+        let _ = ts.server.peer_list_page(0, 2).await.unwrap();
+        assert_eq!(ts.server.pm.presence_locks(), 3 + 2);
     }
 
     #[tokio::test]

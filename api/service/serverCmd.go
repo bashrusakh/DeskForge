@@ -264,14 +264,16 @@ const (
 //	seconds   decimal digits, at most 1000000
 //	Y/N       Y or N, case-insensitive
 //
-// hbbs (ID server): h | peer-counts | peer-get id <peer-id> |
-// peer-get guid <guid> | peer-list <offset> <limit> |
+// hbbs (ID server): h | peer-counts | metrics | limits|l |
+// peer-get id <peer-id> | peer-get guid <guid> |
+// peer-list|peer-list-lean <offset> <limit> |
 // peer-status <guid> <status> | peer-delete <guid> |
 // relay-servers|rs [host-list] | ip-blocker|ib [index|IP] [-] |
 // ip-changes|ic [index|peer-id] [-] | always-use-relay|aur [Y|N] |
 // must-login|ml [Y|N] | test-geo|tg IP [IP]
 //
-// hbbr (relay server): h | usage|u | blacklist-add|ba [IP-list] |
+// hbbr (relay server): h | metrics | limits|l | usage|u |
+// blacklist-add|ba [IP-list] |
 // blacklist-remove|br [all|IP-list] | blacklist|b [IP] |
 // blocklist-add|Ba [IP-list] | blocklist-remove|Br [all|IP-list] |
 // blocklist|B [IP] | downgrade-threshold|dt [rate] |
@@ -570,6 +572,14 @@ var idServerCommandRules = map[string]commandRule{
 		maxArgs: 2,
 		rules:   []argumentRule{ruleServerPeerListOffset, ruleServerPeerListLimit},
 	},
+	"peer-list-lean": {
+		minArgs: 2,
+		maxArgs: 2,
+		rules:   []argumentRule{ruleServerPeerListOffset, ruleServerPeerListLimit},
+	},
+	"metrics": {maxArgs: 0},
+	"limits":  {maxArgs: 0},
+	"l":       {maxArgs: 0},
 	"peer-status": {
 		minArgs: 2,
 		maxArgs: 2,
@@ -596,6 +606,9 @@ var idServerCommandRules = map[string]commandRule{
 
 var relayServerCommandRules = map[string]commandRule{
 	"h":                     {maxArgs: 0},
+	"metrics":               {maxArgs: 0},
+	"limits":                {maxArgs: 0},
+	"l":                     {maxArgs: 0},
 	"usage":                 {maxArgs: 0},
 	"u":                     {maxArgs: 0},
 	"blacklist-add":         {maxArgs: 1, rules: []argumentRule{ruleServerIPList}},
