@@ -603,9 +603,13 @@ paths:
         HBBS returns 503 for retry; a mismatched UUID or malformed claim/reference
         is 400. A nonce makes a "new" event idempotent; close/update affect only the
         single open row matching the resolved GUID, conn_id and payload UUID bytes.
-        A non-empty payload session id is required to match that row: when no open
-        row carries it the event is stale and answers 404, never a fallback to another
-        row. No match is 404, an ambiguous match is 409, a store failure is 500.'
+        A non-empty payload session id selects open rows carrying it; when none does,
+        open rows with an empty stored session id (the stock client''s pre-login "new"
+        event) are candidates, and rows carrying a different non-empty session id
+        are never matched. Without a payload session id every open matching row is
+        a candidate. Exactly one candidate is required: no match is 404, an ambiguous
+        candidate set (including several empty-session rows) is 409 and writes nothing,
+        a store failure is 500.'
       parameters:
       - description: Audit connection form payload
         in: body

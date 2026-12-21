@@ -480,6 +480,90 @@ func TestRecordAuditConnSessionSelectsItsRow(t *testing.T) {
 	}
 }
 
+// Open rows with an empty stored session id are candidates for a payload
+// session id only when there is exactly one: several indistinguishable
+// pre-login rows are ambiguous, never guessed, and nothing is written.
+func TestRecordAuditConnEmptySessionRowsWithPayloadSessionAreAmbiguous(t *testing.T) {
+	db := newAuditTestDB(t)
+	guid := projectionGuid(0x3c)
+	for i := 0; i < 2; i++ {
+		if err := db.Create(&model.AuditConn{
+			Action: model.AuditActionNew, ConnId: 18, Uuid: "empty-session-uuid",
+			RegistrationGuid: auditGuidPtr(guid), Source: model.AuditSourceClient,
+		}).Error; err != nil {
+			t.Fatalf("seed row %d: %v", i, err)
+		}
+	}
+	audits := &AuditService{}
+	if err := audits.RecordAuditConn(&model.AuditConn{
+		Action: "", ConnId: 18, Uuid: "empty-session-uuid", SessionId: "42", FromName: "clobber",
+		RegistrationGuid: auditGuidPtr(guid),
+	}); !errors.Is(err, ErrAuditAmbiguous) {
+		t.Fatalf("update error = %v, want ErrAuditAmbiguous", err)
+	}
+	if err := audits.RecordAuditConn(&model.AuditConn{
+		Action: model.AuditActionClose, ConnId: 18, Uuid: "empty-session-uuid", SessionId: "42",
+		RegistrationGuid: auditGuidPtr(guid),
+	}); !errors.Is(err, ErrAuditAmbiguous) {
+		t.Fatalf("close error = %v, want ErrAuditAmbiguous", err)
+	}
+	var rows []model.AuditConn
+	if err := db.Find(&rows).Error; err != nil {
+		t.Fatalf("load rows: %v", err)
+	}
+	for _, row := range rows {
+		if row.SessionId != "" || row.FromName != "" || row.CloseTime != 0 {
+			t.Fatalf("ambiguous event was guessed: %+v", row)
+		}
+	}
+}
+
+// An exact stored session id match is selected over an open empty-session row
+// sharing the GUID, conn_id and UUID; the empty row is left untouched.
+func TestRecordAuditConnExactSessionBeatsEmptySessionRow(t *testing.T) {
+	db := newAuditTestDB(t)
+	guid := projectionGuid(0x3d)
+	exact := &model.AuditConn{
+		Action: model.AuditActionNew, ConnId: 19, Uuid: "exact-uuid", SessionId: "42",
+		RegistrationGuid: auditGuidPtr(guid), Source: model.AuditSourceClient,
+	}
+	empty := &model.AuditConn{
+		Action: model.AuditActionNew, ConnId: 19, Uuid: "exact-uuid",
+		RegistrationGuid: auditGuidPtr(guid), Source: model.AuditSourceClient,
+	}
+	for _, row := range []*model.AuditConn{exact, empty} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatalf("seed row: %v", err)
+		}
+	}
+	audits := &AuditService{}
+	if err := audits.RecordAuditConn(&model.AuditConn{
+		Action: "", ConnId: 19, Uuid: "exact-uuid", SessionId: "42", FromName: "exact-updated",
+		RegistrationGuid: auditGuidPtr(guid),
+	}); err != nil {
+		t.Fatalf("update exact session: %v", err)
+	}
+	if err := audits.RecordAuditConn(&model.AuditConn{
+		Action: model.AuditActionClose, ConnId: 19, Uuid: "exact-uuid", SessionId: "42",
+		RegistrationGuid: auditGuidPtr(guid),
+	}); err != nil {
+		t.Fatalf("close exact session: %v", err)
+	}
+	var storedExact, storedEmpty model.AuditConn
+	if err := db.First(&storedExact, exact.Id).Error; err != nil {
+		t.Fatalf("load exact row: %v", err)
+	}
+	if err := db.First(&storedEmpty, empty.Id).Error; err != nil {
+		t.Fatalf("load empty row: %v", err)
+	}
+	if storedExact.FromName != "exact-updated" || storedExact.CloseTime == 0 {
+		t.Fatalf("exact session row = %+v, want update and close", storedExact)
+	}
+	if storedEmpty.SessionId != "" || storedEmpty.FromName != "" || storedEmpty.CloseTime != 0 {
+		t.Fatalf("empty session row was touched: %+v", storedEmpty)
+	}
+}
+
 // The payload UUID and the stored UUID may use different client
 // representations of the same bytes (base64 vs legacy hex); matching is by
 // bytes, and the guarded write still reaches the row.

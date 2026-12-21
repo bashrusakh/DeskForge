@@ -118,8 +118,11 @@ func logAuditAmbiguous() {
 // recorded and is an idempotent success. "close" and the empty action update
 // only open rows carrying the same registration GUID, connection id and
 // payload UUID, and only when exactly one row matches; an ambiguous match is
-// ErrAuditAmbiguous, never a guess, and a missing row is ErrAuditNoMatch. Rows
-// with a NULL GUID and already closed rows are never matched.
+// ErrAuditAmbiguous, never a guess, and a missing row is ErrAuditNoMatch. A
+// non-empty payload session id matches open rows carrying it, or else open rows
+// with an empty stored session id (the stock client's pre-login "new" event);
+// rows with a different non-empty session id are never matched. Rows with a
+// NULL GUID and already closed rows are never matched.
 func (as *AuditService) RecordAuditConn(u *model.AuditConn) error {
 	if u == nil {
 		return errors.New("audit conn: nil record")
@@ -166,11 +169,13 @@ func insertAuditConnOnce(u *model.AuditConn) error {
 // after its historical row was closed, and a later event must neither rewrite
 // that row nor become ambiguous because of it.
 //
-// A payload session id is a requirement, not a preference: when it is present,
-// only open rows carrying it are candidates. No such row means the event is
-// stale (the caller answers no-match) and it never falls back to a different
-// row carrying the same UUID. Without a payload session id the unique open row
-// is the fallback.
+// A payload session id selects open rows carrying that exact session id first;
+// if none exists, open rows with an empty stored session id are candidates
+// because the stock client posts "new" before login is parsed (session_id 0).
+// The empty-session fallback never applies when an exact row matches, and open
+// rows carrying a different non-empty session id are never candidates, so a
+// stale session id still answers no-match. Without a payload session id every
+// open UUID-matching row is a candidate.
 func matchingAuditConns(tx *gorm.DB, u *model.AuditConn) ([]model.AuditConn, error) {
 	var rows []model.AuditConn
 	if err := tx.Select("id", "uuid", "session_id", "from_peer", "from_name", "type").
@@ -187,18 +192,24 @@ func matchingAuditConns(tx *gorm.DB, u *model.AuditConn) ([]model.AuditConn, err
 		return nil, nil
 	}
 	matched := make([]model.AuditConn, 0, 2)
+	emptySession := make([]model.AuditConn, 0, 2)
 	for _, row := range rows {
 		storedUuid, err := normalizePeerUuid(row.Uuid)
 		if err != nil || storedUuid != payloadUuid {
 			continue
 		}
-		if u.SessionId != "" && row.SessionId != u.SessionId {
-			continue
+		switch {
+		case u.SessionId == "" || row.SessionId == u.SessionId:
+			matched = append(matched, row)
+		case row.SessionId == "" && len(emptySession) < 2:
+			emptySession = append(emptySession, row)
 		}
-		matched = append(matched, row)
 		if len(matched) == 2 {
 			break
 		}
+	}
+	if u.SessionId != "" && len(matched) == 0 {
+		return emptySession, nil
 	}
 	return matched, nil
 }
