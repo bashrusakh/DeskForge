@@ -41,7 +41,7 @@ test('connection renders each frame through the session sink', () => {
     new URL('../api/resources/web/js/src/connection.ts', import.meta.url),
     'utf8'
   );
-  assert.match(connection, /draw\(frame: YuvFrame\)[\s\S]{0,120}this\._sink\.drawFrame\(frame\)/);
+  assert.match(connection, /draw\(frame: YuvFrame\)[\s\S]{0,120}this\.context\.sink\.drawFrame\(frame\)/);
   // The Dart page's draw override channel is gone with the Dart entry.
   assert.doesNotMatch(connection, /dispatchDraw|setDraw\(|_draw\b/);
 });
@@ -110,8 +110,8 @@ test('login and toggle share the effective remote-cursor default', () => {
   const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
   assert.equal(peerOptionFlag({}, 'show-remote-cursor', SHOW_REMOTE_CURSOR_DEFAULT), true);
   assert.equal(peerOptionFlag({ 'show-remote-cursor': false }, 'show-remote-cursor', SHOW_REMOTE_CURSOR_DEFAULT), false);
-  assert.match(methodBody(connection, 'getOptionMessage()'), /peerOptionFlag\(this\._options, "show-remote-cursor", SHOW_REMOTE_CURSOR_DEFAULT\)/);
-  assert.match(methodBody(connection, 'toggleOption('), /peerOptionFlag\(this\._options, name, name === "show-remote-cursor" && SHOW_REMOTE_CURSOR_DEFAULT\)/);
+  assert.match(methodBody(connection, 'getOptionMessage()'), /peerOptionFlag\(this\.context\.options, "show-remote-cursor", SHOW_REMOTE_CURSOR_DEFAULT\)/);
+  assert.match(methodBody(connection, 'toggleOption('), /peerOptionFlag\(this\.context\.options, name, name === "show-remote-cursor" && SHOW_REMOTE_CURSOR_DEFAULT\)/);
 });
 
 

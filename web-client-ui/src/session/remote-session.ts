@@ -1,8 +1,9 @@
-// Singleton facade over the one core Connection instance, mirroring the
-// legacy globals.js newConn() close-then-create lifecycle. It installs the
-// Vue sink before creating the Connection; the Connection never touches the
+// Singleton facade over the core connection cycle: the cycle owns the
+// session context and each transport attempt is a fresh Connection. It
+// installs the Vue sink before creating the cycle; the core never touches the
 // Pinia store directly.
-import Connection from '@core/connection'
+import type { ConnectionContext } from '@core/connection'
+import ConnectionCycle from '@core/connection-cycle'
 import type { SharedPeer } from '@core/share'
 import { initAudio, playAudio } from '@core/audio'
 import { checkIfRetry } from '@core/gen_js_from_hbb'
@@ -26,15 +27,16 @@ function readPeerSettings(id: string): Record<string, any> {
 }
 
 export class RemoteSession {
-  private conn: Connection | null = null
+  private cycle: ConnectionCycle | null = null
 
   connect(id: string, share?: SharedPeer): void {
     const store = useSessionStore()
-    this.conn?.close()
-    this.conn = null
+    this.cycle?.close()
+    this.cycle = null
     if (!share) store.leaveGuest()
     store.beginConnect(id)
-    store.setSettings(share ? {} : readPeerSettings(id))
+    const stored = share ? undefined : readPeerSettings(id)
+    store.setSettings(stored ?? {})
     const sink = createVueSink({
       store,
       frameSink: sessionFrameSink,
@@ -44,80 +46,98 @@ export class RemoteSession {
       playAudio,
       putCursor,
     })
-    this.conn = new Connection(sink, share)
-    void this.conn.start(id)
+    // The cycle shares this context across attempts: a retry keeps the
+    // unsaved password, guest identity and security floor without reusing the
+    // attempt object.
+    const context: ConnectionContext = {
+      id,
+      options: share ? { ...share.peer } : (stored ?? {}),
+      sink,
+      secure: false,
+      established: false,
+    }
+    if (share) {
+      const { credential, ...guest } = share
+      context.guest = guest
+      context.pendingShareCredential = credential
+    }
+    this.cycle = new ConnectionCycle(context)
+    void this.cycle.start()
   }
 
   login(password?: string, remember?: boolean): void {
-    if (!this.conn) return
-    if (remember !== undefined) this.conn.setRemember(remember)
-    this.conn.login(password)
+    const connection = this.cycle?.connection
+    if (!connection) return
+    if (remember !== undefined) connection.setRemember(remember)
+    connection.login(password)
   }
 
   close(): void {
-    this.conn?.close()
-    this.conn = null
+    this.cycle?.close()
+    this.cycle = null
     useSessionStore().closeSession()
   }
 
   reconnect(): void {
-    const conn = this.conn
-    if (!conn) return
+    const cycle = this.cycle
+    if (!cycle) return
     const store = useSessionStore()
     const guestSettings = store.guest ? { ...store.settings } : undefined
-    reconnectSession(store, guestSettings ? () => guestSettings : readPeerSettings, () => void conn.reconnect())
+    reconnectSession(store, guestSettings ? () => guestSettings : readPeerSettings, () => void cycle.reconnect())
   }
 
   refresh(): void {
-    this.conn?.refresh()
+    this.cycle?.connection?.refresh()
   }
 
   toggleOption(name: string): void {
-    this.conn?.toggleOption(name)
+    this.cycle?.connection?.toggleOption(name)
     this.syncOption(name)
   }
 
   setImageQuality(value: string): void {
-    this.conn?.setImageQuality(value)
+    this.cycle?.connection?.setImageQuality(value)
     this.syncOption('image-quality')
   }
 
   setCodecPreference(value: string): void {
-    this.conn?.setCodecPreference(value)
+    this.cycle?.connection?.setCodecPreference(value)
     this.syncOption('codec-preference')
   }
 
   getImageQuality(): string | undefined {
-    return this.conn?.getImageQuality() ?? useSessionStore().settings['image-quality']
+    return this.cycle?.connection?.getImageQuality() ?? useSessionStore().settings['image-quality']
   }
 
   getOption(name: string): any {
-    return this.conn ? this.conn.getOption(name) : useSessionStore().settings[name]
+    const connection = this.cycle?.connection
+    return connection ? connection.getOption(name) : useSessionStore().settings[name]
   }
 
   setOption(name: string, value: any): void {
-    this.conn?.setOption(name, value)
+    this.cycle?.connection?.setOption(name, value)
     this.syncOption(name)
   }
 
   lockScreen(): void {
-    this.conn?.lockScreen()
+    this.cycle?.connection?.lockScreen()
   }
 
   ctrlAltDel(): void {
-    this.conn?.ctrlAltDel()
+    this.cycle?.connection?.ctrlAltDel()
   }
 
   switchDisplay(display: number): void {
-    this.conn?.switchDisplay(display)
+    this.cycle?.connection?.switchDisplay(display)
   }
 
   changeDisplayResolution(size: Size): void {
     const store = useSessionStore()
-    if (!this.conn || !store.beginResolutionRequest(size)) return
+    const connection = this.cycle?.connection
+    if (!connection || !store.beginResolutionRequest(size)) return
     const request = store.resolutionRequest!
     try {
-      this.conn.changeDisplayResolution(request.display, request.width, request.height)
+      connection.changeDisplayResolution(request.display, request.width, request.height)
     } catch {
       store.expireResolutionRequest(request)
       return
@@ -135,23 +155,23 @@ export class RemoteSession {
     shift: boolean,
     command: boolean
   ): void {
-    this.conn?.inputKey(name, down, press, alt, ctrl, shift, command)
+    this.cycle?.connection?.inputKey(name, down, press, alt, ctrl, shift, command)
   }
 
   inputString(seq: string): void {
-    this.conn?.inputString(seq)
+    this.cycle?.connection?.inputString(seq)
   }
 
   inputMouse(mask: number, x: number, y: number, mods: MouseModifiers): void {
-    this.conn?.inputMouse(mask, x, y, mods.alt, mods.ctrl, mods.shift, mods.command)
+    this.cycle?.connection?.inputMouse(mask, x, y, mods.alt, mods.ctrl, mods.shift, mods.command)
   }
 
   sendChat(text: string): void {
-    this.conn?.sendChat(text)
+    this.cycle?.connection?.sendChat(text)
   }
 
   inputOsPassword(seq: string): void {
-    void this.conn?.inputOsPassword(seq)
+    void this.cycle?.connection?.inputOsPassword(seq)
   }
 
   removePeer(id: string): void {
@@ -160,7 +180,7 @@ export class RemoteSession {
   }
 
   private syncOption(name: string): void {
-    useSessionStore().setSetting(name, this.conn?.getOption(name))
+    useSessionStore().setSetting(name, this.cycle?.connection?.getOption(name))
   }
 }
 
