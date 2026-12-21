@@ -381,6 +381,9 @@ without the same-origin WS gateway marker, the derived STUN port may not answer;
 ICE then has no server-reflexive candidates and the WSS relay remains the
 fallback.
 
+Acceptance evidence, the live-peer matrix and the rollout/rollback steps are
+in [WebRTC acceptance](WEBRTC-ACCEPTANCE.md).
+
 ## Interactive API documentation
 
 Swagger is enabled by default. Administrators can enable or disable it in
