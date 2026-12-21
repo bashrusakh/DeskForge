@@ -108,7 +108,7 @@
     "One": "请输入产物应用名称。"
   },
   "CustomClientHostRequired": {
-    "One": "请输入 ID 服务器端点（主机名/IP，可选端口）。"
+    "One": "请输入 ID 服务器端点（主机[:端口]）。"
   },
   "CustomClientKeyRequired": {
     "One": "请输入公钥。"
@@ -117,7 +117,7 @@
     "One": "请输入 API 服务器 URL。"
   },
   "CustomClientRelayServerRequired": {
-    "One": "请输入中继端点（主机名/IP，可选端口）。"
+    "One": "请输入中继端点（主机[:端口]）。"
   },
   "CustomClientPermanentPasswordRequired": {
     "One": "隐藏连接管理时，请输入永久密码。"
@@ -126,13 +126,13 @@
     "One": "密钥必须是 32 字节公钥的规范 base64 编码。"
   },
   "CustomClientHostInvalidFormat": {
-    "One": "主机地址必须是有效的 IP 或主机名，可带端口（例如 example.com 或 1.2.3.4:21116）。"
+    "One": "主机必须是有效的 IP 地址或主机名，可选端口（例如 example.com）。"
   },
   "CustomClientApiServerInvalidFormat": {
     "One": "API 服务器 URL 必须以 http:// 或 https:// 开头，包含主机名，且不包含用户凭据。"
   },
   "CustomClientRelayServerInvalidFormat": {
-    "One": "中继服务器地址必须是有效的 IP 或主机名，可带端口（例如 relay.example.com 或 1.2.3.4:21117）。"
+    "One": "中继服务器必须是有效的 IP 地址或主机名，可选端口（例如 relay.example.com）。"
   },
   "CustomClientWebsiteUrlInvalidFormat": {
     "One": "网站 URL 必须是绝对地址，且以 http:// 或 https:// 开头。"
@@ -1017,16 +1017,16 @@
     "One": "上传"
   },
   "HostEndpointHint": {
-    "One": "请输入 ID 服务器端点：主机名或 IP 地址，可选择是否指定端口。未指定端口时使用 21116。"
+    "One": "ID 服务器地址：主机，非默认端口时使用 主机:端口（默认 21116）。"
   },
   "HostEndpointPlaceholder": {
-    "One": "例如 your-server.com 或 your-server.com:21116（未填写端口时使用默认端口）"
+    "One": "例如 your-server.com"
   },
   "RelayEndpointHint": {
-    "One": "请输入中继端点：主机名或 IP 地址，可选择是否指定端口。未指定端口时使用 21117。"
+    "One": "中继地址：主机，非默认端口时使用 主机:端口（默认 21117）。"
   },
   "RelayEndpointPlaceholder": {
-    "One": "例如 your-server.com 或 your-server.com:21117（未填写端口时使用默认端口）"
+    "One": "例如 relay.your-server.com"
   },
   "HBBSRegisteredIDs": {
     "One": "已注册 ID (HBBS)"
@@ -2502,7 +2502,7 @@
     "One": "ID 服务器地址"
   },
   "ProductIdHelp": {
-    "One": "客户端使用的主机或主机:端口。"
+    "One": "主机，或非默认端口时的 主机:端口（默认 21116）。"
   },
   "ProductRelayEndpoint": {
     "One": "客户端中继地址"
@@ -2514,7 +2514,7 @@
     "One": "API 地址"
   },
   "ProductApiHelp": {
-    "One": "客户端访问账户服务的 HTTP(S) URL。"
+    "One": "账户服务的 HTTP(S) URL：http://host:21114 或 https://host。HTTPS 客户端会丢弃 :21114。"
   },
   "ProductWebsocketMode": {
     "One": "浏览器连接模式"
@@ -2604,7 +2604,7 @@
     "One": "公开 API 服务器"
   },
   "ProductOptionalAddress": {
-    "One": "留空以使用运行中的地址。"
+    "One": "留空以使用运行中的地址。ID/中继请填写主机，仅在非默认端口时添加 :端口（默认 21116/21117）。"
   },
   "ProductPublicApiHelp": {
     "One": "客户端构建及 runner 下载品牌资源使用的公开 HTTP(S) 地址。"
@@ -2874,7 +2874,7 @@
     "One": "保存明确的空密码？这不是恢复部署值。"
   },
   "ProductBuilderRelayHelp": {
-    "One": "留空使用唯一配置的中继。多个中继时请指定生成客户端的公开端点。"
+    "One": "留空使用唯一配置的中继。多个中继时请指定生成客户端的公开端点。仅当中继使用非默认端口时添加 :端口（默认 21117）。"
   },
   "CommandRelayConfigLocked": {
     "One": "中继列表由独立部署配置管理。"

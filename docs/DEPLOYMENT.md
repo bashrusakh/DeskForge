@@ -113,6 +113,20 @@ denies the pair (or HBBS refuses the attempt when no local command port is
 reachable). A split relay deployment is a proven boundary, not a silently
 broken configuration, and correlating it would need a wire/contract change.
 
+### Server address formats
+
+ID and relay addresses (`RUSTDESK_API_RUSTDESK_ID_SERVER`,
+`RUSTDESK_API_RUSTDESK_RELAY_SERVER`, `RELAY` and the public builder prefills)
+accept `host` or `host:port`. Omit the port when it is the default: 21116 for
+the ID server and 21117 for the relay; write `host:port` only for a
+non-default port. For IPv6, write `[addr]:port`; the direct browser
+WebSocket mode does not parse IPv6 addresses.
+
+The API server is a URL. Use `http://host:21114` for plain HTTP or
+`https://host` for HTTPS. The shipped client drops a trailing `:21114` from
+HTTPS URLs unless it is built with the HTTPS-on-21114 option, so do not
+advertise `https://host:21114`. Other non-default ports are kept.
+
 ### Requiring key exchange v1
 
 `REQUIRE_KX_V1` controls whether HBBS offers key exchange v1 on native TCP
