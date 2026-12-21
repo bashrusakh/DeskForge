@@ -210,13 +210,19 @@ fn decrypt(v: &[u8]) -> Result<Vec<u8>, ()> {
     }
 }
 
+// The machine id is the secretbox key material: pad short ids with zeroes and
+// truncate long ones (Windows/macOS GUIDs) to KEYBYTES.
+fn key_bytes_from_id(id: &[u8]) -> Vec<u8> {
+    let mut keybuf = id.to_vec();
+    keybuf.resize(secretbox::KEYBYTES, 0);
+    keybuf
+}
+
 pub fn symmetric_crypt(data: &[u8], encrypt: bool) -> Result<Vec<u8>, ()> {
     let uuid = crate::get_uuid().map_err(|err| {
         log::error!("Failed to obtain password encryption key: {err}");
     })?;
-    let mut keybuf = uuid.clone();
-    keybuf.resize(secretbox::KEYBYTES, 0);
-    let key = secretbox::Key::from_bytes(&keybuf).map_err(|_| ())?;
+    let key = secretbox::Key::from_bytes(&key_bytes_from_id(&uuid)).map_err(|_| ())?;
 
     if encrypt {
         let nonce = secretbox::Nonce::generate();
@@ -234,9 +240,8 @@ pub fn symmetric_crypt(data: &[u8], encrypt: bool) -> Result<Vec<u8>, ()> {
             if let Some(key_pair) = Config::get_existing_key_pair() {
                 let pk = key_pair.1;
                 if pk != uuid {
-                    let mut keybuf = pk;
-                    keybuf.resize(secretbox::KEYBYTES, 0);
-                    let pk_key = secretbox::Key::from_bytes(&keybuf).map_err(|_| ())?;
+                    let pk_key =
+                        secretbox::Key::from_bytes(&key_bytes_from_id(&pk)).map_err(|_| ())?;
                     return open_secretbox_payload(data, &pk_key);
                 }
             }
@@ -281,6 +286,65 @@ mod test {
             *corrupted.last_mut().unwrap() ^= 1;
             assert!(open_secretbox_payload(&corrupted, &key).is_err());
         }
+    }
+
+    #[test]
+    fn machine_id_key_derivation() {
+        use super::*;
+
+        // Linux machine-id: exactly 32 hex characters, used as-is.
+        let linux = b"0123456789abcdef0123456789abcdef";
+        assert_eq!(key_bytes_from_id(linux), linux.to_vec());
+
+        // Windows and macOS return 36-character GUID strings; the key is the
+        // first 32 bytes.
+        let windows = b"4c4c4544-0031-3510-8050-b4c04f4d4e32";
+        let macos = b"564D1A2B-3C4D-5E6F-7081-92A3B4C5D6E7";
+        assert_eq!(key_bytes_from_id(windows), windows[..32].to_vec());
+        assert_eq!(key_bytes_from_id(macos), macos[..32].to_vec());
+
+        // Case and dashes are part of the id, so they change the key.
+        assert_ne!(
+            key_bytes_from_id(windows),
+            key_bytes_from_id(b"4C4C4544-0031-3510-8050-b4c04f4d4e32")
+        );
+        assert_ne!(
+            key_bytes_from_id(windows),
+            key_bytes_from_id(b"4c4c4544003135108050b4c04f4d4e32")
+        );
+
+        // Only the first 32 bytes matter: the GUID's last four characters do not.
+        let mut tail_changed = windows.to_vec();
+        tail_changed[32..].copy_from_slice(b"ffff");
+        assert_eq!(key_bytes_from_id(windows), key_bytes_from_id(&tail_changed));
+    }
+
+    #[test]
+    fn fixed_key_decrypts_legacy_and_v1_payloads() {
+        use super::*;
+
+        // Synthetic 32-hex machine id; never the host's.
+        let key =
+            secretbox::Key::from_bytes(&key_bytes_from_id(b"0123456789abcdef0123456789abcdef"))
+                .unwrap();
+        let data = b"DeskForge fixed-key fixture";
+
+        let legacy = secretbox::seal(
+            data,
+            &secretbox::Nonce::from_bytes([0; secretbox::NONCEBYTES]),
+            &key,
+        );
+        assert_eq!(open_secretbox_payload(&legacy, &key).unwrap(), data);
+
+        let nonce = secretbox::Nonce::from_bytes([0x2a; secretbox::NONCEBYTES]);
+        let mut v1 = vec![FORMAT_V1];
+        v1.extend_from_slice(nonce.as_bytes());
+        v1.extend(secretbox::seal(data, &nonce, &key));
+        assert_eq!(open_secretbox_payload(&v1, &key).unwrap(), data);
+
+        let wrong_key = secretbox::Key::from_bytes(&[0xff; secretbox::KEYBYTES]).unwrap();
+        assert!(open_secretbox_payload(&legacy, &wrong_key).is_err());
+        assert!(open_secretbox_payload(&v1, &wrong_key).is_err());
     }
 
     #[test]
