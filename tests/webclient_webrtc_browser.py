@@ -501,6 +501,7 @@ SUITE_ROWS = [
         "tests/connection-fallback.test.mjs",
         "tests/connection-lifecycle.test.mjs",
         "tests/connection-reconnect.test.mjs",
+        "tests/connection-punch-relay-recovery.test.mjs",
         "tests/reconnect-budget.test.mjs",
         "tests/reconnect.test.mjs",
     ]),

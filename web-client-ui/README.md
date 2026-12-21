@@ -55,13 +55,18 @@ A relayed ICE pair is rejected with its actual route; the WSS relay leg reports
 The direct attempt races the legacy relay transport only when hbbs offers a
 relay leg (`RelayResponse`); a relayed result is then held briefly (2.5 s) so a
 still-racing direct attempt can win. A punch-only answer (`PunchHoleResponse`
-with a WebRTC answer) carries no relay uuid/server, and the relay leg is
-authorized by the target/hbbs (`take_punch_relay_match`), so the client has no
-relay endpoint to fall back to. An initial punch-only failure keeps the
-existing error dialog and manual Retry; once a session was established,
-bounded reconnect is the client-side recovery. A relay leg for punch-only
-answers would need target/hbbs signaling. An identity or security failure
-never falls back to the relay.
+with a WebRTC answer) carries no relay uuid, but when it names a relay server a
+failed direct attempt (network failure only) gets one recovery: a fresh
+rendezvous socket requests a relay leg (`RequestRelay` with a fresh uuid and
+`secure`) and waits for hbbs's `RelayResponse` within one 15 s bound that
+includes the socket open. The relay key exchange that follows authenticates
+with the peer key from the punch answer: hbbs forwards a controller-initiated
+relay response unsigned, while a response that carries its own key keeps
+precedence. The recovery leg must authenticate: a non-secure result is an
+identity failure, never a session, so it never downgrades. A refusal, missing
+relay server or timeout keeps the existing error dialog; once a session was
+established, bounded reconnect is the client-side recovery. An identity or
+security failure of the direct attempt never requests the relay.
 
 An established session (a `PeerInfo` was received) whose transport fails is
 re-connected at most 3 times as fresh attempts, with exponential backoff (1 s,

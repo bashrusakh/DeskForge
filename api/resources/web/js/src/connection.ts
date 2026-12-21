@@ -37,6 +37,19 @@ type SelectedLeg =
   | { transport: "direct"; session: WebRtcSession; route: TransportRoute }
   | { transport: "relay"; ws: Websock; secure: boolean };
 
+// The pending controller-initiated relay request: close() cancels it through
+// the attempt's cancel hook, ending both its socket and its wait.
+interface RelayRequestState {
+  readonly uuid: string;
+  ws?: Websock;
+  cancelled: boolean;
+}
+
+// Overall bound for one relay request (socket open and RelayResponse) after a
+// failed punch-only direct attempt. hbbs matches the target's RelayResponse
+// back to the request socket.
+const RELAY_REQUEST_DEADLINE_MS = 15_000;
+
 const PORT = 21116;
 // Use server from config instead of hardcoded public servers
 const apiServer = localStorage.getItem("api-server") || "";
@@ -260,7 +273,8 @@ export default class Connection {
         // only read below when there is no WebRTC answer.
         if (offer && phr.webrtc_sdp_answer && phr.pk.length) {
           await this.connectWebRtcSelection(ws, offer, phr.webrtc_sdp_answer, phr.pk, attempt, undefined,
-            () => { adopted = true; this.offerPeer = undefined; }, earlyCandidates, remoteCandidates);
+            () => { adopted = true; this.offerPeer = undefined; }, earlyCandidates, remoteCandidates,
+            phr.relay_server);
           return;
         }
         ws.close();
@@ -332,18 +346,19 @@ export default class Connection {
     }
   }
 
-  async connectRelay(rr: rendezvous.RelayResponse, attempt: number) {
+  async connectRelay(rr: rendezvous.RelayResponse, attempt: number, requireSecure = false, punchPk?: Uint8Array) {
     if (!this.ownsAttempt(attempt)) return;
     const uri = this.relayUri(rr);
     console.log(new Date() + ": Connecting to relay server: " + uri);
     const ws = new Websock(uri, false);
     await this.withSession(ws, attempt, async () => {
-      const secure = await this.runRelayHandshake(ws, rr, attempt, () => this.ownsAttempt(attempt, ws));
+      const secure = await this.runRelayHandshake(ws, rr, attempt, () => this.ownsAttempt(attempt, ws), punchPk);
       if (!this.ownsAttempt(attempt, ws)) return;
       // Once a session was authenticated, a later leg must not silently
       // downgrade to a non-secure relay. Ordinary first connects keep the
-      // legacy fallback for older peers.
-      if (!secure && this.sessionSecure) {
+      // legacy fallback for older peers; a punch-only recovery requires
+      // authentication from the start.
+      if (!secure && (requireSecure || this.sessionSecure)) {
         throw new WebRtcConnectError("identity", "Relay transport is not authenticated");
       }
       await this.runSession(ws, attempt, secure, false, { transport: "relay" });
@@ -352,13 +367,15 @@ export default class Connection {
 
   // Opens a relay socket, requests the relay and runs the legacy key exchange.
   // `current` owns the attempt's liveness: a cancelled race leg is not current.
-  // Returns whether the exchange authenticated the transport; callers decide
-  // whether a non-secure result is acceptable.
+  // `punchPk` is the peer key a punch answer established, used when the relay
+  // response itself carries none. Returns whether the exchange authenticated
+  // the transport; callers decide whether a non-secure result is acceptable.
   private async runRelayHandshake(
     ws: Websock,
     rr: rendezvous.RelayResponse,
     attempt: number,
     current: () => boolean,
+    punchPk?: Uint8Array,
   ): Promise<boolean> {
     await ws.open();
     if (!current()) return false;
@@ -369,7 +386,12 @@ export default class Connection {
         uuid: rr.uuid,
       }),
     });
-    return (await this.secure(rr.pk, ws, attempt, current)) === true;
+    // hbbs signs a pk into a RelayResponse only when the target's reply names
+    // an id; a controller-initiated reply is forwarded unsigned. Prefer the
+    // key bound to this relay response, and fall back to the peer identity the
+    // punch answer already established for the attempt.
+    const peerPk = rr.pk?.length ? rr.pk : punchPk;
+    return (await this.secure(peerPk, ws, attempt, current)) === true;
   }
 
   private relayUri(rr: rendezvous.RelayResponse): string {
@@ -419,6 +441,7 @@ export default class Connection {
     adopt: () => void,
     initialCandidates: RTCIceCandidate[],
     initialRemoteCandidates: string[],
+    punchRelayServer?: string,
   ) {
     // The attempt takes over the peer here: stop the offer-phase collector
     // first so a candidate is never reported twice, then hand the buffered
@@ -440,7 +463,12 @@ export default class Connection {
       isCurrent: () => this.ownsAttempt(attempt, ws),
     });
     if (!rr) {
-      const cancel = () => directAttempt.cancel();
+      const relayRequest: RelayRequestState = { uuid: relayRequestUuid(), cancelled: false };
+      const cancel = () => {
+        directAttempt.cancel();
+        relayRequest.cancelled = true;
+        relayRequest.ws?.close();
+      };
       this.cancelRace = cancel;
       try {
         const { session, route } = await directAttempt.promise;
@@ -451,8 +479,27 @@ export default class Connection {
         await this.withSession(session, attempt, () => this.runSession(session, attempt, true, true, route));
       } catch (error) {
         if (!this.ownsAttempt(attempt)) return;
-        if (!this.requestReconnect(error)) {
-          this.msgbox("error", "Connection Error", String(error));
+        let failure = error;
+        // A punch-only answer carries no relay uuid, but hbbs can authorize a
+        // relay leg on request. Only a network failure of the direct path may
+        // use it: an identity failure is terminal and never downgrades.
+        if (punchRelayServer && error instanceof WebRtcConnectError && error.kind === "network") {
+          try {
+            console.info("[DeskForge] punch-only direct attempt failed; requesting a relay leg");
+            const grant = await this.requestPunchRelay(ws._uri, punchRelayServer, relayRequest, attempt);
+            if (!this.ownsAttempt(attempt)) return;
+            // The grant is forwarded unsigned, so the recovery leg
+            // authenticates with the peer key from the punch answer.
+            await this.connectRelay({ ...grant, uuid: relayRequest.uuid }, attempt, true, pk);
+            return;
+          } catch (recoveryError) {
+            if (!this.ownsAttempt(attempt)) return;
+            console.warn("[DeskForge] relay request failed: " + String(recoveryError));
+            failure = recoveryError;
+          }
+        }
+        if (!this.requestReconnect(failure)) {
+          this.msgbox("error", "Connection Error", String(failure));
         }
       } finally {
         if (this.cancelRace === cancel) this.cancelRace = undefined;
@@ -493,6 +540,69 @@ export default class Connection {
     } else {
       await this.withSession(selected.ws, attempt,
         () => this.runSession(selected.ws, attempt, selected.secure, false, { transport: "relay" }));
+    }
+  }
+
+  // One controller-initiated relay request on a fresh rendezvous socket,
+  // used only after a failed punch-only direct attempt. hbbs authorizes the
+  // relay, pushes the grant to hbbr, forwards the request to the target and
+  // matches the target's RelayResponse back to this socket (the stock
+  // client's post-punch fallback). Resolves with the granted server and key.
+  private async requestPunchRelay(
+    uri: string,
+    relayServer: string,
+    request: RelayRequestState,
+    attempt: number,
+  ): Promise<rendezvous.RelayResponse> {
+    const requestWs = new Websock(uri, true);
+    request.ws = requestWs;
+    const current = () => !request.cancelled && this.ownsAttempt(attempt);
+    // One deadline covers the socket open and the RelayResponse wait; the
+    // open's own default would otherwise add 12 s on top of this bound.
+    const deadline = Date.now() + RELAY_REQUEST_DEADLINE_MS;
+    try {
+      try {
+        await requestWs.open(Math.max(0, deadline - Date.now()));
+      } catch (reason) {
+        if (!current()) throw new Error("Relay request cancelled");
+        throw new Error("Relay request failed: " + String(reason));
+      }
+      if (!current()) throw new Error("Relay request cancelled");
+      requestWs.sendRendezvous({
+        request_relay: rendezvous.RequestRelay.fromPartial({
+          id: this._id,
+          token: localStorage.getItem("access_token") || undefined,
+          uuid: request.uuid,
+          relay_server: relayServer,
+          secure: true,
+        }),
+      });
+      while (true) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error("Relay request timed out");
+        let msg: rendezvous.RendezvousMessage;
+        try {
+          msg = (await requestWs.next(remaining)) as rendezvous.RendezvousMessage;
+        } catch (reason) {
+          if (!current()) throw new Error("Relay request cancelled");
+          throw new Error("Relay request failed: " + String(reason));
+        }
+        if (!current()) throw new Error("Relay request cancelled");
+        const grant = msg.relay_response;
+        if (grant) {
+          if (grant.refuse_reason) throw new Error("Relay request refused: " + grant.refuse_reason);
+          if (!grant.relay_server) throw new Error("Relay response has no relay server");
+          return grant;
+        }
+        // A punch refusal is hbbs's answer for a denied relay decision; any
+        // other message is simply not the answer yet, so keep reading.
+        const refusal = msg.punch_hole_response;
+        if (refusal) {
+          throw new Error("Relay request refused: " + (refusal.other_failure || "Connection not permitted"));
+        }
+      }
+    } finally {
+      requestWs.close();
     }
   }
 
@@ -1631,6 +1741,14 @@ function isHttps() {
 function domain(uri: string) {
     return uri.indexOf(":") > 0 ? uri.split(":")[0] : uri
 }*/
+
+// hbbr pairs relay legs by uuid and accepts [A-Za-z0-9_-]{1,128}. The web
+// client can run on plain http (LAN), where crypto.randomUUID is unavailable;
+// getRandomValues exists in every context.
+function relayRequestUuid(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
 
 function getrUriFromRs(
   uri: string,
