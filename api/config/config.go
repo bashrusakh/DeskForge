@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -187,6 +188,7 @@ type Config struct {
 	App        App
 	Admin      Admin
 	Audit      Audit
+	Backup     Backup
 	Gorm       Gorm
 	Mysql      Mysql
 	Postgresql Postgresql
@@ -253,6 +255,34 @@ var freeQuotaNames = []string{
 // readConfig keeps YAML and environment precedence identical for both API
 // startup and the native key-generation preflight.
 func readConfig(v *viper.Viper, path string) error {
+	if err := readConfigFile(v, path, false); err != nil {
+		return err
+	}
+	return nil
+}
+
+// LoadForRestore loads deployment configuration for the offline restore
+// command. A missing configuration file is allowed (the archive may be the
+// only surviving copy), but an unreadable or malformed one is an error. It
+// never opens a database.
+func LoadForRestore(cfg *Config, path string) (*viper.Viper, error) {
+	v := viper.New()
+	if err := readConfigFile(v, path, true); err != nil {
+		return nil, err
+	}
+	if err := v.Unmarshal(cfg); err != nil {
+		return nil, err
+	}
+	// Direct lookup also handles an environment-only key-file.
+	cfg.Rustdesk.KeyFile = v.GetString("rustdesk.key-file")
+	cfg.Admin.Init()
+	return v, nil
+}
+
+// readConfigFile applies the shared defaults and environment bindings, then
+// reads the YAML file. allowMissing tolerates an absent file for the restore
+// path only.
+func readConfigFile(v *viper.Viper, path string, allowMissing bool) error {
 	if path == "" {
 		path = DefaultConfig
 	}
@@ -286,6 +316,7 @@ func readConfig(v *viper.Viper, path string) error {
 		"app.rate-limit.global.admin",
 		"app.rate-limit.global.sensitive",
 		"audit.retention-days",
+		"backup.enabled",
 	} {
 		_ = v.BindEnv(key)
 	}
@@ -308,7 +339,11 @@ func readConfig(v *viper.Viper, path string) error {
 	}
 	v.SetConfigFile(path)
 	v.SetConfigType("yaml")
-	return v.ReadInConfig()
+	err := v.ReadInConfig()
+	if err != nil && allowMissing && errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // Init loads deployment configuration before persisted product settings.

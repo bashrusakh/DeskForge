@@ -260,6 +260,12 @@ export const asyncRoutes = [
         meta: { title: 'GithubBuildSettings', icon: 'Connection' },
         component: () => import('@/views/server/github-build.vue'),
       },
+      {
+        path: 'backup',
+        name: 'ServerBackup',
+        meta: { title: 'Backup', icon: 'Download' },
+        component: () => import('@/views/server/backup.vue'),
+      },
     ],
   },
   // === My Profile (user self-service) ===

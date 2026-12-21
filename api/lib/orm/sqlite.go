@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// DefaultSqlitePath is the API's SQLite database file. Backup export resolves
+// this same constant, so the live DSN and the archived file cannot drift.
+const DefaultSqlitePath = "./data/rustdeskapi.db"
+
 type SqliteConfig struct {
 	MaxIdleConns int
 	MaxOpenConns int
@@ -18,7 +22,7 @@ func NewSqlite(sqliteConf *SqliteConfig, logwriter logger.Writer) *gorm.DB {
 	// serialize at BEGIN — serializes account availability and role changes (see lockAccountMutation),
 	// since SQLite ignores the FOR UPDATE row hint.
 	// _busy_timeout=5000: wait up to 5s for the write lock instead of erroring SQLITE_BUSY.
-	db, err := gorm.Open(sqlite.Open("./data/rustdeskapi.db?_txlock=immediate&_busy_timeout=5000"), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(DefaultSqlitePath+"?_txlock=immediate&_busy_timeout=5000"), &gorm.Config{
 		DisableForeignKeyConstraintWhenMigrating: true,
 		Logger: logger.New(
 			logwriter, // io writer

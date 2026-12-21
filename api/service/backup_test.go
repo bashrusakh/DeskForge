@@ -1,0 +1,713 @@
+package service
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"rustdesk-server/api/config"
+)
+
+const backupTestPassword = "correct horse battery staple"
+
+type backupTestFixture struct {
+	paths       BackupPaths
+	db          *gorm.DB
+	environment []string
+	now         time.Time
+}
+
+func openBackupTestDB(t *testing.T, dsn string) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(4)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	return db
+}
+
+func createBackupTestSQLite(t *testing.T, dbPath, table, value string) *gorm.DB {
+	t.Helper()
+	db := openBackupTestDB(t, dbPath+"?_journal_mode=WAL&_busy_timeout=5000")
+	if err := db.Exec("CREATE TABLE " + table + " (value TEXT)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO "+table+" (value) VALUES (?)", value).Error; err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func newBackupTestFixture(t *testing.T) *backupTestFixture {
+	t.Helper()
+	root := t.TempDir()
+	apiData := filepath.Join(root, "api-data")
+	nativeData := filepath.Join(root, "native-data")
+	resources := filepath.Join(root, "resources")
+	uploads := filepath.Join(resources, "public", "upload")
+	artifacts := filepath.Join(root, "rdgen-data")
+	deployment := filepath.Join(root, "deployment")
+	configFile := filepath.Join(root, "config.yaml")
+	for _, dir := range []string{
+		apiData, nativeData, uploads, artifacts, deployment,
+		filepath.Join(apiData, "log"),
+		filepath.Join(artifacts, "output", "1"),
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	apiDBPath := filepath.Join(apiData, "rustdeskapi.db")
+	db := createBackupTestSQLite(t, apiDBPath, "sample", "api")
+
+	nativeDBPath := filepath.Join(nativeData, "db_v2.sqlite3")
+	// Keep the native connection open so its -wal/-shm files exist during the
+	// export, exactly like a running hbbs.
+	_ = createBackupTestSQLite(t, nativeDBPath, "peer", "native")
+
+	writeBackupTestFile(t, filepath.Join(nativeData, "id_ed25519"), "PRIVATE-KEY", 0o600)
+	writeBackupTestFile(t, filepath.Join(nativeData, "id_ed25519.pub"), "PUBLIC-KEY", 0o644)
+	writeBackupTestFile(t, filepath.Join(nativeData, "extra.txt"), "native-extra", 0o644)
+	writeBackupTestFile(t, filepath.Join(apiData, "note.txt"), "api-extra", 0o644)
+	writeBackupTestFile(t, filepath.Join(apiData, "log", "api.log"), "log line", 0o640)
+	writeBackupTestFile(t, filepath.Join(uploads, "logo.png"), "png-bytes", 0o644)
+	writeBackupTestFile(t, filepath.Join(artifacts, "output", "1", "build.zip"), "build-bytes", 0o644)
+	writeBackupTestFile(t, configFile, "lang: en\n", 0o600)
+	writeBackupTestFile(t, filepath.Join(deployment, ".env"), "DEPLOY=1\n", 0o600)
+	writeBackupTestFile(t, filepath.Join(deployment, "compose.yaml"), "services: {}\n", 0o644)
+	writeBackupTestFile(t, filepath.Join(deployment, "docker-compose.yml"), "services: {}\n", 0o644)
+
+	if err := os.Symlink("/etc/passwd", filepath.Join(nativeData, "outside-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/passwd", filepath.Join(deployment, "compose.override.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(deployment, "compose.yml"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", filepath.Join(nativeData, "hbbs.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	writeBackupTestFile(t, filepath.Join(nativeData, BackupRestoreDirName, "staged.db"), "staged", 0o600)
+	writeBackupTestFile(t, filepath.Join(apiData, BackupStagingDirName, "snapshot.db"), "staged", 0o600)
+
+	return &backupTestFixture{
+		paths: BackupPaths{
+			APIDataDir:     apiData,
+			APIDBPath:      apiDBPath,
+			NativeDataDir:  nativeData,
+			NativeDBPath:   nativeDBPath,
+			UploadsDir:     uploads,
+			ArtifactsDir:   artifacts,
+			DeploymentDir:  deployment,
+			ConfigFile:     configFile,
+			PublicKeyFile:  filepath.Join(nativeData, "id_ed25519.pub"),
+			PrivateKeyFile: filepath.Join(nativeData, "id_ed25519"),
+			LoggerPath:     filepath.Join(apiData, "log", "api.log"),
+			DatabaseEngine: "sqlite",
+		},
+		db:          db,
+		environment: []string{"ALPHA=one", "EMPTY=", "MULTI=line1\nline2", "QUOTE=it's here", "SECRET=top secret", "BAD=\xff\xfe"},
+		now:         time.Date(2026, 12, 22, 10, 11, 12, 0, time.UTC),
+	}
+}
+
+func writeBackupTestFile(t *testing.T, name, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *backupTestFixture) export(t *testing.T, mutate func(*BackupRequest)) ([]byte, BackupResult, error) {
+	t.Helper()
+	var buf bytes.Buffer
+	request := BackupRequest{
+		Writer:      &buf,
+		Paths:       f.paths,
+		DB:          f.db,
+		Environment: f.environment,
+		AppVersion:  "v9.9.9",
+		AppCommit:   "abcdef0",
+		Now:         func() time.Time { return f.now },
+	}
+	if mutate != nil {
+		mutate(&request)
+	}
+	result, err := (&BackupService{}).Export(request)
+	return buf.Bytes(), result, err
+}
+
+func openBackupTestZip(t *testing.T, data []byte) *zip.Reader {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("archive is not a readable ZIP: %v", err)
+	}
+	return reader
+}
+
+func readBackupTestEntry(t *testing.T, reader *zip.Reader, name string) []byte {
+	t.Helper()
+	for _, file := range reader.File {
+		if file.Name != name {
+			continue
+		}
+		rc, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	t.Fatalf("archive has no entry %q", name)
+	return nil
+}
+
+func decodeBackupTestManifest(t *testing.T, reader *zip.Reader) BackupManifest {
+	t.Helper()
+	var manifest BackupManifest
+	if err := json.Unmarshal(readBackupTestEntry(t, reader, BackupManifestName), &manifest); err != nil {
+		t.Fatalf("manifest is not valid JSON: %v", err)
+	}
+	return manifest
+}
+
+func assertSafeBackupNames(t *testing.T, reader *zip.Reader) {
+	t.Helper()
+	for _, file := range reader.File {
+		name := file.Name
+		if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, `\`) {
+			t.Fatalf("unsafe archive entry name %q", name)
+		}
+		for _, segment := range strings.Split(name, "/") {
+			if segment == "" || segment == "." || segment == ".." {
+				t.Fatalf("unsafe archive entry name %q", name)
+			}
+		}
+	}
+}
+
+func TestBackupArchiveContents(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	data, result, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if result.Encrypted {
+		t.Fatal("empty password must produce a plain ZIP")
+	}
+	if result.Bytes != int64(len(data)) || result.Bytes == 0 {
+		t.Fatalf("result bytes = %d, archive = %d", result.Bytes, len(data))
+	}
+
+	reader := openBackupTestZip(t, data)
+	if got := reader.File[len(reader.File)-1].Name; got != BackupManifestName {
+		t.Fatalf("last entry = %q, want the manifest", got)
+	}
+	assertSafeBackupNames(t, reader)
+	manifest := decodeBackupTestManifest(t, reader)
+
+	if manifest.SchemaVersion != BackupSchemaVersion {
+		t.Fatalf("schema = %d", manifest.SchemaVersion)
+	}
+	if manifest.AppVersion != "v9.9.9" || manifest.AppCommit != "abcdef0" {
+		t.Fatalf("app identity = %q/%q", manifest.AppVersion, manifest.AppCommit)
+	}
+	if manifest.DatabaseEngine != "sqlite" {
+		t.Fatalf("engine = %q", manifest.DatabaseEngine)
+	}
+	created, err := time.Parse(time.RFC3339, manifest.CreatedAt)
+	if err != nil || !created.Equal(fixture.now) || created.Location() != time.UTC {
+		t.Fatalf("created_at = %q (%v), want the UTC export instant", manifest.CreatedAt, err)
+	}
+	if result.Entries != len(manifest.Entries) {
+		t.Fatalf("result entries = %d, manifest entries = %d", result.Entries, len(manifest.Entries))
+	}
+	if len(reader.File) != len(manifest.Entries)+1 {
+		t.Fatalf("archive has %d entries, manifest lists %d", len(reader.File), len(manifest.Entries))
+	}
+
+	byName := make(map[string]BackupManifestEntry, len(manifest.Entries))
+	for _, entry := range manifest.Entries {
+		byName[entry.Name] = entry
+	}
+	for _, file := range reader.File {
+		if file.Name == BackupManifestName {
+			continue
+		}
+		entry, ok := byName[file.Name]
+		if !ok {
+			t.Fatalf("archive entry %q is missing from the manifest", file.Name)
+		}
+		content := readBackupTestEntry(t, reader, file.Name)
+		digest := sha256.Sum256(content)
+		if entry.Size != int64(len(content)) || entry.SHA256 != hex.EncodeToString(digest[:]) {
+			t.Fatalf("manifest identity mismatch for %q", file.Name)
+		}
+		if want := file.Mode().Perm(); entry.Mode != modeString(want) {
+			t.Fatalf("%q mode = %q, want %q", file.Name, entry.Mode, modeString(want))
+		}
+	}
+
+	for _, name := range []string{
+		BackupRestoreDocName, BackupEnvSnapshotName, BackupEnvJSONName, BackupConfigName,
+		BackupAPIDatabaseName, BackupNativeDatabaseName,
+		BackupPrivateKeyName, BackupPublicKeyName,
+		"files/data/extra.txt",
+		"files/app-data/note.txt", "files/uploads/logo.png",
+		"files/rdgen-data/output/1/build.zip",
+		"deployment/.env", "deployment/compose.yaml", "deployment/docker-compose.yml",
+	} {
+		if _, ok := byName[name]; !ok {
+			t.Fatalf("archive is missing %q", name)
+		}
+	}
+	for _, name := range []string{
+		"files/data/db_v2.sqlite3", "files/data/db_v2.sqlite3-wal", "files/data/db_v2.sqlite3-shm",
+		"files/app-data/rustdeskapi.db", "files/app-data/rustdeskapi.db-wal", "files/app-data/rustdeskapi.db-shm",
+		"files/app-data/log", "files/data/outside-link", "files/data/hbbs.sock",
+		"files/data/restore", "files/app-data/.deskforge-backup",
+		"deployment/compose.override.yaml", "deployment/compose.yml",
+	} {
+		if _, ok := byName[name]; ok {
+			t.Fatalf("archive must exclude %q", name)
+		}
+	}
+
+	exclusions := make(map[string]string, len(manifest.Exclusions))
+	for _, exclusion := range manifest.Exclusions {
+		exclusions[exclusion.Path] = exclusion.Reason
+	}
+	for name, reason := range map[string]string{
+		"files/app-data/rustdeskapi.db":     BackupExclusionLiveDatabase,
+		"files/app-data/rustdeskapi.db-wal": BackupExclusionDatabaseJournal,
+		"files/app-data/rustdeskapi.db-shm": BackupExclusionDatabaseJournal,
+		"files/data/id_ed25519":             BackupExclusionKeyMaterial,
+		"files/data/id_ed25519.pub":         BackupExclusionKeyMaterial,
+		"files/data/outside-link":           BackupExclusionSymlink,
+		"files/data/hbbs.sock":              BackupExclusionSpecialFile,
+		"files/data/restore":                BackupExclusionRestoreDir,
+		"files/app-data/.deskforge-backup":  BackupExclusionBackupTemp,
+		"files/app-data/log":                BackupExclusionLogger,
+	} {
+		if exclusions[name] != reason {
+			t.Fatalf("exclusion %q = %q, want %q", name, exclusions[name], reason)
+		}
+	}
+	components := strings.Join(manifest.IncludedComponents, ",")
+	for _, component := range []string{
+		BackupComponentRestoreDoc, BackupComponentEnvironment, BackupComponentConfig,
+		BackupComponentDatabase, BackupComponentKeys, BackupComponentFiles, BackupComponentDeployment,
+	} {
+		if !strings.Contains(components, component) {
+			t.Fatalf("manifest components %q are missing %q", components, component)
+		}
+	}
+
+	if got := backupEntryMode(t, reader, BackupPrivateKeyName); got != 0o600 {
+		t.Fatalf("private key mode = %04o", got)
+	}
+	if got := backupEntryMode(t, reader, BackupPublicKeyName); got != 0o644 {
+		t.Fatalf("public key mode = %04o", got)
+	}
+	if got := backupEntryMode(t, reader, BackupAPIDatabaseName); got != 0o600 {
+		t.Fatalf("API database mode = %04o", got)
+	}
+
+	apiSnapshot := readBackupTestEntry(t, reader, BackupAPIDatabaseName)
+	assertSQLiteSnapshot(t, apiSnapshot, "sample", "api")
+	nativeSnapshot := readBackupTestEntry(t, reader, BackupNativeDatabaseName)
+	assertSQLiteSnapshot(t, nativeSnapshot, "peer", "native")
+
+	snapshot := string(readBackupTestEntry(t, reader, BackupEnvSnapshotName))
+	if !strings.Contains(snapshot, "SECRET='top secret'\n") {
+		t.Fatalf("dotenv snapshot does not preserve the secret value: %q", snapshot)
+	}
+	if !strings.Contains(snapshot, "QUOTE='it'\\''s here'\n") {
+		t.Fatalf("dotenv snapshot does not escape quotes: %q", snapshot)
+	}
+	var envEntries []backupEnvJSONEntry
+	if err := json.Unmarshal(readBackupTestEntry(t, reader, BackupEnvJSONName), &envEntries); err != nil {
+		t.Fatal(err)
+	}
+	envValues := make(map[string]backupEnvJSONEntry, len(envEntries))
+	for _, entry := range envEntries {
+		envValues[entry.Name] = entry
+	}
+	if envValues["SECRET"].Value != "top secret" || envValues["MULTI"].Value != "line1\nline2" {
+		t.Fatalf("lossless JSON lost a value: %+v", envValues)
+	}
+	decodedBad, err := base64.StdEncoding.DecodeString(envValues["BAD"].ValueBase64)
+	if err != nil || string(decodedBad) != "\xff\xfe" {
+		t.Fatalf("invalid UTF-8 value was not preserved: %q (%v)", envValues["BAD"].ValueBase64, err)
+	}
+	restoreDoc := string(readBackupTestEntry(t, reader, BackupRestoreDocName))
+	if !strings.Contains(restoreDoc, "DeskForge restore") || !strings.Contains(restoreDoc, "sqlite") {
+		t.Fatalf("restore document is incomplete: %q", restoreDoc)
+	}
+}
+
+func backupEntryMode(t *testing.T, reader *zip.Reader, name string) os.FileMode {
+	t.Helper()
+	for _, file := range reader.File {
+		if file.Name == name {
+			return file.Mode().Perm()
+		}
+	}
+	t.Fatalf("archive has no entry %q", name)
+	return 0
+}
+
+func modeString(mode os.FileMode) string {
+	return fmt.Sprintf("%04o", mode.Perm())
+}
+
+func assertSQLiteSnapshot(t *testing.T, data []byte, table, want string) {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "snapshot.db")
+	if err := os.WriteFile(dbPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db := openBackupTestDB(t, dbPath)
+	var integrity string
+	if err := db.Raw("PRAGMA integrity_check").Scan(&integrity).Error; err != nil || integrity != "ok" {
+		t.Fatalf("snapshot integrity = %q (%v)", integrity, err)
+	}
+	var values []string
+	if err := db.Raw("SELECT value FROM " + table).Scan(&values).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(values) != 1 || values[0] != want {
+		t.Fatalf("snapshot rows = %v, want %q", values, want)
+	}
+}
+
+func TestBackupPasswordValidation(t *testing.T) {
+	for _, testCase := range []struct {
+		name     string
+		password string
+		wantErr  bool
+	}{
+		{"empty selects plain ZIP", "", false},
+		{"minimum", strings.Repeat("a", BackupPasswordMinBytes), false},
+		{"maximum", strings.Repeat("b", BackupPasswordMaxBytes), false},
+		{"short", "too-short", true},
+		{"too long", strings.Repeat("c", BackupPasswordMaxBytes+1), true},
+		{"invalid UTF-8", strings.Repeat("\xff", BackupPasswordMinBytes), true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := ValidateBackupPassword(testCase.password)
+			if testCase.wantErr != (err != nil) {
+				t.Fatalf("ValidateBackupPassword error = %v, wantErr %v", err, testCase.wantErr)
+			}
+			if err != nil && strings.Contains(err.Error(), testCase.password) {
+				t.Fatal("validation error contains the submitted password")
+			}
+		})
+	}
+}
+
+func TestBackupEncryptedArchiveRoundTrips(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	plain, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, result, err := fixture.export(t, func(request *BackupRequest) {
+		request.Password = backupTestPassword
+	})
+	if err != nil {
+		t.Fatalf("encrypted export: %v", err)
+	}
+	if !result.Encrypted || len(encrypted) == 0 || bytes.Equal(plain, encrypted) {
+		t.Fatal("encrypted export did not produce a distinct encrypted stream")
+	}
+	if bytes.Contains(encrypted, []byte(BackupManifestName)) {
+		t.Fatal("encrypted stream exposes archive entry names")
+	}
+	identity, err := age.NewScryptIdentity(backupTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decryptedReader, err := age.Decrypt(bytes.NewReader(encrypted), identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decrypted, err := io.ReadAll(decryptedReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(decrypted, plain) {
+		t.Fatal("decrypted archive differs from the plain ZIP of the same state")
+	}
+
+	wrongIdentity, err := age.NewScryptIdentity("not the right password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrongReader, err := age.Decrypt(bytes.NewReader(encrypted), wrongIdentity); err == nil {
+		if _, err := io.ReadAll(wrongReader); err == nil {
+			t.Fatal("wrong password decrypted the archive")
+		}
+	}
+}
+
+func TestBackupMissingKeyPairAbortsExport(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	if err := os.Remove(fixture.paths.PrivateKeyFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fixture.export(t, nil); err == nil {
+		t.Fatal("export succeeded without the private key")
+	}
+}
+
+func TestBackupTempDirCleanedAfterError(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	tempRoot := t.TempDir()
+	t.Setenv("TMPDIR", tempRoot)
+	_, _, err := fixture.export(t, func(request *BackupRequest) {
+		request.Writer = failingBackupWriter{}
+	})
+	if err == nil {
+		t.Fatal("export succeeded with a failing writer")
+	}
+	entries, readErr := os.ReadDir(tempRoot)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("temporary directory was not removed: %v", entries)
+	}
+}
+
+type failingBackupWriter struct{}
+
+func (failingBackupWriter) Write([]byte) (int, error) {
+	return 0, errors.New("write failed")
+}
+
+func TestNativeDatabasePath(t *testing.T) {
+	const dataDir = "/data"
+	for _, testCase := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"unset uses the default", "", "/data/db_v2.sqlite3"},
+		{"relative path resolves against the data directory", "db.sqlite3", "/data/db.sqlite3"},
+		{"absolute path is kept", "/var/lib/native.db", "/var/lib/native.db"},
+		{"sqlite URL", "sqlite:///var/lib/native.db", "/var/lib/native.db"},
+		{"file URL with parameters", "file:/var/lib/native.db?mode=ro&_busy_timeout=5000", "/var/lib/native.db"},
+		{"file URL relative", "file:relative.db", "/data/relative.db"},
+		{"plain path with parameters", "db.sqlite3?_busy_timeout=5000", "/data/db.sqlite3"},
+		{"in-memory file URL", "file::memory:", ""},
+		{"in-memory mode", "file:anything?mode=memory", ""},
+		{"memory token", ":memory:", ""},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := nativeDatabasePath(dataDir, testCase.raw); got != testCase.want {
+				t.Fatalf("nativeDatabasePath(%q) = %q, want %q", testCase.raw, got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestBackupArchiveOptionalSourcesAbsent(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	for _, source := range []string{
+		fixture.paths.DeploymentDir, fixture.paths.ArtifactsDir, fixture.paths.UploadsDir,
+	} {
+		if err := os.RemoveAll(source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(fixture.paths.ConfigFile); err != nil {
+		t.Fatal(err)
+	}
+	data, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatalf("export without optional sources: %v", err)
+	}
+	manifest := decodeBackupTestManifest(t, openBackupTestZip(t, data))
+	byName := make(map[string]bool, len(manifest.Entries))
+	for _, entry := range manifest.Entries {
+		byName[entry.Name] = true
+	}
+	if byName[BackupConfigName] {
+		t.Fatal("absent configuration file was archived")
+	}
+	components := strings.Join(manifest.IncludedComponents, ",")
+	if strings.Contains(components, BackupComponentConfig) || strings.Contains(components, BackupComponentDeployment) {
+		t.Fatalf("components = %q, want no absent sources", components)
+	}
+	if !strings.Contains(components, BackupComponentEnvironment) || !strings.Contains(components, BackupComponentDatabase) {
+		t.Fatalf("components = %q, want required sources", components)
+	}
+}
+
+func TestBackupArchiveExternalDatabase(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	// An external engine has no local API database file: the API data
+	// directory holds ordinary files only.
+	fixture.paths.APIDBPath = ""
+	fixture.paths.APIDataDir = t.TempDir()
+	fixture.paths.DatabaseEngine = "mysql"
+	previousDump := backupExternalDump
+	t.Cleanup(func() { backupExternalDump = previousDump })
+	dump := "-- deskforge test dump\nCREATE TABLE sample (id INT);\n"
+	backupExternalDump = func(engine string, cfg *config.Config, w io.Writer) error {
+		if engine != config.TypeMysql {
+			return fmt.Errorf("dump engine = %q", engine)
+		}
+		_, err := io.WriteString(w, dump)
+		return err
+	}
+	cfg := config.Config{Gorm: config.Gorm{Type: config.TypeMysql}}
+	data, _, err := fixture.export(t, func(request *BackupRequest) {
+		request.DB = nil
+		request.Config = &cfg
+	})
+	if err != nil {
+		t.Fatalf("export with an external API database: %v", err)
+	}
+	reader := openBackupTestZip(t, data)
+	manifest := decodeBackupTestManifest(t, reader)
+	if manifest.DatabaseEngine != config.TypeMysql {
+		t.Fatalf("engine = %q", manifest.DatabaseEngine)
+	}
+	if got := string(readBackupTestEntry(t, reader, BackupAPIMySQLDumpName)); got != dump {
+		t.Fatalf("external dump entry = %q, want the streamed dump", got)
+	}
+	for _, entry := range manifest.Entries {
+		if entry.Name == BackupAPIDatabaseName {
+			t.Fatal("external engine archived a local API database")
+		}
+	}
+	if !strings.Contains(string(readBackupTestEntry(t, reader, BackupRestoreDocName)), "mysql") {
+		t.Fatal("restore document does not name the external engine")
+	}
+}
+
+func TestMySQLDumpCommandClientFlags(t *testing.T) {
+	cfg := &config.Config{Mysql: config.Mysql{
+		Dbname: "deskforge", Addr: "db.example.com:3306", Username: "operator", Password: "dump-secret",
+	}}
+	dir := t.TempDir()
+	mysqlDump := filepath.Join(dir, "mysqldump")
+	writeBackupTestFile(t, mysqlDump, "#!/bin/sh\n", 0o755)
+	mariadbDump := filepath.Join(dir, "mariadb-dump")
+	writeBackupTestFile(t, mariadbDump, "#!/bin/sh\n", 0o755)
+	mariaLink := filepath.Join(dir, "mysqldump-mariadb")
+	if err := os.Symlink(mariadbDump, mariaLink); err != nil {
+		t.Fatal(err)
+	}
+
+	previous := backupLookPath
+	t.Cleanup(func() { backupLookPath = previous })
+	for _, testCase := range []struct {
+		name       string
+		client     string
+		gtidOption bool
+	}{
+		{"MySQL client keeps the GTID option", mysqlDump, true},
+		{"MariaDB client rejects the GTID option", mariaLink, false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			backupLookPath = func(name string) (string, error) {
+				if name == "mysqldump" {
+					return testCase.client, nil
+				}
+				return "", errors.New("not found")
+			}
+			command, err := mysqlDumpCommand(cfg)
+			if err != nil {
+				t.Fatalf("mysqlDumpCommand: %v", err)
+			}
+			found := false
+			for _, arg := range command.args {
+				if arg == "--set-gtid-purged=OFF" {
+					found = true
+				}
+				if strings.Contains(arg, "dump-secret") {
+					t.Fatalf("password leaked into argv: %q", arg)
+				}
+			}
+			if found != testCase.gtidOption {
+				t.Fatalf("--set-gtid-purged present = %v, want %v (args %v)", found, testCase.gtidOption, command.args)
+			}
+			if len(command.env) != 1 || command.env[0] != "MYSQL_PWD=dump-secret" {
+				t.Fatalf("credential env = %v", command.env)
+			}
+		})
+	}
+}
+
+func TestBackupManifestKeepsNonUTF8EntryNames(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	rawName := "odd-\xff-name.txt"
+	if err := os.WriteFile(filepath.Join(fixture.paths.UploadsDir, rawName), []byte("odd"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := openBackupTestZip(t, data)
+	manifest := decodeBackupTestManifest(t, reader)
+	want := BackupFilesUploadsPrefix + "/" + rawName
+	found := false
+	for _, entry := range manifest.Entries {
+		if entry.NameBase64 == "" {
+			continue
+		}
+		decoded, err := base64.StdEncoding.DecodeString(entry.NameBase64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(decoded) == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("manifest lost the non-UTF-8 entry name %q", want)
+	}
+	if _, err := zip.NewReader(bytes.NewReader(data), int64(len(data))); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -28,6 +28,9 @@ services:
       - ./data/api:/app/data
       - ./data/uploads:/app/resources/public/upload
       - rdgen-data:/rdgen-data
+      # The Compose project directory, read-only, so a backup can archive .env
+      # and the Compose files and a restore can reach the archive.
+      - ./:/deployment:ro
     networks:
       - rustdesk-net
     # The API drains in-flight requests for up to 30s on SIGTERM

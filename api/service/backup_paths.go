@@ -1,0 +1,217 @@
+package service
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"rustdesk-server/api/config"
+	"rustdesk-server/api/lib/orm"
+)
+
+// Fixed deployment roots read by one backup export. They are deployment
+// conventions, not operator settings: /data is the native server directory,
+// /rdgen-data the build-artifact volume and /deployment the read-only
+// deployment mount.
+const (
+	// BackupNativeDBFileName is hbbs's SQLite database when DB_URL is unset.
+	BackupNativeDBFileName = "db_v2.sqlite3"
+	// BackupNativeDBURLEnv overrides the native database path. hbbs runs with
+	// the native data directory as its working directory, so a relative value
+	// resolves against it.
+	BackupNativeDBURLEnv = "DB_URL"
+	// BackupNativeDataDir is the packaged native server data directory, used by
+	// an offline restore when no key file is configured yet.
+	BackupNativeDataDir = "/data"
+	// BackupArtifactsDir is the custom-build output volume (rdgen-data).
+	BackupArtifactsDir = "/rdgen-data"
+	// BackupDeploymentDir is the read-only deployment mount.
+	BackupDeploymentDir = "/deployment"
+	// BackupExternalAPIDataDir is the packaged API data directory used when the
+	// database engine is external and has no local file.
+	BackupExternalAPIDataDir = "/app/data"
+)
+
+// BackupPaths is the resolved filesystem view of one export. Every field is a
+// root or a required file; tests construct it directly instead of mutating the
+// process configuration.
+type BackupPaths struct {
+	// APIDataDir holds the API's data files and, for SQLite, its database.
+	APIDataDir string
+	// APIDBPath is the live API SQLite database, empty for an external engine.
+	APIDBPath string
+	// NativeDataDir is the hbbs/hbbr data directory holding the key pair.
+	NativeDataDir string
+	// NativeDBPath is the hbbs SQLite database (DB_URL or db_v2.sqlite3).
+	NativeDBPath string
+	// UploadsDir is the admin-uploaded file tree.
+	UploadsDir string
+	// ArtifactsDir is the custom-build output volume.
+	ArtifactsDir string
+	// DeploymentDir is the read-only deployment mount, if present.
+	DeploymentDir string
+	// ConfigFile is the configured API YAML file, archived when it exists.
+	ConfigFile string
+	// PublicKeyFile and PrivateKeyFile are the native server key pair.
+	PublicKeyFile  string
+	PrivateKeyFile string
+	// LoggerPath is the API log file; its directory is excluded from walks.
+	LoggerPath string
+	// DatabaseEngine is the configured GORM engine name.
+	DatabaseEngine string
+}
+
+// ResolveBackupPaths derives the export roots from deployment configuration.
+// configFile is the API's configured YAML path (global.ConfigPath in
+// production); getenv is os.Getenv in production and a fixed environment in
+// tests.
+func ResolveBackupPaths(cfg *config.Config, configFile string, getenv func(string) string) (BackupPaths, error) {
+	return resolveBackupPaths(cfg, configFile, getenv, true)
+}
+
+// ResolveRestorePaths resolves restore destinations. Unlike the export it
+// tolerates a missing key-file setting: a fresh host restoring its only
+// surviving copy may not have its .env yet, so the packaged /data layout is
+// used when no key file is configured.
+func ResolveRestorePaths(cfg *config.Config, configFile string, getenv func(string) string) (BackupPaths, error) {
+	return resolveBackupPaths(cfg, configFile, getenv, false)
+}
+
+func resolveBackupPaths(cfg *config.Config, configFile string, getenv func(string) string, requireKeyFile bool) (BackupPaths, error) {
+	if cfg == nil {
+		return BackupPaths{}, errors.New("backup: configuration is unavailable")
+	}
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	paths := BackupPaths{
+		ArtifactsDir:   BackupArtifactsDir,
+		DeploymentDir:  BackupDeploymentDir,
+		ConfigFile:     configFile,
+		LoggerPath:     cfg.Logger.Path,
+		DatabaseEngine: cfg.Gorm.Type,
+	}
+	if paths.DatabaseEngine == "" {
+		paths.DatabaseEngine = config.TypeSqlite
+	}
+	if paths.DatabaseEngine == config.TypeSqlite {
+		apiDB, err := filepath.Abs(orm.DefaultSqlitePath)
+		if err != nil {
+			return BackupPaths{}, fmt.Errorf("backup: resolve API database path: %w", err)
+		}
+		paths.APIDBPath = apiDB
+		paths.APIDataDir = filepath.Dir(apiDB)
+	} else {
+		// An external engine has no local database file; its data directory
+		// keeps the packaged convention.
+		paths.APIDataDir = BackupExternalAPIDataDir
+	}
+	if cfg.Rustdesk.KeyFile == "" {
+		if requireKeyFile {
+			return BackupPaths{}, errors.New("backup: rustdesk.key-file is not configured; the server key pair is required")
+		}
+		paths.NativeDataDir = BackupNativeDataDir
+		paths.PublicKeyFile = filepath.Join(paths.NativeDataDir, "id_ed25519.pub")
+		paths.PrivateKeyFile = filepath.Join(paths.NativeDataDir, "id_ed25519")
+	} else {
+		keyFile, err := filepath.Abs(cfg.Rustdesk.KeyFile)
+		if err != nil {
+			return BackupPaths{}, fmt.Errorf("backup: resolve rustdesk.key-file: %w", err)
+		}
+		paths.PublicKeyFile = keyFile
+		paths.PrivateKeyFile = nativePrivateKeyPath(keyFile)
+		paths.NativeDataDir = filepath.Dir(keyFile)
+	}
+	paths.NativeDBPath = nativeDatabasePath(paths.NativeDataDir, getenv(BackupNativeDBURLEnv))
+	resources := cfg.Gin.ResourcesPath
+	if resources == "" {
+		resources = defaultResourcesPath
+	}
+	paths.UploadsDir = filepath.Join(resources, "public", "upload")
+	return paths, nil
+}
+
+// nativePrivateKeyPath pairs the configured public key file with its private
+// key: id_ed25519.pub -> id_ed25519. Any other name keeps the conventional
+// private key name in the same directory.
+func nativePrivateKeyPath(publicKeyFile string) string {
+	if strings.HasSuffix(publicKeyFile, ".pub") {
+		return strings.TrimSuffix(publicKeyFile, ".pub")
+	}
+	return filepath.Join(filepath.Dir(publicKeyFile), "id_ed25519")
+}
+
+// nativeDatabasePath resolves DB_URL, hbbs's sqlx SQLite connection string, to
+// the database file. The documented form is a plain path, relative to the
+// native data directory (hbbs's working directory); sqlite:/file: forms and
+// query parameters are accepted too. An in-memory database yields "", so the
+// export fails instead of silently archiving nothing.
+func nativeDatabasePath(dataDir, raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return filepath.Join(dataDir, BackupNativeDBFileName)
+	}
+	if strings.HasPrefix(value, "sqlite:") {
+		value = strings.TrimPrefix(value, "sqlite:")
+		value = strings.TrimPrefix(value, "//")
+	}
+	if strings.HasPrefix(value, "file:") {
+		if parsed, err := url.Parse(value); err == nil {
+			if parsed.Query().Get("mode") == "memory" {
+				return ""
+			}
+			switch {
+			case parsed.Path != "":
+				value = parsed.Path
+			case parsed.Opaque != "":
+				value = parsed.Opaque
+			}
+			if unescaped, err := url.PathUnescape(value); err == nil {
+				value = unescaped
+			}
+		}
+	}
+	if index := strings.IndexByte(value, '?'); index >= 0 {
+		value = value[:index]
+	}
+	if value == "" || value == ":memory:" {
+		return ""
+	}
+	if !filepath.IsAbs(value) {
+		value = filepath.Join(dataDir, value)
+	}
+	return filepath.Clean(value)
+}
+
+// validateRequiredKeys fails before streaming starts when either half of the
+// server key pair is missing or unreadable: a backup without it is not
+// restorable, so it must not be silently incomplete.
+func (p BackupPaths) validateRequiredKeys() error {
+	for _, file := range []struct {
+		label string
+		path  string
+	}{
+		{"public key", p.PublicKeyFile},
+		{"private key", p.PrivateKeyFile},
+	} {
+		if file.path == "" {
+			return fmt.Errorf("backup: %s is not configured", file.label)
+		}
+		info, err := os.Stat(file.path)
+		if err != nil {
+			return fmt.Errorf("backup: %s %q is unavailable: %w", file.label, file.path, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("backup: %s %q is not a regular file", file.label, file.path)
+		}
+		source, err := os.Open(file.path)
+		if err != nil {
+			return fmt.Errorf("backup: %s %q cannot be read: %w", file.label, file.path, err)
+		}
+		_ = source.Close()
+	}
+	return nil
+}

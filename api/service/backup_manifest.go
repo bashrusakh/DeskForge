@@ -1,0 +1,49 @@
+package service
+
+import "encoding/json"
+
+// BackupSchemaVersion identifies the manifest and archive layout. A restore
+// tool must refuse a version it does not know.
+const BackupSchemaVersion = 1
+
+// BackupManifestName is the manifest entry. It is written last, so a truncated
+// archive never ends with a complete manifest.
+const BackupManifestName = "manifest.json"
+
+// BackupManifest describes one archive without carrying any secret value: the
+// environment and configuration files are listed by name, size, digest and
+// mode only.
+type BackupManifest struct {
+	SchemaVersion      int                   `json:"schema_version"`
+	AppVersion         string                `json:"app_version"`
+	AppCommit          string                `json:"app_commit"`
+	CreatedAt          string                `json:"created_at"`
+	DatabaseEngine     string                `json:"database_engine"`
+	Entries            []BackupManifestEntry `json:"entries"`
+	IncludedComponents []string              `json:"included_components"`
+	Exclusions         []BackupExclusion     `json:"exclusions"`
+}
+
+// BackupManifestEntry is one archived entry's identity. Size and SHA-256 cover
+// the uncompressed content; Mode is the octal permission string. A name that is
+// not valid UTF-8 cannot be represented by a JSON string: it moves to
+// NameBase64 and Name is empty, so the manifest stays lossless.
+type BackupManifestEntry struct {
+	Name       string `json:"name"`
+	Size       int64  `json:"size"`
+	SHA256     string `json:"sha256"`
+	Mode       string `json:"mode"`
+	NameBase64 string `json:"name_base64,omitempty"`
+}
+
+// BackupExclusion records why a path was not archived. Path is archive-relative
+// and Reason is a fixed token.
+type BackupExclusion struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// encode renders the manifest deterministically (struct order, indented).
+func (m BackupManifest) encode() ([]byte, error) {
+	return json.MarshalIndent(m, "", "  ")
+}

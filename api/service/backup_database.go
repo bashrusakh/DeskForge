@@ -1,0 +1,392 @@
+package service
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"rustdesk-server/api/config"
+)
+
+// External database dump entry names. The manifest's database_engine selects
+// which one a restore expects.
+const (
+	BackupAPIMySQLDumpName       = "database/api.mysql.sql"
+	BackupAPIPostgresDumpName    = "database/api.postgresql.dump"
+	backupDatabaseConnectTimeout = "10"
+)
+
+// backupDatabaseCommand is one client invocation. Credentials live only in env.
+type backupDatabaseCommand struct {
+	// client is the display name used in errors ("mysqldump"), never a DSN.
+	client string
+	path   string
+	args   []string
+	env    []string
+}
+
+// Test seams: the unit tests exercise argument and environment construction
+// without installed client binaries or reachable database servers.
+var (
+	backupLookPath        = exec.LookPath
+	backupRunCommand      = func(cmd *exec.Cmd) error { return cmd.Run() }
+	backupExternalDump    = dumpExternalDatabase
+	backupExternalRestore = restoreExternalDatabase
+)
+
+// BackupExternalDatabaseEntryName maps an external engine to its dump entry.
+func BackupExternalDatabaseEntryName(engine string) (string, error) {
+	switch engine {
+	case config.TypeMysql:
+		return BackupAPIMySQLDumpName, nil
+	case config.TypePostgresql:
+		return BackupAPIPostgresDumpName, nil
+	default:
+		return "", fmt.Errorf("backup: unsupported external database engine %q", engine)
+	}
+}
+
+// dumpExternalDatabase streams a logical dump of the configured external
+// database to w. The child process inherits only the credential environment it
+// needs; a missing client binary or a failed dump is an error.
+func dumpExternalDatabase(engine string, cfg *config.Config, w io.Writer) error {
+	command, err := externalDatabaseDumpCommand(engine, cfg)
+	if err != nil {
+		return err
+	}
+	return runBackupDatabaseCommand(command, nil, w)
+}
+
+// restoreExternalDatabase applies a dump from r to the configured external
+// database with the same credential discipline as the export.
+func restoreExternalDatabase(engine string, cfg *config.Config, r io.Reader) error {
+	command, err := externalDatabaseRestoreCommand(engine, cfg)
+	if err != nil {
+		return err
+	}
+	return runBackupDatabaseCommand(command, r, nil)
+}
+
+func externalDatabaseDumpCommand(engine string, cfg *config.Config) (backupDatabaseCommand, error) {
+	switch engine {
+	case config.TypeMysql:
+		return mysqlDumpCommand(cfg)
+	case config.TypePostgresql:
+		return postgresDumpCommand(cfg)
+	default:
+		return backupDatabaseCommand{}, fmt.Errorf("backup: unsupported external database engine %q", engine)
+	}
+}
+
+func externalDatabaseRestoreCommand(engine string, cfg *config.Config) (backupDatabaseCommand, error) {
+	switch engine {
+	case config.TypeMysql:
+		return mysqlRestoreCommand(cfg)
+	case config.TypePostgresql:
+		return postgresRestoreCommand(cfg)
+	default:
+		return backupDatabaseCommand{}, fmt.Errorf("backup: unsupported external database engine %q", engine)
+	}
+}
+
+// runBackupDatabaseCommand executes one client with a bounded stderr capture.
+// Any credential value that a client might echo is redacted from the error.
+func runBackupDatabaseCommand(command backupDatabaseCommand, stdin io.Reader, stdout io.Writer) error {
+	cmd := exec.Command(command.path, command.args...)
+	cmd.Env = command.env
+	if cmd.Env == nil {
+		// A nil Env would inherit the parent environment; an explicit empty
+		// slice keeps the child minimal.
+		cmd.Env = []string{}
+	}
+	cmd.Stdin = stdin
+	cmd.Stdout = stdout
+	stderr := &boundedBackupBuffer{limit: 2048}
+	cmd.Stderr = stderr
+	if err := backupRunCommand(cmd); err != nil {
+		detail := redactBackupCredentials(oneLine(stderr.String()), command.env)
+		if detail != "" {
+			return fmt.Errorf("backup: %s failed: %w: %s", command.client, err, detail)
+		}
+		return fmt.Errorf("backup: %s failed: %w", command.client, err)
+	}
+	return nil
+}
+
+// mysqlDumpCommand builds the MySQL logical dump. The database is selected
+// explicitly and the flags keep the dump consistent without locking tables for
+// ordinary writes.
+func mysqlDumpCommand(cfg *config.Config) (backupDatabaseCommand, error) {
+	if cfg == nil {
+		return backupDatabaseCommand{}, errors.New("backup: configuration is unavailable")
+	}
+	if cfg.Mysql.Dbname == "" {
+		return backupDatabaseCommand{}, errors.New("backup: mysql database name is not configured")
+	}
+	connection, err := mysqlConnectionArgs(cfg)
+	if err != nil {
+		return backupDatabaseCommand{}, err
+	}
+	clientPath, mariaDB, err := lookupMySQLDumpClient()
+	if err != nil {
+		return backupDatabaseCommand{}, err
+	}
+	args := []string{
+		"--single-transaction",
+		"--quick",
+		"--lock-tables=false",
+		"--routines",
+		"--triggers",
+		"--events",
+		"--default-character-set=utf8mb4",
+	}
+	if !mariaDB {
+		// MySQL-only: MariaDB's dump client rejects it, and it emits no GTID
+		// statements by default anyway.
+		args = append(args, "--set-gtid-purged=OFF")
+	}
+	args = append(args, connection...)
+	args = append(args, cfg.Mysql.Dbname)
+	return backupDatabaseCommand{
+		client: "mysqldump",
+		path:   clientPath,
+		args:   args,
+		env:    mysqlCredentialEnv(cfg),
+	}, nil
+}
+
+// lookupMySQLDumpClient resolves the dump program and whether it is MariaDB's.
+// Alpine ships mysqldump as a symlink to mariadb-dump, so the symlink target
+// decides which option set is safe.
+func lookupMySQLDumpClient() (path string, mariaDB bool, err error) {
+	for _, name := range []string{"mysqldump", "mariadb-dump"} {
+		resolved, lookErr := backupLookPath(name)
+		if lookErr != nil {
+			continue
+		}
+		base := filepath.Base(resolved)
+		if target, evalErr := filepath.EvalSymlinks(resolved); evalErr == nil {
+			base = filepath.Base(target)
+		}
+		return resolved, strings.HasPrefix(base, "mariadb"), nil
+	}
+	return "", false, errors.New("backup: neither mysqldump nor mariadb-dump is installed")
+}
+
+// mysqlRestoreCommand builds the matching restore invocation. The dump does
+// not create the database, so it must already exist.
+func mysqlRestoreCommand(cfg *config.Config) (backupDatabaseCommand, error) {
+	if cfg == nil {
+		return backupDatabaseCommand{}, errors.New("backup: configuration is unavailable")
+	}
+	if cfg.Mysql.Dbname == "" {
+		return backupDatabaseCommand{}, errors.New("backup: mysql database name is not configured")
+	}
+	connection, err := mysqlConnectionArgs(cfg)
+	if err != nil {
+		return backupDatabaseCommand{}, err
+	}
+	clientPath, err := backupLookPath("mysql")
+	if err != nil {
+		return backupDatabaseCommand{}, fmt.Errorf("backup: mysql client is not installed: %w", err)
+	}
+	args := []string{"--default-character-set=utf8mb4"}
+	args = append(args, connection...)
+	args = append(args, "--database="+cfg.Mysql.Dbname)
+	return backupDatabaseCommand{
+		client: "mysql",
+		path:   clientPath,
+		args:   args,
+		env:    mysqlCredentialEnv(cfg),
+	}, nil
+}
+
+func mysqlConnectionArgs(cfg *config.Config) ([]string, error) {
+	args := make([]string, 0, 5)
+	host, port := mysqlHostPort(cfg.Mysql.Addr)
+	if host != "" {
+		args = append(args, "--host="+host)
+	}
+	if port != "" {
+		args = append(args, "--port="+port)
+	}
+	if cfg.Mysql.Username != "" {
+		args = append(args, "--user="+cfg.Mysql.Username)
+	}
+	tlsArgs, err := mysqlTLSArgs(cfg.Mysql.Tls)
+	if err != nil {
+		return nil, err
+	}
+	return append(args, tlsArgs...), nil
+}
+
+// mysqlHostPort splits the configured address. A bare host keeps the client's
+// default port.
+func mysqlHostPort(addr string) (host, port string) {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return "", ""
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr, ""
+	}
+	return host, port
+}
+
+// mysqlTLSArgs maps the Go driver's TLS setting to portable client flags
+// (mysql and mariadb clients both support these):
+//
+//	""/"false"/"disable" -> plaintext
+//	"skip-verify"       -> TLS without certificate verification
+//	"preferred"         -> TLS when available, otherwise plaintext
+//	"true"              -> TLS with server certificate verification
+//
+// A custom registered TLS profile has no client-side CA configuration here,
+// so it is reported instead of silently weakening verification.
+func mysqlTLSArgs(mode string) ([]string, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "false", "disable":
+		return nil, nil
+	case "skip-verify":
+		return []string{"--ssl"}, nil
+	case "preferred":
+		return []string{"--ssl"}, nil
+	case "true":
+		return []string{"--ssl", "--ssl-verify-server-cert"}, nil
+	default:
+		return nil, fmt.Errorf("backup: mysql TLS mode %q has no client mapping (use false, true, skip-verify or preferred)", mode)
+	}
+}
+
+// mysqlCredentialEnv carries the password outside argv. No parent environment
+// is inherited, so unrelated secrets cannot reach the client.
+func mysqlCredentialEnv(cfg *config.Config) []string {
+	if cfg.Mysql.Password == "" {
+		return nil
+	}
+	return []string{"MYSQL_PWD=" + cfg.Mysql.Password}
+}
+
+// postgresDumpCommand builds the PostgreSQL custom-format dump. Connection
+// settings come from PG* environment variables; only the database name is in
+// argv.
+func postgresDumpCommand(cfg *config.Config) (backupDatabaseCommand, error) {
+	if cfg == nil {
+		return backupDatabaseCommand{}, errors.New("backup: configuration is unavailable")
+	}
+	if cfg.Postgresql.Dbname == "" {
+		return backupDatabaseCommand{}, errors.New("backup: postgresql database name is not configured")
+	}
+	clientPath, err := backupLookPath("pg_dump")
+	if err != nil {
+		return backupDatabaseCommand{}, fmt.Errorf("backup: pg_dump client is not installed: %w", err)
+	}
+	return backupDatabaseCommand{
+		client: "pg_dump",
+		path:   clientPath,
+		args:   []string{"--format=custom", "--dbname=" + cfg.Postgresql.Dbname},
+		env:    postgresConnectionEnv(cfg),
+	}, nil
+}
+
+// postgresRestoreCommand builds pg_restore reading the custom dump from stdin.
+func postgresRestoreCommand(cfg *config.Config) (backupDatabaseCommand, error) {
+	if cfg == nil {
+		return backupDatabaseCommand{}, errors.New("backup: configuration is unavailable")
+	}
+	if cfg.Postgresql.Dbname == "" {
+		return backupDatabaseCommand{}, errors.New("backup: postgresql database name is not configured")
+	}
+	clientPath, err := backupLookPath("pg_restore")
+	if err != nil {
+		return backupDatabaseCommand{}, fmt.Errorf("backup: pg_restore client is not installed: %w", err)
+	}
+	return backupDatabaseCommand{
+		client: "pg_restore",
+		path:   clientPath,
+		args:   []string{"--dbname=" + cfg.Postgresql.Dbname},
+		env:    postgresConnectionEnv(cfg),
+	}, nil
+}
+
+// postgresConnectionEnv is the minimal libpq environment: no HOME means no
+// ~/.pgpass or service file can override the explicit settings.
+func postgresConnectionEnv(cfg *config.Config) []string {
+	env := []string{"PGPASSWORD=" + cfg.Postgresql.Password, "PGCONNECT_TIMEOUT=" + backupDatabaseConnectTimeout}
+	if cfg.Postgresql.Host != "" {
+		env = append(env, "PGHOST="+cfg.Postgresql.Host)
+	}
+	if cfg.Postgresql.Port != "" {
+		env = append(env, "PGPORT="+cfg.Postgresql.Port)
+	}
+	if cfg.Postgresql.User != "" {
+		env = append(env, "PGUSER="+cfg.Postgresql.User)
+	}
+	if cfg.Postgresql.Dbname != "" {
+		env = append(env, "PGDATABASE="+cfg.Postgresql.Dbname)
+	}
+	if cfg.Postgresql.Sslmode != "" {
+		env = append(env, "PGSSLMODE="+cfg.Postgresql.Sslmode)
+	}
+	return env
+}
+
+// boundedBackupBuffer keeps at most limit bytes of client diagnostics.
+type boundedBackupBuffer struct {
+	buffer    bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *boundedBackupBuffer) Write(p []byte) (int, error) {
+	written := len(p)
+	if remaining := b.limit - b.buffer.Len(); remaining > 0 {
+		if len(p) > remaining {
+			b.truncated = true
+			p = p[:remaining]
+		}
+		_, _ = b.buffer.Write(p)
+	} else {
+		b.truncated = true
+	}
+	return written, nil
+}
+
+func (b *boundedBackupBuffer) String() string {
+	value := strings.TrimSpace(b.buffer.String())
+	if b.truncated {
+		value += " [truncated]"
+	}
+	return value
+}
+
+// oneLine collapses client diagnostics to one bounded printable line.
+func oneLine(value string) string {
+	value = strings.ReplaceAll(value, "\r", " ")
+	value = strings.ReplaceAll(value, "\n", " ")
+	if len(value) > 300 {
+		value = value[:300] + "..."
+	}
+	return strings.TrimSpace(value)
+}
+
+// redactBackupCredentials removes every credential value from diagnostics.
+func redactBackupCredentials(detail string, env []string) string {
+	for _, entry := range env {
+		name, value, ok := strings.Cut(entry, "=")
+		if !ok || value == "" {
+			continue
+		}
+		switch name {
+		case "MYSQL_PWD", "PGPASSWORD":
+			detail = strings.ReplaceAll(detail, value, "[redacted]")
+		}
+	}
+	return detail
+}

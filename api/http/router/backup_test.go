@@ -1,0 +1,364 @@
+package router
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+	"github.com/gin-gonic/gin"
+	"github.com/nicksnyder/go-i18n/v2/i18n"
+	"golang.org/x/text/language"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+
+	"rustdesk-server/api/config"
+	"rustdesk-server/api/global"
+	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/lib/jwt"
+	"rustdesk-server/api/lib/logger"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/service"
+)
+
+const backupRoutePassword = "route test password"
+
+type backupRouteFixture struct {
+	router         *gin.Engine
+	db             *gorm.DB
+	admin          *model.User
+	adminRecent    string
+	adminStale     string
+	regular        string
+	regularAccount *model.User
+}
+
+// newBackupRouteFixture builds a disposable deployment: a real SQLite API
+// database on disk, a native data directory with a key pair and database, and
+// the authenticated admin route stack.
+func newBackupRouteFixture(t *testing.T, enabled bool) *backupRouteFixture {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	for _, dir := range []string{"data", "native", "resources/public/upload", "logs"} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := gorm.Open(
+		sqlite.Open(filepath.Join("data", "rustdeskapi.db")+"?_journal_mode=WAL&_busy_timeout=5000"),
+		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(4)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.ServerAudit{}); err != nil {
+		t.Fatal(err)
+	}
+
+	native, err := gorm.Open(
+		sqlite.Open(filepath.Join("native", "db_v2.sqlite3")),
+		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := native.Exec("CREATE TABLE peer (id TEXT)").Error; err != nil {
+		t.Fatal(err)
+	}
+	nativeSQL, err := native.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nativeSQL.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"native/id_ed25519":                "PRIVATE-KEY",
+		"native/id_ed25519.pub":            "PUBLIC-KEY",
+		"config.yaml":                      "lang: en\n",
+		"logs/api.log":                     "log line\n",
+		"resources/public/upload/logo.png": "png",
+	} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("DB_URL", "")
+
+	oldDB, oldServices, oldServiceConfig := service.DB, service.AllService, service.Config
+	oldServiceLogger, oldServiceJwt := service.Logger, service.Jwt
+	oldGlobalDB, oldGlobalConfig, oldConfigPath := global.DB, global.Config, global.ConfigPath
+	oldLimiter, oldLocalizer, oldGlobalLogger := global.RateLimiter, global.Localizer, global.Logger
+	t.Cleanup(func() {
+		service.DB, service.AllService, service.Config = oldDB, oldServices, oldServiceConfig
+		service.Logger, service.Jwt = oldServiceLogger, oldServiceJwt
+		global.DB, global.Config, global.ConfigPath = oldGlobalDB, oldGlobalConfig, oldConfigPath
+		global.RateLimiter, global.Localizer, global.Logger = oldLimiter, oldLocalizer, oldGlobalLogger
+	})
+
+	global.Config = config.Config{
+		App:      config.App{TokenExpire: time.Hour},
+		Backup:   config.Backup{Enabled: enabled},
+		Rustdesk: config.Rustdesk{KeyFile: "native/id_ed25519.pub"},
+		Gin:      config.Gin{ResourcesPath: "resources"},
+		Logger:   config.Logger{Path: "logs/api.log"},
+		Gorm:     config.Gorm{Type: config.TypeSqlite},
+	}
+	global.ConfigPath = "config.yaml"
+	global.DB = db
+	global.RateLimiter = nil
+	global.Logger = logger.Discard()
+	service.DB = db
+	service.Config = &global.Config
+	service.Logger = global.Logger
+	service.Jwt = jwt.NewJwt("backup-route-test", time.Hour)
+	service.AllService = &service.Service{
+		UserService:        &service.UserService{},
+		ServerAuditService: &service.ServerAuditService{},
+		AppService:         &service.AppService{},
+		BackupService:      &service.BackupService{},
+	}
+
+	bundle := i18n.NewBundle(language.English)
+	if err := bundle.AddMessages(language.English,
+		&i18n.Message{ID: "NoAccess", Other: "No access"},
+		&i18n.Message{ID: "NeedLogin", Other: "Need login"},
+		&i18n.Message{ID: "TooManyRequests", Other: "Too many requests"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
+
+	adminFlag := true
+	admin := &model.User{Username: "admin", IsAdmin: &adminFlag, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	regularFlag := false
+	regular := &model.User{Username: "regular", IsAdmin: &regularFlag, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(regular).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	for _, token := range []*model.UserToken{
+		{UserId: admin.Id, Token: "admin-recent", ExpiredAt: now + 3600, AuthenticatedAt: now},
+		{UserId: admin.Id, Token: "admin-stale", ExpiredAt: now + 3600, AuthenticatedAt: now - 3600},
+		{UserId: regular.Id, Token: "regular-recent", ExpiredAt: now + 3600, AuthenticatedAt: now},
+	} {
+		if err := db.Create(token).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	group := engine.Group("/api/admin")
+	group.Use(middleware.BackendUserAuth())
+	BackupBind(group)
+	return &backupRouteFixture{
+		router:         engine,
+		db:             db,
+		admin:          admin,
+		adminRecent:    "admin-recent",
+		adminStale:     "admin-stale",
+		regular:        "regular-recent",
+		regularAccount: regular,
+	}
+}
+
+func (f *backupRouteFixture) request(method, token, body string) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	request := httptest.NewRequest(method, "/api/admin/backup", reader)
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		request.Header.Set("api-token", token)
+	}
+	f.router.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func backupRouteEnvelope(t *testing.T, recorder *httptest.ResponseRecorder) (code int, message string) {
+	t.Helper()
+	var body struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("response is not the JSON envelope: %v: %s", err, recorder.Body.String())
+	}
+	return body.Code, body.Message
+}
+
+func TestBackupRouteAccess(t *testing.T) {
+	fixture := newBackupRouteFixture(t, true)
+
+	t.Run("disabled returns 404", func(t *testing.T) {
+		global.Config.Backup.Enabled = false
+		t.Cleanup(func() { global.Config.Backup.Enabled = true })
+		recorder := fixture.request(http.MethodGet, fixture.adminRecent, "")
+		if recorder.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404: %s", recorder.Code, recorder.Body.String())
+		}
+	})
+
+	t.Run("non-admin is denied", func(t *testing.T) {
+		recorder := fixture.request(http.MethodGet, fixture.regular, "")
+		// Admin privilege denials keep the legacy HTTP-200 envelope.
+		if code, _ := backupRouteEnvelope(t, recorder); code != http.StatusForbidden {
+			t.Fatalf("envelope code = %d, want 403: %s", code, recorder.Body.String())
+		}
+	})
+
+	t.Run("admin without recent login is denied", func(t *testing.T) {
+		recorder := fixture.request(http.MethodGet, fixture.adminStale, "")
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403: %s", recorder.Code, recorder.Body.String())
+		}
+		if _, message := backupRouteEnvelope(t, recorder); message != "RecentLoginRequired" {
+			t.Fatalf("message = %q", message)
+		}
+	})
+
+	t.Run("invalid password is rejected before streaming", func(t *testing.T) {
+		for _, password := range []string{
+			"too-short",
+			strings.Repeat("c", service.BackupPasswordMaxBytes+1),
+		} {
+			body, err := json.Marshal(map[string]string{"password": password})
+			if err != nil {
+				t.Fatal(err)
+			}
+			recorder := fixture.request(http.MethodPost, fixture.adminRecent, string(body))
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("password length %d: status = %d, want 400: %s", len(password), recorder.Code, recorder.Body.String())
+			}
+			if bytes.Contains(recorder.Body.Bytes(), []byte(password)) {
+				t.Fatal("rejection echoed the password")
+			}
+		}
+	})
+
+	t.Run("admin downloads a plain backup", func(t *testing.T) {
+		recorder := fixture.request(http.MethodGet, fixture.adminRecent, "")
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", recorder.Code, recorder.Body.String())
+		}
+		if got := recorder.Header().Get("Content-Type"); got != "application/zip" {
+			t.Fatalf("Content-Type = %q", got)
+		}
+		if got := recorder.Header().Get("Content-Disposition"); !strings.HasPrefix(got, `attachment; filename="deskforge-backup-`) || !strings.HasSuffix(got, `.zip"`) {
+			t.Fatalf("Content-Disposition = %q", got)
+		}
+		if got := recorder.Header().Get("X-DeskForge-Backup-Encrypted"); got != "false" {
+			t.Fatalf("encryption header = %q", got)
+		}
+		assertBackupRouteZip(t, recorder.Body.Bytes())
+	})
+
+	t.Run("admin downloads an encrypted backup", func(t *testing.T) {
+		recorder := fixture.request(http.MethodPost, fixture.adminRecent, `{"password":"`+backupRoutePassword+`"}`)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", recorder.Code, recorder.Body.String())
+		}
+		if got := recorder.Header().Get("Content-Type"); got != "application/octet-stream" {
+			t.Fatalf("Content-Type = %q", got)
+		}
+		if got := recorder.Header().Get("Content-Disposition"); !strings.HasSuffix(got, `.zip.age"`) {
+			t.Fatalf("Content-Disposition = %q", got)
+		}
+		if got := recorder.Header().Get("X-DeskForge-Backup-Encrypted"); got != "true" {
+			t.Fatalf("encryption header = %q", got)
+		}
+		if bytes.Contains(recorder.Body.Bytes(), []byte(backupRoutePassword)) {
+			t.Fatal("response contains the password")
+		}
+		identity, err := age.NewScryptIdentity(backupRoutePassword)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader, err := age.Decrypt(bytes.NewReader(recorder.Body.Bytes()), identity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertBackupRouteZip(t, plain)
+	})
+
+	t.Run("successful exports are audited without secrets", func(t *testing.T) {
+		var rows []model.ServerAudit
+		if err := fixture.db.Where("action = ?", model.ServerAuditActionBackupExport).Order("id").Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 2 {
+			t.Fatalf("audit rows = %d, want one per export", len(rows))
+		}
+		for _, row := range rows {
+			if row.OperatorUserId != fixture.admin.Id || row.Result != model.ServerAuditResultSuccess {
+				t.Fatalf("audit row = %+v", row)
+			}
+			for _, secret := range []string{backupRoutePassword, "PRIVATE-KEY", "route test"} {
+				if strings.Contains(row.Context, secret) {
+					t.Fatalf("audit context leaked %q: %q", secret, row.Context)
+				}
+			}
+			if !strings.Contains(row.Context, "engine=sqlite") ||
+				!strings.Contains(row.Context, "encrypted=") ||
+				!strings.Contains(row.Context, "bytes=") ||
+				!strings.Contains(row.Context, "entries=") {
+				t.Fatalf("audit context = %q", row.Context)
+			}
+		}
+	})
+
+	t.Run("failed export is audited", func(t *testing.T) {
+		if err := os.Remove("native/id_ed25519"); err != nil {
+			t.Fatal(err)
+		}
+		recorder := fixture.request(http.MethodGet, fixture.adminRecent, "")
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d: headers were already sent", recorder.Code)
+		}
+		var row model.ServerAudit
+		if err := fixture.db.Where("action = ?", model.ServerAuditActionBackupExport).Order("id desc").First(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if row.Result != model.ServerAuditResultFailure || !strings.Contains(row.Context, "reason=export_failed") {
+			t.Fatalf("failure audit row = %+v (context %q)", row, row.Context)
+		}
+	})
+}
+
+func assertBackupRouteZip(t *testing.T, data []byte) {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("response is not a ZIP: %v", err)
+	}
+	if len(reader.File) == 0 || reader.File[len(reader.File)-1].Name != service.BackupManifestName {
+		t.Fatal("manifest is not the last archive entry")
+	}
+}

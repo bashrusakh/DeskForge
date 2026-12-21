@@ -274,6 +274,114 @@ Use the same Compose file selection for every command. Check health, admin acces
 
 **Rollback:** pin the previous image version or digest. If the upgrade migrated the database, stop the new deployment and restore matching pre-upgrade data, config and named-volume backups before starting the previous image. Do not assume older binaries can read a newer schema.
 
+### Server backup and restore
+
+The admin backup export is the consistent, complete alternative to copying the directories above: one archive with the environment, configuration, databases, keys and data volumes.
+
+#### Enable and download the export
+
+```dotenv
+RUSTDESK_API_BACKUP_ENABLED=true
+```
+
+The export is disabled by default. An administrator then downloads it from `GET /api/admin/backup` (plain ZIP) or `POST /api/admin/backup` with an optional password (age-encrypted, file suffix `.zip.age`). Both routes are admin-only, require a recent full login (not a 2FA challenge step), and each attempt is audited.
+
+The optional password must be 12 to 1024 bytes of UTF-8 and encrypts the whole archive with age scrypt; an empty password returns a plain ZIP. The password is never stored in the archive, logged or echoed, and cannot be recovered: keep it separately from the archive.
+
+The archive contains **all** server secrets:
+
+- the process environment (`config/env.snapshot`, lossless `config/env.json`),
+- the API configuration file and the API database: a consistent SQLite snapshot, or a logical dump for MySQL/PostgreSQL,
+- the native hbbs/hbbr database (always SQLite),
+- the server key pair, **including the private key** (`keys/id_ed25519`),
+- `files/data`, `files/app-data`, `files/uploads` and `files/rdgen-data`,
+- `.env` and the Compose files from `/deployment`, when the deployment directory is mounted,
+- `manifest.json` with entry sizes, SHA-256 digests and exclusions.
+
+Logs, runtime caches and live database journals are not archived; the manifest lists them as exclusions. Without the `/deployment` mount, Compose files and `.env` are not included either.
+
+> [!IMPORTANT]
+> Download over HTTPS and keep every archive and its password in private storage. Anyone holding the archive holds the server's private key and every secret in `.env`; a leaked archive is a leaked server identity.
+
+#### Restore
+
+A restore replaces the key pair, configuration and databases, so stop the services first. The command validates the whole archive (entry names, sizes, SHA-256 digests and the trailing manifest) before writing anything. Existing files are copied to `data/api/restore/safety-<stamp>/` first; deployment files are staged there too because `/deployment` is read-only.
+
+```sh
+apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] [--force] [--work-dir DIR]
+```
+
+Run it in the image. The password is accepted only from a file or stdin, never as an argument (arguments appear in the process list and shell history), and it is never printed.
+
+**Same host** (the deployment files are still in place):
+
+```sh
+cd /opt/stacks/deskforge
+docker compose down
+
+# 1. Validate only: prints the plan and writes nothing.
+docker compose run --rm --no-deps --entrypoint /app/apimain rustdesk \
+  restore /deployment/deskforge-backup-<stamp>.zip.age \
+  --password-file /deployment/backup-password.txt --dry-run
+
+# 2. Apply.
+docker compose run --rm --no-deps --entrypoint /app/apimain rustdesk \
+  restore /deployment/deskforge-backup-<stamp>.zip.age \
+  --password-file /deployment/backup-password.txt
+
+docker compose up -d
+```
+
+`./` is mounted read-only at `/deployment`, so an archive and password file placed in the project directory are visible inside the container. To pipe the password instead:
+
+```sh
+read -rs BACKUP_PASSWORD
+printf '%s' "$BACKUP_PASSWORD" | docker compose run --rm -T --no-deps \
+  --entrypoint /app/apimain rustdesk restore /deployment/<archive> --password-stdin
+unset BACKUP_PASSWORD
+```
+
+**Full loss on a new host** (only the archive survives):
+
+1. Recreate the project directory with this release's `compose.yaml` and a placeholder `.env` so Compose can start the one-shot container:
+
+   ```sh
+   mkdir -p /opt/stacks/deskforge && cd /opt/stacks/deskforge
+   curl -fsSLO https://raw.githubusercontent.com/bashrusakh/DeskForge/main/compose.yaml
+   : > .env   # placeholder; the archive's .env replaces it
+   chmod 600 .env
+   ```
+
+   For a plain ZIP you may instead extract the original deployment files first: `unzip -d recovered <archive> 'deployment/*'` and copy them into the directory.
+2. Put the archive and password file in the directory, then run the dry run and the restore as above.
+3. Copy the staged deployment files over the placeholders. The restore prints the exact commands, for example:
+
+   ```sh
+   install -m 0600 'data/api/restore/safety-<stamp>/deployment/.env' '.env'
+   install -m 0644 'data/api/restore/safety-<stamp>/deployment/compose.yaml' 'compose.yaml'
+   ```
+
+4. Start the deployment: `docker compose up -d`.
+
+**Success check:** the restore prints `Restore complete: <n> archive entries applied.` and exits 0, and `data/api/restore/safety-<stamp>/restore.log` records each step. After `docker compose up -d`, `docker compose ps` reports the container healthy, the admin page accepts an existing account, and clients connect without changing their server key.
+
+#### Verification, rollback and compatibility
+
+After a restore, verify:
+
+- `docker compose ps` is healthy and `docker compose logs --tail=100` shows no key or migration errors.
+- `data/server/id_ed25519.pub` matches the key configured in clients.
+- Admin login works; devices, address book entries and uploads are present.
+- For an external database, check the expected tables and row counts.
+
+**Rollback:** keep the archive and the safety directory until verification passes. To return to the pre-restore state, stop the services, copy the files from `data/api/restore/safety-<stamp>/` back to their original paths (the directory mirrors the archive layout) and start again. A restore is not transactional: a failure can leave a mix of restored and preserved files, which is what the safety copies and `restore.log` are for.
+
+**Version compatibility:** the archive's database engine must always match the configuration; this is never forced. By default the app version and commit must also exactly match the running binary. `--force` accepts a different version/commit after you check schema compatibility (for example, restoring an older archive on a newer image). An archive from a newer release may not be readable by an older binary. For a full loss, restore `.env` (or configure the same engine) before running.
+
+**External databases:** the archive holds a logical dump (`database/api.mysql.sql` or `database/api.postgresql.dump`), not a database file. The target database must already exist; the image includes the `mysqldump`/`mysql` and `pg_dump`/`pg_restore` clients. Connection settings come from `RUSTDESK_API_MYSQL_*` / `RUSTDESK_API_POSTGRESQL_*` (see [Environment notes](#environment-notes)); during a full loss, restore `.env` (or set them explicitly) before running, because the restore must connect to the existing database. The pre-restore safety dump is best effort: when the database is unreachable the restore continues and records the failure in `restore.log`.
+
+The restore rejects a truncated archive, a modified entry (checksum mismatch), an unsafe entry name (absolute path, `..` or backslash), and a missing or wrong password with a specific error and a non-zero exit status.
+
 ## Image channels
 
 Registry: `ghcr.io/bashrusakh/deskforge`
@@ -953,6 +1061,7 @@ The full reference is [`.env.example`](../.env.example). Use the admin panel for
 | `RUSTDESK_API_RUSTDESK_KEY_FILE` | Validated native public-key file (default `/data/id_ed25519.pub`); older `RUSTDESK_API_KEY_FILE` was not read. |
 | `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder workflow payload key. |
 | `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
+| `RUSTDESK_API_BACKUP_ENABLED` | Enables the admin-only backup export (`/api/admin/backup`); off by default. The archive contains every secret and the server private key; see [Server backup and restore](#server-backup-and-restore). |
 
 Bundled native launchers require the server key (`-k _`); raw `KEY` and `ENCRYPTED_ONLY` do not control them. Configure OAuth/OIDC in the admin panel, not historical `RUSTDESK_API_OAUTH_*` variables. Remove ignored legacy `oss`, `cache`, `redis`, and `rustdesk.personal` YAML sections or `RUSTDESK_API_RUSTDESK_PERSONAL`; uploads and existing address books, entries and tags are retained.
 
