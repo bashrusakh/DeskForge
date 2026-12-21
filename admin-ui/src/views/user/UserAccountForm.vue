@@ -87,8 +87,8 @@
   </div>
 </template>
 
-<script setup>
-import { computed } from 'vue'
+<script setup lang="ts">
+import { computed, type Ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/store/user'
@@ -100,10 +100,11 @@ import FormSection from '@/components/ui/FormSection.vue'
 import { canManageAccount } from './composables/accountActions.ts'
 import { useGetDetail, useSubmit } from './composables/edit'
 
-const props = defineProps({ accountId: { type: Number, required: true } })
+const props = defineProps<{ accountId: number }>()
 const isEditing = props.accountId > 0
 const userStore = useUserStore()
-const { form, dirty, markClean, item, getDetail, groupsList, getGroups, groupsLoading, groupsFailed, ready, detailLoading } = useGetDetail(props.accountId)
+const { form, dirty, markClean, item: detailItem, getDetail, groupsList, getGroups, groupsLoading, groupsFailed, ready, detailLoading } = useGetDetail(props.accountId)
+const item: Ref<Record<string, unknown>> = detailItem
 const canManageAccess = computed(() => !isEditing || canManageAccount(item.value, userStore.id))
 const { root, rules, submit, submitting, saved, cancel } = useSubmit(form, props.accountId, ready, groupsLoading, groupsFailed, markClean)
 const { allowLeave } = useUnsavedChanges(dirty, computed(() => submitting.value && !saved.value))
@@ -112,7 +113,7 @@ onBeforeRouteUpdate((to, from) => {
   if (to.name === from.name && to.params.id === from.params.id) return true
   return allowLeave(to)
 })
-const clearLocalPassword = () => {
+const clearLocalPassword = (): void => {
   form.value.password = ''
   form.value.confirmPassword = ''
   root.value?.clearValidate(['password', 'confirmPassword'])

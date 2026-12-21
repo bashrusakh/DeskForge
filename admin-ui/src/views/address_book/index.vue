@@ -48,7 +48,7 @@
       >
         <template #id="{ row }">
           <div class="device-id-cell">
-            <PlatformIcons :name="platformList.find(p=>p.label===row.platform)?.icon" style="width: 20px;height: 20px;display: inline-block" color="var(--basicBlack)"/>
+            <PlatformIcons :name="platformIcon(row.platform)" style="width: 20px;height: 20px;display: inline-block" color="var(--basicBlack)"/>
             <copyable-text :text="row.id" />
           </div>
         </template>
@@ -150,7 +150,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { computed, onActivated, onMounted, ref, watch } from 'vue'
   import { useRepositories } from '@/views/address_book/index'
   import { ownerId } from './contactDirectoryScope.ts'
@@ -170,7 +170,7 @@
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
+  import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import ContactCredentials from '@/views/address_book/components/ContactCredentials.vue'
@@ -206,7 +206,7 @@
     changeQueryUser,
   } = useRepositories('admin')
 
-  const applyRouteOwner = value => {
+  const applyRouteOwner = (value: unknown) => {
     listQuery.user_id = ownerId(value)
     return changeQueryUser(listQuery.user_id)
   }
@@ -217,7 +217,13 @@
     handlerQuery()
   })
 
-  const selectedRows = ref([])
+  const selectedRows = ref<Record<string, unknown>[]>([])
+  const platformIcons = ['windows', 'linux', 'mac', 'android'] as const
+  type PlatformIconName = typeof platformIcons[number] | ''
+  const platformIcon = (platform: string): PlatformIconName => {
+    const icon = platformList.find(p => p.label === platform)?.icon
+    return platformIcons.find(name => name === icon) || ''
+  }
   const filterFields = computed(() => [
     {
       key: 'user_id',
@@ -259,13 +265,15 @@
     removeApi: apiRemove,
     getList,
     label: T('AddressBook'),
+    onAfterRemove: undefined,
     selectionRef: selectedRows,
     getRemovePayload: (r) => ({ row_id: r.row_id }),
+    warningMessage: undefined,
   })
 
   onMounted(getAllUsers)
   const sortFields = ["alias","id","hostname"]
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'alias')
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, 'alias')
 
   onMounted(getList)
   onActivated(getList)

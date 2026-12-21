@@ -64,7 +64,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { Refresh } from '@element-plus/icons-vue'
   import { computed, onActivated, onMounted, ref, watch } from 'vue'
   import { loadAllUsers } from '@/global'
@@ -76,20 +76,23 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.ts'
+  import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
   const { allUsers, getAllUsers } = loadAllUsers()
   getAllUsers()
 
   const {
-    listRes,
+    listRes: tokenListRes,
     listQuery,
     getList,
     handlerQuery,
     del,
     batchDelete,
   } = useRepositories()
+
+  // The latest-list loader sets `refreshing` dynamically; the JS repository's inferred type omits it.
+  const listRes: typeof tokenListRes & { refreshing?: boolean } = tokenListRes
 
   const filterFields = computed(() => [
     {
@@ -101,7 +104,7 @@
   ])
 
   const sortFields = ["created_at","expired_at"]
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
   onMounted(getList)
   onActivated(getList)
 
@@ -109,15 +112,15 @@
 
   watch(() => listQuery.page_size, handlerQuery)
   const now = useReactiveNow()
-  const expiryLabelKey = row => ({
+  const expiryLabelKey = (row: { expired_at: number }) => ({
     expired: 'SessionExpired',
     current: 'SessionNotExpired',
     unknown: 'SessionExpiryUnknown',
-  })[sessionExpiry(row.expired_at, now.value).kind]
-  const expiryTagType = row => sessionExpiry(row.expired_at, now.value).kind === 'current' ? 'success' : 'info'
+  } as const)[sessionExpiry(row.expired_at, now.value).kind]
+  const expiryTagType = (row: { expired_at: number }) => sessionExpiry(row.expired_at, now.value).kind === 'current' ? 'success' : 'info'
 
-  const multipleSelection = ref([])
-  const handleSelectionChange = (val) => {
+  const multipleSelection = ref<Record<string, unknown>[]>([])
+  const handleSelectionChange = (val: Record<string, unknown>[]) => {
     multipleSelection.value = val
   }
   const toBatchDelete = async () => {

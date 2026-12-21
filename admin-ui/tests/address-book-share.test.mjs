@@ -41,7 +41,9 @@ function shareFixture(request) {
   let changeId, unmount
   let passwordFocus = 0, linkFocus = 0
   const source = readFileSync(new URL('../src/views/address_book/components/shareByWebClient.vue', import.meta.url), 'utf8')
-  const script = source.split('<script setup>')[1].split('</script>')[0].replace(/^\s*import .*$/gm, '')
+  const script = new Bun.Transpiler({ loader: 'ts' })
+    .transformSync(source.match(/<script setup[^>]*>([\s\S]*?)<\/script>/)[1])
+    .replace(/^\s*import .*$/gm, '')
   const context = {
     defineProps: () => ({ id: 'device-1' }),
     defineEmits: () => (...args) => events.push(args),
