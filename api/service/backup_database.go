@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -63,11 +64,15 @@ func dumpExternalDatabase(engine string, cfg *config.Config, w io.Writer) error 
 }
 
 // restoreExternalDatabase applies a dump from r to the configured external
-// database with the same credential discipline as the export.
+// database with the same credential discipline as the export. PostgreSQL input
+// passes through the client/server skew filter first.
 func restoreExternalDatabase(engine string, cfg *config.Config, r io.Reader) error {
 	command, err := externalDatabaseRestoreCommand(engine, cfg)
 	if err != nil {
 		return err
+	}
+	if engine == config.TypePostgresql {
+		r = newPostgresRestoreReader(r)
 	}
 	return runBackupDatabaseCommand(command, r, nil)
 }
@@ -286,9 +291,11 @@ func mysqlCredentialEnv(cfg *config.Config) []string {
 	return []string{"MYSQL_PWD=" + cfg.Mysql.Password}
 }
 
-// postgresDumpCommand builds the PostgreSQL custom-format dump. Connection
-// settings come from PG* environment variables; only the database name is in
-// argv.
+// postgresDumpCommand builds the plain-SQL PostgreSQL dump. Plain SQL is
+// restored through psql, whose input can be filtered for client/server skew (a
+// custom-format archive cannot). --clean --if-exists keeps the defined
+// restore-over-existing behavior. Connection settings come from PG*
+// environment variables; only the database name is in argv.
 func postgresDumpCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 	if cfg == nil {
 		return backupDatabaseCommand{}, errors.New("backup: configuration is unavailable")
@@ -303,16 +310,16 @@ func postgresDumpCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 	return backupDatabaseCommand{
 		client: "pg_dump",
 		path:   clientPath,
-		args:   []string{"--format=custom", "--dbname=" + cfg.Postgresql.Dbname},
+		args:   []string{"--format=plain", "--clean", "--if-exists", "--dbname=" + cfg.Postgresql.Dbname},
 		env:    postgresConnectionEnv(cfg),
 	}, nil
 }
 
-// postgresRestoreCommand builds pg_restore reading the custom dump from
-// stdin. The target database must already exist; --clean --if-exists makes
-// restoring over an existing one defined (dumped objects are dropped and
-// recreated) and --single-transaction makes it atomic: a failure leaves the
-// target unchanged.
+// postgresRestoreCommand builds psql reading the plain dump from stdin. The
+// target database must already exist; the dump's own DROP ... IF EXISTS
+// statements make restoring over an existing one defined, and
+// --single-transaction plus ON_ERROR_STOP=1 makes it atomic: the first error
+// rolls the whole restore back instead of leaving a partial state.
 func postgresRestoreCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 	if cfg == nil {
 		return backupDatabaseCommand{}, errors.New("backup: configuration is unavailable")
@@ -320,16 +327,77 @@ func postgresRestoreCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 	if cfg.Postgresql.Dbname == "" {
 		return backupDatabaseCommand{}, errors.New("backup: postgresql database name is not configured")
 	}
-	clientPath, err := backupLookPath("pg_restore")
+	clientPath, err := backupLookPath("psql")
 	if err != nil {
-		return backupDatabaseCommand{}, fmt.Errorf("backup: pg_restore client is not installed: %w", err)
+		return backupDatabaseCommand{}, fmt.Errorf("backup: psql client is not installed: %w", err)
 	}
 	return backupDatabaseCommand{
-		client: "pg_restore",
+		client: "psql",
 		path:   clientPath,
-		args:   []string{"--clean", "--if-exists", "--single-transaction", "--dbname=" + cfg.Postgresql.Dbname},
+		args:   []string{"--no-psqlrc", "--single-transaction", "--set=ON_ERROR_STOP=1", "--dbname=" + cfg.Postgresql.Dbname},
 		env:    postgresConnectionEnv(cfg),
 	}, nil
+}
+
+// postgresRestoreReader drops the statements a newer pg_dump writes that an
+// older server cannot execute. transaction_timeout is a PostgreSQL 17 GUC, so
+// the dump header's SET fails on a supported PostgreSQL 16 server when the
+// image's client is newer. Only that known client/server skew is removed:
+// COPY data passes through untouched so user rows are never filtered, and
+// every other statement still reaches psql's ON_ERROR_STOP handling.
+func newPostgresRestoreReader(r io.Reader) io.Reader {
+	return &postgresRestoreReader{reader: bufio.NewReader(r)}
+}
+
+type postgresRestoreReader struct {
+	reader *bufio.Reader
+	buffer []byte
+	inCopy bool
+	eof    bool
+}
+
+func (f *postgresRestoreReader) Read(p []byte) (int, error) {
+	for len(f.buffer) == 0 {
+		if f.eof {
+			return 0, io.EOF
+		}
+		line, err := f.reader.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return 0, err
+		}
+		f.eof = errors.Is(err, io.EOF)
+		f.buffer = f.filterLine(line)
+	}
+	n := copy(p, f.buffer)
+	f.buffer = f.buffer[n:]
+	return n, nil
+}
+
+// filterLine tracks COPY ... FROM stdin sections so a data row that happens to
+// look like the GUC statement is preserved.
+func (f *postgresRestoreReader) filterLine(line string) []byte {
+	trimmed := strings.TrimSpace(line)
+	if f.inCopy {
+		if trimmed == `\.` {
+			f.inCopy = false
+		}
+		return []byte(line)
+	}
+	if strings.HasPrefix(strings.ToUpper(trimmed), "COPY ") && strings.HasSuffix(trimmed, "FROM stdin;") {
+		f.inCopy = true
+		return []byte(line)
+	}
+	if isPostgresTransactionTimeout(trimmed) {
+		return nil
+	}
+	return []byte(line)
+}
+
+// isPostgresTransactionTimeout matches only the one known incompatible GUC
+// statement the newer client emits.
+func isPostgresTransactionTimeout(line string) bool {
+	upper := strings.ToUpper(line)
+	return strings.HasPrefix(upper, "SET TRANSACTION_TIMEOUT") && strings.HasSuffix(line, ";")
 }
 
 // postgresConnectionEnv is the minimal libpq environment: no HOME means no

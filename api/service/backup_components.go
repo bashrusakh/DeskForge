@@ -50,7 +50,7 @@ snapshot, so they can never be replayed over the restored file.
 `)
 	fmt.Fprintf(&b, "The API database engine at export time was %s.\n\n", engine)
 	if paths.APIDBPath == "" {
-		b.WriteString("Because the engine is not SQLite, the API database is a logical dump. Restore it into an existing database: MySQL dumps drop and recreate their tables, and PostgreSQL is restored with `pg_restore --clean --if-exists`.\n\n")
+		b.WriteString("Because the engine is not SQLite, the API database is a logical dump. Restore it into an existing database: MySQL dumps drop and recreate their tables, and the PostgreSQL plain-SQL dump is replayed by `psql` in one transaction.\n\n")
 	}
 	b.WriteString(`## Restore outline
 

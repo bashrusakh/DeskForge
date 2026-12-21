@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -21,17 +22,17 @@ import (
 	"rustdesk-server/api/config"
 )
 
-// TestPostgresRestoreCommandReplacesExistingObjects pins the defined
-// restore-over-existing behavior: dumped objects are dropped and recreated in
-// one transaction, and no credential reaches argv.
-func TestPostgresRestoreCommandReplacesExistingObjects(t *testing.T) {
+// TestPostgresRestoreCommandUsesAtomicPsql pins the restore contract: the
+// plain dump is replayed by psql in one transaction with errors fatal, and no
+// credential reaches argv.
+func TestPostgresRestoreCommandUsesAtomicPsql(t *testing.T) {
 	dir := t.TempDir()
-	client := filepath.Join(dir, "pg_restore")
+	client := filepath.Join(dir, "psql")
 	writeBackupTestFile(t, client, "#!/bin/sh\n", 0o755)
 	previous := backupLookPath
 	t.Cleanup(func() { backupLookPath = previous })
 	backupLookPath = func(name string) (string, error) {
-		if name == "pg_restore" {
+		if name == "psql" {
 			return client, nil
 		}
 		return "", fmt.Errorf("unexpected lookup %q", name)
@@ -44,9 +45,9 @@ func TestPostgresRestoreCommandReplacesExistingObjects(t *testing.T) {
 		t.Fatalf("postgresRestoreCommand: %v", err)
 	}
 	joined := strings.Join(command.args, " ")
-	for _, want := range []string{"--clean", "--if-exists", "--single-transaction", "--dbname=deskforge"} {
+	for _, want := range []string{"--no-psqlrc", "--single-transaction", "--set=ON_ERROR_STOP=1", "--dbname=deskforge"} {
 		if !strings.Contains(joined, want) {
-			t.Fatalf("pg_restore args %v are missing %q", command.args, want)
+			t.Fatalf("psql args %v are missing %q", command.args, want)
 		}
 	}
 	if strings.Contains(joined, "dump-secret") {
@@ -57,7 +58,8 @@ func TestPostgresRestoreCommandReplacesExistingObjects(t *testing.T) {
 	}
 }
 
-// TestPostgresDumpCommand pins the custom-format dump the restore consumes.
+// TestPostgresDumpCommand pins the plain-SQL dump, including the --clean
+// statements the restore relies on, that psql consumes.
 func TestPostgresDumpCommand(t *testing.T) {
 	dir := t.TempDir()
 	client := filepath.Join(dir, "pg_dump")
@@ -76,8 +78,35 @@ func TestPostgresDumpCommand(t *testing.T) {
 		t.Fatalf("postgresDumpCommand: %v", err)
 	}
 	joined := strings.Join(command.args, " ")
-	if !strings.Contains(joined, "--format=custom") || !strings.Contains(joined, "--dbname=deskforge") {
-		t.Fatalf("pg_dump args = %v", command.args)
+	for _, want := range []string{"--format=plain", "--clean", "--if-exists", "--dbname=deskforge"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("pg_dump args %v are missing %q", command.args, want)
+		}
+	}
+}
+
+// TestPostgresRestoreReaderDropsTransactionTimeout reproduces the client/server
+// skew: a PG17+ pg_dump header sets transaction_timeout, which a PG16 server
+// rejects. Only that statement is dropped, and COPY data that looks like it is
+// preserved. Small reads exercise the buffering.
+func TestPostgresRestoreReaderDropsTransactionTimeout(t *testing.T) {
+	input := "SET statement_timeout = 0;\n" +
+		"SET transaction_timeout = 0;\n" +
+		"COPY public.sample (value) FROM stdin;\n" +
+		"SET transaction_timeout = 0;\n" +
+		"\\.\n" +
+		"SET transaction_timeout = 0;\n"
+	want := "SET statement_timeout = 0;\n" +
+		"COPY public.sample (value) FROM stdin;\n" +
+		"SET transaction_timeout = 0;\n" +
+		"\\.\n"
+	var got bytes.Buffer
+	buffer := make([]byte, 7)
+	if _, err := io.CopyBuffer(&got, newPostgresRestoreReader(strings.NewReader(input)), buffer); err != nil {
+		t.Fatalf("read filtered dump: %v", err)
+	}
+	if got.String() != want {
+		t.Fatalf("filtered dump = %q, want %q", got.String(), want)
 	}
 }
 
@@ -239,14 +268,15 @@ func TestMySQLDumpRestoreIntegration(t *testing.T) {
 	}
 }
 
-// TestPostgresDumpRestoreIntegration exercises pg_dump and pg_restore when a
-// test database is configured, scoped to one disposable table.
+// TestPostgresDumpRestoreIntegration exercises pg_dump and psql when a test
+// database is configured, scoped to one disposable table. It runs the real
+// restore path, including the client/server skew filter.
 func TestPostgresDumpRestoreIntegration(t *testing.T) {
 	dsn := os.Getenv("DESKFORGE_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("external test database not configured")
 	}
-	for _, client := range []string{"pg_dump", "pg_restore"} {
+	for _, client := range []string{"pg_dump", "psql"} {
 		if _, err := exec.LookPath(client); err != nil {
 			t.Skipf("%s is not installed", client)
 		}
@@ -288,11 +318,7 @@ func TestPostgresDumpRestoreIntegration(t *testing.T) {
 		t.Fatalf("drop before restore: %v", err)
 	}
 
-	restoreCommand, err := postgresRestoreCommand(cfg)
-	if err != nil {
-		t.Fatalf("postgresRestoreCommand: %v", err)
-	}
-	if err := runBackupDatabaseCommand(restoreCommand, &dump, nil); err != nil {
+	if err := restoreExternalDatabase(config.TypePostgresql, cfg, bytes.NewReader(dump.Bytes())); err != nil {
 		t.Fatalf("restore over an existing database: %v", err)
 	}
 	var values []string
