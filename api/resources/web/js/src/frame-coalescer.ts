@@ -1,0 +1,57 @@
+// Coalesces decoded video frames onto animation frames. At most one item is
+// retained; a newer item discards the retained one, and cancelling drops the
+// scheduled delivery. Each pushed item therefore ends in exactly one of
+// `deliver` (on the animation frame) or `discard` (superseded or cancelled),
+// which lets the owner release the frame or answer its producer.
+
+export interface FrameScheduler {
+  request(callback: () => void): number;
+  cancel(handle: number): void;
+}
+
+export const animationFrameScheduler: FrameScheduler = {
+  request: (callback) => requestAnimationFrame(callback),
+  cancel: (handle) => cancelAnimationFrame(handle),
+};
+
+export class FrameCoalescer<T> {
+  private pending: { item: T } | undefined;
+  private handle: number | undefined;
+  private readonly scheduler: FrameScheduler;
+  private readonly deliver: (item: T) => void;
+  private readonly discard: (item: T) => void;
+
+  constructor(
+    scheduler: FrameScheduler,
+    deliver: (item: T) => void,
+    discard: (item: T) => void,
+  ) {
+    this.scheduler = scheduler;
+    this.deliver = deliver;
+    this.discard = discard;
+  }
+
+  push(item: T): void {
+    const superseded = this.pending;
+    this.pending = { item };
+    if (superseded) this.discard(superseded.item);
+    if (this.handle === undefined) {
+      this.handle = this.scheduler.request(() => this.flush());
+    }
+  }
+
+  cancel(): void {
+    if (this.handle !== undefined) this.scheduler.cancel(this.handle);
+    this.handle = undefined;
+    const pending = this.pending;
+    this.pending = undefined;
+    if (pending) this.discard(pending.item);
+  }
+
+  private flush(): void {
+    this.handle = undefined;
+    const pending = this.pending;
+    this.pending = undefined;
+    if (pending) this.deliver(pending.item);
+  }
+}
