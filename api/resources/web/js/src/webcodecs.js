@@ -8,8 +8,9 @@
 // VideoFrames on an OffscreenCanvas inside a worker-resident session,
 // whereas DeskForge retains its own main-thread canvas and OGV fallback.
 // The worker transfers native VideoFrames when possible, with ImageBitmap
-// and actual I420 data as fallbacks. Only one result may await main-thread consumption;
-// the newest decoded frame replaces any pending frame.
+// and actual I420 data as fallbacks. Only one result may await main-thread
+// consumption; the main thread presents at most one result per animation
+// frame, always the newest.
 // See NOTICE-webcodecs.txt in this directory.
 //
 // Codec strings are cortendesk's (same RustDesk-protocol host family):
@@ -19,6 +20,8 @@
 // accept the config then fail real streams); here HEVC is advertised
 // when probed (owner ranking) but a fatal HEVC decode error marks the
 // codec dead for the session and re-advertises without it.
+
+import { animationFrameScheduler, FrameCoalescer } from "./frame-coalescer";
 
 // Deterministic fallback order when browser efficiency information is absent
 // or tied. The wire format carries abilities and one preference, not a list.
@@ -478,6 +481,13 @@ export class WebCodecsPipeline {
     this._worker = null;
     this._objectUrl = null;
     this._disposed = false;
+    // Presentation runs at most once per animation frame; a result that is
+    // still waiting when a newer one arrives is answered and released.
+    this._presentation = new FrameCoalescer(
+      animationFrameScheduler,
+      (m) => this._present(m),
+      (m) => this._settle(m, false)
+    );
   }
 
   start(codecs) {
@@ -494,28 +504,10 @@ export class WebCodecsPipeline {
         return;
       }
       if (image || m.t === 'yuv') {
-        let fallback = false;
-        try {
-          this._onDecoded?.(m.decoded);
-          if (m.codec !== this._activeCodec || !this._configs[m.codec] ||
-              m.revision !== this._revisions[m.codec] || m.generation !== this._activeGeneration) return;
-          if (image) {
-            if (!this._onNativeFrame?.(m.frame, m.codec)) {
-              fallback = m.t;
-              this._onNeedKey(m.codec);
-            }
-          } else {
-            this._onYuvFrame(yuvFrameFromPlanes(m), m.codec);
-          }
-        } catch (err) {
-          if (image) {
-            fallback = m.t;
-            this._onNeedKey(m.codec);
-          } else this._onError(m.codec, err);
-        } finally {
-          if (image) m.frame.close();
-          if (!this._disposed) worker.postMessage({ t: 'consumed', fallback });
-        }
+        // Statistics must not interrupt the frame-consumption protocol.
+        try { this._onDecoded?.(m.decoded); } catch { /* ignored */ }
+        if (this._current(m)) this._presentation.push(m);
+        else this._settle(m, false);
       } else if (m.t === 'need-key') this._onNeedKey(m.codec);
       else if (m.t === 'error') this._onError(m.codec, new Error(m.message || 'webcodecs worker error'));
     };
@@ -542,6 +534,8 @@ export class WebCodecsPipeline {
     if (!this._worker || this._disposed || this._activeCodec === codec) return;
     this._activeCodec = codec;
     this._worker.postMessage({ t: 'select', codec, generation: ++this._activeGeneration });
+    // A retained result belongs to the previous selection.
+    this._presentation.cancel();
   }
 
   pushFrames(codec, frames) {
@@ -560,11 +554,49 @@ export class WebCodecsPipeline {
 
   close() {
     this._disposed = true;
+    // Terminating the worker needs no answer; just release what it sent.
+    this._presentation.cancel();
     try { this._worker?.terminate(); } catch { /* already gone */ }
     this._worker = null;
     if (this._objectUrl) {
       try { URL.revokeObjectURL(this._objectUrl); } catch { /* already gone */ }
       this._objectUrl = null;
     }
+  }
+
+  _current(m) {
+    return m.codec === this._activeCodec && !!this._configs[m.codec] &&
+      m.revision === this._revisions[m.codec] && m.generation === this._activeGeneration;
+  }
+
+  // Runs on the animation frame for the retained newest result.
+  _present(m) {
+    if (this._disposed || !this._current(m)) return this._settle(m, false);
+    let fallback = false;
+    try {
+      if (m.t === 'native' || m.t === 'bitmap') {
+        if (!this._onNativeFrame?.(m.frame, m.codec)) {
+          fallback = m.t;
+          this._onNeedKey(m.codec);
+        }
+      } else {
+        this._onYuvFrame(yuvFrameFromPlanes(m), m.codec);
+      }
+    } catch (err) {
+      if (m.t === 'native' || m.t === 'bitmap') {
+        fallback = m.t;
+        this._onNeedKey(m.codec);
+      } else this._onError(m.codec, err);
+    } finally {
+      this._settle(m, fallback);
+    }
+  }
+
+  // The worker keeps one result outstanding until it is answered. Every
+  // received result reaches exactly one consumed, including frames that are
+  // superseded or cancelled before presentation.
+  _settle(m, fallback) {
+    if (m.t === 'native' || m.t === 'bitmap') m.frame.close();
+    if (!this._disposed) this._worker?.postMessage({ t: 'consumed', fallback });
   }
 }

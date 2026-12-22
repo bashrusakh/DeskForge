@@ -21,6 +21,12 @@ function formatTime(at: number): string {
   return new Date(at).toLocaleTimeString(store.lang)
 }
 
+const NEAR_BOTTOM_PX = 32
+
+function isNearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
+}
+
 async function scrollToLatest(): Promise<void> {
   await nextTick()
   if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
@@ -35,18 +41,24 @@ function send(): void {
   draft.value = ''
 }
 
-// ElInput does not type the native keyup event, so the Enter handler sits on
-// the compose row. Only the input submits: the Send button already activates
-// on Enter keydown.
+// ElInput does not type the native key event, so the Enter handler sits on the
+// compose row. Only the input submits, and Enter that confirms an IME candidate
+// must not send: the Send button keeps its own activation path.
 function onComposeEnter(e: KeyboardEvent): void {
+  if (e.isComposing || e.keyCode === 229) return
   if (e.target instanceof HTMLInputElement) send()
 }
 
 watch(
-  () => [props.modelValue, entries.value.length],
-  () => {
-    if (!props.modelValue) return
+  () => [props.modelValue, entries.value.length] as const,
+  ([open], previous) => {
+    if (!open) return
     store.markChatRead()
+    // Opening the drawer always shows the latest message; while it stays open,
+    // follow new entries only when the reader is already near the bottom.
+    const wasOpen = previous?.[0] === true
+    const el = logEl.value
+    if (wasOpen && el && !isNearBottom(el)) return
     void scrollToLatest()
   },
   { immediate: true }
@@ -84,7 +96,7 @@ watch(
           <span class="chat__text">{{ entry.text }}</span>
         </p>
       </div>
-      <div class="chat__compose" @keyup.enter="onComposeEnter">
+      <div class="chat__compose" @keydown.enter="onComposeEnter">
         <el-input v-model="draft" :placeholder="t('Message')" :aria-label="t('ChatMessage')" />
         <el-button type="primary" :disabled="!draft.trim()" @click="send">
           {{ t('Send') }}
