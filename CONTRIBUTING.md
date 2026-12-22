@@ -109,6 +109,22 @@ documents and the shared typed clients from the repository root:
 See [Interactive API documentation](api/README.md#interactive-api-documentation)
 and [API client regeneration](packages/api-client/README.md#regeneration).
 
+Run the documentation and environment drift guard from the repository root:
+
+```bash
+bun .github/scripts/check-docs-env.mjs
+```
+
+It checks duplicate `.env.example` assignments, bidirectional coverage between
+operator environment settings and code/config/Compose/Docker/native sources,
+local Markdown links and heading anchors, and schema version consistency across
+`api/cmd/apimain.go`, `api/README.md` and `docs/DATABASE-SUPPORT.md`. Its unit
+tests run with the other `.github/scripts` tests:
+
+```bash
+(cd .github/scripts && bun test --isolate --timeout 120000 check-docs-env.test.mjs)
+```
+
 ## CI build order and cache
 
 PR checks select jobs by changed paths; unknown paths or history require full CI.
