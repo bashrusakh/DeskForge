@@ -378,6 +378,13 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
                         mapping.locator("summary").first.focus()
                         page.keyboard.press("Enter")
                         expect(mapping).to_have_attribute("open", "")
+                    if revision == "head" and key == "ProductConnection":
+                        timezone = editor.locator(".page-section").filter(
+                            has=page.locator(".page-section__title", has_text=translate("ProductServerTimezone")))
+                        expect(timezone).to_be_visible()
+                        expect(timezone.locator(".server-timezone")).to_contain_text("UTC")
+                        expect(timezone.locator(".server-timezone__meta")).to_have_text("UTC · UTC+00:00")
+                        expect(timezone.locator("input, select, button, textarea")).to_have_count(0)
                     capture(page, label + "-config-" + key, revision, output, report)
                     if key == "ProductGeneral" and (width == 1280 or touch):
                         check_contextual_help(page, editor, translate, label, revision, output, report, touch)

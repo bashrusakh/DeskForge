@@ -31,6 +31,17 @@ RELAY_HELP = (
 USAGE_ROW = "192.0.2.10: 30s 12.50MB 128kb/s 41kb/s 52kb/s\n"
 
 
+def server_time_fields(*, zone="UTC", name="UTC", offset_seconds=0, state="ready"):
+    """Admin config server-time fields for the effective deployment time zone."""
+    ready = state == "ready"
+    return {
+        "server_timezone_state": state,
+        "server_timezone": zone if ready else None,
+        "server_timezone_name": name if ready else None,
+        "server_timezone_offset_seconds": offset_seconds if ready else None,
+    }
+
+
 def command_help(target):
     return {"21115": ID_HELP, "21117": RELAY_HELP}[target]
 
@@ -72,6 +83,142 @@ def peer_fixture():
     }
 
 
+# Rich All Devices rows for the table/server-time acceptance matrix. The rows
+# cover every owner/group/registration/status combination once; fixed Unix
+# seconds keep the Moscow/UTC assertions meaningful rather than clock-relative.
+RICH_PEER_USERS = [
+    {"id": 1, "username": "admin", "nickname": "Administrator", "is_admin": True, "status": 1, "group_id": 1},
+    {"id": 2, "username": "avery.long.operator.username.for.layout",
+     "nickname": "Long owner", "is_admin": False, "status": 1, "group_id": 1},
+    {"id": 3, "username": "dana", "nickname": "Dana", "is_admin": False, "status": 1, "group_id": 2},
+]
+RICH_DEVICE_GROUPS = [
+    {"id": 1, "name": "Workstations"},
+    {"id": 2, "name": "Field Engineering - EMEA Workstations and Test Laptops"},
+]
+RICH_QUARANTINE_REASON_EN = (
+    "duplicate_guid_matches_multiple_hbbs_registrations_requires_operator_resolution"
+)
+RICH_QUARANTINE_REASON_RU = (
+    "дубликат GUID совпадает с несколькими регистрациями HBBS и требует решения администратора"
+)
+RICH_QUARANTINE_REASON_ZH = (
+    "重复的 GUID 与多个 HBBS 注册匹配，需要管理员先解决冲突后再分配设备"
+)
+
+
+def rich_peer_fixture():
+    """Fresh All Devices payload exercising every table tag/date/empty state."""
+    row_template = {
+        "cpu": "Intel Xeon W-2145", "memory": "32 GB", "last_online_ip": "192.0.2.10",
+        "uuid": "d2f1c0de-1111-2222-3333-444455556666", "version": "1.4.2",
+        "alias": "", "note": "",
+        "created_at": "2026-01-10 09:00:00", "created_at_unix": 1768035600,
+        "updated_at": "2026-01-10 09:01:00", "updated_at_unix": 1768035660,
+        "guid": None, "presence": "offline",
+    }
+    rows = [
+        {
+            "row_id": 1, "id": "123456780",
+            "hostname": "DESKTOP-LONG-HOSTNAME-FOR-LAYOUT-CHECK-01",
+            "os": "Windows 11 Enterprise 24H2 (build 26100.2894, x86_64)",
+            "username": "CORP\\alexey.kuznetsov.device",
+            "user_id": 2, "assignment_state": 2, "group_id": 2,
+            "match_state": 1, "quarantine_reason": "",
+            "hbbs_status": 0, "hbbs_status_at": 1768035600,
+            "last_online_time": 960, "last_hbbs_seen": 1768035600,
+            "last_sysinfo_at": 1768039200,
+            "guid": "0123456789abcdef0123456789abcdef", "presence": "online",
+            "alias": "Design workstation alias long enough to truncate cleanly",
+            "note": "Primary workstation; long note value must stay inside the cell.",
+        },
+        {
+            "row_id": 2, "id": "123456781", "hostname": "lab-desktop-02",
+            "os": "Ubuntu 24.04 LTS", "username": "dana",
+            "user_id": 1, "assignment_state": 1, "group_id": 1,
+            "match_state": 2, "quarantine_reason": "duplicate-guid",
+            "hbbs_status": 1, "hbbs_status_at": 1768035600,
+            "last_online_time": 990, "last_hbbs_seen": 1768032000,
+            "last_sysinfo_at": 0,
+            "created_at": "2026-01-02 09:00:00", "created_at_unix": 1767344400,
+            "updated_at_unix": 1768035660,
+        },
+        {
+            "row_id": 3, "id": "123456782", "hostname": "", "os": "",
+            "username": "", "user_id": 0, "assignment_state": 0, "group_id": 42,
+            "match_state": 0, "quarantine_reason": "",
+            "hbbs_status": None, "hbbs_status_at": 0,
+            "last_online_time": 0, "last_hbbs_seen": 0, "last_sysinfo_at": 0,
+            "created_at": "2026-01-02 09:00:00", "created_at_unix": 1767344400,
+            "updated_at": "2026-01-02 09:00:00", "updated_at_unix": 1767344400,
+            "presence": "unknown",
+        },
+        {
+            "row_id": 4, "id": "123456783", "hostname": "gone-device",
+            "os": "macOS 15.2", "username": "former.user",
+            "user_id": 0, "assignment_state": 1, "group_id": 0,
+            "match_state": 3, "quarantine_reason": "",
+            "hbbs_status": 0, "hbbs_status_at": 0,
+            "last_online_time": 0, "last_hbbs_seen": 1768035600,
+            "last_sysinfo_at": 1768039200,
+            "created_at_unix": 1768035600,
+            "updated_at": "2026-01-10 10:00:00", "updated_at_unix": 1768039200,
+        },
+        {
+            "row_id": 5, "id": "123456784", "hostname": "vpn-gateway-unknown-owner",
+            "os": "Linux 6.8", "username": "svc-backup",
+            "user_id": 999, "assignment_state": 1, "group_id": 2,
+            "match_state": 2, "quarantine_reason": RICH_QUARANTINE_REASON_EN,
+            "hbbs_status": None, "hbbs_status_at": 1768035600,
+            "last_online_time": 960, "last_hbbs_seen": 1768032000,
+            "last_sysinfo_at": 1768039200,
+            "created_at": "2026-01-02 09:00:00", "created_at_unix": 1767344400,
+            "updated_at": "2026-01-10 09:00:00", "updated_at_unix": 1768035600,
+            "presence": "online",
+        },
+        {
+            "row_id": 6, "id": "123456785",
+            "hostname": "очень-длинное-имя-хоста-рабочей-станции-для-проверки-макета-06",
+            "os": "Операционная система с длинным названием для проверки переполнения",
+            "username": "длинное.имя.пользователя.устройства",
+            "user_id": 1, "assignment_state": 2, "group_id": 2,
+            "match_state": 2, "quarantine_reason": RICH_QUARANTINE_REASON_RU,
+            "hbbs_status": 1, "hbbs_status_at": 1768035600,
+            "last_online_time": 961, "last_hbbs_seen": 1768035600,
+            "last_sysinfo_at": 1768039200,
+            "created_at_unix": 1768035600, "updated_at_unix": 1768035660,
+        },
+        {
+            "row_id": 7, "id": "123456786",
+            "hostname": "中文主机名称测试设备工作站零七", "os": "中文操作系统版本测试",
+            "username": "用户名称测试",
+            "user_id": 2, "assignment_state": 2, "group_id": 1,
+            "match_state": 2, "quarantine_reason": RICH_QUARANTINE_REASON_ZH,
+            "hbbs_status": 0, "hbbs_status_at": 1768035600,
+            "last_online_time": 1768035600, "last_hbbs_seen": 1768035600,
+            "last_sysinfo_at": 1768039200,
+            "created_at_unix": 1768035600, "updated_at_unix": 1768035660,
+            "presence": "online",
+        },
+        {
+            "row_id": 8, "id": "", "hostname": "",
+            "os": "Debian GNU/Linux 12 (bookworm) x86_64 with a long descriptive suffix",
+            "username": "layout.test.user",
+            "user_id": 1, "assignment_state": 2, "group_id": 42,
+            "match_state": 1, "quarantine_reason": "",
+            "hbbs_status": 0, "hbbs_status_at": 1768035600,
+            "last_online_time": 1768035600, "last_hbbs_seen": 0,
+            "last_sysinfo_at": 0, "guid": "",
+            "created_at_unix": 1768035600, "updated_at_unix": 1768035660,
+        },
+    ]
+    return copy.deepcopy({
+        "list": [{**row_template, **row} for row in rows],
+        "total": len(rows), "page": 1, "page_size": 20,
+        "snapshot_at": 1000, "presence_window_seconds": 60,
+    })
+
+
 def product_fixture(id_server="old.example", generation="generation-1"):
     def setting(name, value, locked=False):
         return {"name": name, "value": value, "desired": value, "source": "deployment" if locked else "env",
@@ -97,17 +244,18 @@ def product_fixture(id_server="old.example", generation="generation-1"):
     }
 
 
-def mock_sidebar_api(route, *, swagger=0, route_names=None, web_client=0):
+def mock_sidebar_api(route, *, swagger=0, route_names=None, web_client=0, server_time=None):
     # All requests are intercepted in this isolated browser context only.
     path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+    time_fields = server_time_fields() if server_time is None else server_time
     fixtures = {
         "user/current": {"id": 1, "username": "sidebar-test", "token": "sidebar-test-token",
                          "route_names": ["*"] if route_names is None else route_names,
                          "role": "admin" if route_names is None else "user"},
         "config/admin": {"title": "DeskForge"},
-        "config/app": {"web_client": web_client, "show_swagger": swagger},
+        "config/app": {"web_client": web_client, "show_swagger": swagger, **time_fields},
         "config/server": {},
-        "config/all": {"id_server": "old.example", "key": "public-key"},
+        "config/all": {"id_server": "old.example", "key": "public-key", **time_fields},
         "config/product_settings": product_fixture(),
         "user/2fa": {"enabled": True, "required": True, "configured": True},
         "dashboard/stats": dict.fromkeys(("total_peers", "online_peers", "offline_peers",
@@ -151,18 +299,22 @@ ACCESS_POLICY = {
 ACCESS_RULES = {
     "list": [
         {"id": 1, "from_group_id": 1, "to_group_id": 2,
-         "created_at": "2026-01-05 10:00:00", "updated_at": "2026-01-05 10:00:00"},
+         "created_at": "2026-01-05 10:00:00", "created_at_unix": 1767607200,
+         "updated_at": "2026-01-05 10:00:00", "updated_at_unix": 1767607200},
         {"id": 2, "from_group_id": 2, "to_group_id": 2,
-         "created_at": "2026-01-06 11:30:00", "updated_at": "2026-01-06 11:30:00"},
+         "created_at": "2026-01-06 11:30:00", "created_at_unix": 1767699000,
+         "updated_at": "2026-01-06 11:30:00", "updated_at_unix": 1767699000},
     ],
     "total": 2, "page": 1, "page_size": 10,
 }
 ACCESS_GRANTS = {
     "list": [
         {"id": 1, "device_group_id": 1, "grantee_type": "user", "grantee_id": 2,
-         "created_at": "2026-01-07 08:15:00", "updated_at": "2026-01-07 08:15:00"},
+         "created_at": "2026-01-07 08:15:00", "created_at_unix": 1767773700,
+         "updated_at": "2026-01-07 08:15:00", "updated_at_unix": 1767773700},
         {"id": 2, "device_group_id": 2, "grantee_type": "group", "grantee_id": 3,
-         "created_at": "2026-01-08 09:45:00", "updated_at": "2026-01-08 09:45:00"},
+         "created_at": "2026-01-08 09:45:00", "created_at_unix": 1767865500,
+         "updated_at": "2026-01-08 09:45:00", "updated_at_unix": 1767865500},
     ],
     "total": 2, "page": 1, "page_size": 10,
 }
@@ -184,13 +336,16 @@ DEVICE_TOKENS = {
     "list": [
         {"id": 3, "name": "CI deploy token", "scopes": "devices:read,devices:write",
          "created_by_user_id": 1, "expires_at": 0, "revoked_at": 0, "last_used_at": 1767590400,
-         "created_at": "2026-01-02 09:00:00", "updated_at": "2026-01-02 09:00:00"},
+         "created_at": "2026-01-02 09:00:00", "created_at_unix": 1767344400,
+         "updated_at": "2026-01-02 09:00:00", "updated_at_unix": 1767344400},
         {"id": 2, "name": "Expired bootstrap", "scopes": "devices:read",
          "created_by_user_id": 2, "expires_at": 1600000000, "revoked_at": 0, "last_used_at": 0,
-         "created_at": "2025-12-20 12:00:00", "updated_at": "2025-12-20 12:00:00"},
+         "created_at": "2025-12-20 12:00:00", "created_at_unix": 1766232000,
+         "updated_at": "2025-12-20 12:00:00", "updated_at_unix": 1766232000},
         {"id": 1, "name": "Old operator token", "scopes": "devices:write",
          "created_by_user_id": 2, "expires_at": 0, "revoked_at": 1700000000, "last_used_at": 1700000100,
-         "created_at": "2025-11-01 10:00:00", "updated_at": "2025-11-01 10:00:00"},
+         "created_at": "2025-11-01 10:00:00", "created_at_unix": 1761991200,
+         "updated_at": "2025-11-01 10:00:00", "updated_at_unix": 1761991200},
     ],
     "total": 3, "page": 1, "page_size": 10,
 }
@@ -210,7 +365,7 @@ def access_api_fixtures():
     })
 
 
-def mock_access_api(route, *, override=None, fail=None):
+def mock_access_api(route, *, override=None, fail=None, server_time=None):
     """Admin API mock for the Access Control and Device Tokens pages.
 
     override replaces individual payloads (relative API path -> data) and fail
@@ -228,6 +383,122 @@ def mock_access_api(route, *, override=None, fail=None):
     if path in fixtures:
         route.fulfill(json={"code": 0, "data": fixtures[path]})
         return
-    mock_sidebar_api(route)
+    mock_sidebar_api(route, server_time=server_time)
+
+
+RICH_LOGIN_LOGS = [
+    {"id": 1, "user_id": 1, "client": "webadmin", "device_id": "123456780",
+     "uuid": "d2f1c0de-1111-2222-3333-444455556666", "ip": "192.0.2.10",
+     "type": "account", "platform": "linux", "user_token_id": 0, "is_deleted": 0,
+     "created_at": "2026-01-10 09:00:00", "created_at_unix": 1768035600,
+     "updated_at": "2026-01-10 09:00:00", "updated_at_unix": 1768035600},
+    # Legacy offset-less wall time: rendered as (timezone unknown), never as UTC.
+    {"id": 2, "user_id": 2, "client": "app", "device_id": "123456781",
+     "uuid": "d2f1c0de-1111-2222-3333-444455556667", "ip": "192.0.2.11",
+     "type": "oauth", "platform": "windows", "user_token_id": 0, "is_deleted": 0,
+     "created_at": "2026-01-09 08:30:00", "updated_at": "2026-01-09 08:30:00"},
+]
+SHARE_RECORDS = [
+    {"id": 1, "user_id": 1, "peer_id": "123456780", "expire": 3600,
+     "expires_at": 1768039200, "created_at": "2026-01-10 09:00:00",
+     "created_at_unix": 1768035600, "updated_at": "2026-01-10 09:00:00",
+     "updated_at_unix": 1768035600},
+    {"id": 2, "user_id": 2, "peer_id": "123456781", "expire": 0,
+     "expires_at": None, "created_at": "2026-01-10 09:00:00",
+     "created_at_unix": 1768035600, "updated_at": "2026-01-10 09:00:00",
+     "updated_at_unix": 1768035600},
+]
+USER_TOKENS = [
+    {"id": 1, "user_id": 1, "device_uuid": "d2f1c0de-1111-2222-3333-444455556666",
+     "device_id": "123456780", "token": "abcd****wxyz", "expired_at": 1900000000,
+     "created_at": "2026-01-10 09:00:00", "created_at_unix": 1768035600,
+     "updated_at": "2026-01-10 09:00:00", "updated_at_unix": 1768035600},
+    {"id": 2, "user_id": 2, "device_uuid": "d2f1c0de-1111-2222-3333-444455556667",
+     "device_id": "123456781", "token": "efgh****ijkl", "expired_at": 1600000000,
+     "created_at": "2026-01-02 09:00:00", "created_at_unix": 1767344400,
+     "updated_at": "2026-01-02 09:00:00", "updated_at_unix": 1767344400},
+]
+
+
+def metrics_fixture():
+    """Admin metrics snapshot with both counter rows and server sections."""
+    return copy.deepcopy({
+        "timestamp": "2026-01-10T09:00:00Z",
+        "api": {
+            "version": "1.6.0-test",
+            "uptime_seconds": 90061,
+            "rate_limit_denials": [
+                {"class": "public", "scope": "ip", "count": 12},
+                {"class": "user", "scope": "global", "count": 3},
+            ],
+            "body_limit_rejections": 2,
+            "banned_sources": 1,
+            "database": {
+                "max_open_connections": 25, "open_connections": 4, "in_use": 1,
+                "idle": 3, "wait_count": 0, "wait_duration_ms": 0,
+                "max_idle_closed": 1, "max_idle_time_closed": 0, "max_lifetime_closed": 0,
+            },
+        },
+        "id_server": {"available": True, "port": 21115,
+                      "metrics": {"peer_count": 8, "online_peers": 3},
+                      },
+        "relay_server": {"available": False, "port": 21117,
+                         "error": "hbbr metrics unavailable"},
+    })
+
+
+def table_api_fixtures(*, server_time=None):
+    """Fresh payloads for All Devices, dashboard, metrics, tokens and shares."""
+    time_fields = server_time_fields() if server_time is None else server_time
+    return copy.deepcopy({
+        "config/app": {"web_client": 1, "show_swagger": 0, **time_fields},
+        "config/all": {"id_server": "old.example", "key": "public-key", **time_fields},
+        "user/list": {"list": RICH_PEER_USERS, "total": len(RICH_PEER_USERS)},
+        "device_group/list": {"list": RICH_DEVICE_GROUPS, "total": len(RICH_DEVICE_GROUPS)},
+        "group/list": {"list": [], "total": 0},
+        "peer/list": rich_peer_fixture(),
+        "peer/simpleData": rich_peer_fixture(),
+        "my/peer/list": rich_peer_fixture(),
+        "dashboard/stats": {
+            "snapshot_at": 1000, "presence_window_seconds": 60,
+            "total_users": 3, "total_peers": 8, "online_peers": 3,
+            "offline_peers": 4, "unknown_peers": 1, "total_groups": 2,
+            "recent_logins": 1, "total_logins": 2,
+        },
+        "dashboard/health": {"active_connections": 0, "usage": []},
+        "login_log/list": {"list": RICH_LOGIN_LOGS, "total": len(RICH_LOGIN_LOGS),
+                           "page": 1, "page_size": 20},
+        "my/login_log/list": {"list": [], "total": 0},
+        "device_token/list": DEVICE_TOKENS,
+        "share_record/list": {"list": SHARE_RECORDS, "total": len(SHARE_RECORDS),
+                              "page": 1, "page_size": 10},
+        "my/share_record/list": {"list": SHARE_RECORDS, "total": len(SHARE_RECORDS),
+                                 "page": 1, "page_size": 10},
+        "user_token/list": {"list": USER_TOKENS, "total": len(USER_TOKENS),
+                            "page": 1, "page_size": 10},
+        "metrics": metrics_fixture(),
+    })
+
+
+def mock_table_api(route, *, server_time=None, override=None, fail=None):
+    """Admin API mock for the table/server-time matrix and clock guard.
+
+    override replaces individual payloads (relative API path -> data) and fail
+    maps a path to (status, message). Everything else, including startup
+    requests and config/app or config/all time zone fields, falls through to
+    mock_sidebar_api with the supplied server-time state.
+    """
+    path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+    fail = fail or {}
+    if path in fail:
+        status, message = fail[path]
+        route.fulfill(status=status, json={"code": status, "message": message, "data": None})
+        return
+    fixtures = table_api_fixtures(server_time=server_time)
+    fixtures.update(override or {})
+    if path in fixtures:
+        route.fulfill(json={"code": 0, "data": fixtures[path]})
+        return
+    mock_sidebar_api(route, server_time=server_time, web_client=1)
 
 

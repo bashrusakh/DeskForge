@@ -484,7 +484,7 @@ def verify_refresh_stability(browser):
         stats = dict.fromkeys(("online_peers", "offline_peers", "unknown_peers", "total_peers",
                                "total_users", "total_groups", "recent_logins", "total_logins"), 0)
         stats.update(online_peers=2, offline_peers=1, total_peers=3)
-        verify_delayed_refresh(page, "dashboard/stats", page.locator(".kpi-panel__meta button"),
+        verify_delayed_refresh(page, "dashboard/stats", page.locator(".kpi-panel__meta > button"),
                                kpi, stats,
                                lambda: expect(kpi.locator(".kpi-value").first).to_have_text("0 / 0"))
         expect(kpi.locator(".kpi-value").first).to_have_text("2 / 3")
@@ -493,14 +493,16 @@ def verify_refresh_stability(browser):
         login = page.locator(".login-card")
         empty = login.locator(".el-empty")
         expect(empty).to_be_visible()
-        verify_delayed_refresh(page, "login_log/list", login.locator(".dashboard-snapshot-controls button"),
+        verify_delayed_refresh(page, "login_log/list", login.locator(".dashboard-snapshot-controls > button"),
                                empty, {"list": [], "total": 0})
 
         page.evaluate("location.hash = '#/admin/devices'")
         devices = page.locator(".devices-page")
         rows = devices.locator(".el-table__body-wrapper tbody tr")
         expect(rows).to_have_count(3)
-        expect(devices.locator(".peer-snapshot")).to_contain_text("1970-01-01")
+        snapshot = devices.locator(".peer-snapshot")
+        expect(snapshot).to_contain_text("Presence snapshot: 1970-01-01 00:16")
+        expect(snapshot).not_to_contain_text("(UTC)")
         rows.first.locator(".el-checkbox").click()
         actions = devices.locator(".actions-toolbar .el-button")
         expect(actions.first).to_be_enabled()
@@ -1372,11 +1374,12 @@ def verify_usage_states(browser):
         expect(usage.locator(".usage-record-view")).to_have_count(0)
         reads = state["reads"]
         try:
-            usage.evaluate("el => el.style.width = '785px'")
+            # DataTable min-width sum: 150 (IP) + 150 (Time, type text) + 4 * 120.
+            usage.evaluate("el => el.style.width = '779px'")
             expect(usage.locator(".usage-record-view")).to_be_visible()
             expect(usage.locator(".usage-table-view")).to_have_count(0)
             expect(usage.locator(".usage-record dd").first).to_have_text("192.0.2.10:")
-            usage.evaluate("el => el.style.width = '786px'")
+            usage.evaluate("el => el.style.width = '780px'")
             expect(usage.locator(".usage-table-view .data-table")).to_contain_text("192.0.2.10")
             expect(usage.locator(".usage-record-view")).to_have_count(0)
         finally:
@@ -3361,7 +3364,8 @@ def verify_oauth_secret_recovery(browser):
                 "id": 7, "op": "github", "oauth_type": "github",
                 "client_id": "oauth-client", "issuer": "", "scopes": "",
                 "auto_register": False, "pkce_enable": False, "pkce_method": "S256",
-                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+                "created_at": "2026-01-01T00:00:00Z", "created_at_unix": 1767225600,
+                "updated_at": "2026-01-01T00:00:00Z", "updated_at_unix": 1767225600,
             }
 
             def oauth_api(route):

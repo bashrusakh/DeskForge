@@ -32,7 +32,8 @@ TOKEN_HEADER_KEYS = (
     "Name", "DeviceTokenScopes", "DeviceTokenCreatedBy", "DeviceTokenExpiresAt",
     "Status", "DeviceTokenLastUsed", "Actions",
 )
-TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+TIMESTAMP_FULL = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+TIMESTAMP_SHORT = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
 
 
 def format_message(template, **values):
@@ -144,7 +145,20 @@ def check_access(page, translate, revision, label, output, report):
     expect(rule_rows).to_have_count(len(ACCESS_RULES["list"]))
     expect(rule_rows.first).to_contain_text(ACCESS_GROUPS[0]["name"])
     expect(rule_rows.first).to_contain_text(ACCESS_GROUPS[1]["name"])
-    expect(rules).to_contain_text(ACCESS_RULES["list"][0]["created_at"])
+    created_at = ACCESS_RULES["list"][0]["created_at"]
+    if revision == "head":
+        created_cell = rule_rows.first.locator("td").nth(2)
+        expect(created_cell).to_have_text(created_at[:16])
+        if label == "1280x800-en-light-access":
+            trigger = created_cell.locator(".cell-text__trigger")
+            expect(trigger).to_be_visible()
+            trigger.hover()
+            popper = page.locator(".cell-text-popper:visible")
+            expect(popper).to_contain_text(f"{created_at} (UTC, UTC+00:00)")
+            page.keyboard.press("Escape")
+            expect(popper).to_have_count(0)
+    else:
+        expect(rules).to_contain_text(created_at)
 
     grant_rows = grants.locator(".el-table__body-wrapper tbody tr")
     expect(grant_rows).to_have_count(2)
@@ -152,8 +166,8 @@ def check_access(page, translate, revision, label, output, report):
     expect(grant_rows.first).to_contain_text(ACCESS_USERS[1]["username"])
     expect(grant_rows.nth(1)).to_contain_text("Lab")
     expect(grant_rows.nth(1)).to_contain_text(ACCESS_GROUPS[2]["name"])
-    expect(grants.locator(".el-tag").filter(has_text=translate("User"))).to_have_count(1)
-    expect(grants.locator(".el-tag").filter(has_text=translate("Group"))).to_have_count(1)
+    expect(grant_rows.locator(".el-tag").filter(has_text=translate("User"))).to_have_count(1)
+    expect(grant_rows.locator(".el-tag").filter(has_text=translate("Group"))).to_have_count(1)
 
     summary = report_section.locator(".report-summary")
     expect(summary).to_contain_text(translate("MustLogin"))
@@ -167,6 +181,13 @@ def check_access(page, translate, revision, label, output, report):
     expect(unverified).to_contain_text(ACCESS_REPORT["unverified"]["list"][0]["after"])
 
     if revision == "head":
+        wrapped = unverified.locator(".el-table__body td.data-table__cell--wrap")
+        expect(wrapped).to_have_count(2)
+        for cell in wrapped.all():
+            style = cell.locator(".cell").evaluate(
+                "el => ({ whiteSpace: getComputedStyle(el).whiteSpace })")
+            require(style["whiteSpace"] == "normal",
+                    f"{label}: unverified consequence does not wrap: {style}")
         expect(switches.nth(0)).to_be_enabled()
         require(policy.locator(".el-form-item__label").all_inner_texts() == [
             translate("UnassignedMode"), translate("RequireDeployment"), translate("SwitchBypass"),
@@ -199,12 +220,17 @@ def check_tokens(page, translate, revision, label, output, report):
     require(set(by_name) == {token["name"] for token in DEVICE_TOKENS["list"]},
             f"{label}: token rows lost names: {sorted(by_name)}")
 
+    timestamp = TIMESTAMP_SHORT if revision == "head" else TIMESTAMP_FULL
     active = by_name["CI deploy token"]
     expect(active.locator("td").nth(2)).to_have_text(ACCESS_USERS[0]["username"])
     expect(active.locator("td").nth(3)).to_have_text(translate("DeviceTokenNever"))
-    expect(active.locator("td").nth(5)).to_have_text(TIMESTAMP)
+    expect(active.locator("td").nth(5)).to_have_text(timestamp)
+    if revision == "head":
+        expect(active.locator("td").nth(5)).to_have_text("2026-01-05 05:20")
     expired = by_name["Expired bootstrap"]
-    expect(expired.locator("td").nth(3)).to_have_text(TIMESTAMP)
+    expect(expired.locator("td").nth(3)).to_have_text(timestamp)
+    if revision == "head":
+        expect(expired.locator("td").nth(3)).to_have_text("2020-09-13 12:26")
     expect(expired.locator("td").nth(5)).to_have_text(translate("DeviceTokenNever"))
     revoked = by_name["Old operator token"]
     expect(revoked.locator("td").nth(3)).to_have_text(translate("DeviceTokenNever"))
@@ -222,10 +248,10 @@ def check_tokens(page, translate, revision, label, output, report):
         ])
         expect(expired.locator(".el-tag").last).to_have_text(translate("DeviceTokenExpired"))
         expect(revoked.locator(".el-tag").last).to_have_text(translate("DeviceTokenRevoked"))
-        # Only a live token offers the revoke action.
-        expect(active.locator("button")).to_have_count(1)
-        expect(expired.locator("button")).to_have_count(1)
-        expect(revoked.locator("button")).to_have_count(0)
+        # Only row actions count here; date disclosures are separate controls.
+        expect(active.locator(".row-actions button")).to_have_count(1)
+        expect(expired.locator(".row-actions button")).to_have_count(1)
+        expect(revoked.locator(".row-actions button")).to_have_count(0)
 
 
 def check_context(browser, width, height, lang, theme, revision, output, report):
