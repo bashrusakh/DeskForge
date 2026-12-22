@@ -38,7 +38,7 @@ test('a contradictory presence partition is not shown as a total', () => {
   assert.equal(missing.total_peers, 2)
 })
 
-test('refresh failure preserves last successful receipt time, then recovery updates it', async () => {
+test('refresh failure preserves last successful receipt instant, then recovery updates it', async () => {
   const state = { data: {}, loading: false, error: false, receivedAt: null }
   let now = Date.parse('2026-01-10T09:00:00Z')
   let fail = false
@@ -47,17 +47,19 @@ test('refresh failure preserves last successful receipt time, then recovery upda
     return { code: 0, data: stats }
   }, readDashboardStats, () => now)
   assert.equal(await load(), true)
-  assert.equal(state.receivedAt, '2026-01-10 09:00:00')
+  assert.equal(state.receivedAt, now)
+  assert.equal(typeof state.receivedAt, 'number')
+  const receivedBefore = state.receivedAt
   now += 60000
   fail = true
   assert.equal(await load(), false)
   assert.equal(state.error, true)
   assert.deepEqual(state.data, stats)
-  assert.equal(state.receivedAt, '2026-01-10 09:00:00')
+  assert.equal(state.receivedAt, receivedBefore)
   fail = false
   assert.equal(await load(), true)
   assert.equal(state.error, false)
-  assert.equal(state.receivedAt, '2026-01-10 09:01:00')
+  assert.equal(state.receivedAt, now)
 })
 
 test('metrics and activity refresh independently with no overlapping calls', async () => {
@@ -82,6 +84,14 @@ test('duplicate history rows are rejected', () => {
   assert.throws(() => readDashboardLogs({ code: 0, data: { total: 2, list: [{ id: 1 }, { id: 1 }] } }))
 })
 
+test('snapshot receipt stores a raw instant, not a browser-formatted string', async () => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('../src/utils/dashboardSnapshots.mjs', import.meta.url), 'utf8')
+  assert.doesNotMatch(source, /toISOString|new Date\(|Intl\.DateTimeFormat|UTC/)
+  assert.match(source, /const receivedAt = Number\(now\(\)\)/)
+  assert.match(source, /state\.receivedAt = receivedAt/)
+})
+
 test('the dashboard shows the server presence snapshot alongside its tiles', async () => {
   const { readFileSync } = await import('node:fs')
   const view = readFileSync(new URL('../src/views/index/index.vue', import.meta.url), 'utf8')
@@ -89,4 +99,7 @@ test('the dashboard shows the server presence snapshot alongside its tiles', asy
   // and the snapshot instant it was computed from, never a client-side guess.
   assert.match(view, /stats\.unknown_peers \?\? '—'/)
   assert.match(view, /DashboardPresenceSnapshotAt/)
+  assert.match(view, /presenceSnapshotShort/)
+  assert.match(view, /presenceSnapshotFull/)
+  assert.doesNotMatch(view, /peerInstant|toISOString|Intl\.DateTimeFormat|toLocaleString|UTC/)
 })

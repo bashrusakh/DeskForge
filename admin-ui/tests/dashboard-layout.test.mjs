@@ -43,7 +43,11 @@ test('dashboard KPI strip keeps online/total context and snapshot controls', () 
   assert.doesNotMatch(dashboard, /online_ids|registered_ids|HBBSOnlineIDs|HBBSRegisteredIDs|APIOnlineDevices|APIDevices/)
   assert.match(dashboard, /\{\{\s*stats\.online_peers \?\? '—'\s*\}\}\s*\/\s*\{\{\s*stats\.total_peers \?\? '—'\s*\}\}/)
   assert.match(dashboard, /\{\{\s*stats\.offline_peers \?\? '—'\s*\}\}\s*\/\s*\{\{\s*stats\.unknown_peers \?\? '—'\s*\}\}/)
-  assert.match(dashboard, /presenceSnapshotAt \? T\('DashboardPresenceSnapshotAt', \{ time: presenceSnapshotAt \}\) : T\('DashboardPresenceSnapshotUnavailable'\)/)
+  assert.match(dashboard, /<template v-if="presenceSnapshotAt">/)
+  assert.match(dashboard, /presenceSnapshotShort && presenceSnapshotFull/)
+  assert.match(dashboard, /T\('DashboardPresenceSnapshotAt', \{ time: presenceSnapshotShort \}\)/)
+  assert.match(dashboard, /T\('DashboardPresenceSnapshotAt', \{ time: presenceSnapshotFull \}\)/)
+  assert.match(dashboard, /DashboardPresenceSnapshotUnavailable/)
   for (const key of [
     'DeviceOnline', 'DashboardTotalDevices', 'DeviceOffline', 'DashboardUnknown',
     'TotalUsers', 'TotalGroups', 'RecentLogins', 'TotalLogins',
@@ -52,8 +56,10 @@ test('dashboard KPI strip keeps online/total context and snapshot controls', () 
   }
   assert.match(dashboard, /:aria-label="T\('Refresh'\) \+ ' — ' \+ T\('DashboardOverview'\)"/)
   assert.match(dashboard, /:aria-label="T\('Refresh'\) \+ ' — ' \+ T\('LoginHistory'\)"/)
-  assert.equal(count(dashboard, /T\('DashboardReceivedAt', \{ time: statsSnapshot\.receivedAt \|\| '—' \}\)/g), 1)
-  assert.equal(count(dashboard, /T\('DashboardReceivedAt', \{ time: logsSnapshot\.receivedAt \|\| '—' \}\)/g), 1)
+  for (const prefix of ['stats', 'logs']) {
+    assert.match(dashboard, new RegExp(`T\\('DashboardReceivedAt', \\{ time: ${prefix}ReceivedShort \\}\\)`), prefix)
+    assert.match(dashboard, new RegExp(`T\\('DashboardReceivedAt', \\{ time: ${prefix}ReceivedFull \\}\\)`), prefix)
+  }
   for (const key of ['DashboardRefreshFailedPrevious', 'FailedToLoad', 'DashboardLoading']) {
     assert.match(dashboard, new RegExp(`'${key}'`), key)
   }
@@ -100,7 +106,7 @@ test('health bar stays at the top and shares a single polling owner with relay a
   const login = dashboard.slice(dashboard.indexOf('<el-card shadow="never" class="login-card">'))
   for (const key of ['LoginHistory', 'DashboardViewHistory', 'DashboardNoActivity']) assert.match(login, new RegExp(key))
   assert.match(login, /class="activity-list"/)
-  assert.match(login, /log\.created_at \|\| '—'/)
+  assert.match(login, /<span class="activity-time"><server-date v-bind="activityDateProps\(log\)" \/><\/span>/)
   assert.match(login, /:aria-label="T\('Refresh'\) \+ ' — ' \+ T\('LoginHistory'\)"/)
 })
 
