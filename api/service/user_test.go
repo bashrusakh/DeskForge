@@ -343,9 +343,8 @@ func TestDeleteUserRemovesPendingMFA(t *testing.T) {
 	DB = db
 	us := &UserService{}
 	AllService = &Service{UserService: us, PeerService: &PeerService{}}
-	admin, ordinary := true, false
-	owner := &model.User{Username: "admin", IsAdmin: &admin}
-	target := &model.User{Username: "target", IsAdmin: &ordinary}
+	owner := &model.User{Username: "admin", Role: model.RoleAdmin}
+	target := &model.User{Username: "target", Role: model.RoleSelfService}
 	for _, u := range []*model.User{owner, target} {
 		if err := db.Create(u).Error; err != nil {
 			t.Fatal(err)

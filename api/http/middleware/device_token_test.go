@@ -312,8 +312,7 @@ func TestUserSessionMiddlewaresRejectDeviceToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create device token: %v", err)
 	}
-	isAdmin := true
-	admin := &model.User{Username: "admin", Status: model.COMMON_STATUS_ENABLE, IsAdmin: &isAdmin}
+	admin := &model.User{Username: "admin", Status: model.COMMON_STATUS_ENABLE, Role: model.RoleAdmin}
 	if err := db.Create(admin).Error; err != nil {
 		t.Fatalf("create admin: %v", err)
 	}

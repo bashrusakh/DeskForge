@@ -1090,18 +1090,29 @@ test('company_name server error renders inline with its own localized message', 
 
 test('server still rejects/accepts the #69 IPv6 and URL cases (Go authority)', () => {
   const service = readFileSync(new URL('../../api/service/custom_build_spec.go', import.meta.url), 'utf8')
+  const endpointService = readFileSync(new URL('../../api/service/endpoint.go', import.meta.url), 'utf8')
   const goFunction = (source, name) => {
     const match = source.match(new RegExp(`func ${name}\\([^]*?\\n\\}`))
     assert.ok(match, `missing Go function ${name}`)
     return match[0]
   }
+  const goErrorVar = (source, name) => {
+    const match = source.match(new RegExp(`\\b${name}\\s*=\\s*errors\\.New\\([^)]*\\)`))
+    assert.ok(match, `missing Go error var ${name}`)
+    return `var ${match[0]}`
+  }
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'deskforge-validator-'))
   try {
     writeFileSync(join(dir, 'main.go'), `package main
-import ("encoding/json"; "fmt"; "net"; "net/url"; "strconv"; "strings"; "os")
+import ("encoding/json"; "errors"; "fmt"; "net"; "net/netip"; "net/url"; "strconv"; "strings"; "unicode"; "os")
 ${goFunction(service, 'validateEndpoint')}
 ${goFunction(service, 'validateHost')}
 ${goFunction(service, 'validateAPIURL')}
+${goFunction(endpointService, 'validateEndpointAddress')}
+${goFunction(endpointService, 'validateEndpointPort')}
+${goFunction(endpointService, 'matchesNativeIPv6Literal')}
+${goErrorVar(endpointService, 'errEndpointInvalid')}
+${goErrorVar(endpointService, 'errEndpointPort')}
 func main() {
   var input map[string][]string
   if err := json.NewDecoder(os.Stdin).Decode(&input); err != nil { panic(err) }
@@ -1110,9 +1121,11 @@ func main() {
   for _, value := range input["urls"] { output["urls"] = append(output["urls"], validateAPIURL("api_server", value) == nil) }
   _ = fmt.Sprint
   _ = net.ParseIP
+  _ = netip.ParseAddr
   _ = url.Parse
   _ = strconv.Itoa
   _ = strings.TrimSpace
+  _ = unicode.IsSpace
   if err := json.NewEncoder(os.Stdout).Encode(output); err != nil { panic(err) }
 }`)
     const endpoints = ['1:2:3:4:5:6:7::8', '1.2.3.4::1', '1:2:3:4:5:6:1.2.3.4']
@@ -1373,16 +1386,32 @@ test('Host and Relay Local-IP replacement preserves valid custom ports', () => {
   // existing values and their replacements; the Local-IP helper must not turn
   // valid Host/Relay endpoint shapes into invalid values.
   const service = readFileSync(new URL('../../api/service/custom_build_spec.go', import.meta.url), 'utf8')
+  const endpointService = readFileSync(new URL('../../api/service/endpoint.go', import.meta.url), 'utf8')
   const endpoint = service.match(/func validateEndpoint\([^]*?\n\}/)
   const hostValidator = service.match(/func validateHost\([^]*?\n\}/)
+  const endpointAddress = endpointService.match(/func validateEndpointAddress\([^]*?\n\}/)
+  const endpointPort = endpointService.match(/func validateEndpointPort\([^]*?\n\}/)
+  const nativeIPv6Literal = endpointService.match(/func matchesNativeIPv6Literal\([^]*?\n\}/)
+  const endpointInvalid = endpointService.match(/\berrEndpointInvalid\s*=\s*errors\.New\([^)]*\)/)
+  const endpointPortError = endpointService.match(/\berrEndpointPort\s*=\s*errors\.New\([^)]*\)/)
   assert.ok(endpoint, 'actual server endpoint validator must be extracted')
   assert.ok(hostValidator, 'actual server host validator must be extracted')
+  assert.ok(endpointAddress, 'actual server endpoint address validator must be extracted')
+  assert.ok(endpointPort, 'actual server endpoint port validator must be extracted')
+  assert.ok(nativeIPv6Literal, 'actual server native IPv6 literal matcher must be extracted')
+  assert.ok(endpointInvalid, 'actual server invalid-endpoint error must be extracted')
+  assert.ok(endpointPortError, 'actual server invalid-port error must be extracted')
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'deskforge-endpoint-prefill-'))
   try {
     writeFileSync(join(dir, 'main.go'), `package main
-import ("encoding/json"; "fmt"; "net"; "net/url"; "os"; "strconv"; "strings")
+import ("encoding/json"; "errors"; "fmt"; "net"; "net/netip"; "net/url"; "os"; "strconv"; "strings"; "unicode")
 ${endpoint[0]}
 ${hostValidator[0]}
+${endpointAddress[0]}
+${endpointPort[0]}
+${nativeIPv6Literal[0]}
+var ${endpointInvalid[0]}
+var ${endpointPortError[0]}
 type Input struct { Field string; Value string }
 func main() {
   var input []Input
@@ -1392,9 +1421,11 @@ func main() {
   if err := json.NewEncoder(os.Stdout).Encode(output); err != nil { panic(err) }
   _ = fmt.Sprint
   _ = net.ParseIP
+  _ = netip.ParseAddr
   _ = url.Parse
   _ = strconv.Itoa
   _ = strings.TrimSpace
+  _ = unicode.IsSpace
 }`)
     const inputs = cases.flatMap(({ field, original, actual }) => [
       { field, value: original },

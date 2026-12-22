@@ -20,8 +20,7 @@ func TestManagedProductRestartRequiresPendingAuditedFreshAdmin(t *testing.T) {
 	defer sqlDB.Close()
 	sqlDB.SetMaxOpenConns(1)
 	if err := db.AutoMigrate(&model.ProductSetting{}, &model.User{}, &model.UserToken{}, &model.ServerCmdAudit{}); err != nil { t.Fatal(err) }
-	admin := true
-	u := model.User{Username: "admin", IsAdmin: &admin, Status: model.COMMON_STATUS_ENABLE}
+	u := model.User{Username: "admin", Role: model.RoleAdmin, Status: model.COMMON_STATUS_ENABLE}
 	if err := db.Create(&u).Error; err != nil { t.Fatal(err) }
 	now := time.Now()
 	if err := db.Create(&model.UserToken{UserId:u.Id, Token:"fresh", ExpiredAt:now.Add(time.Hour).Unix(), AuthenticatedAt:now.Unix()}).Error; err != nil { t.Fatal(err) }

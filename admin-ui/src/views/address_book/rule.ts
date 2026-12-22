@@ -158,9 +158,9 @@ export function useRepositories (api_type: RuleScope = 'my') {
   const recipientsError = ref(false)
   let recipientGeneration = 0
   const getGroupUsers = async () => {
-    // /user/groupUsers is admin-only; the personal address book uses
-    // /my/groupUsers (BackendUserAuth) so non-admins can still pick
-    // grantees for their own collection rules.
+    // /user/groupUsers is administrator+operator only; the personal address
+    // book uses /my/groupUsers (BackendUserAuth) so non-privileged accounts can
+    // still pick grantees for their own collection rules.
     const generation = ++recipientGeneration
     recipientsLoading.value = true
     recipientsError.value = false

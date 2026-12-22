@@ -32,26 +32,25 @@ func TestAccountAdminInvariant(t *testing.T) {
 	AllService = &Service{UserService: svc, PeerService: &PeerService{}}
 	t.Cleanup(func() { DB, AllService = previousDB, previousServices })
 
-	admin, ordinary := true, false
-	active := &model.User{Username: "active", IsAdmin: &admin, Status: model.COMMON_STATUS_ENABLE}
-	disabled := &model.User{Username: "disabled", IsAdmin: &admin, Status: model.COMMON_STATUS_DISABLED}
+	active := &model.User{Username: "active", Role: model.RoleAdmin, Status: model.COMMON_STATUS_ENABLE}
+	disabled := &model.User{Username: "disabled", Role: model.RoleAdmin, Status: model.COMMON_STATUS_DISABLED}
 	for _, user := range []*model.User{active, disabled} {
 		if err := db.Create(user).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	stale := *active
-	stale.IsAdmin = &ordinary // The stored role, not the caller's stale role, controls deletion.
+	stale.Role = model.RoleSelfService // The stored role, not the caller's stale role, controls deletion.
 	for name, mutate := range map[string]func() error{
 		"disable via full update": func() error {
 			return svc.Update(&model.User{IdModel: active.IdModel, Status: model.COMMON_STATUS_DISABLED})
 		},
 		"demote via full update": func() error {
-			return svc.Update(&model.User{IdModel: active.IdModel, IsAdmin: &ordinary})
+			return svc.Update(&model.User{IdModel: active.IdModel, Role: model.RoleSelfService})
 		},
 		"demote via admin metadata update": func() error {
 			empty := ""
-			return svc.UpdateAdmin(&model.User{IdModel: active.IdModel, IsAdmin: &ordinary}, &empty, &empty, &empty)
+			return svc.UpdateAdmin(&model.User{IdModel: active.IdModel, Role: model.RoleSelfService}, &empty, &empty, &empty)
 		},
 		"disable via status": func() error {
 			return svc.UpdateStatus(active.Id, model.COMMON_STATUS_DISABLED)
@@ -78,21 +77,36 @@ func TestAccountAdminInvariant(t *testing.T) {
 	if err := svc.Update(&model.User{IdModel: active.IdModel, Status: 99}); err == nil {
 		t.Fatal("unknown status accepted")
 	}
+	if err := svc.Update(&model.User{IdModel: active.IdModel, Role: model.Role("owner")}); err == nil {
+		t.Fatal("unknown role accepted")
+	}
 	if err := svc.Update(&model.User{IdModel: model.IdModel{Id: 999999}, Nickname: "missing"}); err == nil {
 		t.Fatal("missing account update reported success")
 	}
 	if err := svc.UpdateStatus(disabled.Id, model.COMMON_STATUS_ENABLE); err != nil {
 		t.Fatal(err)
 	}
-	extra := &model.User{Username: "extra", IsAdmin: &admin, Status: model.COMMON_STATUS_ENABLE}
-	if err := db.Create(extra).Error; err != nil {
+	// A second administrator makes the demotion legitimate. Promoting first is
+	// the explicit recovery path the invariant error asks the operator to take.
+	promoted := &model.User{Username: "promoted", Role: model.RoleSelfService, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(promoted).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Delete(extra, nil); err != nil {
+	empty := ""
+	if err := svc.UpdateAdmin(&model.User{IdModel: promoted.IdModel, Role: model.RoleAdmin}, &empty, &empty, &empty); err != nil {
+		t.Fatalf("promoting another admin failed: %v", err)
+	}
+	if err := svc.UpdateAdmin(&model.User{IdModel: active.IdModel, Role: model.RoleSelfService}, &empty, &empty, &empty); err != nil {
+		t.Fatalf("demoting an admin while others remain failed: %v", err)
+	}
+	if err := svc.UpdateAdmin(&model.User{IdModel: active.IdModel, Role: model.RoleAdmin}, &empty, &empty, &empty); err != nil {
+		t.Fatalf("re-promoting the admin failed: %v", err)
+	}
+	if err := svc.Delete(promoted, nil); err != nil {
 		t.Fatalf("deleting an administrator when others are active failed: %v", err)
 	}
 	var deleted int64
-	if err := db.Model(&model.User{}).Where("id = ?", extra.Id).Count(&deleted).Error; err != nil || deleted != 0 {
+	if err := db.Model(&model.User{}).Where("id = ?", promoted.Id).Count(&deleted).Error; err != nil || deleted != 0 {
 		t.Fatalf("permitted deletion did not remove account: %v", err)
 	}
 	// Both calls would be safe in isolation with two active admins. Only one
@@ -101,7 +115,7 @@ func TestAccountAdminInvariant(t *testing.T) {
 	results := make(chan error, 2)
 	go func() {
 		<-start
-		results <- svc.Update(&model.User{IdModel: active.IdModel, IsAdmin: &ordinary})
+		results <- svc.Update(&model.User{IdModel: active.IdModel, Role: model.RoleSelfService})
 	}()
 	go func() {
 		<-start
@@ -118,7 +132,7 @@ func TestAccountAdminInvariant(t *testing.T) {
 		t.Fatalf("expected exactly one successful mutation, got %d", succeeded)
 	}
 	var count int64
-	if err := db.Model(&model.User{}).Where("is_admin = ? AND status = ?", true, model.COMMON_STATUS_ENABLE).Count(&count).Error; err != nil || count != 1 {
+	if err := db.Model(&model.User{}).Where("role = ? AND status = ?", model.RoleAdmin, model.COMMON_STATUS_ENABLE).Count(&count).Error; err != nil || count != 1 {
 		t.Fatalf("expected one active administrator, got %d (%v)", count, err)
 	}
 }

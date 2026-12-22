@@ -44,12 +44,11 @@
           </div>
         </form-section>
         <form-section :title="T('AccountAccess')">
-          <el-form-item :label="T('AccountRole')" prop="is_admin">
-            <el-radio-group v-model="form.is_admin" :disabled="!canManageAccess">
-              <el-radio :value="false">{{ T('User') }}</el-radio>
-              <el-radio :value="true">{{ T('AccountAdministrator') }}</el-radio>
-            </el-radio-group>
-            <p class="account-help">{{ T(form.is_admin ? 'AccountAdminRoleHelp' : 'AccountUserRoleHelp') }}</p>
+          <el-form-item :label="T('AccountRole')" prop="role">
+            <el-select v-model="form.role" :disabled="!canManageAccess">
+              <el-option v-for="role in ACCOUNT_ROLES" :key="role" :label="T(roleLabelKey(role))" :value="role" />
+            </el-select>
+            <p class="account-help">{{ T(roleHelpKey(form.role)) }}</p>
           </el-form-item>
           <el-form-item :label="T('Group')" prop="group_id">
             <el-select v-model="form.group_id" filterable :loading="groupsLoading" :placeholder="T('AccountChooseGroup')" :disabled="groupsFailed">
@@ -93,6 +92,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/store/user'
 import { T } from '@/utils/i18n'
+import { ACCOUNT_ROLES, roleHelpKey, roleLabelKey } from '@/utils/roles.ts'
 import { ENABLE_STATUS } from '@/utils/common_options'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'

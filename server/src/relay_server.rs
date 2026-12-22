@@ -2051,6 +2051,17 @@ async fn make_pair_(
                     metrics::METRICS.hbbr.rejections_total.inc();
                     return;
                 }
+                // The uuid is the pairing key of an HBBS grant and this is the
+                // grant grammar, so a value it rejects could never pair here.
+                if !rf.uuid.is_empty() && crate::command_line::parse_relay_uuid(&rf.uuid).is_err() {
+                    log::warn!(
+                        "Relay request from {} rejected: invalid relay uuid ({} bytes)",
+                        addr,
+                        rf.uuid.len()
+                    );
+                    metrics::METRICS.hbbr.rejections_total.inc();
+                    return;
+                }
                 if !rf.uuid.is_empty() {
                     // The controlled client connects right after sending its
                     // relay decision, without waiting for HBBS, so this first
@@ -4733,6 +4744,46 @@ mod tests {
         assert_eq!(handshakes.available_permits(), 2);
         assert_eq!(sessions.available_permits(), 2);
         assert!(!PEERS.lock().await.contains_key(&uuid));
+    }
+
+    #[tokio::test]
+    async fn invalid_relay_uuid_is_rejected_before_reserving() {
+        let slots = Arc::new(Semaphore::new(2));
+        let handshakes = Arc::new(Semaphore::new(2));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let limiter = Limiter::new(1024. * 1024. * 1024.);
+        // A space can never appear in an HBBS relay grant, so this leg could
+        // never pair: it must not reserve permits or wait for a grant.
+        let uuid = format!("bad uuid {}", uuid::Uuid::new_v4());
+        let mut request = RendezvousMessage::new();
+        request.set_request_relay(RequestRelay {
+            uuid: uuid.clone(),
+            ..Default::default()
+        });
+
+        let mut tcp = FramedStream::from(TcpStream::connect(addr).await.unwrap(), addr);
+        let (socket, peer_addr) = listener.accept().await.unwrap();
+        let task = tokio::spawn(make_pair(
+            WsStream::Tcp(socket),
+            peer_addr,
+            "",
+            limiter,
+            false,
+            handshake(&handshakes),
+            slots.clone(),
+            Default::default(),
+            Arc::new(Admission::new(AdmissionLimits::default())),
+            admission_ip(),
+        ));
+        tcp.send(&request).await.unwrap();
+        // Give the leg time to parse the request and, before the fix, reserve
+        // its session permits and start waiting.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(slots.available_permits(), 2);
+        assert!(!PEERS.lock().await.contains_key(&uuid));
+        // Before the fix the leg waits GRANT_WAIT for a grant it can never use.
+        timeout(1000, task).await.unwrap().unwrap().unwrap();
     }
 
     fn limiter() -> Limiter {

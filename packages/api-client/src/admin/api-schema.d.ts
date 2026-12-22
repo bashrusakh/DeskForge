@@ -213,7 +213,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Admin-only batch creation of address-book entries from existing peers. */
+        /** @description Batch creation of address-book entries from existing peers for administrators and operators. */
         post: operations["AdminAddressBookBatchCreateFromPeers"];
         delete?: never;
         options?: never;
@@ -1696,7 +1696,7 @@ export interface paths {
         };
         /**
          * Get protection and server metrics
-         * @description Admin-only observability snapshot: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.
+         * @description Privileged observability snapshot for administrators, operators and auditors: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.
          */
         get: operations["AdminMetrics"];
         put?: never;
@@ -2729,7 +2729,7 @@ export interface paths {
         };
         /**
          * List server-observed audit events
-         * @description Admin-only history of actions a trusted server process performed, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is the only retention mechanism; there is no personal list or export.
+         * @description History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only and is the only retention mechanism; there is no personal list or export.
          */
         get: operations["AdminServerAuditList"];
         put?: never;
@@ -3075,7 +3075,7 @@ export interface paths {
         put?: never;
         /**
          * List users grouped by group
-         * @description Admin-only group and user picker data.
+         * @description Group and user picker data for administrators and operators.
          */
         post: operations["AdminUserGroupUsers"];
         delete?: never;
@@ -3297,10 +3297,11 @@ export interface components {
             email?: string;
             group_id: number;
             id?: number;
-            is_admin?: boolean;
             nickname?: string;
             password?: string;
             remark?: string;
+            /** @enum {unknown} */
+            role?: "admin" | "operator" | "auditor" | "self-service";
             status: components["schemas"]["model.StatusCode"];
             username: string;
         };
@@ -3378,6 +3379,7 @@ export interface components {
             has_local_password?: boolean;
             id?: number;
             nickname?: string;
+            role?: components["schemas"]["model.Role"];
             route_names?: string[];
             token?: string;
             username?: string;
@@ -3391,6 +3393,7 @@ export interface components {
             id?: number;
             mfa_required?: boolean;
             nickname?: string;
+            role?: components["schemas"]["model.Role"];
             route_names?: string[];
             token?: string;
             username?: string;
@@ -3424,6 +3427,7 @@ export interface components {
             id?: number;
             nickname?: string;
             recovery_codes?: string[];
+            role?: components["schemas"]["model.Role"];
             route_names?: string[];
             token?: string;
             username?: string;
@@ -3589,9 +3593,10 @@ export interface components {
             email?: string;
             group_id: number;
             id?: number;
-            is_admin?: boolean;
             nickname?: string;
             remark?: string;
+            /** @enum {unknown} */
+            role?: "admin" | "operator" | "auditor" | "self-service";
             status: components["schemas"]["model.StatusCode"];
             username: string;
         };
@@ -4107,6 +4112,8 @@ export interface components {
             snapshot_at?: number;
             total?: number;
         };
+        /** @enum {string} */
+        "model.Role": "admin" | "operator" | "auditor" | "self-service";
         "model.ServerAudit": {
             /** @description Action is the server operation, for example peer_delete. */
             action?: string;
@@ -4219,9 +4226,9 @@ export interface components {
             email?: string;
             group_id?: number;
             id?: number;
-            is_admin?: boolean;
             nickname?: string;
             remark?: string;
+            role?: components["schemas"]["model.Role"];
             status?: components["schemas"]["model.StatusCode"];
             updated_at?: string;
             username?: string;

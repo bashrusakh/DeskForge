@@ -58,7 +58,7 @@
           <span v-else> - </span>
         </template>
         <template #role="{ row }">
-          <span>{{ row.is_admin ? T('AccountAdministrator') : T('User') }}</span>
+          <span>{{ T(roleLabelKey(row.role)) }}</span>
         </template>
         <template #status="{ row }">
           <el-tag :type="row.status === ENABLE_STATUS ? 'success' : 'info'">
@@ -99,6 +99,7 @@
 <script setup lang="ts">
   import { useRepositories, useDel, useToEditOrAdd, useChangePwd } from '@/views/user/composables'
   import { T } from '@/utils/i18n'
+  import { roleLabelKey } from '@/utils/roles.ts'
   import { DISABLE_STATUS, ENABLE_STATUS } from '@/utils/common_options'
   import { userUpdateStatus as updateStatus } from '@/api/client'
   import { ElMessage, ElMessageBox } from 'element-plus'

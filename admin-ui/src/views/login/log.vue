@@ -16,7 +16,7 @@
       </filter-bar>
       <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled }">
-          <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
+          <el-button type="danger" :disabled="!canDelete || disabled || listRes.loading" @click="toBatchDelete">
             {{ T('DeleteSelected') }}
           </el-button>
         </template>
@@ -80,6 +80,12 @@ import { historyRangeField } from '@/utils/historyRange'
   import DataTable from '@/components/ui/DataTable.vue'
   import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
+import { useUserStore } from '@/store/user'
+import { isAdminRole } from '@/utils/roles.ts'
+
+  const userStore = useUserStore()
+  // Deleting login history is administrator-only; auditors keep the read-only list.
+  const canDelete = computed(() => isAdminRole(userStore.role))
 
   const { allUsers, getAllUsers } = loadAllUsers()
   getAllUsers()

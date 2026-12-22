@@ -254,8 +254,8 @@ export const userLogout = () =>
 export const currentUser = () =>
   adminRequest(signal => adminApi.GET('/admin/user/current', { signal }))
 
-export const userList = (query: UserListQuery) =>
-  adminRequest(signal => adminApi.GET('/admin/user/list', { params: { query }, signal }))
+export const userList = (query: UserListQuery, options: AdminRequestOptions = {}) =>
+  adminRequest(signal => adminApi.GET('/admin/user/list', { params: { query }, signal }), options)
 
 export const userDetail = (id: number) =>
   adminRequest(signal => adminApi.GET('/admin/user/detail/{id}', { params: { path: { id } }, signal }))
@@ -377,8 +377,8 @@ type TagListQuery = NonNullable<operations['AdminTagList']['parameters']['query'
 type MyTagListQuery = NonNullable<operations['AdminMyTagList']['parameters']['query']>
 type TagFormBody = operations['AdminTagCreate']['requestBody']['content']['application/json']
 
-export const peerList = (query: PeerListQuery) =>
-  adminRequest(signal => adminApi.GET('/admin/peer/list', { params: { query }, signal }))
+export const peerList = (query: PeerListQuery, options: AdminRequestOptions = {}) =>
+  adminRequest(signal => adminApi.GET('/admin/peer/list', { params: { query }, signal }), options)
 
 export const peerDetail = (id: number) =>
   adminRequest(signal => adminApi.GET('/admin/peer/detail/{id}', { params: { path: { id } }, signal }))
@@ -404,8 +404,8 @@ export const peerImport = (body: PeerImportBody) =>
 export const peerSimpleData = (body: PeerSimpleDataBody) =>
   adminRequest(signal => adminApi.POST('/admin/peer/simpleData', { body, signal }))
 
-export const myPeerList = (query: MyPeerListQuery) =>
-  adminRequest(signal => adminApi.GET('/admin/my/peer/list', { params: { query }, signal }))
+export const myPeerList = (query: MyPeerListQuery, options: AdminRequestOptions = {}) =>
+  adminRequest(signal => adminApi.GET('/admin/my/peer/list', { params: { query }, signal }), options)
 
 export const myPeerRemove = (body: PeerFormBody) =>
   adminRequest(signal => adminApi.POST('/admin/my/peer/delete', { body, signal }))

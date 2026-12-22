@@ -9,6 +9,7 @@ import { isValidAccountPassword, buildCreateAccountPayload } from './accountActi
 import { accountFormSnapshot, userListRouteQuery } from './accountFormContext.ts'
 
 type AccountStatus = Parameters<typeof update>[0]['status']
+type AccountRole = NonNullable<Parameters<typeof update>[0]['role']>
 
 export interface AccountFormState extends Record<string, unknown> {
   id?: number
@@ -18,7 +19,7 @@ export interface AccountFormState extends Record<string, unknown> {
   nickname: string
   remark: string
   group_id: number | null
-  is_admin: boolean
+  role: AccountRole
   status: AccountStatus
   password: string
   confirmPassword: string
@@ -32,7 +33,7 @@ export interface GroupOption {
 
 const defaultForm = (): AccountFormState => ({
   username: '', email: '', nickname: '', remark: '',
-  group_id: null, is_admin: false, status: ENABLE_STATUS,
+  group_id: null, role: 'self-service', status: ENABLE_STATUS,
   password: '', confirmPassword: '', withoutLocalPassword: false,
 })
 
@@ -62,7 +63,7 @@ export function useGetDetail (id: number) {
         nickname: res.data.nickname ?? '',
         remark: res.data.remark ?? '',
         group_id: res.data.group_id ?? null,
-        is_admin: !!res.data.is_admin,
+        role: res.data.role || 'self-service',
         status: res.data.status === ENABLE_STATUS ? ENABLE_STATUS : DISABLE_STATUS,
       }
       markClean()
@@ -160,7 +161,7 @@ export function useSubmit (
       nickname: form.nickname,
       remark: form.remark,
       group_id: form.group_id,
-      is_admin: form.is_admin,
+      role: form.role,
       status: form.status,
     }
   }

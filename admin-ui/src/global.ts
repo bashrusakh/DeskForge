@@ -15,7 +15,8 @@ export interface AllUsers {
 export function loadAllUsers (): AllUsers {
   const allUsers = ref<UserSummary[]>([])
   const getAllUsers = async (): Promise<void> => {
-    const res = await fetchUsers({ page_size: 9999 }).catch(() => null)
+    // Directory labels are background decoration; a denied read must not end the session.
+    const res = await fetchUsers({ page_size: 9999 }, { skipAuthRedirect: true, skipErrorMessage: true }).catch(() => null)
     if (res) {
       // The API model marks these fields optional, but every listed user has
       // an identity and the selectors require one.

@@ -204,6 +204,13 @@ func (us *UserService) CheckUserEnable(u *model.User) bool {
 
 // Create
 func (us *UserService) Create(u *model.User) error {
+	// An omitted role is the least privileged account; an explicit unknown
+	// role is rejected instead of being silently stored.
+	if u.Role == "" {
+		u.Role = model.RoleSelfService
+	} else if !u.Role.Valid() {
+		return errors.New("InvalidRole")
+	}
 	// The initial username should be formatted, and the username should be unique
 	if us.IsUsernameExists(u.Username) {
 		return errors.New("UsernameExists")
@@ -247,7 +254,7 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 		if err != nil {
 			return err
 		}
-		if err := us.checkAdminTransition(current, counts, false, current.Status); err != nil {
+		if err := us.checkRoleTransition(current, counts, model.RoleSelfService, current.Status); err != nil {
 			return err
 		}
 		// A verified assignment is authoritative: never clear it silently.
@@ -366,12 +373,12 @@ func (us *UserService) UpdateAdmin(u *model.User, email, nickname, remark *strin
 			Nickname *string
 			Avatar   string
 			GroupId  uint
-			IsAdmin  *bool
+			Role     model.Role
 			Status   model.StatusCode
 			Remark   *string
 		}{
 			Username: u.Username, Email: email, Nickname: nickname,
-			Avatar: u.Avatar, GroupId: u.GroupId, IsAdmin: u.IsAdmin,
+			Avatar: u.Avatar, GroupId: u.GroupId, Role: u.Role,
 			Status: u.Status, Remark: remark,
 		}
 		return tx.Model(current).Updates(changes).Error
@@ -383,24 +390,27 @@ func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid account")
 	}
-	// A zero status or nil role is omitted by the existing struct-update
-	// contract. Validate explicit status values without changing that contract.
+	// A zero status or empty role is omitted by the existing struct-update
+	// contract. Validate explicit values without changing that contract.
 	if u.Status != 0 && u.Status != model.COMMON_STATUS_ENABLE && u.Status != model.COMMON_STATUS_DISABLED {
 		return errors.New("invalid account status")
+	}
+	if u.Role != "" && !u.Role.Valid() {
+		return errors.New("invalid account role")
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		current, counts, err := us.lockAccountMutation(tx, u.Id)
 		if err != nil {
 			return err
 		}
-		nextAdmin, nextStatus := us.IsAdmin(current), current.Status
-		if u.IsAdmin != nil {
-			nextAdmin = *u.IsAdmin
+		nextRole, nextStatus := us.Role(current), current.Status
+		if u.Role != "" {
+			nextRole = u.Role
 		}
 		if u.Status != 0 {
 			nextStatus = u.Status
 		}
-		if err := us.checkAdminTransition(current, counts, nextAdmin, nextStatus); err != nil {
+		if err := us.checkRoleTransition(current, counts, nextRole, nextStatus); err != nil {
 			return err
 		}
 		return write(tx, current)
@@ -418,7 +428,7 @@ func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
 		if err != nil {
 			return err
 		}
-		if err := us.checkAdminTransition(current, counts, us.IsAdmin(current), status); err != nil {
+		if err := us.checkRoleTransition(current, counts, us.Role(current), status); err != nil {
 			return err
 		}
 		return tx.Model(current).Update("status", status).Error
@@ -471,17 +481,39 @@ func (us *UserService) ChangeCurrentPassword(u *model.User, token, password stri
 	})
 }
 
-// IsAdmin
+// Role returns the effective role of u. A missing account, an empty stored
+// value or an unknown legacy value is the least privileged role, never admin.
+func (us *UserService) Role(u *model.User) model.Role {
+	if u == nil || !u.Role.Valid() {
+		return model.RoleSelfService
+	}
+	return u.Role
+}
+
+// IsAdmin keeps its native-client, ACL and legacy call-site meaning:
+// administrator privilege is exactly the admin role.
 func (us *UserService) IsAdmin(u *model.User) bool {
-	return u != nil && u.IsAdmin != nil && *u.IsAdmin
+	return us.Role(u) == model.RoleAdmin
+}
+
+// HasRole reports whether u's effective role is one of roles. A missing
+// account matches nothing, not even the self-service fallback.
+func (us *UserService) HasRole(u *model.User, roles ...model.Role) bool {
+	if u == nil {
+		return false
+	}
+	role := us.Role(u)
+	for _, candidate := range roles {
+		if role == candidate {
+			return true
+		}
+	}
+	return false
 }
 
 // RouteNames
 func (us *UserService) RouteNames(u *model.User) []string {
-	if us.IsAdmin(u) {
-		return model.AdminRouteNames
-	}
-	return model.UserRouteNames
+	return model.RouteNamesForRole(us.Role(u))
 }
 
 // GroupUsersForShare returns the minimum directory data needed by the
@@ -727,7 +759,7 @@ func (us *UserService) lockAccountMutation(tx *gorm.DB, id uint) (*model.User, a
 	var admins []model.User
 	var counts adminCounts
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("is_admin = ?", true).Order("id ASC").Find(&admins).Error; err != nil {
+		Where("role = ?", model.RoleAdmin).Order("id ASC").Find(&admins).Error; err != nil {
 		return nil, counts, err
 	}
 	counts.total = len(admins)
@@ -743,10 +775,14 @@ func (us *UserService) lockAccountMutation(tx *gorm.DB, id uint) (*model.User, a
 	return &current, counts, nil
 }
 
-func (us *UserService) checkAdminTransition(current *model.User, counts adminCounts, nextAdmin bool, nextStatus model.StatusCode) error {
+// checkRoleTransition keeps at least one administrator able to administer the
+// deployment. The stored role, not a caller's stale snapshot, decides whether
+// the target is an admin; nextRole is the role it would have after the write.
+func (us *UserService) checkRoleTransition(current *model.User, counts adminCounts, nextRole model.Role, nextStatus model.StatusCode) error {
 	if !us.IsAdmin(current) {
 		return nil
 	}
+	nextAdmin := nextRole.IsAdmin()
 	if current.Status == model.COMMON_STATUS_ENABLE &&
 		(!nextAdmin || nextStatus != model.COMMON_STATUS_ENABLE) && counts.active <= 1 {
 		return errors.New("The last active admin user cannot be disabled, demoted or deleted")

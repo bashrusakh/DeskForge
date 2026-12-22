@@ -72,7 +72,7 @@
     <div v-else class="top-connections-empty">
       {{ T('DashboardNoConnections') }}
     </div>
-    <template #footer>
+    <template #footer v-if="canAccess('ServerCmd')">
       <div class="card-footer">
         <router-link to="/admin/server/cmd" class="btn-link">{{ T('DashboardRelayControls') }}</router-link>
       </div>
@@ -84,6 +84,8 @@
 import { defineComponent, toRefs, type PropType } from 'vue'
 import { T } from '@/utils/i18n'
 import { knownNumber } from '@/utils/dashboardState'
+import { useUserStore } from '@/store/user'
+import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes.ts'
 
 interface RelayUsage {
   ip: string
@@ -109,6 +111,9 @@ export default defineComponent({
   name: 'RelayActivity',
   props: { health: { type: Object as PropType<RelayHealth>, required: true } },
   setup (props) {
+    const userStore = useUserStore()
+    // Server-projected route grants, not a second role matrix.
+    const canAccess = (name: string) => canAccessRoute(userStore.route_names, name)
     const fmtDuration = (seconds: number) => {
       if (knownNumber(seconds) === null) return '—'
       if (seconds < 60) return T('DashboardSeconds', { seconds })
@@ -151,7 +156,7 @@ export default defineComponent({
 
     return {
       ...toRefs(props.health),
-      fmtDuration, fmtTotal, fmtSpeed, fmtMbps, fmtKbps, bwPct, T,
+      fmtDuration, fmtTotal, fmtSpeed, fmtMbps, fmtKbps, bwPct, canAccess, T,
     }
   },
 })

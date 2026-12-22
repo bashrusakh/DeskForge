@@ -20,12 +20,13 @@ import { useUserStore } from '@/store/user'
 import { T } from '@/utils/i18n'
 import { userMfaStatus } from '@/api/client'
 import type { Schema } from '@/types/api'
+import { isAdminRole } from '@/utils/roles.ts'
 
 type MfaStatus = Schema<'admin.MFAStatusPayload'>
 
 const user = useUserStore()
-// The API returns the wildcard route grant only to administrator accounts.
-const adminId = computed(() => user.route_names.includes('*') ? user.id : 0)
+// The mandatory-MFA policy is scoped to the administrator role.
+const adminId = computed(() => isAdminRole(user.role) ? user.id : 0)
 const status = ref<MfaStatus | null>(null)
 const loadError = ref(false)
 const retry = ref(0)

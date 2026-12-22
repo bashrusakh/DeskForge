@@ -12,7 +12,7 @@ import { toDecodePath } from "./decode-path";
 import type { NativeFrame, YuvFrame } from "./frame-sink";
 import { QualityMonitor } from "./quality-monitor";
 import { decompress, mapKey, sleep } from "./common";
-import { getPeers, setPeer } from "./peers-store";
+import { setPeer } from "./peers-store";
 import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from "./peer-options";
 import { qualityProfile } from "./quality-profile";
 import { acceptsDisplayFrame } from "./display-protocol";
@@ -30,7 +30,6 @@ import {
   type WebRtcOffer,
 } from "./webrtc-connect";
 import { formatTransportRoute, type TransportRoute } from "./transport-route";
-import { MAX_RECONNECT_ATTEMPTS, ReconnectBudget, reconnectDelay } from "./reconnect-budget";
 
 // What one racing transport hands to the session once selected.
 type SelectedLeg =
@@ -64,11 +63,45 @@ const SCHEMA=location.protocol=="https:"?"wss://":"ws://";
 type SessionTransport = Pick<Websock, "next" | "sendMessage" | "close">;
 const RS_PK = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
 
+// Session-scoped state shared by every transport attempt of one connection
+// cycle. The cycle owns it; an attempt only reads or updates it through this
+// reference, so a retry keeps the password, guest identity and security floor
+// without reusing the attempt object itself.
+export interface ConnectionContext {
+  readonly id: string;
+  readonly options: any;
+  readonly sink: SessionSink;
+  // Unsaved password hash: kept across attempts, cleared on a wrong password.
+  password?: Uint8Array;
+  // Guest share identity; its options stay in memory, never in the peer store.
+  guest?: Omit<SharedPeer, "credential">;
+  // Share credential consumed by the first hash challenge of the cycle.
+  pendingShareCredential?: ShareCredential;
+  // Authentication floor: set once a leg authenticated, never lowered.
+  secure: boolean;
+  // A PeerInfo was delivered in this cycle, so the session was established.
+  established: boolean;
+}
+
+// Cycle callbacks. An attempt never schedules its own successor; it reports
+// the failure and the cycle decides.
+export interface ConnectionHooks {
+  // True means this failure becomes a bounded retry: the attempt ends without
+  // showing the error dialog and the cycle settles it after the attempt ends.
+  retry?(error: unknown): boolean;
+  // A PeerInfo was delivered; the cycle's retry sequence is settled.
+  established?(): void;
+}
+
+// One text for both the attempt's dialog and the cycle's exhausted report.
+export function failureText(error: unknown): string {
+  const reason = error as { type?: unknown } | undefined;
+  return reason?.type == "close" ? "Reset by the peer" : String(error);
+}
+
 export default class Connection {
   _ws: SessionTransport | undefined;
-  _id: string;
   _hash: message.Hash | undefined;
-  _sink: SessionSink;
   _peerInfo: message.PeerInfo | undefined;
   _firstFrame: Boolean | undefined;
   _videoDecoder: any;
@@ -90,42 +123,26 @@ export default class Connection {
   private _presentationSource = "";
   private _presentationRevision = 0;
   _lastRefreshMs: number;
-  _password: Uint8Array | undefined;
-  private readonly guest?: Omit<SharedPeer, "credential">;
-  private pendingShareCredential?: ShareCredential;
-  _options: any;
   _videoTestSpeed: number[];
   private _quality = new QualityMonitor();
   _closed: boolean;
   _attempt: number;
+  private _started = false;
   private sessionAttempt?: number;
   // Cancels both legs of an in-flight direct/relay race on close().
   private cancelRace?: () => void;
   // The offer peer until a direct attempt adopts it; close() must release it
   // even while the rendezvous response is still pending.
   private offerPeer?: WebRtcOffer;
-  // A bounded reconnect cycle after an established session loses its
-  // transport. Every retry is a new attempt (start), never a migration of the
-  // retired one.
-  private reconnectBudget = new ReconnectBudget();
-  private reconnectActive = false;
-  // Set by a failed attempt that should become a bounded retry; close()
-  // consumes it after tearing that attempt down.
-  private reconnectWanted: { error: unknown } | undefined;
-  // This Connection has authenticated a session at least once: a later leg
-  // must not select a non-secure relay after that.
-  private sessionSecure = false;
+  // Session state belongs to the cycle; this attempt holds the shared
+  // reference, never a copy of the fields.
+  private readonly context: ConnectionContext;
+  private readonly hooks: ConnectionHooks;
   //_cursors: { [name: number]: any };
 
-  constructor(sink: SessionSink, share?: SharedPeer) {
-    this._sink = sink;
-    if (share) {
-      const { credential, ...guest } = share;
-      this.guest = guest;
-      this.pendingShareCredential = credential;
-      this._options = { ...guest.peer };
-    }
-    this._id = "";
+  constructor(context: ConnectionContext, hooks: ConnectionHooks = {}) {
+    this.context = context;
+    this.hooks = hooks;
     this._probedDecoding = null;
     this._deadCodecs = new Set();
     this._usedCodecs = new Set();
@@ -143,40 +160,35 @@ export default class Connection {
     //this._cursors = {};
   }
 
-  async start(id: string) {
-    // Each start (including reconnect) owns its attempt: a pending message
-    // loop from a closed socket must not report into a newer session.
-    if (this._ws) this.close();
+  async start() {
+    // One attempt per instance: a cycle creates a fresh Connection instead of
+    // restarting a closed one.
+    if (this._started || this._closed) throw new Error("Connection already started");
+    this._started = true;
     const attempt = ++this._attempt;
-    this._closed = false;
     this._hash = undefined;
     // The keyframe-refresh rate limit belongs to one attempt: a reconnect
     // must not inherit the previous attempt's throttle window.
     this._lastRefreshMs = 0;
     try {
-      await this._start(id, attempt);
+      await this._start(attempt);
     } catch (e: any) {
       // User close() / reconnect: the pending open()/next() rejects with the
       // socket status. That is not a peer error, so no dialog and no phase
       // flip. A genuine remote close keeps the original reporting.
       if (!this.ownsAttempt(attempt) || this.sessionAttempt === attempt) return;
       // An established session's transport failure gets a bounded retry
-      // instead of the dialog; close() schedules it after this attempt ends.
-      if (this.requestReconnect(e)) return;
+      // instead of the dialog. The cycle owns that decision and schedules the
+      // next attempt after this one ends.
+      if (this.hooks.retry?.(e)) return;
       this.msgbox(
         "error",
         "Connection Error",
-        this.failureText(e)
+        failureText(e)
       );
     } finally {
-      // A refused, failed or completed attempt must release its socket,
-      // but never the socket installed by a newer attempt.
+      // A refused, failed or completed attempt must release its socket.
       if (this.ownsAttempt(attempt) && this.sessionAttempt !== attempt) this.close();
-      // An attempt that ended a reconnect cycle without scheduling its next
-      // retry (e.g. a definitive punch failure) leaves nothing active.
-      if (this.reconnectActive && !this.reconnectBudget.pending && !this._peerInfo) {
-        this.reconnectActive = false;
-      }
     }
   }
 
@@ -185,20 +197,19 @@ export default class Connection {
       (ws === undefined || this._ws === ws);
   }
 
-  async _start(id: string, attempt: number) {
-    if (!this._options) {
-      this._options = getPeers()[id] || {};
-      // A stale temporary credential from an older web client must not bypass a token exchange.
-      if (this._options.tmppwd !== undefined) {
-        delete this._options.tmppwd;
-        setPeer(id, this._options);
-      }
+  async _start(attempt: number) {
+    const context = this.context;
+    // A stale temporary credential from an older web client must not bypass a
+    // token exchange. Guest options are in-memory and never persisted.
+    if (!context.guest && context.options.tmppwd !== undefined) {
+      delete context.options.tmppwd;
+      setPeer(context.id, context.options);
     }
-    if (!this.guest && !this._password) {
+    if (!context.guest && !context.password) {
       const p = this.getOption("password");
       if (p) {
         try {
-          this._password = Uint8Array.from(JSON.parse("[" + p + "]"));
+          context.password = Uint8Array.from(JSON.parse("[" + p + "]"));
         } catch (e) {
           console.error(e);
         }
@@ -213,12 +224,11 @@ export default class Connection {
     this._capabilitiesCurrent = false;
     this._loginSent = false;
     this.loadVideoDecoder();
-    const uri = this.guest?.idServer ? getrUriFromRs(this.guest.idServer) : getDefaultUri();
+    const uri = context.guest?.idServer ? getrUriFromRs(context.guest.idServer) : getDefaultUri();
     const ws = new Websock(uri, true);
     this._ws = ws;
-    this._id = id;
     console.log(
-      new Date() + ": Conntecting to rendezvoous server: " + uri + ", for " + id
+      new Date() + ": Conntecting to rendezvoous server: " + uri + ", for " + context.id
     );
     await ws.open();
     if (!this.ownsAttempt(attempt, ws)) return;
@@ -245,8 +255,8 @@ export default class Connection {
       const conn_type = rendezvous.ConnType.DEFAULT_CONN;
       const nat_type = rendezvous.NatType.SYMMETRIC;
       const punch_hole_request = rendezvous.PunchHoleRequest.fromPartial({
-        id,
-        licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
+        id: context.id,
+        licence_key: (context.guest ? context.guest.key : localStorage.getItem("key")) || undefined,
         conn_type,
         nat_type,
         // A share supplies a device credential, not an account authorization.
@@ -358,7 +368,7 @@ export default class Connection {
       // downgrade to a non-secure relay. Ordinary first connects keep the
       // legacy fallback for older peers; a punch-only recovery requires
       // authentication from the start.
-      if (!secure && (requireSecure || this.sessionSecure)) {
+      if (!secure && (requireSecure || this.context.secure)) {
         throw new WebRtcConnectError("identity", "Relay transport is not authenticated");
       }
       await this.runSession(ws, attempt, secure, false, { transport: "relay" });
@@ -382,7 +392,7 @@ export default class Connection {
     console.log(new Date() + ": Connected to relay server");
     ws.sendRendezvous({
       request_relay: rendezvous.RequestRelay.fromPartial({
-        licence_key: (this.guest ? this.guest.key : localStorage.getItem("key")) || undefined,
+        licence_key: (this.context.guest ? this.context.guest.key : localStorage.getItem("key")) || undefined,
         uuid: rr.uuid,
       }),
     });
@@ -396,7 +406,7 @@ export default class Connection {
 
   private relayUri(rr: rendezvous.RelayResponse): string {
     if (rr.relay_server) return getrUriFromRs(rr.relay_server, true, 2);
-    return this.guest?.idServer ? getrUriFromRs(this.guest.idServer, true) : getDefaultUri(true);
+    return this.context.guest?.idServer ? getrUriFromRs(this.context.guest.idServer, true) : getDefaultUri(true);
   }
 
   // The relay leg of a race: open, request the relay and run the legacy key
@@ -448,13 +458,13 @@ export default class Connection {
     // ones to the attempt's own bounded queue.
     offer.stopCandidates();
     adopt();
-    const serverKey = (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK;
+    const serverKey = (this.context.guest ? this.context.guest.key : localStorage.getItem("key")) || RS_PK;
     const directAttempt = startDirectAttempt({
       ws,
       peer: offer.peer,
       channel: offer.channel,
       sessionKey: offer.sessionKey,
-      peerId: this._id,
+      peerId: this.context.id,
       serverKey,
       signedPeerKey: pk,
       answer,
@@ -498,7 +508,7 @@ export default class Connection {
             failure = recoveryError;
           }
         }
-        if (!this.requestReconnect(failure)) {
+        if (!this.hooks.retry?.(failure)) {
           this.msgbox("error", "Connection Error", String(failure));
         }
       } finally {
@@ -522,7 +532,7 @@ export default class Connection {
     } catch (error) {
       if (!this.ownsAttempt(attempt)) return;
       // Identity failure is terminal: never continue on the relay.
-      if (!this.requestReconnect(error)) {
+      if (!this.hooks.retry?.(error)) {
         this.msgbox("error", "Connection Error", String(error));
       }
       return;
@@ -570,7 +580,7 @@ export default class Connection {
       if (!current()) throw new Error("Relay request cancelled");
       requestWs.sendRendezvous({
         request_relay: rendezvous.RequestRelay.fromPartial({
-          id: this._id,
+          id: this.context.id,
           token: localStorage.getItem("access_token") || undefined,
           uuid: request.uuid,
           relay_server: relayServer,
@@ -633,8 +643,8 @@ export default class Connection {
   // Called by signaling after it selects a peer; ICE determines the route.
   async connectWebRtc(ws: WebRtcSession, signedPeerKey: Uint8Array, attempt: number, direct: boolean) {
     await this.withSession(ws, attempt, async () => {
-      const serverKey = (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK;
-      await ws.authenticate(this._id, serverKey, signedPeerKey, () => this.ownsAttempt(attempt, ws));
+      const serverKey = (this.context.guest ? this.context.guest.key : localStorage.getItem("key")) || RS_PK;
+      await ws.authenticate(this.context.id, serverKey, signedPeerKey, () => this.ownsAttempt(attempt, ws));
       if (!this.ownsAttempt(attempt, ws)) return;
       await this.runSession(ws, attempt, true, direct);
     });
@@ -655,8 +665,8 @@ export default class Connection {
       if (this.ownsAttempt(attempt, ws)) await run();
     } catch (e: any) {
       if (this.ownsAttempt(attempt, ws)) {
-        if (!this.requestReconnect(e)) {
-          this.msgbox("error", "Connection Error", this.failureText(e));
+        if (!this.hooks.retry?.(e)) {
+          this.msgbox("error", "Connection Error", failureText(e));
         }
       }
     } finally {
@@ -673,11 +683,11 @@ export default class Connection {
   ) {
     // The floor only rises: a later leg never selects a weaker authentication
     // than one this Connection already completed.
-    if (secure) this.sessionSecure = true;
+    if (secure) this.context.secure = true;
     if (route) console.info("[DeskForge] transport route: " + formatTransportRoute(route));
     const payload: ConnectionReadyPayload = { secure, direct };
     if (route) payload.route = route;
-    this._sink.emit({ name: "connection_ready", payload });
+    this.context.sink.emit({ name: "connection_ready", payload });
     await this.msgLoop(ws, attempt);
   }
 
@@ -687,10 +697,10 @@ export default class Connection {
   async secure(pk: Uint8Array | undefined, ws: Websock, attempt: number, isCurrent?: () => boolean) {
     const current = isCurrent ?? (() => this.ownsAttempt(attempt, ws));
     if (!current()) return;
-    const peerId = this._id;
+    const peerId = this.context.id;
     if (pk) {
       try {
-        pk = await verify(pk, (this.guest ? this.guest.key : localStorage.getItem("key")) || RS_PK);
+        pk = await verify(pk, (this.context.guest ? this.context.guest.key : localStorage.getItem("key")) || RS_PK);
         if (!current()) return;
         if (pk) {
           const idpk = rendezvous.IdPk.decode(pk);
@@ -775,27 +785,27 @@ export default class Connection {
       // console.log("msg", msg);
       if (msg?.hash) {
         this._hash = msg?.hash;
-        if (this.pendingShareCredential) {
-          this._password = credentialHash(this.pendingShareCredential, msg.hash.salt);
-          this.pendingShareCredential = undefined;
+        if (this.context.pendingShareCredential) {
+          this.context.password = credentialHash(this.context.pendingShareCredential, msg.hash.salt);
+          this.context.pendingShareCredential = undefined;
         }
-        if (!this._password)
+        if (!this.context.password)
           this.msgbox("input-password", "Password Required", "");
         this.login();
       } else if (msg?.test_delay) {
         const test_delay = msg?.test_delay;
         if (!test_delay.from_client) {
           ws.sendMessage({ test_delay });
-          this._sink.emit({ name: "quality_status", payload: this._quality.sample(
+          this.context.sink.emit({ name: "quality_status", payload: this._quality.sample(
             performance.now(), test_delay.last_delay, test_delay.target_bitrate,
-            this._sink.takePresentedFrames?.()
+            this.context.sink.takePresentedFrames?.()
           ) });
         }
       } else if (msg?.login_response) {
         const r = msg?.login_response;
         if (r.error) {
           if (r.error == "Wrong Password") {
-            this._password = undefined;
+            this.context.password = undefined;
             this.msgbox(
               "re-input-password",
               r.error,
@@ -813,7 +823,7 @@ export default class Connection {
         if (this._peerInfo) {
           this._peerInfo = { ...this._peerInfo, displays: msg.peer_info.displays,
             platform_additions: msg.peer_info.platform_additions };
-          this._sink.emit({ name: "displays_changed", payload: msg.peer_info.displays });
+          this.context.sink.emit({ name: "displays_changed", payload: msg.peer_info.displays });
         }
       } else if (msg?.video_frame) {
         this.handleVideoFrame(msg?.video_frame!);
@@ -827,20 +837,20 @@ export default class Connection {
         }
         const text = new TextDecoder().decode(cb.content);
         try {
-          this._sink.copyToClipboard(text, () => this.ownsAttempt(attempt, ws));
+          this.context.sink.copyToClipboard(text, () => this.ownsAttempt(attempt, ws));
         } catch (e) {
           console.error(e);
         }
         // Dart's "clipboard" handler reads payload.content as the clipboard
         // text string (Flutter Clipboard.setData), not the raw bytes.
-        this._sink.emit({ name: "clipboard", payload: text });
+        this.context.sink.emit({ name: "clipboard", payload: text });
       } else if (msg?.cursor_data) {
         const cd = msg?.cursor_data;
         const c = await decompress(cd.colors);
         if (!this.ownsAttempt(attempt, ws)) return;
         if (!c) continue;
         cd.colors = c;
-        this._sink.emit({ name: "cursor_data", payload: cd });
+        this.context.sink.emit({ name: "cursor_data", payload: cd });
         /*
         let ctx = cursorCanvas.getContext("2d");
         cursorCanvas.width = cd.width;
@@ -865,19 +875,19 @@ export default class Connection {
         console.log(document.body.style.cursor);
         */
       } else if (msg?.cursor_id !== undefined) {
-        this._sink.emit({ name: "cursor_id", payload: { id: msg.cursor_id! } });
+        this.context.sink.emit({ name: "cursor_id", payload: { id: msg.cursor_id! } });
       } else if (msg?.cursor_position) {
-        this._sink.emit({ name: "cursor_position", payload: msg.cursor_position! });
+        this.context.sink.emit({ name: "cursor_position", payload: msg.cursor_position! });
       } else if (msg?.misc) {
         if (!this.handleMisc(msg?.misc)) break;
       } else if (msg?.audio_frame) {
-        this._sink.playAudio(msg?.audio_frame.data);
+        this.context.sink.playAudio(msg?.audio_frame.data);
       }
     }
   }
 
   msgbox(type_: string, title: string, text: string) {
-    this._sink.msgbox(type_, title, text);
+    this.context.sink.msgbox(type_, title, text);
   }
 
   private selectPresentationSource(source: string) {
@@ -887,25 +897,20 @@ export default class Connection {
       if (!source.startsWith("webcodecs:")) this._webcodecs?.selectCodec(null);
       this._presentationSource = source;
       this._presentationRevision++;
-      this._sink.resetFrames?.();
+      this.context.sink.resetFrames?.();
     }
     return this._presentationRevision;
   }
 
   draw(frame: YuvFrame) {
-    this._sink.drawFrame(frame);
+    this.context.sink.drawFrame(frame);
   }
 
   close() {
-    // A bounded retry set by the failed attempt is consumed here, after the
-    // teardown below, so an internal close never cancels it. Any other close
-    // (user, teardown, terminal path) ends the cycle.
-    const wanted = this.reconnectWanted;
-    this.reconnectWanted = undefined;
-    if (!wanted) {
-      this.reconnectBudget.cancel();
-      this.reconnectActive = false;
-    }
+    // Terminal for this attempt: the cycle creates a new Connection instead of
+    // reopening this one, so a second close is a no-op.
+    if (this._closed) return;
+    this._closed = true;
     // A pending direct/relay race owns sockets, a peer and timers of its own;
     // the attempt bump below makes both legs' liveness checks fail.
     this.cancelRace?.();
@@ -916,13 +921,12 @@ export default class Connection {
     this.offerPeer = undefined;
     offer?.stopCandidates();
     offer?.peer.close();
-    this._closed = true;
     this._peerInfo = undefined;
     this._quality = new QualityMonitor();
     this._presentationSource = "";
     this._presentationRevision++;
-    this._sink.resetFrames?.();
-    this._sink.takePresentedFrames?.();
+    this.context.sink.resetFrames?.();
+    this.context.sink.takePresentedFrames?.();
     this._attempt++;
     this._ws?.close();
     this._ws = undefined;
@@ -932,10 +936,9 @@ export default class Connection {
     this._decoderGeneration++;
     this._stopWebCodecs();
     this._loginSent = false;
-    // A reconnect starts a new session state: let it report its decode
-    // path again instead of inheriting this session's logged label.
+    // A retry starts a new session state: let it report its decode path again
+    // instead of inheriting this session's logged label.
     this._decodePathLogged = false;
-    if (wanted) this.scheduleReconnect(wanted);
   }
 
   refresh() {
@@ -948,13 +951,13 @@ export default class Connection {
     if (password) {
       const salt = this._hash?.salt;
       let p = passwordHash(password, salt!);
-      this._password = p;
+      this.context.password = p;
       const challenge = this._hash?.challenge;
       p = challengeResponse(p, challenge!);
       this.msgbox("connecting", "Connecting...", "Logging in...");
       this._sendLoginMessage(p);
     } else {
-      let p = this._password;
+      let p = this.context.password;
       if (p) {
         const challenge = this._hash?.challenge;
         p = challengeResponse(p, challenge!);
@@ -963,57 +966,9 @@ export default class Connection {
     }
   }
 
-  async reconnect() {
-    this.close();
-    // A manual reconnect (toolbar/Retry) starts with a fresh retry budget.
-    this.reconnectBudget.reset();
-    await this.start(this._id);
-  }
-
-  private failureText(error: unknown): string {
-    const reason = error as { type?: unknown } | undefined;
-    return reason?.type == "close" ? "Reset by the peer" : String(error);
-  }
-
-  // Decides whether a failed attempt gets another bounded attempt. True means
-  // close() should schedule it after teardown; false leaves the caller to
-  // report the failure as before.
-  private requestReconnect(error: unknown): boolean {
-    if (!this.reconnectActive && !this._peerInfo) return false;
-    // Identity/security failure is terminal: never retry and never fall back
-    // to a weaker transport.
-    if (error instanceof WebRtcConnectError && error.kind === "identity") {
-      this.reconnectBudget.block();
-      this.reconnectActive = false;
-      return false;
-    }
-    if (this.reconnectBudget.blocked) return false;
-    this.reconnectWanted = { error };
-    return true;
-  }
-
-  // Runs after the failed attempt is torn down: schedules the next fresh
-  // attempt, or reports the last failure once when the budget is exhausted.
-  private scheduleReconnect(wanted: { error: unknown }): void {
-    this.reconnectActive = true;
-    const scheduled = this.reconnectBudget.schedule(() => {
-      if (!this.reconnectActive) return;
-      console.info("[DeskForge] reconnecting to " + this._id + " (attempt " +
-        this.reconnectBudget.attempts + "/" + MAX_RECONNECT_ATTEMPTS + ")");
-      void this.start(this._id);
-    });
-    if (!scheduled) {
-      this.reconnectActive = false;
-      this.msgbox("error", "Connection Error", this.failureText(wanted.error));
-      return;
-    }
-    console.info("[DeskForge] transport lost; retrying in " +
-      reconnectDelay(this.reconnectBudget.attempts) + " ms");
-  }
-
   _sendLoginMessage(password: Uint8Array | undefined = undefined) {
     const login_request = message.LoginRequest.fromPartial({
-      username: this._id!,
+      username: this.context.id,
       my_id: "web", // to-do
       my_name: "web", // to-do
       password,
@@ -1038,22 +993,22 @@ export default class Connection {
       msg.custom_fps = profile.fps;
       n += 1;
     }
-    msg.show_remote_cursor = peerOptionFlag(this._options, "show-remote-cursor", SHOW_REMOTE_CURSOR_DEFAULT)
+    msg.show_remote_cursor = peerOptionFlag(this.context.options, "show-remote-cursor", SHOW_REMOTE_CURSOR_DEFAULT)
       ? yes : message.OptionMessage_BoolOption.No;
     n += 1;
-    if (this._options["lock-after-session-end"]) {
+    if (this.context.options["lock-after-session-end"]) {
       msg.lock_after_session_end = yes;
       n += 1;
     }
-    if (this._options["privacy-mode"]) {
+    if (this.context.options["privacy-mode"]) {
       msg.privacy_mode = yes;
       n += 1;
     }
-    if (this._options["disable-audio"]) {
+    if (this.context.options["disable-audio"]) {
       msg.disable_audio = yes;
       n += 1;
     }
-    if (this._options["disable-clipboard"]) {
+    if (this.context.options["disable-clipboard"]) {
       msg.disable_clipboard = yes;
       n += 1;
     }
@@ -1196,17 +1151,17 @@ export default class Connection {
 
   handlePeerInfo(pi: message.PeerInfo) {
     this._peerInfo = pi;
-    // A delivered application session ends any reconnect cycle and restores
-    // the full budget for a later transport loss.
-    this.reconnectBudget.reset();
-    this.reconnectActive = false;
+    // A delivered application session establishes the cycle and restores the
+    // full budget for a later transport loss.
+    this.context.established = true;
+    this.hooks.established?.();
     if (pi.displays.length == 0) {
       this.msgbox("error", "Remote Error", "No Display");
       return;
     }
     // PeerInfo establishes the session. Do not cover live controls with a
     // fixed-duration success modal; the session screen owns the viewport.
-    this._sink.emit({ name: "peer_info", payload: pi });
+    this.context.sink.emit({ name: "peer_info", payload: pi });
     const display = pi.displays[pi.current_display];
     if (display && this._setDecoderDisplay(pi.current_display, display.width, display.height)) {
       this._refreshDecodingCapabilities();
@@ -1217,11 +1172,11 @@ export default class Connection {
     if (username && !pi.username) pi.username = username;
     this.setOption("info", pi);
     if (this.getRemember()) {
-      if (this._password?.length) {
-        const p = this._password.toString();
+      if (this.context.password?.length) {
+        const p = this.context.password.toString();
         if (p != this.getOption("password")) {
           this.setOption("password", p);
-          console.log("remember password of " + this._id);
+          console.log("remember password of " + this.context.id);
         }
       }
     } else {
@@ -1241,12 +1196,12 @@ export default class Connection {
 
   handleMisc(misc: message.Misc): boolean {
     if (misc.audio_format) {
-      this._sink.initAudio(
+      this.context.sink.initAudio(
         misc.audio_format.channels,
         misc.audio_format.sample_rate
       );
     } else if (misc.chat_message) {
-      this._sink.emit({ name: "chat_client_mode", payload: misc.chat_message.text });
+      this.context.sink.emit({ name: "chat_client_mode", payload: misc.chat_message.text });
     } else if (misc.permission_info) {
       const p = misc.permission_info;
       console.info("Change permission " + p.permission + " -> " + p.enabled);
@@ -1264,12 +1219,12 @@ export default class Connection {
         default:
           return true;
       }
-      this._sink.emit({ name: "permission", payload: { [name]: p.enabled } });
+      this.context.sink.emit({ name: "permission", payload: { [name]: p.enabled } });
     } else if (misc.switch_display) {
       const { display, width, height } = misc.switch_display;
       this._setDecoderDisplay(display, width, height);
       this.loadVideoDecoder();
-      this._sink.emit({ name: "switch_display", payload: misc.switch_display });
+      this.context.sink.emit({ name: "switch_display", payload: misc.switch_display });
     } else if (misc.close_reason) {
       this.msgbox("error", "Connection Error", misc.close_reason);
       this.close();
@@ -1279,7 +1234,7 @@ export default class Connection {
   }
 
   getRemember(): Boolean {
-    return !this.guest && (this._options["remember"] || false);
+    return !this.context.guest && (this.context.options["remember"] || false);
   }
 
   setRemember(v: Boolean) {
@@ -1287,17 +1242,17 @@ export default class Connection {
   }
 
   getOption(name: string): any {
-    return this._options[name];
+    return this.context.options[name];
   }
 
   setOption(name: string, value: any) {
     if (value == undefined) {
-      delete this._options[name];
+      delete this.context.options[name];
     } else {
-      this._options[name] = value;
+      this.context.options[name] = value;
     }
-    this._options["tm"] = new Date().getTime();
-    if (!this.guest) setPeer(this._id, this._options);
+    this.context.options["tm"] = new Date().getTime();
+    if (!this.context.guest) setPeer(this.context.id, this.context.options);
   }
 
   inputKey(
@@ -1419,7 +1374,7 @@ export default class Connection {
   }
 
   toggleOption(name: string) {
-    const v = !peerOptionFlag(this._options, name, name === "show-remote-cursor" && SHOW_REMOTE_CURSOR_DEFAULT);
+    const v = !peerOptionFlag(this.context.options, name, name === "show-remote-cursor" && SHOW_REMOTE_CURSOR_DEFAULT);
     const option = message.OptionMessage.fromPartial({});
     const v2 = v
       ? message.OptionMessage_BoolOption.Yes
@@ -1505,9 +1460,9 @@ export default class Connection {
   _updateSupportedDecoding() {
     const previous = this._supportedDecoding;
     this._supportedDecoding = buildSupportedDecoding(
-      this._probedDecoding, this._deadCodecs, this._options?.["codec-preference"], this._codecRanking
+      this._probedDecoding, this._deadCodecs, this.context.options?.["codec-preference"], this._codecRanking
     );
-    this._sink.emit({ name: "available_codecs", payload: this._availableCodecs() });
+    this.context.sink.emit({ name: "available_codecs", payload: this._availableCodecs() });
     return previous.prefer !== this._supportedDecoding.prefer || CODEC_PREFERENCE.some(
       (codec: string) => previous["ability_" + codec] !== this._supportedDecoding["ability_" + codec]
     );
@@ -1523,7 +1478,7 @@ export default class Connection {
   loadVideoDecoder() {
     this._presentationSource = "";
     this._presentationRevision++;
-    this._sink.resetFrames?.();
+    this.context.sink.resetFrames?.();
     this._videoDecoder?.close();
     this._videoDecoder = undefined;
     this._stopWebCodecs();
@@ -1605,7 +1560,7 @@ export default class Connection {
         },
         onNativeFrame: (frame: NativeFrame, codec: string) =>
           generation !== this._decoderGeneration || this._presentationSource !== "webcodecs:" + codec ||
-          (this._sink.drawNativeFrame?.(frame) ?? false),
+          (this.context.sink.drawNativeFrame?.(frame) ?? false),
         onDecoded: (count: number) => {
           if (generation === this._decoderGeneration) this._quality.decoded(count);
         },
@@ -1639,7 +1594,7 @@ export default class Connection {
     if (this._decodePathLogged) return;
     this._decodePathLogged = true;
     console.info("[DeskForge] video decode path: " + path);
-    this._sink.onDecodePath?.(toDecodePath(path));
+    this.context.sink.onDecodePath?.(toDecodePath(path));
   }
 
   _stopWebCodecs() {
@@ -1759,12 +1714,34 @@ function getrUriFromRs(
   if (window.deskforgeWsProxy) {
     return SCHEMA + location.host + "/ws/" + (isRelay ? "relay" : "id");
   }
-  if (uri.indexOf(":") > 0) {
-    const tmp = uri.split(":");
-    const port = parseInt(tmp[1]);
-    uri = tmp[0] + ":" + (port + (isRelay ? roffset || 3 : 2));
+  // Split host and optional port without the URL parser: a bare IPv6 literal
+  // is not a valid URL authority. A bracketed literal keeps its brackets, and
+  // several unbracketed colons mean an IPv6 address, never a host:port pair.
+  let host = uri;
+  let port = 0;
+  let hasPort = false;
+  const bracket = uri.indexOf("]");
+  if (uri.startsWith("[") && bracket > 0) {
+    host = uri.slice(0, bracket + 1);
+    const tail = uri.slice(bracket + 1);
+    if (tail.startsWith(":")) {
+      hasPort = true;
+      port = parseInt(tail.slice(1));
+    }
   } else {
-    uri += ":" + (PORT + (isRelay ? 3 : 2));
+    const colon = uri.indexOf(":");
+    if (colon > 0 && colon === uri.lastIndexOf(":")) {
+      host = uri.slice(0, colon);
+      hasPort = true;
+      port = parseInt(uri.slice(colon + 1));
+    } else if (colon >= 0 && colon !== uri.lastIndexOf(":")) {
+      host = "[" + uri + "]";
+    }
+  }
+  if (!hasPort) {
+    uri = host + ":" + (PORT + (isRelay ? 3 : 2));
+  } else {
+    uri = host + ":" + (port + (isRelay ? roffset || 3 : 2));
   }
   return SCHEMA + uri;
 }

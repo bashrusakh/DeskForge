@@ -107,8 +107,26 @@ ID and relay addresses (`RUSTDESK_API_RUSTDESK_ID_SERVER`,
 `RUSTDESK_API_RUSTDESK_RELAY_SERVER`, `RELAY` and the public builder prefills)
 accept `host` or `host:port`. Omit the port when it is the default: 21116 for
 the ID server and 21117 for the relay; write `host:port` only for a
-non-default port. For IPv6, write `[addr]:port`; the direct browser
-WebSocket mode does not parse IPv6 addresses.
+non-default port. IPv6 is accepted bare, and the client appends the default
+port. When a port is given, prefer `[addr]:port`: the browser/WebSocket client
+requires the brackets. An unbracketed `IPv6:port` is accepted for native
+compatibility, except values matching the native client's loose IPv6-literal
+shape (1-4 hex digits per colon-separated group) that are not a valid IPv6
+address, such as `2001:db8:0:0:0:0:0:1:8080` or the hex-only host:port
+`dead:8080`, because the native client brackets those values whole. For
+stored ID or relay product overrides, a bracketed address without a port, an
+empty port (`host:`), a non-IPv6 value in the loose IPv6-literal shape, and
+zone identifiers (`%eth0`) are rejected; environment values are not
+re-validated at startup.
+
+Upgrade note: a stored ID or relay product override in a now-rejected form
+(`host:`, `[v6]` without a port, a zoned IPv6 address, or a non-IPv6 value in
+the loose IPv6-literal shape) fails API startup validation. Reset it with
+`reset-product-setting` as described under
+[Product configuration storage](../api/README.md#product-configuration-storage).
+Existing Custom Client Builder presets or builds that store such values fail
+validation when saved or built; update their ID/relay server fields to a valid
+canonical form (`[addr]:port` or `host:port`).
 
 The API server is a URL. Use `http://host:21114` for plain HTTP or
 `https://host` for HTTPS. The shipped client drops a trailing `:21114` from
@@ -465,7 +483,7 @@ route group. The policy lives in one table
 | `address_book` | `/api/admin/address_book_collection/*`, `/api/admin/address_book_collection_rule/*`, `/api/admin/my/address_book_collection/*`, `/api/admin/my/address_book_collection_rule/*` |
 | `device_groups` | `/api/admin/group/*`, `/api/admin/device_group/*` |
 | `api_tokens` | `/api/admin/user_token/*` |
-| `multi_user` | `/api/admin/user/*` (admin-only subset) |
+| `multi_user` | `/api/admin/user/*` (directory read for privileged roles; account mutations admin-only) |
 
 With the profile off every guard is a no-op and every route behaves exactly as
 before. Never gated: local login, LDAP authentication, and the OIDC login
@@ -476,8 +494,11 @@ write endpoints - server-side audit logging always stays on. Infrastructure
 and diagnostics administration stays ungated as well:
 `/api/admin/server_audit/*` (server-observed audit history),
 `/api/admin/metrics` (the API's own observability snapshot) and
-`/api/admin/device_token/*` (the device API credential) remain
-administrator-only and rate limited, but are not commercial features.
+`/api/admin/device_token/*` (the device API credential) stay role-guarded and
+rate limited, but are not commercial features: server-audit reads are
+administrator/auditor (deletes administrator-only), metrics is open to
+administrator, operator and auditor, and device tokens are
+administrator/operator.
 SSO/LDAP sign-in therefore works at every profile/license state; only SSO and
 LDAP administration are commercial features. When password login is disabled,
 LDAP (if enabled) stays a password entry and the license status warns
@@ -489,7 +510,9 @@ already issued to a client keeps working after a downgrade.
 The audit gate covers only the centralized commercial audit views
 (`audit_conn`, `audit_file`). `server_audit` (server-observed audit) and
 `login_log` (administrative and personal sign-in history) are administrative
-security surfaces: they stay available to administrators at every profile, and
+security surfaces that stay available at every profile: server-audit reads are
+administrator/auditor (deletes administrator-only), login-log reads are open to
+administrator, operator and auditor (deletes administrator-only), and
 recording audit events is never gated.
 
 A rejection is a standard envelope with code `402` and the message "feature
@@ -611,7 +634,7 @@ See [Client Builder](../github-build/README.md) for GitHub setup, workflow appro
 
 Set `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true` or `false` in `.env` and recreate; for a fresh installer run, set it to false in the installer environment to opt out.
 
-Required administrators must enroll in the admin panel before signing in elsewhere and cannot remove their own required factor. Disabling enforcement does not remove existing factors. The panel and logs warn when enforcement is off; the panel also warns separately if the encryption key is missing.
+Required administrators must enroll in the admin panel before signing in elsewhere and cannot remove their own required factor. Disabling enforcement does not remove existing factors. The panel and logs warn when enforcement is off; the panel also warns separately if the encryption key is missing. The policy covers the `admin` role only: operator and auditor accounts are not subject to it, and extending it is a separate product decision.
 
 ### Voluntary enrollment
 
@@ -1418,7 +1441,7 @@ Per-class per-IP budgets (every request):
 | --- | --- | --- |
 | `RUSTDESK_API_APP_RATE_LIMIT_PUBLIC` | 6000 | Unauthenticated native/public API |
 | `RUSTDESK_API_APP_RATE_LIMIT_USER` | 3000 | Authenticated user API |
-| `RUSTDESK_API_APP_RATE_LIMIT_ADMIN` | 600 | Privileged administrator API |
+| `RUSTDESK_API_APP_RATE_LIMIT_ADMIN` | 600 | Role-guarded console API (administrator, operator or auditor) |
 | `RUSTDESK_API_APP_RATE_LIMIT_SENSITIVE` | 120 | File upload, server-command send, GitHub provider calls, license mutations, capability ZIP download |
 
 Per-class per-account budgets (authenticated requests only):
@@ -1426,7 +1449,7 @@ Per-class per-account budgets (authenticated requests only):
 | Variable | Default | Class |
 | --- | --- | --- |
 | `RUSTDESK_API_APP_RATE_LIMIT_PER_USER_USER` | 1200 | One account across all its addresses |
-| `RUSTDESK_API_APP_RATE_LIMIT_PER_USER_ADMIN` | 300 | One administrator account |
+| `RUSTDESK_API_APP_RATE_LIMIT_PER_USER_ADMIN` | 300 | One console account (administrator, operator or auditor) |
 | `RUSTDESK_API_APP_RATE_LIMIT_PER_USER_SENSITIVE` | 60 | One account's uploads, commands and provider calls |
 
 Per-class process-wide caps (all sources together):
@@ -1435,7 +1458,7 @@ Per-class process-wide caps (all sources together):
 | --- | --- | --- |
 | `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_PUBLIC` | 60000 | Unauthenticated native/public API |
 | `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_USER` | 30000 | Authenticated user API |
-| `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_ADMIN` | 6000 | Privileged administrator API |
+| `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_ADMIN` | 6000 | Role-guarded console API |
 | `RUSTDESK_API_APP_RATE_LIMIT_GLOBAL_SENSITIVE` | 1200 | Sensitive operations |
 
 Default justification:
@@ -1445,7 +1468,7 @@ Default justification:
   audit writes and panel traffic. Raise it for larger NAT aggregates.
 - user 3000/min: several hundred authenticated devices or admin panel
   sessions behind one NAT.
-- admin 600/min: privileged operations are operator-driven.
+- admin 600/min: role-guarded console operations are operator-driven.
 - sensitive 120/min: uploads, server commands and outbound provider calls are
   expensive or abuse-prone; keep this strictest.
 - per-user values stay below their per-IP budget (1200 user, 300 admin,
@@ -1463,7 +1486,8 @@ same resolved client IP.
 
 ### API metrics endpoint
 
-`GET /api/admin/metrics` (administrator session required) exposes the
+`GET /api/admin/metrics` (privileged console session required: administrator,
+operator or auditor) exposes the
 observability surface for these limits: rate-limit denials by class and scope,
 body-limit rejections, the login-limiter ban count, database pool statistics
 and the HBBS/HBBR `metrics` documents from

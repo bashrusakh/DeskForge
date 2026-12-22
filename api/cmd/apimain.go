@@ -26,6 +26,12 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 309 replaces the single users.is_admin flag with an explicit
+// users.role ("admin", "operator", "auditor" or "self-service"). Existing
+// admins keep full access and everyone else becomes self-service; the legacy
+// column is dropped after the data is copied, so role is the only stored
+// source of privilege. The native client's is_admin field is derived from it.
+//
 // DatabaseVersion 308 gives an address-book peer row one identity,
 // (user_id, collection_id, id), enforced by a unique index. The address book
 // is a map keyed by peer id (the stock client keeps the last duplicate per
@@ -182,7 +188,8 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 308
+	DatabaseVersion                         = 309
+	roleMigrationVersion                    = 309
 	addressBookPeerIdentityVersion          = 308
 	customPresetUniqueIndexMigrationVersion = 283
 	customBrandingFieldsMigrationVersion    = 285
@@ -690,6 +697,9 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 			return fmt.Errorf("drop retired builder workflow filename: %w", err)
 		}
 	}
+	if err := migrateUserRoles(db, version); err != nil {
+		return err
+	}
 	// Keep data changes and the version marker atomic. Schema DDL remains
 	// outside the transaction because MySQL may implicitly commit DDL.
 	hasBuildTable := version >= buildCapabilityMigrationVersion && db.Migrator().HasTable(&model.CustomBuild{})
@@ -708,6 +718,34 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 		}
 		return nil
 	})
+}
+
+// migrateUserRoles replaces the legacy users.is_admin flag with the explicit
+// role column. AutoMigrate has already added role with its self-service
+// default, so the copy only needs to promote the accounts the old flag marked
+// as administrators; everyone else keeps the least privileged role. The
+// legacy column is dropped afterwards: role is the only stored source of
+// privilege from this version on, and the native client's is_admin field is
+// derived from it at response time. The step is skipped when the column never
+// existed (a fresh install) and is idempotent when a previous attempt copied
+// the roles but failed to drop the column.
+func migrateUserRoles(db *gorm.DB, version uint) error {
+	if version < roleMigrationVersion || !db.Migrator().HasTable(&model.User{}) ||
+		!db.Migrator().HasColumn(&model.User{}, "is_admin") {
+		return nil
+	}
+	if err := db.Exec(
+		"UPDATE users SET role = CASE WHEN is_admin THEN ? ELSE ? END",
+		model.RoleAdmin, model.RoleSelfService,
+	).Error; err != nil {
+		return fmt.Errorf("migrate account roles: %w", err)
+	}
+	// Native DROP COLUMN on all supported engines, like the retired builder
+	// workflow filename column above.
+	if err := db.Exec("ALTER TABLE users DROP COLUMN is_admin").Error; err != nil {
+		return fmt.Errorf("drop legacy user admin flag: %w", err)
+	}
+	return nil
 }
 
 // preflightCustomBuildBrandingFields fails closed before the version bump that
@@ -1116,13 +1154,11 @@ func Migrate(version uint) error {
 			Type: model.GroupTypeShare,
 		}
 		service.AllService.GroupService.Create(groupShare)
-		//true
-		is_admin := true
 		admin := &model.User{
 			Username: "admin",
 			Nickname: "Admin",
 			Status:   model.COMMON_STATUS_ENABLE,
-			IsAdmin:  &is_admin,
+			Role:     model.RoleAdmin,
 			GroupId:  1,
 		}
 

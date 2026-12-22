@@ -7,6 +7,8 @@ import { loginLogBatchDelete as admin_batchDelete, loginLogList as admin_list, l
 import { myLoginLogBatchDelete as my_batchDelete, myLoginLogList as my_list, myLoginLogRemove as my_remove } from '@/api/client'
 import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { useBatchRemove } from '@/composables/useBatchRemove'
+import { useUserStore } from '@/store/user'
+import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes.ts'
 
 export interface LoginLogRow {
   id?: number
@@ -26,6 +28,10 @@ const apis = {
 export type LoginLogScope = keyof typeof apis
 
 export function useRepositories (api_type: LoginLogScope = 'my') {
+  const userStore = useUserStore()
+  // /peer/list is projected only for roles with the Peer route; the personal
+  // /my/peer/list belongs to MyPeer, which every account has.
+  const peerRouteName = api_type === 'admin' ? 'Peer' : 'MyPeer'
   const api = apis[api_type]
 
   const listRes = reactive({
@@ -40,9 +46,10 @@ export function useRepositories (api_type: LoginLogScope = 'my') {
 
   const getList = createLatestListLoader(listQuery, listRes, params => api.list(params as never), async rows => {
     const uuids = [...new Set(rows.filter(item => item.uuid && item.client === 'client' && !item.device_id).map(item => item.uuid))]
-    if (!uuids.length) return rows
+    if (!uuids.length || !canAccessRoute(userStore.route_names, peerRouteName)) return rows
+    // Best-effort decoration: a denied optional read must not end the session or toast.
     // The peer list binds uuids as one exact device UUID, so query each UUID.
-    const peers = await Promise.all(uuids.map(uuid => api.fetchPeers({ uuids: uuid }).catch(() => null)))
+    const peers = await Promise.all(uuids.map(uuid => api.fetchPeers({ uuids: uuid }, { skipAuthRedirect: true, skipErrorMessage: true }).catch(() => null)))
     const peerRows = peers.flatMap(res => Array.isArray(res?.data?.list) ? res.data.list : [])
     if (!peerRows.length) return rows
     return rows.map(item => ({ ...item, peer: peerRows.find(peer => peer.uuid === item.uuid) }))

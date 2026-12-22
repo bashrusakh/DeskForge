@@ -210,9 +210,6 @@
           "id": {
             "type": "integer"
           },
-          "is_admin": {
-            "type": "boolean"
-          },
           "nickname": {
             "type": "string"
           },
@@ -223,6 +220,19 @@
           },
           "remark": {
             "type": "string"
+          },
+          "role": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/model.Role"
+              }
+            ],
+            "enum": [
+              "admin",
+              "operator",
+              "auditor",
+              "self-service"
+            ]
           },
           "status": {
             "allOf": [
@@ -483,6 +493,9 @@
           "nickname": {
             "type": "string"
           },
+          "role": {
+            "$ref": "#/components/schemas/model.Role"
+          },
           "route_names": {
             "items": {
               "type": "string"
@@ -523,6 +536,9 @@
           },
           "nickname": {
             "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/model.Role"
           },
           "route_names": {
             "items": {
@@ -625,6 +641,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "role": {
+            "$ref": "#/components/schemas/model.Role"
           },
           "route_names": {
             "items": {
@@ -1082,14 +1101,24 @@
           "id": {
             "type": "integer"
           },
-          "is_admin": {
-            "type": "boolean"
-          },
           "nickname": {
             "type": "string"
           },
           "remark": {
             "type": "string"
+          },
+          "role": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/model.Role"
+              }
+            ],
+            "enum": [
+              "admin",
+              "operator",
+              "auditor",
+              "self-service"
+            ]
           },
           "status": {
             "allOf": [
@@ -2311,6 +2340,21 @@
         },
         "type": "object"
       },
+      "model.Role": {
+        "enum": [
+          "admin",
+          "operator",
+          "auditor",
+          "self-service"
+        ],
+        "type": "string",
+        "x-enum-varnames": [
+          "RoleAdmin",
+          "RoleOperator",
+          "RoleAuditor",
+          "RoleSelfService"
+        ]
+      },
       "model.ServerAudit": {
         "properties": {
           "action": {
@@ -2603,14 +2647,14 @@
           "id": {
             "type": "integer"
           },
-          "is_admin": {
-            "type": "boolean"
-          },
           "nickname": {
             "type": "string"
           },
           "remark": {
             "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/model.Role"
           },
           "status": {
             "$ref": "#/components/schemas/model.StatusCode"
@@ -4093,7 +4137,7 @@
     },
     "/admin/address_book/batchCreateFromPeers": {
       "post": {
-        "description": "Admin-only batch creation of address-book entries from existing peers.",
+        "description": "Batch creation of address-book entries from existing peers for administrators and operators.",
         "operationId": "AdminAddressBookBatchCreateFromPeers",
         "requestBody": {
           "content": {
@@ -8962,7 +9006,7 @@
     },
     "/admin/metrics": {
       "get": {
-        "description": "Admin-only observability snapshot: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.",
+        "description": "Privileged observability snapshot for administrators, operators and auditors: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.",
         "operationId": "AdminMetrics",
         "parameters": [
           {
@@ -12495,7 +12539,7 @@
     },
     "/admin/server_audit/list": {
       "get": {
-        "description": "Admin-only history of actions a trusted server process performed, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is the only retention mechanism; there is no personal list or export.",
+        "description": "History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only and is the only retention mechanism; there is no personal list or export.",
         "operationId": "AdminServerAuditList",
         "parameters": [
           {
@@ -13653,7 +13697,7 @@
     },
     "/admin/user/groupUsers": {
       "post": {
-        "description": "Admin-only group and user picker data.",
+        "description": "Group and user picker data for administrators and operators.",
         "operationId": "AdminUserGroupUsers",
         "responses": {
           "200": {

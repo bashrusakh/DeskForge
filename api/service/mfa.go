@@ -35,7 +35,10 @@ var ErrMFAEnrollmentUnavailable = errors.New("administrator two-factor enrollmen
 
 const mfaEnrollmentPrefix = "enroll:"
 
-// AdminMFARequired uses the current account role, not a role from a token.
+// AdminMFARequired reports whether the mandatory console 2FA policy covers u.
+// The policy deliberately covers the admin role only: operator and auditor
+// accounts are exempt, and extending it to them is a separate product decision.
+// The role comes from the stored account, never from a token.
 func (us *UserService) AdminMFARequired(u *model.User) bool {
 	return Config != nil && Config.App.RequireAdminMFA && us.IsAdmin(u)
 }

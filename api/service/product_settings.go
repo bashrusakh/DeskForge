@@ -73,19 +73,21 @@ func endpoint(optional bool, schemes ...string) func(string) error {
 		if optional && v == "" { return nil }
 		if err := plainText(1024, false)(v); err != nil { return err }
 		if strings.IndexFunc(v, unicode.IsSpace) >= 0 || strings.Contains(v, "\\") { return errors.New("invalid endpoint") }
-		input := v
-		if len(schemes) == 0 { input = "tcp://" + v }
-		u, err := url.Parse(input)
+		if len(schemes) == 0 {
+			if strings.Contains(v, "/") { return errors.New("expected host or host:port") }
+			if err := validateEndpointAddress(v); err != nil {
+				if errors.Is(err, errEndpointPort) { return errors.New("invalid endpoint port") }
+				return errors.New("invalid endpoint")
+			}
+			return nil
+		}
+		u, err := url.Parse(v)
 		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 			return errors.New("invalid endpoint")
 		}
 		if port := u.Port(); port != "" {
 			n, err := strconv.Atoi(port)
 			if err != nil || n < 1 || n > 65535 { return errors.New("invalid endpoint port") }
-		}
-		if len(schemes) == 0 {
-			if u.Path != "" || strings.Contains(v, "/") { return errors.New("expected host or host:port") }
-			return nil
 		}
 		for _, scheme := range schemes {
 			if u.Scheme == scheme { return nil }

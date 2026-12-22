@@ -412,24 +412,6 @@ function loadConnection() {
     selectCodec(codec) { this.selected = codec; }
     close() { this.closed = true; }
   }
-  const MAX_RECONNECT_ATTEMPTS = 3;
-  class ReconnectBudget {
-    constructor() { this.used = 0; this.terminal = false; this.retry = undefined; }
-    get attempts() { return this.used; }
-    get exhausted() { return this.used >= MAX_RECONNECT_ATTEMPTS; }
-    get blocked() { return this.terminal; }
-    get pending() { return this.retry !== undefined; }
-    schedule(run) {
-      if (this.terminal || this.exhausted) return false;
-      this.used++;
-      this.retry = run;
-      return true;
-    }
-    cancel() { this.retry = undefined; }
-    block() { this.terminal = true; this.cancel(); }
-    reset() { this.cancel(); this.used = 0; this.terminal = false; }
-  }
-  const reconnectDelay = attempt => 1000 * 2 ** Math.max(0, attempt - 1);
   const formatTransportRoute = route => {
     if (route.transport === 'direct') return `direct (local ${route.local}, remote ${route.remote})`;
     if (route.local === undefined && route.remote === undefined) return 'relay';
@@ -445,19 +427,19 @@ function loadConnection() {
     loadVp9: callback => callback({ close() {} }),
     toDecodePath: path => path,
     setPeer() {},
+    failureText: error => String(error?.message || error),
     console: { info() {}, log() {}, warn() {} },
-    // The Connection class body reads these reconnect/route helpers. This
-    // harness never drives a reconnect, so the budget keeps the same public
-    // shape and records the retry instead of scheduling it (the vm context
-    // has no timers).
-    MAX_RECONNECT_ATTEMPTS,
-    ReconnectBudget,
-    reconnectDelay,
+    // The Connection class body reads these route helpers when a transport is
+    // selected. This harness never drives a real transport, but keep the same
+    // shape it would see.
     formatTransportRoute,
   });
   let resets = 0;
-  const conn = new Connection({ emit() {}, resetFrames() { resets++; } });
-  conn._options = {};
+  const context = {
+    id: 'peer', options: {}, secure: false, established: false,
+    sink: { emit() {}, resetFrames() { resets++; } },
+  };
+  const conn = new Connection(context);
   conn._loginSent = true;
   conn._sendSupportedDecodingUpdate = () => advertisements.push(conn._supportedDecoding);
   conn._requestRefresh = () => {};
@@ -639,7 +621,37 @@ test('obsolete codec output and pending frames are closed on a codec switch', ()
   assert.equal(w.posted.length, 1);
 });
 
-test('native transfer closes on receipt, including obsolete codec and detached pipeline', () => {
+// Deterministic animation-frame queue for the deferred presentation path.
+function fakeAnimationFrames() {
+  let next = 1;
+  const callbacks = new Map();
+  const prior = {
+    request: globalThis.requestAnimationFrame,
+    cancel: globalThis.cancelAnimationFrame,
+  };
+  globalThis.requestAnimationFrame = (callback) => {
+    const handle = next++;
+    callbacks.set(handle, callback);
+    return handle;
+  };
+  globalThis.cancelAnimationFrame = (handle) => { callbacks.delete(handle); };
+  return {
+    pending: () => callbacks.size,
+    flush() {
+      const batch = [...callbacks.values()];
+      callbacks.clear();
+      for (const callback of batch) callback();
+    },
+    restore() {
+      if (prior.request === undefined) delete globalThis.requestAnimationFrame;
+      else globalThis.requestAnimationFrame = prior.request;
+      if (prior.cancel === undefined) delete globalThis.cancelAnimationFrame;
+      else globalThis.cancelAnimationFrame = prior.cancel;
+    },
+  };
+}
+
+test('results present at most once per animation frame and every result is answered', () => {
   const priorWorker = globalThis.Worker;
   let worker;
   class FakeWorker {
@@ -648,51 +660,111 @@ test('native transfer closes on receipt, including obsolete codec and detached p
     terminate() { this.terminated = true; }
   }
   globalThis.Worker = FakeWorker;
+  const raf = fakeAnimationFrames();
   try {
-    const presented = [], decoded = [];
+    const presented = [], converted = [], keys = [];
+    let drawFails = false;
     const pipeline = new mod.WebCodecsPipeline({
-      onNativeFrame: frame => { presented.push(frame); return true; },
-      onYuvFrame: () => assert.fail('unexpected I420'),
-      onDecoded: count => decoded.push(count),
-      onNeedKey: () => assert.fail('unexpected refresh'),
+      onNativeFrame: frame => { presented.push(frame); return !drawFails; },
+      onYuvFrame: frame => converted.push(frame),
+      onDecoded: () => {},
+      onNeedKey: () => keys.push(1),
       onError: () => assert.fail('unexpected error'),
+    });
+    const consumed = () => worker.sent.filter(m => m.t === 'consumed');
+    const result = (type, extra = {}) => worker.onmessage({
+      data: { t: type, codec: 'vp9', revision: 1, generation: 1, decoded: 1, ...extra },
     });
     pipeline.start(CODECS);
     pipeline.pushFrames('vp9', [{ data: new Uint8Array(2), key: true }]);
     const a = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, generation: 1, decoded: 1, frame: a } });
+    result('native', { frame: a });
+    // Held until the animation frame instead of drawing on message receipt.
+    assert.equal(a.closed, false);
+    assert.equal(consumed().length, 0);
+    raf.flush();
     assert.equal(a.closed, true);
     assert.deepEqual(presented, [a]);
-    assert.deepEqual(decoded, [1]);
-    assert.equal(worker.sent.at(-1).t, 'consumed');
+    assert.equal(consumed().length, 1);
+    assert.equal(consumed()[0].fallback, false);
+
+    // Two results within one refresh: only the newest is drawn, and both
+    // are answered exactly once.
+    const b = fakeFrame(), c = fakeFrame();
+    result('native', { frame: b });
+    result('native', { frame: c });
+    assert.equal(b.closed, true);
+    assert.equal(consumed().length, 2);
+    raf.flush();
+    assert.deepEqual(presented, [a, c]);
+    assert.equal(c.closed, true);
+    assert.equal(consumed().length, 3);
+
+    // I420 results use the same presentation slot.
+    result('yuv', {
+      y: new Uint8Array(8), u: new Uint8Array(2), v: new Uint8Array(2),
+      yStride: 4, uStride: 2, vStride: 2, width: 4, height: 2,
+      chromaWidth: 2, chromaHeight: 1, displayWidth: 4, displayHeight: 2,
+    });
+    assert.equal(consumed().length, 3);
+    raf.flush();
+    assert.equal(converted.length, 1);
+    assert.equal(converted[0].format.displayWidth, 4);
+    assert.equal(consumed().length, 4);
+
     pipeline.setConfigs({ ...CODECS, vp9: { ...CODECS.vp9, codedWidth: 3840 } });
     const outdated = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, generation: 1, decoded: 1, frame: outdated } });
+    result('native', { frame: outdated });
     assert.equal(outdated.closed, true);
-    assert.deepEqual(presented, [a]);
+    assert.equal(consumed().length, 5);
+    assert.deepEqual(presented, [a, c]);
     pipeline.pushFrames('av1', [{ data: new Uint8Array(2), key: true }]);
     const old = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 1, generation: 1, decoded: 1, frame: old } });
+    result('native', { frame: old });
     assert.equal(old.closed, true);
-    assert.deepEqual(presented, [a]);
     pipeline.selectCodec(null); // OGV or unsupported stream
     pipeline.pushFrames('vp9', [{ data: new Uint8Array(2), key: true }]);
     const priorActivation = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 2, generation: 1, decoded: 1, frame: priorActivation } });
+    result('native', { revision: 2, generation: 1, frame: priorActivation });
     assert.equal(priorActivation.closed, true);
-    assert.deepEqual(presented, [a]);
     const current = fakeFrame();
-    worker.onmessage({ data: { t: 'native', codec: 'vp9', revision: 2, generation: 4, decoded: 1, frame: current } });
+    result('native', { revision: 2, generation: 4, frame: current });
+    assert.equal(current.closed, false);
+    drawFails = true;
+    raf.flush();
     assert.equal(current.closed, true);
-    assert.deepEqual(presented, [a, current]);
+    assert.deepEqual(presented, [a, c, current]);
+    // A failed draw keeps the existing fallback meaning.
+    assert.equal(consumed().at(-1).fallback, 'native');
+    assert.equal(keys.length, 1);
+
+    // A generation change cancels the retained frame without drawing it.
+    const cancelled = fakeFrame();
+    result('native', { revision: 2, generation: 4, frame: cancelled });
+    assert.equal(raf.pending(), 1);
+    pipeline.selectCodec(null);
+    assert.equal(cancelled.closed, true);
+    assert.equal(consumed().length, 9);
+    raf.flush();
+    assert.deepEqual(presented, [a, c, current]);
+
+    // Closing terminates the worker and releases a retained frame without
+    // answering it.
+    pipeline.selectCodec('vp9');
+    const detached = fakeFrame();
+    result('native', { revision: 2, generation: 6, frame: detached });
     pipeline.close();
+    assert.equal(detached.closed, true);
+    assert.equal(worker.terminated, true);
+    assert.equal(consumed().length, 9);
+    raf.flush();
     const late = fakeFrame();
     worker.onmessage({ data: { t: 'native', codec: 'av1', revision: 1, generation: 2, decoded: 1, frame: late } });
     assert.equal(late.closed, true);
-    assert.equal(worker.terminated, true);
   } finally {
     if (priorWorker === undefined) delete globalThis.Worker;
     else globalThis.Worker = priorWorker;
+    raf.restore();
   }
 });
 

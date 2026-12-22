@@ -231,7 +231,10 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 		newUser := lu.ToUser(nil)
 		// Typically, you donвЂ™t store LDAP user passwords locally.
 		// If needed, you can set a random password here.
-		newUser.IsAdmin = &isAdmin
+		newUser.Role = model.RoleSelfService
+		if isAdmin {
+			newUser.Role = model.RoleAdmin
+		}
 		newUser.GroupId = 1
 		// A first-time LDAP sign-in provisions an account: it is a new
 		// operation subject to the users quota. Existing LDAP users are
@@ -253,15 +256,22 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 	if cfg.User.Sync {
 		originalEmail := localUser.Email
 		originalNickname := localUser.Nickname
-		originalIsAdmin := localUser.IsAdmin
+		originalRole := localUser.Role
 		originalStatus := localUser.Status
 		lu.ToUser(localUser) // merges LDAP data into the existing user
-		localUser.IsAdmin = &isAdmin
+		// Directory membership owns the admin role, but it never overwrites
+		// a locally assigned operator/auditor role: leaving the admin group
+		// demotes an admin to self-service only.
+		if isAdmin {
+			localUser.Role = model.RoleAdmin
+		} else if localUser.Role.IsAdmin() {
+			localUser.Role = model.RoleSelfService
+		}
 		if err := userService.Update(localUser); err != nil {
 			// If the update fails, revert to original data
 			localUser.Email = originalEmail
 			localUser.Nickname = originalNickname
-			localUser.IsAdmin = originalIsAdmin
+			localUser.Role = originalRole
 			localUser.Status = originalStatus
 		}
 	}

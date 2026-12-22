@@ -92,9 +92,12 @@ jobs:
         run: |
           (cd .github/scripts && bun test --isolate --timeout 120000 classify-ci.test.mjs release-tag.test.mjs)
           (cd .github/scripts && bun test --isolate --timeout 120000 check-bun-lock.test.mjs)
+          (cd .github/scripts && bun test --isolate --timeout 120000 check-js-lockfiles.test.mjs)
           bash .github/scripts/go-docker-cache.test.sh
           bash .github/scripts/go-ci-cache.test.sh
           sh .github/scripts/rust-sccache.test.sh
+      - name: Check JavaScript lockfile ownership
+        run: bun .github/scripts/check-js-lockfiles.mjs
       - name: Validate stable release tag
         if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
         run: bun .github/scripts/release-tag.mjs validate
