@@ -341,8 +341,9 @@ var rootCmd = &cobra.Command{
 		}
 		service.WarnFreeQuotaConfig()
 		logMFAPolicy()
-		// Bounded audit retention and dead-row purge. Retention is disabled
-		// unless audit.retention-days is explicitly positive. Keep the handle
+		// Bounded audit retention and dead-row purge. Audit retention defaults
+		// to 90 days; explicit 0 disables only that loop. Expired tokens, MFA
+		// challenges and device deployments are always purged. Keep the handle
 		// so shutdown drains an in-flight purge instead of abandoning it.
 		maintenance := service.StartMaintenance(service.MaintenanceOptions{
 			AuditRetentionDays: global.Config.Audit.RetentionDays,

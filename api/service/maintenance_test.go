@@ -28,7 +28,8 @@ func newMaintenanceTestDB(t *testing.T) *gorm.DB {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(
 		&model.AuditConn{}, &model.AuditFile{}, &model.LoginLog{},
-		&model.ServerCmdAudit{}, &model.UserToken{}, &model.MFAChallenge{},
+		&model.ServerCmdAudit{}, &model.ServerAudit{}, &model.UserToken{},
+		&model.MFAChallenge{}, &model.DeviceDeployment{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,7 @@ func countRows(t *testing.T, db *gorm.DB, dest any) int64 {
 	return count
 }
 
-func TestMaintenanceRetentionDisabledByDefaultKeepsRows(t *testing.T) {
+func TestMaintenanceZeroRetentionKeepsAuditRows(t *testing.T) {
 	db := newMaintenanceTestDB(t)
 	old := time.Now().Add(-200 * 24 * time.Hour)
 	if err := db.Create(&model.AuditConn{TimeModel: timeAt(old)}).Error; err != nil {
@@ -68,13 +69,23 @@ func TestMaintenanceRetentionDisabledByDefaultKeepsRows(t *testing.T) {
 	if err := db.Create(&model.ServerCmdAudit{TimeModel: timeAt(old)}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.ServerAudit{
+		Action:    model.ServerAuditActionPeerDelete,
+		Result:    model.ServerAuditResultSuccess,
+		CreatedAt: custom_types.AutoTime(old),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	now := time.Now()
-	runMaintenance(MaintenanceOptions{Now: func() time.Time { return now }}, now)
+	runMaintenance(MaintenanceOptions{AuditRetentionDays: 0, Now: func() time.Time { return now }}, now)
 
-	for _, dest := range []any{&model.AuditConn{}, &model.AuditFile{}, &model.LoginLog{}, &model.ServerCmdAudit{}} {
+	for _, dest := range []any{
+		&model.AuditConn{}, &model.AuditFile{}, &model.LoginLog{},
+		&model.ServerCmdAudit{}, &model.ServerAudit{},
+	} {
 		if got := countRows(t, db, dest); got != 1 {
-			t.Fatalf("%T rows = %d, want 1 (retention must be opt-in)", dest, got)
+			t.Fatalf("%T rows = %d, want 1 (0 keeps audit history forever)", dest, got)
 		}
 	}
 }
@@ -114,6 +125,17 @@ func TestMaintenanceRetentionPurgesOnlyRowsOlderThanCutoff(t *testing.T) {
 		}},
 		{"server_cmd_audit", &model.ServerCmdAudit{}, func(at time.Time) uint {
 			row := &model.ServerCmdAudit{TimeModel: timeAt(at)}
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+			return row.Id
+		}},
+		{"server_audit", &model.ServerAudit{}, func(at time.Time) uint {
+			row := &model.ServerAudit{
+				Action:    model.ServerAuditActionPeerDelete,
+				Result:    model.ServerAuditResultSuccess,
+				CreatedAt: custom_types.AutoTime(at),
+			}
 			if err := db.Create(row).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -172,6 +194,55 @@ func TestMaintenanceRetentionIsBatchedAndCapped(t *testing.T) {
 	runMaintenance(opts, now)
 	if got := countRows(t, db, &model.AuditConn{}); got != 0 {
 		t.Fatalf("after full purge rows = %d, want 0", got)
+	}
+}
+
+func TestMaintenancePurgesExpiredDeviceDeploymentsWithoutOptIn(t *testing.T) {
+	db := newMaintenanceTestDB(t)
+	now := time.Unix(1_700_000_000, 0)
+	rows := []*model.DeviceDeployment{
+		{Id: "expired-unconsumed", ExpiresAt: now.Add(-time.Minute).Unix()},
+		{Id: "expired-consumed", ExpiresAt: now.Add(-time.Hour).Unix(), ConsumedAt: now.Add(-2 * time.Hour).Unix()},
+		{Id: "unexpired", ExpiresAt: now.Add(time.Hour).Unix()},
+		{Id: "no-expiry", ExpiresAt: 0},
+	}
+	for _, row := range rows {
+		row.TimeModel = timeAt(now)
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldAudit := &model.ServerAudit{
+		Action:    model.ServerAuditActionPeerDelete,
+		Result:    model.ServerAuditResultSuccess,
+		CreatedAt: custom_types.AutoTime(now.Add(-200 * 24 * time.Hour)),
+	}
+	if err := db.Create(oldAudit).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	runMaintenance(MaintenanceOptions{Now: func() time.Time { return now }}, now)
+
+	for _, id := range []string{"expired-unconsumed", "expired-consumed"} {
+		var count int64
+		if err := db.Model(&model.DeviceDeployment{}).Where("id = ?", id).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatalf("expired deployment %q was kept", id)
+		}
+	}
+	for _, id := range []string{"unexpired", "no-expiry"} {
+		var count int64
+		if err := db.Model(&model.DeviceDeployment{}).Where("id = ?", id).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Fatalf("usable deployment %q was deleted", id)
+		}
+	}
+	if got := countRows(t, db, &model.ServerAudit{}); got != 1 {
+		t.Fatalf("server_audits rows = %d, want 1 (zero retention keeps audit rows)", got)
 	}
 }
 
