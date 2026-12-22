@@ -4,11 +4,14 @@
 package restorecmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -82,6 +85,10 @@ func Run(opts options) error {
 	if err != nil {
 		return err
 	}
+	// Ctrl-C must not orphan the external database client: its process group is
+	// killed through this context.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	if opts.getenv == nil {
 		opts.getenv = os.Getenv
 	}
@@ -101,6 +108,7 @@ func Run(opts options) error {
 	result, err := (&service.BackupService{}).Restore(service.BackupRestoreOptions{
 		ArchivePath:    opts.archivePath,
 		Password:       password,
+		Context:        ctx,
 		Config:         &global.Config,
 		ConfigFile:     opts.configPath,
 		CurrentVersion: app.GetAppVersion(),

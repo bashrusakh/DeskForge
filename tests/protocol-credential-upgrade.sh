@@ -31,8 +31,8 @@ export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskfor
 go test -count=1 -v ./cmd -run '^TestProtocolCredentialUpgrade$'
 
 # Backup dump/restore needs the host client binaries it actually invokes:
-# mysqldump|mariadb-dump, mysql|mariadb, pg_dump and psql. It scopes itself to
-# disposable tables, so it can share the main database. CI sets
+# mysqldump|mariadb-dump, mysql|mariadb, pg_dump and psql. It runs against
+# dedicated disposable databases, provisioned below. CI sets
 # DESKFORGE_REQUIRE_DATABASE_CLIENTS=1: there a missing client fails the job.
 # Local runs skip this phase loudly and continue with the other suites.
 missing_clients=()
@@ -50,6 +50,18 @@ require_any mysqldump mariadb-dump
 require_any mysql mariadb
 require_any pg_dump
 require_any psql
+run_backup_tests() {
+  local output status=0
+  output=$(go test -count=1 -v ./service -run '^Test(MySQL|Postgres)DumpRestoreIntegration$' 2>&1) || status=$?
+  printf '%s\n' "$output"
+  if ((status != 0)); then
+    return "$status"
+  fi
+  if [[ "${DESKFORGE_REQUIRE_DATABASE_CLIENTS:-0}" == 1 ]] && grep -q -- '--- SKIP' <<<"$output"; then
+    echo "Backup integration tests skipped although their clients and databases are provisioned" >&2
+    return 1
+  fi
+}
 if ((${#missing_clients[@]})); then
   if [[ "${DESKFORGE_REQUIRE_DATABASE_CLIENTS:-0}" == 1 ]]; then
     echo "Missing database clients required for backup integration tests: ${missing_clients[*]}" >&2
@@ -57,7 +69,17 @@ if ((${#missing_clients[@]})); then
   fi
   echo "SKIP backup dump/restore integration tests: missing client(s): ${missing_clients[*]}" >&2
 else
-  go test -count=1 -v ./service -run '^Test(MySQL|Postgres)DumpRestoreIntegration$'
+  # Whole-database dumps need their own disposable databases: the fixture user
+  # has no global CREATE, and a restore must not touch the migration database.
+  docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_backup'
+  docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_backup; GRANT ALL PRIVILEGES ON deskforge_backup.* TO 'fixture'@'%';"
+  # The backup DSNs live only in this subshell; later phases get the previous
+  # migration-database DSNs back.
+  (
+    export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_backup sslmode=disable TimeZone=UTC"
+    export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_backup?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
+    run_backup_tests
+  )
 fi
 
 # Reuse both containers but keep MFA fixtures separate from migration data.

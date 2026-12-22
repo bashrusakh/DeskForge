@@ -203,29 +203,16 @@ func postgresTestConfig(t *testing.T, dsn string) *config.Config {
 	return &config.Config{Postgresql: pg}
 }
 
-// TestMySQLDumpRestoreIntegration exercises the real client pair when a test
-// database is configured. It creates one dedicated database, dumps it whole
-// and restores it over itself, and treats unexpected client stderr as a
-// failure: the dump passes --no-tablespaces, so the PROCESS-privilege tablespace
-// warning must not appear.
+// TestMySQLDumpRestoreIntegration exercises the real client pair against the
+// database of the configured DSN (a disposable database in CI). It dumps the
+// whole database and restores it over itself, and treats unexpected client
+// stderr as a failure: the dump passes --no-tablespaces, so the
+// PROCESS-privilege tablespace warning must not appear. Once the DSN is set,
+// an unusable database or missing client fails the test instead of skipping it.
 func TestMySQLDumpRestoreIntegration(t *testing.T) {
 	dsn := os.Getenv("DESKFORGE_TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("external test database not configured")
-	}
-	hasClient := func(names ...string) bool {
-		for _, name := range names {
-			if _, err := exec.LookPath(name); err == nil {
-				return true
-			}
-		}
-		return false
-	}
-	if !hasClient("mysqldump", "mariadb-dump") {
-		t.Skip("neither mysqldump nor mariadb-dump is installed")
-	}
-	if !hasClient("mysql", "mariadb") {
-		t.Skip("neither mysql nor mariadb client is installed")
 	}
 	cfg := mysqlTestConfig(t, dsn)
 	db, err := gorm.Open(mysql.New(mysql.Config{DSN: dsn, DefaultStringSize: 256}), &gorm.Config{
@@ -239,19 +226,15 @@ func TestMySQLDumpRestoreIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	name := fmt.Sprintf("deskforge_backup_test_%d", time.Now().UnixNano())
-	if err := db.Exec("CREATE DATABASE `" + name + "`").Error; err != nil {
-		t.Skipf("cannot create a dedicated test database: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Exec("DROP DATABASE IF EXISTS `" + name + "`").Error })
-	if err := db.Exec("CREATE TABLE `" + name + "`.sample (value TEXT)").Error; err != nil {
+	table := fmt.Sprintf("deskforge_backup_test_%d", time.Now().UnixNano())
+	if err := db.Exec("CREATE TABLE `" + table + "` (value TEXT)").Error; err != nil {
 		t.Fatalf("create table: %v", err)
 	}
-	if err := db.Exec("INSERT INTO `" + name + "`.sample (value) VALUES ('kept')").Error; err != nil {
+	t.Cleanup(func() { _ = db.Exec("DROP TABLE IF EXISTS `" + table + "`").Error })
+	if err := db.Exec("INSERT INTO `" + table + "` (value) VALUES ('kept')").Error; err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 
-	cfg.Mysql.Dbname = name
 	dumpCommand, err := mysqlDumpCommand(cfg)
 	if err != nil {
 		t.Fatalf("mysqlDumpCommand: %v", err)
@@ -270,15 +253,15 @@ func TestMySQLDumpRestoreIntegration(t *testing.T) {
 	if unexpected := unexpectedMySQLDumpStderr(stderr.String()); len(unexpected) != 0 {
 		t.Fatalf("dump wrote unexpected stderr: %v", unexpected)
 	}
-	if err := db.Exec("DROP TABLE `" + name + "`.sample").Error; err != nil {
+	if err := db.Exec("DROP TABLE `" + table + "`").Error; err != nil {
 		t.Fatalf("drop before restore: %v", err)
 	}
 
-	if err := restoreExternalDatabase(config.TypeMysql, cfg, bytes.NewReader(dump.Bytes())); err != nil {
+	if err := restoreExternalDatabase(context.Background(), config.TypeMysql, cfg, bytes.NewReader(dump.Bytes())); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 	var values []string
-	if err := db.Raw("SELECT value FROM `" + name + "`.sample").Scan(&values).Error; err != nil {
+	if err := db.Raw("SELECT value FROM `" + table + "`").Scan(&values).Error; err != nil {
 		t.Fatalf("read restored table: %v", err)
 	}
 	if len(values) != 1 || values[0] != "kept" {
@@ -336,7 +319,7 @@ func TestPostgresDumpRestoreIntegration(t *testing.T) {
 		t.Fatalf("drop before restore: %v", err)
 	}
 
-	if err := restoreExternalDatabase(config.TypePostgresql, cfg, bytes.NewReader(dump.Bytes())); err != nil {
+	if err := restoreExternalDatabase(context.Background(), config.TypePostgresql, cfg, bytes.NewReader(dump.Bytes())); err != nil {
 		t.Fatalf("restore over an existing database: %v", err)
 	}
 	var values []string

@@ -52,7 +52,10 @@ type BackupRestoreOptions struct {
 	// environment archived in the backup (deployment/.env) after the archive
 	// is indexed and before identity validation or any write. The caller owns
 	// constraining the destinations it returns.
-	ResolvePaths   func(archivedEnv map[string]string) (BackupPaths, error)
+	ResolvePaths func(archivedEnv map[string]string) (BackupPaths, error)
+	// Context bounds external database child processes. The restore CLI ties
+	// it to interrupt signals so Ctrl-C kills the client's process group.
+	Context        context.Context
 	Config         *config.Config
 	ConfigFile     string
 	CurrentVersion string
@@ -918,6 +921,10 @@ func shellQuote(value string) string {
 }
 
 func restoreDatabases(opts BackupRestoreOptions, index *restoreArchiveIndex, safety *restoreSafety) error {
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	engine := index.manifest.DatabaseEngine
 	apiEntry, err := backupAPIDatabaseEntryName(engine)
 	if err != nil {
@@ -937,7 +944,7 @@ func restoreDatabases(opts BackupRestoreOptions, index *restoreArchiveIndex, saf
 		if opts.Config == nil {
 			return errors.New("backup restore: configuration is required to restore an external database")
 		}
-		if err := preserveExternalDatabase(opts, index, safety); err != nil {
+		if err := preserveExternalDatabase(ctx, opts, index, safety); err != nil {
 			// The database may be the broken thing being recovered: a failed
 			// safety dump must not block the restore, but it is recorded.
 			safety.logf("warning: pre-restore %s dump failed: %v", engine, err)
@@ -946,7 +953,7 @@ func restoreDatabases(opts BackupRestoreOptions, index *restoreArchiveIndex, saf
 		if err != nil {
 			return fmt.Errorf("backup restore: open %q: %w", apiEntry, err)
 		}
-		restoreErr := backupExternalRestore(engine, opts.Config, rc)
+		restoreErr := restoreExternalDatabase(ctx, engine, opts.Config, rc)
 		closeErr := rc.Close()
 		if restoreErr != nil {
 			return restoreErr
@@ -961,7 +968,7 @@ func restoreDatabases(opts BackupRestoreOptions, index *restoreArchiveIndex, saf
 
 // preserveExternalDatabase dumps the current external database into the
 // safety directory before the archive is applied.
-func preserveExternalDatabase(opts BackupRestoreOptions, index *restoreArchiveIndex, safety *restoreSafety) error {
+func preserveExternalDatabase(ctx context.Context, opts BackupRestoreOptions, index *restoreArchiveIndex, safety *restoreSafety) error {
 	target := filepath.Join(safety.root, "database", "pre-restore."+index.manifest.DatabaseEngine+".dump")
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
@@ -970,7 +977,7 @@ func preserveExternalDatabase(opts BackupRestoreOptions, index *restoreArchiveIn
 	if err != nil {
 		return err
 	}
-	dumpErr := backupExternalDump(context.Background(), index.manifest.DatabaseEngine, opts.Config, file)
+	dumpErr := backupExternalDump(ctx, index.manifest.DatabaseEngine, opts.Config, file)
 	closeErr := file.Close()
 	if dumpErr != nil {
 		_ = os.Remove(target)

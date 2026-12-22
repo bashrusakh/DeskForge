@@ -525,6 +525,22 @@ func TestBackupTempDirCleanedAfterError(t *testing.T) {
 	}
 }
 
+// TestCheckSnapshotSpaceFailsBeforeSnapshot keeps the data volume shared with
+// the live database from filling: too little space is refused before VACUUM.
+func TestCheckSnapshotSpaceFailsBeforeSnapshot(t *testing.T) {
+	previous := backupSpaceProbe
+	t.Cleanup(func() { backupSpaceProbe = previous })
+	fixture := newBackupTestFixture(t)
+	backupSpaceProbe = func(string) (int64, error) { return int64(BackupSpoolReserveBytes), nil }
+	if _, _, err := fixture.export(t, nil); err == nil || !strings.Contains(err.Error(), "not enough free space") {
+		t.Fatalf("export with too little space = %v", err)
+	}
+	backupSpaceProbe = func(string) (int64, error) { return 1 << 40, nil }
+	if _, _, err := fixture.export(t, nil); err != nil {
+		t.Fatalf("export with enough space: %v", err)
+	}
+}
+
 // TestBackupRemovesStaleSnapshotDirs covers an unclean stop: snapshot staging
 // left on the data volume is removed at the next export start.
 func TestBackupRemovesStaleSnapshotDirs(t *testing.T) {

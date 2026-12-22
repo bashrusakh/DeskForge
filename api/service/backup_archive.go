@@ -286,6 +286,11 @@ func (s *BackupService) Prepare(req BackupRequest) (*BackupExport, error) {
 	if err := req.Paths.validateRequiredKeys(); err != nil {
 		return fail(err)
 	}
+	// Fail before VACUUM INTO if the data volume cannot hold both snapshots and
+	// the archive: it is shared with the live database and logs.
+	if err := checkSnapshotSpace(req.Paths); err != nil {
+		return fail(err)
+	}
 	if req.Paths.APIDBPath == "" {
 		engine := backupEngineName(req.Paths.DatabaseEngine)
 		name, err := BackupExternalDatabaseEntryName(engine)

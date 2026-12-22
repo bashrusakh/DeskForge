@@ -13,8 +13,8 @@ import (
 )
 
 // backupSpoolReserveBytes is the free-space headroom kept on the volume after
-// a spooled archive.
-const backupSpoolReserveBytes = 64 << 20
+// a spooled archive, shared with the snapshot pre-check.
+const backupSpoolReserveBytes = service.BackupSpoolReserveBytes
 
 // errBackupSpoolFull reports that the archive outgrew the space verified when
 // the spool was created.
@@ -32,7 +32,7 @@ type backupSpool struct {
 }
 
 // backupSpaceAvailable is the free-space probe; tests replace it.
-var backupSpaceAvailable = availableBackupSpace
+var backupSpaceAvailable = service.BackupAvailableSpace
 
 // backupSpoolDirPrefix names the staging directories this controller owns.
 const backupSpoolDirPrefix = "serve-"

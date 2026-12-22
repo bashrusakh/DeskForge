@@ -40,10 +40,9 @@ type backupDatabaseCommand struct {
 // Test seams: the unit tests exercise argument and environment construction
 // without installed client binaries or reachable database servers.
 var (
-	backupLookPath        = exec.LookPath
-	backupRunCommand      = func(cmd *exec.Cmd) error { return cmd.Run() }
-	backupExternalDump    = dumpExternalDatabase
-	backupExternalRestore = restoreExternalDatabase
+	backupLookPath     = exec.LookPath
+	backupRunCommand   = func(cmd *exec.Cmd) error { return cmd.Run() }
+	backupExternalDump = dumpExternalDatabase
 )
 
 // backupCommandWaitDelay bounds how long Wait may keep reading a killed
@@ -76,7 +75,7 @@ func dumpExternalDatabase(ctx context.Context, engine string, cfg *config.Config
 // restoreExternalDatabase applies a dump from r to the configured external
 // database with the same credential discipline as the export. PostgreSQL input
 // passes through the client/server skew filter first.
-func restoreExternalDatabase(engine string, cfg *config.Config, r io.Reader) error {
+func restoreExternalDatabase(ctx context.Context, engine string, cfg *config.Config, r io.Reader) error {
 	command, err := externalDatabaseRestoreCommand(engine, cfg)
 	if err != nil {
 		return err
@@ -84,7 +83,7 @@ func restoreExternalDatabase(engine string, cfg *config.Config, r io.Reader) err
 	if engine == config.TypePostgresql {
 		r = newPostgresRestoreReader(r)
 	}
-	return runBackupDatabaseCommand(context.Background(), command, r, nil)
+	return runBackupDatabaseCommand(ctx, command, r, nil)
 }
 
 func externalDatabaseDumpCommand(engine string, cfg *config.Config) (backupDatabaseCommand, error) {

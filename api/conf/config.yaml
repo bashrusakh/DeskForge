@@ -101,7 +101,7 @@ mysql:
   password: ""
   addr: ""
   dbname: ""
-  tls: "false" # true / false / skip-verify / custom
+  tls: "false" # true (verify with the system CA) / false / skip-verify / preferred
 
 postgresql:
   host: "127.0.0.1"

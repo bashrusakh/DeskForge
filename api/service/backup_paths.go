@@ -317,3 +317,70 @@ func pathWithinAny(candidate string, roots []string) bool {
 	}
 	return false
 }
+
+// BackupSpoolReserveBytes is the free-space headroom kept on the API data
+// volume after the archive is staged.
+const BackupSpoolReserveBytes = 64 << 20
+
+// backupSpaceProbe is the free-space probe; tests replace it.
+var backupSpaceProbe = availableBackupSpace
+
+// BackupAvailableSpace reports the bytes available to this process in dir.
+func BackupAvailableSpace(dir string) (int64, error) {
+	return backupSpaceProbe(dir)
+}
+
+// checkSnapshotSpace fails before VACUUM INTO when the API data volume cannot
+// hold the database snapshots plus the archive reserve: that volume is shared
+// with the live database and logs.
+func checkSnapshotSpace(paths BackupPaths) error {
+	if paths.APIDataDir == "" {
+		return errors.New("backup: API data directory is unavailable")
+	}
+	available, err := backupSpaceProbe(paths.APIDataDir)
+	if err != nil {
+		return fmt.Errorf("backup: check free space: %w", err)
+	}
+	if available < 0 {
+		// The platform cannot report free space; the write itself still
+		// reports a full disk.
+		return nil
+	}
+	required := int64(BackupSpoolReserveBytes)
+	for _, databasePath := range []string{paths.APIDBPath, paths.NativeDBPath} {
+		size, err := databaseFootprint(databasePath)
+		if err != nil {
+			return err
+		}
+		required += size
+	}
+	if available < required {
+		return fmt.Errorf("backup: not enough free space on the API data volume: %d bytes available, %d required for the database snapshots and archive", available, required)
+	}
+	return nil
+}
+
+// databaseFootprint sums a database file and its sidecars.
+func databaseFootprint(databasePath string) (int64, error) {
+	if databasePath == "" {
+		return 0, nil
+	}
+	info, err := os.Stat(databasePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("backup: inspect %q: %w", databasePath, err)
+	}
+	total := info.Size()
+	sidecars, err := sqliteSidecars(databasePath)
+	if err != nil {
+		return 0, fmt.Errorf("backup: inspect sidecars of %q: %w", databasePath, err)
+	}
+	for _, sidecar := range sidecars {
+		if sidecarInfo, err := os.Stat(sidecar); err == nil {
+			total += sidecarInfo.Size()
+		}
+	}
+	return total, nil
+}
