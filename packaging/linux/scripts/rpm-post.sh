@@ -4,6 +4,11 @@
 # (daemon-reload, restart on upgrade) explicitly.
 /usr/libexec/deskforge/setup || exit $?
 
+# Apply the packaged directory modes/ownership now, not only at next boot.
+if command -v systemd-tmpfiles >/dev/null 2>&1; then
+    systemd-tmpfiles --create /usr/lib/tmpfiles.d/deskforge.conf || true
+fi
+
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
     # $1 is the number of packages remaining after the transaction:

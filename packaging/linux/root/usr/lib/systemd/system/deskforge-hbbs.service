@@ -16,6 +16,7 @@ ExecStart=/usr/libexec/deskforge/hbbs
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=30s
+UMask=0027
 
 # Hardening. The product's runtime paths stay writable:
 # /data (native state), /app/data (shared API database) and /run/deskforge.

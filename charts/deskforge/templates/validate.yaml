@@ -63,6 +63,17 @@ renders no resources.
 {{- if and .Values.native.service.nodePorts.idUdp (ne (int .Values.native.service.nodePorts.idUdp) (int .Values.native.service.nodePorts.id)) }}
 {{- fail "native.service.nodePorts.idUdp must equal nodePorts.id (hbbs uses one port number for TCP and UDP)" }}
 {{- end }}
+{{- if .Values.native.service.websocketPorts }}
+{{- if not .Values.native.service.nodePorts.relay }}
+{{- fail "native.service.websocketPorts=true with NodePort requires native.service.nodePorts.relay so wsRelay can be relay + 2" }}
+{{- end }}
+{{- if and .Values.native.service.nodePorts.wsId (ne (int .Values.native.service.nodePorts.wsId) (add (int .Values.native.service.nodePorts.id) 2)) }}
+{{- fail "native.service.nodePorts.wsId must equal nodePorts.id + 2 (direct WebSocket ID port)" }}
+{{- end }}
+{{- if and .Values.native.service.nodePorts.wsRelay (ne (int .Values.native.service.nodePorts.wsRelay) (add (int .Values.native.service.nodePorts.relay) 2)) }}
+{{- fail "native.service.nodePorts.wsRelay must equal nodePorts.relay + 2 (direct WebSocket relay port)" }}
+{{- end }}
+{{- end }}
 {{- if and (not .Values.endpoints.relayServer) (not .Values.native.service.nodePorts.relay) }}
 {{- fail "native.service.type=NodePort requires native.service.nodePorts.relay or endpoints.relayServer" }}
 {{- end }}

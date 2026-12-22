@@ -121,7 +121,8 @@ native:
     # configured nodePort.
     externalAddress: ""
     externalTrafficPolicy: ""
-    # -- Publish the direct WebSocket ports 21118/21119 as well.
+    # -- Publish the direct WebSocket ports 21118/21119 as well. In NodePort
+    # mode their nodePorts are derived as id + 2 and relay + 2.
     websocketPorts: false
     nodePorts:
       # In NodePort mode `id` is required; `nat` defaults to id - 1 and
@@ -131,6 +132,8 @@ native:
       id: ""
       idUdp: ""
       relay: ""
+      # With websocketPorts enabled, NodePort mode derives
+      # wsId = id + 2 and wsRelay = relay + 2; contradictory values are rejected.
       wsId: ""
       wsRelay: ""
 

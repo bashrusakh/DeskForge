@@ -21,6 +21,9 @@ state_dir() {
     [ ! -L "$path" ] || state_error "refusing symlink at managed path: $path"
     if [ -e "$path" ]; then
         [ -d "$path" ] || state_error "managed path is not a directory: $path"
+        # Apply the documented mode only after the symlink check. This is a
+        # root-owned managed path, never an arbitrary target.
+        chmod "$mode" "$path"
     else
         mkdir -m "$mode" "$path" 2>/dev/null || true
         # mkdir fails on a raced symlink; re-check before touching anything.

@@ -32,7 +32,10 @@ never used as the ID/relay address. For built-in TLS instead:
 ```sh
 helm install deskforge . -n deskforge \
   --set tls.mode=builtin \
-  --set tls.domain=desk.example.org
+  --set tls.domain=desk.example.org \
+  --set native.service.type=LoadBalancer \
+  --set endpoints.idServer=native.desk.example.org \
+  --set endpoints.relayServer=native.desk.example.org
 ```
 
 The full guide - external databases, native port exposure, values reference,

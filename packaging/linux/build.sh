@@ -190,10 +190,14 @@ for dir in \
     app/data/acme \
     app/data/log \
     app/resources/public/upload \
+    app/runtime \
     app/runtime/log \
     rdgen-data
 do
     mkdir -p "$stage/root/$dir"
+    # CI's umask is commonly 022; state directories must not be world-readable
+    # in the package itself (Debian installs them before any tmpfiles run).
+    chmod 0750 "$stage/root/$dir"
 done
 
 # Package identity comes from the release input, not from whatever a local

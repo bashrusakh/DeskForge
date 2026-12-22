@@ -32,8 +32,10 @@ StatefulSet.
 
 ## Prerequisites
 
-- Kubernetes 1.25 or newer (the chart uses `networking.k8s.io/v1` Ingress).
-- Helm 3.12+ or Helm 4.
+- Kubernetes: 1.25 or newer is the compatibility target (the chart uses
+  `networking.k8s.io/v1` Ingress); CI exercises Kubernetes 1.37 via kind.
+- Helm 3.12+ or Helm 4 is the compatibility target; CI exercises Helm 3.22.2
+  and 4.3.3.
 - A default StorageClass, or explicit `persistence.*.storageClass` values.
 - The DeskForge image, `ghcr.io/bashrusakh/deskforge`.
 - Public DNS and firewall rules for the ports you expose.
@@ -98,8 +100,12 @@ helm upgrade deskforge charts/deskforge -n deskforge \
 
 In NodePort mode `nodePorts.id` is required. hbbs's port model is NAT = ID - 1
 and the UDP ID socket shares the TCP ID port number, so the chart derives
-NAT=30015 and UDP=30016 from `id=30016`. Explicit `nat`/`idUdp` values are
-accepted only when they match; inconsistent combinations are rejected.
+NAT=30015 and UDP=30016 from `id=30016`. With
+`native.service.websocketPorts=true` it also derives the direct WebSocket
+nodePorts as `wsId = id + 2` and `wsRelay = relay + 2` (matching the in-container
+21118/21119 listeners); `nodePorts.relay` is then required. Explicit `nat`,
+`idUdp`, `wsId` or `wsRelay` values are accepted only when they match;
+inconsistent combinations are rejected.
 
 Set `api.trustedProxies` to the Ingress controller's actual Pod/Node CIDR so
 rate limits and audit logs see client IPs instead of the proxy address (for
@@ -289,7 +295,7 @@ Defaults from [`values.yaml`](../charts/deskforge/values.yaml). Use
 | `native.service.type` | `ClusterIP` | Local-only by default; LoadBalancer/NodePort for external clients |
 | `native.service.loadBalancerIP` | `""` | Also announced for type LoadBalancer |
 | `native.service.externalAddress` | `""` | Announced host; required for NodePort |
-| `native.service.websocketPorts` | `false` | Publish 21118/21119 |
+| `native.service.websocketPorts` | `false` | Publish 21118/21119; NodePort derives `wsId = id + 2`, `wsRelay = relay + 2` |
 | `native.service.nodePorts.*` | `""` | NodePort mode requires `id`; `nat` = `id - 1` and `idUdp` = `id` are derived |
 
 ### Database and secrets

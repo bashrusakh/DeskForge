@@ -11,9 +11,24 @@ consistent (validate.yaml rejects explicit contradictions).
 */}}
 {{- $natNodePort := .Values.native.service.nodePorts.nat }}
 {{- $idUdpNodePort := .Values.native.service.nodePorts.idUdp }}
+{{- $wsIdNodePort := .Values.native.service.nodePorts.wsId }}
+{{- $wsRelayNodePort := .Values.native.service.nodePorts.wsRelay }}
 {{- if and (eq $nativeType "NodePort") .Values.native.service.nodePorts.id }}
 {{- $natNodePort = default (sub (int .Values.native.service.nodePorts.id) 1) $natNodePort }}
 {{- $idUdpNodePort = default .Values.native.service.nodePorts.id $idUdpNodePort }}
+{{- end }}
+{{- /*
+The direct WebSocket listeners are ID/relay port + 2 inside the container, so
+NodePort mode derives matching Service nodePorts (validate.yaml rejects
+explicit contradictions).
+*/}}
+{{- if and (eq $nativeType "NodePort") .Values.native.service.websocketPorts }}
+{{- if .Values.native.service.nodePorts.id }}
+{{- $wsIdNodePort = default (add (int .Values.native.service.nodePorts.id) 2) $wsIdNodePort }}
+{{- end }}
+{{- if .Values.native.service.nodePorts.relay }}
+{{- $wsRelayNodePort = default (add (int .Values.native.service.nodePorts.relay) 2) $wsRelayNodePort }}
+{{- end }}
 {{- end }}
 apiVersion: v1
 kind: Service
@@ -151,7 +166,7 @@ spec:
       targetPort: ws-id
       protocol: TCP
       {{- if has $nativeType (list "LoadBalancer" "NodePort") }}
-      {{- with .Values.native.service.nodePorts.wsId }}
+      {{- with $wsIdNodePort }}
       nodePort: {{ . | int }}
       {{- end }}
       {{- end }}
@@ -160,7 +175,7 @@ spec:
       targetPort: ws-relay
       protocol: TCP
       {{- if has $nativeType (list "LoadBalancer" "NodePort") }}
-      {{- with .Values.native.service.nodePorts.wsRelay }}
+      {{- with $wsRelayNodePort }}
       nodePort: {{ . | int }}
       {{- end }}
       {{- end }}

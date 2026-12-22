@@ -12,5 +12,6 @@ RemainAfterExit=yes
 EnvironmentFile=-/etc/deskforge/deskforge.env
 ExecStart=/usr/libexec/deskforge/init
 TimeoutStartSec=300
+UMask=0027
 # The initializer owns directory creation and key material, so it runs as
 # root and hands the state directories to deskforge before the servers start.

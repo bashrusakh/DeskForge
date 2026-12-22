@@ -23,6 +23,7 @@ Restart=always
 RestartSec=3s
 # The API drains in-flight requests for up to 30s on SIGTERM.
 TimeoutStopSec=40s
+UMask=0027
 
 # Standalone HTTPS binds :80/:443 as the unprivileged deskforge user.
 AmbientCapabilities=CAP_NET_BIND_SERVICE

@@ -25,10 +25,13 @@ The package needs systemd, glibc and a 64-bit little-endian Linux:
 The amd64 binaries require **glibc 2.34 or newer** (the highest `GLIBC_`
 symbol version referenced by `hbbs`, `hbbr`, `rustdesk-utils` and `apimain`),
 which is why Rocky/AlmaLinux 9 is the oldest RPM target. The packages declare
-`libc6 (>= 2.34)` and `glibc >= 2.34` accordingly. Listing a distribution states
-the compatibility target, not that every environment is exercised: arm64
-packages are built and statically checked, but the automated install test runs
-on amd64 only. See [Known limits](#known-limits).
+`libc6 (>= 2.34)` and `glibc >= 2.34` accordingly. The static package check,
+including the glibc symbol scan, runs for both amd64 and arm64 packages, but
+arm64 is not install-tested; the automated install test runs on amd64 only.
+Listing a distribution states the compatibility target, not that every
+environment is exercised. **Ubuntu 22.04 is a compatibility target, not a
+tested runtime** - the install test images are Debian 12 and Rocky Linux 9. See
+[Known limits](#known-limits).
 
 The package is not for musl distributions such as Alpine. Use the container
 image there.
@@ -246,13 +249,25 @@ directories.
 ## Standalone HTTPS
 
 The API can terminate TLS itself with Let's Encrypt, like
-`compose.standalone.yaml`. Set a bare public DNS hostname:
+`compose.standalone.yaml`. Set a bare public DNS hostname and the
+client-reachable endpoints together:
 
 ```dotenv
 DESKFORGE_DOMAIN=desk.example.org
+RUSTDESK_API_RUSTDESK_ID_SERVER=desk.example.org
+#RUSTDESK_API_RUSTDESK_RELAY_SERVER=desk.example.org  # distinct relay endpoint only
+RELAY=desk.example.org
+RUSTDESK_API_RUSTDESK_API_SERVER=https://desk.example.org
+RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER=https://desk.example.org
 ```
 
-and open TCP 80/443. `deskforge-api.service` already grants
+In this mode the API listens on TCP 80/443 only: **port 21114 is not served**.
+The endpoint settings are locked, so the admin UI cannot correct them later;
+they must be right in the environment file. The init service warns when
+`DESKFORGE_DOMAIN` is set while the API server still points at localhost or
+`:21114`. Apply with `systemctl restart deskforge.target`.
+
+Open TCP 80/443. `deskforge-api.service` already grants
 `CAP_NET_BIND_SERVICE`, so the unprivileged `deskforge` user can bind the
 low ports; no unit override is needed. Certificates are cached in
 `/app/data/acme`. Standalone mode locks the same-origin WebSocket gateway and
@@ -350,22 +365,24 @@ sudo tests/package_linux_test.sh ... --install
 
 The GitHub workflow [package-linux.yml](../.github/workflows/package-linux.yml)
 builds amd64 and arm64 packages on `v*` tag pushes (after validating the tag with
-the same contract as the image release) and on manual dispatch, then uploads
-them as artifacts.
+the same contract as the image release), on manual dispatch, and on
+path-filtered pull requests that touch the packaging inputs or the server,
+API and UI sources. It uploads the packages as artifacts.
 
 ### Known limits
 
 - The automated package install test runs on amd64 only: Debian 12 for the
   `.deb` and Rocky Linux 9 for the `.rpm` systemd containers. arm64 packages
   are built and statically checked, not install-tested.
-- Ubuntu 22.04 shares the systemd/glibc baseline but is not separately
-  exercised by the install test.
+- Ubuntu 22.04 is a compatibility target, not a tested runtime: the install
+  test images are Debian 12 and Rocky Linux 9.
 - MySQL and PostgreSQL backends are supported by the API, but the packaging
   test uses the default SQLite backend.
 - Standalone HTTPS/ACME, a real external reverse proxy and a confined SELinux
   policy are not exercised by the packaging test.
-- The glibc 2.34 floor is checked statically on amd64 binaries; validate other
-  architectures before relying on them.
+- The glibc 2.34 floor was measured on amd64 binaries. The static check,
+  including the symbol scan, runs for both amd64 and arm64 packages, but arm64
+  is not install-tested.
 
 ## Troubleshooting
 

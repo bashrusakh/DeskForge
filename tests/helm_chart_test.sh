@@ -171,6 +171,16 @@ assert_node_port "$TMP/native-nodeport.yaml" id 30016
 assert_node_port "$TMP/native-nodeport.yaml" id-udp 30016
 assert_node_port "$TMP/native-nodeport.yaml" relay 30017
 
+# NodePort + direct WebSocket: wsId = id + 2, wsRelay = relay + 2.
+render native-nodeport-ws \
+    --set native.service.type=NodePort \
+    --set native.service.externalAddress=203.0.113.10 \
+    --set native.service.nodePorts.id=30016 \
+    --set native.service.nodePorts.relay=30017 \
+    --set native.service.websocketPorts=true
+assert_node_port "$TMP/native-nodeport-ws.yaml" ws-id 30018
+assert_node_port "$TMP/native-nodeport-ws.yaml" ws-relay 30019
+
 # endpoints.* takes precedence over the NodePort derivation.
 render native-nodeport-override \
     --set native.service.type=NodePort \
@@ -262,6 +272,16 @@ expect_render_failure nodeport-inconsistent-udp \
     --set native.service.nodePorts.id=30016 --set native.service.nodePorts.relay=30017 \
     --set native.service.nodePorts.idUdp=30100
 assert_contains "$TMP/nodeport-inconsistent-udp.err" 'nodePorts.idUdp must equal nodePorts.id'
+expect_render_failure nodeport-ws-inconsistent-id \
+    --set native.service.type=NodePort --set native.service.externalAddress=203.0.113.10 \
+    --set native.service.nodePorts.id=30016 --set native.service.nodePorts.relay=30017 \
+    --set native.service.websocketPorts=true --set native.service.nodePorts.wsId=30100
+assert_contains "$TMP/nodeport-ws-inconsistent-id.err" 'nodePorts.wsId must equal nodePorts.id \+ 2'
+expect_render_failure nodeport-ws-inconsistent-relay \
+    --set native.service.type=NodePort --set native.service.externalAddress=203.0.113.10 \
+    --set native.service.nodePorts.id=30016 --set native.service.nodePorts.relay=30017 \
+    --set native.service.websocketPorts=true --set native.service.nodePorts.wsRelay=30100
+assert_contains "$TMP/nodeport-ws-inconsistent-relay.err" 'nodePorts.wsRelay must equal nodePorts.relay \+ 2'
 expect_render_failure builtin-nodeport \
     --set tls.mode=builtin --set tls.domain=desk.example.org --set api.service.type=NodePort
 assert_contains "$TMP/builtin-nodeport.err" 'cannot use api.service.type=NodePort'

@@ -183,6 +183,15 @@ required_paths() {
     do
         [ -x "$root$path" ] || die "package entry is not executable: $path"
     done
+    # State directories must not be world-readable straight from the package:
+    # Debian installs them before any tmpfiles run.
+    for path in \
+        /data /app/data /app/data/acme /app/data/log \
+        /app/resources/public/upload /app/runtime /app/runtime/log /rdgen-data
+    do
+        mode=$(stat -c '%a' "$root$path")
+        [ "$mode" = 750 ] || die "package path $path has mode $mode, expected 750"
+    done
     # Identity files follow the image contract: v-prefixed version, short SHA.
     [ -f "$root/app/resources/version" ] || die "missing /app/resources/version"
     identity_version=$(cat "$root/app/resources/version")
@@ -244,6 +253,11 @@ check_unit_contract() {
     # Docker parity: the default logger path ./runtime/log.txt is under /app.
     grep -Eq '^ReadWritePaths=.*/app/runtime' "$unit_dir/deskforge-api.service" ||
         die "deskforge-api.service cannot write the Docker-default /app/runtime log path"
+    # Service-created files inherit this umask, never the 022 default.
+    for unit in deskforge-init.service deskforge-hbbs.service deskforge-hbbr.service deskforge-api.service; do
+        grep -qx 'UMask=0027' "$unit_dir/$unit" ||
+            die "$unit does not set UMask=0027"
+    done
 }
 
 check_deb() {
@@ -483,6 +497,24 @@ check_admin_password_logged() {
     note "initial admin password is in the deskforge-init journal"
 }
 
+check_state_permissions() {
+    name=$1
+    for dir in \
+        /data /app/data /app/data/acme /app/data/log \
+        /app/resources/public/upload /rdgen-data /app/runtime /app/runtime/log /run/deskforge
+    do
+        mode=$(container "$name" "stat -c '%a' $dir")
+        [ "$mode" = 750 ] || die "$dir has mode $mode, expected 750"
+    done
+    for file in /app/data/rustdeskapi.db /data/db_v2.sqlite3; do
+        mode=$(container "$name" "stat -c '%a' $file 2>/dev/null || true")
+        [ -n "$mode" ] || continue
+        # Check the world bits in octal: 0640/0600 pass, 0644 fails.
+        [ $((0$mode & 7)) -eq 0 ] || die "$file is world-accessible (mode $mode)"
+    done
+    note "state directories are 0750 and databases are not world-readable"
+}
+
 check_default_logger_path() {
     name=$1
     # Docker parity: the config default ./runtime/log.txt resolves to /app/runtime.
@@ -584,6 +616,7 @@ install_test_deb() {
     container "$name" 'systemctl enable --now deskforge.target'
     wait_healthy "$name"
     check_services_active "$name"
+    check_state_permissions "$name"
     check_admin_password_logged "$name"
     check_api_restart_keeps_native_state "$name"
     check_default_logger_path "$name"
@@ -634,6 +667,7 @@ install_test_rpm() {
     container "$name" 'systemctl enable --now deskforge.target'
     wait_healthy "$name"
     check_services_active "$name"
+    check_state_permissions "$name"
     check_admin_password_logged "$name"
     check_api_restart_keeps_native_state "$name"
     check_default_logger_path "$name"

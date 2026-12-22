@@ -29,6 +29,28 @@ if [ -n "$missing" ]; then
     exit 1
 fi
 
+# Standalone HTTPS serves only :80/:443 and locks the client endpoint settings,
+# so a localhost/:21114 API origin would leave clients unable to reach it.
+if [ -n "${DESKFORGE_DOMAIN:-}" ]; then
+    api_server=${RUSTDESK_API_RUSTDESK_API_SERVER:-}
+    endpoint_warning=false
+    case "$api_server" in
+        https://*) ;;
+        *) endpoint_warning=true ;;
+    esac
+    case "$api_server" in
+        *localhost*|*127.0.0.1*|*:21114*) endpoint_warning=true ;;
+    esac
+    if [ "$endpoint_warning" = true ]; then
+        echo "deskforge-init: DESKFORGE_DOMAIN=${DESKFORGE_DOMAIN} enables standalone HTTPS, but" >&2
+        echo "deskforge-init: RUSTDESK_API_RUSTDESK_API_SERVER is '${api_server:-unset}'." >&2
+        echo "deskforge-init: standalone serves only :80/:443 (not :21114) and locks these settings." >&2
+        echo "deskforge-init: set RUSTDESK_API_RUSTDESK_API_SERVER=https://${DESKFORGE_DOMAIN}," >&2
+        echo "deskforge-init: RUSTDESK_API_RUSTDESK_ID_SERVER=${DESKFORGE_DOMAIN}, RELAY=${DESKFORGE_DOMAIN}" >&2
+        echo "deskforge-init: (plus relay/public API values), then restart deskforge.target." >&2
+    fi
+fi
+
 for entry in \
     /data:0750 \
     /app/data:0750 \
