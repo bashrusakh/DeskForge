@@ -123,7 +123,16 @@
                   <span v-for="address in diagnostics.dns_addresses" :key="address">{{ address }}</span></div>
                 <div><span class="setting-hint">{{ T('ProductCertificateStatus') }}</span>
                   <strong>{{ T(diagnostics.tls_status === 'verified' ? 'ProductCertificateVerified' : 'ProductCertificateUnavailable') }}</strong>
-                  <span v-if="diagnostics.tls_not_after">{{ T('ProductCertificateExpiry', { value: new Date(diagnostics.tls_not_after).toLocaleString() }) }}</span></div>
+                  <span v-if="diagnostics.tls_not_after" class="setting-hint">
+                    <template v-if="tlsExpiryInstant === null">{{ T('ProductCertificateExpiry', { value: '—' }) }}</template>
+                    <cell-text
+                        v-else-if="tlsExpiryShort && tlsExpiryFull"
+                        :text="T('ProductCertificateExpiry', { value: tlsExpiryShort })"
+                        :detail="T('ProductCertificateExpiry', { value: tlsExpiryFull })"
+                        always-hint
+                    />
+                    <template v-else>{{ T('ProductCertificateExpiry', { value: serverTimeStateLabel }) }}</template>
+                  </span></div>
               </div>
               <div v-if="activeGateway && activeWebClient" class="product-actions">
                 <el-button icon="ElIconRefresh" :loading="probing" :disabled="busy || probing" @click="probeGateway">{{ T('ProductCheckGateway') }}</el-button>
@@ -144,9 +153,12 @@ import { T } from '@/utils/i18n'
 import { useUserStore } from '@/store/user'
 import { useAppStore } from '@/store/app'
 import { productSettings, saveProductSetting, resetProductSetting, applyProductSettings, connectionDiagnostics } from '@/api/config'
+import { useServerTime } from '@/composables/useServerTime'
+import { parseServerInstant, serverTimeStateKey } from '@/utils/serverTime.mjs'
 import PageSection from '@/components/ui/PageSection.vue'
 import InfoHint from '@/components/ui/InfoHint.vue'
 import AppTabs from '@/components/ui/AppTabs.vue'
+import CellText from '@/components/ui/CellText.vue'
 import { settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel } from './productSettings.mjs'
 
 import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
@@ -191,6 +203,15 @@ const diagnostics = ref(null)
 const checkingTLS = ref(false)
 const tlsError = ref(false)
 const editor = ref(null)
+const serverTime = useServerTime()
+const serverTimeStateLabel = computed(() => T(serverTimeStateKey(serverTime.state.value)))
+const tlsExpiryInstant = computed(() => parseServerInstant(diagnostics.value?.tls_not_after || ''))
+const tlsExpiryShort = computed(() => tlsExpiryInstant.value === null
+  ? ''
+  : serverTime.formatShort(tlsExpiryInstant.value, { unit: 'milliseconds' }) || '')
+const tlsExpiryFull = computed(() => tlsExpiryInstant.value === null
+  ? ''
+  : serverTime.formatFull(tlsExpiryInstant.value, { unit: 'milliseconds' }) || '')
 let alive = true
 let pendingFocus = null
 onBeforeUnmount(() => { alive = false })

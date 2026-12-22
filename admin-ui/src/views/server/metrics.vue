@@ -12,8 +12,18 @@
     <div class="metrics-toolbar">
       <el-tag v-if="paused" type="info" size="small" role="status">{{ T('MetricsPaused') }}</el-tag>
       <span v-else class="metrics-muted">{{ T('MetricsAutoRefresh', { seconds: refreshSeconds }) }}</span>
-      <span class="metrics-muted">
-        {{ lastUpdated ? T('MetricsUpdatedAt', { time: lastUpdatedText }) : '—' }}
+      <span class="metrics-muted metrics-updated">
+        <template v-if="lastUpdated">
+          <template v-if="updatedShort && updatedFull">
+            <cell-text
+                :text="T('MetricsUpdatedAt', { time: updatedShort })"
+                :detail="T('MetricsUpdatedAt', { time: updatedFull })"
+                always-hint
+            />
+          </template>
+          <template v-else>{{ T('MetricsUpdatedAt', { time: serverTimeStateLabel() }) }}</template>
+        </template>
+        <template v-else>—</template>
       </span>
     </div>
 
@@ -54,11 +64,14 @@
 
         <div class="metrics-block">
           <div class="metrics-subtitle">{{ T('MetricsRateLimitDenials') }}</div>
-          <el-table :data="api.rate_limit_denials" size="small" border :empty-text="T('MetricsNoDenials')">
-            <el-table-column prop="class" :label="T('MetricsClass')" show-overflow-tooltip />
-            <el-table-column prop="scope" :label="T('MetricsScope')" show-overflow-tooltip />
-            <el-table-column prop="count" :label="T('MetricsCount')" align="right" min-width="72" />
-          </el-table>
+          <data-table
+              v-if="api.rate_limit_denials.length"
+              :data="api.rate_limit_denials"
+              :columns="denialColumns"
+              density="compact"
+              border
+          />
+          <div v-else class="metrics-muted">{{ T('MetricsNoDenials') }}</div>
         </div>
 
         <div v-if="api.database" class="metrics-block">
@@ -117,9 +130,13 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
 import { metrics as fetchMetrics } from '@/api/metrics'
+import { useServerTime } from '@/composables/useServerTime'
+import { serverTimeStateKey } from '@/utils/serverTime.mjs'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import LoadingState from '@/components/ui/LoadingState.vue'
+import DataTable from '@/components/ui/DataTable.vue'
+import CellText from '@/components/ui/CellText.vue'
 
 const REFRESH_MS = 10 * 1000
 const refreshSeconds = REFRESH_MS / 1000
@@ -155,6 +172,12 @@ const loading = ref(false)
 const error = ref('')
 const lastUpdated = ref(null)
 const paused = ref(false)
+const serverTime = useServerTime()
+const denialColumns = computed(() => [
+  { prop: 'class', label: T('MetricsClass'), type: 'text' },
+  { prop: 'scope', label: T('MetricsScope'), type: 'text' },
+  { prop: 'count', label: T('MetricsCount'), type: 'number' },
+])
 
 let timer = null
 let inFlight = false
@@ -254,9 +277,13 @@ const servers = computed(() => snapshot.value
     ]
   : [])
 
-const lastUpdatedText = computed(() => lastUpdated.value
-  ? new Intl.DateTimeFormat(appLocale(), { timeStyle: 'medium' }).format(lastUpdated.value)
-  : '')
+const serverTimeStateLabel = () => T(serverTimeStateKey(serverTime.state.value))
+const updatedShort = computed(() => lastUpdated.value && serverTime.ready.value
+  ? serverTime.formatShort(lastUpdated.value)
+  : null)
+const updatedFull = computed(() => lastUpdated.value && serverTime.ready.value
+  ? serverTime.formatFull(lastUpdated.value)
+  : null)
 
 const load = async () => {
   if (inFlight) return
@@ -265,7 +292,7 @@ const load = async () => {
   try {
     const res = await fetchMetrics()
     snapshot.value = res?.data && typeof res.data === 'object' ? res.data : {}
-    lastUpdated.value = new Date()
+    lastUpdated.value = Math.floor(Date.now() / 1000)
     error.value = ''
   } catch (e) {
     error.value = errorText(e)
@@ -320,6 +347,12 @@ onUnmounted(stopTimer)
   color: var(--color-muted);
   font-size: var(--font-size-secondary);
   overflow-wrap: anywhere;
+}
+
+.metrics-updated {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .metrics-block {

@@ -1,14 +1,27 @@
+import { hasRowUnixInstant, isBlankServerDate, readInstantFromRow } from '../../utils/serverTime.mjs'
+
 export const COLUMN_TYPES = ['text', 'status', 'tag', 'date', 'number', 'size', 'actions']
 const BUILTIN_TYPES = new Set(['selection', 'index', 'expand'])
 const DATE_KEYS = new Set(['created_at', 'updated_at', 'last_online_time', 'expires_at', 'expired_at', 'close_time'])
 const ID_KEYS = new Set(['id', 'peer_id', 'from_peer'])
-const TOOLTIP_TYPES = new Set(['text', 'status', 'tag', 'date', 'size'])
 
 const normalizeKey = key => String(key || '')
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase()
 
 const leafKey = column => normalizeKey(column.prop || column.slot || '').split('.').pop()
+const valueAtPath = (row, prop) => String(prop).split('.').reduce((value, key) => value?.[key], row)
+export function dateCellProps(row, column) {
+  const prop = String(column?.prop || '')
+  if (!prop) return { value: null, unit: 'seconds', legacy: false }
+  const hasUnix = hasRowUnixInstant(row, prop)
+  const instant = readInstantFromRow(row, prop, { unit: 'seconds' })
+  if (instant !== null) return { value: instant, unit: 'milliseconds', legacy: false }
+  if (hasUnix) return { value: null, unit: 'seconds', legacy: false }
+  const raw = valueAtPath(row, prop)
+  if (isBlankServerDate(raw)) return { value: null, unit: 'seconds', legacy: false }
+  return { value: raw, unit: 'seconds', legacy: true }
+}
 
 export function resolveColumnType(column) {
   if (COLUMN_TYPES.includes(column?.type)) return column.type
@@ -31,7 +44,7 @@ function contentConstraint(column, type) {
   const key = leafKey(column)
   if (type === 'actions') return { width: 156 }
   if (type === 'date') return { width: 156 }
-  if (type === 'status') return { width: 104 }
+  if (type === 'status') return { width: 110 }
   if (type === 'number' || type === 'size') return { minWidth: 120 }
   if (ID_KEYS.has(key)) return { width: 100 }
   if (key === 'email') return { minWidth: 220 }
@@ -41,7 +54,7 @@ function contentConstraint(column, type) {
   if (key === 'cpu') return { minWidth: 180 }
   if (key === 'alias') return { minWidth: 160 }
   if (key === 'version') return { minWidth: 140 }
-  if (key === 'os') return { minWidth: 76 }
+  if (key === 'os') return { minWidth: 70 }
   return { minWidth: 150 }
 }
 
@@ -49,6 +62,14 @@ const numeric = value => {
   if (value === undefined || value === null || value === '') return null
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : null
+}
+
+// CellText expects a scalar string/number. Legacy cells such as tags arrays are
+// shown exactly as before (String conversion), without a Vue prop-type warning.
+export function formatCellValue(value) {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'string' || typeof value === 'number') return value
+  return String(value)
 }
 
 function applyConstraint(props, constraint) {
@@ -81,9 +102,21 @@ function applyConstraint(props, constraint) {
   }
 }
 
+export function isBuiltinColumn(column) {
+  return BUILTIN_TYPES.has(column?.type)
+}
+
 export function getColumnProps(column, { fixedActions = true } = {}) {
-  const { slot: _slot, wrap, align: _align, headerAlign: _headerAlign, ...rest } = column
-  if (BUILTIN_TYPES.has(rest.type)) {
+  const {
+    slot: _slot,
+    wrap,
+    align: _align,
+    headerAlign: _headerAlign,
+    showOverflowTooltip: _showOverflowTooltip,
+    preserveWidth,
+    ...rest
+  } = column
+  if (isBuiltinColumn(rest)) {
     const props = { ...rest }
     if (props.type === 'index' || props.type === 'selection') {
       props.align = 'center'
@@ -99,12 +132,16 @@ export function getColumnProps(column, { fixedActions = true } = {}) {
   const align = alignForType(type)
   const props = { ...rest, align, headerAlign: align }
   if (type === 'actions' && props.fixed === undefined && fixedActions) props.fixed = 'right'
-  if (wrap) {
-    props.className = [props.className, 'data-table__cell--wrap'].filter(Boolean).join(' ')
+  props.className = [
+    props.className,
+    `data-table__cell--${type}`,
+    wrap ? 'data-table__cell--wrap' : null,
+  ].filter(Boolean).join(' ')
+  const explicitWidth = numeric(props.width)
+  if (preserveWidth === true && explicitWidth !== null && explicitWidth > 0) {
+    // Opt-in for compact service columns in dialogs with a known short value.
+  } else {
+    applyConstraint(props, contentConstraint(column, type))
   }
-  if (TOOLTIP_TYPES.has(type) && column.showOverflowTooltip === undefined) {
-    props.showOverflowTooltip = true
-  }
-  applyConstraint(props, contentConstraint(column, type))
   return props
 }

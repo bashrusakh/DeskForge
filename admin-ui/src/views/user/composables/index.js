@@ -10,6 +10,14 @@ import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
 import { isValidAccountPassword } from './accountActions.mjs'
 import { readUserListContext, userListRouteQuery } from './accountFormContext.mjs'
+import { useServerTime } from '@/composables/useServerTime'
+import { formatServerCsvRows, serverTimeStateKey } from '@/utils/serverTime.mjs'
+
+export const USER_CSV_DATE_FIELDS = Object.freeze(['created_at', 'updated_at'])
+
+export function formatUserCsvRows(rows, options = {}) {
+  return formatServerCsvRows(rows, USER_CSV_DATE_FIELDS, options)
+}
 
 export function useRepositories (initialQuery = {}) {
 
@@ -25,6 +33,7 @@ export function useRepositories (initialQuery = {}) {
     sort_by: 'username', sort_order: 'asc',
     ...readUserListContext(initialQuery),
   })
+  const serverTime = useServerTime()
 
   const getList = createLatestListLoader(listQuery, listRes, list, rows => rows.map(u => ({
     ...u, status: u.status === ENABLE_STATUS || u.status === DISABLE_STATUS ? u.status : DISABLE_STATUS,
@@ -59,7 +68,15 @@ export function useRepositories (initialQuery = {}) {
     q.page = 1
     const res = await list(q).catch(_ => false)
     const rows = csvResponseRows(res)
-    if (rows !== null) downloadCsvRows(rows, 'users.csv', res.data.total)
+    if (rows !== null) {
+      const data = formatUserCsvRows(rows, {
+        zone: serverTime.zone.value,
+        ready: serverTime.ready.value,
+        unavailableLabel: T(serverTimeStateKey(serverTime.state.value)),
+        unknownLabel: T('AuditUnknownTimezone'),
+      })
+      downloadCsvRows(data, 'users.csv', res.data.total)
+    }
   }
   return {
     listRes,

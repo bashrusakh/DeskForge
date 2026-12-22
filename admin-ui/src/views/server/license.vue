@@ -102,25 +102,29 @@
             <span v-else class="license-hint">{{ T('LicenseNoDeniedFeatures') }}</span>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseExpiresAt')">
-            {{ status.expires_at ? formatTime(status.expires_at) : '—' }}
-            <span v-if="daysLeft !== null && status.state !== 'grace'" class="license-hint">
-              ({{ T('LicenseDaysLeft', { count: daysLeft }, daysLeft) }})
-            </span>
-          </el-descriptions-item>
-          <el-descriptions-item :label="T('LicenseIssuedAt')">
-            {{ status.issued_at ? formatTime(status.issued_at) : '—' }}
-          </el-descriptions-item>
-          <el-descriptions-item :label="T('LicenseNotBefore')">
-            {{ status.not_before ? formatTime(status.not_before) : '—' }}
-          </el-descriptions-item>
-          <el-descriptions-item :label="T('LicenseGraceUntil')">
-            {{ status.grace_until ? formatTime(status.grace_until) : '—' }}
-            <template v-if="status.grace_until">
-              <span v-if="daysLeft !== null && status.state === 'grace'" class="license-hint">
+            <div class="license-date">
+              <server-date :value="status.expires_at" />
+              <span v-if="daysLeft !== null && status.state !== 'grace'" class="license-hint">
                 ({{ T('LicenseDaysLeft', { count: daysLeft }, daysLeft) }})
               </span>
-              <span class="license-hint">({{ T('LicenseGracePeriod', { days: Math.round((status.grace_period_seconds || 0) / 86400) }) }})</span>
-            </template>
+            </div>
+          </el-descriptions-item>
+          <el-descriptions-item :label="T('LicenseIssuedAt')">
+            <server-date :value="status.issued_at" />
+          </el-descriptions-item>
+          <el-descriptions-item :label="T('LicenseNotBefore')">
+            <server-date :value="status.not_before" />
+          </el-descriptions-item>
+          <el-descriptions-item :label="T('LicenseGraceUntil')">
+            <div class="license-date">
+              <server-date :value="status.grace_until" />
+              <template v-if="status.grace_until">
+                <span v-if="daysLeft !== null && status.state === 'grace'" class="license-hint">
+                  ({{ T('LicenseDaysLeft', { count: daysLeft }, daysLeft) }})
+                </span>
+                <span class="license-hint">({{ T('LicenseGracePeriod', { days: Math.round((status.grace_period_seconds || 0) / 86400) }) }})</span>
+              </template>
+            </div>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseScope')">
             <template v-if="status.scope_type">
@@ -140,13 +144,13 @@
             <span v-else class="license-hint">—</span>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseImportedAt')">
-            {{ status.imported_at ? formatTime(status.imported_at) : '—' }}
+            <server-date :value="status.imported_at" />
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseLastSeenAt')">
-            {{ status.last_seen_at ? formatTime(status.last_seen_at) : '—' }}
+            <server-date :value="status.last_seen_at" />
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseServerTime')">
-            {{ status.now ? formatTime(status.now) : '—' }}
+            <server-date :value="status.now" />
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicensePublicKeys')">
             {{ T('LicensePublicKeysConfigured', { count: status.public_keys_configured }) }}
@@ -234,11 +238,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
 import { status as getStatus, importLicense, updateProfile, revokeLicense, resetClock } from '@/api/license'
+import { useServerTime } from '@/composables/useServerTime'
+import { serverTimeStateKey } from '@/utils/serverTime.mjs'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import DangerZone from '@/components/ui/DangerZone.vue'
 import InfoHint from '@/components/ui/InfoHint.vue'
 import LoadingState from '@/components/ui/LoadingState.vue'
+import ServerDate from '@/components/ui/ServerDate.vue'
 
 // Mirrors service.MaxLicenseArtifactBytes: the server is authoritative, this is
 // only an early, friendlier client-side bound.
@@ -337,6 +344,7 @@ const importing = ref(false)
 const savingProfile = ref(false)
 const revoking = ref(false)
 const resettingClock = ref(false)
+const serverTime = useServerTime()
 
 const quotaEntries = computed(() => Object.entries(status.value.quotas || {}))
 const overQuotaEntries = computed(() =>
@@ -400,9 +408,9 @@ const confirmImport = async () => {
   const now = status.value.now || Math.floor(Date.now() / 1000)
   const issues = []
   if (payload.expires_at && payload.expires_at <= now) {
-    issues.push(T('LicenseImportConfirmExpired', { time: formatTime(payload.expires_at) }))
+    issues.push(T('LicenseImportConfirmExpired', { time: confirmTime(payload.expires_at) }))
   } else if (payload.not_before && payload.not_before > now) {
-    issues.push(T('LicenseImportConfirmNotYetValid', { time: formatTime(payload.not_before) }))
+    issues.push(T('LicenseImportConfirmNotYetValid', { time: confirmTime(payload.not_before) }))
   }
   if (payload.scope?.type && status.value.profile !== 'off' && payload.scope.type !== status.value.profile) {
     issues.push(T('LicenseImportConfirmScope', {
@@ -541,10 +549,8 @@ const doRevoke = async () => {
   }
 }
 
-const appLocale = () => document.documentElement.lang || undefined
-const formatTime = unix => (unix
-  ? new Intl.DateTimeFormat(appLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(unix * 1000))
-  : '—')
+const serverTimeStateLabel = () => T(serverTimeStateKey(serverTime.state.value))
+const confirmTime = unix => serverTime.formatFull(unix) || serverTimeStateLabel()
 const profileLabel = profile => T({
   off: 'LicenseProfileOff',
   self_hosted: 'LicenseProfileSelfHosted',
@@ -621,6 +627,25 @@ onMounted(loadStatus)
   margin-left: var(--space-2);
   color: var(--color-muted);
   font-size: var(--font-size-secondary);
+}
+
+.license-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.license-date :deep(.cell-text),
+.license-date :deep(.disclosure-tooltip__trigger),
+.license-date :deep(.server-date__state) {
+  width: auto;
+  max-width: 100%;
+}
+
+.license-date .license-hint {
+  margin-left: 0;
 }
 
 .license-page :deep(.el-descriptions__content) {

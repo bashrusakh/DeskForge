@@ -1,5 +1,6 @@
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { isHistoryRangeError, validateHistoryRange } from '@/utils/historyRange.mjs'
 import { list as admin_fetchPeers } from '@/api/peer'
 import { list as my_fetchPeers } from '@/api/my/peer'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -8,6 +9,14 @@ import { batchDelete as admin_batchDelete, list as admin_list, remove as admin_r
 import { batchDelete as my_batchDelete, list as my_list, remove as my_remove } from '@/api/my/login_log'
 import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { useBatchRemove } from '@/composables/useBatchRemove'
+import { useServerTime } from '@/composables/useServerTime'
+import { formatServerCsvRows, serverTimeStateKey } from '@/utils/serverTime.mjs'
+
+export const LOGIN_LOG_CSV_DATE_FIELDS = Object.freeze(['created_at', 'updated_at'])
+
+export function formatLoginLogCsvRows(rows, options = {}) {
+  return formatServerCsvRows(rows, LOGIN_LOG_CSV_DATE_FIELDS, options)
+}
 
 const apis = {
   admin: { batchDelete: admin_batchDelete, list: admin_list, remove: admin_remove, fetchPeers: admin_fetchPeers },
@@ -26,8 +35,16 @@ export function useRepositories (api_type = 'my') {
     is_my: 0,
     user_id: null,
   })
+  const serverTime = useServerTime()
+  const rangeError = ref('')
+  watch(() => listQuery.createdRange, () => { rangeError.value = '' }, { deep: true })
+  const checkRange = () => {
+    const result = validateHistoryRange(listQuery, serverTime.zone.value)
+    rangeError.value = result.ok ? '' : result.key
+    return result
+  }
 
-  const getList = createLatestListLoader(listQuery, listRes, apis[api_type].list, async rows => {
+  const loadList = createLatestListLoader(listQuery, listRes, apis[api_type].list, async rows => {
     const uuids = [...new Set(rows.filter(item => item.uuid && item.client === 'client' && !item.device_id).map(item => item.uuid))]
     if (!uuids.length) return rows
     const peers = await apis[api_type].fetchPeers({ uuids }).catch(() => false)
@@ -35,12 +52,20 @@ export function useRepositories (api_type = 'my') {
     if (!Array.isArray(peerRows)) return rows
     return rows.map(item => ({ ...item, peer: peerRows.find(peer => peer.uuid === item.uuid) }))
   })
+  const getList = () => {
+    const result = checkRange()
+    if (!result.ok) return Promise.resolve()
+    return loadList()
+  }
   const handlerQuery = () => {
+    const result = checkRange()
+    if (!result.ok) return false
     if (listQuery.page === 1) {
       getList()
     } else {
       listQuery.page = 1
     }
+    return true
   }
 
   const del = async (row) => {
@@ -71,12 +96,32 @@ export function useRepositories (api_type = 'my') {
     if (api_type !== 'admin') {
       return false
     }
+    const result = checkRange()
+    if (!result.ok) {
+      ElMessage.error(T(result.key))
+      return false
+    }
     const q = { ...listQuery }
     q.page_size = 1000000
     q.page = 1
-    const res = await admin_list(q).catch(_ => false)
+    const res = await admin_list(q).catch(error => {
+      if (isHistoryRangeError(error)) {
+        rangeError.value = error.key
+        ElMessage.error(T(error.key))
+      }
+      return false
+    })
     const rows = csvResponseRows(res)
-    if (rows !== null) downloadCsvRows(rows, 'loginLog.csv', res.data.total)
+    if (rows !== null) {
+      const data = formatLoginLogCsvRows(rows, {
+        zone: serverTime.zone.value,
+        ready: serverTime.ready.value,
+        unavailableLabel: T(serverTimeStateKey(serverTime.state.value)),
+        unknownLabel: T('AuditUnknownTimezone'),
+      })
+      downloadCsvRows(data, 'loginLog.csv', res.data.total)
+    }
+    return true
   }
 
   return {
@@ -87,5 +132,6 @@ export function useRepositories (api_type = 'my') {
     del,
     batchdel,
     toExport,
+    rangeError,
   }
 }

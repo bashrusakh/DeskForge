@@ -39,23 +39,25 @@
             { label: T('Ip'), prop: 'ip', type: 'text' },
             { label: T('Type'), type: 'tag', slot: 'type' },
             { label: T('Num'), prop: 'num', type: 'number' },
-            { label: T('FileInfo'), type: 'text', slot: 'fileInfo', wrap: true, minWidth: 300, showOverflowTooltip: false },
+            { label: T('FileInfo'), type: 'text', slot: 'fileInfo', wrap: true, minWidth: 300 },
             { label: T('Path'), prop: 'path', type: 'text' },
             { label: 'uuid', prop: 'uuid', type: 'text' },
             { label: T('CreatedAt'), prop: 'created_at', type: 'date', minWidth: 330 }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">
-          <el-tag v-if="row.type === 1" type="warning"> {{ T('ToRemote') }}:
-            <el-icon><Right/></el-icon> {{ row.peer_id }}
-          </el-tag>
-          <el-tag v-else>{{ T('ToLocal') }}:
-            <el-icon><Right/></el-icon> {{ row.from_peer }}
-          </el-tag>
+          <disclosure-tooltip :content="transferLabel(row)" :label="transferLabel(row)">
+            <el-tag v-if="row.type === 1" type="warning">
+              {{ T('ToRemote') }}: <el-icon aria-hidden="true"><Right/></el-icon> {{ row.peer_id }}
+            </el-tag>
+            <el-tag v-else>
+              {{ T('ToLocal') }}: <el-icon aria-hidden="true"><Right/></el-icon> {{ row.from_peer }}
+            </el-tag>
+          </disclosure-tooltip>
         </template>
         <template #fileInfo="{ row }">
           <div v-if="row.fileInfo.invalid" role="status">
-            <el-tag type="warning">{{ T('InvalidParam', { param: T('FileInfo') }) }}</el-tag>
+            <el-tag type="warning"><cell-text :text="T('InvalidParam', { param: T('FileInfo') })" /></el-tag>
           </div>
           <div v-else-if="row.fileInfo.missing">{{ T('DashboardUnknown') }}</div>
           <template v-if="!row.is_file && row.fileInfo.files.length">
@@ -65,7 +67,9 @@
                   :key="`${row.id}-${index}`"
                   class="file-info-item"
               >
-                <span class="file-info-name" :title="file[0]">{{ file[0] }}</span>
+                <div class="file-info-name">
+                  <cell-text :text="file[0]" />
+                </div>
                 <span class="file-info-size">{{ sizeFormat(file[1]) }}</span>
               </div>
             </div>
@@ -127,10 +131,14 @@ import PageSection from '@/components/ui/PageSection.vue'
 import FilterBar from '@/components/ui/FilterBar.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import DataTable from '@/components/ui/DataTable.vue'
+import CellText from '@/components/ui/CellText.vue'
+import DisclosureTooltip from '@/components/ui/DisclosureTooltip.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
 const showDirFileNum = 3
+const transferLabel = row => `${T(row.type === 1 ? 'ToRemote' : 'ToLocal')}: ${
+  row.type === 1 ? row.peer_id : row.from_peer}`
 const {
   listRes,
   listQuery,
@@ -139,6 +147,7 @@ const {
   del,
   batchdel,
   toExport,
+  rangeError,
 } = useFileRepositories()
 
 const sortFields = ["created_at"]
@@ -172,7 +181,10 @@ const toBatchDelete = async () => {
 }
 
 const filterFields = computed(() => [
-    historyRangeField(T),
+  {
+    ...historyRangeField(T),
+    get error() { return rangeError.value ? T(rangeError.value) : '' },
+  },
   {
     key: 'peer_id',
     label: T('Peer'),

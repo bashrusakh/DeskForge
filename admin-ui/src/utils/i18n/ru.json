@@ -1201,7 +1201,7 @@
     "One": "Выполняется сохранение."
   },
   "DashboardReceivedAt": {
-    "One": "Получено (часы браузера, UTC): {time}"
+    "One": "Получено: {time}"
   },
   "DashboardRefreshFailedPrevious": {
     "One": "Не удалось обновить. Показан предыдущий снимок, а не текущие данные."
@@ -1723,7 +1723,7 @@
     "One": "Состояние устройств, владельцы и подключение."
   },
   "DeviceSnapshotAt": {
-    "One": "Снимок присутствия (UTC): {time}"
+    "One": "Снимок присутствия: {time}"
   },
   "DeviceSnapshotStale": {
     "One": "Снимок старше окна присутствия сервера; статус устройств может быть устаревшим."
@@ -2269,13 +2269,25 @@
     "One": "Разрешите всплывающие окна для этого сайта и повторите подключение."
   },
   "HistoryCreatedRange": {
-    "One": "Создано (местное время)"
+    "One": "Создано (время сервера)"
   },
   "HistoryRangeFrom": {
     "One": "С (включительно)"
   },
   "HistoryRangeTo": {
     "One": "До (не включая)"
+  },
+  "HistoryRangeInvalid": {
+    "One": "Укажите обе даты в формате ГГГГ-ММ-ДД ЧЧ:ММ[:СС] в часовом поясе сервера."
+  },
+  "HistoryRangeOrder": {
+    "One": "Начало должно быть раньше окончания."
+  },
+  "HistoryRangeNonexistent": {
+    "One": "Это время не существует в часовом поясе сервера из-за перехода на летнее/зимнее время. Выберите другое время."
+  },
+  "HistoryRangeTimezoneUnavailable": {
+    "One": "Часовой пояс сервера недоступен, поэтому даты по времени сервера нельзя преобразовать."
   },
   "MFAAdminRequired": {
     "One": "Для администраторов двухфакторная аутентификация обязательна."
@@ -2522,6 +2534,12 @@
   },
   "ProductPublicKeyHelp": {
     "One": "Используйте этот ключ при настройке клиентов RustDesk."
+  },
+  "ProductServerTimezone": {
+    "One": "Часовой пояс сервера"
+  },
+  "ProductServerTimezoneHelp": {
+    "One": "Задаётся переменной окружения TZ при развёртывании; здесь не редактируется."
   },
   "ProductGeneral": {
     "One": "Общие"
@@ -2938,7 +2956,7 @@
     "One": "Всего устройств"
   },
   "DashboardPresenceSnapshotAt": {
-    "One": "Снимок присутствия (UTC): {time}"
+    "One": "Снимок присутствия: {time}"
   },
   "DashboardPresenceSnapshotUnavailable": {
     "One": "Снимок присутствия недоступен"
@@ -2990,6 +3008,9 @@
   },
   "PeerStatusConfirmedAt": {
     "One": "Подтверждено: {time}"
+  },
+  "PeerStatusConfirmedUnavailable": {
+    "One": "Время подтверждения недоступно: {reason}"
   },
   "EnableDevice": {
     "One": "Включить устройство"
@@ -3391,7 +3412,7 @@
     "One": "Срок действия (необязательно)"
   },
   "DeviceTokenExpiryHelp": {
-    "One": "Оставьте пустым для токена без срока действия."
+    "One": "Оставьте пустым для токена без срока действия. Время указывается в часовом поясе сервера."
   },
   "DeviceTokenSecretTitle": {
     "One": "Новый токен устройства"
@@ -3425,6 +3446,9 @@
   },
   "DeviceTokenExpiryPast": {
     "One": "Срок действия должен быть в будущем."
+  },
+  "DeviceTokenExpiryInvalid": {
+    "One": "Укажите корректные дату и время в часовом поясе сервера."
   },
   "DeviceTokenScopeUnknownRaw": {
     "One": "Неизвестная область: {scope}"
@@ -3590,6 +3614,27 @@
   },
   "ServerVersionUnavailable": {
     "One": "Недоступно"
+  },
+  "ServerTimeLoading": {
+    "One": "Загрузка времени сервера…"
+  },
+  "ServerTimeUnavailable": {
+    "One": "Время сервера недоступно"
+  },
+  "ServerTimeZoneUnset": {
+    "One": "Часовой пояс сервера не настроен"
+  },
+  "ServerTimeZoneInvalid": {
+    "One": "Недопустимый часовой пояс сервера"
+  },
+  "ServerTimeZoneUnsupported": {
+    "One": "Часовой пояс сервера не поддерживается"
+  },
+  "ServerTimeLoadError": {
+    "One": "Не удалось загрузить время сервера"
+  },
+  "ServerDateTimePlaceholder": {
+    "One": "ГГГГ-ММ-ДД ЧЧ:ММ:СС (время сервера)"
   },
   "License": {
     "One": "Лицензия"
@@ -3964,7 +4009,7 @@
     "One": "Продолжить"
   },
   "MetricsUpdatedAt": {
-    "One": "Обновлено {time}"
+    "One": "Обновлено: {time}"
   },
   "MetricsAPITitle": {
     "One": "Защита API"

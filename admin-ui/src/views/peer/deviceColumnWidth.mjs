@@ -3,12 +3,12 @@
 // Dates, status and action columns are owned by getColumnProps.
 const dimensions = {
   // Shared device-table standard (main).
-  id: { width: 140, showOverflowTooltip: true },
-  hostname: { minWidth: 108, showOverflowTooltip: true },
-  last_online_ip: { minWidth: 160, showOverflowTooltip: true },
+  id: { width: 140 },
+  hostname: { minWidth: 108 },
+  last_online_ip: { minWidth: 160 },
   // Device-management columns not covered by the shared column contract.
-  guid: { minWidth: 230, showOverflowTooltip: true },
-  match_state: { minWidth: 160, showOverflowTooltip: true },
+  guid: { minWidth: 230 },
+  match_state: { minWidth: 160 },
   last_hbbs_seen: { width: 180 },
   last_sysinfo_at: { width: 180 },
 }

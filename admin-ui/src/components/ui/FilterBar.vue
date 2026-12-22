@@ -18,11 +18,12 @@
             v-for="field in visibleFields"
             :key="field.key"
             :label="field.label"
+            :error="fieldError(field)"
             :class="['filter-bar__field', { 'filter-bar__field--span-2': field.span === 2 }]"
           >
             <div class="filter-bar__control">
               <component
-                :is="field.component || 'el-input'"
+                :is="resolveFieldComponent(field)"
                 v-model="filters[field.key]"
                 :clearable="field.clearable !== false"
                 :placeholder="field.placeholder"
@@ -74,7 +75,12 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { T } from '@/utils/i18n'
+import ServerDateTimePicker from './ServerDateTimePicker.vue'
 import { countActiveFilters, resetDeclaredFilters } from './filterState.mjs'
+
+const resolveFieldComponent = field => field.component === 'ServerDateTimePicker'
+  ? ServerDateTimePicker
+  : (field.component || 'el-input')
 
 const props = defineProps({
   title: { type: String, default: '' },
@@ -84,6 +90,7 @@ const props = defineProps({
   showReset: { type: Boolean, default: true },
 })
 const emit = defineEmits(['filter'])
+const fieldError = field => typeof field?.error === 'string' ? field.error : ''
 const showAdvanced = ref(false)
 const advancedFields = computed(() => props.fields.filter(field => field.advanced))
 const visibleFields = computed(() => props.fields.filter(field => !field.advanced || showAdvanced.value))
@@ -166,6 +173,15 @@ const resetFilters = () => {
 .filter-bar__field :deep(.el-form-item__content) {
   margin-left: 0;
   min-width: 0;
+}
+
+.filter-bar__field :deep(.el-form-item__error) {
+  position: static;
+  flex-basis: 100%;
+  width: 100%;
+  padding-top: var(--space-1);
+  line-height: var(--line-height-secondary);
+  overflow-wrap: anywhere;
 }
 
 .filter-bar__control {

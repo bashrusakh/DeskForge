@@ -30,7 +30,7 @@
             { prop: 'oauth_type', label: T('Type'), type: 'text' },
             { label: T('AutoRegister'), type: 'tag', slot: 'registration' },
             { label: T('OAuthPkce'), type: 'tag', slot: 'pkce' },
-            { prop: 'pkce_method', label: T('PkceMethod'), type: 'text' },
+            { prop: 'pkce_method', label: T('PkceMethod'), type: 'text', slot: 'pkceMethod' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
@@ -38,10 +38,17 @@
           @selection-change="selectedRows = $event"
       >
         <template #registration="{ row }">
-          <el-tag :type="row.auto_register ? 'success' : 'info'">{{ T(row.auto_register ? 'Available' : 'NotAvailable') }}</el-tag>
+          <el-tag :type="row.auto_register ? 'success' : 'info'">
+            <cell-text :text="T(row.auto_register ? 'Available' : 'NotAvailable')" />
+          </el-tag>
         </template>
         <template #pkce="{ row }">
-          <el-tag :type="row.pkce_enable ? 'success' : 'info'">{{ row.pkce_enable ? (row.pkce_method || '—') : T('NotAvailable') }}</el-tag>
+          <el-tag :type="row.pkce_enable ? 'success' : 'info'">
+            <cell-text :text="row.pkce_enable ? (row.pkce_method || '—') : T('NotAvailable')" />
+          </el-tag>
+        </template>
+        <template #pkceMethod="{ row }">
+          <cell-text :text="row.pkce_method || '—'" />
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
@@ -144,6 +151,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
 

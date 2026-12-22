@@ -1,6 +1,7 @@
 // All Devices management helpers. They keep the API contract's nullable and
 // per-row values explicit so the view never renders an absent value as a
 // positive state.
+import { formatServerCsvRows } from '../../utils/serverTime.mjs'
 
 // HBBS registration status marker: 0 enabled, 1 disabled. The marker is
 // nullable and only meaningful together with hbbs_status_at.
@@ -188,4 +189,19 @@ export function summarizeImportResults(results) {
     failed: rows.length - updated,
     failures: rows.filter(item => item.result !== 'updated'),
   }
+}
+
+export const PEER_CSV_DATE_FIELDS = Object.freeze([
+  'last_online_time', 'last_hbbs_seen', 'last_sysinfo_at', 'hbbs_status_at',
+  'presence_snapshot_at', 'created_at', 'updated_at',
+])
+
+// CSV export keeps API columns, drops view-only owner fields and additive
+// server-time helper fields, and formats the dates on copied row objects.
+export function peerCsvRows(rows, options = {}) {
+  return formatServerCsvRows(rows, PEER_CSV_DATE_FIELDS, options).map(row => {
+    delete row.user_id
+    delete row.user
+    return row
+  })
 }

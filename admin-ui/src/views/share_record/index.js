@@ -1,5 +1,7 @@
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { validateHistoryRange } from '@/utils/historyRange.mjs'
+import { useServerTime } from '@/composables/useServerTime'
 import { shareExpiry } from '@/utils/shareExpiry.mjs'
 import { useReactiveNow } from '@/composables/useReactiveNow'
 import { formatShareDuration, formatShareDurationSeconds } from '@/utils/shareDuration.mjs'
@@ -24,13 +26,29 @@ export function useRepositories (api_type = 'my') {
     sort_by: 'created_at', sort_order: 'desc',
   })
 
-  const getList = createLatestListLoader(listQuery, listRes, apis[api_type].list)
+  const serverTime = useServerTime()
+  const rangeError = ref('')
+  watch(() => listQuery.createdRange, () => { rangeError.value = '' }, { deep: true })
+  const checkRange = () => {
+    const result = validateHistoryRange(listQuery, serverTime.zone.value)
+    rangeError.value = result.ok ? '' : result.key
+    return result
+  }
+  const loadList = createLatestListLoader(listQuery, listRes, apis[api_type].list)
+  const getList = () => {
+    const result = checkRange()
+    if (!result.ok) return Promise.resolve()
+    return loadList()
+  }
   const handlerQuery = () => {
+    const result = checkRange()
+    if (!result.ok) return false
     if (listQuery.page === 1) {
       getList()
     } else {
       listQuery.page = 1
     }
+    return true
   }
 
   const del = async (row) => {
@@ -80,7 +98,6 @@ export function useRepositories (api_type = 'my') {
   const now = useReactiveNow()
   const appStore = useAppStore()
   const expiry = row => shareExpiry(row, now.value)
-  const expiryLabel = row => expiry(row).kind === 'forever' ? '—' : expiry(row).label
   const expiryTagType = row => {
     const { kind } = expiry(row)
     return kind === 'forever' || kind === 'active' ? 'success' : 'info'
@@ -101,10 +118,10 @@ export function useRepositories (api_type = 'my') {
     del,
     multipleSelection,
     toBatchDelete,
-    expiryLabel,
     expiryTagType,
     expiryStatusKey,
     durationLabel,
     durationDetail,
+    rangeError,
   }
 }

@@ -41,8 +41,7 @@
           @selection-change="selectedRows = $event"
       >
         <template #type="{ row }">
-          <span v-if="row.type === 1">{{ T('CommonGroup') }}</span>
-          <span v-else>{{ T('SharedGroup') }}</span>
+          <cell-text :text="row.type === 1 ? T('CommonGroup') : T('SharedGroup')" />
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
@@ -96,6 +95,7 @@
   import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'

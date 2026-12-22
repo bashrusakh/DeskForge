@@ -42,7 +42,8 @@ export function createSnapshotLoader(state, fetchSnapshot, readSnapshot, now = D
     state.error = false
     try {
       const data = readSnapshot(await fetchSnapshot())
-      const receivedAt = new Date(now()).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, '')
+      const receivedAt = Number(now())
+      if (!Number.isFinite(receivedAt) || receivedAt <= 0) throw new Error('Invalid snapshot receipt time')
       state.data = data
       state.receivedAt = receivedAt
       return true

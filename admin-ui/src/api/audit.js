@@ -1,11 +1,25 @@
 import request from '@/utils/request'
+import { pinia } from '@/store'
+import { useAppStore } from '@/store/app'
 import { historyRangeParams } from '@/utils/historyRange.mjs'
 
+function serverTimeZone () {
+  const serverTime = useAppStore(pinia).setting.serverTime
+  return serverTime?.state === 'ready' ? serverTime.zone : null
+}
+
+function historyRequest (url, params) {
+  let query
+  try {
+    query = historyRangeParams(params, serverTimeZone())
+  } catch (error) {
+    return Promise.reject(error)
+  }
+  return request({ url, params: query })
+}
+
 export function list (params) {
-  return request({
-    url: '/audit_conn/list',
-    params: historyRangeParams(params),
-  })
+  return historyRequest('/audit_conn/list', params)
 }
 
 export function remove (data) {
@@ -25,10 +39,7 @@ export function batchDelete (data) {
 }
 
 export function fileList (params) {
-  return request({
-    url: '/audit_file/list',
-    params: historyRangeParams(params),
-  })
+  return historyRequest('/audit_file/list', params)
 }
 
 export function fileRemove (data) {

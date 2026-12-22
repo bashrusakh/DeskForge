@@ -18,12 +18,6 @@ export function peerMatchStateKey(value) {
   return Number.isInteger(value) && matchStateKeys[value] ? matchStateKeys[value] : 'DashboardUnknown'
 }
 
-export function peerInstant(seconds) {
-  if (!Number.isSafeInteger(seconds) || seconds <= 0) return null
-  const date = new Date(seconds * 1000)
-  return Number.isFinite(date.getTime()) ? date.toISOString().replace('T', ' ').replace('.000Z', ' UTC') : null
-}
-
 // The snapshot-age cue is informational: it describes how old the server's
 // presence snapshot is against the server-declared freshness window. It never
 // changes a row's server-provided presence; a missing value stays unknown.

@@ -53,9 +53,23 @@
         <el-button text @click="getGroupList">{{ T('Refresh') }}</el-button>
       </div>
       <div v-if="!listRes.error" class="peer-snapshot">
-        <template v-if="snapshotLabel">
-          {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel }) }}
-          <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+        <template v-if="snapshotAt">
+          <template v-if="listRes.loading && !listRes.refreshing">
+            <span>{{ T('DeviceSnapshotAt', { time: '—' }) }}</span>
+          </template>
+          <template v-else-if="snapshotShort && snapshotFull">
+            <span class="peer-snapshot__time">
+              <cell-text
+                  :text="T('DeviceSnapshotAt', { time: snapshotShort })"
+                  :detail="T('DeviceSnapshotAt', { time: snapshotFull })"
+                  always-hint
+              />
+            </span>
+          </template>
+          <template v-else>
+            <span>{{ T('DeviceSnapshotAt', { time: serverTimeStateLabel() }) }}</span>
+          </template>
+          <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)" class="peer-snapshot__stale">· {{ T('DeviceSnapshotStale') }}</span>
         </template>
         <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
@@ -83,7 +97,6 @@
           :data="listRes.list"
           :loading="listRes.loading"
           border
-          size="small"
           selectable
           @selection-change="handleSelectionChange"
           row-key="row_id"
@@ -93,65 +106,66 @@
           <peer-presence :status="presence(row)"/>
         </template>
         <template #hbbsStatus="{ row }">
-          <el-tooltip :content="deviceStatusHint(row)" placement="top">
-            <el-tag size="small" :type="peerHbbsStatusTagType(peerHbbsStatus(row))">
+          <disclosure-tooltip
+              :content="deviceStatusHint(row)"
+              :label="T(peerHbbsStatusKey(peerHbbsStatus(row)))"
+              placement="top"
+          >
+            <el-tag :type="peerHbbsStatusTagType(peerHbbsStatus(row))">
               {{ T(peerHbbsStatusKey(peerHbbsStatus(row))) }}
             </el-tag>
-          </el-tooltip>
+          </disclosure-tooltip>
         </template>
         <template #id="{ row }">
           <copyable-text v-if="row.id" :text="row.id" />
-          <span v-else class="device-muted">—</span>
+          <span v-else class="data-table__cell-meta">—</span>
         </template>
         <template #registration="{ row }">
-          <div class="device-registration">
-            <el-tag size="small" :type="matchStateTagType(row.match_state)">{{ matchStateLabel(row.match_state) }}</el-tag>
-            <el-tooltip v-if="row.quarantine_reason" :content="row.quarantine_reason"
-                        placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
-              <span class="device-quarantine" tabindex="0">{{ row.quarantine_reason }}</span>
-            </el-tooltip>
+          <div class="data-table__cell-stack">
+            <el-tag :type="matchStateTagType(row.match_state)">{{ matchStateLabel(row.match_state) }}</el-tag>
+            <div v-if="row.quarantine_reason" class="data-table__cell-meta">
+              <cell-text :text="row.quarantine_reason" />
+            </div>
           </div>
         </template>
         <template #guid="{ row }">
           <copyable-text v-if="row.guid" :text="row.guid" />
-          <span v-else class="device-muted">—</span>
+          <span v-else class="data-table__cell-meta">—</span>
         </template>
         <template #lastHbbsSeen="{ row }">
-          <div class="last_oline_time">
-            <span>{{ hbbsSeenLabel(row) || '—' }}</span>
-          </div>
+          <server-date :value="row.last_hbbs_seen" />
         </template>
         <template #lastOnlineTime="{ row }">
-          <div class="last_oline_time">
-            <span>{{ lastSeenAbsolute(row) || '—' }}</span>
-          </div>
+          <server-date :value="row.last_online_time" />
         </template>
         <template #lastSysinfoAt="{ row }">
-          <div class="last_oline_time">
-            <span>{{ inventoryLabel(row) || '—' }}</span>
-          </div>
+          <server-date :value="row.last_sysinfo_at" />
         </template>
         <template #group="{ row }">
-          <span v-if="row.group_id"> <el-tag>{{ peerGroupLabel(row.group_id, groupListRes.list) }} </el-tag> </span>
-          <span v-else> - </span>
+          <div class="data-table__cell-inline">
+            <el-tag v-if="row.group_id">
+              <cell-text :text="peerGroupLabel(row.group_id, groupListRes.list) || '—'" />
+            </el-tag>
+            <span v-else class="data-table__cell-meta">—</span>
+          </div>
         </template>
         <template #ownerGroup="{ row }">
-          <div class="device-owner-group">
-            <div class="device-owner-group__line">
-              <template v-if="row.user_id">
-                <el-tag :type="peerAssignmentStateTagType(row.assignment_state)">
-                  {{ peerOwnerLabel(row.user_id, allUsers) }}
-                </el-tag>
-              </template>
-              <span v-else class="device-muted">-</span>
-              <span v-if="row.assignment_state !== 2 && (row.user_id || row.assignment_state)"
-                    class="device-owner-group__state">
+          <div class="data-table__cell-stack">
+            <div class="data-table__cell-inline">
+              <el-tag v-if="row.user_id" :type="peerAssignmentStateTagType(row.assignment_state)">
+                <cell-text :text="peerOwnerLabel(row.user_id, allUsers) || '—'" />
+              </el-tag>
+              <span v-else class="data-table__cell-meta">—</span>
+              <span v-if="row.user_id || row.assignment_state"
+                    class="data-table__cell-meta peer-assignment-state">
                 {{ T(peerAssignmentStateKey(row.assignment_state)) }}
               </span>
             </div>
-            <div class="device-owner-group__line">
-              <el-tag v-if="row.group_id">{{ peerGroupLabel(row.group_id, groupListRes.list) }}</el-tag>
-              <span v-else class="device-muted">-</span>
+            <div class="data-table__cell-inline">
+              <el-tag v-if="row.group_id">
+                <cell-text :text="peerGroupLabel(row.group_id, groupListRes.list) || '—'" />
+              </el-tag>
+              <span v-else class="data-table__cell-meta">—</span>
             </div>
           </div>
         </template>
@@ -204,13 +218,13 @@
           <el-input :model-value="formData.quarantine_reason" readonly/>
         </el-form-item>
         <el-form-item :label="T('DeviceHbbsSeen')">
-          <el-input :model-value="hbbsSeenLabel(formData) || '—'" readonly/>
+          <el-input :model-value="serverTimeFullValue(formData.last_hbbs_seen)" readonly/>
         </el-form-item>
         <el-form-item :label="T('DeviceHttpActivity')">
-          <el-input :model-value="lastSeenAbsolute(formData) || '—'" readonly/>
+          <el-input :model-value="serverTimeFullValue(formData.last_online_time)" readonly/>
         </el-form-item>
         <el-form-item :label="T('DeviceInventoryUpdated')">
-          <el-input :model-value="inventoryLabel(formData) || '—'" readonly/>
+          <el-input :model-value="serverTimeFullValue(formData.last_sysinfo_at)" readonly/>
         </el-form-item>
         <el-form-item :label="T('Username')" prop="username">
           <el-input v-model="formData.username"></el-input>
@@ -347,12 +361,12 @@
       </p>
       <template v-if="importResult.failures.length">
         <p class="dialog-hint">{{ T('PeerImportErrorsHelp') }}</p>
-        <el-table :data="importResult.failures" size="small" border>
-          <el-table-column prop="index" :label="T('Index')" width="80"/>
-          <el-table-column prop="id" label="ID" min-width="140"/>
-          <el-table-column prop="result" :label="T('Result')" width="110"/>
-          <el-table-column prop="reason" :label="T('Reason')" min-width="160"/>
-        </el-table>
+        <data-table
+            density="compact"
+            border
+            :data="importResult.failures"
+            :columns="importFailureColumns"
+        />
       </template>
     </app-dialog>
 
@@ -434,17 +448,22 @@
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
   import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
-  import { peerInstant, peerMatchStateKey } from '@/utils/peerPresence.mjs'
+  import { peerMatchStateKey } from '@/utils/peerPresence.mjs'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
+  import { useServerTime } from '@/composables/useServerTime'
+  import { serverTimeStateKey } from '@/utils/serverTime.mjs'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
+  import CellText from '@/components/ui/CellText.vue'
+  import DisclosureTooltip from '@/components/ui/DisclosureTooltip.vue'
+  import ServerDate from '@/components/ui/ServerDate.vue'
   import { parseCsvRows } from '@/utils/file'
   import { downloadCsvRows } from '@/utils/exportCsv'
   import { preparePeerImport, importPeerRows } from './peerCsvImport.mjs'
   import {
     PEER_ASSIGN_KEEP, deleteOutcomeLine, deleteOutcomeMessageKey, peerAssignmentStateKey, peerAssignmentStateTagType,
-    peerAssignPayload, peerBulkAssignPlan, peerGroupLabel, peerHbbsStatus, peerHbbsStatusKey, peerHbbsStatusTagType,
-    peerIsMatched, peerOwnerLabel, peerStatusActionDisabled, summarizeAssignOutcomes, summarizeDeleteOutcomes,
-    summarizeImportResults,
+    peerAssignPayload, peerBulkAssignPlan, peerCsvRows, peerGroupLabel, peerHbbsStatus, peerHbbsStatusKey,
+    peerHbbsStatusTagType, peerIsMatched, peerOwnerLabel, peerStatusActionDisabled,
+    summarizeAssignOutcomes, summarizeDeleteOutcomes, summarizeImportResults,
   } from './peerManagement.mjs'
   import { loadAllUsers } from '@/global'
   import { useAppStore } from '@/store/app'
@@ -515,13 +534,31 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const { getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale, lastSeenAbsolute, hbbsSeenLabel, inventoryLabel } = usePeerSnapshot(listQuery, listRes, list)
+  const serverTime = useServerTime()
+  const { getList, presence, snapshotAt, snapshotStale } = usePeerSnapshot(listQuery, listRes, list)
+  const snapshotShort = computed(() => snapshotAt.value && serverTime.ready.value
+    ? serverTime.formatShort(snapshotAt.value)
+    : null)
+  const snapshotFull = computed(() => snapshotAt.value && serverTime.ready.value
+    ? serverTime.formatFull(snapshotAt.value)
+    : null)
+  const serverTimeStateLabel = () => T(serverTimeStateKey(serverTime.state.value))
+  const serverTimeFullValue = value => {
+    if (!value) return '—'
+    if (!serverTime.ready.value) return serverTimeStateLabel()
+    return serverTime.formatFull(value) || '—'
+  }
   const matchStateOptions = computed(() => [0, 1, 2, 3].map(value => ({ value, label: T(peerMatchStateKey(value)) })))
   const matchStateLabel = value => T(peerMatchStateKey(value))
   const matchStateTagType = value => value === 1 ? 'success' : value === 2 ? 'danger' : value === 3 ? 'warning' : 'info'
-  const deviceStatusHint = row => peerHbbsStatus(row) === 'unknown'
-    ? T('PeerStatusUnknownHint')
-    : T('PeerStatusConfirmedAt', { time: peerInstant(row.hbbs_status_at) || '—' })
+  const deviceStatusHint = row => {
+    if (peerHbbsStatus(row) === 'unknown') return T('PeerStatusUnknownHint')
+    const time = serverTime.ready.value ? serverTime.formatFull(row.hbbs_status_at) : null
+    if (time) return T('PeerStatusConfirmedAt', { time })
+    return T('PeerStatusConfirmedUnavailable', {
+      reason: serverTime.ready.value ? T('ServerTimeUnavailable') : serverTimeStateLabel(),
+    })
+  }
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
@@ -710,11 +747,11 @@
       return
     }
     if (all.length) {
-      const data = all.slice(0, MAX_ROWS).map(item => {
-        item.last_online_time = item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-'
-        delete item.user_id
-        delete item.user
-        return item
+      const data = peerCsvRows(all.slice(0, MAX_ROWS), {
+        zone: serverTime.zone.value,
+        ready: serverTime.ready.value,
+        unavailableLabel: serverTimeStateLabel(),
+        unknownLabel: T('AuditUnknownTimezone'),
       })
       downloadCsvRows(data, 'peers.csv')
       if (truncated) {
@@ -1104,6 +1141,12 @@
         .map(c => sortableColumn(columnProps[c.name] || { prop: c.name, label: c.label || c.name }, sortFields))
     return [statusCol, ...dynamicCols, { label: T('Actions'), type: 'actions', slot: 'rowActions' }].map(deviceColumnWidth)
   })
+  const importFailureColumns = computed(() => [
+    { prop: 'index', label: T('Index'), width: 80, preserveWidth: true },
+    { prop: 'id', label: 'ID', minWidth: 140 },
+    { prop: 'result', label: T('Result'), width: 110, preserveWidth: true },
+    { prop: 'reason', label: T('Reason'), minWidth: 160 },
+  ])
   watch(() => visibleColumns.value.filter(c => c.visible).map(c => c.name).join('|'), () => {
     if (listQuery.sort_by && !visibleColumns.value.some(c => c.visible && c.name === listQuery.sort_by)) changeSort({ order: null })
   })
@@ -1139,7 +1182,16 @@
 .column-setting-row :deep(.el-checkbox__label) { white-space: normal; overflow-wrap: anywhere; }
 .column-setting-actions { display: flex; gap: var(--space-2); }
 .column-setting-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.peer-snapshot { color: var(--color-muted); font-size: var(--font-size-secondary); margin-bottom: var(--space-3); overflow-wrap: anywhere; }
+.peer-snapshot {
+  min-width: 0;
+  margin-bottom: var(--space-3);
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+  overflow-wrap: anywhere;
+}
+.peer-snapshot__time { display: inline-block; min-width: 0; max-width: 100%; vertical-align: bottom; }
+.peer-snapshot__stale { margin-left: var(--space-1); }
+.peer-assignment-state { flex: 0 0 auto; }
 .device-table-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: var(--space-2); }
 .device-table-actions :deep(.el-button + .el-button) { margin-left: 0; }
 
@@ -1150,33 +1202,6 @@
   gap: var(--space-3);
   margin-bottom: var(--space-3);
 }
-
-.last_oline_time {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
-}
-
-.device-registration {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.device-quarantine {
-  overflow: hidden;
-  color: var(--color-muted);
-  font-size: var(--font-size-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.device-muted { color: var(--color-muted); }
-
-.device-owner-group { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-.device-owner-group__line { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
-.device-owner-group__state { color: var(--color-muted); font-size: var(--font-size-secondary); white-space: nowrap; }
 
 .dialog-hint {
   margin: 0 0 var(--space-3);

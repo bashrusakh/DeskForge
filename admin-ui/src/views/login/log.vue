@@ -47,10 +47,15 @@
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">
-          <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
+          <div class="data-table__cell-inline">
+            <el-tag v-if="row.user_id">
+              <cell-text :text="allUsers?.find(u => u.id === row.user_id)?.username || '—'" />
+            </el-tag>
+            <span v-else class="data-table__cell-meta">—</span>
+          </div>
         </template>
         <template #peer="{ row }">
-          {{ row.device_id ? row.device_id : row.peer?.id }}
+          <cell-text :text="row.device_id || row.peer?.id || '—'" />
         </template>
       </data-table>
       <template #footer>
@@ -79,6 +84,7 @@ import { historyRangeField } from '@/utils/historyRange.mjs'
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
@@ -93,6 +99,7 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
     del,
     batchdel,
     toExport,
+    rangeError,
   } = useRepositories('admin')
 
   const sortFields = ["created_at"]
@@ -118,7 +125,10 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   }
 
   const filterFields = computed(() => [
-    historyRangeField(T),
+    {
+      ...historyRangeField(T),
+      get error() { return rangeError.value ? T(rangeError.value) : '' },
+    },
     {
       key: 'user_id',
       label: T('User'),

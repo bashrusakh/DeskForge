@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.mjs'
-import { peerInstant, peerPresenceValue, peerSnapshotStale } from '@/utils/peerPresence.mjs'
+import { peerPresenceValue, peerSnapshotStale } from '@/utils/peerPresence.mjs'
 import { timeAgo } from '@/utils/time'
 import { useReactiveNow } from '@/composables/useReactiveNow'
 
@@ -9,9 +9,12 @@ export function usePeerSnapshot(query, state, fetchList) {
   const windowSeconds = ref(null)
   // Display-only clock for the snapshot age cue. It never gates presence.
   const now = useReactiveNow(30000)
-  const snapshotLabel = computed(() => peerInstant(snapshot.value))
-  const snapshotAgeLabel = computed(() => snapshotLabel.value
-    ? timeAgo(snapshot.value * 1000, now.value)
+  // Raw server snapshot instant (Unix seconds). Views format it through the
+  // server-time layer; the peer tables never format instants with a fallback zone.
+  const snapshotAt = computed(() =>
+    Number.isSafeInteger(snapshot.value) && snapshot.value > 0 ? snapshot.value : null)
+  const snapshotAgeLabel = computed(() => snapshotAt.value
+    ? timeAgo(snapshotAt.value * 1000, now.value)
     : null)
   // Informational only: the server's snapshot is older than the server's own
   // freshness window. Rows keep the server-provided presence either way.
@@ -26,13 +29,7 @@ export function usePeerSnapshot(query, state, fetchList) {
   // The server field is rendered directly: no client-side window, timer or
   // activity timestamp may turn it into online/offline.
   const presence = row => peerPresenceValue(row?.presence)
-  // The three diagnostics stay separate: HBBS registration, API HTTP
-  // activity and the client's inventory report.
-  const lastSeenAbsolute = row => peerInstant(row?.last_online_time)
-  const hbbsSeenLabel = row => peerInstant(row?.last_hbbs_seen)
-  const inventoryLabel = row => peerInstant(row?.last_sysinfo_at)
   return {
-    getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale,
-    lastSeenAbsolute, hbbsSeenLabel, inventoryLabel,
+    getList, presence, snapshotAt, snapshotAgeLabel, snapshotStale,
   }
 }

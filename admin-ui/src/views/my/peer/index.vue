@@ -15,9 +15,23 @@
         </template>
       </filter-bar>
       <div v-if="!listRes.error" class="peer-snapshot">
-        <template v-if="snapshotLabel">
-          {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel }) }}
-          <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+        <template v-if="snapshotAt">
+          <template v-if="listRes.loading && !listRes.refreshing">
+            <span>{{ T('DeviceSnapshotAt', { time: '—' }) }}</span>
+          </template>
+          <template v-else-if="snapshotShort && snapshotFull">
+            <span class="peer-snapshot__time">
+              <cell-text
+                  :text="T('DeviceSnapshotAt', { time: snapshotShort })"
+                  :detail="T('DeviceSnapshotAt', { time: snapshotFull })"
+                  always-hint
+              />
+            </span>
+          </template>
+          <template v-else>
+            <span>{{ T('DeviceSnapshotAt', { time: serverTimeStateLabel() }) }}</span>
+          </template>
+          <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)" class="peer-snapshot__stale">· {{ T('DeviceSnapshotStale') }}</span>
         </template>
         <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
@@ -43,7 +57,6 @@
           @sort-change="changeSort"
           :data="listRes.list"
           :loading="listRes.loading"
-          size="small"
           selectable
           @selection-change="handleSelectionChange"
           row-key="id"
@@ -72,9 +85,7 @@
           <copyable-text :text="row.id" />
         </template>
         <template #lastOnlineTime="{ row }">
-          <div class="last_oline_time">
-            <span>{{ lastSeenAbsolute(row) || '—' }}</span>
-          </div>
+          <server-date :value="row.last_online_time" />
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
@@ -228,7 +239,12 @@
   import { T } from '@/utils/i18n'
   import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
+  import { useServerTime } from '@/composables/useServerTime'
+  import { peerCsvRows } from '@/views/peer/peerManagement.mjs'
+  import { serverTimeStateKey } from '@/utils/serverTime.mjs'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
+  import CellText from '@/components/ui/CellText.vue'
+  import ServerDate from '@/components/ui/ServerDate.vue'
   import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
   import { useBatchRemove } from '@/composables/useBatchRemove'
   import { useRepositories as useABRepositories } from '@/views/address_book/index'
@@ -263,7 +279,15 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const { getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
+  const serverTime = useServerTime()
+  const { getList, presence, snapshotAt, snapshotStale } = usePeerSnapshot(listQuery, listRes, list)
+  const snapshotShort = computed(() => snapshotAt.value && serverTime.ready.value
+    ? serverTime.formatShort(snapshotAt.value)
+    : null)
+  const snapshotFull = computed(() => snapshotAt.value && serverTime.ready.value
+    ? serverTime.formatFull(snapshotAt.value)
+    : null)
+  const serverTimeStateLabel = () => T(serverTimeStateKey(serverTime.state.value))
   const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
@@ -380,11 +404,11 @@
     const res = await list(q).catch(_ => false)
     const rows = csvResponseRows(res)
     if (rows !== null) {
-      const data = rows.map(item => {
-        item.last_online_time = item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-'
-        delete item.user_id
-        delete item.user
-        return item
+      const data = peerCsvRows(rows, {
+        zone: serverTime.zone.value,
+        ready: serverTime.ready.value,
+        unavailableLabel: serverTimeStateLabel(),
+        unknownLabel: T('AuditUnknownTimezone'),
       })
       downloadCsvRows(data, 'peers.csv', res.data.total)
     }
@@ -487,12 +511,13 @@
 </script>
 
 <style scoped lang="scss">
-.peer-snapshot { color: var(--color-muted); font-size: var(--font-size-secondary); margin-bottom: var(--space-3); overflow-wrap: anywhere; }
-
-.last_oline_time {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
+.peer-snapshot {
+  min-width: 0;
+  margin-bottom: var(--space-3);
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+  overflow-wrap: anywhere;
 }
-
+.peer-snapshot__time { display: inline-block; min-width: 0; max-width: 100%; vertical-align: bottom; }
+.peer-snapshot__stale { margin-left: var(--space-1); }
 </style>

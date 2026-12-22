@@ -1188,7 +1188,7 @@
     "One": "正在保存。"
   },
   "DashboardReceivedAt": {
-    "One": "上次接收（浏览器时间，UTC）：{time}"
+    "One": "上次接收：{time}"
   },
   "DashboardRefreshFailedPrevious": {
     "One": "刷新失败。显示的是上次快照，而非当前数据。"
@@ -1692,7 +1692,7 @@
     "One": "设备状态、所有者和连接操作."
   },
   "DeviceSnapshotAt": {
-    "One": "在线状态快照（UTC）：{time}"
+    "One": "在线状态快照：{time}"
   },
   "DeviceSnapshotStale": {
     "One": "快照早于服务器在线状态窗口，设备状态可能已过期。"
@@ -2238,13 +2238,25 @@
     "One": "请允许此站点打开弹出窗口，然后重试连接。"
   },
   "HistoryCreatedRange": {
-    "One": "创建时间（本地时间）"
+    "One": "创建时间（服务器时间）"
   },
   "HistoryRangeFrom": {
     "One": "开始（含）"
   },
   "HistoryRangeTo": {
     "One": "结束（不含）"
+  },
+  "HistoryRangeInvalid": {
+    "One": "请按服务器时区输入开始和结束日期，格式为 YYYY-MM-DD HH:mm[:ss]。"
+  },
+  "HistoryRangeOrder": {
+    "One": "开始日期和时间必须早于结束日期和时间。"
+  },
+  "HistoryRangeNonexistent": {
+    "One": "由于夏令时切换，该时间在服务器时区中不存在。请选择其他时间。"
+  },
+  "HistoryRangeTimezoneUnavailable": {
+    "One": "服务器时区不可用，无法转换服务器时间日期。"
   },
   "MFAAdminRequired": {
     "One": "管理员必须启用双重身份验证。"
@@ -2482,6 +2494,12 @@
   },
   "ProductPublicKeyHelp": {
     "One": "配置 RustDesk 客户端时使用此公钥。"
+  },
+  "ProductServerTimezone": {
+    "One": "服务器时区"
+  },
+  "ProductServerTimezoneHelp": {
+    "One": "由部署环境变量 TZ 设置；此处不可编辑。"
   },
   "ProductGeneral": {
     "One": "常规"
@@ -2898,7 +2916,7 @@
     "One": "设备总数"
   },
   "DashboardPresenceSnapshotAt": {
-    "One": "在线状态快照（UTC）：{time}"
+    "One": "在线状态快照：{time}"
   },
   "DashboardPresenceSnapshotUnavailable": {
     "One": "在线状态快照不可用"
@@ -2950,6 +2968,9 @@
   },
   "PeerStatusConfirmedAt": {
     "One": "确认时间：{time}"
+  },
+  "PeerStatusConfirmedUnavailable": {
+    "One": "确认时间不可用：{reason}"
   },
   "EnableDevice": {
     "One": "启用设备"
@@ -3351,7 +3372,7 @@
     "One": "过期时间（可选）"
   },
   "DeviceTokenExpiryHelp": {
-    "One": "留空表示令牌不过期。"
+    "One": "留空表示令牌不过期。时间使用服务器时区。"
   },
   "DeviceTokenSecretTitle": {
     "One": "新设备令牌"
@@ -3385,6 +3406,9 @@
   },
   "DeviceTokenExpiryPast": {
     "One": "过期时间必须晚于当前时间。"
+  },
+  "DeviceTokenExpiryInvalid": {
+    "One": "请输入服务器时区内的有效日期和时间。"
   },
   "DeviceTokenScopeUnknownRaw": {
     "One": "未知权限范围：{scope}"
@@ -3550,6 +3574,27 @@
   },
   "ServerVersionUnavailable": {
     "One": "不可用"
+  },
+  "ServerTimeLoading": {
+    "One": "正在加载服务器时间…"
+  },
+  "ServerTimeUnavailable": {
+    "One": "服务器时间不可用"
+  },
+  "ServerTimeZoneUnset": {
+    "One": "未配置服务器时区"
+  },
+  "ServerTimeZoneInvalid": {
+    "One": "服务器时区无效"
+  },
+  "ServerTimeZoneUnsupported": {
+    "One": "不支持该服务器时区"
+  },
+  "ServerTimeLoadError": {
+    "One": "无法加载服务器时间"
+  },
+  "ServerDateTimePlaceholder": {
+    "One": "YYYY-MM-DD HH:mm:ss（服务器时间）"
   },
   "License": {
     "One": "许可证"
@@ -3924,7 +3969,7 @@
     "One": "继续"
   },
   "MetricsUpdatedAt": {
-    "One": "更新于 {time}"
+    "One": "更新于：{time}"
   },
   "MetricsAPITitle": {
     "One": "API 防护"

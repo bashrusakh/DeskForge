@@ -19,7 +19,6 @@
                 :empty-title="T('TableNoRecords')"
                 row-key="0"
                 :columns="columns"
-                size="small"
             />
           </div>
           <div v-else-if="narrow === true" class="usage-record-view" :aria-busy="loading">

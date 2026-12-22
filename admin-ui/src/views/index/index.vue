@@ -33,9 +33,31 @@
         <div class="kpi-panel__meta">
           <el-button size="small" :icon="Refresh" :loading="statsSnapshot.loading" :disabled="statsSnapshot.loading"
                      :aria-label="T('Refresh') + ' — ' + T('DashboardOverview')" @click="loadStats">{{ T('Refresh') }}</el-button>
-          <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: statsSnapshot.receivedAt || '—' }) }}</span>
           <span class="dashboard-snapshot-time">
-            {{ presenceSnapshotAt ? T('DashboardPresenceSnapshotAt', { time: presenceSnapshotAt }) : T('DashboardPresenceSnapshotUnavailable') }}
+            <template v-if="statsSnapshot.receivedAt">
+              <template v-if="statsReceivedShort && statsReceivedFull">
+                <cell-text
+                    :text="T('DashboardReceivedAt', { time: statsReceivedShort })"
+                    :detail="T('DashboardReceivedAt', { time: statsReceivedFull })"
+                    always-hint
+                />
+              </template>
+              <template v-else>{{ T('DashboardReceivedAt', { time: serverTimeStateLabel() }) }}</template>
+            </template>
+            <template v-else>{{ T('DashboardReceivedAt', { time: '—' }) }}</template>
+          </span>
+          <span class="dashboard-snapshot-time">
+            <template v-if="presenceSnapshotAt">
+              <template v-if="presenceSnapshotShort && presenceSnapshotFull">
+                <cell-text
+                    :text="T('DashboardPresenceSnapshotAt', { time: presenceSnapshotShort })"
+                    :detail="T('DashboardPresenceSnapshotAt', { time: presenceSnapshotFull })"
+                    always-hint
+                />
+              </template>
+              <template v-else>{{ T('DashboardPresenceSnapshotAt', { time: serverTimeStateLabel() }) }}</template>
+            </template>
+            <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
           </span>
         </div>
       </div>
@@ -83,7 +105,19 @@
         <div class="dashboard-snapshot-controls">
           <el-button size="small" :icon="Refresh" :loading="logsSnapshot.loading" :disabled="logsSnapshot.loading"
                      :aria-label="T('Refresh') + ' — ' + T('LoginHistory')" @click="loadLogs">{{ T('Refresh') }}</el-button>
-          <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: logsSnapshot.receivedAt || '—' }) }}</span>
+          <span class="dashboard-snapshot-time">
+            <template v-if="logsSnapshot.receivedAt">
+              <template v-if="logsReceivedShort && logsReceivedFull">
+                <cell-text
+                    :text="T('DashboardReceivedAt', { time: logsReceivedShort })"
+                    :detail="T('DashboardReceivedAt', { time: logsReceivedFull })"
+                    always-hint
+                />
+              </template>
+              <template v-else>{{ T('DashboardReceivedAt', { time: serverTimeStateLabel() }) }}</template>
+            </template>
+            <template v-else>{{ T('DashboardReceivedAt', { time: '—' }) }}</template>
+          </span>
         </div>
         <div v-if="logsSnapshot.error" role="alert" class="dashboard-load-state">
           {{ T(logsSnapshot.receivedAt ? 'DashboardRefreshFailedPrevious' : 'FailedToLoad') }}
@@ -95,7 +129,7 @@
               <strong>{{ accountLabel(log) }}</strong>
               <span>{{ loginMethod(log) }} · {{ loginClient(log) }}<template v-if="log.device_id"> · {{ log.device_id }}</template></span>
             </div>
-            <span class="activity-time">{{ log.created_at || '—' }}</span>
+            <span class="activity-time"><server-date v-bind="activityDateProps(log)" /></span>
           </div>
         </div>
         <el-empty v-else-if="logsSnapshot.receivedAt" :description="T('DashboardNoActivity')" />
@@ -114,7 +148,11 @@ import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
 import { connectByClient } from '@/utils/peer'
 import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
-import { peerInstant } from '@/utils/peerPresence.mjs'
+import { useServerTime } from '@/composables/useServerTime'
+import { serverTimeStateKey } from '@/utils/serverTime.mjs'
+import { dateCellProps } from '@/components/ui/dataTableColumns.mjs'
+import CellText from '@/components/ui/CellText.vue'
+import ServerDate from '@/components/ui/ServerDate.vue'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
 import RelayActivity from '@/components/dashboard/RelayActivity.vue'
 import { useServerHealth } from '@/components/dashboard/useServerHealth'
@@ -122,9 +160,11 @@ import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '@/u
 
 export default defineComponent({
   name: 'Home',
-  components: { Connection, ServerHealth, RelayActivity },
+  components: { Connection, ServerHealth, RelayActivity, CellText, ServerDate },
   setup () {
     const appStore = useAppStore()
+    const serverTime = useServerTime()
+    const serverTimeStateLabel = () => T(serverTimeStateKey(serverTime.state.value))
     const { state: health, refreshNow: refreshHealth } = useServerHealth()
     const { allUsers, getAllUsers } = loadAllUsers()
     const accountLabel = log => allUsers.value?.find(user => user.id === log.user_id)?.username || (log.user_id ? T('DashboardAccountId', { id: log.user_id }) : T('DashboardUnknown'))
@@ -133,7 +173,27 @@ export default defineComponent({
     const statsSnapshot = reactive({ data: {}, loading: false, error: false, receivedAt: null })
     const logsSnapshot = reactive({ data: [], loading: false, error: false, receivedAt: null })
     const stats = computed(() => statsSnapshot.data)
-    const presenceSnapshotAt = computed(() => peerInstant(stats.value.snapshot_at))
+    const presenceSnapshotAt = computed(() => {
+      const value = stats.value.snapshot_at
+      return Number.isSafeInteger(value) && value > 0 ? value : null
+    })
+    const receivedShort = value => value && serverTime.ready.value
+      ? serverTime.formatShort(value, { unit: 'milliseconds' })
+      : null
+    const receivedFull = value => value && serverTime.ready.value
+      ? serverTime.formatFull(value, { unit: 'milliseconds' })
+      : null
+    const statsReceivedShort = computed(() => receivedShort(statsSnapshot.receivedAt))
+    const statsReceivedFull = computed(() => receivedFull(statsSnapshot.receivedAt))
+    const logsReceivedShort = computed(() => receivedShort(logsSnapshot.receivedAt))
+    const logsReceivedFull = computed(() => receivedFull(logsSnapshot.receivedAt))
+    const presenceSnapshotShort = computed(() => presenceSnapshotAt.value && serverTime.ready.value
+      ? serverTime.formatShort(presenceSnapshotAt.value)
+      : null)
+    const presenceSnapshotFull = computed(() => presenceSnapshotAt.value && serverTime.ready.value
+      ? serverTime.formatFull(presenceSnapshotAt.value)
+      : null)
+    const activityDateProps = log => dateCellProps(log, { prop: 'created_at' })
     const recentLogs = computed(() => logsSnapshot.data)
     const quickId = ref('')
     const webClientEnabled = computed(() => Number(appStore.setting.appConfig.web_client) === 1)
@@ -165,7 +225,9 @@ export default defineComponent({
       Refresh,
       health, refreshHealth,
       stats,
-      presenceSnapshotAt,
+      presenceSnapshotAt, presenceSnapshotShort, presenceSnapshotFull,
+      statsReceivedShort, statsReceivedFull, logsReceivedShort, logsReceivedFull,
+      serverTimeStateLabel, activityDateProps,
       recentLogs,
       accountLabel, loginMethod, loginClient,
       statsSnapshot, logsSnapshot, loadStats, loadLogs,
@@ -272,7 +334,9 @@ export default defineComponent({
   }
 
   .dashboard-snapshot-time {
+    display: inline-block;
     min-width: 0;
+    max-width: 100%;
     color: var(--color-muted);
     font-size: 12px;
     overflow-wrap: break-word;
@@ -424,6 +488,8 @@ export default defineComponent({
       }
 
       .activity-time {
+        min-width: 0;
+        max-width: 100%;
         color: var(--color-muted);
         font-size: 12px;
         white-space: nowrap;

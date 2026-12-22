@@ -40,14 +40,21 @@
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #user="{ row }">
-          <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
+          <div class="data-table__cell-inline">
+            <el-tag v-if="row.user_id">
+              <cell-text :text="allUsers?.find(u => u.id === row.user_id)?.username || '—'" />
+            </el-tag>
+            <span v-else class="data-table__cell-meta">—</span>
+          </div>
         </template>
         <template #expire="{ row }">
-          <div>{{ expiryLabel(row) }}</div>
-          <el-tag :type="expiryTagType(row)">{{ T(expiryStatusKey(row)) }}</el-tag>
+          <div class="data-table__cell-stack">
+            <server-date :value="row.expires_at" />
+            <el-tag :type="expiryTagType(row)">{{ T(expiryStatusKey(row)) }}</el-tag>
+          </div>
         </template>
         <template #duration="{ row }">
-          <span :title="durationDetail(row)">{{ durationLabel(row) }}</span>
+          <cell-text :text="durationLabel(row)" :detail="durationDetail(row)" />
         </template>
       </data-table>
       <template #footer>
@@ -77,6 +84,8 @@ import { historyRangeField } from '@/utils/historyRange.mjs'
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
+  import ServerDate from '@/components/ui/ServerDate.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
@@ -91,11 +100,11 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
     del,
     multipleSelection,
     toBatchDelete,
-    expiryLabel,
     expiryTagType,
     expiryStatusKey,
     durationLabel,
     durationDetail,
+    rangeError,
   } = useRepositories('admin')
 
   const sortFields = ["created_at", "expires_at"]
@@ -111,7 +120,10 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   }
 
   const filterFields = computed(() => [
-    historyRangeField(T),
+    {
+      ...historyRangeField(T),
+      get error() { return rangeError.value ? T(rangeError.value) : '' },
+    },
     {
       key: 'user_id',
       label: T('User'),

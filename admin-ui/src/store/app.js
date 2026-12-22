@@ -5,6 +5,7 @@ import en from 'element-plus/es/locale/lang/en'
 import ruBase from 'element-plus/es/locale/lang/ru'
 import { admin, app, server } from '@/api/config'
 import { readServerIdentity } from '@/utils/serverIdentity.mjs'
+import { readServerTimeConfig } from '@/utils/serverTime.mjs'
 
 const SIDEBAR_WIDTH = '240px'
 const RU_SIDEBAR_WIDTH = '264px'
@@ -65,6 +66,13 @@ export const useAppStore = defineStore('App', {
         commit: '',
         beta: false,
         state: 'loading',
+      },
+      // Server display zone from the app config; unknown states never fall back to UTC.
+      serverTime: {
+        state: 'loading',
+        zone: null,
+        name: null,
+        offsetSeconds: null,
       },
       rustdeskConfig: {
         'id_server': '',
@@ -132,8 +140,13 @@ export const useAppStore = defineStore('App', {
       this.setting.appConfig.show_swagger = 0
       return app().then(res => {
         this.setting.appConfig = res.data || { web_client: null, show_swagger: 0 }
+        this.setting.serverTime = readServerTimeConfig(res.data)
       }).catch(() => {
         this.setting.appConfig = { web_client: null, show_swagger: 0 }
+        const current = this.setting.serverTime
+        if (!current || current.state !== 'ready') {
+          this.setting.serverTime = { state: 'error', zone: null, name: null, offsetSeconds: null }
+        }
       })
     },
     getAdminConfig () {

@@ -4,7 +4,7 @@
         :title="T('ServerCommands')"
         :subtitle="T('CommandPageHelp')"
     />
-    <div class="mb-15" role="status" :aria-busy="checkingCapabilities">
+    <div class="server-control-page__capabilities mb-15" role="status" :aria-busy="checkingCapabilities">
       <el-space wrap>
         <el-tag :type="capabilityType(idStatus)">{{ targetLabel(ID_TARGET) }}: {{ T(idStatus) }}</el-tag>
         <el-tag :type="capabilityType(relayStatus)">{{ targetLabel(RELAY_TARGET) }}: {{ T(relayStatus) }}</el-tag>
@@ -61,7 +61,7 @@
               ]"
           >
             <template #target="{ row }">
-              {{ targetLabel(row.target) }}
+              <cell-text :text="targetLabel(row.target)" />
             </template>
             <template #actions="{ row }">
               <row-actions :actions="[
@@ -138,8 +138,8 @@
                   <div class="command-result-toolbar">
                     <span>{{ sending ? T('DashboardLoading') : commandError ? T('FailedToLoad') : commandCompleted ? T('CommandCompleted') : T('CommandWaiting') }}</span>
                     <div>
-                      <el-button size="small" :disabled="!customCmd.res" @click="copyCmdResult">{{ T('CommandCopy') }}</el-button>
-                      <el-button size="small" :disabled="!customCmd.res" @click="clearCmdResult">{{ T('CommandClear') }}</el-button>
+                      <el-button :disabled="!customCmd.res" @click="copyCmdResult">{{ T('CommandCopy') }}</el-button>
+                      <el-button :disabled="!customCmd.res" @click="clearCmdResult">{{ T('CommandClear') }}</el-button>
                     </div>
                   </div>
                   <el-input class="command-result" type="textarea" readonly v-model="customCmd.res" rows="15" :placeholder="T('CommandWaiting')"></el-input>
@@ -174,6 +174,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import DangerZone from '@/components/ui/DangerZone.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import AppTabs from '@/components/ui/AppTabs.vue'
@@ -406,6 +407,13 @@
   min-width: 0;
 }
 
+.server-control-page__capabilities :deep(.el-tag) {
+  height: var(--table-tag-height, 20px);
+  padding: 0 var(--table-tag-padding-x, 6px);
+  max-width: 100%;
+  min-width: 0;
+}
+
 .command-groups {
   display: grid;
   grid-template-columns: 1fr;
@@ -480,7 +488,6 @@
   .el-form-item { margin-bottom: 10px; min-width: 0; }
   .el-form-item:last-child { margin-bottom: 0; }
   .el-button + .el-button { margin-left: 0; }
-  .data-table { width: 100%; min-width: 0; }
   .command-toggle-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .command-toggle-form .el-form-item { margin: 0; }
   .command-ip-list { width: 100%; max-height: 220px; overflow: auto; min-height: 48px; }

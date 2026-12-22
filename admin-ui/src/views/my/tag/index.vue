@@ -41,8 +41,7 @@
           @selection-change="selectedRows = $event"
       >
         <template #collection="{ row }">
-          <span v-if="row.collection_id === 0">{{ T('MyAddressBook') }}</span>
-          <span v-else>{{ collectionListRes.list.find(c => c.id === row.collection_id)?.name }}</span>
+          <cell-text :text="row.collection_id === 0 ? T('MyAddressBook') : (collectionListRes.list.find(c => c.id === row.collection_id)?.name || '—')" />
         </template>
         <template #color="{ row }">
           <div class="colors">
@@ -108,6 +107,7 @@
   import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
   import AppDialog from '@/components/ui/AppDialog.vue'

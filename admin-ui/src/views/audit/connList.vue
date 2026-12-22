@@ -43,8 +43,8 @@
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">
-          <el-tag v-if="row.type === 1" type="warning">{{ T('File') }}</el-tag>
-          <el-tag v-else>{{ T('Common') }}</el-tag>
+          <el-tag v-if="row.type === 1" type="warning"><cell-text :text="T('File')" /></el-tag>
+          <el-tag v-else><cell-text :text="T('Common')" /></el-tag>
         </template>
       </data-table>
       <template #footer>
@@ -70,6 +70,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import FilterBar from '@/components/ui/FilterBar.vue'
 import DataTable from '@/components/ui/DataTable.vue'
+import CellText from '@/components/ui/CellText.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
@@ -81,6 +82,7 @@ const {
   del,
   batchdel,
   toExport,
+  rangeError,
 } = useRepositories()
 
 const sortFields = ["created_at","close_time"]
@@ -106,7 +108,10 @@ const toBatchDelete = async () => {
 }
 
 const filterFields = computed(() => [
-    historyRangeField(T),
+  {
+    ...historyRangeField(T),
+    get error() { return rangeError.value ? T(rangeError.value) : '' },
+  },
   {
     key: 'peer_id',
     label: T('Peer'),

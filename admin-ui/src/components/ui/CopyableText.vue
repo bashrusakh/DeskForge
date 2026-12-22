@@ -1,14 +1,25 @@
 <template>
-  <button class="copyable-text" type="button" :title="title || text" @click="copy">
-    <span class="copyable-text__value">{{ text || '-' }}</span>
-    <el-icon class="copyable-text__icon"><CopyDocument /></el-icon>
-  </button>
+  <DisclosureTooltip
+      :content="disclosureText"
+      popper-class="copyable-text-popper"
+      :show-after="0"
+      :hide-after="150"
+  >
+    <template #trigger="{ open }">
+      <button class="copyable-text" type="button" @click="copyAndOpen($event, open)">
+        <span class="copyable-text__value">{{ displayText }}</span>
+        <el-icon class="copyable-text__icon" aria-hidden="true"><CopyDocument /></el-icon>
+      </button>
+    </template>
+  </DisclosureTooltip>
 </template>
 
 <script setup>
+  import { computed } from 'vue'
   import { ElMessage } from 'element-plus'
   import { CopyDocument } from '@element-plus/icons-vue'
   import { T } from '@/utils/i18n'
+  import DisclosureTooltip from './DisclosureTooltip.vue'
 
   const props = defineProps({
     text: {
@@ -20,6 +31,14 @@
       default: '',
     },
   })
+
+  const displayText = computed(() => props.text || '—')
+  const disclosureText = computed(() => props.title || String(displayText.value))
+
+  const copyAndOpen = (event, open) => {
+    open(event)
+    copy()
+  }
 
   const copy = async () => {
     const value = String(props.text || '')
@@ -69,6 +88,7 @@
 }
 
 .copyable-text__value {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

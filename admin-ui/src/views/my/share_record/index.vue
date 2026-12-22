@@ -38,11 +38,13 @@
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #expire="{ row }">
-          <div>{{ expiryLabel(row) }}</div>
-          <el-tag :type="expiryTagType(row)">{{ T(expiryStatusKey(row)) }}</el-tag>
+          <div class="data-table__cell-stack">
+            <server-date :value="row.expires_at" />
+            <el-tag :type="expiryTagType(row)">{{ T(expiryStatusKey(row)) }}</el-tag>
+          </div>
         </template>
         <template #duration="{ row }">
-          <span :title="durationDetail(row)">{{ durationLabel(row) }}</span>
+          <cell-text :text="durationLabel(row)" :detail="durationDetail(row)" />
         </template>
       </data-table>
       <template #footer>
@@ -66,6 +68,8 @@
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
+  import ServerDate from '@/components/ui/ServerDate.vue'
   import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 
@@ -77,7 +81,6 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
     del,
     multipleSelection,
     toBatchDelete,
-    expiryLabel,
     expiryTagType,
     expiryStatusKey,
     durationLabel,
