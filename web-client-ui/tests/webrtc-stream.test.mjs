@@ -99,10 +99,59 @@ test('bounded reassembly handles short fragments, exact limit and adjacent messa
   channel.input(1,1)
   channel.input(1,2,3)
   channel.input(0,4,5)
+  channel.input(1,6)
   channel.input(0)
-  channel.input(0,6)
-  assert.deepEqual(messages.map(x => [...x]), [[1,2,3,4,5],[],[6]])
+  channel.input(1,7)
+  channel.input(0,8,9)
+  channel.input(0)
+  channel.input(0,10)
+  assert.deepEqual(messages.map(x => [...x]), [[1,2,3,4,5],[6],[7,8,9],[],[10]])
   stream.close()
+})
+
+test('single fragments remain zero-copy views on the event buffer', () => {
+  const { stream, channel, messages } = setup()
+  const frames = [Uint8Array.of(0, 7, 8, 9), Uint8Array.of(0)]
+  for (const frame of frames) channel.dispatchEvent(new MessageEvent('message', { data: frame.buffer }))
+  assert.equal(messages.length, frames.length)
+  messages.forEach((message, i) => {
+    assert.equal(message.buffer, frames[i].buffer)
+    assert.equal(message.byteOffset, 1)
+    assert.deepEqual(message, frames[i].subarray(1))
+  })
+  stream.close()
+})
+
+test('enforces the message bound on MORE fragments before retaining them', () => {
+  const { stream, channel, peer, messages, errors } = setup(5)
+  channel.input(1,1,2)
+  channel.input(1,3,4)
+  channel.input(1,5,6)
+  assert.equal(messages.length, 0)
+  assert.equal(errors.length, 1)
+  assert.match(errors[0].message, /too large/)
+  assert.equal(peer.closes, 1)
+  channel.input(0,7)
+  stream.close()
+  assert.equal(messages.length, 0)
+  assert.equal(errors.length, 1)
+  assert.equal(peer.closes, 1)
+})
+
+test('channel close or error during a fragmented message fails once and discards partial data', () => {
+  for (const ending of ['close', 'error']) {
+    const { stream, channel, peer, messages, errors } = setup(10)
+    channel.input(1,1,2)
+    channel.dispatchEvent(new Event(ending))
+    channel.input(0,3,4)
+    stream.close()
+    assert.equal(messages.length, 0)
+    assert.equal(errors.length, 1)
+    assert.match(errors[0].message, ending === 'close'
+      ? /closed during fragmented message/
+      : /channel error/)
+    assert.equal(peer.closes, 1)
+  }
 })
 
 test('malformed fragments and overflow terminate once and discard partial messages', () => {

@@ -270,7 +270,9 @@ test('fragmented receive charges backing capacity, reclaims it on read and fails
   assert.equal((await session.next()).clipboard.content.byteLength,size)
   deliver()
   assert.equal(peer.closes,0)
-  // Three logical payloads fit 64 MiB, but their doubled backing buffers do not.
+  deliver()
+  assert.equal(peer.closes,0)
+  // Three queued logical payloads fit 64 MiB; the fourth overflows.
   deliver()
   assert.equal(peer.closes,1)
   await assert.rejects(session.next(),/queue overflow/)

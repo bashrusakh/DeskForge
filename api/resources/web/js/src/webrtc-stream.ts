@@ -25,7 +25,7 @@ export class WebRtcStream {
   private readonly onFailure: (error: Error) => void;
   private pending: Pending[] = [];
   private pendingBytes = 0;
-  private partial = new Uint8Array(0);
+  private fragments: Uint8Array[] = [];
   private received = 0;
   private closed = false;
   private stallTimer?: ReturnType<typeof setTimeout>;
@@ -115,15 +115,15 @@ export class WebRtcStream {
         this.onMessage(payload);
         return;
       }
-      if (length > this.partial.length) {
-        const buffer = new Uint8Array(Math.min(this.maxMessageBytes, Math.max(length, this.partial.length * 2)));
-        buffer.set(this.partial.subarray(0, this.received));
-        this.partial = buffer;
-      }
-      this.partial.set(payload, this.received);
+      this.fragments.push(payload);
       this.received = length;
       if (header === FRAG_END) {
-        const message = this.partial.subarray(0, this.received);
+        const message = new Uint8Array(length);
+        let offset = 0;
+        for (const part of this.fragments) {
+          message.set(part, offset);
+          offset += part.length;
+        }
         this.resetReceive();
         this.onMessage(message);
       }
@@ -133,7 +133,7 @@ export class WebRtcStream {
   };
 
   private resetReceive() {
-    this.partial = new Uint8Array(0);
+    this.fragments = [];
     this.received = 0;
   }
 
