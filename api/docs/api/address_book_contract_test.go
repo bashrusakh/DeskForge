@@ -9,16 +9,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestModernAddressBookSwaggerContract(t *testing.T) {
+func TestModernAddressBookOpenAPIContract(t *testing.T) {
 	type spec struct {
-		Paths       map[string]map[string]any `json:"paths" yaml:"paths"`
-		Definitions map[string]any            `json:"definitions" yaml:"definitions"`
+		Paths      map[string]map[string]any `json:"paths" yaml:"paths"`
+		Components struct {
+			Schemas map[string]any `json:"schemas" yaml:"schemas"`
+		} `json:"components" yaml:"components"`
 	}
-	j, err := os.ReadFile("api_swagger.json")
+	j, err := os.ReadFile("api_openapi.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	y, err := os.ReadFile("api_swagger.yaml")
+	y, err := os.ReadFile("api_openapi.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +28,7 @@ func TestModernAddressBookSwaggerContract(t *testing.T) {
 	if err := json.Unmarshal(j, &file); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(SwaggerInfoapi.ReadDoc()), &embedded); err != nil {
+	if err := json.Unmarshal(OpenAPIDoc, &embedded); err != nil {
 		t.Fatal(err)
 	}
 	if err := yaml.Unmarshal(y, &yamlDoc); err != nil {
@@ -34,7 +36,7 @@ func TestModernAddressBookSwaggerContract(t *testing.T) {
 	}
 	for _, doc := range []spec{file, embedded, yamlDoc} {
 		for path, fields := range map[string][]string{
-			"/ab/peers": {"hash", "password", "HTTP 500"},
+			"/ab/peers":    {"hash", "password", "HTTP 500"},
 			"/shared-peer": {"peer.tmppwd", "nonzero response code"},
 		} {
 			operation, ok := doc.Paths[path]["post"].(map[string]any)
@@ -51,7 +53,7 @@ func TestModernAddressBookSwaggerContract(t *testing.T) {
 		if _, ok := doc.Paths["/ab"]; ok {
 			t.Fatal("legacy snapshot route is documented")
 		}
-		if _, ok := doc.Definitions["api.AddressBookForm"]; ok {
+		if _, ok := doc.Components.Schemas["api.AddressBookForm"]; ok {
 			t.Fatal("legacy snapshot form is documented")
 		}
 		for path, method := range map[string]string{

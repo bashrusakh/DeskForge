@@ -16,6 +16,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: '@core', replacement: resolve(repoRoot, 'api/resources/web/js/src') },
+      { find: '@deskforge/api-client', replacement: resolve(repoRoot, 'packages/api-client/src') },
       { find: '@', replacement: resolve(projectRoot, 'src') },
     ],
   },

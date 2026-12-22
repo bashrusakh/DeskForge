@@ -154,7 +154,7 @@ jobs:
             printf 'Bun versions differ: .bun-version=%s shared toolchain=%s admin=%s swagger=%s web client=%s\n' "$expected" "$toolchain" "$admin" "$swagger" "$webclient"
             exit 1
           fi
-          for manifest in admin-ui/package.json web-client-ui/package.json api/swagger-ui/package.json api/resources/web/js/package.json; do
+          for manifest in admin-ui/package.json web-client-ui/package.json api/swagger-ui/package.json api/resources/web/js/package.json packages/api-client/package.json; do
             if ! grep -Fq "\"bun@$expected\"" "$manifest"; then
               printf 'Bun packageManager pin differs in %s: expected bun@%s\n' "$manifest" "$expected"
               exit 1
@@ -223,16 +223,19 @@ jobs:
       - run: go test -count=1 ./...
         id: go-tests
         if: ${{ needs.changes.outputs.go == 'true' }}
-      - name: Regenerate and verify MFA Swagger contract
+      - name: Verify checked-in OpenAPI documents are current
         if: ${{ needs.changes.outputs.go == 'true' }}
         run: |
           set -euo pipefail
           generated=$(mktemp -d)
           trap 'rm -rf "$generated"' EXIT
-          version=$(go list -m -f '{{.Version}}' github.com/swaggo/swag)
-          go run github.com/swaggo/swag/cmd/swag@"$version" init -g cmd/apimain.go --output "$generated/api" --instanceName api --exclude http/controller/admin --outputTypes json
-          go run github.com/swaggo/swag/cmd/swag@"$version" init -g cmd/apimain.go --output "$generated/admin" --instanceName admin --exclude http/controller/api --outputTypes json
-          DESKFORGE_SWAGGER_GENERATED="$generated" go test -count=1 ./docs/api ./docs/admin -run 'Test(Native)?MFASwaggerContract$'
+          # openapigen parses the annotations with the swag version pinned in go.mod.
+          go run ./cmd/openapigen -output "$generated"
+          for name in api admin; do
+            diff -u "docs/$name/${name}_openapi.json" "$generated/$name/${name}_openapi.json"
+            diff -u "docs/$name/${name}_openapi.yaml" "$generated/$name/${name}_openapi.yaml"
+          done
+          DESKFORGE_OPENAPI_GENERATED="$generated" go test -count=1 ./docs/api ./docs/admin -run 'Test(Native)?MFAOpenAPIContract$'
       - name: Protocol credential upgrade and MFA on supported database engines
         if: ${{ needs.changes.outputs.go == 'true' }}
         run: bash ../tests/protocol-credential-upgrade.sh
@@ -300,10 +303,17 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: ${{ runner.os }}-${{ runner.arch }}-bun-admin-${{ hashFiles('.bun-version', 'admin-ui/bun.lock', 'api/swagger-ui/bun.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-admin-${{ hashFiles('.bun-version', 'admin-ui/bun.lock', 'api/swagger-ui/bun.lock', 'packages/api-client/bun.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-bun-admin-
       - run: bun install --frozen-lockfile --ignore-scripts
+      - name: API client package checks
+        working-directory: packages/api-client
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run check
+          bun run typecheck
+          bun run test
       - run: bun run build
       - name: Cache browser smoke test pip packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -320,6 +330,7 @@ jobs:
         run: |
           bun .github/scripts/check-bun-lock.mjs admin-ui
           bun .github/scripts/check-bun-lock.mjs api/swagger-ui
+          bun .github/scripts/check-bun-lock.mjs packages/api-client
       # Compare against the actual PR base, only when Admin UI presentation can change.
       - name: Prepare Admin UI visual baseline
         id: visual-base
@@ -406,6 +417,8 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun install --frozen-lockfile --ignore-scripts
         working-directory: api/resources/web/js
+      - run: bun install --frozen-lockfile --ignore-scripts
+        working-directory: packages/api-client
       - name: Check protobuf generation drift
         working-directory: api/resources/web/js
         run: |

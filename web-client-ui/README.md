@@ -15,6 +15,9 @@ bun install --frozen-lockfile --ignore-scripts
 # @core resolves to ../api/resources/web/js/src, so that shared package's
 # dependencies must be installed in its own tree too (CI and Docker do this).
 (cd ../api/resources/web/js && bun install --frozen-lockfile --ignore-scripts)
+# @deskforge/api-client resolves to ../packages/api-client/src; install its
+# dependencies in the package tree as well.
+(cd ../packages/api-client && bun install --frozen-lockfile --ignore-scripts)
 bun run dev        # Vite on :8889, proxies /api, /ws and /webclient-* to :21114
 bun run typecheck  # vue-tsc --noEmit (TS + SFC templates)
 bun run test           # bun test --isolate --parallel tests/*.test.mjs

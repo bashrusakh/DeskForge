@@ -25,7 +25,7 @@ type Peer struct {
 // @Param presence query string false "HBBS presence state: online, offline, unknown"
 // @Param id query string false "ID"
 // @Param hostname query string false "Hostname filter"
-// @Param uuids query string false "uuids "
+// @Param uuids query string false "Exact device UUID; only one value is accepted"
 // @Param sort_by query string false "Sort field: id, hostname, last_online_time, created_at"
 // @Param sort_order query string false "Sort direction: asc (default), desc"
 // @Success 200 {object} response.Response{data=model.PeerList}

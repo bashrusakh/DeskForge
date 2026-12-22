@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
+	apiReq "rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/http/response/api"
 	"rustdesk-server/api/service"
@@ -48,13 +49,12 @@ func (i *WebClient) ServerConfig(c *gin.Context) {
 // @Description Exchanges a valid share token for server settings and the original peer.tmppwd (legacy base64 hash) or peer.device_password (raw device password) after expiry and peer checks. Rejected tokens or credential authentication failures return a nonzero response code without credentials.
 // @Accept  json
 // @Produce  json
+// @Param body body apiReq.ShareTokenForm true "Share token exchange payload"
 // @Success 200 {object} response.Response
 // @Failure 500 {object} response.Response
 // @Router /shared-peer [post]
 func (i *WebClient) SharedPeer(c *gin.Context) {
-	var req struct {
-		ShareToken string `json:"share_token"`
-	}
+	var req apiReq.ShareTokenForm
 	if err := c.ShouldBindJSON(&req); err != nil || req.ShareToken == "" {
 		response.Fail(c, 101, "share_token is required")
 		return
