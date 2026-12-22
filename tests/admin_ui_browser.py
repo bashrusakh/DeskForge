@@ -1434,11 +1434,11 @@ def verify_usage_states(browser):
         expect(usage.locator(".usage-record-view")).to_have_count(0)
         reads = state["reads"]
         try:
-            usage.evaluate("el => el.style.width = '785px'")
+            usage.evaluate("el => el.style.width = '779px'")
             expect(usage.locator(".usage-record-view")).to_be_visible()
             expect(usage.locator(".usage-table-view")).to_have_count(0)
             expect(usage.locator(".usage-record dd").first).to_have_text("192.0.2.10:")
-            usage.evaluate("el => el.style.width = '786px'")
+            usage.evaluate("el => el.style.width = '780px'")
             expect(usage.locator(".usage-table-view .data-table")).to_contain_text("192.0.2.10")
             expect(usage.locator(".usage-record-view")).to_have_count(0)
         finally:
