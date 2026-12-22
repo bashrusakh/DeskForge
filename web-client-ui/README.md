@@ -193,8 +193,9 @@ profile on completion, early stop or session leave where the session is still
 available, and restores the effective default `balanced` live-only when no
 profile was stored. Normal UI profile selection remains persistent. While
 either mode runs, **Stop & download** ends it early; completion, early stop and
-session end each auto-download the report, and **Download last** re-downloads
-the cached in-memory report. Download failures are non-fatal (the cached report
+real session end each auto-download the report, while a transient phase change
+such as manual reconnect keeps the active recording and sweep profile alive;
+**Download last** re-downloads the cached in-memory report. Download failures are non-fatal (the cached report
 remains downloadable) and session-end listener failures are isolated from
 session teardown. The section states that the report is generated locally and
 contains no passwords or tokens.

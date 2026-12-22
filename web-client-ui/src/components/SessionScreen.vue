@@ -299,7 +299,6 @@ watch(
 )
 
 onBeforeUnmount(() => {
-  diagnostics.handleSessionEnd()
   releaseInput()
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)

@@ -744,7 +744,78 @@ def exercise_diagnostics(browser, url, root, output):
     finally:
         context.close()
 
-    # Session end/unmount auto-downloads a partial report; a throwing listener
+    # Manual reconnect transiently unmounts SessionScreen while phase is
+    # connecting; an active profile sweep must survive and continue.
+    context, page, errors = ui_session(browser, url, root, "en", {"width": 1280, "height": 800}, "light")
+    try:
+        page.evaluate(DIAGNOSTICS_FIXTURE)
+        page.evaluate("""async () => {
+          const { remoteSession } = await import('/webclient/ui/src/session/remote-session.ts');
+          const store = videoFixture.store;
+          const peerInfo = { ...store.peerInfo };
+          window.reconnectCycleCalls = 0;
+          window.reconnectRemount = null;
+          remoteSession.cycle = {
+            get connection() { return { getImageQuality: () => window.liveProfile }; },
+            reconnect() {
+              window.reconnectCycleCalls += 1;
+              window.reconnectRemount = () => { store.setPeerInfo(peerInfo); };
+            },
+          };
+        }""")
+        drawer = open_settings(page)
+        drawer.get_by_role("button", name="Test quality profiles").click()
+        expect(drawer.get_by_role("button", name="Stop & download")).to_be_visible(timeout=3000)
+        page.wait_for_timeout(100)
+        assert page.evaluate("() => videoFixture.store.settings['image-quality']") == "low"
+        close_settings(page)
+        expect(page.locator(".session-shell__recording")).to_be_visible(timeout=3000)
+        page.locator('.toolbar button[aria-label="Reconnect"]').click()
+        expect(page.locator(".session-screen")).to_have_count(0)
+        assert page.evaluate("() => videoFixture.store.phase") == "connecting"
+        assert page.evaluate("() => window.reconnectCycleCalls") == 1
+        assert page.evaluate("() => videoFixture.store.settings['image-quality']") == "low"
+        active = page.evaluate("""async () => {
+          const { diagnostics } = await import('/webclient/ui/src/session/diagnostics-controller.ts');
+          return { active: diagnostics.state.active, mode: diagnostics.state.mode,
+            profile: diagnostics.state.profile, remaining: diagnostics.state.remainingMs };
+        }""")
+        assert active["active"] and active["mode"] == "profile-sweep" and active["profile"] == "low", active
+        page.evaluate("() => window.reconnectRemount()")
+        expect(page.locator(".session-screen")).to_be_visible(timeout=3000)
+        status = page.locator(".session-shell__recording")
+        expect(status).to_be_visible(timeout=3000)
+        status_text = status.inner_text()
+        assert "Testing Economy" in status_text and "s left" in status_text, status_text
+        page.wait_for_timeout(1100)
+        continued = page.evaluate("""async () => {
+          const { diagnostics } = await import('/webclient/ui/src/session/diagnostics-controller.ts');
+          return { active: diagnostics.state.active, profile: diagnostics.state.profile,
+            remaining: diagnostics.state.remainingMs };
+        }""")
+        assert continued["active"] and continued["profile"] == "low", continued
+        assert continued["remaining"] < active["remaining"] - 500, (active, continued)
+        drawer = open_settings(page)
+        with page.expect_download() as download_info:
+            drawer.get_by_role("button", name="Stop & download").click()
+        download = download_info.value
+        assert download.suggested_filename.startswith("deskforge-diagnostics-profile-sweep-")
+        reconnect_path = output / "diagnostics-profile-sweep-reconnect.json"
+        download.save_as(str(reconnect_path))
+        report = json.loads(reconnect_path.read_text(encoding="utf-8"))
+        assert report["mode"] == "profile-sweep" and report["stopReason"] == "stopped", report
+        assert report["events"][-1]["type"] == "stop" and report["events"][-1]["reason"] == "stopped"
+        assert report["events"][-2]["type"] == "profile-restore" and report["events"][-2]["profile"] == "best"
+        assert page.evaluate("() => videoFixture.store.settings['image-quality']") == "best"
+        calls = page.evaluate("() => window.profileCalls")
+        assert calls[0] == ["low", False] and calls[-1] == ["best", False], calls
+        assert page.evaluate("() => localStorage.getItem('peers')") == page.evaluate("() => window.peersBefore")
+        assert not errors, errors
+        print("PASS UI diagnostics profile sweep across reconnect", flush=True)
+    finally:
+        context.close()
+
+    # Session end auto-downloads a partial report; a throwing listener
     # must not break diagnostics or session teardown.
     context, page, errors = ui_session(browser, url, root, "en", {"width": 1280, "height": 800}, "light")
     try:
