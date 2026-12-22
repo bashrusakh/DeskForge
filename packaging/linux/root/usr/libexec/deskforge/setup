@@ -6,6 +6,9 @@
 set -eu
 umask 077
 
+# shellcheck source=state.sh
+. /usr/libexec/deskforge/state.sh
+
 if ! grep -q '^deskforge:' /etc/group; then
     groupadd --system deskforge
 fi
@@ -14,9 +17,11 @@ if ! id -u deskforge >/dev/null 2>&1; then
         --comment 'DeskForge server' --no-create-home deskforge
 fi
 
+[ ! -L /etc/deskforge ] || state_error "refusing symlink at /etc/deskforge"
 install -d -m 0755 /etc/deskforge
-# Product runtime paths (the Docker contract): /data, /app/data, uploads and
-# /rdgen-data. systemd-tmpfiles repeats this at boot.
+# Product runtime paths (the Docker contract): /data, /app/data, uploads,
+# /rdgen-data and the API's ./runtime log directory. systemd-tmpfiles repeats
+# this at boot. state_dir refuses symlinks and never chmods an existing path.
 for entry in \
     /data:0750 \
     /app/data:0750 \
@@ -24,16 +29,18 @@ for entry in \
     /app/data/log:0750 \
     /app/resources/public/upload:0750 \
     /rdgen-data:0750 \
+    /app/runtime:0750 \
+    /app/runtime/log:0750 \
     /run/deskforge:0750
 do
-    dir=${entry%:*}
-    mode=${entry##*:}
-    install -d -m "$mode" -o deskforge -g deskforge "$dir"
+    state_dir "${entry%:*}" "${entry##*:}"
 done
 
 env_file=/etc/deskforge/deskforge.env
-if [ -e "$env_file" ] || [ -L "$env_file" ]; then
+[ ! -L "$env_file" ] || state_error "refusing symlinked environment file: $env_file"
+if [ -e "$env_file" ]; then
     # Existing installation: keep every value, only enforce the secret mode.
+    [ -f "$env_file" ] || state_error "environment path is not a regular file: $env_file"
     chmod 0600 "$env_file" 2>/dev/null || true
     exit 0
 fi

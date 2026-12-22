@@ -164,6 +164,7 @@ required_paths() {
         /data \
         /app/data \
         /app/data/acme \
+        /app/runtime/log \
         /app/resources/public/upload \
         /rdgen-data
     do
@@ -240,6 +241,9 @@ check_unit_contract() {
     if grep -rq '^RuntimeDirectory=' "$unit_dir"; then
         die "units must not declare RuntimeDirectory (tmpfiles.d owns /run/deskforge)"
     fi
+    # Docker parity: the default logger path ./runtime/log.txt is under /app.
+    grep -Eq '^ReadWritePaths=.*/app/runtime' "$unit_dir/deskforge-api.service" ||
+        die "deskforge-api.service cannot write the Docker-default /app/runtime log path"
 }
 
 check_deb() {
@@ -470,6 +474,74 @@ check_api_restart_keeps_native_state() {
     note "API restart preserved hbbs/hbbr runtime state"
 }
 
+check_admin_password_logged() {
+    name=$1
+    # The password is generated during database migration, which runs in
+    # prepare-native (init). The serving API start skips migration.
+    container "$name" 'journalctl -b --no-pager -u deskforge-init | grep -qF "Admin Password Is"' ||
+        { diagnostics "$name"; die "deskforge-init did not log the initial admin password"; }
+    note "initial admin password is in the deskforge-init journal"
+}
+
+check_default_logger_path() {
+    name=$1
+    # Docker parity: the config default ./runtime/log.txt resolves to /app/runtime.
+    container "$name" 'sed -i "s|^RUSTDESK_API_LOGGER_PATH=|#RUSTDESK_API_LOGGER_PATH=|" /etc/deskforge/deskforge.env'
+    container "$name" 'systemctl restart deskforge-api'
+    wait_healthy "$name"
+    container "$name" 'test -f /app/runtime/log.txt' ||
+        { diagnostics "$name"; die "API did not write the Docker-default /app/runtime/log.txt"; }
+    container "$name" 'sed -i "s|^#RUSTDESK_API_LOGGER_PATH=|RUSTDESK_API_LOGGER_PATH=|" /etc/deskforge/deskforge.env'
+    container "$name" 'systemctl restart deskforge-api'
+    wait_healthy "$name"
+    note "Docker-default logger path is writable"
+}
+
+outside_state() {
+    name=$1
+    container "$name" 'stat -c "%a %u %g %s" /etc/deskforge-outside /etc/deskforge-outside/sentinel; cat /etc/deskforge-outside/sentinel'
+}
+
+check_symlink_safety() {
+    name=$1
+    container "$name" 'systemctl stop deskforge.target'
+    container "$name" 'rm -rf /etc/deskforge-outside && mkdir -m 0755 /etc/deskforge-outside && printf sentinel > /etc/deskforge-outside/sentinel && chmod 0644 /etc/deskforge-outside/sentinel'
+    before=$(outside_state "$name")
+
+    # Service-writable managed directories replaced by symlinks.
+    for managed in /app/data/acme /app/data/log; do
+        container "$name" "mv '$managed' '$managed.real' && ln -s /etc/deskforge-outside '$managed'"
+        if container "$name" '/usr/libexec/deskforge/init'; then
+            die "init accepted a symlinked $managed"
+        fi
+        [ "$before" = "$(outside_state "$name")" ] ||
+            die "init changed the symlink target of $managed"
+        container "$name" "rm -f '$managed' && mv '$managed.real' '$managed'"
+    done
+
+    # Key file replaced by a symlink.
+    container "$name" 'mv /data/id_ed25519 /data/id_ed25519.real && ln -s /etc/deskforge-outside/sentinel /data/id_ed25519'
+    if container "$name" '/usr/libexec/deskforge/init'; then
+        die "init accepted a symlinked key file"
+    fi
+    [ "$before" = "$(outside_state "$name")" ] ||
+        die "init changed the symlink target of the key file"
+    container "$name" 'rm -f /data/id_ed25519 && mv /data/id_ed25519.real /data/id_ed25519'
+
+    # Environment file replaced by a symlink (setup path).
+    container "$name" 'mv /etc/deskforge/deskforge.env /etc/deskforge/deskforge.env.real && ln -s /etc/deskforge-outside/sentinel /etc/deskforge/deskforge.env'
+    if container "$name" '/usr/libexec/deskforge/setup'; then
+        die "setup accepted a symlinked environment file"
+    fi
+    [ "$before" = "$(outside_state "$name")" ] ||
+        die "setup changed the symlink target of the environment file"
+    container "$name" 'rm -f /etc/deskforge/deskforge.env && mv /etc/deskforge/deskforge.env.real /etc/deskforge/deskforge.env'
+
+    container "$name" 'systemctl start deskforge.target'
+    wait_healthy "$name"
+    note "symlink guards kept outside targets unchanged"
+}
+
 preserve_markers() {
     name=$1
     container "$name" 'printf "\n# upgrade marker\n" >> /etc/deskforge/deskforge.env; echo preserved > /data/upgrade-marker; echo preserved > /app/data/upgrade-marker'
@@ -512,7 +584,10 @@ install_test_deb() {
     container "$name" 'systemctl enable --now deskforge.target'
     wait_healthy "$name"
     check_services_active "$name"
+    check_admin_password_logged "$name"
     check_api_restart_keeps_native_state "$name"
+    check_default_logger_path "$name"
+    check_symlink_safety "$name"
     verify_units_in_container "$name"
 
     preserve_markers "$name"
@@ -559,7 +634,10 @@ install_test_rpm() {
     container "$name" 'systemctl enable --now deskforge.target'
     wait_healthy "$name"
     check_services_active "$name"
+    check_admin_password_logged "$name"
     check_api_restart_keeps_native_state "$name"
+    check_default_logger_path "$name"
+    check_symlink_safety "$name"
     verify_units_in_container "$name"
 
     preserve_markers "$name"

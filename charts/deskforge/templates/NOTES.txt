@@ -53,9 +53,10 @@ Database: {{ .Values.database.type }}
 {{- if eq .Values.database.type "sqlite" }}
   (stored on the /app/data volume)
 {{- else }}
-  (credentials from an existing Secret; the database must already exist)
+  (credentials from an existing Secret; PostgreSQL needs a pre-created
+  database/role, MySQL may auto-create the database when permitted)
 {{- end }}
 
 Single replica with strategy Recreate: expect a short outage during upgrades.
-Retrieve the initial admin password from the API log:
-  kubectl -n {{ .Release.Namespace }} logs deploy/{{ $fullname }} | grep "Admin Password"
+Retrieve the initial admin password from the container logs on first start:
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ $fullname }} -c deskforge | grep "Admin Password"

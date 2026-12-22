@@ -157,18 +157,30 @@ assert_contains "$TMP/native-lb.yaml" 'name: RUSTDESK_API_RUSTDESK_ID_SERVER'
 assert_contains "$TMP/native-lb.yaml" 'value: "203.0.113.10"'
 assert_relay "$TMP/native-lb.yaml" '"203.0.113.10"'
 
+# NodePort without endpoint overrides: announce externalAddress:nodePort.
 render native-nodeport \
     --set native.service.type=NodePort \
     --set native.service.externalAddress=203.0.113.10 \
     --set native.service.nodePorts.id=30016 \
     --set native.service.nodePorts.relay=30017
-assert_contains "$TMP/native-nodeport.yaml" 'value: "203.0.113.10:30016"'
+assert_env "$TMP/native-nodeport.yaml" RUSTDESK_API_RUSTDESK_ID_SERVER '"203.0.113.10:30016"'
 assert_relay "$TMP/native-nodeport.yaml" '"203.0.113.10:30017"'
 # hbbs port model: NAT = ID - 1 and UDP ID shares the ID nodePort.
 assert_node_port "$TMP/native-nodeport.yaml" nat 30015
 assert_node_port "$TMP/native-nodeport.yaml" id 30016
 assert_node_port "$TMP/native-nodeport.yaml" id-udp 30016
 assert_node_port "$TMP/native-nodeport.yaml" relay 30017
+
+# endpoints.* takes precedence over the NodePort derivation.
+render native-nodeport-override \
+    --set native.service.type=NodePort \
+    --set native.service.externalAddress=203.0.113.10 \
+    --set native.service.nodePorts.id=30016 \
+    --set native.service.nodePorts.relay=30017 \
+    --set endpoints.idServer=id.example.org \
+    --set endpoints.relayServer=relay.example.org
+assert_env "$TMP/native-nodeport-override.yaml" RUSTDESK_API_RUSTDESK_ID_SERVER '"id.example.org"'
+assert_relay "$TMP/native-nodeport-override.yaml" '"relay.example.org"'
 
 echo "== external PostgreSQL, persistence off"
 render postgres \

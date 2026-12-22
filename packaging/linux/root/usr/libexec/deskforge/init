@@ -9,6 +9,9 @@
 set -eu
 umask 077
 
+# shellcheck source=state.sh
+. /usr/libexec/deskforge/state.sh
+
 # Direct execution (tests, recovery) may not have systemd's EnvironmentFile.
 if [ -z "${RUSTDESK_API_JWT_KEY:-}" ] && [ -r /etc/deskforge/deskforge.env ]; then
     set -a
@@ -33,11 +36,18 @@ for entry in \
     /app/data/log:0750 \
     /app/resources/public/upload:0750 \
     /rdgen-data:0750 \
+    /app/runtime:0750 \
+    /app/runtime/log:0750 \
     /run/deskforge:0750
 do
-    dir=${entry%:*}
-    mode=${entry##*:}
-    install -d -m "$mode" -o deskforge -g deskforge "$dir"
+    state_dir "${entry%:*}" "${entry##*:}"
+done
+
+# Validate key paths before reading them: a symlink planted by deskforge must
+# never make root read, write or chown its target.
+for key in /data/id_ed25519 /data/id_ed25519.pub; do
+    [ ! -L "$key" ] || state_error "refusing symlinked key file: $key"
+    [ ! -e "$key" ] || [ -f "$key" ] || state_error "key path is not a regular file: $key"
 done
 
 priv_missing=0
@@ -59,8 +69,14 @@ if [ "$priv_missing" -eq 1 ] && [ "$pub_missing" -eq 1 ]; then
     cd /app
     ./apimain check-key-generation
     tmpdir=$(mktemp -d)
-    # shellcheck disable=SC2064
-    trap "rm -rf '$tmpdir'" EXIT HUP INT TERM
+    priv_tmp=
+    pub_tmp=
+    cleanup() {
+        rm -rf "$tmpdir"
+        [ -z "$priv_tmp" ] || rm -f "$priv_tmp"
+        [ -z "$pub_tmp" ] || rm -f "$pub_tmp"
+    }
+    trap cleanup EXIT HUP INT TERM
 
     /usr/bin/rustdesk-utils genkeypair >"$tmpdir/keygen.out" 2>&1 ||
         { cat "$tmpdir/keygen.out" >&2; exit 1; }
@@ -71,21 +87,44 @@ if [ "$priv_missing" -eq 1 ] && [ "$pub_missing" -eq 1 ]; then
         echo "deskforge-init: rustdesk-utils produced empty key material; refusing to write /data" >&2
         exit 1
     fi
-    cp "$tmpdir/id_ed25519" /data/id_ed25519
-    cp "$tmpdir/id_ed25519.pub" /data/id_ed25519.pub
-    chmod 600 /data/id_ed25519
-    chmod 644 /data/id_ed25519.pub
+    # Publish by rename inside /data: rename replaces a raced symlink entry
+    # instead of writing through it.
+    priv_tmp=$(mktemp /data/.id_ed25519.XXXXXX)
+    pub_tmp=$(mktemp /data/.id_ed25519.pub.XXXXXX)
+    cp "$tmpdir/id_ed25519" "$priv_tmp"
+    cp "$tmpdir/id_ed25519.pub" "$pub_tmp"
+    chmod 600 "$priv_tmp"
+    chmod 644 "$pub_tmp"
+    mv -f "$priv_tmp" /data/id_ed25519
+    priv_tmp=
+    mv -f "$pub_tmp" /data/id_ed25519.pub
+    pub_tmp=
+    trap - EXIT HUP INT TERM
+    rm -rf "$tmpdir"
 fi
 
+# prepare-native runs as root and opens the database: refuse symlinked
+# top-level entries first, and hand existing entries back to deskforge.
+state_own_top_level /app/data
 cd /app
 ./apimain prepare-native
 
-# prepare-native may create the database as root; the services run as deskforge.
-# Only the top-level state entries are adjusted: recursing over /data,
-# /app/data, uploads or /rdgen-data on every boot is unbounded work.
-chown deskforge:deskforge /data /app/data /rdgen-data /app/resources/public/upload /run/deskforge
-chown deskforge:deskforge /data/id_ed25519 /data/id_ed25519.pub 2>/dev/null || true
-# Top-level entries created by prepare-native: the SQLite database, its
-# sidecars and the log/acme directories. Contents are created later by the
-# services themselves, which already run as deskforge.
-find /app/data -mindepth 1 -maxdepth 1 -exec chown deskforge:deskforge {} + 2>/dev/null || true
+# prepare-native may have created the database as root. Re-validate the
+# managed directories, then adjust only the top-level entries: recursing over
+# /data, /app/data, uploads or /rdgen-data on every boot is unbounded work.
+for entry in \
+    /data:0750 \
+    /app/data:0750 \
+    /app/data/acme:0750 \
+    /app/data/log:0750 \
+    /app/resources/public/upload:0750 \
+    /rdgen-data:0750 \
+    /app/runtime:0750 \
+    /app/runtime/log:0750 \
+    /run/deskforge:0750
+do
+    state_dir "${entry%:*}" "${entry##*:}"
+done
+state_key_file /data/id_ed25519 600
+state_key_file /data/id_ed25519.pub 644
+state_own_top_level /app/data

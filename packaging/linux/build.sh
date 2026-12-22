@@ -190,6 +190,7 @@ for dir in \
     app/data/acme \
     app/data/log \
     app/resources/public/upload \
+    app/runtime/log \
     rdgen-data
 do
     mkdir -p "$stage/root/$dir"

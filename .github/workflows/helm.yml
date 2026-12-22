@@ -75,7 +75,8 @@ jobs:
           sudo install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
       - name: Kind install and helm test
         env:
-          # Released image pinned by digest; never :latest.
+          # Baseline digest for chart validation, not necessarily the tag
+          # image; see docs/HELM.md. Never :latest.
           DESKFORGE_IMAGE: ghcr.io/bashrusakh/deskforge@sha256:3ed8fca26cfdb2e1bbd78038bc8e88dff54922df098c2f7e321e4cf1401a7b72
         run: HELM_KIND_TEST=1 bash tests/helm_chart_test.sh
 
@@ -105,8 +106,8 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           mkdir -p dist
-          # The image is tagged with the same version, so appVersion is the
-          # image tag and the chart version is the release version.
+          # appVersion is the release image tag. This artifact is not
+          # release-approved until Build's CI gate passes for the tag SHA.
           helm package charts/deskforge --version "$version" --app-version "$version" --destination dist
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

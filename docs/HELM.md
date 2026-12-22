@@ -79,12 +79,17 @@ helm install deskforge charts/deskforge -n deskforge \
 must reach the native Service (LoadBalancer/NodePort). The API origin is
 derived from the Ingress setup. ID/relay endpoints are **never** derived from
 the Ingress host or `tls.domain`: set `endpoints.*` or
-`native.service.externalAddress`. For NodePort, the announced port is the
-configured nodePort:
+`native.service.externalAddress`.
+
+`endpoints.idServer`/`relayServer` take precedence over
+`native.service.externalAddress` and the NodePort derivation. Clear them when
+switching to NodePort, where the announced port is the configured nodePort:
 
 ```sh
 helm upgrade deskforge charts/deskforge -n deskforge \
   --reuse-values \
+  --set endpoints.idServer= \
+  --set endpoints.relayServer= \
   --set native.service.type=NodePort \
   --set native.service.externalAddress=203.0.113.10 \
   --set native.service.nodePorts.id=30016 \
@@ -109,13 +114,13 @@ kubectl -n deskforge port-forward svc/deskforge-api 21114:21114
 # http://127.0.0.1:21114/admin/
 ```
 
-Retrieve the initial admin password after the API starts:
+Retrieve the initial admin password from the container logs after first start.
+The admin account is created by the migration that runs during container
+initialization, before the API serves requests, so the API file log on
+`/app/data` cannot contain it on first start:
 
 ```sh
 kubectl -n deskforge logs deploy/deskforge -c deskforge | grep "Admin Password"
-# or, because the API logs to the /app/data volume:
-kubectl -n deskforge exec deploy/deskforge -c deskforge -- \
-  grep "Admin Password" /app/data/log/api.log
 ```
 
 The admin account is `admin`. `api.requireAdminMfa` defaults to `true`,
@@ -136,9 +141,12 @@ restart the Deployment so the container reads the new values.
 
 ## External PostgreSQL or MySQL
 
-The database must already exist (the API creates the schema, not the database
-or role). This section assumes the namespace and `deskforge-secrets` Secret from
-the quick start. Create a second Secret with the database credentials:
+External databases: PostgreSQL requires the database and role to exist before
+the first start. MySQL also expects the database, but the API runs
+`CREATE DATABASE IF NOT EXISTS` when its credentials allow it
+(`api/cmd/apimain.go`); pre-creating it is still recommended. This section
+assumes the namespace and `deskforge-secrets` Secret from the quick start.
+Create a second Secret with the database credentials:
 
 ```sh
 kubectl -n deskforge create secret generic deskforge-db \
@@ -222,10 +230,12 @@ calls and the browser client can go through the Ingress; the ID/relay
 connection cannot.
 
 `api.wsProxy=false` disables the same-origin gateway. Direct WebSocket mode then
-needs `native.service.websocketPorts=true` and `RUSTDESK_API_RUSTDESK_WS_HOST`
-(for example via `extraEnv`) pointing at the published 21118/21119 endpoints.
-Built-in TLS forces the gateway on, so `tls.mode=builtin` with
-`api.wsProxy=false` is rejected; use `tls.mode=ingress` to disable it.
+needs `native.service.websocketPorts=true` so 21118/21119 are reachable on the
+announced ID/relay hosts (in NodePort mode these are
+`nodePorts.wsId`/`wsRelay`). `RUSTDESK_API_RUSTDESK_WS_HOST` / `rustdesk.ws-host`
+is not consumed by clients. Built-in TLS forces the gateway on, so
+`tls.mode=builtin` with `api.wsProxy=false` is rejected; use
+`tls.mode=ingress` to disable it.
 
 In built-in TLS mode `tls.domain` points at the API LoadBalancer only. The
 native Service is a separate address when you expose it
@@ -374,6 +384,13 @@ network. Built-in mode therefore requires a successfully issued certificate.
 `.github/workflows/helm.yml` packages the chart on release tags and uploads
 `deskforge-<version>.tgz` as a GitHub Actions artifact retained for 7 days.
 There is no OCI registry or chart repository publication yet.
+
+Tag-time artifacts are not release-approved by this workflow alone: it does not
+wait for the Build workflow's `CI gate` for the same SHA. `appVersion` is the
+release image tag taken from the Git tag, while the kind smoke job validates the
+chart against a pinned baseline image digest (pinned in `helm.yml`), not the
+image built from that tag. Treat the `.tgz` as publishable only after `CI gate`
+passes for the tag commit.
 
 Verified by the chart checks and CI:
 

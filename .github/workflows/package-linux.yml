@@ -157,7 +157,7 @@ jobs:
       - name: Install package inspection tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rpm cpio
+          sudo apt-get install -y --no-install-recommends rpm cpio binutils
       - name: Build packages
         run: |
           set -eu
@@ -170,6 +170,11 @@ jobs:
       - name: Check packages
         run: |
           set -eu
+          # The glibc baseline check must not silently skip in CI.
+          command -v objdump >/dev/null || {
+            echo 'objdump is required for the glibc baseline check' >&2
+            exit 1
+          }
           deb=$(find "$PACKAGE_OUT" -name '*.deb' -print -quit)
           rpm=$(find "$PACKAGE_OUT" -name '*.rpm' -print -quit)
           if [ "$PACKAGE_ARCH" = amd64 ]; then

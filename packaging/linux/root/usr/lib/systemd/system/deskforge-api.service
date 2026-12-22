@@ -50,4 +50,4 @@ RemoveIPC=yes
 # did not need netlink, so they keep the narrower set.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 SystemCallArchitectures=native
-ReadWritePaths=/app/data /app/resources/public/upload /rdgen-data /run/deskforge
+ReadWritePaths=/app/data /app/resources/public/upload /rdgen-data /app/runtime /run/deskforge

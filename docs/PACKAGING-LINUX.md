@@ -60,10 +60,12 @@ sudo systemctl enable --now deskforge.target
 systemctl status deskforge.target
 ```
 
-Read the generated administrator password on first start:
+Read the generated administrator password on first start. It is printed during
+database migration by `apimain prepare-native`, which runs in
+`deskforge-init`; the later API start skips migration and does not repeat it:
 
 ```sh
-sudo journalctl -u deskforge-api | grep -F 'Admin Password Is'
+sudo journalctl -u deskforge-init | grep -F 'Admin Password Is'
 ```
 
 Then sign in at `http://<host>:21114/admin/`, change the password and enroll in
@@ -154,6 +156,7 @@ exactly:
 | `/app/data` | API SQLite database (`rustdeskapi.db`), logs, ACME certificates (`acme/`) |
 | `/app/resources/public/upload` | Persistent uploads |
 | `/rdgen-data` | Custom client build output |
+| `/app/runtime` | Runtime logs for the Docker-default `./runtime/log.txt` logger path (not persistent state) |
 | `/etc/deskforge` | Environment configuration |
 
 `/app` and `/data` are outside the FHS. This is intentional: the API hardcodes
@@ -184,14 +187,16 @@ sudo apt remove deskforge        # or: sudo dnf remove deskforge
 ```
 
 Removal stops and disables the target and keeps **all** state and configuration,
-including `/etc/deskforge`. `apt purge deskforge` removes package configuration
-only when no product data remains:
+including `/etc/deskforge`. `apt purge deskforge` additionally removes package
+configuration:
 
-- While `/data`, `/app/data`, uploads or `/rdgen-data` are non-empty, purge
-  keeps `/etc/deskforge/deskforge.env`, because it holds the JWT and encryption
-  keys protecting that data. Reinstalling reuses those keys.
-- If those directories are empty or already deleted, purge removes
-  `/etc/deskforge`; a later install starts a fresh identity.
+- `/app/conf/config.yaml` is a conffile and purge always removes it. Back it up
+  if you customized it, or use `apt remove` instead of purge to keep it.
+- `/etc/deskforge/deskforge.env` is kept while `/data`, `/app/data`, uploads or
+  `/rdgen-data` contain non-empty files, because it holds the JWT and
+  encryption keys protecting that data. Reinstalling reuses those keys.
+- If no product data remains, purge also removes `/etc/deskforge`; a later
+  install starts a fresh identity.
 - If the env file is missing but data exists, installation fails closed rather
   than generating new keys. Restore the file (or deliberately delete the data
   first).
