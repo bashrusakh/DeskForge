@@ -24,22 +24,28 @@
   </div>
 </template>
 
-<script>
+<script lang="ts">
 import { defineComponent, nextTick, ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { all as fetchAllConfig } from '@/api/config'
+import { allConfig as fetchAllConfig } from '@/api/client'
 import { T } from '@/utils/i18n'
 import { handleClipboard } from '@/utils/clipboard'
-import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
+import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.ts'
 import ProductSettingsEditor from './ProductSettingsEditor.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
+import type { ButtonInstance } from 'element-plus'
+
+interface ServerConfig {
+  key?: string
+  [key: string]: unknown
+}
 
 export default defineComponent({
   name: 'ServerConfig',
   components: { PageHeader, PageSection, ProductSettingsEditor },
   setup () {
-    const cfg = ref({})
+    const cfg = ref<ServerConfig>({})
     const loading = ref(false)
     const error = ref(false)
 
@@ -50,10 +56,11 @@ export default defineComponent({
       try {
         const res = await fetchAllConfig()
         if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid configuration response')
-        cfg.value = res.data
+        cfg.value = res.data as ServerConfig
       } catch (e) {
-        // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
-        console.error('Failed to load server config:', e?.message || String(e))
+        // Bounded diagnostic: a raw request error can carry the api-token.
+        const message = (e as { message?: string } | undefined)?.message
+        console.error('Failed to load server config:', message || String(e))
         cfg.value = {}
         error.value = true
       } finally {
@@ -61,16 +68,16 @@ export default defineComponent({
       }
     }
 
-    const copyPublicKey = event => {
+    const copyPublicKey = (event: Event) => {
       if (!loading.value && cfg.value.key) handleClipboard(cfg.value.key, event)
     }
 
     onMounted(loadData)
 
-    const editor = ref(null)
-    const refreshButton = ref(null)
+    const editor = ref<{ refresh?: () => Promise<void> } | null>(null)
+    const refreshButton = ref<ButtonInstance | null>(null)
     const refreshing = ref(false)
-    const refreshAll = async event => {
+    const refreshAll = async (event: Event) => {
       if (refreshing.value) return
       const initiatedWithFocus = triggeredWithFocus(event)
       const focused = document.activeElement
@@ -78,7 +85,7 @@ export default defineComponent({
       const run = (async () => {
         refreshing.value = true
         try {
-          await Promise.all([loadData(), editor.value?.refresh()])
+          await Promise.all([loadData(), editor.value?.refresh?.()])
         } finally {
           refreshing.value = false
         }

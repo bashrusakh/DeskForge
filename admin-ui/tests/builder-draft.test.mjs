@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from '../src/views/custom-client/builderDraft.mjs'
+import { preparePresetDraft, builderDraftSnapshot, builderDraftEqual } from '../src/views/custom-client/builderDraft.ts'
 
 const defaults = { app_name: '', platform: '', key: '', enable_audio: true }
 const fields = ['key','enable_audio'], record = ['app_name','platform']

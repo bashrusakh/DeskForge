@@ -111,7 +111,7 @@ test('ActionsToolbar keeps a single accessible selection announcement', () => {
   ]) {
     assert.match(css, rule)
   }
-  const script = text.slice(text.indexOf('<script setup>'), text.indexOf('</script>'))
+  const script = text.match(/<script setup[^>]*>([\s\S]*?)<\/script>/)[1]
   assert.match(script, /const liveMessage = computed/)
   assert.match(script, /props\.selected\.length/)
   assert.match(script, /T\('Selected'\)/)

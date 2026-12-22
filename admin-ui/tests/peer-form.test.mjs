@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPeerForm, peerUpdatePayload } from '../src/views/peer/peerForm.mjs'
+import { createPeerForm, peerUpdatePayload } from '../src/views/peer/peerForm.ts'
 
 test('first edit loads alias; a new form never inherits previous metadata', () => {
   const form = createPeerForm({ row_id: 42, id: '123', alias: 'Office', hostname: 'host', user_id: 9, group_id: 3 })

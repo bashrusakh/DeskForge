@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { accountFormSnapshot, readUserListContext, userListRouteQuery } from '../src/views/user/composables/accountFormContext.mjs'
-import { createDiscardGate } from '../src/composables/discardGate.mjs'
+import { accountFormSnapshot, readUserListContext, userListRouteQuery } from '../src/views/user/composables/accountFormContext.ts'
+import { createDiscardGate } from '../src/composables/discardGate.ts'
 
 test('list context round trips valid page, size, filter and sort, not form credentials', () => {
   const q = { page: 3, page_size: 50, username: 'operator', sort_by: 'nickname', sort_order: 'desc', password: 'secret', redirect: '/other' }
@@ -47,9 +47,9 @@ test('successful form submission cannot leave an editable or resubmittable stale
   const { readFileSync } = await import('node:fs')
   const src = path => readFileSync(new URL('../src/views/user/' + path, import.meta.url), 'utf8')
   assert.match(src('UserAccountForm.vue'), /v-else-if="saved"/)
-  assert.match(src('composables/edit.js'), /if \(submitting.value \|\| saved.value/)
-  assert.match(src('composables/edit.js'), /res && mounted && getToken\(\) === sessionToken/)
-  assert.match(src('composables/edit.js'), /form.value.password = ''\s+form.value.confirmPassword = ''\s+markClean\(\)/)
-  assert.match(src('composables/index.js'), /if \(opening \|\| router.currentRoute.value.name !== 'UserList'\) return/)
-  assert.match(src('composables/index.js'), /router.currentRoute.value.fullPath !== expectedPath/)
+  assert.match(src('composables/edit.ts'), /if \(submitting.value \|\| saved.value/)
+  assert.match(src('composables/edit.ts'), /res && mounted && getToken\(\) === sessionToken/)
+  assert.match(src('composables/edit.ts'), /form.value.password = ''\s+form.value.confirmPassword = ''\s+markClean\(\)/)
+  assert.match(src('composables/index.ts'), /if \(opening \|\| router.currentRoute.value.name !== 'UserList'\) return/)
+  assert.match(src('composables/index.ts'), /router.currentRoute.value.fullPath !== expectedPath/)
 })

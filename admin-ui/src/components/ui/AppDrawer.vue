@@ -34,7 +34,8 @@
   </el-drawer>
 </template>
 
-<script setup>
+<script setup lang="ts">
+import type { PropType } from 'vue'
 import { T } from '@/utils/i18n'
 
 defineProps({
@@ -47,13 +48,13 @@ defineProps({
     default: '',
   },
   size: {
-    type: [String, Number],
+    type: [String, Number] as PropType<string | number>,
     default: '600',
   },
   direction: {
-    type: String,
+    type: String as PropType<'rtl' | 'ltr' | 'ttb' | 'btt'>,
     default: 'rtl',
-    validator: value => ['rtl', 'ltr', 'ttb', 'btt'].includes(value),
+    validator: (value: string) => ['rtl', 'ltr', 'ttb', 'btt'].includes(value),
   },
   danger: {
     type: Boolean,
@@ -93,12 +94,12 @@ defineProps({
   },
 })
 
-defineEmits([
-  'update:modelValue',
-  'confirm',
-  'open',
-  'close',
-])
+defineEmits<{
+  'update:modelValue': [value: boolean]
+  confirm: []
+  open: []
+  close: []
+}>()
 </script>
 
 <style scoped lang="scss">

@@ -60,7 +60,7 @@ test('layout transitions sidebar width quickly, isolates sidebar paint and react
 })
 
 test('sidebar widths are locale-specific and Russian accommodates compact labels', () => {
-  const app = src('store/app.js')
+  const app = src('store/app.ts')
   assert.match(app, /const SIDEBAR_WIDTH = '240px'/)
   assert.match(app, /const RU_SIDEBAR_WIDTH = '264px'/)
   assert.match(app, /'zh-CN':\s*\{[^}]*sideBarWidth:\s*SIDEBAR_WIDTH/)

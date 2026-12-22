@@ -12,7 +12,7 @@ import {
   tokenStateKey,
   tokenStateTagType,
   validateTokenForm,
-} from '../src/views/device-token/deviceToken.mjs'
+} from '../src/views/device-token/deviceToken.ts'
 
 const NOW = Date.UTC(2026, 0, 2, 3, 4, 5)
 const FUTURE = new Date(NOW + 24 * 60 * 60 * 1000)

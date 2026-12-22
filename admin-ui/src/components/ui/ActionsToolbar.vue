@@ -11,16 +11,13 @@
   <span class="actions-toolbar__live" role="status" aria-live="polite" aria-atomic="true">{{ liveMessage }}</span>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { computed } from 'vue'
   import { T } from '@/utils/i18n'
 
-  const props = defineProps({
-    busy: { type: Boolean, default: false },
-    selected: {
-      type: Array,
-      default: () => [],
-    },
+  const props = withDefaults(defineProps<{ busy?: boolean, selected?: unknown[] }>(), {
+    busy: false,
+    selected: () => [],
   })
 
   const liveMessage = computed(() =>

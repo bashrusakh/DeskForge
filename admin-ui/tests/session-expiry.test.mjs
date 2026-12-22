@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { sessionExpiry } from '../src/utils/sessionExpiry.mjs'
+import { sessionExpiry } from '../src/utils/sessionExpiry.ts'
 
 test('missing or malformed expiry is unknown, never unexpired', () => {
   for (const value of [undefined, null, '', '1700000000', NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER]) {

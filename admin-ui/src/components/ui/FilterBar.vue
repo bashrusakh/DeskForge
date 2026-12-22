@@ -71,26 +71,48 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, ref } from 'vue'
 import { T } from '@/utils/i18n'
-import { countActiveFilters, resetDeclaredFilters } from './filterState.mjs'
+import { countActiveFilters, resetDeclaredFilters, type FilterField, type FilterQuery } from './filterState.ts'
 
-const props = defineProps({
-  title: { type: String, default: '' },
-  subtitle: { type: String, default: '' },
-  fields: { type: Array, required: true },
-  filters: { type: Object, required: true },
-  showReset: { type: Boolean, default: true },
+interface FilterOption {
+  label: string
+  value: unknown
+  disabled?: boolean
+}
+
+interface FilterBarField extends FilterField {
+  label?: string
+  component?: string
+  span?: number
+  placeholder?: string
+  clearable?: boolean
+  advanced?: boolean
+  options?: FilterOption[]
+  props?: Record<string, unknown> & { onChange?: (value: unknown) => unknown }
+  onChange?: (value: unknown) => unknown
+}
+
+const props = withDefaults(defineProps<{
+  title?: string
+  subtitle?: string
+  fields: FilterBarField[]
+  filters: FilterQuery
+  showReset?: boolean
+}>(), {
+  title: '',
+  subtitle: '',
+  showReset: true,
 })
-const emit = defineEmits(['filter'])
+const emit = defineEmits<{ filter: [] }>()
 const showAdvanced = ref(false)
 const advancedFields = computed(() => props.fields.filter(field => field.advanced))
 const visibleFields = computed(() => props.fields.filter(field => !field.advanced || showAdvanced.value))
 const hasAdvanced = computed(() => advancedFields.value.length > 0)
 const activeFilterCount = computed(() => countActiveFilters(props.filters, props.fields))
 const activeAdvancedCount = computed(() => countActiveFilters(props.filters, advancedFields.value))
-const invokeResetHandler = field => {
+const invokeResetHandler = (field: FilterBarField) => {
   const handler = typeof field.props?.onChange === 'function' ? field.props.onChange : field.onChange
   if (typeof handler !== 'function') return
   try {

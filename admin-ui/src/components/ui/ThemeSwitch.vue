@@ -6,7 +6,7 @@
   </el-radio-group>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { computed } from 'vue'
   import { useAppStore } from '@/store/app'
   import { T } from '@/utils/i18n'

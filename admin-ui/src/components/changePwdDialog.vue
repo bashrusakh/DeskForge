@@ -18,26 +18,24 @@
   </el-dialog>
 </template>
 
-<script setup>
+<script setup lang="ts">
 
   import { computed, reactive, ref, watch } from 'vue'
-  import { ElMessageBox } from 'element-plus'
-  import { changeCurPwd } from '@/api/user'
+  import { ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+  import { userChangeCurPwd as changeCurPwd } from '@/api/client'
   import { useUserStore } from '@/store/user'
   import { useRouter } from 'vue-router'
   import { T } from '@/utils/i18n'
-  import { isValidAccountPassword } from '@/views/user/composables/accountActions.mjs'
+  import { isValidAccountPassword } from '@/views/user/composables/accountActions.ts'
 
-  const props = defineProps({
-    visible: Boolean,
-  })
+  const props = defineProps<{ visible?: boolean }>()
+  const emit = defineEmits<{ 'update:visible': [value: boolean] }>()
   const v = computed({
     get: () => props.visible,
-    set: (val) => {
+    set: (val: boolean) => {
       emit('update:visible', val)
     },
   })
-  const emit = defineEmits(['update:visible'])
 
   // Watch for changes to the prop and emit an event if necessary
   // watch(() => props.visible, (newVal) => {
@@ -58,7 +56,7 @@
   const userStore = useUserStore()
   // Older servers or failed profile loads must not hide an existing credential field.
   const needsOldPassword = computed(() => userStore.has_local_password !== false)
-  const chagePwdRules = computed(_ => ({
+  const chagePwdRules = computed<FormRules>(() => ({
     old_password: needsOldPassword.value ? [{ required: true, message: T('ParamRequired', { param: T('OldPassword') }), trigger: 'blur' }] : [],
     new_password: [
       { required: true, message: T('ParamRequired', { param: T('NewPassword') }), trigger: 'blur' },
@@ -88,7 +86,7 @@
       },
     ],
   }))
-  const cpwd = ref(null)
+  const cpwd = ref<FormInstance>()
   watch(() => props.visible, (val) => {
     if (val) {
       changePwdForm.old_password = ''
@@ -106,14 +104,14 @@
     if (submitting.value) return
     submitting.value = true
     try {
-      if (!await cpwd.value.validate().catch(() => false)) return
+      if (!await cpwd.value!.validate().catch(() => false)) return
       const action = T(needsOldPassword.value ? 'ChangePassword' : 'AccountSetPassword')
       const confirm = await ElMessageBox.confirm(T('Confirm?', { param: action }), {
         confirmButtonText: T('Confirm'),
         cancelButtonText: T('Cancel'),
       }).catch(() => false)
       if (!confirm) return
-      const payload = { new_password: changePwdForm.new_password }
+      const payload: { new_password: string; old_password?: string } = { new_password: changePwdForm.new_password }
       if (needsOldPassword.value) payload.old_password = changePwdForm.old_password
       const res = await changeCurPwd(payload).catch(() => false)
       if (!res) return

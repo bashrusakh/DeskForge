@@ -5,30 +5,39 @@
   </div>
   <el-alert v-else-if="showWarning" class="mfa-warning" type="warning"
             :title="T('MFASecurityWarning')" :closable="false" show-icon>
-    <p v-if="status.required === false">{{ T('MFAAdminPolicyOff') }}</p>
-    <p v-if="status.enabled === false">
+    <p v-if="status?.required === false">{{ T('MFAAdminPolicyOff') }}</p>
+    <p v-if="status?.enabled === false">
       {{ T('MFAAccountNotEnabled') }}
       <router-link :to="{ name: 'MyInfo' }">{{ T('AccountInfo') }}</router-link>
     </p>
-    <p v-if="status.configured === false">{{ T('MFAKeyRequired') }}</p>
+    <p v-if="status?.configured === false">{{ T('MFAKeyRequired') }}</p>
   </el-alert>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useUserStore } from '@/store/user'
 import { T } from '@/utils/i18n'
-import { isAdminRole } from '@/utils/roles.mjs'
-import request from '@/utils/request'
+import { userMfaStatus } from '@/api/client'
+import type { Schema } from '@/types/api'
+import { isAdminRole } from '@/utils/roles.ts'
+
+type MfaStatus = Schema<'admin.MFAStatusPayload'>
 
 const user = useUserStore()
 // The mandatory-MFA policy is scoped to the administrator role.
 const adminId = computed(() => isAdminRole(user.role) ? user.id : 0)
-const status = ref(null)
+const status = ref<MfaStatus | null>(null)
 const loadError = ref(false)
 const retry = ref(0)
 const showWarning = computed(() => !!adminId.value && !!status.value &&
   (!status.value.required || !status.value.enabled || !status.value.configured))
+
+const isMfaStatus = (data: unknown): data is MfaStatus => {
+  if (!data || typeof data !== 'object') return false
+  const record = data as Record<string, unknown>
+  return ['enabled', 'required', 'configured'].every(key => typeof record[key] === 'boolean')
+}
 
 watch([adminId, retry], async ([id], _, onCleanup) => {
   let active = true
@@ -37,10 +46,10 @@ watch([adminId, retry], async ([id], _, onCleanup) => {
   loadError.value = false
   if (!id) return
   try {
-    const res = await request({ url: '/user/2fa', method: 'get', skipErrorMessage: true, skipAuthRedirect: true })
+    const res = await userMfaStatus({ skipErrorMessage: true, skipAuthRedirect: true })
     if (!active) return
     const data = res?.data
-    if (!data || !['enabled', 'required', 'configured'].every(key => typeof data[key] === 'boolean')) {
+    if (!isMfaStatus(data)) {
       throw new Error('Invalid MFA status')
     }
     status.value = data

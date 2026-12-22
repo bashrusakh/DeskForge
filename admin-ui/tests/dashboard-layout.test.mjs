@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { canAccessRoute } from '../src/layout/components/menu/sidebarRoutes.mjs'
+import { canAccessRoute } from '../src/layout/components/menu/sidebarRoutes.ts'
 
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 const rule = (text, selector) => {
@@ -30,8 +30,8 @@ test('dashboard uses a compact quick-connect card without duplicate header conte
   assert.deepEqual(quickActions, [
     ['Peer', 'AllDevices'], ['UserList', 'Users'], ['LoginLog', 'LoginHistory'], ['ServerConfig', 'ServerConfig'],
   ])
-  assert.match(dashboard, /import \{ canAccessRoute \} from '@\/layout\/components\/menu\/sidebarRoutes\.mjs'/)
-  assert.match(dashboard, /const canAccess = name => canAccessRoute\(userStore\.route_names, name\)/)
+  assert.match(dashboard, /import \{ canAccessRoute \} from '@\/layout\/components\/menu\/sidebarRoutes\.ts'/)
+  assert.match(dashboard, /const canAccess = \(name: string\) => canAccessRoute\(userStore\.route_names, name\)/)
   assert.equal(count(dashboard, /<el-button\b[^>]*\btext\b[^>]*\bsize="small"/g), 4)
   assert.equal(count(dashboard, /T\('AllDevices'\)/g), 1)
   assert.doesNotMatch(dashboard, /overview-grid|overview-card|DashboardAccountActivity|linear-gradient/)
@@ -71,7 +71,7 @@ test('health bar stays at the top and shares a single polling owner with relay a
   const health = src('components/dashboard/ServerHealth.vue')
   const relay = src('components/dashboard/RelayActivity.vue')
   const dashboard = src('views/index/index.vue')
-  const polling = src('components/dashboard/useServerHealth.js')
+  const polling = src('components/dashboard/useServerHealth.ts')
   const layout = src('layout/index.vue')
   assert.match(dashboard, /<div class="dashboard">\s*<server-health :health="health" @refresh="refreshHealth" \/>/)
   assert.match(dashboard, /<relay-activity :health="health" \/>/)

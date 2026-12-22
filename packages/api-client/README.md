@@ -1,8 +1,7 @@
 # @deskforge/api-client
 
 Generated TypeScript schemas for both DeskForge API surfaces plus one small
-runtime client consumed by the web client. The Admin UI adopts the same client
-in the stacked PR #627.
+runtime client shared by the Admin UI and the web client.
 
 ## Ownership
 
@@ -101,13 +100,13 @@ rejected instead of being saved as a zip.
 
 ## How applications consume it
 
-The web client consumes it through path aliases
+Both frontends consume it through path aliases
 (`@deskforge/api-client/*` → `packages/api-client/src/*`) configured in
-`web-client-ui/vite.config.ts` and the `tsconfig.json` files of `web-client-ui`
-and `api/resources/web/js`. The Admin UI alias (`admin-ui/vite.config.js`,
-`admin-ui/jsconfig.json`) ships in the stacked PR #627. Because the package is
-private, has no build step (TS source plus `.d.ts` schemas) and declares no
-exports map, the consuming bundler compiles the aliased source directly:
+`admin-ui/vite.config.js`, `web-client-ui/vite.config.ts` and the
+`tsconfig.json` files of `admin-ui`, `web-client-ui` and
+`api/resources/web/js`. Because the package is private, has no build step
+(TS source plus `.d.ts` schemas) and declares no exports map, the consuming
+bundler compiles the aliased source directly:
 
 ```ts
 import { nativeClient } from "@deskforge/api-client/runtime/api-client";

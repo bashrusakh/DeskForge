@@ -96,16 +96,16 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { useRepositories, useDel, useToEditOrAdd, useChangePwd } from '@/views/user/composables'
   import { T } from '@/utils/i18n'
-  import { roleLabelKey } from '@/utils/roles.mjs'
+  import { roleLabelKey } from '@/utils/roles.ts'
   import { DISABLE_STATUS, ENABLE_STATUS } from '@/utils/common_options'
-  import { updateStatus } from '@/api/user'
+  import { userUpdateStatus as updateStatus } from '@/api/client'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { computed, onMounted, reactive, watch } from 'vue'
   import { useRoute } from 'vue-router'
-  import { canManageAccount, requestStatusChange } from './composables/accountActions.mjs'
+  import { canManageAccount, requestStatusChange, type AccountRow } from './composables/accountActions.ts'
   import { useUserStore } from '@/store/user'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
@@ -113,9 +113,9 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import { useBulkRemove } from '@/composables/useBulkRemove'
-  import { remove as apiRemove } from '@/api/user'
+  import { userRemove as apiRemove } from '@/api/client'
 
   const route = useRoute()
   const {
@@ -126,14 +126,14 @@
     getGroups,
     toExport,
   } = useRepositories(route.query)
-  const defaultSort = computed(() => ({ prop: listQuery.sort_by, order: listQuery.sort_order === 'desc' ? 'descending' : 'ascending' }))
+  const defaultSort = computed<{ prop?: string; order?: 'ascending' | 'descending' }>(() => ({ prop: listQuery.sort_by, order: listQuery.sort_order === 'desc' ? 'descending' : 'ascending' }))
   const filterFields = computed(() => [
     { key: 'username', label: T('Username'), component: 'el-input' },
     { key: 'email', label: T('Email'), component: 'el-input' },
   ])
 
   const sortFields = ["username","nickname","created_at"]
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'username')
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, 'username')
 
   onMounted(getGroups)
 
@@ -150,19 +150,22 @@
 
   const { selectedRows, bulkRemove } = useBulkRemove({
     removeApi: apiRemove,
-    getList: () => getList(listQuery),
+    getList: () => getList(),
     label: T('User'),
+    onAfterRemove: undefined,
+    selectionRef: undefined,
+    getRemovePayload: undefined,
     warningMessage: T('DeletingUsersWarning'),
   })
 
   const userStore = useUserStore()
-  const canManage = row => canManageAccount(row, userStore.id)
+  const canManage = (row: unknown) => canManageAccount(row, userStore.id)
   const removeSelected = () => {
     if (selectedRows.value.length && selectedRows.value.every(canManage)) return bulkRemove()
   }
-  const pendingStatus = reactive(new Set())
-  const confirmingStatus = reactive(new Set())
-  const changeStatus = async (row) => {
+  const pendingStatus = reactive(new Set<number>())
+  const confirmingStatus = reactive(new Set<number>())
+  const changeStatus = async (row: AccountRow) => {
     if (!canManage(row) || pendingStatus.has(row.id) || confirmingStatus.has(row.id)) return
     const next = row.status === ENABLE_STATUS ? DISABLE_STATUS : ENABLE_STATUS
     confirmingStatus.add(row.id)
@@ -176,7 +179,7 @@
         if (!confirmed) return
       }
       if (!canManage(row)) return
-      if (await requestStatusChange(row, next, pendingStatus, updateStatus)) {
+      if (await requestStatusChange(row, next, pendingStatus, payload => updateStatus({ ...payload, status: next }))) {
         row.status = next
         ElMessage.success(T('OperationSuccess'))
         await getList()

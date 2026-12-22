@@ -48,7 +48,7 @@
       >
         <template #id="{ row }">
           <div class="device-id-cell">
-            <PlatformIcons :name="platformList.find(p=>p.label===row.platform)?.icon" style="width: 20px;height: 20px;display: inline-block" color="var(--basicBlack)"/>
+            <PlatformIcons :name="platformIcon(row.platform)" style="width: 20px;height: 20px;display: inline-block" color="var(--basicBlack)"/>
             <copyable-text :text="row.id" />
           </div>
         </template>
@@ -102,7 +102,7 @@
                      :disabled="collectionListResForUpdate.loading || collectionListResForUpdate.error || !formData.user_id"
                      @change="changeCollectionForUpdate">
             <el-option :value="0" :label="T('MyAddressBook')"></el-option>
-            <el-option v-if="formData.collection_id > 0 && !collectionListResForUpdate.list.some(c => c.id === formData.collection_id)"
+            <el-option v-if="(formData.collection_id ?? 0) > 0 && !collectionListResForUpdate.list.some(c => c.id === formData.collection_id)"
                        :value="formData.collection_id" :label="'#' + formData.collection_id"/>
             <el-option v-for="c in collectionListResForUpdate.list" :key="c.id" :label="c.name" :value="c.id"></el-option>
           </el-select>
@@ -150,17 +150,17 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { computed, onActivated, onMounted, ref, watch } from 'vue'
   import { useRepositories } from '@/views/address_book/index'
-  import { ownerId } from './contactDirectoryScope.mjs'
+  import { ownerId } from './contactDirectoryScope.ts'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
   import { useRoute } from 'vue-router'
   import { connectByClient } from '@/utils/peer'
   import { useAppStore } from '@/store/app'
   import { useBulkRemove } from '@/composables/useBulkRemove'
-  import { remove as apiRemove } from '@/api/address_book'
+  import { addressBookRemove as apiRemove } from '@/api/client'
   import PlatformIcons from '@/components/icons/platform.vue'
   import { loadAllUsers } from '@/global'
   import PageHeader from '@/components/ui/PageHeader.vue'
@@ -170,7 +170,7 @@
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
   import ContactCredentials from '@/views/address_book/components/ContactCredentials.vue'
@@ -206,7 +206,7 @@
     changeQueryUser,
   } = useRepositories('admin')
 
-  const applyRouteOwner = value => {
+  const applyRouteOwner = (value: unknown) => {
     listQuery.user_id = ownerId(value)
     return changeQueryUser(listQuery.user_id)
   }
@@ -217,7 +217,13 @@
     handlerQuery()
   })
 
-  const selectedRows = ref([])
+  const selectedRows = ref<Record<string, unknown>[]>([])
+  const platformIcons = ['windows', 'linux', 'mac', 'android'] as const
+  type PlatformIconName = typeof platformIcons[number] | ''
+  const platformIcon = (platform: string): PlatformIconName => {
+    const icon = platformList.find(p => p.label === platform)?.icon
+    return platformIcons.find(name => name === icon) || ''
+  }
   const filterFields = computed(() => [
     {
       key: 'user_id',
@@ -241,8 +247,9 @@
       },
       get options() {
         const options = [{ value: 0, label: T('MyAddressBook') }]
-        if (listQuery.collection_id > 0 && !collectionListRes.list.some(c => c.id === listQuery.collection_id)) {
-          options.push({ value: listQuery.collection_id, label: '#' + listQuery.collection_id })
+        const selectedCollectionId = listQuery.collection_id
+        if (selectedCollectionId !== null && selectedCollectionId > 0 && !collectionListRes.list.some(c => c.id === selectedCollectionId)) {
+          options.push({ value: selectedCollectionId, label: '#' + selectedCollectionId })
         }
         for (const c of collectionListRes.list) {
           options.push({ value: c.id, label: c.name })
@@ -259,13 +266,15 @@
     removeApi: apiRemove,
     getList,
     label: T('AddressBook'),
+    onAfterRemove: undefined,
     selectionRef: selectedRows,
-    getRemovePayload: (r) => ({ row_id: r.row_id }),
+    getRemovePayload: (r: { row_id: number }) => ({ row_id: r.row_id }),
+    warningMessage: undefined,
   })
 
   onMounted(getAllUsers)
   const sortFields = ["alias","id","hostname"]
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'alias')
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, 'alias')
 
   onMounted(getList)
   onActivated(getList)

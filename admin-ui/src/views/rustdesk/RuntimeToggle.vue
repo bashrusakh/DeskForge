@@ -28,15 +28,15 @@
   </section>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { nextTick, reactive, ref, watch } from 'vue'
-  import { ElMessage } from 'element-plus'
+  import { ElMessage, type ButtonInstance } from 'element-plus'
   import { T } from '@/utils/i18n'
   import InfoHint from '@/components/ui/InfoHint.vue'
-  import { sendCmd } from '@/api/rustdesk'
+  import { rustdeskSendCmd as sendCmd } from '@/api/client'
   import { ID_TARGET } from './options'
-  import { createRuntimeToggle, runtimeToggleState } from './runtimeToggle.mjs'
-  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
+  import { createRuntimeToggle, runtimeToggleState } from './runtimeToggle.ts'
+  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.ts'
 
   const props = defineProps({
     canSend: Boolean,
@@ -45,12 +45,12 @@
   })
   const state = reactive(runtimeToggleState())
   const controller = createRuntimeToggle(state, payload => sendCmd(payload, { skipErrorMessage: true }), props.command, props.name, ID_TARGET)
-  const refreshButton = ref(null)
-  const saveButton = ref(null)
+  const refreshButton = ref<ButtonInstance | null>(null)
+  const saveButton = ref<ButtonInstance | null>(null)
   const panel = () => refreshButton.value?.$el?.closest('.command-panel') || saveButton.value?.$el?.closest('.command-panel') || null
   const switchInput = () => panel()?.querySelector('.el-switch__input') || null
   watch(() => props.canSend, controller.setAvailable, { immediate: true })
-  const refresh = async (event) => {
+  const refresh = async (event: Event) => {
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
     const run = controller.refresh()
@@ -61,7 +61,7 @@
     await nextTick()
     restoreFocusWhenLost(panel(), [focused, refreshButton.value, switchInput()])
   }
-  const save = async (event) => {
+  const save = async (event: Event) => {
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
     const run = controller.save()

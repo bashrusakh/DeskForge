@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ACCOUNT_ROLES, isAdminRole, roleHelpKey, roleLabelKey } from '../src/utils/roles.mjs'
+import { ACCOUNT_ROLES, isAdminRole, roleHelpKey, roleLabelKey } from '../src/utils/roles.ts'
 
 test('canonical role list contains each API role exactly once', () => {
   assert.deepEqual([...ACCOUNT_ROLES], ['admin', 'operator', 'auditor', 'self-service'])

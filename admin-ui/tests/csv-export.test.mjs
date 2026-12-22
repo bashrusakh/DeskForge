@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { jsonToCsv, parseCsvRows } from '../src/utils/csv.mjs'
+import { jsonToCsv, parseCsvRows } from '../src/utils/csv.ts'
 
 test('empty data produces an empty blob instead of accessing an undefined row', () => {
   assert.equal(jsonToCsv([]).size, 0)

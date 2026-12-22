@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { countActiveFilters, resetDeclaredFilters } from '../src/components/ui/filterState.mjs'
+import { countActiveFilters, resetDeclaredFilters } from '../src/components/ui/filterState.ts'
 
 test('filter state ignores pagination, sort and fixed scope', () => {
   const query = { page: 3, page_size: 20, sort_by: 'name', owner: 7, name: '', status: null }

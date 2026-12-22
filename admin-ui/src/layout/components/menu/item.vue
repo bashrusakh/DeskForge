@@ -18,26 +18,27 @@
   </el-sub-menu>
   <el-menu-item v-else-if="!parseRoute(route).meta?.hide" :route="parseRoute(route)" :index="parseRoute(route).name" :title="T(parseRoute(route).meta?.title) || T(parseRoute(route).name)" :data-menu-route="parseRoute(route).name">
     <el-icon v-if="parseRoute(route).meta?.icon">
-      <component :is="`el-icon-${parseRoute(route).meta.icon}`"></component>
+      <component :is="`el-icon-${parseRoute(route).meta?.icon}`"></component>
     </el-icon>
     <span :title="T(parseRoute(route).meta?.title) || T(parseRoute(route).name)">{{ T(parseRoute(route).meta?.title) || T(parseRoute(route).name) }}</span>
   </el-menu-item>
 </template>
 
-<script>
-  import { defineComponent } from 'vue'
+<script lang="ts">
+  import { defineComponent, type PropType } from 'vue'
   import { T } from '@/utils/i18n'
+  import type { SidebarRoute } from './sidebarRoutes.ts'
 
   export default defineComponent({
     name: 'MenuItem',
     props: {
-      route: {},
+      route: { type: Object as PropType<SidebarRoute>, required: true },
     },
     mounted () {
     },
     setup (props) {
       //判断仅有一个子项的route
-      const parseRoute = (route) => {
+      const parseRoute = (route: SidebarRoute): SidebarRoute => {
         if (route.children && route.children.filter(c => !c.meta?.hide).length === 1) {
           return route.children.filter(c => !c.meta?.hide)[0]
         } else {

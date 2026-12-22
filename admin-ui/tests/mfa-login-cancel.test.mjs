@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
 const source = readFileSync(new URL('../src/views/login/login.vue', import.meta.url), 'utf8')
+// The view is TypeScript; strip types before evaluating its slices as plain JS.
+const ts = code => new Bun.Transpiler({ loader: 'ts' }).transformSync(code)
 
 test('cancelling MFA leaves single-provider OIDC login available without restarting it', async () => {
   const calls = []
@@ -28,7 +30,7 @@ test('cancelling MFA leaves single-provider OIDC login available without restart
   assert.match(cancel, /const cancelMFA/)
   assert.match(load, /const loadLoginOptions/)
   vm.createContext(context)
-  vm.runInContext(cancel + load + '\n globalThis.api = { cancelMFA, loadLoginOptions, disablePwd };', context)
+  vm.runInContext(ts(cancel + load + '\n globalThis.api = { cancelMFA, loadLoginOptions, disablePwd };'), context)
   await context.api.loadLoginOptions()
   assert.deepEqual(calls, ['oidc'], 'initial login retains automatic OIDC')
   context.mfaChallenge.value = 'challenge'
@@ -46,12 +48,12 @@ test('cancelling MFA leaves single-provider OIDC login available without restart
 })
 
 test('blocked OIDC exchange preserves the error and disables only automatic retry', async () => {
-  const storeSource = readFileSync(new URL('../src/store/user.js', import.meta.url), 'utf8')
-  const query = storeSource.slice(storeSource.indexOf('    async query (code)'), storeSource.indexOf('\n  },\n})'))
+  const storeSource = readFileSync(new URL('../src/store/user.ts', import.meta.url), 'utf8')
+  const query = storeSource.slice(storeSource.indexOf('    async query (code'), storeSource.indexOf('\n  },\n})'))
   const blocked = { code: 423, message: 'MFA temporarily blocked' }
   const storeContext = { oidcQuery: async () => { throw blocked } }
   vm.createContext(storeContext)
-  vm.runInContext('globalThis.store = {' + query + '}', storeContext)
+  vm.runInContext(ts('globalThis.store = {' + query + '}'), storeContext)
   await assert.rejects(storeContext.store.query('state'), error => error === blocked)
 
   const calls = []
@@ -66,7 +68,7 @@ test('blocked OIDC exchange preserves the error and disables only automatic retr
   }
   vm.createContext(context)
   const mount = source.slice(source.indexOf('  onMounted(async '), source.indexOf('  const acknowledgeEnrollment = '))
-  vm.runInContext(mount, context)
+  vm.runInContext(ts(mount), context)
   await context.mount()
   assert.deepEqual(calls, ['remove', false])
   assert.equal(context.loginBusy.value, false)
@@ -78,7 +80,7 @@ test('blocked OIDC exchange preserves the error and disables only automatic retr
 
 
 test('enrollment completion returns recovery codes without persisting an access token', async () => {
-  const storeSource = readFileSync(new URL('../src/store/user.js', import.meta.url), 'utf8')
+  const storeSource = readFileSync(new URL('../src/store/user.ts', import.meta.url), 'utf8')
   const verify = storeSource.slice(storeSource.indexOf('    async verifyMFA ('), storeSource.indexOf('    async info ('))
   const recovery = Array.from({ length: 10 }, (_, i) => 'recovery-' + i)
   const calls = []
@@ -87,7 +89,7 @@ test('enrollment completion returns recovery codes without persisting an access 
     useAppStore: () => assert.fail('enrollment must not load protected config'),
   }
   vm.createContext(ctx)
-  vm.runInContext('globalThis.store = {' + verify + '}', ctx)
+  vm.runInContext(ts('globalThis.store = {' + verify + '}'), ctx)
   ctx.store.saveUserData = () => assert.fail('enrollment must not create a session')
   const result = await ctx.store.verifyMFA('enroll:challenge', '123456', 'proof')
   assert.equal(result.recovery_codes, recovery)
@@ -114,7 +116,7 @@ test('both navigation guards protect pending enrollment and unacknowledged recov
   const recovery = Array.from({ length: 10 }, (_, i) => 'recovery-' + i)
   let resolve, reject
   ctx.userStore = { verifyMFA: () => new Promise((ok, fail) => { resolve = ok; reject = fail }) }
-  const api = vm.runInNewContext(flow + guardCode + '\n;({ beforeUnload, completeMFA, acknowledgeEnrollment })', ctx)
+  const api = vm.runInNewContext(ts(flow + guardCode + '\nglobalThis.api = { beforeUnload, completeMFA, acknowledgeEnrollment }'), ctx)
   const check = blocked => {
     let prevented = false
     const event = { preventDefault: () => { prevented = true } }

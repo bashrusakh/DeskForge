@@ -1,0 +1,62 @@
+// Shared API types derived from the generated Admin OpenAPI schema. The
+// schema stays the source of truth; this module gives the app stable aliases
+// instead of repeating indexed access types at every call site.
+import type { components, operations } from '@deskforge/api-client/admin/api-schema'
+
+type Schemas = components['schemas']
+type Operations = operations
+
+/** A generated schema component by its OpenAPI name. */
+export type Schema<K extends keyof Schemas> = Schemas[K]
+
+/** The JSON request body of a generated operation, when it has one. */
+export type OperationBody<K extends keyof Operations> =
+  Operations[K] extends { requestBody: { content: { 'application/json': infer Body } } } ? Body : never
+
+/** The JSON envelope of a generated operation's successful response. */
+export type OperationResponse<K extends keyof Operations> =
+  Operations[K] extends { responses: { 200: { content: { 'application/json': infer Response } } } } ? Response : never
+
+// --- auth & session ---------------------------------------------------------
+export type LoginBody = OperationBody<'AdminLogin'>
+export type LoginResponse = OperationResponse<'AdminLogin'>
+export type LoginResult = Schema<'admin.LoginResult'>
+export type CurrentUserResponse = OperationResponse<'AdminUserCurrent'>
+export type CurrentUser = Schema<'admin.LoginPayload'>
+export type MfaVerifyBody = OperationBody<'AdminLogin2fa'>
+export type MfaVerifyResponse = OperationResponse<'AdminLogin2fa'>
+export type MfaVerifyResult = Schema<'admin.MFAVerifyResult'>
+export type OidcAuthBody = OperationBody<'AdminOidcAuth'>
+export type OidcQueryParams = Operations['AdminOidcAuthQuery']['parameters']['query']
+
+// --- app configuration ------------------------------------------------------
+// The generated schema types these endpoints with the generic response
+// envelope, so the payload shapes the app reads are declared here.
+export type AppConfig = {
+  web_client: string | null
+  show_swagger: number
+}
+
+export type AdminConfig = {
+  title: string
+  hello: string
+  version?: string
+  commit?: string
+  beta?: boolean
+}
+
+export type RustdeskConfig = {
+  id_server: string
+  key: string
+  relay_server: string
+  api_server: string
+}
+
+export type ServerIdentityState = 'loading' | 'ready' | 'error'
+
+export type ServerIdentity = {
+  version: string
+  commit: string
+  beta: boolean
+  state: ServerIdentityState
+}

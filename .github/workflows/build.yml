@@ -314,6 +314,8 @@ jobs:
           bun run check
           bun run typecheck
           bun run test
+      - run: bun run typecheck
+      - run: bun run typecheck:js
       - run: bun run build
       - name: Cache browser smoke test pip packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

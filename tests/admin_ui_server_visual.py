@@ -25,7 +25,7 @@ LOCALES = {
     "zh-CN": ("zh-CN", "zh_CN.json"),
 }
 CATALOG = Path(__file__).resolve().parents[1] / "admin-ui/src/utils/i18n"
-SETTINGS_MODULE = Path(__file__).resolve().parents[1] / "admin-ui/src/views/server/productSettings.mjs"
+SETTINGS_MODULE = Path(__file__).resolve().parents[1] / "admin-ui/src/views/server/productSettings.ts"
 GROUPS = (
     "ProductGeneral", "ProductConnection", "ProductSecurity",
     "ProductIntegrations", "ProductLDAP", "ProductBuilder",
@@ -40,13 +40,14 @@ NARROW = [(390, 844, "ru", "light"), (768, 900, "zh-CN", "dark"),
 def setting_names():
     """Setting names from the Admin UI definitions, the editor's source of truth.
 
-    The module is plain data, so importing it with Node is authoritative; a
-    hand-maintained copy in this test could silently drift from the editor.
+    The module is plain data, so importing it with Bun (which runs TypeScript
+    natively) is authoritative; a hand-maintained copy in this test could
+    silently drift from the editor.
     """
     script = ("import(process.argv[1]).then(module => process.stdout.write("
               "JSON.stringify(module.settingFields.map(field => field.name))))")
     result = subprocess.run(
-        ["node", "--input-type=module", "-e", script, SETTINGS_MODULE.as_uri()],
+        ["bun", "-e", script, SETTINGS_MODULE.as_uri()],
         capture_output=True, text=True, check=True)
     return tuple(json.loads(result.stdout))
 

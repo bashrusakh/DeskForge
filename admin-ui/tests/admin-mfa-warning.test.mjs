@@ -2,10 +2,12 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
-import { isAdminRole } from '../src/utils/roles.mjs'
+import { isAdminRole } from '../src/utils/roles.ts'
 
 const source = readFileSync(new URL('../src/components/AdminMfaWarning.vue', import.meta.url), 'utf8')
-const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
+const script = new Bun.Transpiler({ loader: 'ts' })
+  .transformSync(source.match(/<script setup[^>]*>([\s\S]*?)<\/script>/)[1])
+  .replace(/^import .*$/gm, '')
 
 const setup = (role, response) => {
   const user = { id: 1, role }
@@ -16,7 +18,7 @@ const setup = (role, response) => {
     ref: value => ({ value }),
     useUserStore: () => user,
     isAdminRole,
-    request: async config => { calls.push(config); return response() },
+    userMfaStatus: async options => { calls.push(options); return response() },
     watch: (_, fn) => { callback = fn },
   }
   const state = vm.runInNewContext(script + '\n;({ adminId, status, loadError, showWarning })', ctx)
@@ -37,13 +39,12 @@ test('admin warning distinguishes policy, account enrollment and encryption key'
     assert.equal(s.showWarning.value, expected)
     assert.equal(s.loadError.value, false)
     assert.equal(s.calls.length, 1)
-    assert.equal(s.calls[0].url, '/user/2fa')
     assert.equal(s.calls[0].skipAuthRedirect, true)
     assert.equal(s.calls[0].skipErrorMessage, true)
   }
-  assert.match(source, /v-if="status.required === false"/)
-  assert.match(source, /v-if="status.enabled === false"/)
-  assert.match(source, /v-if="status.configured === false"/)
+  assert.match(source, /v-if="status\??\.required === false"/)
+  assert.match(source, /v-if="status\??\.enabled === false"/)
+  assert.match(source, /v-if="status\??\.configured === false"/)
   assert.match(source, /name: 'MyInfo'/)
 })
 

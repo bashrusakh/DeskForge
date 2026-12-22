@@ -101,7 +101,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 
   import { T } from '@/utils/i18n'
   import { useRepositories } from '@/views/address_book/rule'
@@ -124,7 +124,7 @@
     },
   })
   const {
-    listRes,
+    listRes: ruleListRes,
     listQuery,
     getList,
     handlerQuery,
@@ -148,7 +148,10 @@
     changeGId,
   } = useRepositories(props.is_my ? 'my' : 'admin')
 
-  const resetRecipient = () => {
+  // The latest-list loader sets `refreshing` dynamically; the JS repository's inferred type omits it.
+  const listRes: typeof ruleListRes & { refreshing?: boolean } = ruleListRes
+
+  const resetRecipient = (): void => {
     formData.g_id = null
     formData.u_id = null
   }
@@ -165,13 +168,16 @@
 
   watch(() => listQuery.page_size, handlerQuery)
 
-  const selectedRows = ref([])
+  const selectedRows = ref<Record<string, unknown>[]>([])
 
   const { bulkRemove: bulkDel } = useBulkRemove({
     removeApi,
     getList,
     label: T('Rule'),
+    onAfterRemove: undefined,
     selectionRef: selectedRows,
+    getRemovePayload: undefined,
+    warningMessage: undefined,
   })
 
 </script>

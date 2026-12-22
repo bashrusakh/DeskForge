@@ -22,12 +22,12 @@
     </div>
   </div>
 </template>
-<script>
+<script lang="ts">
   import Menus from '@/layout/components/menu/index.vue'
   import { defineComponent, computed, ref, onMounted, onBeforeUnmount } from 'vue'
   import { useAppStore } from '@/store/app'
   import { T } from '@/utils/i18n'
-  import { serverVersionText } from '@/utils/serverIdentity.mjs'
+  import { serverVersionText } from '@/utils/serverIdentity.ts'
 
   export default defineComponent({
     name: 'GAside',
@@ -38,12 +38,12 @@
       const serverIdentity = computed(() => setting.value.serverIdentity)
       const versionText = computed(() => serverVersionText(serverIdentity.value, T))
 
-      const menu = ref(null)
-      const scrollArea = ref(null)
-      let observer
+      const menu = ref<{ revealVisibleItem: () => void, revealActive: () => void } | null>(null)
+      const scrollArea = ref<HTMLElement | null>(null)
+      let observer: ResizeObserver | undefined
       onMounted(() => {
         observer = new ResizeObserver(() => menu.value?.revealVisibleItem())
-        observer.observe(scrollArea.value)
+        observer.observe(scrollArea.value!)
       })
       onBeforeUnmount(() => observer?.disconnect())
       const revealActive = () => menu.value?.revealActive()

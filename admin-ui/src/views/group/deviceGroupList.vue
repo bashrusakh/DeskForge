@@ -73,10 +73,10 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { onMounted, reactive, watch, ref, onActivated, computed } from 'vue'
-  import { list, create, update, remove } from '@/api/device_group'
-  import { ElMessage } from 'element-plus'
+  import { deviceGroupList as list, deviceGroupCreate as create, deviceGroupUpdate as update, deviceGroupRemove as remove } from '@/api/client'
+  import { ElMessage, type FormInstance } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { useBulkRemove } from '@/composables/useBulkRemove'
   import PageHeader from '@/components/ui/PageHeader.vue'
@@ -85,8 +85,14 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn, createLatestListLoader } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn, createLatestListLoader, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
+
+  interface DeviceGroupRow {
+    id: number
+    name: string
+    type: number
+  }
 
   const listRes = reactive({
     list: [], total: 0, loading: false, error: false,
@@ -103,7 +109,7 @@
     { key: 'name', label: T('Name'), component: 'el-input' },
   ])
   const getList = createLatestListLoader(listQuery, listRes, list)
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "name")
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, "name")
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -116,6 +122,9 @@
     removeApi: remove,
     getList,
     label: T('DeviceGroup'),
+    onAfterRemove: undefined,
+    selectionRef: undefined,
+    getRemovePayload: undefined,
     warningMessage: T('DeletingDeviceGroupsWarning'),
   })
 
@@ -127,7 +136,7 @@
   watch(() => listQuery.page_size, handlerQuery)
 
   const formVisible = ref(false)
-  const form = ref(null)
+  const form = ref<FormInstance>()
   const submitting = ref(false)
   const formData = reactive({
     id: 0,
@@ -135,7 +144,7 @@
     type: 1,
   })
 
-  const toEdit = (row) => {
+  const toEdit = (row: DeviceGroupRow) => {
     formVisible.value = true
     formData.id = row.id
     formData.name = row.name
@@ -153,7 +162,7 @@
     try {
       if (!await form.value?.validate().catch(() => false)) return
       const api = formData.id ? update : create
-      const res = await api({ ...formData }).catch(() => false)
+      const res = await api({ ...formData }).catch(() => null)
       if (res?.code === 0) {
         ElMessage.success(T('OperationSuccess'))
         formVisible.value = false
