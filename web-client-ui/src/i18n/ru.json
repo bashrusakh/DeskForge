@@ -147,5 +147,9 @@
   "DiagnosticsLastReport": { "One": "Последний отчёт" },
   "DiagnosticsDownloadLast": { "One": "Скачать последний" },
   "DiagnosticsRecordingSession": { "One": "Запись сеанса — осталось {seconds} с" },
-  "DiagnosticsRecordingProfiles": { "One": "Проверка {profile} — осталось {seconds} с" }
+  "DiagnosticsRecordingProfiles": { "One": "Проверка {profile} — осталось {seconds} с" },
+  "DiagnosticsAnnounceSessionStarted": { "One": "Запись диагностики сеанса начата." },
+  "DiagnosticsAnnounceProfilesStarted": { "One": "Проверка профилей качества начата." },
+  "DiagnosticsAnnounceProfile": { "One": "Проверка: {profile}." },
+  "DiagnosticsAnnounceStopped": { "One": "Запись диагностики остановлена." }
 }

@@ -147,5 +147,9 @@
   "DiagnosticsLastReport": { "One": "Last report" },
   "DiagnosticsDownloadLast": { "One": "Download last" },
   "DiagnosticsRecordingSession": { "One": "Recording session — {seconds} s left" },
-  "DiagnosticsRecordingProfiles": { "One": "Testing {profile} — {seconds} s left" }
+  "DiagnosticsRecordingProfiles": { "One": "Testing {profile} — {seconds} s left" },
+  "DiagnosticsAnnounceSessionStarted": { "One": "Session diagnostics recording started." },
+  "DiagnosticsAnnounceProfilesStarted": { "One": "Quality profile test started." },
+  "DiagnosticsAnnounceProfile": { "One": "Testing {profile}." },
+  "DiagnosticsAnnounceStopped": { "One": "Diagnostics recording stopped." }
 }

@@ -145,5 +145,9 @@
   "DiagnosticsLastReport": { "One": "上次报告" },
   "DiagnosticsDownloadLast": { "One": "下载上次报告" },
   "DiagnosticsRecordingSession": { "One": "正在录制会话 — 剩余 {seconds} 秒" },
-  "DiagnosticsRecordingProfiles": { "One": "正在测试 {profile} — 剩余 {seconds} 秒" }
+  "DiagnosticsRecordingProfiles": { "One": "正在测试 {profile} — 剩余 {seconds} 秒" },
+  "DiagnosticsAnnounceSessionStarted": { "One": "会话诊断录制已开始。" },
+  "DiagnosticsAnnounceProfilesStarted": { "One": "质量配置测试已开始。" },
+  "DiagnosticsAnnounceProfile": { "One": "正在测试 {profile}。" },
+  "DiagnosticsAnnounceStopped": { "One": "诊断录制已停止。" }
 }

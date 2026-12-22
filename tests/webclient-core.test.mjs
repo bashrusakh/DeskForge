@@ -148,8 +148,10 @@ test('native quality profiles use the same validated mapping for login and live 
   const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
   assert.match(methodBody(connection, 'getOptionMessage()'), /msg\.custom_fps = profile\.fps/);
   const live = methodBody(connection, 'setImageQuality(');
-  assert.match(live, /if \(!profile\) return;[\s\S]*this\.setOption\("image-quality", value\)/);
+  assert.match(live, /setImageQuality\(value: string, persist = true\)/);
+  assert.match(live, /if \(persist\) \{\s*this\.setOption\("image-quality", value\);\s*\} else \{[\s\S]*?this\._imageQualityOverride = value;/);
   assert.match(live, /custom_fps: profile\.fps/);
+  assert.match(methodBody(connection, 'getImageQuality()'), /_imageQualityOverride \?\? this\.getOption\("image-quality"\)/);
 });
 
 test('topology updates use a separate event rather than repeating login', () => {

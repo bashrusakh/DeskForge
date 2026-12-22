@@ -445,9 +445,9 @@ test('Connection keeps only attempt-scoped state; session state lives on the con
     '_capabilitiesCurrent', '_deadCodecs', '_usedCodecs', '_warnedCodecs',
     '_supportedDecoding', '_loginSent', '_webcodecsFailureLogged',
     '_decodePathLogged', '_ogvAwaitingKey', '_decoderGeneration',
-    '_presentationSource', '_presentationRevision', '_lastRefreshMs',
-    '_videoTestSpeed', '_quality', '_closed', '_attempt', '_started',
-    'sessionAttempt', 'cancelRace', 'offerPeer',
+    '_presentationSource', '_presentationRevision', '_imageQualityOverride',
+    '_lastRefreshMs', '_videoTestSpeed', '_quality', '_closed', '_attempt',
+    '_started', 'sessionAttempt', 'cancelRace', 'offerPeer',
   ])
   // The explicit shared-session reference is the only session-level member an
   // attempt may hold; it is never a copy of the state.

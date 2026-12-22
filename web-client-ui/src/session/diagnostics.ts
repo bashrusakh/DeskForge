@@ -67,10 +67,18 @@ export interface DiagnosticsViewerGeometry {
   height: number
 }
 
+export const DIAGNOSTICS_NOTICE_TYPES = [
+  'error',
+  'input-password',
+  're-input-password',
+  'connecting',
+  'success',
+] as const
+
+export type DiagnosticsNoticeType = (typeof DIAGNOSTICS_NOTICE_TYPES)[number] | 'other'
+
 export interface DiagnosticsNotice {
-  type: string
-  title: string
-  text: string
+  type: DiagnosticsNoticeType
 }
 
 export interface DiagnosticsSessionSummary {
@@ -185,8 +193,15 @@ export function sanitizeTransportRoute(route: TransportRoute | null | undefined)
   return null
 }
 
-function cloneNotice(notice: DiagnosticsNotice | null): DiagnosticsNotice | null {
-  return notice ? { type: notice.type, title: notice.title, text: notice.text } : null
+export function classifyNoticeType(value: unknown): DiagnosticsNoticeType {
+  return typeof value === 'string' && (DIAGNOSTICS_NOTICE_TYPES as readonly string[]).includes(value)
+    ? value as DiagnosticsNoticeType
+    : 'other'
+}
+
+export function sanitizeNotice(notice: { type?: unknown } | null | undefined): DiagnosticsNotice | null {
+  if (!notice || typeof notice !== 'object') return null
+  return { type: classifyNoticeType(notice.type) }
 }
 
 function routeKey(route: TransportRoute | null, secure: boolean | null, direct: boolean | null): string {
@@ -213,6 +228,7 @@ export class DiagnosticsRecorder {
   private originalProfile: string | null = null
   private lastRoute = ''
   private lastDecodePath: string | null = null
+  private lastImageQuality: string | null = null
   private lastVisibility: string | null = null
   private lastMsgbox = ''
   private hasSample = false
@@ -270,6 +286,7 @@ export class DiagnosticsRecorder {
     this.hasSample = false
     this.lastRoute = ''
     this.lastDecodePath = null
+    this.lastImageQuality = null
     this.lastVisibility = null
     this.lastMsgbox = ''
     if (mode === 'profile-sweep') {
@@ -281,12 +298,13 @@ export class DiagnosticsRecorder {
   }
 
   async poll(): Promise<void> {
-    if (!this.active || this.busy) return
+    if (!this.active) return
     const elapsed = this.elapsed()
     if (elapsed >= this.durationMs) {
       this.stop('completed')
       return
     }
+    if (this.busy) return
     if (this.mode === 'profile-sweep') this.updateProfile(elapsed)
     if (elapsed + SAMPLE_TOLERANCE_MS < this.nextSampleAt) return
     const grid = Math.max(elapsed, this.nextSampleAt)
@@ -341,14 +359,23 @@ export class DiagnosticsRecorder {
     this.activeProfile = null
     this.profileIndex = -1
     this.lastReport = report
-    this.deps.download(report, diagnosticsFilename(report))
+    this.tryDownload(report)
     return report
   }
 
   downloadLast(): boolean {
     if (!this.lastReport) return false
-    this.deps.download(this.lastReport, diagnosticsFilename(this.lastReport))
-    return true
+    return this.tryDownload(this.lastReport)
+  }
+
+  private tryDownload(report: DiagnosticsReport): boolean {
+    try {
+      this.deps.download(report, diagnosticsFilename(report))
+      return true
+    } catch (error) {
+      console.warn('[DeskForge] diagnostics download failed', error)
+      return false
+    }
   }
 
   private elapsed(): number {
@@ -368,12 +395,12 @@ export class DiagnosticsRecorder {
     this.profileIndex = index
     this.activeProfile = profile
     this.setProfile(profile)
-    this.events.push({
-      tMs: this.tMs(),
-      at: this.iso(this.deps.clock.wall()),
-      type: 'profile-change',
-      profile,
-    })
+    this.recordProfileChange(profile, this.tMs(), this.iso(this.deps.clock.wall()))
+  }
+
+  private recordProfileChange(profile: string, tMs: number, at: string): void {
+    this.lastImageQuality = profile
+    this.events.push({ tMs, at, type: 'profile-change', profile })
   }
 
   private updateProfile(elapsed: number): void {
@@ -408,13 +435,6 @@ export class DiagnosticsRecorder {
     const tMs = this.tMs()
     const at = this.iso(this.deps.clock.wall())
     const state = this.deps.capture.sample()
-    let transportStats: TransportStats | null = null
-    try {
-      transportStats = await this.deps.transportStats()
-    } catch {
-      transportStats = null
-    }
-    if (!this.active || this.run !== run) return
     const sample: DiagnosticsSample = {
       tMs,
       at,
@@ -443,15 +463,26 @@ export class DiagnosticsRecorder {
       secure: state.secure ?? null,
       direct: state.direct ?? null,
       decodePath: state.decodePath ?? null,
-      msgbox: cloneNotice(state.msgbox),
-      transportStats,
+      msgbox: sanitizeNotice(state.msgbox),
+      transportStats: null,
     }
-    this.samples.push(sample)
+    // Observe state at capture time so async transport stats cannot reorder
+    // later visibility events behind an older sample.
     this.observe(sample, tMs, at)
+    let transportStats: TransportStats | null = null
+    try {
+      transportStats = await this.deps.transportStats()
+    } catch {
+      transportStats = null
+    }
+    if (!this.active || this.run !== run) return
+    sample.transportStats = transportStats
+    this.samples.push(sample)
   }
 
   private observe(sample: DiagnosticsSample, tMs: number, at: string): void {
     const route = routeKey(sample.route, sample.secure, sample.direct)
+    const imageQuality = sample.imageQuality ?? 'unknown'
     const msgbox = JSON.stringify(sample.msgbox)
     if (this.hasSample) {
       if (route !== this.lastRoute) {
@@ -466,6 +497,9 @@ export class DiagnosticsRecorder {
       }
       if (sample.decodePath !== this.lastDecodePath) {
         this.events.push({ tMs, at, type: 'decode-path-change', decodePath: sample.decodePath })
+      }
+      if (imageQuality !== this.lastImageQuality) {
+        this.recordProfileChange(imageQuality, tMs, at)
       }
       if (sample.visibilityState !== this.lastVisibility) {
         this.events.push({
@@ -483,6 +517,7 @@ export class DiagnosticsRecorder {
     this.hasSample = true
     this.lastRoute = route
     this.lastDecodePath = sample.decodePath
+    this.lastImageQuality = imageQuality
     this.lastVisibility = sample.visibilityState
     this.lastMsgbox = msgbox
   }

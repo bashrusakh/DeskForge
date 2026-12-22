@@ -6,6 +6,7 @@ import QualityMonitor from './QualityMonitor.vue'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from '../session/remote-session'
 import { diagnostics } from '../session/diagnostics-controller'
+import { diagnosticsAnnouncement, type DiagnosticsAnnouncementState } from '../session/diagnostics-announcements'
 import { useI18n } from '../i18n'
 import {
   ForwardedPointer,
@@ -40,6 +41,29 @@ function qualityLabelFor(profile: string | null): string {
     default: return t('QualityBalanced')
   }
 }
+
+const diagnosticsAnnouncementText = ref('')
+let previousDiagnostics: DiagnosticsAnnouncementState = {
+  active: diagnosticsState.active,
+  mode: diagnosticsState.mode,
+  profile: diagnosticsState.profile,
+}
+watch(
+  () => ({
+    active: diagnosticsState.active,
+    mode: diagnosticsState.mode,
+    profile: diagnosticsState.profile,
+  }),
+  (next) => {
+    const event = diagnosticsAnnouncement(previousDiagnostics, next)
+    previousDiagnostics = next
+    if (event === 'session-started') diagnosticsAnnouncementText.value = t('DiagnosticsAnnounceSessionStarted')
+    else if (event === 'profiles-started') diagnosticsAnnouncementText.value = t('DiagnosticsAnnounceProfilesStarted')
+    else if (event === 'profile-changed') {
+      diagnosticsAnnouncementText.value = t('DiagnosticsAnnounceProfile', { profile: qualityLabelFor(next.profile) })
+    } else if (event === 'stopped') diagnosticsAnnouncementText.value = t('DiagnosticsAnnounceStopped')
+  },
+)
 
 const shellEl = ref<HTMLDivElement>()
 const rootEl = ref<HTMLDivElement>()
@@ -308,7 +332,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="session-shell__bottom">
       <QualityMonitor v-if="store.showQualityMonitor" />
-      <p v-if="diagnosticsState.active" class="session-shell__recording">
+      <p v-if="diagnosticsState.active" class="session-shell__recording" aria-hidden="true">
         {{ diagnosticsStatus }}
       </p>
       <p v-if="!store.captureReady" class="session-shell__escape-hint" role="status">
@@ -327,6 +351,7 @@ onBeforeUnmount(() => {
         {{ t('EscapeReleasesKeyboard') }}
       </p>
     </div>
+    <p class="session-shell__sr" role="status" aria-live="polite" aria-atomic="true">{{ diagnosticsAnnouncementText }}</p>
     <SessionToolbar :container="shellEl" :pan-mode="panMode" @toggle-pan="togglePan" />
   </div>
 </template>
@@ -409,5 +434,19 @@ onBeforeUnmount(() => {
   text-align: center;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
+}
+
+/* Visually hidden live region for recording lifecycle announcements. */
+.session-shell__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+  pointer-events: none;
 }
 </style>

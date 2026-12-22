@@ -6,9 +6,12 @@ import {
   DIAGNOSTICS_SESSION_DURATION_MS,
   DIAGNOSTICS_VERSION,
   DiagnosticsRecorder,
+  classifyNoticeType,
   diagnosticsFilename,
+  sanitizeNotice,
   sanitizeTransportRoute,
 } from '../src/session/diagnostics.ts'
+import { diagnosticsAnnouncement } from '../src/session/diagnostics-announcements.ts'
 
 function fakeClock() {
   let monotonic = 0
@@ -37,7 +40,7 @@ function sampleState(overrides = {}) {
   }
 }
 
-function setup({ transport = async () => null, original = 'best' } = {}) {
+function setup({ transport = async () => null, original = 'best', downloadImpl } = {}) {
   const clock = fakeClock()
   const state = {
     environment: {
@@ -70,7 +73,10 @@ function setup({ transport = async () => null, original = 'best' } = {}) {
       transportCalls++
       return currentTransport()
     },
-    download: (report, filename) => downloads.push({ report, filename }),
+    download: (report, filename) => {
+      if (downloadImpl) downloadImpl(report, filename)
+      else downloads.push({ report, filename })
+    },
     profiles: {
       current: () => original,
       set: (profile) => {
@@ -159,13 +165,68 @@ test('recorder collects second samples and events, sanitizes the schema, then au
   assert.equal(changed.visibilityState, 'hidden')
   assert.deepEqual(changed.route, { transport: 'relay' })
   assert.deepEqual(report.events.map(event => event.type), [
-    'start', 'route-change', 'decode-path-change', 'visibility-change', 'msgbox-change', 'stop',
+    'start', 'route-change', 'decode-path-change', 'profile-change', 'visibility-change', 'msgbox-change', 'stop',
   ])
+  assert.deepEqual(changed.msgbox, { type: 'error' })
   assert.deepEqual(profileCalls, [])
   const serialized = JSON.stringify(report)
-  for (const forbidden of ['password', 'username', 'hostname', '"ip"', 'secret-password', 'operator', 'fixture', '203.0.113.9']) {
+  for (const forbidden of [
+    'password', 'username', 'hostname', '"ip"', 'secret-password', 'operator', 'fixture',
+    '203.0.113.9', 'Notice', 'changed',
+  ]) {
     assert.equal(serialized.includes(forbidden), false, forbidden)
   }
+})
+
+test('notice data exports only a bounded type classification', () => {
+  assert.deepEqual(sanitizeNotice(null), null)
+  assert.deepEqual(
+    sanitizeNotice({
+      type: 'error',
+      title: 'Zq 203.0.113.9',
+      text: '2001:db8::1 fe80::1 ::1 free-form',
+    }),
+    { type: 'error' },
+  )
+  for (const type of ['input-password', 're-input-password', 'connecting', 'success']) {
+    assert.deepEqual(sanitizeNotice({ type }), { type })
+  }
+  assert.deepEqual(sanitizeNotice({ type: 'peer-supplied-text' }), { type: 'other' })
+  assert.equal(classifyNoticeType(undefined), 'other')
+})
+
+test('manual profile changes emit observed events without duplicates', async () => {
+  const { recorder, clock, state, downloads } = setup()
+  await recorder.start('session')
+  clock.advance(1000)
+  state.sample = sampleState({ imageQuality: 'smooth' })
+  await recorder.poll()
+  clock.advance(1000)
+  await recorder.poll()
+  clock.advance(1000)
+  state.sample = sampleState({ imageQuality: 'best' })
+  await recorder.poll()
+  const report = recorder.stop('stopped')
+  assert.deepEqual(
+    report.events.filter(event => event.type === 'profile-change').map(event => [event.tMs, event.profile]),
+    [[1000, 'smooth'], [3000, 'best']],
+  )
+  assert.equal(downloads.length, 1)
+})
+
+test('diagnostics announcements cover lifecycle/profile changes but not countdown ticks', () => {
+  const idle = { active: false, mode: null, profile: null }
+  const session = { active: true, mode: 'session', profile: null, remainingMs: 60000 }
+  assert.equal(diagnosticsAnnouncement(idle, session), 'session-started')
+  assert.equal(diagnosticsAnnouncement(session, { ...session, remainingMs: 59000 }), null)
+  const sweep = { active: true, mode: 'profile-sweep', profile: 'low', remainingMs: 80000 }
+  assert.equal(diagnosticsAnnouncement(idle, sweep), 'profiles-started')
+  assert.equal(diagnosticsAnnouncement(sweep, { ...sweep, remainingMs: 79999 }), null)
+  assert.equal(diagnosticsAnnouncement(sweep, { ...sweep, profile: 'balanced', remainingMs: 60000 }), 'profile-changed')
+  assert.equal(
+    diagnosticsAnnouncement(sweep, { ...sweep, active: false, mode: null, profile: null, remainingMs: 0 }),
+    'stopped',
+  )
 })
 
 test('jittered one-second polls stay on the elapsed grid without skipped or duplicate samples', async () => {
@@ -332,6 +393,91 @@ test('early profile stop restores the original and session leave downloads a par
   assert.equal(downloads.length, before + 1)
   assert.equal(recorder.stop('session-ended'), null)
   assert.equal(downloads.length, before + 1)
+})
+
+test('profile sweep restores the effective balanced default live when no profile was stored', async () => {
+  const { recorder, clock, downloads, profileCalls } = setup({ original: null })
+  await recorder.start('profile-sweep')
+  assert.deepEqual(profileCalls, ['low'])
+  clock.advance(500)
+  const report = recorder.stop('stopped')
+  assert.equal(report.stopReason, 'stopped')
+  assert.deepEqual(profileCalls, ['low', 'balanced'])
+  assert.equal(report.events.at(-2).type, 'profile-restore')
+  assert.equal(report.events.at(-2).profile, 'balanced')
+  assert.equal(downloads.length, 1)
+})
+
+test('never-settling transport stats still complete, restore and download on schedule', async () => {
+  for (const [mode, duration] of [['session', DIAGNOSTICS_SESSION_DURATION_MS], ['profile-sweep', 4 * DIAGNOSTICS_PROFILE_SLOT_MS]]) {
+    const { recorder, clock, downloads, profileCalls, setTransport, transportCalls } = setup({ original: 'best' })
+    setTransport(() => new Promise(() => {}))
+    void recorder.start(mode)
+    assert.equal(transportCalls(), 1)
+    clock.advance(duration)
+    await recorder.poll()
+    assert.equal(recorder.isActive, false)
+    assert.equal(downloads.length, 1)
+    assert.equal(downloads[0].report.stopReason, 'completed')
+    assert.equal(downloads[0].report.durationMs, duration)
+    if (mode === 'profile-sweep') assert.deepEqual(profileCalls, ['low', 'best'])
+    assert.equal(recorder.stop('stopped'), null)
+  }
+})
+
+test('download failures are non-fatal and keep the cached report downloadable', async (t) => {
+  const warnings = []
+  t.mock.method(console, 'warn', (...args) => warnings.push(args))
+  let fail = true
+  const downloaded = []
+  const { recorder, downloads } = setup({
+    downloadImpl: (report, filename) => {
+      if (fail) throw new Error('download blocked')
+      downloaded.push({ report, filename })
+    },
+  })
+  await recorder.start('session')
+  const report = recorder.stop('stopped')
+  assert.equal(report.stopReason, 'stopped')
+  assert.equal(recorder.hasLastReport, true)
+  assert.equal(downloads.length, 0)
+  assert.ok(warnings.length > 0)
+  fail = false
+  assert.equal(recorder.downloadLast(), true)
+  assert.equal(downloaded.length, 1)
+  assert.equal(downloaded[0].report, report)
+  fail = true
+  assert.equal(recorder.downloadLast(), false)
+  assert.equal(recorder.hasLastReport, true)
+})
+
+test('deferred transport stats cannot reorder visibility events behind an older sample', async () => {
+  const { recorder, clock, state, downloads, setTransport } = setup()
+  await recorder.start('session')
+  let resolveStats
+  setTransport(() => new Promise(resolve => { resolveStats = resolve }))
+  clock.advance(1000)
+  state.sample = sampleState({ visibilityState: 'visible', focused: true })
+  const pendingPoll = recorder.poll()
+  clock.advance(250)
+  state.sample = sampleState({ visibilityState: 'hidden', focused: false })
+  recorder.notifyVisibilityChange()
+  resolveStats(null)
+  await pendingPoll
+  setTransport(async () => null)
+  clock.advance(750)
+  await recorder.poll()
+  const report = recorder.stop('stopped')
+  assert.deepEqual(
+    report.events.filter(event => event.type === 'visibility-change')
+      .map(event => [event.tMs, event.visibilityState, event.focused]),
+    [[1250, 'hidden', false]],
+  )
+  const times = report.events.map(event => event.tMs)
+  assert.deepEqual(times, [...times].sort((a, b) => a - b))
+  assert.equal(report.samples[1].visibilityState, 'visible')
+  assert.equal(report.samples.at(-1).visibilityState, 'hidden')
+  assert.equal(downloads.length, 1)
 })
 
 test('visibility changes recorded between samples are not duplicated and routes stay sanitized', async () => {

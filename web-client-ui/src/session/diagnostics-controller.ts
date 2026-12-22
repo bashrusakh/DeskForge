@@ -6,6 +6,7 @@ import { useSessionStore } from '../store/session'
 import { remoteSession } from './remote-session'
 import {
   DiagnosticsRecorder,
+  sanitizeNotice,
   sanitizeTransportRoute,
   type DiagnosticsEnvironment,
   type DiagnosticsMode,
@@ -25,9 +26,6 @@ export interface DiagnosticsUiState {
   profile: string | null
   hasLastReport: boolean
 }
-
-const IPV4 = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g
-const IPV6 = /\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\b/g
 
 function positiveNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
@@ -112,25 +110,8 @@ function captureSession(store: SessionStore): DiagnosticsSessionSummary {
   }
 }
 
-function redactIdentifiers(text: string, store: SessionStore): string {
-  let value = text
-  const identifiers = [store.remoteId, store.peerInfo?.username, store.peerInfo?.hostname]
-  for (const identifier of identifiers) {
-    if (typeof identifier === 'string' && identifier.length >= 3) {
-      value = value.split(identifier).join('[redacted]')
-    }
-  }
-  return value.replace(IPV4, '[redacted-ip]').replace(IPV6, '[redacted-ip]')
-}
-
 function captureNotice(store: SessionStore): DiagnosticsNotice | null {
-  const notice = store.msgbox
-  if (!notice) return null
-  return {
-    type: notice.type,
-    title: redactIdentifiers(notice.title, store),
-    text: redactIdentifiers(notice.text, store),
-  }
+  return sanitizeNotice(store.msgbox)
 }
 
 function captureSample(store: SessionStore): DiagnosticsSampleState {
@@ -201,7 +182,7 @@ class DiagnosticsController {
     download: downloadReport,
     profiles: {
       current: () => remoteSession.getImageQuality() || 'balanced',
-      set: (profile) => remoteSession.setImageQuality(profile),
+      set: (profile) => remoteSession.setImageQuality(profile, false),
     },
   })
 

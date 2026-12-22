@@ -37,7 +37,13 @@ export class RemoteSession {
   }
 
   private notifySessionEnd(): void {
-    for (const listener of [...this.sessionEndListeners]) listener()
+    for (const listener of [...this.sessionEndListeners]) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[DeskForge] session end listener failed', error)
+      }
+    }
   }
 
   connect(id: string, share?: SharedPeer): void {
@@ -108,9 +114,14 @@ export class RemoteSession {
     this.syncOption(name)
   }
 
-  setImageQuality(value: string): void {
-    this.cycle?.connection?.setImageQuality(value)
-    this.syncOption('image-quality')
+  setImageQuality(value: string, persist = true): void {
+    const connection = this.cycle?.connection
+    connection?.setImageQuality(value, persist)
+    if (persist) {
+      this.syncOption('image-quality')
+    } else if (connection) {
+      useSessionStore().setSetting('image-quality', connection.getImageQuality())
+    }
   }
 
   setCodecPreference(value: string): void {
