@@ -232,7 +232,9 @@ export function yuvFrameFromPlanes(p) {
 // URLs). One VideoDecoder per codec, created lazily on the first frame
 // of that codec; await-key and queue-drop state are per decoder.
 // Protocol in: {t:'init', codecs:{av1:VideoDecoderConfig,...}} /
-// {t:'select', codec, generation} / {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
+// {t:'select', codec, generation} / {t:'frame', codec, data:ArrayBuffer, key, pts(ms)} /
+// {t:'batch', codec, buffer:ArrayBuffer, frames:[{offset, length, key, pts(ms)}]}.
+// A batch transfers one decoded message buffer and decodes frame views in order.
 // Out: {t:'native'|'raster'|'bitmap', frame, codec, revision, decoded, queueSize} or
 // {t:'yuv', codec, revision, decoded, queueSize, ...planes};
 // native carries a transferred VideoFrame, raster a worker-rasterized
@@ -459,6 +461,28 @@ async function extract(codec, st, frame) {
     frame.close();
   }
 }
+function decodeFrame(codec, data, key, pts) {
+  if (failed[codec] || codec !== activeCodec) return;
+  var st = getState(codec);
+  if (!st) return;
+  if (st.awaitingKey && !key) {
+    self.postMessage({ t: 'need-key', codec: codec, queueSize: st.dec.decodeQueueSize, dropped: 1 });
+    return;
+  }
+  if (!key && st.dec.decodeQueueSize > MAX_QUEUE) {
+    st.awaitingKey = true;
+    self.postMessage({ t: 'need-key', codec: codec, queueSize: st.dec.decodeQueueSize, dropped: 1 });
+    return;
+  }
+  try {
+    st.dec.decode(new EncodedVideoChunk({
+      type: key ? 'key' : 'delta',
+      timestamp: pts * 1000,
+      data: data
+    }));
+    st.awaitingKey = false;
+  } catch (err) { decoderError(codec, st, err); }
+}
 self.addEventListener('message', function (e) {
   var m = e.data;
   if (!m) return;
@@ -505,32 +529,41 @@ self.addEventListener('message', function (e) {
     return;
   }
   if (m.t === 'frame') {
-    if (failed[m.codec] || m.codec !== activeCodec) return;
-    var st = getState(m.codec);
-    if (!st) return;
-    if (st.awaitingKey && !m.key) {
-      self.postMessage({ t: 'need-key', codec: m.codec, queueSize: st.dec.decodeQueueSize, dropped: 1 });
-      return;
+    decodeFrame(m.codec, m.data, m.key, m.pts);
+    return;
+  }
+  if (m.t === 'batch') {
+    for (var i = 0; i < m.frames.length; i++) {
+      var f = m.frames[i];
+      decodeFrame(m.codec, new Uint8Array(m.buffer, f.offset, f.length), f.key, f.pts);
     }
-    if (!m.key && st.dec.decodeQueueSize > MAX_QUEUE) {
-      st.awaitingKey = true;
-      self.postMessage({ t: 'need-key', codec: m.codec, queueSize: st.dec.decodeQueueSize, dropped: 1 });
-      return;
-    }
-    try {
-      st.dec.decode(new EncodedVideoChunk({
-        type: m.key ? 'key' : 'delta',
-        timestamp: m.pts * 1000,
-        data: m.data
-      }));
-      st.awaitingKey = false;
-    } catch (err) { decoderError(m.codec, st, err); }
   }
 });
 `;
 
 function isImageResult(type) {
   return type === 'native' || type === 'raster' || type === 'bitmap';
+}
+
+// Decoded RustDesk frames are protobuf byte views into one message
+// ArrayBuffer. Transfer it once with descriptors; non-shared or
+// caller-owned frames keep the per-frame copy path.
+function sharedFrameBatch(frames) {
+  const first = frames[0]?.data;
+  if (!ArrayBuffer.isView(first)) return null;
+  const buffer = first.buffer;
+  if (Object.prototype.toString.call(buffer) !== '[object ArrayBuffer]') return null;
+  const descriptors = [];
+  for (const f of frames) {
+    const data = f?.data;
+    if (!ArrayBuffer.isView(data) || data.buffer !== buffer) return null;
+    const offset = data.byteOffset;
+    const length = data.byteLength;
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||
+        offset < 0 || length < 0 || offset + length > buffer.byteLength) return null;
+    descriptors.push({ offset, length, key: !!f.key, pts: Number(f.pts) || 0 });
+  }
+  return { buffer, frames: descriptors };
 }
 
 // Main-thread handle for the decode worker. Decoding itself is async
@@ -611,9 +644,25 @@ export class WebCodecsPipeline {
     this._presentation.cancel();
   }
 
-  pushFrames(codec, frames) {
+  // transferSharedBuffer marks frames from a consumed decoded message whose
+  // shared buffer may be transferred; generic callers keep ownership and copy.
+  pushFrames(codec, frames, transferSharedBuffer = false) {
     if (!this._worker || this._disposed || !frames.length) return;
     this.selectCodec(codec);
+    if (transferSharedBuffer) {
+      const batch = sharedFrameBatch(frames);
+      if (batch) {
+        try {
+          this._worker.postMessage(
+            { t: 'batch', codec, buffer: batch.buffer, frames: batch.frames },
+            [batch.buffer]
+          );
+          return;
+        } catch {
+          // Transfer may be unsupported or rejected; fall back to copies.
+        }
+      }
+    }
     for (const f of frames) {
       // slice() copies, so the transferred buffer holds exactly this
       // frame's bytes even when f.data is a view into a larger buffer.

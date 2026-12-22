@@ -30,6 +30,7 @@ import {
   type WebRtcOffer,
 } from "./webrtc-connect";
 import { formatTransportRoute, type TransportRoute } from "./transport-route";
+import type { TransportStats } from "./transport-stats";
 
 // What one racing transport hands to the session once selected.
 type SelectedLeg =
@@ -77,6 +78,8 @@ export interface ConnectionContext {
   guest?: Omit<SharedPeer, "credential">;
   // Share credential consumed by the first hash challenge of the cycle.
   pendingShareCredential?: ShareCredential;
+  // Live-only image-quality override shared by retry attempts, never persisted.
+  imageQualityOverride?: string;
   // Authentication floor: set once a leg authenticated, never lowered.
   secure: boolean;
   // A PeerInfo was delivered in this cycle, so the session was established.
@@ -946,6 +949,19 @@ export default class Connection {
     this._ws?.sendMessage({ misc });
   }
 
+  async getTransportStats(): Promise<TransportStats | null> {
+    if (this._closed) return null;
+    const ws = this._ws as
+      | (SessionTransport & { getTransportStats?: () => Promise<TransportStats | null> })
+      | undefined;
+    if (!ws || typeof ws.getTransportStats !== "function") return null;
+    try {
+      return await ws.getTransportStats();
+    } catch {
+      return null;
+    }
+  }
+
   login(password: string | undefined = undefined) {
     if (!this._ws || this._closed || !this._hash) return;
     if (password) {
@@ -1123,7 +1139,8 @@ export default class Connection {
         // blocks msgLoop.
         this.selectPresentationSource("webcodecs:" + codec);
         this._usedCodecs.add(codec);
-        this._webcodecs.pushFrames(codec, framed.frames);
+        // The decoded message is consumed here; transfer its shared frame buffer once.
+        this._webcodecs.pushFrames(codec, framed.frames, true);
       } else {
         // Frame arrived in a codec the probe rejected, not yet probed,
         // or dead this session (VP9 never reaches here: OGV above).
@@ -1246,6 +1263,7 @@ export default class Connection {
   }
 
   setOption(name: string, value: any) {
+    if (name === "image-quality") this.context.imageQualityOverride = undefined;
     if (value == undefined) {
       delete this.context.options[name];
     } else {
@@ -1413,7 +1431,7 @@ export default class Connection {
   }
 
   getImageQuality() {
-    return this.getOption("image-quality");
+    return this.context.imageQualityOverride ?? this.getOption("image-quality");
   }
 
   getImageQualityEnum(
@@ -1432,12 +1450,17 @@ export default class Connection {
     }
   }
 
-  setImageQuality(value: string) {
+  setImageQuality(value: string, persist = true) {
     const profile = qualityProfile(value);
     if (!profile) return;
     const image_quality = this.getImageQualityEnum(profile.quality, false);
     if (image_quality == undefined) return;
-    this.setOption("image-quality", value);
+    if (persist) {
+      this.setOption("image-quality", value);
+    } else {
+      // Live-only override: never mutates context.options or localStorage.
+      this.context.imageQualityOverride = value;
+    }
     const option = message.OptionMessage.fromPartial({
       image_quality,
       custom_fps: profile.fps,

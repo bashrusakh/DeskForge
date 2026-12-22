@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { acceptsDisplayFrame } from '../api/resources/web/js/src/display-protocol.ts';
+import * as message from '../api/resources/web/js/src/message.ts';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
@@ -869,6 +870,38 @@ function fakeAnimationFrames() {
   };
 }
 
+function fakePipelineWorker(onPost) {
+  const priorWorker = globalThis.Worker;
+  let worker;
+  class FakeWorker {
+    constructor() {
+      worker = this;
+      this.sent = [];
+      this.transfers = [];
+    }
+    postMessage(message, transfer = []) {
+      this.sent.push(message);
+      this.transfers.push(transfer);
+      onPost?.(message, transfer);
+    }
+    terminate() { this.terminated = true; }
+  }
+  globalThis.Worker = FakeWorker;
+  return {
+    worker: () => worker,
+    restore() {
+      if (priorWorker === undefined) delete globalThis.Worker;
+      else globalThis.Worker = priorWorker;
+    },
+  };
+}
+
+function trackSlices(data, onSlice) {
+  const slice = data.slice.bind(data);
+  data.slice = (...args) => { onSlice(); return slice(...args); };
+  return data;
+}
+
 test('results present at most once per animation frame and every result is answered', () => {
   const priorWorker = globalThis.Worker;
   let worker;
@@ -1543,4 +1576,234 @@ test('connection forwards decode telemetry to the quality monitor for the curren
   conn._decoderGeneration = 1;
   callbacks.onDecodeTelemetry(99, 5);
   assert.deepEqual(calls, [['queue', 31], ['dropped', 2], ['queue', 0], ['dropped', 1]]);
+});
+
+test('worker decodes shared-buffer batch descriptors in exact frame order', () => {
+  const w = loadWorker();
+  const bytes = Uint8Array.from({ length: 20 }, (_, i) => i + 1);
+  const buffer = bytes.buffer;
+  w.select('vp9');
+  w.send({ t: 'batch', codec: 'vp9', buffer, frames: [
+    { offset: 4, length: 3, key: true, pts: 10 },
+    { offset: 12, length: 5, key: false, pts: 20 },
+    { offset: 2, length: 2, key: false, pts: 30 },
+  ] });
+  assert.equal(w.chunks.length, 3);
+  assert.deepEqual(w.chunks.map((c) => c.type), ['key', 'delta', 'delta']);
+  assert.deepEqual(w.chunks.map((c) => c.timestamp), [10000, 20000, 30000]);
+  assert.deepEqual(w.chunks.map((c) => c.data.byteOffset), [4, 12, 2]);
+  assert.deepEqual(w.chunks.map((c) => c.data.byteLength), [3, 5, 2]);
+  assert.deepEqual(w.chunks.map((c) => Array.from(c.data)), [
+    Array.from(bytes.subarray(4, 7)),
+    Array.from(bytes.subarray(12, 17)),
+    Array.from(bytes.subarray(2, 4)),
+  ]);
+});
+
+test('worker applies awaiting-key and queue-cap policy per frame in a batch', () => {
+  const w = loadWorker();
+  const buffer = new ArrayBuffer(8);
+  new Uint8Array(buffer).set([1, 2, 3, 4, 5, 6, 7, 8]);
+  w.select('vp9');
+  w.send({ t: 'batch', codec: 'vp9', buffer, frames: [
+    { offset: 0, length: 1, key: false, pts: 1 },
+    { offset: 1, length: 1, key: true, pts: 2 },
+    { offset: 2, length: 1, key: false, pts: 3 },
+  ] });
+  assert.deepEqual(w.chunks.map((c) => c.type), ['key', 'delta']);
+  assert.deepEqual(w.chunks.map((c) => c.timestamp), [2000, 3000]);
+  assert.deepEqual(w.chunks.map((c) => Array.from(c.data)), [[2], [3]]);
+  assert.equal(w.posted.length, 1);
+  assert.equal(w.posted[0].t, 'need-key');
+  assert.equal(w.posted[0].codec, 'vp9');
+  assert.equal(w.posted[0].queueSize, 0);
+  assert.equal(w.posted[0].dropped, 1);
+
+  w.instances[0].decodeQueueSize = 31;
+  w.send({ t: 'batch', codec: 'vp9', buffer, frames: [
+    { offset: 3, length: 1, key: false, pts: 4 },
+    { offset: 4, length: 1, key: true, pts: 5 },
+  ] });
+  assert.deepEqual(w.chunks.map((c) => c.type), ['key', 'delta', 'key']);
+  assert.deepEqual(w.chunks.map((c) => c.timestamp), [2000, 3000, 5000]);
+  assert.equal(w.posted.length, 2);
+  assert.equal(w.posted.at(-1).t, 'need-key');
+  assert.equal(w.posted.at(-1).queueSize, 31);
+  assert.equal(w.posted.at(-1).dropped, 1);
+});
+
+test('connection transfers one decoded message buffer through WebCodecsPipeline', () => {
+  const { worker, restore } = fakePipelineWorker((m) => {
+    if (m.t === 'batch') structuredClone(m.buffer, { transfer: [m.buffer] });
+  });
+  const raf = fakeAnimationFrames();
+  let pipeline;
+  try {
+    pipeline = new mod.WebCodecsPipeline({
+      onNativeFrame: () => true,
+      onYuvFrame: () => {},
+      onDecoded: () => {},
+      onNeedKey: () => {},
+      onError: () => assert.fail('unexpected error'),
+    });
+    pipeline.start(CODECS);
+    const { conn } = loadConnection();
+    conn._webcodecs = pipeline;
+    conn._probedDecoding = { vp9: CODECS.vp9 };
+    conn._firstFrame = true;
+    conn._quality = { video() {}, decoded() {} };
+    let acks = 0;
+    conn.sendVideoReceived = () => { acks++; };
+
+    const encoded = message.Message.encode(message.Message.fromPartial({
+      video_frame: {
+        display: 0,
+        vp9s: { frames: [
+          { data: new Uint8Array([1, 2, 3]), key: true, pts: 10 },
+          { data: new Uint8Array([4, 5, 6, 7]), key: false, pts: 20 },
+        ] },
+      },
+    })).finish();
+    const decoded = message.Message.decode(encoded);
+    const frames = decoded.video_frame.vp9s.frames;
+    assert.equal(frames[0].data.buffer, frames[1].data.buffer);
+    const shared = frames[0].data.buffer;
+    const expected = frames.map((f) => ({
+      offset: f.data.byteOffset,
+      length: f.data.byteLength,
+      key: !!f.key,
+      pts: Number(f.pts) || 0,
+      bytes: Array.from(f.data),
+    }));
+    let slices = 0;
+    for (const f of frames) trackSlices(f.data, () => { slices++; });
+
+    conn.handleVideoFrame(decoded.video_frame);
+    const batches = worker().sent.filter((m) => m.t === 'batch');
+    assert.equal(batches.length, 1);
+    assert.equal(batches[0].codec, 'vp9');
+    assert.equal(batches[0].buffer, shared);
+    assert.deepEqual(batches[0].frames, expected.map(({ bytes, ...descriptor }) => descriptor));
+    assert.deepEqual(worker().transfers.at(-1), [shared]);
+    assert.equal(slices, 0);
+    assert.equal(worker().sent.some((m) => m.t === 'frame'), false);
+    assert.equal(shared.byteLength, 0); // transferred once, then detached
+    assert.equal(acks, 1);
+  } finally {
+    pipeline?.close();
+    restore();
+    raf.restore();
+  }
+});
+
+test('pipeline copies generic frames and falls back for separate buffers', () => {
+  const { worker, restore } = fakePipelineWorker();
+  const raf = fakeAnimationFrames();
+  let pipeline;
+  try {
+    pipeline = new mod.WebCodecsPipeline({
+      onNativeFrame: () => true,
+      onYuvFrame: () => {},
+      onDecoded: () => {},
+      onNeedKey: () => {},
+      onError: () => assert.fail('unexpected error'),
+    });
+    pipeline.start(CODECS);
+    let slices = 0;
+    const frame = (buffer, offset, length, key, pts) => ({
+      data: trackSlices(new Uint8Array(buffer, offset, length), () => { slices++; }),
+      key, pts,
+    });
+    const sharedBytes = Uint8Array.from({ length: 12 }, (_, i) => i + 1);
+    const shared = sharedBytes.buffer;
+    pipeline.pushFrames('vp9', [
+      frame(shared, 3, 3, true, 5),
+      frame(shared, 8, 2, false, 6),
+    ]);
+    assert.equal(slices, 2);
+    assert.equal(shared.byteLength, 12);
+    assert.deepEqual(Array.from(sharedBytes), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    const framesSent = () => worker().sent.filter((m) => m.t === 'frame');
+    assert.equal(framesSent().length, 2);
+    assert.deepEqual(framesSent().map((m) => ({
+      key: m.key, pts: m.pts, bytes: Array.from(new Uint8Array(m.data)),
+    })), [
+      { key: true, pts: 5, bytes: [4, 5, 6] },
+      { key: false, pts: 6, bytes: [9, 10] },
+    ]);
+    for (const m of framesSent()) {
+      assert.notEqual(m.data, shared);
+      assert.deepEqual(worker().transfers[worker().sent.indexOf(m)], [m.data]);
+    }
+
+    const first = Uint8Array.from([10, 11, 12, 13, 14, 15, 16, 17]);
+    const second = Uint8Array.from([20, 21, 22, 23, 24, 25, 26, 27]);
+    pipeline.pushFrames('vp9', [
+      frame(first.buffer, 2, 2, true, 7),
+      frame(second.buffer, 1, 3, false, 8),
+    ], true);
+    assert.equal(slices, 4);
+    assert.equal(first.buffer.byteLength, 8);
+    assert.equal(second.buffer.byteLength, 8);
+    assert.equal(worker().sent.some((m) => m.t === 'batch'), false);
+    assert.deepEqual(framesSent().slice(2).map((m) => ({
+      key: m.key, pts: m.pts, bytes: Array.from(new Uint8Array(m.data)),
+    })), [
+      { key: true, pts: 7, bytes: [12, 13] },
+      { key: false, pts: 8, bytes: [21, 22, 23] },
+    ]);
+  } finally {
+    pipeline?.close();
+    restore();
+    raf.restore();
+  }
+});
+
+test('pipeline falls back to per-frame copies when shared-buffer transfer fails', () => {
+  const { worker, restore } = fakePipelineWorker((m) => {
+    if (m.t === 'batch') throw new Error('transfer unsupported');
+  });
+  const raf = fakeAnimationFrames();
+  let pipeline;
+  try {
+    pipeline = new mod.WebCodecsPipeline({
+      onNativeFrame: () => true,
+      onYuvFrame: () => {},
+      onDecoded: () => {},
+      onNeedKey: () => {},
+      onError: () => assert.fail('unexpected error'),
+    });
+    pipeline.start(CODECS);
+    let slices = 0;
+    const bytes = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+    const shared = bytes.buffer;
+    const frame = (offset, length, key, pts) => ({
+      data: trackSlices(new Uint8Array(shared, offset, length), () => { slices++; }),
+      key, pts,
+    });
+    pipeline.pushFrames('vp9', [
+      frame(6, 3, true, 11),
+      frame(12, 2, false, 12),
+    ], true);
+    assert.equal(worker().sent.filter((m) => m.t === 'batch').length, 1);
+    assert.equal(slices, 2);
+    assert.equal(shared.byteLength, 16);
+    assert.deepEqual(Array.from(bytes), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    const framesSent = worker().sent.filter((m) => m.t === 'frame');
+    assert.equal(framesSent.length, 2);
+    assert.deepEqual(framesSent.map((m) => ({
+      key: m.key, pts: m.pts, bytes: Array.from(new Uint8Array(m.data)),
+    })), [
+      { key: true, pts: 11, bytes: [7, 8, 9] },
+      { key: false, pts: 12, bytes: [13, 14] },
+    ]);
+    for (const m of framesSent) {
+      assert.notEqual(m.data, shared);
+      assert.deepEqual(worker().transfers[worker().sent.indexOf(m)], [m.data]);
+    }
+  } finally {
+    pipeline?.close();
+    restore();
+    raf.restore();
+  }
 });

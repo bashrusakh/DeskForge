@@ -178,6 +178,64 @@ worker dropped while awaiting a key frame or over the queue cap since the
 previous sample; these worker diagnostics are separate from decoded and
 presented FPS. Missing measurements show —.
 
+## Session diagnostics
+
+The Settings drawer has a Diagnostics section that downloads one JSON report
+locally; nothing is uploaded. **Record 60 s** captures a live session, and
+**Test quality profiles (4 × 20 s)** cycles the existing profiles
+`low → balanced → smooth → best` every 20 s through a live-only
+`remoteSession.setImageQuality(profile, false)` path. The live-only override is
+session-scoped, so retry attempts resolve and send it without modifying
+persisted peer options or browser storage, even when another option is toggled
+during the sweep. The sweep sends the same RustDesk `OptionMessage` profile
+changes. It records the active profile, restores the user's original live
+profile on completion, early stop or session leave where the session is still
+available, and restores the effective default `balanced` live-only when no
+profile was stored. Normal UI profile selection remains persistent. While
+either mode runs, **Stop & download** ends it early; completion, early stop and
+real session end each auto-download the report, while a transient phase change
+such as manual reconnect keeps the active recording and sweep profile alive;
+**Download last** re-downloads the cached in-memory report. Download failures are non-fatal (the cached report
+remains downloadable) and session-end listener failures are isolated from
+session teardown. The section states that the report is generated locally and
+contains no passwords or tokens.
+
+While recording, a compact non-interactive countdown sits in the existing
+bottom status stack so Settings can be closed and the remote session used
+without changing pointer pass-through or the hint/quality-monitor layout. The
+bottom status-stack countdown is `aria-hidden`; start, stop and profile-sweep
+transitions are announced through a polite status region without announcing
+every second.
+
+Reports use schema `deskforge.webclient.diagnostics` version 1 and contain:
+`mode` (`session` or `profile-sweep`), `startedAt`, `endedAt`, `durationMs`,
+`stopReason` (`completed`, `stopped` or `session-ended`), a sanitized
+environment summary (browser UA/platform/language/timezone, viewport, screen,
+DPR, secure context, hardware concurrency/device memory when available and
+WebCodecs availability), a sanitized session summary (peer version/platform/
+encoding flags, connection secure/direct/route candidate types, decode path,
+image quality, codec preference, display mode, remote/viewer geometry and
+available codecs), one sample per second on a monotonic `tMs` with ISO `at`
+timestamps plus the current quality status fields and connection/visibility/
+focus/msgbox state, and an events timeline (start/stop, profile changes
+including observed manual quality changes, profile restore, route/decode-path/
+visibility/msgbox changes) whose timestamps remain monotonic even when
+transport stats resolve slowly. The msgbox field is only a bounded notice
+classification (`error`, `input-password`, `re-input-password`, `connecting`,
+`success` or `other` for unknown types); free-form notice title and text are
+never exported. Direct WebRTC samples include selected candidate-pair RTT (ms),
+available outgoing bitrate, candidate types, transport byte/packet counters
+and data-channel message/byte counters when the browser exposes them;
+unsupported, missing or closed stats and WSS relay sessions record `null`.
+Per-second samples and profile slots are captured synchronously: a slow or
+non-settling stats query never delays samples or profile transitions. At most
+one stats request is in flight per run, and its result is attached only to the
+requesting sample while that run is active; late results after stop or a new
+run are discarded. A non-settling stats query never blocks scheduled completion
+and download. Candidate IP addresses, passwords, access tokens, share
+credentials, OS passwords, peer IDs, usernames, hostnames and raw `localStorage`
+data are never exported.
+
 ## Internationalization
 
 Catalogs in `src/i18n/` cover English, Russian and Chinese with matching keys
@@ -192,7 +250,8 @@ original language.
 ## Accessibility notes
 
 - Toolbar toggle buttons expose `aria-pressed`; the overflow button exposes
-  `aria-expanded`/`aria-controls`.
+  `aria-expanded`/`aria-controls`. The toolbar is a labeled `group` with
+  individual tab stops rather than a composite `toolbar` keyboard model.
 - Dialogs/drawers trap focus; overlay keystrokes never reach the remote. Escape
   priority: browser fullscreen, topmost overlay, then remote input.
 - The session container has `role="application"`, a translated label and a
@@ -203,6 +262,9 @@ original language.
   on `compositionend` through the core string-input path (empty compositions
   are ignored).
 - The chat log is a live region only while the drawer is open.
+- Diagnostics recording start/stop and profile-sweep changes announce through a
+  polite status region; the per-second visual countdown is hidden from
+  assistive technology.
 - `prefers-reduced-motion` disables CSS animations/transitions globally.
 
 ## Tests
