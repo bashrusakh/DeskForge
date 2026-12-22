@@ -1,5 +1,7 @@
 export function createClockTicker(publish, interval = 1000, clock = {
-  now: Date.now, schedule: setInterval, cancel: clearInterval,
+  now: Date.now,
+  schedule: (callback, delay) => globalThis.setInterval(callback, delay),
+  cancel: id => globalThis.clearInterval(id),
 }) {
   let timer = null
   const tick = () => publish(clock.now())
