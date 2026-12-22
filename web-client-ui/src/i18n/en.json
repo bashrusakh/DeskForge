@@ -126,6 +126,7 @@
   "RemoteResolution": { "One": "Current remote resolution" },
   "ChangeResolution": { "One": "Change resolution" },
   "MatchViewer": { "One": "Match viewer" },
+  "FitToWindow": { "One": "Fit to window" },
   "RemoteResolutionHelp": { "One": "Changes the remote monitor. Match viewer chooses the closest mode advertised by the peer. The request applies to this session only." },
   "ResolutionUnavailable": { "One": "Resolution changes are unavailable for this display or permission." },
   "ResolutionPending": { "One": "Waiting for the remote display to confirm {size}…" },

@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
+import { watchColorScheme } from './theme'
 import './styles/style.scss'
 
 // Element Plus on-demand subset: per-component JS + theme-chalk CSS only.
@@ -54,8 +55,6 @@ app.use(ElTabs)
 app.use(ElTag)
 app.use(ElTooltip)
 
-if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-  document.documentElement.classList.add('dark')
-}
+watchColorScheme(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'))
 
 app.mount('#app')

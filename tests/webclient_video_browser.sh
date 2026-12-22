@@ -20,7 +20,9 @@ if [[ -n "${VIDEO_BASE_SHA:-}" ]]; then
     api/resources/web/js/src/frame-sink.ts api/resources/web/js/src/webcodecs.js \
     api/resources/web/js/src/connection.ts api/resources/web/yuv.js \
     web-client-ui/src/components/RemoteCanvas.vue web-client-ui/src/components/QualityMonitor.vue \
-    web-client-ui/src/session/frame-bus.ts tests/webclient_video_browser.py; then
+    web-client-ui/src/components/SessionScreen.vue web-client-ui/src/components/SessionToolbar.vue \
+    web-client-ui/src/components/SettingsDrawer.vue web-client-ui/src/main.ts web-client-ui/src/theme.ts \
+    web-client-ui/src/i18n web-client-ui/src/session/frame-bus.ts tests/webclient_video_browser.py; then
     echo "No video presentation changes"
     exit 0
   fi

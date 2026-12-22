@@ -4,12 +4,15 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   ChatDotRound,
+  CircleCheck,
   CircleClose,
   FullScreen,
   Headset,
   Lock,
+  Monitor,
   MoreFilled,
   Mute,
+  Position,
   Rank,
   Refresh,
   RefreshRight,
@@ -105,7 +108,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="toolbarEl" class="toolbar" role="toolbar" :aria-label="t('SessionControls')">
+  <!-- A labeled group: controls keep individual tab stops instead of an
+       incomplete composite toolbar keyboard model. -->
+  <div ref="toolbarEl" class="toolbar" role="group" :aria-label="t('SessionControls')">
     <div class="toolbar__group toolbar__group--primary">
       <el-tooltip :teleported="false" :content="t('Disconnect')" placement="bottom">
         <el-button
@@ -131,7 +136,7 @@ onBeforeUnmount(() => {
         <span v-if="store.chatUnread" class="toolbar__badge" aria-hidden="true">{{ unreadLabel }}</span>
       </span>
       <el-tooltip v-if="store.displayMode === 'actual'" :teleported="false" :content="t('PanViewport')" placement="bottom">
-        <el-button size="small" circle :icon="Rank"
+        <el-button size="small" circle :icon="panMode ? Rank : Position"
           :type="panMode ? 'primary' : undefined" :aria-pressed="!!panMode"
           :aria-label="t('PanViewport')" @click="emit('toggle-pan')" />
       </el-tooltip>
@@ -187,7 +192,7 @@ onBeforeUnmount(() => {
           size="small"
           circle
           :type="fullscreen ? 'primary' : undefined"
-          :icon="FullScreen"
+          :icon="fullscreen ? FullScreen : Monitor"
           :aria-label="fullscreen ? t('ExitFullscreen') : t('Fullscreen')"
           :aria-pressed="fullscreen"
           @click="toggleFullscreen"
@@ -255,7 +260,7 @@ onBeforeUnmount(() => {
           size="small"
           circle
           :type="store.inputBlocked ? 'danger' : undefined"
-          :icon="CircleClose"
+          :icon="store.inputBlocked ? CircleClose : CircleCheck"
           :aria-label="store.inputBlocked ? t('UnblockRemoteInput') : t('BlockRemoteInput')"
           :aria-pressed="store.inputBlocked"
           @click="actions.toggleBlockInput()"
@@ -293,6 +298,16 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 8px 10px;
   background: linear-gradient(rgb(0 0 0 / 55%), transparent);
+  pointer-events: none;
+}
+
+.toolbar__group,
+.toolbar__more {
+  pointer-events: auto;
+}
+
+.toolbar :deep(.el-overlay) {
+  pointer-events: auto;
 }
 
 .toolbar__group {

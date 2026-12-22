@@ -130,6 +130,7 @@ function rendezvousHost(): string {
             </el-select>
           </div>
           <div class="settings__row">
+            <span class="settings__label">{{ t('FitToWindow') }}</span>
             <span class="settings__value">{{ matchResolution ? resolutionKey(matchResolution) : t('Unknown') }}</span>
             <el-button :disabled="!matchResolution || !!store.resolutionRequest || resolutionKey(matchResolution) === currentResolution"
               @click="matchResolution && actions.selectResolution(matchResolution)">{{ t('MatchViewer') }}</el-button>
@@ -350,10 +351,9 @@ function rendezvousHost(): string {
 }
 
 .settings__value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
   max-width: 100%;
   color: var(--color-muted);
+  overflow-wrap: anywhere;
 }
 </style>

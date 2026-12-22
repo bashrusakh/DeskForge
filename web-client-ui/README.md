@@ -192,7 +192,8 @@ original language.
 ## Accessibility notes
 
 - Toolbar toggle buttons expose `aria-pressed`; the overflow button exposes
-  `aria-expanded`/`aria-controls`.
+  `aria-expanded`/`aria-controls`. The toolbar is a labeled `group` with
+  individual tab stops rather than a composite `toolbar` keyboard model.
 - Dialogs/drawers trap focus; overlay keystrokes never reach the remote. Escape
   priority: browser fullscreen, topmost overlay, then remote input.
 - The session container has `role="application"`, a translated label and a

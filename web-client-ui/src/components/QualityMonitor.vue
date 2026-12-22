@@ -36,11 +36,6 @@ function metric(value: number | null | undefined, unit = ''): string {
 
 <style scoped>
 .quality-monitor {
-  position: absolute;
-  bottom: 12px;
-  right: 12px;
-  z-index: 4;
-  max-width: calc(100% - 24px);
   padding: 8px 12px;
   border-radius: 8px;
   background: rgb(0 0 0 / 75%);

@@ -282,22 +282,24 @@ onBeforeUnmount(() => {
     >
       <RemoteCanvas ref="canvasView" :pan-mode="panMode" />
     </div>
-    <p v-if="!store.captureReady" class="session-shell__escape-hint" role="status">
-      {{ t(store.captureConfirmed ? 'CaptureWaiting' : 'CaptureUnavailable') }}
-    </p>
-    <p v-else-if="panMode" class="session-shell__escape-hint" role="status">{{ t('PanActive') }}</p>
-    <button
-      v-else-if="!focused && store.canSendDesktopInput && !store.msgbox"
-      type="button"
-      class="session-shell__hint"
-      @click="captureKeyboard"
-    >
-      {{ t('ClickToCaptureKeyboard') }}
-    </button>
-    <p v-else-if="!panMode && focused && store.canSendDesktopInput && !store.msgbox" class="session-shell__escape-hint">
-      {{ t('EscapeReleasesKeyboard') }}
-    </p>
-    <QualityMonitor v-if="store.showQualityMonitor" />
+    <div class="session-shell__bottom">
+      <QualityMonitor v-if="store.showQualityMonitor" />
+      <p v-if="!store.captureReady" class="session-shell__escape-hint" role="status">
+        {{ t(store.captureConfirmed ? 'CaptureWaiting' : 'CaptureUnavailable') }}
+      </p>
+      <p v-else-if="panMode" class="session-shell__escape-hint" role="status">{{ t('PanActive') }}</p>
+      <button
+        v-else-if="!focused && store.canSendDesktopInput && !store.msgbox"
+        type="button"
+        class="session-shell__hint"
+        @click="captureKeyboard"
+      >
+        {{ t('ClickToCaptureKeyboard') }}
+      </button>
+      <p v-else-if="!panMode && focused && store.canSendDesktopInput && !store.msgbox" class="session-shell__escape-hint">
+        {{ t('EscapeReleasesKeyboard') }}
+      </p>
+    </div>
     <SessionToolbar :container="shellEl" :pan-mode="panMode" @toggle-pan="togglePan" />
   </div>
 </template>
@@ -327,12 +329,25 @@ onBeforeUnmount(() => {
   outline-offset: -2px;
 }
 
-.session-shell__hint {
+.session-shell__bottom {
   position: absolute;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
+  inset: auto 0 0;
   z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 24px;
+  pointer-events: none;
+}
+
+.session-shell__bottom :deep(.quality-monitor) {
+  align-self: flex-end;
+  max-width: 100%;
+}
+
+.session-shell__hint {
+  max-width: 100%;
   padding: 8px 14px;
   border: 1px solid var(--color-border);
   border-radius: 999px;
@@ -340,6 +355,7 @@ onBeforeUnmount(() => {
   color: var(--color-text);
   font: inherit;
   cursor: pointer;
+  pointer-events: auto;
   box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
 }
 
@@ -351,11 +367,7 @@ onBeforeUnmount(() => {
 /* Non-interactive while captured: keeps the hint visible without stealing
    pointer events from the remote canvas. */
 .session-shell__escape-hint {
-  position: absolute;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
-  z-index: 5;
+  max-width: 100%;
   margin: 0;
   padding: 6px 12px;
   border-radius: 999px;
