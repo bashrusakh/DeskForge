@@ -134,5 +134,20 @@
   "PanViewport": { "One": "本地导航" },
   "PanActive": { "One": "本地导航 — 使用工具栏控件返回远程操作。" },
   "CaptureWaiting": { "One": "正在等待新的远程图像，输入已暂停。" },
-  "CaptureUnavailable": { "One": "远程显示器已更改。请选择显示器或重新连接以恢复输入。" }
+  "CaptureUnavailable": { "One": "远程显示器已更改。请选择显示器或重新连接以恢复输入。" },
+  "Diagnostics": { "One": "诊断" },
+  "DiagnosticsPrivacy": { "One": "JSON 报告在此浏览器本地生成，不包含密码或令牌。" },
+  "DiagnosticsSessionLabel": { "One": "实时会话报告（60 秒）" },
+  "DiagnosticsRecord60": { "One": "录制 60 秒" },
+  "DiagnosticsProfileSweepLabel": { "One": "质量配置测试（4 × 20 秒）" },
+  "DiagnosticsTestProfiles": { "One": "测试质量配置" },
+  "DiagnosticsStopDownload": { "One": "停止并下载" },
+  "DiagnosticsLastReport": { "One": "上次报告" },
+  "DiagnosticsDownloadLast": { "One": "下载上次报告" },
+  "DiagnosticsRecordingSession": { "One": "正在录制会话 — 剩余 {seconds} 秒" },
+  "DiagnosticsRecordingProfiles": { "One": "正在测试 {profile} — 剩余 {seconds} 秒" },
+  "DiagnosticsAnnounceSessionStarted": { "One": "会话诊断录制已开始。" },
+  "DiagnosticsAnnounceProfilesStarted": { "One": "质量配置测试已开始。" },
+  "DiagnosticsAnnounceProfile": { "One": "正在测试 {profile}。" },
+  "DiagnosticsAnnounceStopped": { "One": "诊断录制已停止。" }
 }

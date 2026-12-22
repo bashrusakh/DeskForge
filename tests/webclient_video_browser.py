@@ -139,6 +139,86 @@ SPY_MOUSE = """async () => {
   remoteSession.inputMouse = (...args) => (window.uiMouseCalls.push(args.slice(0, 3)), original(...args));
 }"""
 
+DIAGNOSTICS_FIXTURE = """async () => {
+  const store = videoFixture.store;
+  store.remoteId = 'Zq';
+  store.handleEvent({ name: 'connection_ready', payload: {
+    secure: true, direct: true, route: { transport: 'direct', local: 'host', remote: 'srflx' } } });
+  store.setDecodePath('webcodecs:vp9');
+  store.setSetting('image-quality', 'best');
+  store.setSetting('codec-preference', 'auto');
+  store.peerInfo = { ...store.peerInfo, username: 'Xk', hostname: 'Wp', platform: 'Windows', version: '1.5.5',
+    encoding: { h264: true, h265: false, vp8: true, av1: true,
+      i444: { vp8: true, vp9: true, av1: false, h264: false, h265: false } } };
+  const { remoteSession } = await import('/webclient/ui/src/session/remote-session.ts');
+  window.profileCalls = [];
+  window.liveProfile = 'best';
+  window.persistedProfile = 'best';
+  window.persistedPeers = { Zq: { 'image-quality': 'best' } };
+  localStorage.setItem('peers', JSON.stringify(window.persistedPeers));
+  window.peersBefore = localStorage.getItem('peers');
+  remoteSession.getImageQuality = () => window.liveProfile;
+  remoteSession.setImageQuality = (value, persist = true) => {
+    window.profileCalls.push([value, persist]);
+    if (persist) {
+      window.persistedProfile = value;
+      window.persistedPeers.Zq['image-quality'] = value;
+      localStorage.setItem('peers', JSON.stringify(window.persistedPeers));
+    }
+    window.liveProfile = value;
+    store.setSetting('image-quality', value);
+  };
+  window.hostileNotice = {
+    id: 1, type: 'error', hasRetry: true,
+    title: 'Zq Xk Wp 203.0.113.9 ::1',
+    text: 'Peer notice 2001:db8::1 fe80::1 Zq Xk Wp free-form text',
+  };
+}"""
+
+
+REAL_RTC_STATS = """async (root) => {
+  const { extractTransportStats } = await import(
+    `/webclient/ui/@fs${root}/api/resources/web/js/src/transport-stats.ts`);
+  const left = new RTCPeerConnection({ iceServers: [] });
+  const right = new RTCPeerConnection({ iceServers: [] });
+  const gathered = pc => pc.iceGatheringState === 'complete' ? Promise.resolve() :
+    new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('ICE gathering timed out')), 5000);
+      pc.addEventListener('icegatheringstatechange', () => {
+        if (pc.iceGatheringState === 'complete') { clearTimeout(timeout); resolve(); }
+      });
+    });
+  try {
+    const channel = left.createDataChannel('diagnostics-proof');
+    const opened = new Promise((resolve, reject) => {
+      channel.addEventListener('open', resolve, { once: true });
+      setTimeout(() => reject(new Error('data channel did not open')), 5000);
+    });
+    const arrived = new Promise((resolve, reject) => {
+      right.addEventListener('datachannel', event => resolve(event.channel), { once: true });
+      setTimeout(() => reject(new Error('data channel did not arrive')), 5000);
+    });
+    await left.setLocalDescription(await left.createOffer());
+    await gathered(left);
+    await right.setRemoteDescription(left.localDescription);
+    await right.setLocalDescription(await right.createAnswer());
+    await gathered(right);
+    await left.setRemoteDescription(right.localDescription);
+    await Promise.all([opened, arrived]);
+    let stats = null;
+    for (let attempt = 0; attempt < 50 && !stats; attempt++) {
+      const extracted = extractTransportStats(await left.getStats());
+      if (extracted && extracted.candidatePair && extracted.transport) stats = extracted;
+      else await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (!stats) throw new Error('real RTCPeerConnection.getStats() produced no transport snapshot');
+    return stats;
+  } finally {
+    left.close();
+    right.close();
+  }
+}"""
+
 
 def require(check, condition, detail=None):
     if check:
@@ -212,6 +292,38 @@ def bottom_geometry(page):
         hint.bottom <= monitor.y || monitor.bottom <= hint.y);
       const inside = b => !!b && b.x >= 0 && b.y >= 0 && b.right <= innerWidth + 0.5 && b.bottom <= innerHeight + 0.5;
       return { hint, monitor, overlap, inside: inside(hint) && inside(monitor) };
+    }""")
+
+
+def open_settings(page):
+    page.locator('.toolbar button[aria-label="Settings"]').click()
+    drawer = page.locator(".el-drawer").filter(has_text="Session settings")
+    expect(drawer).to_be_visible(timeout=3000)
+    page.wait_for_timeout(350)
+    return drawer
+
+
+def close_settings(page):
+    page.locator(".el-drawer__close-btn:visible").click()
+    expect(page.locator(".el-drawer").filter(has_text="Session settings")).to_be_hidden(timeout=3000)
+
+
+def recording_geometry(page):
+    return page.evaluate("""() => {
+      const box = el => { if (!el) return null; const b = el.getBoundingClientRect();
+        return { x: b.x, y: b.y, width: b.width, height: b.height, right: b.right, bottom: b.bottom }; };
+      const statusEl = document.querySelector('.session-shell__recording');
+      const monitorEl = document.querySelector('.quality-monitor');
+      const hintEl = document.querySelector('.session-shell__escape-hint') || document.querySelector('.session-shell__hint');
+      const overlap = (a, b) => !!(a && b) && !(a.right <= b.x || b.right <= a.x || a.bottom <= b.y || b.bottom <= a.y);
+      const status = box(statusEl), monitor = box(monitorEl), hint = box(hintEl);
+      const inside = b => !!b && b.x >= 0 && b.y >= 0 && b.right <= innerWidth + 0.5 && b.bottom <= innerHeight + 0.5;
+      const center = status ? [status.x + status.width / 2, status.y + status.height / 2] : null;
+      const hit = center ? document.elementFromPoint(center[0], center[1]) : null;
+      return { status, monitor, hint,
+        overlapMonitor: overlap(status, monitor), overlapHint: overlap(status, hint),
+        inside: inside(status), pointerEvents: statusEl ? getComputedStyle(statusEl).pointerEvents : null,
+        hitClass: hit ? String(hit.className || hit.tagName) : null };
     }""")
 
 
@@ -337,6 +449,43 @@ def exercise_ui(browser, url, root, output, revision):
         page.wait_for_timeout(350)
         state = drawer_state(page, "Под размер окна")
         require(check, state["match"] == {"label": "По размеру окна", "value": "800×600", "buttons": 1}, state)
+        require(check, drawer.locator("h3", has_text="Диагностика").count() == 1)
+        if check:
+            expect(drawer).to_contain_text("JSON-отчёт создаётся локально")
+            record_ru = drawer.get_by_role("button", name="Записать 60 с")
+            expect(record_ru).to_be_visible()
+            expect(drawer.get_by_role("button", name="Проверить профили качества")).to_be_visible()
+            record_ru.click()
+            expect(drawer.get_by_role("button", name="Остановить и скачать")).to_be_visible(timeout=3000)
+            expect(drawer).to_contain_text("Запись сеанса")
+            page.locator(".el-drawer__close-btn:visible").click()
+            expect(drawer).to_be_hidden(timeout=3000)
+            status = page.locator(".session-shell__recording")
+            expect(status).to_be_visible(timeout=3000)
+            status_text = status.inner_text()
+            assert "Запись сеанса" in status_text and "осталось" in status_text, status_text
+            require(check, status.get_attribute("aria-hidden") == "true")
+            live = page.locator(".session-shell__sr")
+            expect(live).to_have_attribute("role", "status")
+            expect(live).to_have_attribute("aria-live", "polite")
+            expect(live).to_have_text("Запись диагностики сеанса начата.")
+            geometry = recording_geometry(page)
+            require(check, geometry["status"] and geometry["inside"] and not geometry["overlapMonitor"]
+                    and not geometry["overlapHint"] and geometry["pointerEvents"] == "none"
+                    and "session-shell__recording" not in (geometry["hitClass"] or ""), geometry)
+            page.screenshot(path=str(output / "ui-360x740-ru-light-diagnostics-recording.png"))
+            if not page.locator("#toolbar-secondary").is_visible():
+                page.locator(".toolbar__more").click()
+                expect(page.locator("#toolbar-secondary")).to_be_visible()
+            page.locator('#toolbar-secondary button[aria-label="Настройки"]').click()
+            drawer = page.locator(".el-drawer").filter(has_text="Настройки сеанса")
+            expect(drawer).to_be_visible(timeout=3000)
+            page.wait_for_timeout(350)
+            with page.expect_download() as download_info:
+                drawer.get_by_role("button", name="Остановить и скачать").click()
+            assert download_info.value.suggested_filename.startswith("deskforge-diagnostics-session-")
+            expect(page.locator(".session-shell__recording")).to_have_count(0)
+            expect(live).to_have_text("Запись диагностики остановлена.")
         page.locator(".el-drawer__close-btn:visible").click()
         expect(drawer).to_be_hidden(timeout=3000)
         assert not errors, errors
@@ -354,7 +503,41 @@ def exercise_ui(browser, url, root, output, revision):
         page.wait_for_timeout(350)
         state = drawer_state(page, "匹配窗口")
         require(check, state["match"] == {"label": "适应窗口", "value": "1280×720", "buttons": 1}, state)
+        require(check, drawer.locator("h3", has_text="诊断").count() == 1)
         page.screenshot(path=str(output / "ui-1280x800-zh-dark-settings.png"))
+        if check:
+            expect(drawer).to_contain_text("JSON 报告在此浏览器本地生成")
+            expect(drawer.get_by_role("button", name="录制 60 秒")).to_be_visible()
+            expect(drawer.get_by_role("button", name="测试质量配置")).to_be_visible()
+            drawer.get_by_role("button", name="录制 60 秒").click()
+            expect(drawer.get_by_role("button", name="停止并下载")).to_be_visible(timeout=3000)
+            expect(drawer).to_contain_text("正在录制会话")
+            page.screenshot(path=str(output / "ui-1280x800-zh-dark-diagnostics-active.png"))
+            page.locator(".el-drawer__close-btn:visible").click()
+            expect(drawer).to_be_hidden(timeout=3000)
+            status = page.locator(".session-shell__recording")
+            expect(status).to_be_visible(timeout=3000)
+            status_text = status.inner_text()
+            assert "正在录制会话" in status_text and "剩余" in status_text, status_text
+            require(check, status.get_attribute("aria-hidden") == "true")
+            live = page.locator(".session-shell__sr")
+            expect(live).to_have_attribute("role", "status")
+            expect(live).to_have_attribute("aria-live", "polite")
+            expect(live).to_have_text("会话诊断录制已开始。")
+            geometry = recording_geometry(page)
+            require(check, geometry["status"] and geometry["inside"] and not geometry["overlapMonitor"]
+                    and not geometry["overlapHint"] and geometry["pointerEvents"] == "none"
+                    and "session-shell__recording" not in (geometry["hitClass"] or ""), geometry)
+            page.screenshot(path=str(output / "ui-1280x800-zh-dark-diagnostics-recording.png"))
+            page.locator('.toolbar button[aria-label="设置"]').click()
+            drawer = page.locator(".el-drawer").filter(has_text="会话设置")
+            expect(drawer).to_be_visible(timeout=3000)
+            page.wait_for_timeout(350)
+            with page.expect_download() as download_info:
+                drawer.get_by_role("button", name="停止并下载").click()
+            assert download_info.value.suggested_filename.startswith("deskforge-diagnostics-session-")
+            expect(page.locator(".session-shell__recording")).to_have_count(0)
+            expect(live).to_have_text("诊断录制已停止。")
         page.emulate_media(color_scheme="light")
         page.wait_for_timeout(150)
         require(check, page.evaluate("() => !document.documentElement.classList.contains('dark')"))
@@ -365,6 +548,307 @@ def exercise_ui(browser, url, root, output, revision):
         expect(drawer).to_be_hidden(timeout=3000)
         assert not errors, errors
         print(f"PASS UI {revision} zh 1280x800 dark", flush=True)
+    finally:
+        context.close()
+
+
+def exercise_diagnostics(browser, url, root, output):
+    # Session report: start from Settings, view the countdown outside the drawer,
+    # stop early and check the downloaded JSON plus Download last.
+    context, page, errors = ui_session(browser, url, root, "en", {"width": 1280, "height": 800}, "light")
+    try:
+        page.evaluate(DIAGNOSTICS_FIXTURE)
+        # Real browser RTCPeerConnection.getStats() output is extracted by the
+        # shared transport-stats module and recorded in the report. Scope:
+        # local loopback peer, not a live RustDesk transport.
+        real_stats = page.evaluate(REAL_RTC_STATS, str(root.resolve()))
+        assert real_stats["candidatePair"] and real_stats["transport"] is not None, real_stats
+        page.evaluate("""async stats => {
+          const { remoteSession } = await import('/webclient/ui/src/session/remote-session.ts');
+          remoteSession.getTransportStats = async () => stats;
+        }""", real_stats)
+        drawer = open_settings(page)
+        expect(drawer.locator("h3", has_text="Diagnostics")).to_be_visible()
+        expect(drawer).to_contain_text("The JSON report is generated locally in this browser and contains no passwords or tokens.")
+        download_last = drawer.get_by_role("button", name="Download last")
+        expect(download_last).to_be_disabled()
+        record = drawer.get_by_role("button", name="Record 60 s")
+        record.click()
+        expect(drawer.get_by_role("button", name="Stop & download")).to_be_visible(timeout=3000)
+        expect(record).to_be_disabled()
+        close_settings(page)
+        page.evaluate("() => { videoFixture.store.msgbox = window.hostileNotice }")
+        page.wait_for_timeout(1400)
+        page.evaluate("() => { videoFixture.store.msgbox = null }")
+        page.wait_for_timeout(450)
+        status = page.locator(".session-shell__recording")
+        expect(status).to_be_visible(timeout=3000)
+        status_text = status.inner_text()
+        assert "Recording session" in status_text and "s left" in status_text, status_text
+        require(True, status.get_attribute("aria-hidden") == "true")
+        live = page.locator(".session-shell__sr")
+        expect(live).to_have_attribute("role", "status")
+        expect(live).to_have_attribute("aria-live", "polite")
+        expect(live).to_have_text("Session diagnostics recording started.")
+        assert "Recording session" not in live.inner_text() and "s left" not in live.inner_text()
+        geometry = recording_geometry(page)
+        require(True, geometry["status"] and geometry["inside"] and not geometry["overlapMonitor"]
+                and not geometry["overlapHint"] and geometry["pointerEvents"] == "none"
+                and "session-shell__recording" not in (geometry["hitClass"] or ""), geometry)
+        page.screenshot(path=str(output / "ui-1280x800-en-light-diagnostics-recording.png"))
+
+        drawer = open_settings(page)
+        with page.expect_download() as download_info:
+            drawer.get_by_role("button", name="Stop & download").click()
+        expect(page.locator(".session-shell__recording")).to_have_count(0)
+        expect(page.locator(".session-shell__sr")).to_have_text("Diagnostics recording stopped.")
+        download = download_info.value
+        assert download.suggested_filename.startswith("deskforge-diagnostics-session-")
+        assert download.suggested_filename.endswith(".json")
+        session_path = output / "diagnostics-session.json"
+        download.save_as(str(session_path))
+        raw = session_path.read_text(encoding="utf-8")
+        report = json.loads(raw)
+        assert report["schema"] == "deskforge.webclient.diagnostics" and report["version"] == 1, report
+        assert report["mode"] == "session" and report["stopReason"] == "stopped", report
+        assert report["durationMs"] >= 1000, report
+        assert report["startedAt"].endswith("Z") and report["endedAt"].endswith("Z")
+        env = report["environment"]
+        assert isinstance(env["userAgent"], str) and env["userAgent"]
+        assert env["platform"] and env["language"] and env["timezone"]
+        assert env["viewport"]["width"] > 0 and env["viewport"]["height"] > 0
+        assert env["screen"]["width"] > 0 and env["screen"]["height"] > 0
+        assert env["devicePixelRatio"] > 0 and isinstance(env["secureContext"], bool)
+        assert isinstance(env["webCodecsAvailable"], bool)
+        session = report["session"]
+        assert session["peer"]["version"] == "1.5.5" and session["peer"]["platform"] == "Windows"
+        assert session["peer"]["encoding"]["h264"] is True and session["peer"]["encoding"]["h265"] is False
+        assert session["peer"]["encoding"]["vp8"] is True and session["peer"]["encoding"]["av1"] is True
+        assert session["connection"]["secure"] is True and session["connection"]["direct"] is True
+        assert session["connection"]["route"] == {"transport": "direct", "local": "host", "remote": "srflx"}
+        assert session["decodePath"] == "webcodecs:vp9"
+        assert session["imageQuality"] == "best" and session["codecPreference"] == "auto"
+        assert session["displayMode"] == "fit"
+        assert session["remote"]["width"] == 1280 and session["remote"]["height"] == 720
+        assert session["viewer"]["width"] > 0 and session["viewer"]["height"] > 0
+        assert session["availableCodecs"]
+        assert report["samples"]
+        sample = report["samples"][0]
+        assert sample["tMs"] >= 0 and sample["at"].endswith("Z")
+        assert sample["codec"] == "vp9" and sample["decodedFps"] == 60 and sample["presentedFps"] == 55
+        assert sample["videoKbps"] == 4200 and sample["delayMs"] == 20 and sample["targetKbps"] == 5000
+        assert sample["maxDecodeQueueSize"] == 12 and sample["droppedFrames"] == 0
+        assert sample["imageQuality"] == "best" and sample["codecPreference"] == "auto"
+        assert sample["displayMode"] == "fit"
+        assert sample["remote"] == {"x": 100, "y": 200, "width": 1280, "height": 720}
+        assert sample["viewer"]["width"] > 0 and sample["viewer"]["height"] > 0
+        assert sample["captureReady"] is True and sample["visibilityState"] == "visible"
+        assert isinstance(sample["focused"], bool)
+        assert sample["route"] == {"transport": "direct", "local": "host", "remote": "srflx"}
+        assert sample["secure"] is True and sample["direct"] is True
+        assert sample["decodePath"] == "webcodecs:vp9"
+        assert sample["msgbox"] is None and sample["transportStats"] == real_stats
+        notice_samples = [item for item in report["samples"] if item["msgbox"] is not None]
+        assert notice_samples and all(item["msgbox"] == {"type": "error"} for item in notice_samples), notice_samples
+        notice_events = [event for event in report["events"]
+                         if event["type"] == "msgbox-change" and event["msgbox"] is not None]
+        assert notice_events and all(event["msgbox"] == {"type": "error"} for event in notice_events)
+        assert report["events"][0]["type"] == "start" and report["events"][-1]["type"] == "stop"
+        assert report["events"][-1]["reason"] == "stopped"
+        for forbidden in ["operator", "fixture", "987654321", "Zq", "Xk", "Wp",
+                          "203.0.113.9", "2001:db8::1", "fe80::1", "::1",
+                          "Peer notice", "free-form text", "Notice", "changed",
+                          "api.internal.example.test", "rendezvous.internal.example.test",
+                          "password", "access_token", "os-password", "hostname", "username"]:
+            assert forbidden not in raw, forbidden
+
+        expect(drawer.get_by_role("button", name="Download last")).to_be_enabled()
+        with page.expect_download() as last_info:
+            drawer.get_by_role("button", name="Download last").click()
+        last_path = output / "diagnostics-session-last.json"
+        last_info.value.save_as(str(last_path))
+        assert json.loads(last_path.read_text(encoding="utf-8")) == report
+        assert not errors, errors
+        print("PASS UI diagnostics session report", flush=True)
+    finally:
+        context.close()
+
+    # Profile sweep: starts on low, shows outside status, stops early and restores
+    # the original profile before downloading.
+    context, page, errors = ui_session(browser, url, root, "en", {"width": 1280, "height": 800}, "light")
+    try:
+        page.evaluate(DIAGNOSTICS_FIXTURE)
+        assert page.evaluate("() => videoFixture.store.settings['image-quality']") == "best"
+        drawer = open_settings(page)
+        drawer.get_by_role("button", name="Test quality profiles").click()
+        expect(drawer.get_by_role("button", name="Stop & download")).to_be_visible(timeout=3000)
+        page.wait_for_timeout(100)
+        assert page.evaluate("() => videoFixture.store.settings['image-quality']") == "low"
+        assert page.evaluate("() => window.profileCalls[0]") == ["low", False]
+        assert page.evaluate("() => window.persistedProfile") == "best"
+        assert page.evaluate("() => localStorage.getItem('peers')") == page.evaluate("() => window.peersBefore")
+        close_settings(page)
+        status = page.locator(".session-shell__recording")
+        expect(status).to_be_visible(timeout=3000)
+        status_text = status.inner_text()
+        assert "Testing Economy" in status_text and "s left" in status_text, status_text
+        live = page.locator(".session-shell__sr")
+        expect(live).to_have_text("Quality profile test started.")
+        geometry = recording_geometry(page)
+        require(True, geometry["status"] and geometry["inside"] and not geometry["overlapMonitor"]
+                and not geometry["overlapHint"] and geometry["pointerEvents"] == "none", geometry)
+        drawer = open_settings(page)
+        with page.expect_download() as download_info:
+            drawer.get_by_role("button", name="Stop & download").click()
+        download = download_info.value
+        assert download.suggested_filename.startswith("deskforge-diagnostics-profile-sweep-")
+        sweep_path = output / "diagnostics-profile-sweep.json"
+        download.save_as(str(sweep_path))
+        report = json.loads(sweep_path.read_text(encoding="utf-8"))
+        assert report["mode"] == "profile-sweep" and report["stopReason"] == "stopped", report
+        assert report["session"]["imageQuality"] == "best"
+        assert report["samples"][0]["imageQuality"] == "low"
+        profile_events = [event for event in report["events"]
+                          if event["type"] in ("profile-change", "profile-restore")]
+        assert profile_events[0]["type"] == "profile-change" and profile_events[0]["profile"] == "low"
+        assert profile_events[-1]["type"] == "profile-restore" and profile_events[-1]["profile"] == "best"
+        assert report["events"][-1]["type"] == "stop"
+        assert page.evaluate("() => videoFixture.store.settings['image-quality']") == "best"
+        calls = page.evaluate("() => window.profileCalls")
+        assert calls[0] == ["low", False] and calls[-1] == ["best", False], calls
+        assert all(persist is False for _, persist in calls), calls
+        assert page.evaluate("() => window.persistedProfile") == "best"
+        assert page.evaluate("() => localStorage.getItem('peers')") == page.evaluate("() => window.peersBefore")
+
+        # No stored profile restores the effective default balanced live-only.
+        page.evaluate("""() => {
+          videoFixture.store.setSetting('image-quality', undefined);
+          window.liveProfile = undefined;
+          window.persistedProfile = undefined;
+          window.profileCalls.length = 0;
+          localStorage.setItem('peers', JSON.stringify({ Zq: {} }));
+        }""")
+        drawer.get_by_role("button", name="Test quality profiles").click()
+        expect(drawer.get_by_role("button", name="Stop & download")).to_be_visible(timeout=3000)
+        page.wait_for_timeout(100)
+        with page.expect_download() as default_info:
+            drawer.get_by_role("button", name="Stop & download").click()
+        assert default_info.value.suggested_filename.startswith("deskforge-diagnostics-profile-sweep-")
+        default_calls = page.evaluate("() => window.profileCalls")
+        assert default_calls == [["low", False], ["balanced", False]], default_calls
+        assert page.evaluate("() => window.persistedProfile") is None
+        assert page.evaluate("() => localStorage.getItem('peers')") == '{"Zq":{}}'
+        expect(page.locator(".session-shell__sr")).to_have_text("Diagnostics recording stopped.")
+        assert not errors, errors
+        print("PASS UI diagnostics profile sweep", flush=True)
+    finally:
+        context.close()
+
+    # Manual reconnect transiently unmounts SessionScreen while phase is
+    # connecting; an active profile sweep must survive and continue.
+    context, page, errors = ui_session(browser, url, root, "en", {"width": 1280, "height": 800}, "light")
+    try:
+        page.evaluate(DIAGNOSTICS_FIXTURE)
+        page.evaluate("""async () => {
+          const { remoteSession } = await import('/webclient/ui/src/session/remote-session.ts');
+          const store = videoFixture.store;
+          const peerInfo = { ...store.peerInfo };
+          window.reconnectCycleCalls = 0;
+          window.reconnectRemount = null;
+          remoteSession.cycle = {
+            get connection() { return { getImageQuality: () => window.liveProfile }; },
+            reconnect() {
+              window.reconnectCycleCalls += 1;
+              window.reconnectRemount = () => { store.setPeerInfo(peerInfo); };
+            },
+          };
+        }""")
+        drawer = open_settings(page)
+        drawer.get_by_role("button", name="Test quality profiles").click()
+        expect(drawer.get_by_role("button", name="Stop & download")).to_be_visible(timeout=3000)
+        page.wait_for_timeout(100)
+        assert page.evaluate("() => videoFixture.store.settings['image-quality']") == "low"
+        close_settings(page)
+        expect(page.locator(".session-shell__recording")).to_be_visible(timeout=3000)
+        page.locator('.toolbar button[aria-label="Reconnect"]').click()
+        expect(page.locator(".session-screen")).to_have_count(0)
+        assert page.evaluate("() => videoFixture.store.phase") == "connecting"
+        assert page.evaluate("() => window.reconnectCycleCalls") == 1
+        assert page.evaluate("() => videoFixture.store.settings['image-quality']") == "low"
+        active = page.evaluate("""async () => {
+          const { diagnostics } = await import('/webclient/ui/src/session/diagnostics-controller.ts');
+          return { active: diagnostics.state.active, mode: diagnostics.state.mode,
+            profile: diagnostics.state.profile, remaining: diagnostics.state.remainingMs };
+        }""")
+        assert active["active"] and active["mode"] == "profile-sweep" and active["profile"] == "low", active
+        page.evaluate("() => window.reconnectRemount()")
+        expect(page.locator(".session-screen")).to_be_visible(timeout=3000)
+        status = page.locator(".session-shell__recording")
+        expect(status).to_be_visible(timeout=3000)
+        status_text = status.inner_text()
+        assert "Testing Economy" in status_text and "s left" in status_text, status_text
+        page.wait_for_timeout(1100)
+        continued = page.evaluate("""async () => {
+          const { diagnostics } = await import('/webclient/ui/src/session/diagnostics-controller.ts');
+          return { active: diagnostics.state.active, profile: diagnostics.state.profile,
+            remaining: diagnostics.state.remainingMs };
+        }""")
+        assert continued["active"] and continued["profile"] == "low", continued
+        assert continued["remaining"] < active["remaining"] - 500, (active, continued)
+        drawer = open_settings(page)
+        with page.expect_download() as download_info:
+            drawer.get_by_role("button", name="Stop & download").click()
+        download = download_info.value
+        assert download.suggested_filename.startswith("deskforge-diagnostics-profile-sweep-")
+        reconnect_path = output / "diagnostics-profile-sweep-reconnect.json"
+        download.save_as(str(reconnect_path))
+        report = json.loads(reconnect_path.read_text(encoding="utf-8"))
+        assert report["mode"] == "profile-sweep" and report["stopReason"] == "stopped", report
+        assert report["events"][-1]["type"] == "stop" and report["events"][-1]["reason"] == "stopped"
+        assert report["events"][-2]["type"] == "profile-restore" and report["events"][-2]["profile"] == "best"
+        assert page.evaluate("() => videoFixture.store.settings['image-quality']") == "best"
+        calls = page.evaluate("() => window.profileCalls")
+        assert calls[0] == ["low", False] and calls[-1] == ["best", False], calls
+        assert page.evaluate("() => localStorage.getItem('peers')") == page.evaluate("() => window.peersBefore")
+        assert not errors, errors
+        print("PASS UI diagnostics profile sweep across reconnect", flush=True)
+    finally:
+        context.close()
+
+    # Session end auto-downloads a partial report; a throwing listener
+    # must not break diagnostics or session teardown.
+    context, page, errors = ui_session(browser, url, root, "en", {"width": 1280, "height": 800}, "light")
+    try:
+        page.evaluate(DIAGNOSTICS_FIXTURE)
+        page.evaluate("""async () => {
+          const { remoteSession } = await import('/webclient/ui/src/session/remote-session.ts');
+          window.sessionEndWarnings = [];
+          const warn = console.warn;
+          console.warn = (...args) => { window.sessionEndWarnings.push(args.map(String).join(' ')); warn(...args); };
+          remoteSession.onSessionEnd(() => { throw new Error('listener failure'); });
+          remoteSession.onSessionEnd(() => { window.secondSessionEndListener = true; });
+        }""")
+        drawer = open_settings(page)
+        drawer.get_by_role("button", name="Record 60 s").click()
+        expect(drawer.get_by_role("button", name="Stop & download")).to_be_visible(timeout=3000)
+        page.wait_for_timeout(100)
+        with page.expect_download() as download_info:
+            page.evaluate("""async () => {
+              const { remoteSession } = await import('/webclient/ui/src/session/remote-session.ts');
+              remoteSession.close();
+            }""")
+        download = download_info.value
+        assert download.suggested_filename.startswith("deskforge-diagnostics-session-")
+        end_path = output / "diagnostics-session-ended.json"
+        download.save_as(str(end_path))
+        report = json.loads(end_path.read_text(encoding="utf-8"))
+        assert report["mode"] == "session" and report["stopReason"] == "session-ended", report
+        assert report["events"][-1]["type"] == "stop" and report["events"][-1]["reason"] == "session-ended"
+        assert page.evaluate("() => videoFixture.store.phase") == "idle"
+        assert page.evaluate("() => window.secondSessionEndListener === true")
+        assert page.evaluate("() => window.sessionEndWarnings.some(text => text.includes('listener failure'))")
+        assert not errors, errors
+        print("PASS UI diagnostics session-end download", flush=True)
     finally:
         context.close()
 
@@ -463,5 +947,7 @@ if __name__ == "__main__":
             exercise(browser,url,root,output,revision,"en",{"width":1280,"height":800},False)
             exercise(browser,url,root,output,revision,"ru",{"width":1920,"height":1080},True)
             exercise_ui(browser,url,root,output,revision)
+            if revision == "head":
+                exercise_diagnostics(browser,url,root,output)
         finally:
             browser.close()

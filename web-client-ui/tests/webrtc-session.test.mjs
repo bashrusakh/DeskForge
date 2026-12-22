@@ -277,3 +277,38 @@ test('fragmented receive charges backing capacity, reclaims it on read and fails
   assert.equal(peer.closes,1)
   await assert.rejects(session.next(),/queue overflow/)
 })
+
+test('WebRtcSession transport stats stay nullable on missing, failed and closed peers', async () => {
+  const { peer, session } = setup()
+  assert.equal(await session.getTransportStats(), null)
+  peer.getStats = async () => { throw new Error('stats unavailable') }
+  assert.equal(await session.getTransportStats(), null)
+  peer.getStats = async () => new Map([
+    ['transport', { type: 'transport', selectedCandidatePairId: 'pair', bytesSent: 10, bytesReceived: 20, packetsSent: 1, packetsReceived: 2 }],
+    ['pair', { type: 'candidate-pair', currentRoundTripTime: 0.02, availableOutgoingBitrate: 64000, localCandidateId: 'local', remoteCandidateId: 'remote' }],
+    ['local', { type: 'local-candidate', candidateType: 'host' }],
+    ['remote', { type: 'remote-candidate', candidateType: 'srflx' }],
+    ['channel', { type: 'data-channel', messagesSent: 3, messagesReceived: 4, bytesSent: 5, bytesReceived: 6 }],
+  ])
+  const stats = await session.getTransportStats()
+  assert.equal(stats.candidatePair.rttMs, 20)
+  assert.equal(stats.candidatePair.availableOutgoingBitrateBps, 64000)
+  assert.equal(stats.transport.bytesSent, 10)
+  assert.equal(stats.dataChannel.messagesReceived, 4)
+  session.close()
+  assert.equal(await session.getTransportStats(), null)
+})
+
+test('Connection transport stats getter is nullable and read-only', async () => {
+  const context = { id: 'peer', options: {}, secure: false, established: false,
+    sink: { emit() {}, msgbox() {} } }
+  const c = new Connection(context)
+  assert.equal(await c.getTransportStats(), null)
+  const stats = { candidatePair: null, transport: null, dataChannel: null }
+  c._ws = { next: async () => ({}), sendMessage() {}, close() {}, getTransportStats: async () => stats }
+  assert.equal(await c.getTransportStats(), stats)
+  c._ws.getTransportStats = async () => { throw new Error('closed') }
+  assert.equal(await c.getTransportStats(), null)
+  c.close()
+  assert.equal(await c.getTransportStats(), null)
+})
