@@ -4069,5 +4069,176 @@
   },
   "ServerLicense": {
     "One": "许可证"
+  },
+  "Backup": {
+    "One": "备份"
+  },
+  "ServerBackup": {
+    "One": "备份"
+  },
+  "BackupPageHelp": {
+    "One": "导出完整的服务器归档，并了解如何恢复。"
+  },
+  "BackupDisabledTitle": {
+    "One": "备份导出已禁用"
+  },
+  "BackupDisabledHelp": {
+    "One": "管理员需要在部署环境中设置 {env}=true 并重启 API。"
+  },
+  "BackupStateUnknownTitle": {
+    "One": "备份状态未知"
+  },
+  "BackupStateUnknownHelp": {
+    "One": "服务器未报告是否启用备份导出。请更新服务器或检查 API 配置。"
+  },
+  "BackupSecretWarning": {
+    "One": "归档包含服务器私钥、数据库和所有已配置的密钥。任何持有该文件的人都能接管此服务器。即使设置了密码保护，也请妥善私密保管。"
+  },
+  "BackupExportTitle": {
+    "One": "下载备份"
+  },
+  "BackupExportHelp": {
+    "One": "归档由正在运行的服务器生成并传输到此浏览器。"
+  },
+  "BackupContentsTitle": {
+    "One": "归档包含"
+  },
+  "BackupContentsDatabase": {
+    "One": "数据库：API 数据库和原生服务器数据库"
+  },
+  "BackupContentsKeys": {
+    "One": "服务器密钥对，包括私钥"
+  },
+  "BackupContentsConfig": {
+    "One": "配置和进程环境"
+  },
+  "BackupContentsUploads": {
+    "One": "上传文件和服务器数据卷"
+  },
+  "BackupContentsArtifacts": {
+    "One": "自定义客户端构建产物"
+  },
+  "BackupContentsDeployment": {
+    "One": "部署文件：.env 和 Compose 文件（如果已挂载）"
+  },
+  "BackupContentsManifest": {
+    "One": "包含校验和的清单和 RESTORE.md 说明"
+  },
+  "BackupProtectPassword": {
+    "One": "使用密码保护"
+  },
+  "BackupProtectPasswordHint": {
+    "One": "加密归档（age 格式，.age）。不设置密码时，任何获得 ZIP 的人都能读取它。"
+  },
+  "BackupPasswordLabel": {
+    "One": "密码"
+  },
+  "BackupPasswordConfirmLabel": {
+    "One": "确认密码"
+  },
+  "BackupPasswordRequired": {
+    "One": "请输入密码，或关闭密码保护。"
+  },
+  "BackupPasswordTooShort": {
+    "One": "至少使用 12 个字符。"
+  },
+  "BackupPasswordTooLong": {
+    "One": "密码过长。最多使用 1024 个 UTF-8 字节。"
+  },
+  "BackupPasswordInvalid": {
+    "One": "密码包含无效的 Unicode 字符。"
+  },
+  "BackupPasswordConfirmRequired": {
+    "One": "请再次输入密码。"
+  },
+  "BackupPasswordMismatch": {
+    "One": "两次输入的密码不一致。"
+  },
+  "BackupPasswordIrrecoverable": {
+    "One": "此密码无法找回。请与归档分开保存。"
+  },
+  "BackupDownloadAction": {
+    "One": "下载备份"
+  },
+  "BackupExporting": {
+    "One": "正在创建备份归档…"
+  },
+  "BackupDownloaded": {
+    "One": "已下载 {filename}。"
+  },
+  "BackupDownloadedEncrypted": {
+    "One": "已下载加密归档 {filename}。"
+  },
+  "BackupConfirmTitle": {
+    "One": "下载服务器备份"
+  },
+  "BackupConfirmPlain": {
+    "One": "归档将是普通 ZIP，包含私钥和所有密钥。是否继续？"
+  },
+  "BackupConfirmEncrypted": {
+    "One": "归档将使用您的密码加密，但仍包含私钥和所有密钥。是否继续？"
+  },
+  "BackupErrorPassword": {
+    "One": "服务器拒绝了该密码。请使用至少 12 个字符且不超过 1024 个 UTF-8 字节。"
+  },
+  "BackupErrorRecentLogin": {
+    "One": "需要最近一次完整登录。请重新登录后重试导出。"
+  },
+  "BackupErrorDisabled": {
+    "One": "此服务器已禁用备份导出。"
+  },
+  "BackupErrorInProgress": {
+    "One": "另一个备份导出正在进行。请在其完成后重试。"
+  },
+  "BackupErrorRateLimited": {
+    "One": "请求过多。请稍候再试。"
+  },
+  "BackupErrorServer": {
+    "One": "服务器无法创建备份。请检查服务器日志后重试。"
+  },
+  "BackupErrorUnavailable": {
+    "One": "服务器无法创建备份。请检查服务器日志和可用磁盘空间，然后重试。"
+  },
+  "BackupErrorNotArchive": {
+    "One": "服务器未返回备份归档，未保存任何文件。"
+  },
+  "BackupErrorIncompleteArchive": {
+    "One": "备份归档不完整或已损坏。未保存任何文件。请重试。"
+  },
+  "BackupErrorMissingManifest": {
+    "One": "备份归档缺少清单，可能不完整。未保存任何文件。请重试。"
+  },
+  "BackupErrorFailed": {
+    "One": "无法下载备份。请重试。"
+  },
+  "BackupRestoreTitle": {
+    "One": "恢复备份"
+  },
+  "BackupRestoreHelp": {
+    "One": "恢复是离线操作；管理面板不提供归档恢复。"
+  },
+  "BackupRestoreOffline": {
+    "One": "恢复前请停止 DeskForge。在运行中的服务上恢复可能损坏数据库和数据卷。"
+  },
+  "BackupRestoreStop": {
+    "One": "停止服务"
+  },
+  "BackupRestoreStopHelp": {
+    "One": "在部署目录中停止 DeskForge，例如执行 docker compose down。"
+  },
+  "BackupRestoreRun": {
+    "One": "运行一次性恢复 CLI"
+  },
+  "BackupRestoreRunHelp": {
+    "One": "在服务停止后，使用一次性 CLI 恢复归档。归档中的 RESTORE.md 列出了每个条目及其位置。"
+  },
+  "BackupRestoreStart": {
+    "One": "启动服务"
+  },
+  "BackupRestoreStartHelp": {
+    "One": "重新启动 DeskForge，并验证管理员访问、客户端连接和日志。"
+  },
+  "BackupRestoreDocs": {
+    "One": "部署指南：更新与备份"
   }
 }

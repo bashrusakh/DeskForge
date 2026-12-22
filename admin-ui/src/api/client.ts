@@ -765,6 +765,44 @@ export const connectionDiagnostics = () =>
     useServerErrorMessage: true,
   })
 
+// --- backup export ---------------------------------------------------------
+// Migrated from src/api/backup.js. The backup page renders one scoped status
+// for every outcome, so the shared toast is suppressed. A 403 here means a
+// recent full login is required, not that the session is invalid: the page
+// explains it inline and must not be reloaded to the login screen.
+//
+// No request timeout: the archive can hold every upload and build artifact,
+// and a healthy export of a large deployment easily outlives the default.
+
+type BackupPasswordBody = operations['AdminBackupDownloadEncrypted']['requestBody']['content']['application/json']
+
+// parseAs keeps the ZIP bytes untouched, so the caller receives the archive
+// together with the headers it needs for the filename and encryption flag.
+type BackupArchive = { data: Blob; headers: Headers }
+
+const backupRequestOptions: AdminRequestOptions = {
+  skipErrorMessage: true,
+  skipAuthRedirect: true,
+  timeout: 0,
+}
+
+const backupArchive = (result: AdminResult<Blob>): AdminResult<BackupArchive> => ({
+  ...result,
+  data: result.response.ok && result.data
+    ? { data: result.data, headers: result.response.headers }
+    : undefined,
+})
+
+export const backupDownload = () =>
+  adminRequest(async signal => backupArchive(
+    await adminApi.GET('/admin/backup', { parseAs: 'blob', signal }),
+  ), backupRequestOptions)
+
+export const backupDownloadEncrypted = (body: BackupPasswordBody) =>
+  adminRequest(async signal => backupArchive(
+    await adminApi.POST('/admin/backup', { body, parseAs: 'blob', signal }),
+  ), backupRequestOptions)
+
 // --- custom builds & presets ------------------------------------------------
 // Migrated from src/api/custom_client.js and src/api/custom_preset.js. Every
 // function resolves with the response envelope, except the ZIP download, which

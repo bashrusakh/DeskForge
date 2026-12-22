@@ -96,6 +96,7 @@ func (co *Config) AllConfig(c *gin.Context) {
 		"token_expire":        global.Config.App.TokenExpire.String(),
 		"title":               global.Config.Admin.Title,
 		"lang":                global.Config.Lang,
+		"backup_enabled":      global.Config.Backup.Enabled,
 	})
 }
 

@@ -4083,5 +4083,176 @@
   },
   "ServerLicense": {
     "One": "License"
+  },
+  "Backup": {
+    "One": "Backup"
+  },
+  "ServerBackup": {
+    "One": "Backup"
+  },
+  "BackupPageHelp": {
+    "One": "Export a complete server archive and review how to restore it."
+  },
+  "BackupDisabledTitle": {
+    "One": "Backup export is disabled"
+  },
+  "BackupDisabledHelp": {
+    "One": "An administrator must enable it with {env}=true in the deployment environment and restart the API."
+  },
+  "BackupStateUnknownTitle": {
+    "One": "Backup availability is unknown"
+  },
+  "BackupStateUnknownHelp": {
+    "One": "This server did not report whether backup export is enabled. Update the server or check the API configuration."
+  },
+  "BackupSecretWarning": {
+    "One": "This archive contains the server private key, the databases and every configured secret. Anyone who has it can take over this server. Store it privately, even when it is password-protected."
+  },
+  "BackupExportTitle": {
+    "One": "Download backup"
+  },
+  "BackupExportHelp": {
+    "One": "The archive is created from the running server and streamed to this browser."
+  },
+  "BackupContentsTitle": {
+    "One": "What the archive contains"
+  },
+  "BackupContentsDatabase": {
+    "One": "Databases: the API database and the native server database"
+  },
+  "BackupContentsKeys": {
+    "One": "The server key pair, including the private key"
+  },
+  "BackupContentsConfig": {
+    "One": "Configuration and the process environment"
+  },
+  "BackupContentsUploads": {
+    "One": "Uploads and server data volumes"
+  },
+  "BackupContentsArtifacts": {
+    "One": "Custom client build artifacts"
+  },
+  "BackupContentsDeployment": {
+    "One": "Deployment files: .env and Compose files, when mounted"
+  },
+  "BackupContentsManifest": {
+    "One": "A manifest with checksums and a RESTORE.md guide"
+  },
+  "BackupProtectPassword": {
+    "One": "Protect with a password"
+  },
+  "BackupProtectPasswordHint": {
+    "One": "Encrypts the archive (age format, .age). Without a password the ZIP is readable by anyone who obtains it."
+  },
+  "BackupPasswordLabel": {
+    "One": "Password"
+  },
+  "BackupPasswordConfirmLabel": {
+    "One": "Confirm password"
+  },
+  "BackupPasswordRequired": {
+    "One": "Enter a password, or turn off password protection."
+  },
+  "BackupPasswordTooShort": {
+    "One": "Use at least 12 characters."
+  },
+  "BackupPasswordTooLong": {
+    "One": "The password is too long. Use at most 1024 bytes of UTF-8."
+  },
+  "BackupPasswordInvalid": {
+    "One": "The password contains invalid Unicode characters."
+  },
+  "BackupPasswordConfirmRequired": {
+    "One": "Repeat the password."
+  },
+  "BackupPasswordMismatch": {
+    "One": "The passwords do not match."
+  },
+  "BackupPasswordIrrecoverable": {
+    "One": "This password cannot be recovered. Keep it separately from the archive."
+  },
+  "BackupDownloadAction": {
+    "One": "Download backup"
+  },
+  "BackupExporting": {
+    "One": "Creating the backup archive…"
+  },
+  "BackupDownloaded": {
+    "One": "Downloaded {filename}."
+  },
+  "BackupDownloadedEncrypted": {
+    "One": "Downloaded the encrypted archive {filename}."
+  },
+  "BackupConfirmTitle": {
+    "One": "Download server backup"
+  },
+  "BackupConfirmPlain": {
+    "One": "The archive will be a plain ZIP containing the private key and all secrets. Continue?"
+  },
+  "BackupConfirmEncrypted": {
+    "One": "The archive will be encrypted with your password. It still contains the private key and all secrets. Continue?"
+  },
+  "BackupErrorPassword": {
+    "One": "The server rejected the password. Use at least 12 characters and at most 1024 UTF-8 bytes."
+  },
+  "BackupErrorRecentLogin": {
+    "One": "A recent full login is required. Sign in again, then retry the export."
+  },
+  "BackupErrorDisabled": {
+    "One": "Backup export is disabled on this server."
+  },
+  "BackupErrorInProgress": {
+    "One": "Another backup export is already running. Try again when it finishes."
+  },
+  "BackupErrorRateLimited": {
+    "One": "Too many requests. Wait a moment and try again."
+  },
+  "BackupErrorServer": {
+    "One": "The server could not create the backup. Check the server logs and try again."
+  },
+  "BackupErrorUnavailable": {
+    "One": "The server could not create the backup. Check the server logs and available disk space, then try again."
+  },
+  "BackupErrorNotArchive": {
+    "One": "The server did not return a backup archive. Nothing was saved."
+  },
+  "BackupErrorIncompleteArchive": {
+    "One": "The backup archive is incomplete or damaged. Nothing was saved. Try again."
+  },
+  "BackupErrorMissingManifest": {
+    "One": "The backup archive has no manifest, so it may be incomplete. Nothing was saved. Try again."
+  },
+  "BackupErrorFailed": {
+    "One": "The backup could not be downloaded. Try again."
+  },
+  "BackupRestoreTitle": {
+    "One": "Restore a backup"
+  },
+  "BackupRestoreHelp": {
+    "One": "Restoring is an offline operation; the admin panel does not restore archives."
+  },
+  "BackupRestoreOffline": {
+    "One": "Stop DeskForge before restoring. Restoring over running services can corrupt databases and volumes."
+  },
+  "BackupRestoreStop": {
+    "One": "Stop the services"
+  },
+  "BackupRestoreStopHelp": {
+    "One": "Stop DeskForge in the deployment directory, for example with docker compose down."
+  },
+  "BackupRestoreRun": {
+    "One": "Run the one-shot restore CLI"
+  },
+  "BackupRestoreRunHelp": {
+    "One": "With the services stopped, restore the archive with the one-shot CLI. The archive's RESTORE.md lists every entry and where it belongs."
+  },
+  "BackupRestoreStart": {
+    "One": "Start the services"
+  },
+  "BackupRestoreStartHelp": {
+    "One": "Start DeskForge again and verify admin access, client connectivity and the logs."
+  },
+  "BackupRestoreDocs": {
+    "One": "Deployment guide: updates and backups"
   }
 }

@@ -50,6 +50,11 @@ audit:
   # operator decision; see docs/DEPLOYMENT.md.
   retention-days: 0
 
+# Administrator backup export (GET/POST /api/admin/backup). Off by default:
+# the archive contains the process environment and the server key pair.
+#backup:
+#  enabled: false
+
 license:
   # Comma-separated standard base64 Ed25519 PUBLIC keys used to verify the
   # signed offline license file. Multiple keys support rotation. There is no
@@ -125,7 +130,7 @@ mysql:
   password: ""
   addr: ""
   dbname: ""
-  tls: "false" # true / false / skip-verify / custom
+  tls: "false" # true (verify with the system CA) / false / skip-verify / preferred
 
 postgresql:
   host: "127.0.0.1"

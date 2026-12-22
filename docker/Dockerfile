@@ -230,7 +230,7 @@ ARG BUILDARCH
 WORKDIR /app
 
 # Install dependencies
-RUN apk add --no-cache tzdata curl
+RUN apk add --no-cache tzdata curl mariadb-client mariadb-connector-c postgresql-client
 
 # Copy Rust server binaries (rust-builder stages them at arch-independent paths
 # after building for the musl target matching TARGETARCH).

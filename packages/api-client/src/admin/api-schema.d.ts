@@ -558,6 +558,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a server backup archive
+         * @description Admin-only and requires backup.enabled plus a recent full login. The stream is a ZIP containing the environment, configuration, consistent database snapshots, server keys, data volumes and deployment files, with manifest.json written last. Treat the response as a secret.
+         */
+        get: operations["AdminBackupDownload"];
+        put?: never;
+        /**
+         * Download a server backup archive, optionally encrypted
+         * @description Admin-only and requires backup.enabled plus a recent full login. A non-empty password (at least 12 characters and at most 1024 bytes of UTF-8) encrypts the whole ZIP stream with age scrypt; an empty password returns the plain ZIP. The password is never logged, stored or echoed. Treat the response as a secret.
+         */
+        post: operations["AdminBackupDownloadEncrypted"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/captcha": {
         parameters: {
             query?: never;
@@ -3334,6 +3358,9 @@ export interface components {
         "admin.AuditFileLogIds": {
             ids: number[];
         };
+        "admin.BackupPasswordForm": {
+            password?: string;
+        };
         "admin.BatchCreateFromPeersForm": {
             collection_id?: number;
             peer_ids?: number[];
@@ -5848,6 +5875,140 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminBackupDownload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Backup ZIP archive */
+            200: {
+                headers: {
+                    /** @description Attachment filename */
+                    "Content-Disposition"?: string;
+                    /** @description false */
+                    "X-DeskForge-Backup-Encrypted"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description Administrator privilege or a recent full login is required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Backup export is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Another export is in progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Backup export is unavailable or failed */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminBackupDownloadEncrypted: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Optional encryption password */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.BackupPasswordForm"];
+            };
+        };
+        responses: {
+            /** @description Backup ZIP or age-encrypted archive */
+            200: {
+                headers: {
+                    /** @description Attachment filename */
+                    "Content-Disposition"?: string;
+                    /** @description true when the stream is age-encrypted */
+                    "X-DeskForge-Backup-Encrypted"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Invalid request body or password bounds */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Administrator privilege or a recent full login is required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Backup export is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Another export is in progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Backup export is unavailable or failed */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

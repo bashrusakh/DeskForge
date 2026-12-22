@@ -39,6 +39,7 @@ func Init(g *gin.Engine) {
 	AddressBookCollectionRuleBind(adg)
 	UserTokenBind(adg)
 	DeviceTokenBind(adg)
+	BackupBind(adg)
 
 	ShareRecordBind(adg)
 	MyBind(adg)
@@ -501,6 +502,16 @@ func GithubBuildConfigBind(rg *gin.RouterGroup) {
 	aR.POST("/test", cont.Test)
 	aR.POST("/sync_secret", cont.SyncSecret)
 	aR.POST("/dispatch_test", cont.DispatchTest)
+}
+
+// BackupBind exposes the administrator backup export. Both routes are
+// admin-only and run in the sensitive request class: one archive reads every
+// data volume and the database.
+func BackupBind(rg *gin.RouterGroup) {
+	cont := &admin.Backup{}
+	aR := rg.Group("/backup").Use(adminGuard()...).Use(middleware.RateLimit(utils.RateClassSensitive))
+	aR.GET("", cont.Download)
+	aR.POST("", cont.DownloadEncrypted)
 }
 
 // adminGuard enforces administrator privilege and then the privileged-admin

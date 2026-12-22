@@ -82,6 +82,12 @@ For MySQL, the API assembles the DSN from these fields as
 ([`api/cmd/apimain.go`](../api/cmd/apimain.go)); `username` is the plain MySQL
 user, not part of a DSN.
 
+The backup and restore clients treat `mysql.tls: "true"` as full certificate
+verification against the system CA bundle: a server with a private CA needs
+that CA installed in the system trust store, or `skip-verify` must be chosen
+deliberately (encryption without verification). The export fails closed when no
+CA bundle exists instead of silently accepting any certificate.
+
 ## How it was verified
 
 `apimain` was built from the working tree with

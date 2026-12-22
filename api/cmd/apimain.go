@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
+	"rustdesk-server/api/cmd/restorecmd"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http"
@@ -491,7 +492,7 @@ var exportNativeStateCmd = &cobra.Command{
 
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd, prepareNativeCmd, exportNativeStateCmd, checkKeyGenerationCmd)
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd, prepareNativeCmd, exportNativeStateCmd, checkKeyGenerationCmd, restorecmd.NewCommand())
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {

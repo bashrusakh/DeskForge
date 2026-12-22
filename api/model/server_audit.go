@@ -52,6 +52,11 @@ const (
 	// cause class; field values (account, group, alias, note, inventory
 	// username) are never part of an audit row.
 	ServerAuditActionDeviceCli = "device_cli"
+	// ServerAuditActionBackupExport is one administrator backup download. The
+	// context carries the database engine, the encryption flag, byte and entry
+	// counts and, on failure, a bounded reason class; the password, archived
+	// paths and DSN are never part of an audit row.
+	ServerAuditActionBackupExport = "backup_export"
 )
 
 // ServerAudit records what a trusted server process actually did: the real

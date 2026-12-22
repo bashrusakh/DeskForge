@@ -32,6 +32,7 @@ type Service struct {
 	*DeviceTokenService
 	*DeviceDeploymentService
 	*LicenseService
+	*BackupService
 }
 
 var Config *config.Config
@@ -48,7 +49,7 @@ func New(c *config.Config, g *gorm.DB, l *slog.Logger, j *jwt.Jwt, lo lock.Locke
 	Logger = l
 	Jwt = j
 	Lock = lo
-	AllService = &Service{LicenseService: &LicenseService{}}
+	AllService = &Service{LicenseService: &LicenseService{}, BackupService: &BackupService{}}
 	return AllService
 }
 

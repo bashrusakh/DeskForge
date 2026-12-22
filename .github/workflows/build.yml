@@ -236,8 +236,19 @@ jobs:
             diff -u "docs/$name/${name}_openapi.yaml" "$generated/$name/${name}_openapi.yaml"
           done
           DESKFORGE_OPENAPI_GENERATED="$generated" go test -count=1 ./docs/api ./docs/admin -run 'Test(Native)?MFAOpenAPIContract$'
-      - name: Protocol credential upgrade and MFA on supported database engines
+      # The backup dump/restore integration tests run the real clients against
+      # the disposable engines. Ubuntu's mariadb-client ships the MySQL 8 auth
+      # plugins; the Alpine production image gets them from mariadb-connector-c.
+      - name: Install database clients for backup dump/restore tests
         if: ${{ needs.changes.outputs.go == 'true' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mariadb-client postgresql-client
+      - name: Database engine integration tests
+        if: ${{ needs.changes.outputs.go == 'true' }}
+        env:
+          # A missing client must fail the job, not skip the backup tests.
+          DESKFORGE_REQUIRE_DATABASE_CLIENTS: "1"
         run: bash ../tests/protocol-credential-upgrade.sh
       - run: go vet ./...
         id: go-vet
@@ -345,6 +356,8 @@ jobs:
           base="$RUNNER_TEMP/admin-ui-base"
           git worktree add --detach "$base" HEAD^1
           (
+            cd "$base/packages/api-client"
+            bun install --frozen-lockfile --ignore-scripts
             cd "$base/admin-ui"
             bun install --lockfile-only --ignore-scripts
             bun install --frozen-lockfile --ignore-scripts

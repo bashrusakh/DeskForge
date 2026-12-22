@@ -83,6 +83,11 @@ components:
       required:
         - ids
       type: object
+    admin.BackupPasswordForm:
+      properties:
+        password:
+          type: string
+      type: object
     admin.BatchCreateFromPeersForm:
       properties:
         collection_id:
@@ -3747,6 +3752,119 @@ paths:
         - token: []
       tags:
         - ""
+  /admin/backup:
+    get:
+      description: Admin-only and requires backup.enabled plus a recent full login. The stream is a ZIP containing the environment, configuration, consistent database snapshots, server keys, data volumes and deployment files, with manifest.json written last. Treat the response as a secret.
+      operationId: AdminBackupDownload
+      responses:
+        "200":
+          content:
+            application/zip:
+              schema:
+                format: binary
+                type: string
+          description: Backup ZIP archive
+          headers:
+            Content-Disposition:
+              description: Attachment filename
+              schema:
+                type: string
+            X-DeskForge-Backup-Encrypted:
+              description: "false"
+              schema:
+                type: string
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Administrator privilege or a recent full login is required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Backup export is disabled
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Another export is in progress
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Backup export is unavailable or failed
+      security:
+        - token: []
+      summary: Download a server backup archive
+      tags:
+        - ADMIN
+    post:
+      description: Admin-only and requires backup.enabled plus a recent full login. A non-empty password (at least 12 characters and at most 1024 bytes of UTF-8) encrypts the whole ZIP stream with age scrypt; an empty password returns the plain ZIP. The password is never logged, stored or echoed. Treat the response as a secret.
+      operationId: AdminBackupDownloadEncrypted
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/admin.BackupPasswordForm'
+        description: Optional encryption password
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                format: binary
+                type: string
+          description: Backup ZIP or age-encrypted archive
+          headers:
+            Content-Disposition:
+              description: Attachment filename
+              schema:
+                type: string
+            X-DeskForge-Backup-Encrypted:
+              description: true when the stream is age-encrypted
+              schema:
+                type: string
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Invalid request body or password bounds
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Administrator privilege or a recent full login is required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Backup export is disabled
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Another export is in progress
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Backup export is unavailable or failed
+      security:
+        - token: []
+      summary: Download a server backup archive, optionally encrypted
+      tags:
+        - ADMIN
   /admin/captcha:
     get:
       description: Public pre-authentication route; a challenge is returned only when the client IP requires CAPTCHA verification.
