@@ -135,23 +135,30 @@ onBeforeUnmount(() => {
           :type="panMode ? 'primary' : undefined" :aria-pressed="!!panMode"
           :aria-label="t('PanViewport')" @click="emit('toggle-pan')" />
       </el-tooltip>
-      <el-tooltip :teleported="false" :content="t('Settings')" placement="bottom">
-        <el-button
-          size="small"
-          circle
-          :icon="Setting"
-          :aria-label="t('Settings')"
-          @click="settingsOpen = true"
-        />
-      </el-tooltip>
     </div>
 
     <div class="toolbar__spacer"></div>
+
+    <el-tooltip :teleported="false" :content="t('MoreActions')" placement="bottom">
+      <el-button
+        ref="moreButton"
+        class="toolbar__more"
+        size="small"
+        circle
+        :icon="MoreFilled"
+        :aria-label="t('MoreActions')"
+        :aria-expanded="overflowOpen"
+        aria-controls="toolbar-secondary"
+        @click="overflowOpen = !overflowOpen"
+      />
+    </el-tooltip>
 
     <div
       id="toolbar-secondary"
       class="toolbar__group toolbar__group--secondary"
       :class="{ 'toolbar__group--open': overflowOpen }"
+      role="group"
+      :aria-label="t('MoreActions')"
     >
       <el-tooltip :teleported="false" :content="t('Reconnect')" placement="bottom">
         <el-button
@@ -216,6 +223,15 @@ onBeforeUnmount(() => {
         <el-option :label="t('QualitySmooth')" value="smooth" />
         <el-option :label="t('QualityBest')" value="best" />
       </el-select>
+      <el-tooltip :teleported="false" :content="t('Settings')" placement="bottom">
+        <el-button
+          size="small"
+          circle
+          :icon="Setting"
+          :aria-label="t('Settings')"
+          @click="settingsOpen = true"
+        />
+      </el-tooltip>
       <el-tooltip :teleported="false" :content="t('LockRemoteScreen')" placement="bottom">
         <el-button
           size="small"
@@ -261,20 +277,6 @@ onBeforeUnmount(() => {
         />
       </el-tooltip>
     </div>
-
-    <el-tooltip :teleported="false" :content="t('MoreActions')" placement="bottom">
-      <el-button
-        ref="moreButton"
-        class="toolbar__more"
-        size="small"
-        circle
-        :icon="MoreFilled"
-        :aria-label="t('MoreActions')"
-        :aria-expanded="overflowOpen"
-        aria-controls="toolbar-secondary"
-        @click="overflowOpen = !overflowOpen"
-      />
-    </el-tooltip>
 
     <ChatDrawer v-model="chatOpen" :close-on-escape="!fullscreen" />
     <SettingsDrawer v-model="settingsOpen" :close-on-escape="!fullscreen" />

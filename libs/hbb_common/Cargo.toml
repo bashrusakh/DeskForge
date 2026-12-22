@@ -77,7 +77,7 @@ libloading = "0.8"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 mac_address = "1.1"
 default_net = { git = "https://github.com/rustdesk-org/default_net", rev = "78f8f70cd85151a3a2c4a3230d80d5272703c02e" }
-machine-uid = { git = "https://github.com/rustdesk-org/machine-uid", rev = "381ff579c1dc3a6c54db9dfec47c44bcb0246542" }
+machine-uid = "0.6.0"
 
 [build-dependencies]
 protobuf-codegen = { version = "3.7" }

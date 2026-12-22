@@ -546,6 +546,72 @@ func TestAuditConnCloseAndUpdateAmbiguousIs409(t *testing.T) {
 	}
 }
 
+// A stock RustDesk 1.5.5 client posts "new" on connection open before login is
+// parsed, so that event carries session_id 0 and is stored with an empty
+// session id. The post-login update and later close carry the client's
+// non-zero session id and must correlate to that same open row.
+func TestAuditConnStockClientSessionFlow(t *testing.T) {
+	db, lookup := setupAuditController(t)
+	registration := service.PeerRegistration{Guid: claimGuid(0x48), Id: "100", Uuid: claimHexUuid(1)}
+	lookup.registrations["100"] = registration
+	uuid := claimBase64Uuid(1)
+
+	recorder := callPeerClaimHandler(t, (&Audit{}).AuditConn, auditJSON(t, map[string]any{
+		"action": "new", "conn_id": 7, "id": "100", "uuid": uuid,
+		"ip": "192.0.2.9", "session_id": 0, "nonce": "open-nonce",
+	}))
+	assertAuditEmptyBody(t, recorder)
+
+	var row model.AuditConn
+	if err := db.First(&row).Error; err != nil {
+		t.Fatalf("load new row: %v", err)
+	}
+	if row.CloseTime != 0 || row.SessionId != "" {
+		t.Fatalf("new row = %+v, want an open row with an empty session id", row)
+	}
+
+	recorder = callPeerClaimHandler(t, (&Audit{}).AuditConn, auditJSON(t, map[string]any{
+		"conn_id": 7, "id": "100", "uuid": uuid, "session_id": 12345,
+		"peer": []string{"client-id", "client name"}, "type": 2,
+	}))
+	assertAuditEmptyBody(t, recorder)
+
+	if err := db.First(&row, row.Id).Error; err != nil {
+		t.Fatalf("reload updated row: %v", err)
+	}
+	if row.SessionId != "12345" || row.FromPeer != "client-id" ||
+		row.FromName != "client name" || row.Type != 2 || row.CloseTime != 0 {
+		t.Fatalf("updated row = %+v, want session, peer, type and still open", row)
+	}
+
+	recorder = callPeerClaimHandler(t, (&Audit{}).AuditConn, auditJSON(t, map[string]any{
+		"action": "close", "conn_id": 7, "id": "100", "uuid": uuid,
+		"session_id": 12345,
+	}))
+	assertAuditEmptyBody(t, recorder)
+
+	if err := db.First(&row, row.Id).Error; err != nil {
+		t.Fatalf("reload closed row: %v", err)
+	}
+	if row.CloseTime == 0 || row.SessionId != "12345" || row.FromPeer != "client-id" ||
+		row.FromName != "client name" || row.Type != 2 {
+		t.Fatalf("closed row = %+v, want the close time and preserved fields", row)
+	}
+
+	history, err := service.AllService.AuditService.AuditConnListChecked(1, 10, nil)
+	if err != nil {
+		t.Fatalf("load admin audit history: %v", err)
+	}
+	if history.Total != 1 || len(history.AuditConns) != 1 {
+		t.Fatalf("history = %+v, want the one connection row", history)
+	}
+	listed := history.AuditConns[0]
+	if listed.SessionId != "12345" || listed.FromPeer != "client-id" ||
+		listed.FromName != "client name" || listed.Type != 2 || listed.CloseTime == 0 {
+		t.Fatalf("history row = %+v, want session, peer, type and close time", listed)
+	}
+}
+
 func TestAuditConnStoreFailureIs500(t *testing.T) {
 	db, lookup := setupAuditController(t)
 	lookup.registrations["100"] = service.PeerRegistration{

@@ -14,7 +14,7 @@ test.after(removeConnectionBundle)
 // Start a connection and stop while the rendezvous response is pending.
 async function rendezvousPending(t) {
   const { c, events } = setup(t)
-  const done = c.start('peer')
+  const done = c.start()
   await waitFor(() => FakeWebSocket.instances.length === 1, 'rendezvous socket')
   const raw = FakeWebSocket.instances[0]
   raw.open()

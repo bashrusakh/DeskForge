@@ -1623,6 +1623,19 @@ impl RendezvousServer {
                     return true;
                 }
                 Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
+                    // The uuid is HBBR's pairing key and its grant grammar is
+                    // the accepted domain, so a value HBBR could never pair is
+                    // dropped before anything is recorded or forwarded.
+                    if !rf.uuid.is_empty()
+                        && crate::command_line::parse_relay_uuid(&rf.uuid).is_err()
+                    {
+                        log::warn!(
+                            "Relay request from {} dropped: invalid relay uuid ({} bytes)",
+                            addr,
+                            rf.uuid.len()
+                        );
+                        return false;
+                    }
                     // there maybe several attempt, so sink can be none
                     // The peer's answer is addressed back here: index the route.
                     if let Some(tx) = ws_tx {
@@ -7812,6 +7825,36 @@ mod tests {
             panic!("unexpected relay response");
         };
         assert_eq!(rr.refuse_reason, "Connection not permitted");
+        assert!(ts.rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn invalid_relay_uuid_is_dropped_before_forwarding() {
+        let mut ts = test_server_policy().await;
+        let target: SocketAddr = "127.0.0.42:5000".parse().unwrap();
+        let controller: SocketAddr = "127.0.0.43:5000".parse().unwrap();
+        online_peer(&mut ts, "123456789", target).await;
+        // A space can never appear in a relay grant: HBBR could never pair it.
+        let uuid = format!("bad uuid {}", uuid::Uuid::new_v4());
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            id: "123456789".to_owned(),
+            uuid,
+            ..Default::default()
+        });
+        let bytes = msg.write_to_bytes().unwrap();
+        assert!(
+            !ts.server
+                .handle_tcp(
+                    &bytes,
+                    &mut None,
+                    &mut KxState::default(),
+                    controller,
+                    "",
+                    None
+                )
+                .await
+        );
         assert!(ts.rx.try_recv().is_err());
     }
 

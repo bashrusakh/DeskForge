@@ -150,6 +150,9 @@ If native transfer or drawing fails, browser ImageBitmap conversion is
 attempted before readback of actual I420 frames; unsupported readback
 formats follow the existing codec failure/recovery policy. I420 is not
 requested as a conversion target from arbitrary decoded formats.
+Decoded results are presented on the main thread at most once per animation
+frame, newest wins: a superseded result is released and still answered to the
+worker, adding at most one refresh of latency.
 Native/2D and legacy WebGL rendering use separate canvas contexts, with only
 the last successfully drawn surface visible. The WebGL path retains direct
 YUV rendering without an additional canvas-to-canvas copy.
