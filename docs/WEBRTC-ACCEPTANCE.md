@@ -9,15 +9,15 @@ with unchanged RustDesk clients** - that is a live-peer result.
 Transport behavior is documented in the
 [web client README](../web-client-ui/README.md#transport-selection) and the
 deployment settings in [Deployment](DEPLOYMENT.md#web-client). This page owns
-the acceptance evidence and the enable/rollback decision.
+the acceptance evidence and the rollout/rollback record.
 
 ## Controls
 
 | Control | Where it lives | Default | Effect |
 | --- | --- | --- | --- |
-| Direct attempt | web client code | automatic | Runs when the browser exposes `RTCPeerConnection` and rendezvous signaling is `wss://`. There is no separate WebRTC toggle. |
-| `STUN` | HBBS environment or CLI ([STUN responder](DEPLOYMENT.md#stun-responder), `.env`) | off | Answers STUN on the HBBS UDP port, so browsers gather server-reflexive candidates. |
-| `ALWAYS_USE_RELAY` | HBBS environment or CLI (`.env`) | off | Suppresses the WebRTC offer and forces the relay path: the policy and rollback switch. |
+| Direct attempt | web client code | automatic | Active by default when the browser exposes `RTCPeerConnection` and rendezvous signaling is `wss://`. There is no separate WebRTC toggle. |
+| `STUN` | HBBS environment or CLI ([STUN responder](DEPLOYMENT.md#stun-responder), `.env`) | off | Answers STUN on the HBBS UDP port so browsers gather server-reflexive candidates for NAT traversal; it does not enable or disable direct attempts. |
+| `ALWAYS_USE_RELAY` | HBBS environment or CLI (`.env`) | off | Suppresses the WebRTC offer and forces the relay path: the relay-only kill switch and rollback control. |
 | Web client | Server settings → General; fallback `RUSTDESK_API_APP_WEB_CLIENT` | on | Serves the browser client at `/webclient/`. |
 | WS gateway marker | Same-origin gateway (`window.deskforgeWsProxy`) | n/a | Behind it the client configures no STUN server, because the gateway exposes no UDP path. |
 
@@ -246,9 +246,11 @@ For each row attach to the issue or PR:
 
 ## Rollout checklist
 
-Do not declare WebRTC interoperability accepted, or enable direct connectivity
-in a production deployment, until every item is evidenced on the candidate
-commit:
+Direct attempts are active by default when signaling is available, so this
+checklist is an evidence gate for declaring interoperability accepted or
+production-validated, not an enable switch. Do not make that claim until every
+item is evidenced on the candidate commit; use `ALWAYS_USE_RELAY=Y` if a
+deployment must stay relay-only while evidence is pending:
 
 - [ ] all automated rows (`AUTO-*`) PASS in CI, and the uploaded artifact has
       no `FAIL` or `BLOCKED` row;
@@ -261,13 +263,19 @@ commit:
 - [ ] LIVE-15 performance evidence published in the PR;
 - [ ] every untested environment is reported as untested in the PR.
 
-### Enabling direct in a deployment
+### Direct connectivity and STUN in a deployment
 
-1. Confirm the deployment serves the web client over HTTPS/WSS.
-2. Set `STUN=Y` in the HBBS environment (`.env`) and recreate the containers
-   (`docker compose up -d`); confirm `STUN=Y` in the HBBS startup log.
-3. Connect from the browser and confirm a `direct (...)` route line.
-4. If the network has no UDP path, direct cannot succeed; the relay fallback
+1. Confirm the deployment serves the web client over HTTPS/WSS. Direct attempts
+   run by default when signaling is available; no separate WebRTC toggle is
+   needed.
+2. Optionally set `STUN=Y` in the HBBS environment (`.env`) and recreate the
+   containers (`docker compose up -d`); confirm `STUN=Y` in the HBBS startup
+   log. STUN only adds server-reflexive candidates for NAT traversal: host
+   candidates can still connect directly on a LAN without it, and the bundled
+   same-origin WS gateway configures no STUN server.
+3. Connect from the browser and confirm a `direct (...)` route line for a
+   verified direct path.
+4. If the network has no UDP path, direct cannot verify; the WSS relay fallback
    stays in place and the acceptance rows for that environment are reported as
    such.
 
@@ -280,7 +288,7 @@ commit:
    `[DeskForge] transport route: relay` line in the browser.
 3. `STUN=N` additionally removes server-reflexive candidates, but host
    candidates can still connect directly on a LAN; `ALWAYS_USE_RELAY` is the
-   complete relay-only switch.
+   complete relay-only kill switch.
 4. To revert the browser bundle itself, redeploy the previous image tag.
 
 ## What still requires live clients

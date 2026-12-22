@@ -11,7 +11,11 @@ Follow [PROJECT_RULES.md](rules/PROJECT_RULES.md) for all contributions and [CON
 - configuration and settings UI development → [CONFIGURATION_RULES.md](rules/CONFIGURATION_RULES.md)
 - env-var table → [`.env.example`](.env.example); env semantics → [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 - monorepo layout → [AGENTS.md](AGENTS.md)
+- architecture and runtime flows → [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- database support and verification coverage → [docs/DATABASE-SUPPORT.md](docs/DATABASE-SUPPORT.md)
+- licensing/resource-governance acceptance → [docs/LICENSING-ACCEPTANCE.md](docs/LICENSING-ACCEPTANCE.md); WebRTC acceptance → [docs/WEBRTC-ACCEPTANCE.md](docs/WEBRTC-ACCEPTANCE.md)
 - schema/migration and dispatch contract → [API README](api/README.md); client builds → [Client Builder](github-build/README.md)
+- OpenAPI contract and generated typed clients → [API README](api/README.md#interactive-api-documentation), [`packages/api-client`](packages/api-client/README.md)
 - client ref and release lifecycle → [Client workflow lifecycle](docs/CLIENT-WORKFLOWS.md)
 - fork maintenance → [docs/FORKS-AND-PINS.md](docs/FORKS-AND-PINS.md); pin and patch record → [`libs/hbb_common/UPSTREAM.md`](libs/hbb_common/UPSTREAM.md)
 
@@ -52,7 +56,7 @@ JavaScript-based Actions on their bundled Node.js, the reusable workflows this r
 (`bashrusakh/.github`: compliance, triage) run Node-based tooling, the pinned
 Renovate config validator is a Node-based container, and Playwright, used by the browser acceptance
 tests, bundles its own Node.js driver. Working directories: repository root for Compose, `server/`,
-`api/`, and `admin-ui/`.
+`api/`, `admin-ui/`, `web-client-ui/` and `packages/api-client/`.
 
 ## Dev Commands
 
@@ -91,6 +95,19 @@ For component-specific development and tests:
 - [Go API](api/README.md#build-and-test)
 - [Admin UI](admin-ui/README.md#development)
 - [Web Client UI](web-client-ui/README.md#development)
+- [Shared API client](packages/api-client/README.md#regeneration)
+
+After changing controllers or Swagger annotations, regenerate the OpenAPI
+documents and the shared typed clients from the repository root:
+
+```bash
+(cd api && go run ./cmd/openapigen)
+(cd packages/api-client && bun install --frozen-lockfile --ignore-scripts && bun run generate)
+(cd packages/api-client && bun run check)
+```
+
+See [Interactive API documentation](api/README.md#interactive-api-documentation)
+and [API client regeneration](packages/api-client/README.md#regeneration).
 
 ## CI build order and cache
 

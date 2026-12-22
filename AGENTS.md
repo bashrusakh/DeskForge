@@ -20,7 +20,7 @@ The API serves the compiled admin UI at `/admin/` and the optional web client at
 authenticated-user and privileged admin routes. Check each route's actual middleware.
 Go and Rust share the JWT contract and server public key file.
 
-`github-build/` contains documentation only; the `rdgen-data` volume holds client build output.
+`github-build/` contains documentation only; client-build artifacts and update payloads live in the configured artifact store (local `rdgen-data` by default or S3; see [Artifact storage](docs/DEPLOYMENT.md#artifact-storage)).
 
 ## Working rules
 
@@ -30,8 +30,12 @@ Go and Rust share the JWT contract and server public key file.
 - Read and follow [UI_COMPONENT_RULES.md](rules/UI_COMPONENT_RULES.md) for all changes affecting Admin UI components (mandatory).
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for development commands and contribution rules.
 - Read [Deployment](docs/DEPLOYMENT.md) for environment and runtime behavior.
+- Read [Architecture](docs/ARCHITECTURE.md), [Database support](docs/DATABASE-SUPPORT.md),
+  and the [Licensing](docs/LICENSING-ACCEPTANCE.md) and
+  [WebRTC](docs/WEBRTC-ACCEPTANCE.md) acceptance records when working in those areas.
 - Read [Client Builder](github-build/README.md) for the active build flow;
-  [API README](api/README.md) for its API/security contract.
+  [API README](api/README.md) for its API/security contract;
+  [API client](packages/api-client/README.md) for generated typed clients.
 - Read [Maintaining the forks](docs/FORKS-AND-PINS.md) and
   [the library patch record](libs/hbb_common/UPSTREAM.md) before changing fork or pin behavior.
 - Follow the [browser protocol update policy](docs/FORKS-AND-PINS.md#updating-the-browser-protocol)
@@ -42,6 +46,12 @@ Go and Rust share the JWT contract and server public key file.
 - Keep Rust clippy-clean; use `?` instead of production `unwrap()`.
 - Use Vue Composition API, Pinia and Element Plus.
 - Check native client and admin UI compatibility when changing API routes.
+- When controllers or Swagger annotations change, regenerate the OpenAPI documents
+  (`cd api && go run ./cmd/openapigen`) and typed clients
+  (`cd packages/api-client && bun install --frozen-lockfile --ignore-scripts && bun run generate`),
+  then verify with `bun run check` in `packages/api-client`; see the
+  [API README](api/README.md#interactive-api-documentation) and
+  [API client README](packages/api-client/README.md#regeneration).
 - Check migrations on supported database engines when changing schema; report untested engines.
 - Check Go/Rust token compatibility when changing JWT; run the UI build for UI changes.
 - For Docker changes, verify supervised services start and become healthy.

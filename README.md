@@ -128,7 +128,7 @@ To update either deployment, rerun the standard installer without `--domain`; ex
 ## 🔄 Updating an existing installation
 
 > [!IMPORTANT]
-> Before updating, back up your Compose configuration, `.env`, native server keypair, application data, uploads, build artifacts and any external database. Keep your original JWT and secret-encryption keys.
+> Before updating, back up your Compose configuration, `.env`, native server keypair, application data, uploads, build artifacts and any external database. Keep your original JWT and secret-encryption keys. The server backup archive covers local `/rdgen-data` only; if artifact storage uses S3 or a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT`, back up that store and its client update payloads separately (see [artifact storage](docs/DEPLOYMENT.md#artifact-storage)).
 
 For an existing standard deployment using the stable channel, run from its current Compose directory:
 
@@ -150,8 +150,13 @@ For standalone installations, retain your existing `compose.standalone.yaml` and
 | :--- | :--- |
 | 🚀 [Getting started](#-quick-start) | Install and configure DeskForge |
 | 🛠️ [Deployment guide](docs/DEPLOYMENT.md) | Networking, security, upgrades and backups |
+| 🏗️ [Architecture](docs/ARCHITECTURE.md) | Components, Go/Rust contracts and runtime flows |
+| 🗄️ [Database support](docs/DATABASE-SUPPORT.md) | Supported engines and verification coverage |
+| 📜 [Licensing acceptance](docs/LICENSING-ACCEPTANCE.md) | Licensing and resource-governance verification status |
+| 🌐 [WebRTC acceptance](docs/WEBRTC-ACCEPTANCE.md) | Browser direct transport acceptance and rollout |
 | 🧩 [Client Builder](github-build/README.md) | Configure and build branded clients |
 | 📖 [API documentation](api/README.md) | Integrations and technical contracts |
+| 🧱 [API client](packages/api-client/README.md) | Generated OpenAPI types and shared client runtime |
 | 💬 [Report an issue](https://github.com/bashrusakh/DeskForge/issues) | Feedback and bug reports |
 
 ## 🤝 Contributing
@@ -162,14 +167,14 @@ See [PROJECT_RULES.md](rules/PROJECT_RULES.md) for project principles, [CONFIGUR
 
 DeskForge builds on [RustDesk Server](https://github.com/rustdesk/rustdesk-server) (AGPL-3.0), [rustdesk-api](https://github.com/lejianwen/rustdesk-api) and [rustdesk-api-web](https://github.com/lejianwen/rustdesk-api-web) (MIT). Thank you to their maintainers and contributors.
 
+## License
+
+The covered DeskForge distribution is licensed under [AGPL-3.0](LICENSE). Bundled and derived components retain their respective licenses; see [NOTICE](NOTICE) for the recorded third-party notices.
+
 ---
 
 <div align="center">
 
 **Self-hosted. Open source. Built for control.**
-
-[AGPL-3.0](LICENSE) for the covered DeskForge distribution · [Third-party notices](NOTICE)
-
-<sub>Bundled and derived components retain their respective licenses.</sub>
 
 </div>
