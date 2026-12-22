@@ -4073,7 +4073,7 @@ def verify_message_box_localization(browser):
         title_input = editor.locator('input[id="product-admin.title"]')
         expect(title_input).to_be_visible()
 
-        page.locator(".setting .menu-item .el-icon").first.click()
+        page.locator(".setting .el-dropdown .title .el-icon.el-tooltip__trigger").click()
         language_items = page.locator(".el-dropdown-menu:visible .el-dropdown-menu__item")
         expect(language_items.filter(has_text="Русский")).to_be_visible()
         language_items.filter(has_text="Русский").click()
@@ -4091,7 +4091,7 @@ def verify_message_box_localization(browser):
         box.get_by_role("button", name=translate(catalog_ru, "Cancel"), exact=True).click()
         expect(box).not_to_be_visible()
 
-        page.locator(".setting .menu-item .el-icon").first.click()
+        page.locator(".setting .el-dropdown .title .el-icon.el-tooltip__trigger").click()
         language_items = page.locator(".el-dropdown-menu:visible .el-dropdown-menu__item")
         expect(language_items.filter(has_text="中文")).to_be_visible()
         language_items.filter(has_text="中文").click()
