@@ -87,7 +87,7 @@ SETUP = """async ({lang, software}) => {
     current_display: 0, username: 'operator', hostname: 'fixture', platform: 'Linux'
   });
   store.showQualityMonitor = true;
-  store.qualityStatus = {codec:'vp9', decodedFps:60, presentedFps:55, videoKbps:4200, delayMs:20, targetKbps:5000};
+  store.qualityStatus = {codec:'vp9', decodedFps:60, presentedFps:55, maxDecodeQueueSize:12, droppedFrames:0, videoKbps:4200, delayMs:20, targetKbps:5000};
   putCursor({id:'18446744073709551615', hotx:0, hoty:0, width:8, height:8, colors:new Uint8Array(8*8*4).fill(255)});
   store.settings['show-remote-cursor'] = true;
   store.cursor = {id:'18446744073709551615', x:420, y:380, version:1};

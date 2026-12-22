@@ -5,8 +5,8 @@ import { useI18n } from '../i18n'
 const store = useSessionStore()
 const { t } = useI18n()
 
-function metric(value: number | null | undefined, unit: string): string {
-  return value == null ? '—' : `${value} ${unit}`
+function metric(value: number | null | undefined, unit = ''): string {
+  return value == null ? '—' : unit ? `${value} ${unit}` : `${value}`
 }
 </script>
 
@@ -20,6 +20,10 @@ function metric(value: number | null | undefined, unit: string): string {
       <dd>{{ metric(store.qualityStatus?.decodedFps, 'fps') }}</dd>
       <dt>{{ t('PresentedFps') }}</dt>
       <dd>{{ metric(store.qualityStatus?.presentedFps, 'fps') }}</dd>
+      <dt>{{ t('MaxDecodeQueue') }}</dt>
+      <dd>{{ metric(store.qualityStatus?.maxDecodeQueueSize) }}</dd>
+      <dt>{{ t('DroppedFrames') }}</dt>
+      <dd>{{ metric(store.qualityStatus?.droppedFrames) }}</dd>
       <dt>{{ t('VideoBitrate') }}</dt>
       <dd>{{ metric(store.qualityStatus?.videoKbps, 'kbps') }}</dd>
       <dt>{{ t('NetworkDelay') }}</dt>

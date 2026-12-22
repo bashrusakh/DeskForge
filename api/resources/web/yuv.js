@@ -63,12 +63,17 @@ var droppedBeforeReady = false;
 var legacyFrame;
 var legacyScheduled = false;
 
-function convert(frame) {
+function convertToRgba(frame) {
   var out = I420ToARGB(frame);
   if (!out && !droppedBeforeReady) {
     droppedBeforeReady = true;
     console.warn('yuv: dropped frame before wasm init');
   }
+  return out;
+}
+
+function convert(frame) {
+  var out = convertToRgba(frame);
   // Version 2 uses one completion per request, including early drops.
   // Keep the older tagged and raw protocols for already-loaded clients.
   if (frame.presentationVersion === 2) {
@@ -81,7 +86,57 @@ function convert(frame) {
   }
 }
 
+// Version 3 transfers an ImageBitmap when available and otherwise falls back
+// to the version 2 RGBA pixel reply.
+function convertBitmap(frame) {
+  var out = convertToRgba(frame);
+  var generation = frame.presentationGeneration;
+  if (!out) {
+    self.postMessage({ generation: generation, pixels: null });
+    return;
+  }
+  function postPixels() {
+    self.postMessage({ generation: generation, pixels: out }, [out.buffer]);
+  }
+  if (typeof ImageData !== 'function' || typeof createImageBitmap !== 'function') {
+    postPixels();
+    return;
+  }
+  var imageData;
+  try {
+    imageData = new ImageData(
+      new Uint8ClampedArray(out.buffer, out.byteOffset, out.length),
+      frame.format.width, frame.format.height);
+  } catch (e) {
+    postPixels();
+    return;
+  }
+  var pending;
+  try {
+    pending = createImageBitmap(imageData);
+  } catch (e) {
+    postPixels();
+    return;
+  }
+  Promise.resolve(pending).then(function (bitmap) {
+    if (!bitmap) {
+      postPixels();
+      return;
+    }
+    try {
+      self.postMessage({ generation: generation, bitmap: bitmap }, [bitmap]);
+    } catch (e) {
+      try { bitmap.close(); } catch (e) {}
+      postPixels();
+    }
+  }, postPixels);
+}
+
 self.addEventListener('message', (e) => {
+  if (e.data.presentationVersion === 3) {
+    convertBitmap(e.data);
+    return;
+  }
   if (e.data.presentationVersion === 2) {
     convert(e.data);
     return;

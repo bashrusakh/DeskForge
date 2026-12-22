@@ -95,6 +95,8 @@
   "IncomingCodec": { "One": "接收编解码器" },
   "DecodedFps": { "One": "解码帧率" },
   "PresentedFps": { "One": "呈现帧率" },
+  "MaxDecodeQueue": { "One": "解码队列峰值" },
+  "DroppedFrames": { "One": "已丢弃帧" },
   "VideoBitrate": { "One": "视频比特率" },
   "NetworkDelay": { "One": "网络延迟" },
   "TargetBitrate": { "One": "目标比特率" },

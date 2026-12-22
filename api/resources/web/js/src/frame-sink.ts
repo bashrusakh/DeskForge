@@ -156,21 +156,31 @@ export class CanvasFrameSink implements FrameSink {
 
   private startYuvWorker(): void {
     const url = webAssetUrl("yuv.js");
-    url.searchParams.set("presentation", "2");
+    url.searchParams.set("presentation", "3");
     const worker = new Worker(url);
     this.worker = worker;
     worker.onmessage = (e: MessageEvent) => {
-      if (this.worker !== worker) return;
+      const data = e.data;
+      const bitmap = data?.bitmap as ImageBitmap | null | undefined;
+      if (this.worker !== worker) {
+        bitmap?.close();
+        return;
+      }
       const format = this.inFlight;
       this.inFlight = undefined;
       try {
-        if (format && e.data?.generation === this.generation && e.data.pixels) {
-          this.drawRgba(e.data.pixels as Uint8Array, format);
+        if (format && data?.generation === this.generation) {
+          if (bitmap) this.drawBitmap(bitmap, format);
+          else if (data.pixels) this.drawRgba(data.pixels as Uint8Array, format);
         }
       } finally {
-        const next = this.pending;
-        this.pending = undefined;
-        if (next) this.submit(next);
+        try {
+          bitmap?.close();
+        } finally {
+          const next = this.pending;
+          this.pending = undefined;
+          if (next) this.submit(next);
+        }
       }
     };
     worker.onerror = () => {
@@ -182,11 +192,26 @@ export class CanvasFrameSink implements FrameSink {
     if (!this.worker) return;
     this.inFlight = { ...frame.format };
     try {
-      this.worker.postMessage({ ...frame, presentationGeneration: this.generation, presentationVersion: 2 });
+      this.worker.postMessage({ ...frame, presentationGeneration: this.generation, presentationVersion: 3 });
     } catch (e) {
       this.inFlight = undefined;
       throw e;
     }
+  }
+
+  // The caller owns and closes the worker's ImageBitmap after this call.
+  private drawBitmap(bitmap: ImageBitmap, format: YuvFormat): void {
+    if (!this.ctx) return;
+    const { width, height, cropLeft, cropTop, cropWidth, cropHeight, displayWidth, displayHeight } = format;
+    if (bitmap.width !== width || bitmap.height !== height) return;
+    this.size(displayWidth, displayHeight);
+    if (!cropLeft && !cropTop && cropWidth === width && cropHeight === height &&
+        displayWidth === width && displayHeight === height) {
+      this.ctx.drawImage(bitmap, 0, 0, displayWidth, displayHeight);
+    } else {
+      this.ctx.drawImage(bitmap, cropLeft, cropTop, cropWidth, cropHeight, 0, 0, displayWidth, displayHeight);
+    }
+    this.didPresent(displayWidth, displayHeight, "2d");
   }
 
   private drawRgba(data: Uint8Array, format: YuvFormat): void {
