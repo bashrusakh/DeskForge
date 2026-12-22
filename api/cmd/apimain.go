@@ -27,6 +27,16 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 311 adds indexes only, with no data transform: login-log
+// list/range and retention lookups, created_at indexes on audit_conns,
+// audit_files and server_cmd_audits, the audit_conns open-report match
+// (registration_guid, conn_id, close_time), user_tokens.expired_at and
+// mfa_challenges.expires_at cleanup, address-book collection-rule ACL/list
+// lookups, and low-churn peer assignment and last-online lookups. Model tags
+// declare the non-created_at indexes; ensureHotPathIndexes creates the
+// indexes on embedded TimeModel.CreatedAt idempotently after AutoMigrate.
+// Existing rows are unchanged.
+//
 // DatabaseVersion 310 adds SoftwareRelease, the administrator-approved client
 // version advertised per (channel, platform) with its immutable approval
 // snapshot. It is a new-table addition only with no data transform: an
@@ -195,7 +205,8 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 310
+	DatabaseVersion                         = 311
+	hotPathIndexesMigrationVersion          = 311
 	roleMigrationVersion                    = 309
 	addressBookPeerIdentityVersion          = 308
 	customPresetUniqueIndexMigrationVersion = 283
@@ -1069,6 +1080,40 @@ func dedupeAddressBookPeers(db *gorm.DB, version uint) error {
 	return nil
 }
 
+type migrationIndex struct {
+	name      string
+	model     any
+	statement string
+}
+
+var hotPathIndexes = []migrationIndex{
+	{"idx_login_logs_created_at", &model.LoginLog{}, "CREATE INDEX idx_login_logs_created_at ON login_logs (created_at)"},
+	{"idx_login_logs_deleted_created_at", &model.LoginLog{}, "CREATE INDEX idx_login_logs_deleted_created_at ON login_logs (is_deleted, created_at)"},
+	{"idx_login_logs_user_deleted_created_at", &model.LoginLog{}, "CREATE INDEX idx_login_logs_user_deleted_created_at ON login_logs (user_id, is_deleted, created_at)"},
+	{"idx_audit_conns_created_at", &model.AuditConn{}, "CREATE INDEX idx_audit_conns_created_at ON audit_conns (created_at)"},
+	{"idx_audit_files_created_at", &model.AuditFile{}, "CREATE INDEX idx_audit_files_created_at ON audit_files (created_at)"},
+	{"idx_server_cmd_audits_created_at", &model.ServerCmdAudit{}, "CREATE INDEX idx_server_cmd_audits_created_at ON server_cmd_audits (created_at)"},
+}
+
+// ensureHotPathIndexes adds the schema-311 indexes that reference the embedded
+// TimeModel.CreatedAt column, which model tags cannot target per table. Each
+// index is guarded by HasIndex, so retries and fresh/upgraded installs stay
+// idempotent; the target-version gate keeps older migrations unchanged.
+func ensureHotPathIndexes(db *gorm.DB, version uint) error {
+	if version < hotPathIndexesMigrationVersion {
+		return nil
+	}
+	for _, index := range hotPathIndexes {
+		if db.Migrator().HasIndex(index.model, index.name) {
+			continue
+		}
+		if err := db.Exec(index.statement).Error; err != nil {
+			return fmt.Errorf("create index %s: %w", index.name, err)
+		}
+	}
+	return nil
+}
+
 func Migrate(version uint) error {
 	global.Logger.Info(fmt.Sprint("Migrating....", version))
 	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
@@ -1109,6 +1154,9 @@ func Migrate(version uint) error {
 			&model.License{},
 			&model.LicenseActivation{},
 		); err != nil {
+			return err
+		}
+		if err := ensureHotPathIndexes(db, version); err != nil {
 			return err
 		}
 		return preparePeerProjectionMigration(db, version)

@@ -42,6 +42,11 @@ All three GORM backends are supported and were exercised at runtime.
   Schema 293 widens protocol credential columns before the separate startup
   data migration; schema 292 drops the retired Builder configuration column if present; see
   [API secrets and schema](../api/README.md#secrets-and-schema).
+- Schema 311 adds indexes only, with no data transform. Model-tagged indexes are
+  created by `AutoMigrate`; indexes on embedded `created_at` columns are added
+  by an idempotent version-gated helper after it. Fresh and 310-to-311
+  migrations are covered on SQLite; MySQL/PostgreSQL index-migration subtests
+  are DSN-gated (`DESKFORGE_TEST_MYSQL_DSN` / `DESKFORGE_TEST_POSTGRES_DSN`).
 - MySQL only: if the target database does not exist, startup recognizes the
   missing-database error, opens a temporary connection without a database
   using the same TLS and timeout settings, runs

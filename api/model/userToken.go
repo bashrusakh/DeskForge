@@ -6,7 +6,7 @@ type UserToken struct {
 	DeviceUuid string `json:"device_uuid" gorm:"default:'';omitempty;"`
 	DeviceId   string `json:"device_id" gorm:"default:'';omitempty;"`
 	Token      string `json:"-" gorm:"default:'';not null;index"`
-	ExpiredAt  int64  `json:"expired_at" gorm:"default:0;not null;"`
+	ExpiredAt  int64  `json:"expired_at" gorm:"default:0;not null;index:idx_user_tokens_expired_at"`
 	// Absolute full login instant; refreshes must not change it.
 	AuthenticatedAt int64 `json:"-" gorm:"default:0;not null"`
 	TimeModel
