@@ -43,10 +43,6 @@ func (g Gorm) Validate() error {
 	if g.MaxIdleConns < 0 {
 		return fmt.Errorf("gorm.max-idle-conns must be non-negative, got %d", g.MaxIdleConns)
 	}
-	if g.MaxIdleConns > g.MaxOpenConns {
-		return fmt.Errorf("gorm.max-idle-conns (%d) must not exceed gorm.max-open-conns (%d)",
-			g.MaxIdleConns, g.MaxOpenConns)
-	}
 	if g.ConnMaxLifetime < 0 {
 		return fmt.Errorf("gorm.conn-max-lifetime must be non-negative, got %s", g.ConnMaxLifetime)
 	}

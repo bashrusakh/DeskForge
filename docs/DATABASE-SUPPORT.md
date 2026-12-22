@@ -63,11 +63,11 @@ All three GORM backends are supported and were exercised at runtime.
 ```yaml
 gorm:
   type: sqlite                 # sqlite | mysql | postgresql; unknown values abort startup
-  max-idle-conns: 10           # 0..max-open-conns
+  max-idle-conns: 10           # >= 0; database/sql caps effective idle at max-open
   max-open-conns: 100          # >= 1
   conn-max-lifetime: 30m       # 0 disables connection recycling
   conn-max-idle-time: 10m      # 0 disables idle connection eviction
-  connect-timeout: 10s         # MySQL/PostgreSQL dial timeout, >= 1s; no query timeout
+  connect-timeout: 10s         # >= 1s for every engine; MySQL/PostgreSQL dial timeout; no query timeout
 mysql:
   username: ""
   password: ""
@@ -93,17 +93,21 @@ section: `RUSTDESK_API_GORM_TYPE`, `RUSTDESK_API_GORM_MAX_IDLE_CONNS`,
 `RUSTDESK_API_MYSQL_TLS`) and `RUSTDESK_API_POSTGRESQL_*` (including
 `RUSTDESK_API_POSTGRESQL_TIME_ZONE`). See
 [`.env.example`](../.env.example) and
-[`api/README.md`](../api/README.md). Invalid pool bounds, unknown
-`gorm.type` values and non-positive or sub-second connect timeouts abort
-startup; no value silently falls back to SQLite.
+[`api/README.md`](../api/README.md). Invalid pool bounds (negative
+`max-idle-conns` or lifetimes, `max-open-conns` below 1), unknown `gorm.type`
+values and `connect-timeout` below 1s abort startup. `max-idle-conns` may exceed
+`max-open-conns`; `database/sql` caps effective idle connections at
+`max-open-conns`. `connect-timeout` is validated for every engine even though
+only MySQL/PostgreSQL dialing uses it; no value silently falls back to SQLite.
 
 For MySQL, the DSN is constructed through the driver's `mysql.Config`
 (`FormatDSN`) with URL-escaped database name and parameters, producing
 `<user>:<password>@tcp(<host>:<port>)/<db>` plus `charset=utf8mb4`,
 `loc=Local`, `parseTime=true`, `timeout=<connect-timeout>` and `tls=<tls>`
-([`api/cmd/database.go`](../api/cmd/database.go)); `username` is the plain
-MySQL user, not part of a DSN. Only the dial timeout is configured; read and
-write timeouts remain unset so large migrations and queries are not cut off.
+([`api/cmd/dbinit/database.go`](../api/cmd/dbinit/database.go)); `username` is
+the plain MySQL user, not part of a DSN. Only the dial timeout is configured;
+read and write timeouts remain unset so large migrations and queries are not
+cut off.
 
 For PostgreSQL, the DSN is built as libpq keyword/value pairs with
 single-quoted, escaped values (quotes, backslashes and `=` are escaped).
@@ -161,11 +165,14 @@ token, so it proves read and write access on each engine.
   writer and the writer does not block readers, while writers remain
   serialized. WAL stores `rustdeskapi.db-wal` and `rustdeskapi.db-shm` next to
   the database file.
-- `_synchronous=FULL` preserves full commit durability; the SQLite driver
-  forces `synchronous=NORMAL` for WAL unless `_synchronous` is set explicitly.
-  Stop the API before copying the database files, or use a SQLite-aware online
-  backup that includes the WAL contents; see
-  [Updates and backups](DEPLOYMENT.md#updates-and-backups).
+- `_synchronous=FULL` is the accepted default durability setting. It is a
+  durability increase over the previous default, not preservation of prior
+  behavior: `mattn/go-sqlite3` defaults every connection to
+  `synchronous=NORMAL` and keeps `NORMAL` for WAL unless `_synchronous` is set
+  explicitly, so earlier DSNs ran `NORMAL`. `FULL` adds a per-commit fsync cost
+  in exchange for full commit durability. Stop the API before copying the
+  database files, or use a SQLite-aware online backup that includes the WAL
+  contents; see [Updates and backups](DEPLOYMENT.md#updates-and-backups).
 - The API creates the parent `data/` directory (mode `0750` when absent)
   before opening the default database. If directory creation or opening fails,
   startup returns a contextual error instead of continuing with a nil database

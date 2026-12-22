@@ -88,6 +88,9 @@ func (r *Rustdesk) CmdAuditList(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	if q.PageSize == 0 {
+		q.PageSize = 20
+	}
 	page, pageSize := model.NormalizePagination(q.Page, q.PageSize)
 	res := &model.ServerCmdAuditList{ServerCmdAudits: []*model.ServerCmdAudit{}}
 	res.Page = int64(page)

@@ -71,7 +71,7 @@ func TestCmdAuditListNormalizesPaginationBounds(t *testing.T) {
 		{"?page=0&page_size=2", 1, 2, 2, 5},
 		{"?page=2&page_size=2", 2, 2, 2, 3},
 		{"?page=1&page_size=999999", 1, int64(model.MaxPageSize), 5, 5},
-		{"?page=0&page_size=0", 1, int64(model.DefaultPageSize), 5, 5},
+		{"?page=0&page_size=0", 1, 20, 5, 5},
 		{"?page=" + fmt.Sprint(uint64(^uint(0))) + "&page_size=10", maxPage, 10, 0, 0},
 	} {
 		status, response := callCmdAuditList(t, tc.query)

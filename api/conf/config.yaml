@@ -98,7 +98,7 @@ gorm:
   max-open-conns: 100
   conn-max-lifetime: 30m # 0 disables connection recycling
   conn-max-idle-time: 10m # 0 disables idle connection eviction
-  connect-timeout: 10s # MySQL/PostgreSQL dial timeout (>=1s); no query timeout
+  connect-timeout: 10s # >=1s for every engine; MySQL/PostgreSQL dial timeout; no query timeout
 
 storage:
   # Artifact backend for client builds and update payloads.

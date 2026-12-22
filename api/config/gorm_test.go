@@ -98,6 +98,12 @@ func TestGormConfigValidate(t *testing.T) {
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid gorm config rejected: %v", err)
 	}
+	validIdleAboveOpen := valid
+	validIdleAboveOpen.MaxIdleConns = 10
+	validIdleAboveOpen.MaxOpenConns = 1
+	if err := validIdleAboveOpen.Validate(); err != nil {
+		t.Fatalf("gorm config with idle above open rejected: %v", err)
+	}
 	for _, tc := range []struct {
 		name   string
 		mutate func(*Gorm)
@@ -108,7 +114,6 @@ func TestGormConfigValidate(t *testing.T) {
 		{"zero open", func(g *Gorm) { g.MaxOpenConns = 0 }, "gorm.max-open-conns"},
 		{"negative open", func(g *Gorm) { g.MaxOpenConns = -1 }, "gorm.max-open-conns"},
 		{"negative idle", func(g *Gorm) { g.MaxIdleConns = -1 }, "gorm.max-idle-conns"},
-		{"idle exceeds open", func(g *Gorm) { g.MaxIdleConns = 101 }, "gorm.max-idle-conns"},
 		{"negative lifetime", func(g *Gorm) { g.ConnMaxLifetime = -time.Second }, "gorm.conn-max-lifetime"},
 		{"negative idle time", func(g *Gorm) { g.ConnMaxIdleTime = -time.Second }, "gorm.conn-max-idle-time"},
 		{"zero connect timeout", func(g *Gorm) { g.ConnectTimeout = 0 }, "gorm.connect-timeout"},

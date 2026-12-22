@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
+	"rustdesk-server/api/cmd/dbinit"
 	"rustdesk-server/api/cmd/restorecmd"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
@@ -545,13 +546,13 @@ func InitGlobal(serve bool) error {
 	gormWriter := logger.GormWriter(global.Logger)
 	switch gormConfig.Type {
 	case config.TypeMysql:
-		db, err := openMySQLDatabase(global.Config.Mysql, gormConfig, gormWriter)
+		db, err := dbinit.OpenMySQLDatabase(global.Config.Mysql, gormConfig, gormWriter)
 		if err != nil {
 			return fmt.Errorf("initialize MySQL database: %w", err)
 		}
 		global.DB = db
 	case config.TypePostgresql:
-		dsn, err := buildPostgresDSN(global.Config.Postgresql, gormConfig.ConnectTimeout)
+		dsn, err := dbinit.BuildPostgresDSN(global.Config.Postgresql, gormConfig.ConnectTimeout)
 		if err != nil {
 			return fmt.Errorf("build PostgreSQL DSN: %w", err)
 		}

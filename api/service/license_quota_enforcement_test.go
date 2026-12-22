@@ -15,27 +15,28 @@ func TestQuotaLockFastPathSkipsLockWhenUnenforced(t *testing.T) {
 	if env.svc.Entitlements().Enforced {
 		t.Fatal("default test profile is enforced")
 	}
-	entered := make(chan struct{}, 2)
-	release := make(chan struct{})
-	defer close(release)
-	for i := 0; i < 2; i++ {
-		go func() {
-			_ = env.svc.WithQuotaLock(func(check func(string, uint64) error) error {
-				if err := check(model.LicenseQuotaUsers, 1); err != nil {
-					t.Errorf("quota check: %v", err)
-				}
-				entered <- struct{}{}
-				<-release
-				return nil
-			})
-		}()
-	}
-	for i := 0; i < 2; i++ {
-		select {
-		case <-entered:
-		case <-time.After(200 * time.Millisecond):
-			t.Fatal("WithQuotaLock serialized callbacks although entitlements are unenforced")
+	quotaMu.Lock()
+	t.Cleanup(quotaMu.Unlock)
+
+	checked := false
+	done := make(chan error, 1)
+	go func() {
+		done <- env.svc.WithQuotaLock(func(check func(string, uint64) error) error {
+			checked = true
+			return check(model.LicenseQuotaUsers, 1)
+		})
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("quota check: %v", err)
 		}
+		if !checked {
+			t.Fatal("WithQuotaLock did not run the callback")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("WithQuotaLock blocked on quotaMu although entitlements are unenforced")
 	}
 }
 

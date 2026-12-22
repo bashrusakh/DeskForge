@@ -1,4 +1,8 @@
-package main
+// Package dbinit builds database DSNs and opens the MySQL database, creating it
+// when it is missing. It is a separate package because the API image builds
+// cmd/apimain.go as a single file: a sibling file in package main would not be
+// linked into that binary.
+package dbinit
 
 import (
 	"errors"
@@ -15,7 +19,8 @@ import (
 	"rustdesk-server/api/lib/orm"
 )
 
-func buildPostgresDSN(cfg config.Postgresql, connectTimeout time.Duration) (string, error) {
+// BuildPostgresDSN builds the PostgreSQL libpq keyword/value connection string.
+func BuildPostgresDSN(cfg config.Postgresql, connectTimeout time.Duration) (string, error) {
 	if connectTimeout < time.Second {
 		return "", fmt.Errorf("connect timeout must be at least 1s, got %s", connectTimeout)
 	}
@@ -98,7 +103,9 @@ func formatMySQLDSN(cfg config.Mysql, connectTimeout time.Duration, database str
 	return dsn, nil
 }
 
-func openMySQLDatabase(cfg config.Mysql, gormCfg config.Gorm, logwriter gormlogger.Writer) (*gorm.DB, error) {
+// OpenMySQLDatabase opens the configured MySQL database, creating it first
+// when the server reports that it does not exist.
+func OpenMySQLDatabase(cfg config.Mysql, gormCfg config.Gorm, logwriter gormlogger.Writer) (*gorm.DB, error) {
 	return openMySQLDatabaseWith(cfg, gormCfg, logwriter, orm.NewMysql, createMySQLDatabase)
 }
 

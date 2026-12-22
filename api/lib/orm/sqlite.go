@@ -21,8 +21,10 @@ const DefaultSqlitePath = "./data/rustdeskapi.db"
 // serialize at BEGIN — serializes account availability and role changes (see lockAccountMutation),
 // since SQLite ignores the FOR UPDATE row hint.
 // _busy_timeout=5000: wait up to 5s for the write lock instead of erroring SQLITE_BUSY.
-// _journal_mode=WAL + explicit _synchronous=FULL: concurrent readers with FULL
-// durability (the driver otherwise forces synchronous=NORMAL for WAL).
+// _journal_mode=WAL + _synchronous=FULL: concurrent readers; explicit FULL
+// durability at a per-commit fsync cost. mattn/go-sqlite3 defaults every
+// connection to synchronous=NORMAL (and keeps NORMAL for WAL unless overridden),
+// so this raises durability above the previous default.
 const sqliteDSN = DefaultSqlitePath + "?_txlock=immediate&_busy_timeout=5000&_journal_mode=WAL&_synchronous=FULL"
 
 type SqliteConfig struct {
