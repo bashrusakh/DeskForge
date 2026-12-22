@@ -76,8 +76,11 @@ func TestLicenseEndpointsAreAdminOnly(t *testing.T) {
 		admin bool
 	}{{"ordinary", false}, {"admin", true}}
 	for _, account := range accounts {
-		isAdmin := account.admin
-		user := &model.User{Username: account.token, Status: model.COMMON_STATUS_ENABLE, IsAdmin: &isAdmin}
+		role := model.RoleSelfService
+		if account.admin {
+			role = model.RoleAdmin
+		}
+		user := &model.User{Username: account.token, Status: model.COMMON_STATUS_ENABLE, Role: role}
 		if err := db.Create(user).Error; err != nil {
 			t.Fatal(err)
 		}

@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createClockTicker } from '../src/composables/clockTicker.mjs'
-import { sessionExpiry } from '../src/utils/sessionExpiry.mjs'
-import { shareExpiry } from '../src/utils/shareExpiry.mjs'
-import { shareDurationParts, formatShareDuration, formatShareDurationSeconds } from '../src/utils/shareDuration.mjs'
+import { createClockTicker } from '../src/composables/clockTicker.ts'
+import { sessionExpiry } from '../src/utils/sessionExpiry.ts'
+import { shareExpiry } from '../src/utils/shareExpiry.ts'
+import { shareDurationParts, formatShareDuration, formatShareDurationSeconds } from '../src/utils/shareDuration.ts'
 
 test('one ticker transitions both expiry kinds and stops when inactive', () => {
   let now = 1700000000000
@@ -52,12 +52,12 @@ test('expiry views depend on the reactive clock and lifecycle stops hidden timer
   const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
   assert.match(src('views/user/token.vue'), /sessionExpiry\(row.expired_at, now.value\)/)
   assert.match(src('views/user/token.vue'), /prop: 'expired_at'[^\n]*minWidth: 200/)
-  assert.match(src('views/share_record/index.js'), /shareExpiry\(row, now.value\)/)
+  assert.match(src('views/share_record/index.ts'), /shareExpiry\(row, now.value\)/)
   for (const path of ['views/share_record/index.vue', 'views/my/share_record/index.vue']) {
     assert.match(src(path), /T\(expiryStatusKey\(row\)\)/)
     assert.match(src(path), /durationLabel\(row\)/)
   }
-  const clock = src('composables/useReactiveNow.js')
+  const clock = src('composables/useReactiveNow.ts')
   assert.match(clock, /onDeactivated\(deactivate\)/)
   assert.match(clock, /onBeforeUnmount\(deactivate\)/)
   assert.match(clock, /!document.hidden/)

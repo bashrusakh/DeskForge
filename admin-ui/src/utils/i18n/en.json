@@ -1429,6 +1429,30 @@
   "AccountUserRoleHelp": {
     "One": "Can work with their own devices and shared resources."
   },
+  "RoleAdmin": {
+    "One": "Administrator"
+  },
+  "RoleOperator": {
+    "One": "Operator"
+  },
+  "RoleAuditor": {
+    "One": "Auditor"
+  },
+  "RoleSelfService": {
+    "One": "Self-service"
+  },
+  "RoleAdminHelp": {
+    "One": "Full access: manages users, devices, security and server settings."
+  },
+  "RoleOperatorHelp": {
+    "One": "Manages devices, groups, address books and device tokens; cannot change security or server settings."
+  },
+  "RoleAuditorHelp": {
+    "One": "Read-only access to monitoring and audit history: logins, connections, file transfers and shared sessions."
+  },
+  "RoleSelfServiceHelp": {
+    "One": "Works only with their own devices, address book and shared resources."
+  },
   "AccountChooseGroup": {
     "One": "Select a group"
   },

@@ -11,15 +11,12 @@ import (
 
 // The ID/relay endpoint grammar shared by custom-build specs (validateEndpoint)
 // and product settings (endpoint): host, host:port, IPv4, IPv4:port, IPv6,
-// [IPv6]:port, or unbracketed IPv6:port, with an optional port in 1-65535.
+// [IPv6]:port, or unbracketed IPv6:port; optional port 1-65535.
 //
-// A valid IPv6 literal is one address: the native client brackets it whole,
-// so fd00::1:8080 names the address fd00::1:8080, not fd00::1 port 8080. A
-// non-literal multi-colon value has no other reading than host:port; the
-// native dialer resolves it by splitting at the last colon, so fd00::1:21116
-// is [fd00::1]:21116. [addr]:port is the canonical spelling and the only one
-// the browser/WebSocket consumers parse; the unbracketed IPv6:port form is
-// accepted for native-client compatibility.
+// A valid IPv6 literal is one address: the native client brackets it whole.
+// Non-IPv6 values in its loose literal shape are rejected for the same reason;
+// other unbracketed multi-colon values split at the last colon into IPv6:port.
+// [addr]:port is canonical for browser/WebSocket consumers.
 //
 // IPv6 zones are rejected in every form: the native client only brackets bare
 // IPv6, its resolver rejects a bracketed zone, and %25 is URL encoding the
@@ -62,12 +59,12 @@ func validateEndpointAddress(value string) error {
 		}
 		return nil
 	}
+	if matchesNativeIPv6Literal(value) {
+		return errEndpointInvalid
+	}
 	if strings.Contains(value, ":") {
 		host, port, err := net.SplitHostPort(value)
 		if err != nil || host == "" {
-			// Not host:port. The native dialer splits an unbracketed value at
-			// the last colon, so a multi-colon value whose prefix is an IPv6
-			// address is IPv6:port (fd00::1:21116 is [fd00::1]:21116).
 			if i := strings.LastIndexByte(value, ':'); i >= 0 {
 				if addr, addrErr := netip.ParseAddr(value[:i]); addrErr == nil && addr.Is6() && addr.Zone() == "" {
 					return validateEndpointPort(value[i+1:])
@@ -95,4 +92,29 @@ func validateEndpointPort(port string) error {
 		return errEndpointPort
 	}
 	return nil
+}
+
+func matchesNativeIPv6Literal(value string) bool {
+	groups := strings.Split(value, ":")
+	if len(groups) < 2 {
+		return false
+	}
+	for i, group := range groups {
+		if group == "" {
+			if i == 0 || i == len(groups)-1 || groups[i-1] == "" {
+				return false
+			}
+			continue
+		}
+		if len(group) > 4 {
+			return false
+		}
+		for j := 0; j < len(group); j++ {
+			c := group[j]
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+				return false
+			}
+		}
+	}
+	return true
 }

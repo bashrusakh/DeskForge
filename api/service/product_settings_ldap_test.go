@@ -81,8 +81,7 @@ func TestLDAPCannotMapLocalPasswordAccount(t *testing.T) {
 	previous := DB
 	DB = db
 	t.Cleanup(func(){ DB = previous })
-	admin := true
-	if err := db.Create(&model.User{Username:"admin",Password:"local-hash",IsAdmin:&admin}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.User{Username:"admin",Password:"local-hash",Role:model.RoleAdmin}).Error; err != nil { t.Fatal(err) }
 	_, err = (&LdapService{}).mapToLocalUser(&config.Ldap{}, &LdapUser{Username:"admin",Enabled:true})
 	if err != ErrLdapLocalAccountConflict { t.Fatalf("local account mapped: %v",err) }
 }

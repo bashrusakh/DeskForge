@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createLatestListLoader } from '../src/utils/serverSort.mjs'
-import { loadOwnerCollections, changeCollectionOwner } from '../src/views/tag/ownerCollectionScope.mjs'
-import { createCollectionForm } from '../src/views/address_book/collectionForm.mjs'
+import { createLatestListLoader } from '../src/utils/serverSort.ts'
+import { loadOwnerCollections, changeCollectionOwner } from '../src/views/tag/ownerCollectionScope.ts'
+import { createCollectionForm } from '../src/views/address_book/collectionForm.ts'
 
 const response = id => ({ code: 0, data: { list: [{ id }], total: 1 } })
 const directory = () => {

@@ -60,6 +60,7 @@ func (ct *Access) Policy(c *gin.Context) {
 // @Success 200 {object} response.Response
 // @Failure 500 {object} response.Response
 // @Router /admin/access/policy [post]
+// @ID AdminAccessPolicyUpdate
 // @Security token
 func (ct *Access) UpdatePolicy(c *gin.Context) {
 	f := &admin.AccessPolicyForm{}

@@ -148,13 +148,11 @@ func newBackupRouteFixture(t *testing.T, enabled bool) *backupRouteFixture {
 	}
 	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
 
-	adminFlag := true
-	admin := &model.User{Username: "admin", IsAdmin: &adminFlag, Status: model.COMMON_STATUS_ENABLE}
+	admin := &model.User{Username: "admin", Role: model.RoleAdmin, Status: model.COMMON_STATUS_ENABLE}
 	if err := db.Create(admin).Error; err != nil {
 		t.Fatal(err)
 	}
-	regularFlag := false
-	regular := &model.User{Username: "regular", IsAdmin: &regularFlag, Status: model.COMMON_STATUS_ENABLE}
+	regular := &model.User{Username: "regular", Role: model.RoleSelfService, Status: model.COMMON_STATUS_ENABLE}
 	if err := db.Create(regular).Error; err != nil {
 		t.Fatal(err)
 	}

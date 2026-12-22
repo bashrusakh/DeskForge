@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { settingGroups, settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel } from '../src/views/server/productSettings.mjs'
+import { settingGroups, settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel } from '../src/views/server/productSettings.ts'
 
 test('fixed product vocabulary covers supported settings and is localized', () => {
   const names = settingFields.map(field => field.name)

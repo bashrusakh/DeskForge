@@ -97,13 +97,27 @@ def product_fixture(id_server="old.example", generation="generation-1"):
     }
 
 
-def mock_sidebar_api(route, *, swagger=0, route_names=None, web_client=0):
+# Mirrors api/model/user.go RouteNamesForRole for the browser role scenarios.
+SELF_SERVICE_ROUTE_NAMES = [
+    "MyTagList", "MyAddressBookList", "MyInfo", "MyAddressBookCollection",
+    "MyPeer", "MyShareRecordList", "MyLoginLog",
+]
+OPERATOR_ROUTE_NAMES = SELF_SERVICE_ROUTE_NAMES + [
+    "DashboardHome", "Peer", "DeviceGroup", "UserAddressBookName", "UserAddressBook",
+    "UserTag", "DeviceToken", "ServerMetrics", "LoginLog",
+]
+AUDITOR_ROUTE_NAMES = SELF_SERVICE_ROUTE_NAMES + [
+    "DashboardHome", "LoginLog", "AuditConn", "AuditFile", "ShareRecord", "ServerMetrics",
+]
+
+
+def mock_sidebar_api(route, *, swagger=0, route_names=None, web_client=0, role=None):
     # All requests are intercepted in this isolated browser context only.
     path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
     fixtures = {
         "user/current": {"id": 1, "username": "sidebar-test", "token": "sidebar-test-token",
                          "route_names": ["*"] if route_names is None else route_names,
-                         "role": "admin" if route_names is None else "user"},
+                         "role": role or ("admin" if route_names is None else "self-service")},
         "config/admin": {"title": "DeskForge"},
         "config/app": {"web_client": web_client, "show_swagger": swagger},
         "config/server": {},
@@ -119,6 +133,20 @@ def mock_sidebar_api(route, *, swagger=0, route_names=None, web_client=0):
         "device_group/list": {"list": [], "total": 0},
         "peer/list": peer_fixture(),
         "my/login_log/list": {"list": [], "total": 0},
+        "audit_conn/list": {"list": [{
+            "id": 1, "peer_id": "123456789", "from_peer": "987654321", "from_name": "peer-a",
+            "ip": "192.0.2.10", "type": 0, "uuid": "audit-uuid",
+            "created_at": 1767590400, "close_time": 1767590500,
+        }], "total": 1},
+        "audit_file/list": {"list": [{
+            "id": 1, "peer_id": "123456789", "from_peer": "987654321", "from_name": "peer-a",
+            "ip": "192.0.2.10", "type": 0, "num": 1, "path": "/tmp/a.txt", "uuid": "file-uuid",
+            "created_at": 1767590400, "is_file": True, "fileInfo": {"files": [["a.txt", 10]]},
+        }], "total": 1},
+        "share_record/list": {"list": [{
+            "id": 1, "user_id": 1, "peer_id": "123456789",
+            "created_at": 1767590400, "expires_at": 0, "expire": 0,
+        }], "total": 1},
     }
     if path not in fixtures:
         route.fulfill(status=404, json={"code": 404, "message": "Unexpected test API"})
@@ -131,9 +159,9 @@ def mock_sidebar_api(route, *, swagger=0, route_names=None, web_client=0):
 # model.UserGroupRuleList, model.DeviceGroupGrantList and
 # model.DeviceApiTokenSafeList.
 ACCESS_USERS = [
-    {"id": 1, "username": "admin", "nickname": "Administrator", "is_admin": True, "status": 1, "group_id": 1},
-    {"id": 2, "username": "alex", "nickname": "Alex", "is_admin": False, "status": 1, "group_id": 1},
-    {"id": 3, "username": "dana", "nickname": "Dana", "is_admin": False, "status": 1, "group_id": 2},
+    {"id": 1, "username": "admin", "nickname": "Administrator", "role": "admin", "status": 1, "group_id": 1},
+    {"id": 2, "username": "alex", "nickname": "Alex", "role": "self-service", "status": 1, "group_id": 1},
+    {"id": 3, "username": "dana", "nickname": "Dana", "role": "self-service", "status": 1, "group_id": 2},
 ]
 ACCESS_GROUPS = [
     {"id": 1, "name": "Engineering"},

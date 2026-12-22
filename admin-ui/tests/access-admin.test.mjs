@@ -16,7 +16,7 @@ import {
   reportCountRows,
   reportMode,
   unassignedModeLabelKey,
-} from '../src/views/access/accessAdmin.mjs'
+} from '../src/views/access/accessAdmin.ts'
 
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 

@@ -5,8 +5,7 @@ go env -w GOPROXY=https://goproxy.cn,direct
 go env -w CGO_ENABLED=1
 go env -w GOOS=windows
 go env -w GOARCH=amd64
-swag init -g cmd/apimain.go --output docs/api --instanceName api --exclude http/controller/admin
-swag init -g cmd/apimain.go --output docs/admin --instanceName admin --exclude http/controller/api
+go run ./cmd/openapigen || exit /b 1
 pushd swagger-ui || exit /b 1
 call bun install --frozen-lockfile --ignore-scripts || (popd & exit /b 1)
 call bun run build || (popd & exit /b 1)

@@ -6,17 +6,17 @@
   </page-section>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { T } from '@/utils/i18n'
 import PageSection from '@/components/ui/PageSection.vue'
 import UserAccountForm from './UserAccountForm.vue'
-import { userListRouteQuery } from './composables/accountFormContext.mjs'
+import { userListRouteQuery } from './composables/accountFormContext.ts'
 
 const route = useRoute()
 const router = useRouter()
-const accountId = computed(() => route.name === 'UserAdd' ? 0 : Number(route.params.id))
-const validRoute = computed(() => route.name === 'UserAdd' ||
+const accountId = computed<number>(() => route.name === 'UserAdd' ? 0 : Number(route.params.id))
+const validRoute = computed<boolean>(() => route.name === 'UserAdd' ||
   (route.name === 'UserEdit' && Number.isSafeInteger(accountId.value) && accountId.value > 0))
 </script>

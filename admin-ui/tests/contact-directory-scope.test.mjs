@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from '../src/views/address_book/contactDraft.mjs'
-import { createLatestListLoader } from '../src/utils/serverSort.mjs'
-import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from '../src/views/address_book/contactDirectoryScope.mjs'
+import { createContactDraft, contactDraftFromPeer, contactCredentialScope, clearContactCredentials } from '../src/views/address_book/contactDraft.ts'
+import { createLatestListLoader } from '../src/utils/serverSort.ts'
+import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from '../src/views/address_book/contactDirectoryScope.ts'
 
 test('owner and collection parsing distinguishes no scope from default collection', () => {
   for (const invalid of [null, undefined, '', '2abc', '1.2', ['1'], 0, -1, Infinity]) assert.equal(ownerId(invalid), null)
@@ -38,7 +38,7 @@ test('clearing scope invalidates pending options and late failures', async () =>
 test('deep-link owner loads scoped collections; filter changes do not clear edit tags', () => {
   const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
   const view = src('views/address_book/index.vue')
-  const repo = src('views/address_book/index.js')
+  const repo = src('views/address_book/index.ts')
   assert.match(view, /applyRouteOwner\(route.query\?\.user_id\)/)
   assert.match(view, /return changeQueryUser\(listQuery.user_id\)/)
   const filter = repo.slice(repo.indexOf('const changeQueryUser'), repo.indexOf('const changeUserForUpdate'))
@@ -69,8 +69,8 @@ test('real repository isolates filter/form scope and retry retains edited tags',
     }))
     return { listQuery, listRes, getList }
   }
-  const src = readFileSync(new URL('../src/views/address_book/index.js', import.meta.url), 'utf8')
-  const script = src.replace(/^import .*$/gm, '').replace(/^export /gm, '')
+  const src = readFileSync(new URL('../src/views/address_book/index.ts', import.meta.url), 'utf8')
+  const script = new Bun.Transpiler({ loader: 'ts' }).transformSync(src.replace(/^import .*$/gm, '').replace(/^export /gm, ''))
   const ok = async () => ({ code: 0, data: { list: [], total: 0 } })
   const context = {
     reactive: x => x, ref: value => ({ value }),

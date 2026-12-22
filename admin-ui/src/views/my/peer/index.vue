@@ -219,14 +219,14 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { Refresh } from '@element-plus/icons-vue'
   import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
-  import { list, remove, batchRemove } from '@/api/my/peer'
+  import { myPeerList as list, myPeerRemove as remove, myPeerBatchDelete as batchRemove } from '@/api/client'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
-  import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
+  import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.ts'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
   import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
@@ -234,8 +234,8 @@
   import { useRepositories as useABRepositories } from '@/views/address_book/index'
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
-  import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
-  import { batchCreateFromPeers } from '@/api/my/address_book'
+  import { normalizeDeviceId } from '@/utils/deviceConnection.ts'
+  import { myAddressBookBatchCreateFromPeers as batchCreateFromPeers } from '@/api/client'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
@@ -243,28 +243,28 @@
   import CopyableText from '@/components/ui/CopyableText.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn, type ListState, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
-  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
+  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.ts'
 
   const appStore = useAppStore()
-  const listRes = reactive({
+  const listRes = reactive<ListState<Record<string, unknown>>>({
     list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
     sort_by: "", sort_order: "",
-    time_ago: null,
-    presence: null,
+    time_ago: null as number | null,
+    presence: null as string | null,
     id: '',
     hostname: '',
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
   const { getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
     if (listQuery.page === 1) {
@@ -290,7 +290,7 @@
       getList()
     }
   }*/
-  const revoke = async (row) => {
+  const revoke = async (row: { row_id: number }) => {
     const cf = await ElMessageBox.confirm(T('RevokeDeviceSessionsConfirm'), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
@@ -326,11 +326,12 @@
     version: '',
   })
 
-  const toView = (row) => {
+  const toView = (row: Record<string, unknown>) => {
     formVisible.value = true
     //将row中的数据赋值给formData
+    const editable = formData as Record<string, unknown>
     Object.keys(formData).forEach(key => {
-      formData[key] = row[key]
+      editable[key] = row[key]
     })
   }
 
@@ -374,19 +375,26 @@
   ])
 
   const toExport = async () => {
-    const q = { ...listQuery }
-    q.page_size = 10000
-    q.page = 1
-    const res = await list(q).catch(_ => false)
+    // The list serializer drops null filters, which the generated query type
+    // omits.
+    const q = {
+      ...listQuery,
+      page_size: 10000,
+      page: 1,
+      time_ago: listQuery.time_ago ?? undefined,
+      presence: listQuery.presence ?? undefined,
+    }
+    const res = await list(q).catch(_ => null)
     const rows = csvResponseRows(res)
     if (rows !== null) {
       const data = rows.map(item => {
-        item.last_online_time = item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-'
-        delete item.user_id
-        delete item.user
-        return item
+        const row: Record<string, unknown> = { ...item }
+        row.last_online_time = item.last_online_time ? new Date(Number(item.last_online_time) * 1000).toLocaleString() : '-'
+        delete row.user_id
+        delete row.user
+        return row
       })
-      downloadCsvRows(data, 'peers.csv', res.data.total)
+      downloadCsvRows(data, 'peers.csv', res!.data!.total)
     }
   }
 
@@ -403,14 +411,14 @@
     submit: ABSubmit,
     fromPeer,
   } = useABRepositories('my')
-  const toAddressBook = (peer) => {
+  const toAddressBook = (peer: Record<string, unknown>) => {
     fromPeer(peer)
     ABFormVisible.value = true
   }
 
-  const multipleSelection = ref([])
-  const handleSelectionChange = (val) => {
-    multipleSelection.value = val
+  const multipleSelection = ref<{ row_id: number }[]>([])
+  const handleSelectionChange = (val: Record<string, unknown>[]) => {
+    multipleSelection.value = val.map(row => ({ row_id: row.row_id as number }))
   }
   /*const toBatchDelete = async () => {
     if (!multipleSelection.value.length) {
@@ -434,12 +442,21 @@
   }*/
   const { confirmAndRemove: batchRevokePeers } = useBatchRemove({
     batchApi: batchRemove,
-    buildPayload: (rows) => ({ row_ids: rows.map(i => i.row_id) }),
+    buildPayload: (rows: { row_id: number }[]) => ({ row_ids: rows.map((i: { row_id: number }) => i.row_id) }),
     getList,
     message: () => T('RevokeDeviceSessionsBatchConfirm'),
     selectionRef: multipleSelection,
   })
   const toBatchRevoke = () => batchRevokePeers(multipleSelection.value)
+  // The toolbar keeps the Delete action: it removes the selected rows through
+  // the same batch endpoint, next to the session revoke above.
+  const { confirmAndRemove: batchDeletePeers } = useBatchRemove({
+    batchApi: batchRemove,
+    buildPayload: (rows: { row_id: number }[]) => ({ row_ids: rows.map((i: { row_id: number }) => i.row_id) }),
+    getList,
+    selectionRef: multipleSelection,
+  })
+  const toBatchDelete = () => batchDeletePeers(multipleSelection.value)
 
   const batchABFormVisible = ref(false)
   const toBatchAddToAB = () => {
@@ -448,12 +465,18 @@
     changeCollectionForUpdate(0)
     batchABFormVisible.value = true
   }
-  const batchABFormData = ref({
+  interface BatchABFormData {
+    collection_id: number | null
+    tags: string[]
+    peer_ids: number[]
+    user_id?: number | null
+  }
+  const batchABFormData = ref<BatchABFormData>({
     collection_id: 0,
     tags: [],
     peer_ids: [],
   })
-  const changeCollectionForBatchCreateAB = (val) => {
+  const changeCollectionForBatchCreateAB = (val: number | null) => {
     batchABFormData.value.tags = []
     changeCollectionForUpdate(val)
   }
@@ -473,11 +496,16 @@
       ElMessage.warning(T(issue))
       return false
     }
-    if (collectionId(batchABFormData.value.collection_id) === null) {
+    const collection = collectionId(batchABFormData.value.collection_id)
+    if (collection === null) {
       ElMessage.warning(T('ParamRequired', { param: T('AddressBook') }))
       return false
     }
-    const res = await batchCreateFromPeers(batchABFormData.value).catch(_ => false)
+    const res = await batchCreateFromPeers({
+      ...batchABFormData.value,
+      collection_id: collection,
+      user_id: batchABFormData.value.user_id ?? undefined,
+    }).catch(_ => false)
     if (res) {
       ElMessage.success(T('OperationSuccess'))
       batchABFormVisible.value = false

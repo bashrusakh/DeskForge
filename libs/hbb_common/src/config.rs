@@ -1296,6 +1296,7 @@ impl Config {
             log::info!("Generated new keypair for id: {}", config.id);
             let key_pair = (sk.as_bytes().to_vec(), pk.as_bytes().to_vec());
             config.key_pair = key_pair.clone();
+            #[cfg(not(test))]
             std::thread::spawn(|| {
                 let mut config = CONFIG.write().unwrap();
                 config.key_pair = key_pair;
@@ -3077,23 +3078,85 @@ impl Status {
 }
 
 #[cfg(test)]
+static CONFIG_TEST_STATE_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn lock_config_test_state() -> std::sync::MutexGuard<'static, ()> {
+    CONFIG_TEST_STATE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+pub(crate) struct ConfigFileRestoreGuard {
+    path: PathBuf,
+    original_content: Option<Vec<u8>>,
+}
+
+#[cfg(test)]
+impl ConfigFileRestoreGuard {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        let original_content = fs::read(&path).ok();
+        Self {
+            path,
+            original_content,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for ConfigFileRestoreGuard {
+    fn drop(&mut self) {
+        if let Some(content) = &self.original_content {
+            if let Some(parent) = self.path.parent() {
+                fs::create_dir_all(parent).ok();
+            }
+            fs::write(&self.path, content).ok();
+        } else {
+            fs::remove_file(&self.path).ok();
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct Config2TestStateGuard {
+    original_config2: Config2,
+    _file_guard: ConfigFileRestoreGuard,
+}
+
+#[cfg(test)]
+impl Config2TestStateGuard {
+    /// Restores `CONFIG2` and its file on drop; callers must hold `lock_config_test_state()`.
+    pub(crate) fn new() -> Self {
+        let file_guard = ConfigFileRestoreGuard::new(Config2::file());
+        let original_config2 = CONFIG2.read().unwrap().clone();
+        Self {
+            original_config2,
+            _file_guard: file_guard,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for Config2TestStateGuard {
+    fn drop(&mut self) {
+        *CONFIG2.write().unwrap() = self.original_config2.clone();
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::{permanent_password::PERMANENT_PASSWORD_ENC_VERSION, *};
-
-    static CONFIG_STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     struct ConfigStateTestGuard {
         original_config: Config,
         original_hard_settings: HashMap<String, String>,
-    }
-
-    struct ConfigFileRestoreGuard {
-        path: PathBuf,
-        original_content: Option<Vec<u8>>,
+        _file_guard: ConfigFileRestoreGuard,
     }
 
     impl ConfigStateTestGuard {
         fn new(config: Config, hard_settings: HashMap<String, String>) -> Self {
+            let file_guard = ConfigFileRestoreGuard::new(Config::file());
             let original_config = Config::get();
             let original_hard_settings = HARD_SETTINGS.read().unwrap().clone();
             *CONFIG.write().unwrap() = config;
@@ -3101,6 +3164,7 @@ mod tests {
             Self {
                 original_config,
                 original_hard_settings,
+                _file_guard: file_guard,
             }
         }
     }
@@ -3112,27 +3176,14 @@ mod tests {
         }
     }
 
-    impl ConfigFileRestoreGuard {
-        fn new(path: PathBuf) -> Self {
-            let original_content = fs::read(&path).ok();
-            Self {
-                path,
-                original_content,
-            }
-        }
-    }
-
-    impl Drop for ConfigFileRestoreGuard {
-        fn drop(&mut self) {
-            if let Some(content) = &self.original_content {
-                if let Some(parent) = self.path.parent() {
-                    fs::create_dir_all(parent).ok();
-                }
-                fs::write(&self.path, content).ok();
-            } else {
-                fs::remove_file(&self.path).ok();
-            }
-        }
+    /// Caller must already hold `lock_config_test_state()`.
+    fn with_config_and_hard_settings_locked<R>(
+        config: Config,
+        hard_settings: HashMap<String, String>,
+        test: impl FnOnce() -> R,
+    ) -> R {
+        let _state_guard = ConfigStateTestGuard::new(config, hard_settings);
+        test()
     }
 
     fn with_config_and_hard_settings<R>(
@@ -3140,13 +3191,60 @@ mod tests {
         hard_settings: HashMap<String, String>,
         test: impl FnOnce() -> R,
     ) -> R {
-        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
-        let _state_guard = ConfigStateTestGuard::new(config, hard_settings);
-        test()
+        let _guard = lock_config_test_state();
+        with_config_and_hard_settings_locked(config, hard_settings, test)
+    }
+
+    struct ConfigGlobalsTestGuard {
+        default_settings: HashMap<String, String>,
+        overwrite_settings: HashMap<String, String>,
+        config2: Config2,
+        default_local_settings: HashMap<String, String>,
+        overwrite_local_settings: HashMap<String, String>,
+        local_config: LocalConfig,
+        default_display_settings: HashMap<String, String>,
+        overwrite_display_settings: HashMap<String, String>,
+        user_default_config: UserDefaultConfig,
+    }
+
+    impl ConfigGlobalsTestGuard {
+        fn new() -> Self {
+            Self {
+                default_settings: DEFAULT_SETTINGS.read().unwrap().clone(),
+                overwrite_settings: OVERWRITE_SETTINGS.read().unwrap().clone(),
+                config2: CONFIG2.read().unwrap().clone(),
+                default_local_settings: DEFAULT_LOCAL_SETTINGS.read().unwrap().clone(),
+                overwrite_local_settings: OVERWRITE_LOCAL_SETTINGS.read().unwrap().clone(),
+                local_config: LOCAL_CONFIG.read().unwrap().clone(),
+                default_display_settings: DEFAULT_DISPLAY_SETTINGS.read().unwrap().clone(),
+                overwrite_display_settings: OVERWRITE_DISPLAY_SETTINGS.read().unwrap().clone(),
+                user_default_config: USER_DEFAULT_CONFIG.read().unwrap().0.clone(),
+            }
+        }
+
+        fn restore(&self) {
+            *DEFAULT_SETTINGS.write().unwrap() = self.default_settings.clone();
+            *OVERWRITE_SETTINGS.write().unwrap() = self.overwrite_settings.clone();
+            *CONFIG2.write().unwrap() = self.config2.clone();
+            *DEFAULT_LOCAL_SETTINGS.write().unwrap() = self.default_local_settings.clone();
+            *OVERWRITE_LOCAL_SETTINGS.write().unwrap() = self.overwrite_local_settings.clone();
+            *LOCAL_CONFIG.write().unwrap() = self.local_config.clone();
+            *DEFAULT_DISPLAY_SETTINGS.write().unwrap() = self.default_display_settings.clone();
+            *OVERWRITE_DISPLAY_SETTINGS.write().unwrap() = self.overwrite_display_settings.clone();
+            *USER_DEFAULT_CONFIG.write().unwrap() =
+                (self.user_default_config.clone(), Instant::now());
+        }
+    }
+
+    impl Drop for ConfigGlobalsTestGuard {
+        fn drop(&mut self) {
+            self.restore();
+        }
     }
 
     #[test]
     fn test_serialize() {
+        let _guard = lock_config_test_state();
         let cfg: Config = Default::default();
         let res = toml::to_string_pretty(&cfg);
         assert!(res.is_ok());
@@ -3192,11 +3290,12 @@ mod tests {
 
     #[test]
     fn test_local_hashed_permanent_password_without_salt_is_not_reported_as_set() {
+        let _guard = lock_config_test_state();
         let h1 = compute_permanent_password_h1("p@ssw0rd", "salt123");
         let mut config = Config::default();
         config.password = encode_permanent_password_encrypted_storage_from_h1(&h1).unwrap();
 
-        with_config_and_hard_settings(config, HashMap::new(), || {
+        with_config_and_hard_settings_locked(config, HashMap::new(), || {
             assert!(!Config::has_permanent_password());
             assert!(!Config::has_local_permanent_password());
             assert!(!Config::is_using_preset_password());
@@ -3205,11 +3304,12 @@ mod tests {
 
     #[test]
     fn test_invalid_local_hashed_password_does_not_generate_effective_salt() {
+        let _guard = lock_config_test_state();
         let h1 = compute_permanent_password_h1("p@ssw0rd", "salt123");
         let mut config = Config::default();
         config.password = encode_permanent_password_encrypted_storage_from_h1(&h1).unwrap();
 
-        with_config_and_hard_settings(config, HashMap::new(), || {
+        with_config_and_hard_settings_locked(config, HashMap::new(), || {
             assert_eq!(Config::get_effective_permanent_password_salt(), "");
             assert_eq!(
                 Config::get_local_permanent_password_storage_and_salt().1,
@@ -3253,6 +3353,7 @@ mod tests {
 
     #[test]
     fn test_validate_or_decrypt_keeps_plaintext_permanent_password_unchanged() {
+        let _guard = lock_config_test_state();
         let mut cfg = Config::default();
         cfg.password = "p@ssw0rd".to_owned();
         cfg.salt = "".to_owned();
@@ -3263,6 +3364,7 @@ mod tests {
 
     #[test]
     fn test_validate_or_decrypt_decrypts_00_permanent_password_without_forcing_store() {
+        let _guard = lock_config_test_state();
         let mut cfg = Config::default();
         let legacy_storage =
             encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN)
@@ -3276,6 +3378,7 @@ mod tests {
 
     #[test]
     fn test_validate_or_decrypt_rejects_corrupted_00_permanent_password_storage() {
+        let _guard = lock_config_test_state();
         let legacy_storage =
             encrypt_str_or_original("legacy-secret", PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN)
                 .unwrap();
@@ -3293,6 +3396,7 @@ mod tests {
 
     #[test]
     fn test_validate_or_decrypt_rejects_encrypted_hashed_permanent_password_without_salt() {
+        let _guard = lock_config_test_state();
         let mut cfg = Config::default();
         let h1 = compute_permanent_password_h1("p@ssw0rd", "salt123");
         cfg.password = encode_permanent_password_encrypted_storage_from_h1(&h1).unwrap();
@@ -3305,6 +3409,7 @@ mod tests {
 
     #[test]
     fn test_set_does_not_validate_or_decrypt_permanent_password_storage_in_memory() {
+        let _guard = lock_config_test_state();
         let mut cfg = Config::default();
         let invalid_payload =
             crate::password_security::symmetric_crypt(b"not-a-hash", true).unwrap();
@@ -3313,7 +3418,7 @@ mod tests {
         cfg.password = invalid_storage.clone();
         cfg.id = "123456789".to_owned();
 
-        with_config_and_hard_settings(Config::default(), HashMap::new(), || {
+        with_config_and_hard_settings_locked(Config::default(), HashMap::new(), || {
             assert!(Config::set(cfg));
 
             let updated = Config::get();
@@ -3325,13 +3430,14 @@ mod tests {
 
     #[test]
     fn test_store_keeps_existing_enc_id_when_id_is_unchanged() {
+        let _guard = lock_config_test_state();
         let mut cfg = Config::default();
         cfg.id = "123456789".to_owned();
         cfg.enc_id =
             encrypt_str_or_original(&cfg.id, PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN).unwrap();
         let original_enc_id = cfg.enc_id.clone();
 
-        with_config_and_hard_settings(Config::default(), HashMap::new(), || {
+        with_config_and_hard_settings_locked(Config::default(), HashMap::new(), || {
             assert!(Config::set(cfg));
 
             assert_eq!(Config::load().enc_id, original_enc_id);
@@ -3341,6 +3447,7 @@ mod tests {
 
     #[test]
     fn test_store_rewrites_enc_id_when_id_changes() {
+        let _guard = lock_config_test_state();
         let original_id = "123456789";
         let updated_id = "987654321";
         let mut cfg = Config::default();
@@ -3349,7 +3456,7 @@ mod tests {
             encrypt_str_or_original(original_id, PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN).unwrap();
         cfg.enc_id = original_enc_id.clone();
 
-        with_config_and_hard_settings(Config::default(), HashMap::new(), || {
+        with_config_and_hard_settings_locked(Config::default(), HashMap::new(), || {
             assert!(Config::set(cfg));
 
             let stored = Config::load().enc_id;
@@ -3363,8 +3470,8 @@ mod tests {
 
     #[test]
     fn test_config2_store_keeps_existing_unlock_pin_when_pin_is_unchanged() {
-        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
-        let _file_guard = ConfigFileRestoreGuard::new(Config::file_("2"));
+        let _guard = lock_config_test_state();
+        let _state_guard = Config2TestStateGuard::new();
         let pin = "123456";
         let original_unlock_pin =
             encrypt_str_or_original(pin, PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN).unwrap();
@@ -3419,6 +3526,7 @@ mod tests {
     #[test]
     fn test_validate_or_decrypt_keeps_plaintext_permanent_password_with_current_prefix_and_long_base64(
     ) {
+        let _guard = lock_config_test_state();
         let mut cfg = Config::default();
         let plain = "01".to_owned() + &BASE64.encode([42u8; 24]);
         cfg.password = plain.clone();
@@ -3431,6 +3539,7 @@ mod tests {
 
     #[test]
     fn test_permanent_password_sync_treats_same_encrypted_hash_as_unchanged() {
+        let _guard = lock_config_test_state();
         let mut cfg = Config::default();
         cfg.salt = "salt123".to_owned();
         let h1 = compute_permanent_password_h1("p@ssw0rd", &cfg.salt);
@@ -3449,6 +3558,7 @@ mod tests {
 
     #[test]
     fn test_permanent_password_sync_stores_incoming_encrypted_hash_when_local_empty() {
+        let _guard = lock_config_test_state();
         let salt = "salt123";
         let h1 = compute_permanent_password_h1("p@ssw0rd", salt);
         let incoming = encode_permanent_password_encrypted_storage_from_h1(&h1).unwrap();
@@ -3463,6 +3573,7 @@ mod tests {
 
     #[test]
     fn test_permanent_password_sync_rejects_non_current_storage_payloads() {
+        let _guard = lock_config_test_state();
         let invalid_payload = vec![42u8; libsodium_rs::crypto_secretbox::MACBYTES + 1];
         let invalid_storage =
             PERMANENT_PASSWORD_ENC_VERSION.to_owned() + &BASE64.encode(invalid_payload);
@@ -3504,6 +3615,7 @@ mod tests {
 
     #[test]
     fn test_permanent_password_sync_rejects_non_empty_storage_without_salt() {
+        let _guard = lock_config_test_state();
         let mut cfg = Config::default();
         let h1 = compute_permanent_password_h1("p@ssw0rd", "salt123");
         let incoming = encode_permanent_password_encrypted_storage_from_h1(&h1).unwrap();
@@ -3517,6 +3629,7 @@ mod tests {
 
     #[test]
     fn test_permanent_password_sync_empty_storage_clears_existing_password() {
+        let _guard = lock_config_test_state();
         let salt = "salt123";
         let h1 = compute_permanent_password_h1("p@ssw0rd", salt);
         let mut cfg = Config::default();
@@ -3530,6 +3643,7 @@ mod tests {
 
     #[test]
     fn test_permanent_password_sync_empty_storage_uses_incoming_salt() {
+        let _guard = lock_config_test_state();
         let old_salt = "old-salt";
         let h1 = compute_permanent_password_h1("p@ssw0rd", old_salt);
         let mut cfg = Config::default();
@@ -3545,6 +3659,8 @@ mod tests {
 
     #[test]
     fn test_overwrite_settings() {
+        let _guard = lock_config_test_state();
+        let state_guard = ConfigGlobalsTestGuard::new();
         DEFAULT_SETTINGS
             .write()
             .unwrap()
@@ -3622,9 +3738,7 @@ mod tests {
         assert!(Config::get_option("c") == "f");
         assert!(Config::get_option("b") == "c");
         assert!(Config::get_option("d") == "c");
-        DEFAULT_SETTINGS.write().unwrap().clear();
-        OVERWRITE_SETTINGS.write().unwrap().clear();
-        CONFIG2.write().unwrap().options.clear();
+        state_guard.restore();
 
         DEFAULT_LOCAL_SETTINGS
             .write()
@@ -3656,9 +3770,7 @@ mod tests {
         assert!(LocalConfig::get_option("c") == "a");
         assert!(LocalConfig::get_option("b") == "c");
         assert!(LocalConfig::get_option("d") == "c");
-        DEFAULT_LOCAL_SETTINGS.write().unwrap().clear();
-        OVERWRITE_LOCAL_SETTINGS.write().unwrap().clear();
-        LOCAL_CONFIG.write().unwrap().options.clear();
+        state_guard.restore();
 
         DEFAULT_DISPLAY_SETTINGS
             .write()
@@ -3668,18 +3780,12 @@ mod tests {
             .write()
             .unwrap()
             .insert("c".to_string(), "a".to_string());
-        USER_DEFAULT_CONFIG
-            .write()
-            .unwrap()
-            .0
-            .options
-            .insert("a".to_string(), "b".to_string());
-        USER_DEFAULT_CONFIG
-            .write()
-            .unwrap()
-            .0
-            .options
-            .insert("b".to_string(), "b".to_string());
+        {
+            let mut config = USER_DEFAULT_CONFIG.write().unwrap();
+            config.0.options.insert("a".to_string(), "b".to_string());
+            config.0.options.insert("b".to_string(), "b".to_string());
+            config.1 = Instant::now();
+        }
         OVERWRITE_DISPLAY_SETTINGS
             .write()
             .unwrap()
@@ -3692,13 +3798,11 @@ mod tests {
         assert!(UserDefaultConfig::read("c") == "a");
         assert!(UserDefaultConfig::read("b") == "c");
         assert!(UserDefaultConfig::read("d") == "c");
-        DEFAULT_DISPLAY_SETTINGS.write().unwrap().clear();
-        OVERWRITE_DISPLAY_SETTINGS.write().unwrap().clear();
-        LOCAL_CONFIG.write().unwrap().options.clear();
     }
 
     #[test]
     fn test_config_deserialize() {
+        let _guard = lock_config_test_state();
         let wrong_type_str = r#"
         id = true
         enc_id = []
@@ -3733,6 +3837,7 @@ mod tests {
 
     #[test]
     fn test_peer_config_deserialize() {
+        let _guard = lock_config_test_state();
         let default_peer_config = toml::from_str::<PeerConfig>("").unwrap();
         // test custom_resolution
         {
@@ -3777,6 +3882,8 @@ mod tests {
 
     #[test]
     fn test_store_load() {
+        let _guard = lock_config_test_state();
+        let _file_guard = ConfigFileRestoreGuard::new(Config::file());
         let peerconfig_id = "123456789";
         let cfg: PeerConfig = Default::default();
         cfg.store(&peerconfig_id);
@@ -3800,6 +3907,7 @@ mod tests {
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn test_uinput_ipc_path_is_shared_across_uids() {
+        let _guard = lock_config_test_state();
         const ROOT_UID: u32 = 0;
         const USER_UID: u32 = 1000;
 

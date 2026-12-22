@@ -37,7 +37,7 @@ func (g *Group) Users(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	gr := service.AllService.GroupService.InfoById(u.GroupId)
 	userList := &model.UserList{}
-	if !*u.IsAdmin && gr.Type != model.GroupTypeShare {
+	if !service.AllService.UserService.IsAdmin(u) && gr.Type != model.GroupTypeShare {
 
 		userList.Users = append(userList.Users, u)
 		userList.Total = 1
@@ -81,7 +81,7 @@ func (g *Group) Peers(c *gin.Context) {
 	}
 	gr := service.AllService.GroupService.InfoById(u.GroupId)
 	users := make([]*model.User, 0, 1)
-	if !*u.IsAdmin && gr.Type != model.GroupTypeShare {
+	if !service.AllService.UserService.IsAdmin(u) && gr.Type != model.GroupTypeShare {
 
 		users = append(users, u)
 	} else {

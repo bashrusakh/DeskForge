@@ -184,22 +184,23 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
-import { all as fetchAllConfig } from '@/api/config'
-import { download, downloadEncrypted } from '@/api/backup'
+import { allConfig as fetchAllConfig, backupDownload, backupDownloadEncrypted } from '@/api/client'
 import { downBlob } from '@/utils/file'
-import { backupArchiveError, backupFilename, backupPasswordError } from './backupExport.mjs'
+import { backupArchiveError, backupFilename, backupPasswordError } from './backupExport.ts'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import SettingsList from '@/components/ui/SettingsList.vue'
 import SettingsRow from '@/components/ui/SettingsRow.vue'
 import LoadingState from '@/components/ui/LoadingState.vue'
 
-const config = ref({})
+type StatusTone = 'info' | 'success' | 'error'
+
+const config = ref<Record<string, unknown>>({})
 const loaded = ref(false)
 const loading = ref(false)
 const loadError = ref(false)
@@ -211,64 +212,70 @@ const submitting = ref(false)
 const protect = ref(false)
 const showPassword = ref(false)
 const passwordForm = reactive({ password: '', confirmPassword: '' })
-const formRef = ref(null)
-const status = reactive({ tone: 'info', text: '' })
+const formRef = ref<FormInstance | null>(null)
+const status = reactive<{ tone: StatusTone; text: string }>({ tone: 'info', text: '' })
 
 // Absence is not false: an older server that does not report the field is
 // unknown, not a disabled export.
-const backupState = computed(() => {
+const backupState = computed<'enabled' | 'disabled' | 'unknown'>(() => {
   const value = config.value.backup_enabled
   if (value === true) return 'enabled'
   if (value === false) return 'disabled'
   return 'unknown'
 })
 
-const confirmPassword = (rule, value, callback) => {
-  if (!value) return callback(new Error(T('BackupPasswordConfirmRequired')))
-  if (value !== passwordForm.password) return callback(new Error(T('BackupPasswordMismatch')))
-  callback()
-}
-
-const passwordMessages = {
+const passwordMessages: Record<string, string> = {
   required: 'BackupPasswordRequired',
   invalid: 'BackupPasswordInvalid',
   tooShort: 'BackupPasswordTooShort',
   tooLong: 'BackupPasswordTooLong',
 }
 
-// The server owns the real bounds; this mirrors them so the form rejects the
-// same passwords instead of counting UTF-16 units or characters as bytes.
-const validatePassword = (rule, value, callback) => {
-  const error = backupPasswordError(value)
-  if (!error) return callback()
-  callback(new Error(T(passwordMessages[error])))
+const rules: FormRules = {
+  // The server owns the real bounds; this mirrors them so the form rejects the
+  // same passwords instead of counting UTF-16 units or characters as bytes.
+  password: [{
+    validator: (_rule, value, callback) => {
+      const error = backupPasswordError(value)
+      if (!error) return callback()
+      callback(new Error(T(passwordMessages[error])))
+    },
+    trigger: 'blur',
+  }],
+  confirmPassword: [{
+    validator: (_rule, value, callback) => {
+      if (!value) return callback(new Error(T('BackupPasswordConfirmRequired')))
+      if (value !== passwordForm.password) return callback(new Error(T('BackupPasswordMismatch')))
+      callback()
+    },
+    trigger: 'blur',
+  }],
 }
 
-const rules = {
-  password: [{ validator: validatePassword, trigger: 'blur' }],
-  confirmPassword: [{ validator: confirmPassword, trigger: 'blur' }],
-}
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 
-const loadConfig = async () => {
+const loadConfig = async (): Promise<void> => {
   if (loading.value) return
   loading.value = true
   loadError.value = false
   try {
     const res = await fetchAllConfig()
     if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) throw new Error('Invalid configuration response')
-    config.value = res.data
+    config.value = res.data as Record<string, unknown>
     loaded.value = true
   } catch (e) {
-    // Bounded diagnostic: the raw AxiosError carries config.headers['api-token'].
-    console.error('Failed to load backup configuration:', e?.message || String(e))
+    // Bounded diagnostic: a raw request error can carry the api-token.
+    console.error('Failed to load backup configuration:', errorMessage(e))
     loadError.value = true
   } finally {
     loading.value = false
   }
 }
 
-const backupErrorText = error => {
-  const statusCode = error?.response?.status ?? error?.code
+const backupErrorText = (error: unknown): string => {
+  const failure = error as { response?: { status?: number }; code?: string | number } | undefined
+  const statusCode = failure?.response?.status ?? failure?.code
   switch (statusCode) {
     case 400: return T('BackupErrorPassword')
     case 403: return T('BackupErrorRecentLogin')
@@ -284,7 +291,7 @@ const backupErrorText = error => {
   }
 }
 
-const resetProtection = () => {
+const resetProtection = (): void => {
   protect.value = false
   passwordForm.password = ''
   passwordForm.confirmPassword = ''
@@ -292,11 +299,11 @@ const resetProtection = () => {
   formRef.value?.clearValidate()
 }
 
-const onPasswordInput = () => {
+const onPasswordInput = (): void => {
   if (passwordForm.confirmPassword) formRef.value?.validateField('confirmPassword').catch(() => {})
 }
 
-const confirmExport = async encrypted => {
+const confirmExport = async (encrypted: boolean): Promise<boolean> => {
   try {
     await ElMessageBox.confirm(
       T(encrypted ? 'BackupConfirmEncrypted' : 'BackupConfirmPlain'),
@@ -304,20 +311,22 @@ const confirmExport = async encrypted => {
       { confirmButtonText: T('Download'), cancelButtonText: T('Cancel'), type: 'warning' },
     )
     return true
-  } catch (_) {
+  } catch {
     return false
   }
 }
 
-const runExport = async encrypted => {
+const runExport = async (encrypted: boolean): Promise<void> => {
   exporting.value = true
   status.tone = 'info'
   status.text = T('BackupExporting')
   try {
-    const res = encrypted ? await downloadEncrypted(passwordForm.password) : await download()
-    const headerEncrypted = res.headers?.['x-deskforge-backup-encrypted']
+    const res = encrypted
+      ? await backupDownloadEncrypted({ password: passwordForm.password })
+      : await backupDownload()
+    const headerEncrypted = res.headers?.get('x-deskforge-backup-encrypted')
     const encryptedArchive = headerEncrypted === 'true' || (headerEncrypted !== 'false' && encrypted)
-    const filename = backupFilename(res.headers?.['content-disposition'], encryptedArchive)
+    const filename = backupFilename(res.headers?.get('content-disposition'), encryptedArchive)
     // A truncated stream can arrive as a completed 200, so check the body
     // before saving it: the ZIP must be complete and list its manifest.
     const archiveError = await backupArchiveError(res, encryptedArchive)
@@ -328,7 +337,7 @@ const runExport = async encrypted => {
     resetProtection()
   } catch (e) {
     // Bounded diagnostic: never log the archive, the password or the raw error.
-    console.error('Backup export failed:', e?.message || String(e))
+    console.error('Backup export failed:', errorMessage(e))
     status.tone = 'error'
     status.text = backupErrorText(e)
   } finally {
@@ -336,7 +345,7 @@ const runExport = async encrypted => {
   }
 }
 
-const requestExport = async () => {
+const requestExport = async (): Promise<void> => {
   if (exporting.value || submitting.value || backupState.value !== 'enabled') return
   submitting.value = true
   // A new attempt owns the status: an earlier success must not stay visible

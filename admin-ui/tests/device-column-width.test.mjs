@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { deviceColumnWidth } from '../src/views/peer/deviceColumnWidth.mjs'
-import { getColumnProps } from '../src/components/ui/dataTableColumns.mjs'
+import { deviceColumnWidth } from '../src/views/peer/deviceColumnWidth.ts'
+import { getColumnProps } from '../src/components/ui/dataTableColumns.ts'
 
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 const pipeline = column => getColumnProps(deviceColumnWidth(column))
@@ -72,7 +72,7 @@ test('core device columns exactly fill the 1280px table budget and compact copya
   const budget = sidebar => 1280 - sidebar - mainPadding - cardBorder - cardPadding
   // Matches both SIDEBAR_WIDTH and RU_SIDEBAR_WIDTH; the Russian width only
   // exists on the later sidebar stage, so this stays stage-independent.
-  const sidebarWidths = [...src('store/app.js').matchAll(/SIDEBAR_WIDTH = '(\d+)px'/g)].map(match => Number(match[1]))
+  const sidebarWidths = [...src('store/app.ts').matchAll(/SIDEBAR_WIDTH = '(\d+)px'/g)].map(match => Number(match[1]))
   for (const sidebar of sidebarWidths) assert.ok(sum <= budget(sidebar), `sum fits a ${sidebar}px sidebar`)
   assert.equal(budget(240), 950)
 

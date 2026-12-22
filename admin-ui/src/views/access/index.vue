@@ -259,7 +259,7 @@
             <el-option
                 v-for="item in granteeOptions"
                 :key="item.id"
-                :label="item.name || item.username"
+                :label="item.label"
                 :value="item.id"
             />
           </el-select>
@@ -269,7 +269,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
@@ -278,21 +278,23 @@ import PageSection from '@/components/ui/PageSection.vue'
 import DataTable from '@/components/ui/DataTable.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import RowActions from '@/components/ui/RowActions.vue'
-import { createLatestListLoader } from '@/utils/serverSort.mjs'
+import { createLatestListLoader, type ListState } from '@/utils/serverSort.ts'
 import { loadAllUsers } from '@/global'
-import { list as groupList } from '@/api/group'
-import { list as deviceGroupList } from '@/api/device_group'
 import {
-  deviceGroupGrantCreate,
-  deviceGroupGrantDelete,
-  deviceGroupGrantList,
-  policy as fetchPolicy,
-  report as fetchReport,
-  updatePolicy,
-  userGroupRuleCreate,
-  userGroupRuleDelete,
-  userGroupRuleList,
-} from '@/api/access'
+  isAdminApiError,
+  groupList,
+  deviceGroupList,
+  accessDeviceGroupGrantCreate as deviceGroupGrantCreate,
+  accessDeviceGroupGrantDelete as deviceGroupGrantDelete,
+  accessDeviceGroupGrantList as deviceGroupGrantList,
+  accessPolicy as fetchPolicy,
+  accessReport as fetchReport,
+  accessPolicyUpdate as updatePolicy,
+  accessUserGroupRuleCreate as userGroupRuleCreate,
+  accessUserGroupRuleDelete as userGroupRuleDelete,
+  accessUserGroupRuleList as userGroupRuleList,
+} from '@/api/client'
+import type { Schema } from '@/types/api'
 import {
   GRANTEE_TYPES,
   POLICY_OUTCOME,
@@ -310,46 +312,67 @@ import {
   reportCountRows,
   reportMode,
   unassignedModeLabelKey,
-} from './accessAdmin.mjs'
+  type GranteeType,
+} from './accessAdmin.ts'
+
+type GroupRow = Schema<'model.Group'>
+type DeviceGroupRow = Schema<'model.DeviceGroup'>
+type RuleRow = Schema<'model.UserGroupRule'>
+type GrantRow = Schema<'model.DeviceGroupGrant'>
+type PolicyView = Schema<'service.AccessPolicyView'>
+type ReportData = Schema<'service.AccessReport'>
 
 // Option sources for the id columns and the two create dialogs.
-const groups = ref([])
-const deviceGroups = ref([])
+const groups = ref<GroupRow[]>([])
+const deviceGroups = ref<DeviceGroupRow[]>([])
 const directoryError = reactive({ groups: false, deviceGroups: false })
 const { allUsers, getAllUsers } = loadAllUsers()
 
-const loadGroups = async () => {
+const loadGroups = async (): Promise<void> => {
   directoryError.groups = false
-  const res = await groupList({ page_size: 9999 }).catch(() => false)
+  const res = await groupList({ page_size: 9999 }).catch(() => null)
   if (res?.data) groups.value = res.data.list || []
   else directoryError.groups = true
 }
 
-const loadDeviceGroups = async () => {
+const loadDeviceGroups = async (): Promise<void> => {
   directoryError.deviceGroups = false
-  const res = await deviceGroupList({ page_size: 9999 }).catch(() => false)
+  const res = await deviceGroupList({ page_size: 9999 }).catch(() => null)
   if (res?.data) deviceGroups.value = res.data.list || []
   else directoryError.deviceGroups = true
 }
 
-const groupName = id => groups.value.find(group => group.id === Number(id))?.name || '#' + id
-const deviceGroupName = id => deviceGroups.value.find(group => group.id === Number(id))?.name || '#' + id
-const userName = id => allUsers.value.find(user => user.id === Number(id))?.username || '#' + id
+const groupName = (id: unknown): string => groups.value.find(group => group.id === Number(id))?.name || '#' + id
+const deviceGroupName = (id: unknown): string => deviceGroups.value.find(group => group.id === Number(id))?.name || '#' + id
+const userName = (id: unknown): string => allUsers.value.find(user => user.id === Number(id))?.username || '#' + id
 
 // Policy ------------------------------------------------------------------
-const policyState = reactive({
+interface PolicyState {
+  data: PolicyView | null
+  loading: boolean
+  error: boolean
+  saving: boolean
+  outcome: string
+}
+
+interface PolicyForm {
+  unassigned: string
+  require_deployment: boolean
+}
+
+const policyState = reactive<PolicyState>({
   data: null, loading: false, error: false, saving: false, outcome: '',
 })
-const policyForm = reactive({ unassigned: '', require_deployment: false })
+const policyForm = reactive<PolicyForm>({ unassigned: '', require_deployment: false })
 // The values the form last agreed with the server on (initially the empty
 // form). The save outcome describes that baseline and is hidden as soon as
 // the form differs from it.
-const policyBaseline = ref({ ...policyForm })
+const policyBaseline = ref<PolicyForm>({ ...policyForm })
 const policyDirty = computed(() => policyHasChanges(policyForm, policyBaseline.value))
 // A read that started before a save or a newer read must not publish.
 let policyGeneration = 0
 
-const loadPolicy = async () => {
+const loadPolicy = async (): Promise<void> => {
   // One read at a time, and never while a save/readback owns the form.
   if (policyState.loading || policyState.saving) return
   const current = ++policyGeneration
@@ -357,7 +380,7 @@ const loadPolicy = async () => {
   policyState.error = false
   policyState.outcome = ''
   try {
-    const res = await fetchPolicy().catch(() => false)
+    const res = await fetchPolicy().catch(() => null)
     if (current !== policyGeneration) return
     if (!res?.data) {
       policyState.error = true
@@ -374,7 +397,7 @@ const loadPolicy = async () => {
   }
 }
 
-const savePolicy = async () => {
+const savePolicy = async (): Promise<void> => {
   if (policyState.saving) return
   // An in-flight read predates this write, so its answer is no longer usable.
   policyGeneration++
@@ -386,7 +409,7 @@ const savePolicy = async () => {
   policyState.saving = true
   policyState.outcome = ''
   try {
-    const res = await updatePolicy(payload).catch(() => false)
+    const res = await updatePolicy(payload).catch(() => null)
     if (!res) {
       policyState.outcome = POLICY_OUTCOME.ERROR
       // The outcome describes the attempted values, so keep it visible until
@@ -415,7 +438,7 @@ const savePolicy = async () => {
 }
 
 // User-group rules --------------------------------------------------------
-const ruleListRes = reactive({ list: [], total: 0, loading: false, error: false })
+const ruleListRes = reactive<ListState<RuleRow>>({ list: [], total: 0, loading: false, error: false })
 const ruleQuery = reactive({ page: 1, page_size: 10 })
 const getRuleList = createLatestListLoader(ruleQuery, ruleListRes, userGroupRuleList)
 const ruleColumns = computed(() => [
@@ -425,16 +448,16 @@ const ruleColumns = computed(() => [
   { label: T('Actions'), slot: 'actions', width: 120 },
 ])
 const ruleDialog = reactive({
-  visible: false, submitting: false, from_group_id: null, to_group_id: null,
+  visible: false, submitting: false, from_group_id: null as number | null, to_group_id: null as number | null,
 })
 
-const openRuleDialog = () => {
+const openRuleDialog = (): void => {
   ruleDialog.from_group_id = null
   ruleDialog.to_group_id = null
   ruleDialog.visible = true
 }
 
-const submitRule = async () => {
+const submitRule = async (): Promise<void> => {
   if (ruleDialog.submitting) return
   const payload = buildRulePayload(ruleDialog.from_group_id, ruleDialog.to_group_id)
   if (!payload) {
@@ -443,7 +466,7 @@ const submitRule = async () => {
   }
   ruleDialog.submitting = true
   try {
-    const res = await userGroupRuleCreate(payload).catch(() => false)
+    const res = await userGroupRuleCreate(payload).catch(() => null)
     if (res) {
       ElMessage.success(T('OperationSuccess'))
       ruleDialog.visible = false
@@ -454,13 +477,13 @@ const submitRule = async () => {
   }
 }
 
-const deleteRule = async row => {
+const deleteRule = async (row: RuleRow): Promise<void> => {
   const confirmed = await ElMessageBox.confirm(
     T('AccessDeleteRuleConfirm', { from: groupName(row.from_group_id), to: groupName(row.to_group_id) }),
     { confirmButtonText: T('Delete'), cancelButtonText: T('Cancel'), type: 'warning' },
   ).catch(() => false)
-  if (!confirmed) return
-  const res = await userGroupRuleDelete(row.id).catch(() => false)
+  if (!confirmed || row.id === undefined) return
+  const res = await userGroupRuleDelete(row.id).catch(() => null)
   if (res) {
     ElMessage.success(T('OperationSuccess'))
     getRuleList()
@@ -468,7 +491,7 @@ const deleteRule = async row => {
 }
 
 // Device-group grants -----------------------------------------------------
-const grantListRes = reactive({ list: [], total: 0, loading: false, error: false })
+const grantListRes = reactive<ListState<GrantRow>>({ list: [], total: 0, loading: false, error: false })
 const grantQuery = reactive({ page: 1, page_size: 10 })
 const getGrantList = createLatestListLoader(grantQuery, grantListRes, deviceGroupGrantList)
 const grantColumns = computed(() => [
@@ -479,11 +502,20 @@ const grantColumns = computed(() => [
   { label: T('Actions'), slot: 'actions', width: 120 },
 ])
 const grantDialog = reactive({
-  visible: false, submitting: false, device_group_id: null, grantee_type: 'user', grantee_id: null,
+  visible: false,
+  submitting: false,
+  device_group_id: null as number | null,
+  grantee_type: 'user' as GranteeType,
+  grantee_id: null as number | null,
 })
-const granteeOptions = computed(() => grantDialog.grantee_type === 'group' ? groups.value : allUsers.value)
+// One option shape for both directories so the select renders either source.
+const granteeOptions = computed<Array<{ id?: number, label?: string }>>(() =>
+  grantDialog.grantee_type === 'group'
+    ? groups.value.map(group => ({ id: group.id, label: group.name }))
+    : allUsers.value.map(user => ({ id: user.id, label: user.username })),
+)
 
-const openGrantDialog = () => {
+const openGrantDialog = (): void => {
   grantDialog.device_group_id = null
   grantDialog.grantee_type = 'user'
   grantDialog.grantee_id = null
@@ -492,7 +524,7 @@ const openGrantDialog = () => {
 
 watch(() => grantDialog.grantee_type, () => { grantDialog.grantee_id = null })
 
-const submitGrant = async () => {
+const submitGrant = async (): Promise<void> => {
   if (grantDialog.submitting) return
   const payload = buildGrantPayload(grantDialog.device_group_id, grantDialog.grantee_type, grantDialog.grantee_id)
   if (!payload) {
@@ -501,7 +533,7 @@ const submitGrant = async () => {
   }
   grantDialog.submitting = true
   try {
-    const res = await deviceGroupGrantCreate(payload).catch(() => false)
+    const res = await deviceGroupGrantCreate(payload).catch(() => null)
     if (res) {
       ElMessage.success(T('OperationSuccess'))
       grantDialog.visible = false
@@ -512,11 +544,11 @@ const submitGrant = async () => {
   }
 }
 
-const grantLabel = row => row.grantee_type === 'group'
+const grantLabel = (row: GrantRow): string => row.grantee_type === 'group'
   ? groupName(row.grantee_id)
   : userName(row.grantee_id)
 
-const deleteGrant = async row => {
+const deleteGrant = async (row: GrantRow): Promise<void> => {
   const confirmed = await ElMessageBox.confirm(
     T('AccessDeleteGrantConfirm', {
       group: deviceGroupName(row.device_group_id),
@@ -524,8 +556,8 @@ const deleteGrant = async row => {
     }),
     { confirmButtonText: T('Delete'), cancelButtonText: T('Cancel'), type: 'warning' },
   ).catch(() => false)
-  if (!confirmed) return
-  const res = await deviceGroupGrantDelete(row.id).catch(() => false)
+  if (!confirmed || row.id === undefined) return
+  const res = await deviceGroupGrantDelete(row.id).catch(() => null)
   if (res) {
     ElMessage.success(T('OperationSuccess'))
     getGrantList()
@@ -533,7 +565,15 @@ const deleteGrant = async row => {
 }
 
 // Pre-activation report ---------------------------------------------------
-const reportState = reactive({
+interface ReportState {
+  data: ReportData | null
+  loading: boolean
+  error: boolean
+  hbbsUnavailable: boolean
+  query: { page: number, page_size: number }
+}
+
+const reportState = reactive<ReportState>({
   data: null, loading: false, error: false, hbbsUnavailable: false,
   query: { page: 1, page_size: 20 },
 })
@@ -547,7 +587,7 @@ const unverifiedColumns = computed(() => [
 ])
 let reportGeneration = 0
 
-const getReport = async () => {
+const getReport = async (): Promise<void> => {
   const current = ++reportGeneration
   const params = normalizeReportPage(reportState.query.page, reportState.query.page_size)
   reportState.loading = true
@@ -563,14 +603,15 @@ const getReport = async () => {
     // An unreachable HBBS is an error state, never a zero-filled report.
     reportState.data = null
     reportState.error = true
-    reportState.hbbsUnavailable = error?.response?.status === 503 ||
-      String(error?.message || '').includes('MUST_LOGIN')
+    const status = isAdminApiError(error) ? error.response?.status : undefined
+    const message = error instanceof Error ? error.message : ''
+    reportState.hbbsUnavailable = status === 503 || message.includes('MUST_LOGIN')
   } finally {
     if (current === reportGeneration) reportState.loading = false
   }
 }
 
-const refreshAll = () => {
+const refreshAll = (): void => {
   loadPolicy()
   loadGroups()
   loadDeviceGroups()

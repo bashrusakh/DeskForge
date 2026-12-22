@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { partitionRowActions, invokeRowAction } from '../src/components/ui/rowActions.mjs'
+import { partitionRowActions, invokeRowAction } from '../src/components/ui/rowActions.ts'
 
 test('row actions keep one primary direct and move the rest to overflow', () => {
   const actions = [{ id: 'connect' }, { id: 'web', visible: false }, { id: 'edit' }, { id: 'share' }]

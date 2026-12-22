@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
 const source = readFileSync(new URL('../src/views/my/info.vue', import.meta.url), 'utf8')
-const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
+const script = new Bun.Transpiler({ loader: 'ts' })
+  .transformSync(source.match(/<script setup[^>]*>([\s\S]*?)<\/script>/)[1])
+  .replace(/^import .*$/gm, '')
 
 const setup = (overrides = {}) => {
   const calls = { saves: [], success: [], errors: [], loads: 0, binds: [], unbinds: [] }

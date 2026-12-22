@@ -59,24 +59,29 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import changePwdDialog from '@/components/changePwdDialog.vue'
 import MfaSettings from '@/components/MfaSettings.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useUserStore } from '@/store/user'
-import { bind, unbind } from '@/api/oauth'
-import { myOauth, updateCurrent } from '@/api/user'
+import { oauthBind as bind, oauthUnbind as unbind } from '@/api/client'
+import { userMyOauth as myOauth, userUpdateCurrent as updateCurrent } from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import DataTable from '@/components/ui/DataTable.vue'
 
+interface OauthProvider {
+  op: string
+  status: number
+}
+
 const userStore = useUserStore()
 const changePwdVisible = ref(false)
 const showChangePwd = () => { changePwdVisible.value = true }
 
-const profilePayload = profile => ({
+const profilePayload = (profile: { nickname?: string | null, email?: string | null }) => ({
   nickname: (profile.nickname || '').trim(),
   email: (profile.email || '').trim(),
 })
@@ -92,7 +97,7 @@ const saveProfile = async () => {
   saving.value = true
   try {
     const payload = profilePayload(profileForm)
-    const res = await updateCurrent(payload).catch(() => false)
+    const res = await updateCurrent(payload).catch(() => null)
     if (!res || res.code !== 0) return
     // The update is confirmed even if the subsequent account refresh fails.
     savedProfile.value = payload
@@ -108,11 +113,11 @@ const saveProfile = async () => {
   }
 }
 
-const oidcData = ref([])
+const oidcData = ref<OauthProvider[]>([])
 const oidcInitialized = ref(false)
 const oidcLoading = ref(false)
 const oidcError = ref(false)
-const busyProvider = ref(null)
+const busyProvider = ref<string | null>(null)
 let refreshQueued = false
 let disposed = false
 const getMyOauth = async () => {
@@ -124,16 +129,21 @@ const getMyOauth = async () => {
   oidcLoading.value = true
   oidcError.value = false
   try {
-    const res = await myOauth().catch(() => false)
+    const res = await myOauth().catch(() => null)
     const rows = res?.data
-    if (res?.code !== 0 || !Array.isArray(rows) ||
-        !rows.every(row => typeof row?.op === 'string' && row.op.length > 0 && (row.status === 0 || row.status === 1)) ||
-        new Set(rows.map(row => row.op)).size !== rows.length) {
+    if (res?.code !== 0 || !Array.isArray(rows)) {
       oidcData.value = []
       oidcError.value = true
       return
     }
-    oidcData.value = rows
+    const providers = rows.filter((row): row is OauthProvider =>
+      typeof row?.op === 'string' && row.op.length > 0 && (row.status === 0 || row.status === 1))
+    if (providers.length !== rows.length || new Set(providers.map(row => row.op)).size !== rows.length) {
+      oidcData.value = []
+      oidcError.value = true
+      return
+    }
+    oidcData.value = providers
   } finally {
     oidcInitialized.value = true
     oidcLoading.value = false
@@ -159,10 +169,10 @@ onBeforeUnmount(() => {
 })
 
 const providerActionsBlocked = () => oidcLoading.value || oidcError.value || busyProvider.value !== null
-const toBind = async (row) => {
+const toBind = async (row: OauthProvider) => {
   if (providerActionsBlocked() || row.status !== 0) return
   busyProvider.value = row.op
-  let popup
+  let popup: Window | null = null
   let redirected = false
   try {
     // Open within the click gesture; opening after awaiting the API can be blocked.
@@ -172,9 +182,11 @@ const toBind = async (row) => {
       return
     }
     popup.opener = null
-    const res = await bind({ op: row.op }).catch(() => false)
+    const res = await bind({ op: row.op }).catch(() => null)
     if (res?.code !== 0 || popup.closed) return
-    const url = new URL(res.data?.url)
+    const urlText = res.data?.url
+    if (!urlText) throw new Error('Invalid provider URL')
+    const url = new URL(urlText)
     if (!['https:', 'http:'].includes(url.protocol)) throw new Error('Invalid provider URL')
     popup.location.replace(url.href)
     redirected = true
@@ -185,7 +197,7 @@ const toBind = async (row) => {
     busyProvider.value = null
   }
 }
-const toUnBind = async (row) => {
+const toUnBind = async (row: OauthProvider) => {
   if (providerActionsBlocked() || row.status !== 1) return
   busyProvider.value = row.op
   try {
@@ -195,7 +207,7 @@ const toUnBind = async (row) => {
       type: 'warning',
     }).catch(() => false)
     if (!confirmed) return
-    const res = await unbind({ op: row.op }).catch(() => false)
+    const res = await unbind({ op: row.op }).catch(() => null)
     if (res?.code === 0) await getMyOauth()
   } finally {
     busyProvider.value = null

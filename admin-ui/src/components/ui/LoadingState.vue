@@ -8,18 +8,12 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { Loading } from '@element-plus/icons-vue'
 
-  defineProps({
-    title: {
-      type: String,
-      default: 'Loading',
-    },
-    description: {
-      type: String,
-      default: '',
-    },
+  withDefaults(defineProps<{ title?: string, description?: string }>(), {
+    title: 'Loading',
+    description: '',
   })
 </script>
 

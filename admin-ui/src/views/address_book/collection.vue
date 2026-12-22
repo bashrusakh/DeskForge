@@ -95,7 +95,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { T } from '@/utils/i18n'
   import { computed, ref } from 'vue'
   import { useRepositories } from '@/views/address_book/collection'
@@ -103,14 +103,14 @@
   import Rule from '@/views/address_book/rule.vue'
   import { loadAllUsers } from '@/global'
   import { useBulkRemove } from '@/composables/useBulkRemove'
-  import { remove as apiRemove } from '@/api/address_book_collection'
+  import { addressBookCollectionRemove as apiRemove } from '@/api/client'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
 
   const { allUsers, getAllUsers } = loadAllUsers()
@@ -129,7 +129,7 @@
     submit,
   } = useRepositories('admin')
 
-  listQuery.is_my = 0
+  Object.assign(listQuery, { is_my: 0 })
   const filterFields = computed(() => [
     {
       key: 'user_id',
@@ -139,25 +139,27 @@
     },
   ])
 
-  const selectedRows = ref([])
+  const selectedRows = ref<Record<string, unknown>[]>([])
 
   const { bulkRemove: bulkDel } = useBulkRemove({
     removeApi: apiRemove,
     getList,
     label: T('Collections'),
+    onAfterRemove: undefined,
     selectionRef: selectedRows,
+    getRemovePayload: undefined,
     warningMessage: T('DeletingCollectionsWarning') !== 'DeletingCollectionsWarning' ? T('DeletingCollectionsWarning') : 'Deleting this collection will also permanently remove ALL address book entries and sharing rules within it.',
   })
 
-  const clickRow = ref({})
+  const clickRow = ref<Record<string, unknown>>({})
   const rulesVisible = ref(false)
-  const showRules = (row) => {
+  const showRules = (row: Record<string, unknown>) => {
     clickRow.value = row
     rulesVisible.value = true
   }
 
   const sortFields = ["name","owner","created_at"]
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'name')
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, 'name')
 
   onMounted(getList)
   onActivated(getList)

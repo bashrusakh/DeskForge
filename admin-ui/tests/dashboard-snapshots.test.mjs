@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '../src/utils/dashboardSnapshots.mjs'
+import { createSnapshotLoader, readDashboardStats, readDashboardLogs } from '../src/utils/dashboardSnapshots.ts'
 
 const stats = {
   snapshot_at: 1000, presence_window_seconds: 30,

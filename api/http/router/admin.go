@@ -19,7 +19,7 @@ func Init(g *gin.Engine) {
 
 	ConfigBind(adg)
 
-	// NoCache ПЕРЕД auth — иначе BackendUserAuth/AdminPrivilege могут прервать цепочку
+	// NoCache ПЕРЕД auth — иначе BackendUserAuth/role guard могут прервать цепочку
 	// через c.Abort() и заголовки не дойдут до клиента.
 	adg.Use(middleware.NoCache(), middleware.BackendUserAuth())
 	adg.Use(middleware.RateLimit(utils.RateClassUser))
@@ -105,7 +105,9 @@ func LoginBind(rg *gin.RouterGroup) {
 }
 
 func FileBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/file")
+	// The only consumer is the administrator-only Custom Client Builder page,
+	// and the upload writes into the public upload directory.
+	aR := rg.Group("/file").Use(adminGuard()...)
 	{
 		cont := &admin.File{}
 		aR.POST("/upload", middleware.RateLimit(utils.RateClassSensitive), cont.Upload)
@@ -127,18 +129,29 @@ func UserBind(rg *gin.RouterGroup) {
 		aR.POST("/updateCurrent", cont.UpdateCurrent)
 		aR.POST("/myOauth", cont.MyOauth)
 	}
-	// Directory administration is the multi-user feature.
+	// Directory administration is the multi-user feature. The read-only
+	// account directory is available to every privileged console role; the
+	// group/user picker is admin/operator and every account mutation below
+	// stays administrator-only.
+	aRR := rg.Group("/user").Use(privilegedGuard()...).Use(featureGuard(model.LicenseFeatureMultiUser))
+	{
+		cont := &admin.User{}
+		aRR.GET("/list", cont.List)
+	}
+	aRO := rg.Group("/user").Use(operatorGuard()...).Use(featureGuard(model.LicenseFeatureMultiUser))
+	{
+		cont := &admin.User{}
+		aRO.POST("/groupUsers", cont.GroupUsers)
+	}
 	aRP := rg.Group("/user").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureMultiUser))
 	{
 		cont := &admin.User{}
-		aRP.GET("/list", cont.List)
 		aRP.GET("/detail/:id", cont.Detail)
 		aRP.POST("/create", cont.Create)
 		aRP.POST("/update", cont.Update)
 		aRP.POST("/status", cont.UpdateStatus)
 		aRP.POST("/delete", cont.Delete)
 		aRP.POST("/changePwd", cont.UpdatePassword)
-		aRP.POST("/groupUsers", cont.GroupUsers)
 	}
 }
 
@@ -155,7 +168,7 @@ func GroupBind(rg *gin.RouterGroup) {
 }
 
 func DeviceGroupBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/device_group").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureDeviceGroups))
+	aR := rg.Group("/device_group").Use(operatorGuard()...).Use(featureGuard(model.LicenseFeatureDeviceGroups))
 	{
 		cont := &admin.DeviceGroup{}
 		aR.GET("/list", cont.List)
@@ -186,7 +199,7 @@ func AccessBind(rg *gin.RouterGroup) {
 }
 
 func TagBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/tag").Use(adminGuard()...)
+	aR := rg.Group("/tag").Use(operatorGuard()...)
 	{
 		cont := &admin.Tag{}
 		aR.GET("/list", cont.List)
@@ -205,7 +218,7 @@ func AddressBookBind(rg *gin.RouterGroup) {
 		// feature; the ordinary address-book routes below are separate.
 		aR.POST("/shareByWebClient", featureGuard(model.LicenseFeatureWebClient), cont.ShareByWebClient)
 
-		arp := aR.Use(adminGuard()...)
+		arp := aR.Use(operatorGuard()...)
 		arp.GET("/list", cont.List)
 		arp.POST("/create", cont.Create)
 		arp.POST("/update", cont.Update)
@@ -218,7 +231,7 @@ func AddressBookBind(rg *gin.RouterGroup) {
 func PeerBind(rg *gin.RouterGroup) {
 	aR := rg.Group("/peer")
 	aR.POST("/simpleData", (&admin.Peer{}).SimpleData)
-	aR.Use(adminGuard()...)
+	aR.Use(operatorGuard()...)
 	{
 		cont := &admin.Peer{}
 		aR.GET("/list", cont.List)
@@ -257,34 +270,39 @@ func OauthBind(rg *gin.RouterGroup) {
 }
 func LoginLogBind(rg *gin.RouterGroup) {
 	cont := &admin.LoginLog{}
-	aR := rg.Group("/login_log").Use(adminGuard()...)
-	aR.GET("/list", cont.List)
-	aR.POST("/delete", cont.Delete)
-	aR.POST("/batchDelete", cont.BatchDelete)
+	read := rg.Group("/login_log").Use(privilegedGuard()...)
+	read.GET("/list", cont.List)
+	write := rg.Group("/login_log").Use(adminGuard()...)
+	write.POST("/delete", cont.Delete)
+	write.POST("/batchDelete", cont.BatchDelete)
 }
 func AuditBind(rg *gin.RouterGroup) {
 	cont := &admin.Audit{}
-	aR := rg.Group("/audit_conn").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
-	aR.GET("/list", cont.ConnList)
-	aR.POST("/delete", cont.ConnDelete)
-	aR.POST("/batchDelete", cont.BatchConnDelete)
-	afR := rg.Group("/audit_file").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
-	afR.GET("/list", cont.FileList)
-	afR.POST("/delete", cont.FileDelete)
-	afR.POST("/batchDelete", cont.BatchFileDelete)
+	connRead := rg.Group("/audit_conn").Use(auditorGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
+	connRead.GET("/list", cont.ConnList)
+	connWrite := rg.Group("/audit_conn").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
+	connWrite.POST("/delete", cont.ConnDelete)
+	connWrite.POST("/batchDelete", cont.BatchConnDelete)
+	fileRead := rg.Group("/audit_file").Use(auditorGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
+	fileRead.GET("/list", cont.FileList)
+	fileWrite := rg.Group("/audit_file").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
+	fileWrite.POST("/delete", cont.FileDelete)
+	fileWrite.POST("/batchDelete", cont.BatchFileDelete)
 }
 
 // ServerAuditBind exposes the server-observed audit history to administrators
-// only. There is no personal route: deleting rows is the retention mechanism.
+// and to the read-only auditor role. Deleting rows is administrator-only:
+// there is no personal route, and deleting is the retention mechanism.
 func ServerAuditBind(rg *gin.RouterGroup) {
 	cont := &admin.ServerAudit{}
-	aR := rg.Group("/server_audit").Use(adminGuard()...)
-	aR.GET("/list", cont.List)
-	aR.POST("/delete", cont.Delete)
-	aR.POST("/batchDelete", cont.BatchDelete)
+	read := rg.Group("/server_audit").Use(auditorGuard()...)
+	read.GET("/list", cont.List)
+	write := rg.Group("/server_audit").Use(adminGuard()...)
+	write.POST("/delete", cont.Delete)
+	write.POST("/batchDelete", cont.BatchDelete)
 }
 func AddressBookCollectionBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/address_book_collection").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureAddressBook))
+	aR := rg.Group("/address_book_collection").Use(operatorGuard()...).Use(featureGuard(model.LicenseFeatureAddressBook))
 	{
 		cont := &admin.AddressBookCollection{}
 		aR.GET("/list", cont.List)
@@ -296,7 +314,7 @@ func AddressBookCollectionBind(rg *gin.RouterGroup) {
 
 }
 func AddressBookCollectionRuleBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/address_book_collection_rule").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureAddressBook))
+	aR := rg.Group("/address_book_collection_rule").Use(operatorGuard()...).Use(featureGuard(model.LicenseFeatureAddressBook))
 	{
 		cont := &admin.AddressBookCollectionRule{}
 		aR.GET("/list", cont.List)
@@ -316,9 +334,9 @@ func UserTokenBind(rg *gin.RouterGroup) {
 
 // DeviceTokenBind exposes device API token administration. The tokens are the
 // separate credential of the device management endpoints, so managing them is
-// administrator-only and separate from user sessions.
+// available to administrators and operators, separately from user sessions.
 func DeviceTokenBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/device_token").Use(adminGuard()...)
+	aR := rg.Group("/device_token").Use(operatorGuard()...)
 	cont := &admin.DeviceToken{}
 	aR.GET("/list", cont.List)
 	aR.POST("/create", cont.Create)
@@ -334,7 +352,7 @@ func ConfigBind(rg *gin.RouterGroup) {
 	// логине сохраняет id_server/key/api-server в localStorage и читает
 	// флаг web_client для отображения раздела в UI. /all отдаёт
 	// супермножество (включая register, ws_host, show_swagger) и нужен
-	// только админ-панели — потому защищён AdminPrivilege дополнительно.
+	// только админ-панели — потому дополнительно защищён adminGuard().
 	aR.Use(middleware.BackendUserAuth())
 	aR.Use(middleware.RateLimit(utils.RateClassUser))
 	aR.GET("/server", rs.ServerConfig)
@@ -421,28 +439,26 @@ func MyBind(rg *gin.RouterGroup) {
 
 func DashboardBind(rg *gin.RouterGroup) {
 	cont := &admin.Dashboard{}
-	dashboard := rg.Group("/dashboard").Use(adminGuard()...)
+	dashboard := rg.Group("/dashboard").Use(privilegedGuard()...)
 	dashboard.GET("/stats", cont.Stats)
 	dashboard.GET("/health", cont.Health)
 }
 
 // MetricsBind exposes the observability snapshot at /api/admin/metrics. It is
-// admin-only (AdminPrivilege), matching the dashboard group.
+// available to the three privileged roles, matching the dashboard group.
 func MetricsBind(rg *gin.RouterGroup) {
 	cont := &admin.Metrics{}
-	metrics := rg.Group("/metrics").Use(adminGuard()...)
+	metrics := rg.Group("/metrics").Use(privilegedGuard()...)
 	metrics.GET("", cont.Metrics)
 }
 
 func ShareRecordBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/share_record").Use(adminGuard()...)
-	{
-		cont := &admin.ShareRecord{}
-		aR.GET("/list", cont.List)
-		aR.POST("/delete", cont.Delete)
-		aR.POST("/batchDelete", cont.BatchDelete)
-	}
-
+	cont := &admin.ShareRecord{}
+	read := rg.Group("/share_record").Use(auditorGuard()...)
+	read.GET("/list", cont.List)
+	write := rg.Group("/share_record").Use(adminGuard()...)
+	write.POST("/delete", cont.Delete)
+	write.POST("/batchDelete", cont.BatchDelete)
 }
 
 func CustomBuildBind(rg *gin.RouterGroup) {
@@ -495,8 +511,29 @@ func BackupBind(rg *gin.RouterGroup) {
 // adminGuard enforces administrator privilege and then the privileged-admin
 // request class. Use as .Use(adminGuard()...).
 func adminGuard() []gin.HandlerFunc {
+	return roleGuard(model.RoleAdmin)
+}
+
+// operatorGuard allows administrators and operators.
+func operatorGuard() []gin.HandlerFunc {
+	return roleGuard(model.RoleAdmin, model.RoleOperator)
+}
+
+// auditorGuard allows administrators and the read-only auditor role.
+func auditorGuard() []gin.HandlerFunc {
+	return roleGuard(model.RoleAdmin, model.RoleAuditor)
+}
+
+// privilegedGuard allows the three privileged console roles: admin, operator
+// and auditor.
+func privilegedGuard() []gin.HandlerFunc {
+	return roleGuard(model.RoleAdmin, model.RoleOperator, model.RoleAuditor)
+}
+
+// roleGuard enforces the role set and then the privileged-admin request class.
+func roleGuard(roles ...model.Role) []gin.HandlerFunc {
 	return []gin.HandlerFunc{
-		middleware.AdminPrivilege(),
+		middleware.RequireRoles(roles...),
 		middleware.RateLimit(utils.RateClassAdmin),
 	}
 }

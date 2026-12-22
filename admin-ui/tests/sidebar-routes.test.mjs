@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildSidebarRoutes, canAccessRoute, findSidebarContext } from '../src/layout/components/menu/sidebarRoutes.mjs'
+import { buildSidebarRoutes, canAccessRoute, findSidebarContext } from '../src/layout/components/menu/sidebarRoutes.ts'
 
 const leaf = (name, hide = false) => ({ name, meta: { title: name, hide }, path: '/' + name })
 const root = (name, names) => ({ name, meta: { title: name }, children: names.map(name => leaf(name)) })

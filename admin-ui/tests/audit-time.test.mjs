@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { formatAuditConnRow } from '../src/views/audit/auditTime.mjs'
+import { formatAuditConnRow } from '../src/views/audit/auditTime.ts'
 
 test('opening and closing use the same explicit UTC zone, independent of browser timezone', () => {
   const original = process.env.TZ

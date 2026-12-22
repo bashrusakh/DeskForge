@@ -1,8 +1,10 @@
-<script setup>
+<script setup lang="ts">
 import { T } from '@/utils/i18n'
+import type { PropType } from 'vue'
+import type { ContactDraft } from '../contactDraft.ts'
 
 defineProps({
-  draft: { type: Object, required: true },
+  draft: { type: Object as PropType<ContactDraft>, required: true },
   scopeChanged: Boolean,
 })
 </script>

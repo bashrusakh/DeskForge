@@ -44,12 +44,11 @@
           </div>
         </form-section>
         <form-section :title="T('AccountAccess')">
-          <el-form-item :label="T('AccountRole')" prop="is_admin">
-            <el-radio-group v-model="form.is_admin" :disabled="!canManageAccess">
-              <el-radio :value="false">{{ T('User') }}</el-radio>
-              <el-radio :value="true">{{ T('AccountAdministrator') }}</el-radio>
-            </el-radio-group>
-            <p class="account-help">{{ T(form.is_admin ? 'AccountAdminRoleHelp' : 'AccountUserRoleHelp') }}</p>
+          <el-form-item :label="T('AccountRole')" prop="role">
+            <el-select v-model="form.role" :disabled="!canManageAccess">
+              <el-option v-for="role in ACCOUNT_ROLES" :key="role" :label="T(roleLabelKey(role))" :value="role" />
+            </el-select>
+            <p class="account-help">{{ T(roleHelpKey(form.role)) }}</p>
           </el-form-item>
           <el-form-item :label="T('Group')" prop="group_id">
             <el-select v-model="form.group_id" filterable :loading="groupsLoading" :placeholder="T('AccountChooseGroup')" :disabled="groupsFailed">
@@ -87,23 +86,25 @@
   </div>
 </template>
 
-<script setup>
-import { computed } from 'vue'
+<script setup lang="ts">
+import { computed, type Ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/store/user'
 import { T } from '@/utils/i18n'
+import { ACCOUNT_ROLES, roleHelpKey, roleLabelKey } from '@/utils/roles.ts'
 import { ENABLE_STATUS } from '@/utils/common_options'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import FormSection from '@/components/ui/FormSection.vue'
-import { canManageAccount } from './composables/accountActions.mjs'
+import { canManageAccount } from './composables/accountActions.ts'
 import { useGetDetail, useSubmit } from './composables/edit'
 
-const props = defineProps({ accountId: { type: Number, required: true } })
+const props = defineProps<{ accountId: number }>()
 const isEditing = props.accountId > 0
 const userStore = useUserStore()
-const { form, dirty, markClean, item, getDetail, groupsList, getGroups, groupsLoading, groupsFailed, ready, detailLoading } = useGetDetail(props.accountId)
+const { form, dirty, markClean, item: detailItem, getDetail, groupsList, getGroups, groupsLoading, groupsFailed, ready, detailLoading } = useGetDetail(props.accountId)
+const item: Ref<Record<string, unknown>> = detailItem
 const canManageAccess = computed(() => !isEditing || canManageAccount(item.value, userStore.id))
 const { root, rules, submit, submitting, saved, cancel } = useSubmit(form, props.accountId, ready, groupsLoading, groupsFailed, markClean)
 const { allowLeave } = useUnsavedChanges(dirty, computed(() => submitting.value && !saved.value))
@@ -112,7 +113,7 @@ onBeforeRouteUpdate((to, from) => {
   if (to.name === from.name && to.params.id === from.params.id) return true
   return allowLeave(to)
 })
-const clearLocalPassword = () => {
+const clearLocalPassword = (): void => {
   form.value.password = ''
   form.value.confirmPassword = ''
   root.value?.clearValidate(['password', 'confirmPassword'])

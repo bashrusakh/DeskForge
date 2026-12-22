@@ -1,24 +1,18 @@
 <template>
-  <button class="copyable-text" type="button" :title="title || text" @click="copy">
+  <button class="copyable-text" type="button" :title="title || String(text)" @click="copy">
     <span class="copyable-text__value">{{ text || '-' }}</span>
     <el-icon class="copyable-text__icon"><CopyDocument /></el-icon>
   </button>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { ElMessage } from 'element-plus'
   import { CopyDocument } from '@element-plus/icons-vue'
   import { T } from '@/utils/i18n'
 
-  const props = defineProps({
-    text: {
-      type: [String, Number],
-      default: '',
-    },
-    title: {
-      type: String,
-      default: '',
-    },
+  const props = withDefaults(defineProps<{ text?: string | number, title?: string }>(), {
+    text: '',
+    title: '',
   })
 
   const copy = async () => {

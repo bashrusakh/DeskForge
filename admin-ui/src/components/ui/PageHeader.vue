@@ -13,25 +13,12 @@
   </section>
 </template>
 
-<script setup>
-  defineProps({
-    title: {
-      type: String,
-      required: true,
-    },
-    subtitle: {
-      type: String,
-      default: '',
-    },
-    eyebrow: {
-      type: String,
-      default: '',
-    },
+<script setup lang="ts">
+  withDefaults(defineProps<{ title: string, subtitle?: string, eyebrow?: string, pulse?: string }>(), {
+    subtitle: '',
+    eyebrow: '',
     // Legacy callers used this as decoration, not a measured status.
-    pulse: {
-      type: String,
-      default: '',
-    },
+    pulse: '',
   })
 </script>
 

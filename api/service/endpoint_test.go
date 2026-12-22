@@ -22,14 +22,22 @@ func TestIDRelayEndpointValidatorsAgree(t *testing.T) {
 		// IPv4 address, though the native resolver cannot use it.
 		{"bracketed ipv4 port", "[1.2.3.4]:21116", true},
 		{"ipv6 port", "[2001:db8::1]:21116", true},
+		{"ipv6 full port", "[2001:db8:0:0:0:0:0:1]:21116", true},
 		{"ipv6 bare", "2001:db8::1", true},
+		{"ipv6 full bare", "2001:db8:0:0:0:0:0:1", true},
 		{"ipv6 loopback", "::1", true},
 		{"ipv6 embedded ipv4", "::ffff:1.2.3.4", true},
 		// Not a valid literal, so the native dialer reads it as [addr]:port.
 		{"ipv6 unbracketed port", "fd00::1:21116", true},
 		{"ipv6 loopback unbracketed port", "::1:21116", true},
-		// A valid literal stays one address: the zero group is not port 0.
+		{"ipv6 compressed unbracketed port", "2001:db8::1:21116", true},
+		// Five-digit ports and IPv4-embedded prefixes do not match the native
+		// loose literal shape, so the native resolver reads IPv6:port.
+		{"ipv6 full unbracketed port", "2001:db8:0:0:0:0:0:1:21116", true},
+		{"ipv6 embedded ipv4 unbracketed port", "0:0:0:0:0:ffff:1.2.3.4:21116", true},
+		// A valid literal stays one address: the final group is not a port.
 		{"ipv6 zero group", "fd00::1:0", true},
+		{"ipv6 literal port group", "fd00::1:8080", true},
 		{"port upper bound", "[2001:db8::1]:65535", true},
 		{"port leading zero", "id.example.com:080", true},
 
@@ -59,6 +67,13 @@ func TestIDRelayEndpointValidatorsAgree(t *testing.T) {
 		// validateEndpointAddress.
 		{"ipv6 unbracketed port too large", "fd00::1:65536", false},
 		{"ipv6 unbracketed port not numeric", "fd00::1:http", false},
+
+		// Values matching the native loose IPv6-literal shape that are not a
+		// valid IPv6 address are bracketed whole by the native client and are
+		// rejected, including hex-only host:port values.
+		{"ipv6 full unbracketed literal shape port", "2001:db8:0:0:0:0:0:1:8080", false},
+		{"ipv6 compressed literal shape port", "1:2:3:4:5:6::7:8080", false},
+		{"hex host port", "dead:8080", false},
 
 		// A sign is not part of a decimal port.
 		{"host signed port", "host:+80", false},

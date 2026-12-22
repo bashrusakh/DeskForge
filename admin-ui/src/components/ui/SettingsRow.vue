@@ -10,18 +10,14 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import InfoHint from './InfoHint.vue'
 
-defineProps({
-  label: {
-    type: String,
-    required: true,
-  },
-  hint: {
-    type: String,
-    default: '',
-  },
+withDefaults(defineProps<{
+  label: string
+  hint?: string
+}>(), {
+  hint: '',
 })
 </script>
 

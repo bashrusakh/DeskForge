@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { loadDirectoryRows } from '../src/utils/directoryRows.mjs'
+import { loadDirectoryRows } from '../src/utils/directoryRows.ts'
 
 test('group selector loads all pages in stable order', async () => {
   const calls = []
@@ -29,7 +29,7 @@ test('device and group filters are sent through the paginated list query', () =>
   assert.match(groupField(peer), /valueOnClear: null/)
   assert.match(groupField(peer), /\{ value: 0, label: T\('UngroupedDevices'\) \}/)
   assert.match(peer, /\{ key: 'alias', label: T\('Alias'\)/)
-  assert.match(peer, /group_id: null,/)
+  assert.match(peer, /group_id: null/)
   for (const path of ['group/index.vue','group/deviceGroupList.vue']) {
     const text = src(path)
     assert.match(text, /<filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery"/)
@@ -44,7 +44,7 @@ test('unavailable group directory does not trap an active filter', () => {
   assert.ok(peer.includes("key: 'group_id'"))
   assert.doesNotMatch(filter, /disabled:/)
   assert.match(filter, /valueOnClear: null/)
-  assert.match(filter, /label: '#' \+ listQuery\.group_id/)
+  assert.match(filter, /label: '#' \+ groupId/)
   assert.match(peer, /groupListRes.error = true\s+groupListRes.list = \[\]/)
 })
 
@@ -55,7 +55,7 @@ test('invalid page size and changing total are rejected', async () => {
 
 test('user email filters and group lookup failures are wired to the visible page', () => {
   const page = readFileSync(new URL('../src/views/user/index.vue', import.meta.url), 'utf8')
-  const repo = readFileSync(new URL('../src/views/user/composables/index.js', import.meta.url), 'utf8')
+  const repo = readFileSync(new URL('../src/views/user/composables/index.ts', import.meta.url), 'utf8')
   assert.match(page, /\{ key: 'email', label: T\('Email'\)/)
   assert.match(page, /<filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery"/)
   assert.match(repo, /email: '',/)

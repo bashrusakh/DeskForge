@@ -23,26 +23,31 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { ref, onMounted } from 'vue'
-  import { info, confirm } from '@/api/oauth'
+  import { oauthInfo as info, oauthConfirm as confirm } from '@/api/client'
   import { useRoute, useRouter } from 'vue-router'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
 
-  const oauthInfo = ref({})
+  interface OauthInfo {
+    device_name?: string
+    id?: string
+  }
+
+  const oauthInfo = ref<OauthInfo>({})
   const route = useRoute()
   const router = useRouter()
-  const code = route.params?.code
+  const code = route.params?.code as string | undefined
   if (!code) {
     // router.push('/')
   }
   const getInfo = async () => {
-    const res = await info({ code }).catch(_ => false)
+    const res = await info({ code: code! }).catch((): false => false)
     if (res) {
-      oauthInfo.value = res.data
+      oauthInfo.value = res.data as OauthInfo
     } else {
       // router.push('/')
     }
@@ -50,11 +55,11 @@
   getInfo()
   const resStatus = ref(0)
   const toConfirm = async () => {
-    const res = await confirm({ code }).catch(_ => false)
+    const res = await confirm({ code: code! }).catch(_ => false)
     if (res) {
       resStatus.value = 1
       ElMessage.success(T('OperationSuccessAndCloseAfter3Seconds'))
-      setTimeout(_ => {
+      setTimeout((_: unknown) => {
         out()
       }, 3000)
     }

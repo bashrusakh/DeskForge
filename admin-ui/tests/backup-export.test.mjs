@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { backupArchiveError, backupFilename, backupPasswordError, isBackupArchiveResponse } from '../src/views/server/backupExport.mjs'
+import { backupArchiveError, backupFilename, backupPasswordError, isBackupArchiveResponse } from '../src/views/server/backupExport.ts'
 
 test('backup filename prefers Content-Disposition and falls back to the server convention', () => {
   assert.equal(
@@ -22,7 +22,7 @@ test('backup filename prefers Content-Disposition and falls back to the server c
 
 const archiveResponse = (contentType, bytes = [1, 2, 3]) => ({
   data: new Blob([new Uint8Array(bytes)]),
-  headers: contentType ? { 'content-type': contentType } : {},
+  headers: new Headers(contentType ? { 'content-type': contentType } : {}),
 })
 
 test('archive responses require a non-empty binary body and an archive content type', () => {
@@ -37,7 +37,7 @@ test('archive responses require a non-empty binary body and an archive content t
   assert.equal(isBackupArchiveResponse(archiveResponse('application/zip', [])), false)
   // A missing content type is not proof of an archive.
   assert.equal(isBackupArchiveResponse(archiveResponse('')), false)
-  assert.equal(isBackupArchiveResponse({ data: null, headers: { 'content-type': 'application/zip' } }), false)
+  assert.equal(isBackupArchiveResponse({ data: null, headers: new Headers({ 'content-type': 'application/zip' }) }), false)
   assert.equal(isBackupArchiveResponse(undefined), false)
 })
 
@@ -147,7 +147,7 @@ test('ZIP64 archives from large backups are accepted', async () => {
 
 test('encrypted backups are checked for the age header only', async () => {
   const age = new Blob([textEncoder.encode('age-encryption.org/v1\n-> scrypt ...\n--- mac\npayload')])
-  assert.equal(await backupArchiveError({ data: age, headers: { 'content-type': 'application/octet-stream' } }, true), '')
+  assert.equal(await backupArchiveError({ data: age, headers: new Headers({ 'content-type': 'application/octet-stream' }) }, true), '')
   assert.equal(await backupArchiveError(archiveResponse('application/octet-stream', textEncoder.encode('not age')), true), 'INCOMPLETE_ARCHIVE')
   // Opaque: a plain ZIP is not accepted as an encrypted archive.
   assert.equal(await backupArchiveError(archiveResponse('application/octet-stream', buildZip(['manifest.json'])), true), 'INCOMPLETE_ARCHIVE')

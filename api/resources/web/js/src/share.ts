@@ -1,4 +1,5 @@
 // Share exchange returns session-scoped credentials, never persisted peer options.
+import { nativeClient } from "@deskforge/api-client/runtime/api-client";
 import type { PeerEntry } from "./peers-store";
 
 export type ShareCredential =
@@ -19,14 +20,12 @@ export async function exchangeShareToken(
   apiBase: string
 ): Promise<SharedPeer | null> {
   try {
-    const res = await fetch(apiBase + "/api/shared-peer", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ share_token: token }),
-    });
-    if (!res.ok) return null;
-    const envelope = await res.json();
-    const data = envelope?.data;
+    const { data: envelope, response } = await nativeClient({
+      baseUrl: apiBase + "/api",
+      fetch: globalThis.fetch.bind(globalThis),
+    }).POST("/shared-peer", { body: { share_token: token } });
+    if (!response.ok) return null;
+    const data: any = envelope?.data;
     const wire = data?.peer;
     if (envelope?.code !== 0 || typeof data?.id_server !== "string" ||
         typeof data?.key !== "string" || typeof wire?.info?.id !== "string" ||

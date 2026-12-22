@@ -22,5 +22,5 @@ test('dialog body prevents unhandled native navigation and audited edit forms ex
     assert.match(src(path), /@submit\.prevent="submit"/, path)
   }
   assert.match(src('views/rustdesk/relay_servers.vue'), /@submit\.prevent="save"/)
-  assert.match(src('views/address_book/collection.js'), /if \(submitting\.value\) return/)
+  assert.match(src('views/address_book/collection.ts'), /if \(submitting\.value\) return/)
 })

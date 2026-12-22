@@ -14,6 +14,7 @@
     "forceConsistentCasingInFileNames": true,
     "paths": {
       "@core/*": ["../api/resources/web/js/src/*"],
+      "@deskforge/api-client/*": ["../packages/api-client/src/*"],
       "@/*": ["./src/*"]
     }
   },

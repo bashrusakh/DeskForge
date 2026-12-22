@@ -7,6 +7,7 @@ import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from '../api/resources/web
 import { qualityProfile } from '../api/resources/web/js/src/quality-profile.ts';
 import { acceptsDisplayFrame } from '../api/resources/web/js/src/display-protocol.ts';
 import { savePeers } from '../api/resources/web/js/src/peers-store.ts';
+import { fetchServerConf } from '../api/resources/web/js/src/server-conf.ts';
 
 // The class method body, brace-matched from its declaration: source-level
 // checks stay local instead of matching across unrelated methods.
@@ -167,4 +168,42 @@ test('modern peer frames from a previous monitor are acknowledged and dropped be
     /if \(!acceptsDisplayFrame\([^)]*\)\) \{\s*this\.sendVideoReceived\(\);\s*return;/);
   assert.match(methodBody(connection, 'handleMisc('),
     /this\._setDecoderDisplay\(display, width, height\);[\s\S]*this\.loadVideoDecoder\(\)/);
+});
+
+test('server config uses the native client transport and merges peers', async () => {
+  const requests = [];
+  const store = new Map();
+  const originalFetch = globalThis.fetch;
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  globalThis.fetch = async (input) => {
+    requests.push(input instanceof Request ? input : new Request(input));
+    return new Response(JSON.stringify({
+      code: 0,
+      data: { id_server: 'id.example.test', key: 'server-key', peers: { abc: { info: { id: 'abc' } } } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => store.set(key, String(value)),
+      removeItem: (key) => store.delete(key),
+    },
+  });
+  try {
+    fetchServerConf('session-token', 'https://api.example.test');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, 'https://api.example.test/api/server-config');
+    assert.equal(requests[0].method, 'POST');
+    assert.equal(requests[0].headers.get('authorization'), 'Bearer session-token');
+    assert.equal(requests[0].headers.get('content-type'), 'application/json');
+    assert.equal(store.get('custom-rendezvous-server'), 'id.example.test');
+    assert.equal(store.get('key'), 'server-key');
+    assert.deepEqual(JSON.parse(store.get('peers')), { abc: { info: { id: 'abc' } } });
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
+    else delete globalThis.localStorage;
+  }
 });

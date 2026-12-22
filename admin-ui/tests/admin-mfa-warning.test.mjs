@@ -2,19 +2,23 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
+import { isAdminRole } from '../src/utils/roles.ts'
 
 const source = readFileSync(new URL('../src/components/AdminMfaWarning.vue', import.meta.url), 'utf8')
-const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
+const script = new Bun.Transpiler({ loader: 'ts' })
+  .transformSync(source.match(/<script setup[^>]*>([\s\S]*?)<\/script>/)[1])
+  .replace(/^import .*$/gm, '')
 
-const setup = (roles, response) => {
-  const user = { id: 1, route_names: roles }
+const setup = (role, response) => {
+  const user = { id: 1, role }
   const calls = []
   let callback, cleanup = () => {}
   const ctx = {
     computed: getter => ({ get value() { return getter() } }),
     ref: value => ({ value }),
     useUserStore: () => user,
-    request: async config => { calls.push(config); return response() },
+    isAdminRole,
+    userMfaStatus: async options => { calls.push(options); return response() },
     watch: (_, fn) => { callback = fn },
   }
   const state = vm.runInNewContext(script + '\n;({ adminId, status, loadError, showWarning })', ctx)
@@ -30,32 +34,33 @@ test('admin warning distinguishes policy, account enrollment and encryption key'
     [false, false, true, true], [false, true, true, true],
     [true, true, true, false], [true, true, false, true],
   ]) {
-    const s = setup(['*'], () => ({ data: { required, enabled, configured } }))
+    const s = setup('admin', () => ({ data: { required, enabled, configured } }))
     await s.refresh()
     assert.equal(s.showWarning.value, expected)
     assert.equal(s.loadError.value, false)
     assert.equal(s.calls.length, 1)
-    assert.equal(s.calls[0].url, '/user/2fa')
     assert.equal(s.calls[0].skipAuthRedirect, true)
     assert.equal(s.calls[0].skipErrorMessage, true)
   }
-  assert.match(source, /v-if="status.required === false"/)
-  assert.match(source, /v-if="status.enabled === false"/)
-  assert.match(source, /v-if="status.configured === false"/)
+  assert.match(source, /v-if="status\??\.required === false"/)
+  assert.match(source, /v-if="status\??\.enabled === false"/)
+  assert.match(source, /v-if="status\??\.configured === false"/)
   assert.match(source, /name: 'MyInfo'/)
 })
 
-test('ordinary accounts never fetch or display the administrator warning', async () => {
-  const s = setup(['MyInfo'], () => assert.fail('unexpected request'))
-  await s.refresh()
-  assert.equal(s.calls.length, 0)
-  assert.equal(s.showWarning.value, false)
-  assert.equal(s.loadError.value, false)
+test('non-admin roles never fetch or display the administrator warning', async () => {
+  for (const role of ['operator', 'auditor', 'self-service']) {
+    const s = setup(role, () => assert.fail('unexpected request'))
+    await s.refresh()
+    assert.equal(s.calls.length, 0, role)
+    assert.equal(s.showWarning.value, false, role)
+    assert.equal(s.loadError.value, false, role)
+  }
 })
 
 test('unknown or failed status is not reported as disabled and can be retried', async () => {
   let response = { data: { required: false } }
-  const s = setup(['*'], () => response)
+  const s = setup('admin', () => response)
   await s.refresh()
   assert.equal(s.showWarning.value, false)
   assert.equal(s.loadError.value, true)
@@ -67,9 +72,9 @@ test('unknown or failed status is not reported as disabled and can be retried', 
 
 test('a stale response cannot reveal admin status after role change', async () => {
   let resolve
-  const s = setup(['*'], () => new Promise(done => { resolve = done }))
+  const s = setup('admin', () => new Promise(done => { resolve = done }))
   const pending = s.refresh()
-  s.user.route_names = ['MyInfo']
+  s.user.role = 'operator'
   await s.refresh()
   resolve({ data: { required: false, enabled: false, configured: false } })
   await pending
@@ -88,7 +93,7 @@ test('warning strings exist in all supported catalogs', () => {
 
 test('revoked-session status check is informational and retryable', async () => {
   let revoked = true
-  const s = setup(['*'], () => {
+  const s = setup('admin', () => {
     if (revoked) throw { code: 403 }
     return { data: { required: true, enabled: true, configured: true } }
   })

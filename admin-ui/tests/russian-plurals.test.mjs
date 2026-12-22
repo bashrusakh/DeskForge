@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
-const source = readFileSync(new URL('../src/utils/i18n.js', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../src/utils/i18n.ts', import.meta.url), 'utf8')
 const trans = Object.fromEntries([['ru','ru'],['en','en'],['zh-CN','zh_CN']].map(([lang, file]) => [lang, JSON.parse(readFileSync(new URL('../src/utils/i18n/' + file + '.json', import.meta.url), 'utf8'))]))
 const setting = { lang: 'ru' }
 const context = vm.createContext({ trans, useAppStore: () => ({ setting }) })
-vm.runInContext(source.slice(source.indexOf('export function T')).replace('export function T', 'function T'), context)
+const script = new Bun.Transpiler({ loader: 'ts' }).transformSync(source.slice(source.indexOf('export function T')))
+vm.runInContext(script.replace(/^export /gm, ''), context)
 const T = context.T
 
 test('Russian relative time uses correct one/few/many endings', () => {

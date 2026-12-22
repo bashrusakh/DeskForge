@@ -43,6 +43,7 @@ type BackupPasswordForm struct {
 // @Tags ADMIN
 // @Summary Download a server backup archive
 // @Description Admin-only and requires backup.enabled plus a recent full login. The stream is a ZIP containing the environment, configuration, consistent database snapshots, server keys, data volumes and deployment files, with manifest.json written last. Treat the response as a secret.
+// @ID AdminBackupDownload
 // @Produce application/zip
 // @Success 200 {file} file "Backup ZIP archive"
 // @Header 200 {string} Content-Disposition "Attachment filename"
@@ -62,6 +63,7 @@ func (b *Backup) Download(c *gin.Context) {
 // @Tags ADMIN
 // @Summary Download a server backup archive, optionally encrypted
 // @Description Admin-only and requires backup.enabled plus a recent full login. A non-empty password (at least 12 characters and at most 1024 bytes of UTF-8) encrypts the whole ZIP stream with age scrypt; an empty password returns the plain ZIP. The password is never logged, stored or echoed. Treat the response as a secret.
+// @ID AdminBackupDownloadEncrypted
 // @Accept json
 // @Produce application/octet-stream
 // @Param body body admin.BackupPasswordForm true "Optional encryption password"
