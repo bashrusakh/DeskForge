@@ -144,10 +144,11 @@ func defaultRestoreRoots() []string {
 	return []string{"/data", "/app/data", "/app/resources/public/upload", "/rdgen-data"}
 }
 
-// resolveRestorePaths resolves destinations from the current environment over
-// the archived deployment .env (which fills absence), applies that same view
-// to the configuration fields path resolution and identity validation read,
-// and validates every destination against the fixed mounted roots.
+// resolveRestorePaths resolves destinations and database connection settings
+// from the current environment over the archived deployment .env (which fills
+// absence). The merged view is applied to the configuration fields a restore
+// reads, because environment values outrank the YAML file, and every
+// destination is validated against the fixed mounted roots.
 func resolveRestorePaths(cfg *config.Config, configFile string, getenv func(string) string, archived map[string]string, roots []string) (service.BackupPaths, error) {
 	if getenv == nil {
 		getenv = os.Getenv
@@ -158,17 +159,27 @@ func resolveRestorePaths(cfg *config.Config, configFile string, getenv func(stri
 		}
 		return archived[key]
 	}
-	// Environment values outrank the YAML file, so the merged view is applied
-	// even when the baked configuration already supplied a default.
-	if value := merged("RUSTDESK_API_RUSTDESK_KEY_FILE"); value != "" {
-		cfg.Rustdesk.KeyFile = value
+	set := func(key string, target *string) {
+		if value := merged(key); value != "" {
+			*target = value
+		}
 	}
-	if value := merged("RUSTDESK_API_GIN_RESOURCES_PATH"); value != "" {
-		cfg.Gin.ResourcesPath = value
-	}
-	if value := merged("RUSTDESK_API_GORM_TYPE"); value != "" {
-		cfg.Gorm.Type = value
-	}
+	set("RUSTDESK_API_RUSTDESK_KEY_FILE", &cfg.Rustdesk.KeyFile)
+	set("RUSTDESK_API_GIN_RESOURCES_PATH", &cfg.Gin.ResourcesPath)
+	set("RUSTDESK_API_GORM_TYPE", &cfg.Gorm.Type)
+	// An archive-only restore of an external database needs the archived
+	// credentials: the placeholder .env carries none.
+	set("RUSTDESK_API_MYSQL_ADDR", &cfg.Mysql.Addr)
+	set("RUSTDESK_API_MYSQL_USERNAME", &cfg.Mysql.Username)
+	set("RUSTDESK_API_MYSQL_PASSWORD", &cfg.Mysql.Password)
+	set("RUSTDESK_API_MYSQL_DBNAME", &cfg.Mysql.Dbname)
+	set("RUSTDESK_API_MYSQL_TLS", &cfg.Mysql.Tls)
+	set("RUSTDESK_API_POSTGRESQL_HOST", &cfg.Postgresql.Host)
+	set("RUSTDESK_API_POSTGRESQL_PORT", &cfg.Postgresql.Port)
+	set("RUSTDESK_API_POSTGRESQL_USER", &cfg.Postgresql.User)
+	set("RUSTDESK_API_POSTGRESQL_PASSWORD", &cfg.Postgresql.Password)
+	set("RUSTDESK_API_POSTGRESQL_DBNAME", &cfg.Postgresql.Dbname)
+	set("RUSTDESK_API_POSTGRESQL_SSLMODE", &cfg.Postgresql.Sslmode)
 	paths, err := service.ResolveRestorePaths(cfg, configFile, merged)
 	if err != nil {
 		return service.BackupPaths{}, err

@@ -33,6 +33,9 @@ import (
 
 const backupRoutePassword = "route test password"
 
+// backupTestPublicKey is canonical base64 for a 32-byte Ed25519 public key.
+const backupTestPublicKey = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM="
+
 type backupRouteFixture struct {
 	router         *gin.Engine
 	db             *gorm.DB
@@ -90,7 +93,7 @@ func newBackupRouteFixture(t *testing.T, enabled bool) *backupRouteFixture {
 	}
 	for name, content := range map[string]string{
 		"native/id_ed25519":                "PRIVATE-KEY",
-		"native/id_ed25519.pub":            "PUBLIC-KEY",
+		"native/id_ed25519.pub":            backupTestPublicKey,
 		"config.yaml":                      "lang: en\n",
 		"logs/api.log":                     "log line\n",
 		"resources/public/upload/logo.png": "png",
@@ -406,8 +409,10 @@ func TestBackupRouteAccess(t *testing.T) {
 		}
 		defer release()
 
-		tempRoot := t.TempDir()
-		t.Setenv("TMPDIR", tempRoot)
+		tempRoot := filepath.Join("data", service.BackupStagingDirName)
+		if err := os.MkdirAll(tempRoot, 0o700); err != nil {
+			t.Fatal(err)
+		}
 		first := httptest.NewRequest(http.MethodGet, "/api/admin/backup", nil)
 		first.Header.Set("api-token", fixture.adminRecent)
 		done := make(chan struct{})
@@ -421,7 +426,13 @@ func TestBackupRouteAccess(t *testing.T) {
 			if readErr != nil {
 				t.Fatal(readErr)
 			}
-			if len(entries) > 0 {
+			started := false
+			for _, entry := range entries {
+				if strings.HasPrefix(entry.Name(), "export-") {
+					started = true
+				}
+			}
+			if started {
 				break
 			}
 			if time.Now().After(deadline) {

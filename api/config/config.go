@@ -273,10 +273,30 @@ func LoadForRestore(cfg *Config, path string) (*viper.Viper, error) {
 	if err := v.Unmarshal(cfg); err != nil {
 		return nil, err
 	}
-	// Direct lookup also handles an environment-only key-file.
-	cfg.Rustdesk.KeyFile = v.GetString("rustdesk.key-file")
+	applyDirectEnvKeys(v, cfg)
 	cfg.Admin.Init()
 	return v, nil
+}
+
+// applyDirectEnvKeys reads the keys that must work even when the YAML file is
+// missing. Viper's Unmarshal ignores automatic-environment keys that no YAML
+// key or explicit binding declares, so an archive-only restore (.env without a
+// config file) would otherwise see empty database settings. Direct lookup
+// resolves environment over YAML, exactly like startup.
+func applyDirectEnvKeys(v *viper.Viper, cfg *Config) {
+	cfg.Rustdesk.KeyFile = v.GetString("rustdesk.key-file")
+	cfg.Gorm.Type = v.GetString("gorm.type")
+	cfg.Mysql.Addr = v.GetString("mysql.addr")
+	cfg.Mysql.Username = v.GetString("mysql.username")
+	cfg.Mysql.Password = v.GetString("mysql.password")
+	cfg.Mysql.Dbname = v.GetString("mysql.dbname")
+	cfg.Mysql.Tls = v.GetString("mysql.tls")
+	cfg.Postgresql.Host = v.GetString("postgresql.host")
+	cfg.Postgresql.Port = v.GetString("postgresql.port")
+	cfg.Postgresql.User = v.GetString("postgresql.user")
+	cfg.Postgresql.Password = v.GetString("postgresql.password")
+	cfg.Postgresql.Dbname = v.GetString("postgresql.dbname")
+	cfg.Postgresql.Sslmode = v.GetString("postgresql.sslmode")
 }
 
 // readConfigFile applies the shared defaults and environment bindings, then
@@ -362,8 +382,8 @@ func Init(rowVal *Config, path string) *viper.Viper {
 	if err := resolveLDAPTLS(v, &rowVal.Ldap); err != nil {
 		panic(err)
 	}
-	// Direct lookup also handles an environment-only key-file in custom YAML.
-	rowVal.Rustdesk.KeyFile = v.GetString("rustdesk.key-file")
+	// Direct lookup also handles environment-only keys in a minimal YAML.
+	applyDirectEnvKeys(v, rowVal)
 	if err := rowVal.Rustdesk.LoadKeyFile(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}

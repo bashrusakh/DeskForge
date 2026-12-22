@@ -30,6 +30,9 @@ import (
 
 const backupTestPassword = "correct horse battery staple"
 
+// backupTestPublicKey is canonical base64 for a 32-byte Ed25519 public key.
+const backupTestPublicKey = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM="
+
 type backupTestFixture struct {
 	paths       BackupPaths
 	db          *gorm.DB
@@ -93,7 +96,7 @@ func newBackupTestFixture(t *testing.T) *backupTestFixture {
 	_ = createBackupTestSQLite(t, nativeDBPath, "peer", "native")
 
 	writeBackupTestFile(t, filepath.Join(nativeData, "id_ed25519"), "PRIVATE-KEY", 0o600)
-	writeBackupTestFile(t, filepath.Join(nativeData, "id_ed25519.pub"), "PUBLIC-KEY", 0o644)
+	writeBackupTestFile(t, filepath.Join(nativeData, "id_ed25519.pub"), backupTestPublicKey, 0o644)
 	writeBackupTestFile(t, filepath.Join(nativeData, "extra.txt"), "native-extra", 0o644)
 	writeBackupTestFile(t, filepath.Join(apiData, "note.txt"), "api-extra", 0o644)
 	writeBackupTestFile(t, filepath.Join(apiData, "log", "api.log"), "log line", 0o640)
@@ -505,20 +508,34 @@ func TestBackupMissingKeyPairAbortsExport(t *testing.T) {
 
 func TestBackupTempDirCleanedAfterError(t *testing.T) {
 	fixture := newBackupTestFixture(t)
-	tempRoot := t.TempDir()
-	t.Setenv("TMPDIR", tempRoot)
 	_, _, err := fixture.export(t, func(request *BackupRequest) {
 		request.Writer = failingBackupWriter{}
 	})
 	if err == nil {
 		t.Fatal("export succeeded with a failing writer")
 	}
-	entries, readErr := os.ReadDir(tempRoot)
+	entries, readErr := os.ReadDir(filepath.Join(fixture.paths.APIDataDir, BackupStagingDirName))
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	if len(entries) != 0 {
-		t.Fatalf("temporary directory was not removed: %v", entries)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), backupExportTempPrefix) {
+			t.Fatalf("snapshot directory was not removed: %v", entries)
+		}
+	}
+}
+
+// TestBackupRemovesStaleSnapshotDirs covers an unclean stop: snapshot staging
+// left on the data volume is removed at the next export start.
+func TestBackupRemovesStaleSnapshotDirs(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	stale := filepath.Join(fixture.paths.APIDataDir, BackupStagingDirName, backupExportTempPrefix+"stale", "api.sqlite3")
+	writeBackupTestFile(t, stale, "stale", 0o600)
+	if _, _, err := fixture.export(t, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(stale)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale snapshot directory survived: %v", err)
 	}
 }
 
@@ -597,7 +614,7 @@ func TestBackupArchiveExternalDatabase(t *testing.T) {
 	previousDump := backupExternalDump
 	t.Cleanup(func() { backupExternalDump = previousDump })
 	dump := "-- deskforge test dump\nCREATE TABLE sample (id INT);\n"
-	backupExternalDump = func(engine string, cfg *config.Config, w io.Writer) error {
+	backupExternalDump = func(ctx context.Context, engine string, cfg *config.Config, w io.Writer) error {
 		if engine != config.TypeMysql {
 			return fmt.Errorf("dump engine = %q", engine)
 		}
@@ -876,7 +893,7 @@ func TestBackupCommandErrorRedactsBeforeTruncating(t *testing.T) {
 		return errors.New("exit status 1")
 	}
 	command := backupDatabaseCommand{client: "mysqldump", path: "/bin/true", env: []string{"MYSQL_PWD=" + secret}}
-	err := runBackupDatabaseCommand(command, nil, io.Discard)
+	err := runBackupDatabaseCommand(context.Background(), command, nil, io.Discard)
 	if err == nil {
 		t.Fatal("command failure was not reported")
 	}
@@ -1028,6 +1045,32 @@ func TestRestoreSyncsParentDirectoryAfterRename(t *testing.T) {
 	}
 	if data, err := os.ReadFile(destination); err != nil || string(data) != "data" {
 		t.Fatalf("restored file = %q (%v)", data, err)
+	}
+}
+
+// TestValidateRequiredRestoreDestinations requires every destination the
+// restore always writes, before the first write.
+func TestValidateRequiredRestoreDestinations(t *testing.T) {
+	paths := BackupPaths{
+		APIDataDir: "/data", APIDBPath: "/app/data/rustdeskapi.db",
+		NativeDataDir: "/data", NativeDBPath: "/data/db_v2.sqlite3",
+		PublicKeyFile: "/data/id_ed25519.pub", PrivateKeyFile: "/data/id_ed25519",
+		UploadsDir: "/app/resources/public/upload", ArtifactsDir: "/rdgen-data",
+	}
+	if err := ValidateRequiredRestoreDestinations(paths, config.TypeSqlite); err != nil {
+		t.Fatalf("complete destinations: %v", err)
+	}
+	if err := ValidateRequiredRestoreDestinations(paths, config.TypeMysql); err != nil {
+		t.Fatalf("external engine does not need a local API database: %v", err)
+	}
+	paths.NativeDBPath = "" // DB_URL=:memory:
+	if err := ValidateRequiredRestoreDestinations(paths, config.TypeMysql); err == nil || !strings.Contains(err.Error(), "native database") {
+		t.Fatalf("missing native database = %v", err)
+	}
+	paths.NativeDBPath = "/data/db_v2.sqlite3"
+	paths.APIDBPath = ""
+	if err := ValidateRequiredRestoreDestinations(paths, config.TypeSqlite); err == nil || !strings.Contains(err.Error(), "API database") {
+		t.Fatalf("missing API database = %v", err)
 	}
 }
 

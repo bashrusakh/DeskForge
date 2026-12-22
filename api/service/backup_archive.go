@@ -43,6 +43,11 @@ const (
 	BackupFilesUploadsPrefix   = "files/uploads"
 	BackupFilesArtifactsPrefix = "files/rdgen-data"
 	BackupDeploymentPrefix     = "deployment"
+	// Top-level entry prefixes shared by the archive writer and the restore
+	// plan.
+	BackupDatabasePrefix = "database"
+	BackupKeysPrefix     = "keys"
+	BackupFilesPrefix    = "files"
 )
 
 // Included-component tokens reported in the manifest.
@@ -209,6 +214,40 @@ type BackupExport struct {
 	closed    bool
 }
 
+// backupExportTempPrefix names the snapshot staging directories.
+const backupExportTempPrefix = "export-"
+
+// backupExportTempDir stages database snapshots on the API data volume: the
+// controller's free-space check for the archive then covers them, and nothing
+// is left in the system temporary directory. The export lock is held, so
+// directories from an unclean stop are stale and removed first.
+func backupExportTempDir(apiDataDir string) (string, error) {
+	if apiDataDir == "" {
+		return "", errors.New("backup: API data directory is unavailable")
+	}
+	parent := filepath.Join(apiDataDir, BackupStagingDirName)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", fmt.Errorf("backup: prepare snapshot directory: %w", err)
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return "", fmt.Errorf("backup: inspect snapshot directory: %w", err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), backupExportTempPrefix) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(parent, entry.Name())); err != nil {
+			return "", fmt.Errorf("backup: remove stale snapshot directory: %w", err)
+		}
+	}
+	dir, err := os.MkdirTemp(parent, backupExportTempPrefix)
+	if err != nil {
+		return "", fmt.Errorf("backup: create snapshot directory: %w", err)
+	}
+	return dir, nil
+}
+
 // Prepare performs the fallible work of an export without writing anything to
 // the output. It returns ErrBackupBusy when another export is in progress.
 func (s *BackupService) Prepare(req BackupRequest) (*BackupExport, error) {
@@ -239,9 +278,9 @@ func (s *BackupService) Prepare(req BackupRequest) (*BackupExport, error) {
 		}
 		export.recipient = recipient
 	}
-	tempDir, err := os.MkdirTemp("", "deskforge-backup-")
+	tempDir, err := backupExportTempDir(req.Paths.APIDataDir)
 	if err != nil {
-		return fail(fmt.Errorf("backup: create private temporary directory: %w", err))
+		return fail(err)
 	}
 	export.tempDir = tempDir
 	if err := req.Paths.validateRequiredKeys(); err != nil {
@@ -415,7 +454,7 @@ func (a *backupArchive) build(export *BackupExport) error {
 		engine := backupEngineName(req.Paths.DatabaseEngine)
 		steps = append(steps, func() error {
 			return a.addStream(export.external, BackupModePrivate, a.created, func(w io.Writer) error {
-				return backupExternalDump(engine, req.Config, w)
+				return backupExternalDump(a.ctx, engine, req.Config, w)
 			})
 		})
 	}
@@ -599,13 +638,13 @@ func backupComponentForEntry(name string) string {
 		return BackupComponentEnvironment
 	case name == BackupConfigName:
 		return BackupComponentConfig
-	case strings.HasPrefix(name, "database/"):
+	case strings.HasPrefix(name, BackupDatabasePrefix+"/"):
 		return BackupComponentDatabase
-	case strings.HasPrefix(name, "keys/"):
+	case strings.HasPrefix(name, BackupKeysPrefix+"/"):
 		return BackupComponentKeys
-	case strings.HasPrefix(name, "files/"):
+	case strings.HasPrefix(name, BackupFilesPrefix+"/"):
 		return BackupComponentFiles
-	case strings.HasPrefix(name, "deployment/"):
+	case strings.HasPrefix(name, BackupDeploymentPrefix+"/"):
 		return BackupComponentDeployment
 	default:
 		return ""

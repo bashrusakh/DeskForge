@@ -30,14 +30,26 @@ export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres p
 export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
 go test -count=1 -v ./cmd -run '^TestProtocolCredentialUpgrade$'
 
-# Backup dump/restore needs the host client binaries and scopes itself to
+# Backup dump/restore needs the host client binaries it actually invokes:
+# mysqldump|mariadb-dump, mysql|mariadb, pg_dump and psql. It scopes itself to
 # disposable tables, so it can share the main database. CI sets
 # DESKFORGE_REQUIRE_DATABASE_CLIENTS=1: there a missing client fails the job.
 # Local runs skip this phase loudly and continue with the other suites.
 missing_clients=()
-for client in mysqldump mysql pg_dump pg_restore; do
-  command -v "$client" >/dev/null || missing_clients+=("$client")
-done
+require_any() {
+  local client label
+  for client in "$@"; do
+    command -v "$client" >/dev/null && return 0
+  done
+  label=$1
+  shift
+  for client in "$@"; do label+="/$client"; done
+  missing_clients+=("$label")
+}
+require_any mysqldump mariadb-dump
+require_any mysql mariadb
+require_any pg_dump
+require_any psql
 if ((${#missing_clients[@]})); then
   if [[ "${DESKFORGE_REQUIRE_DATABASE_CLIENTS:-0}" == 1 ]]; then
     echo "Missing database clients required for backup integration tests: ${missing_clients[*]}" >&2

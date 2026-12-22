@@ -3,6 +3,7 @@ package service
 import (
 	"archive/zip"
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -150,6 +151,12 @@ func (s *BackupService) Restore(opts BackupRestoreOptions) (result BackupRestore
 	// Identity validation runs after path resolution: the archived deployment
 	// environment may be the only surviving source of the database engine.
 	if err := validateRestoreIdentity(index.manifest, opts); err != nil {
+		return result, err
+	}
+	// A required destination missing (for example DB_URL=:memory:) must fail
+	// before the first write, not after a partially restored tree. The engine
+	// is consistent at this point.
+	if err := ValidateRequiredRestoreDestinations(opts.Paths, index.manifest.DatabaseEngine); err != nil {
 		return result, err
 	}
 	if err := validateRestoreLayout(index, opts); err != nil {
@@ -526,13 +533,13 @@ func printRestorePlan(w io.Writer, opts BackupRestoreOptions, index *restoreArch
 	counts := make(map[string]int)
 	for name := range index.entries {
 		switch {
-		case strings.HasPrefix(name, "files/"):
+		case strings.HasPrefix(name, BackupFilesPrefix+"/"):
 			counts["file trees"]++
-		case strings.HasPrefix(name, "keys/"):
+		case strings.HasPrefix(name, BackupKeysPrefix+"/"):
 			counts["server keys"]++
-		case strings.HasPrefix(name, "database/"):
+		case strings.HasPrefix(name, BackupDatabasePrefix+"/"):
 			counts["databases"]++
-		case strings.HasPrefix(name, "deployment/"):
+		case strings.HasPrefix(name, BackupDeploymentPrefix+"/"):
 			counts["deployment files (staged)"]++
 		case isRestoreReferenceEntry(name):
 			counts["reference files (not applied)"]++
@@ -691,10 +698,13 @@ func applyRestore(opts BackupRestoreOptions, index *restoreArchiveIndex, safety 
 	if err != nil {
 		return "", err
 	}
-	if err := restoreDatabases(opts, index, safety); err != nil {
+	// Stage the deployment files before the database step: a database restore
+	// failure then still leaves the operator the .env/Compose settings needed
+	// to retry or roll back.
+	if err := stageRestoreDeployment(index, safety); err != nil {
 		return "", err
 	}
-	if err := stageRestoreDeployment(index, safety); err != nil {
+	if err := restoreDatabases(opts, index, safety); err != nil {
 		return "", err
 	}
 	return stagedConfig, nil
@@ -712,6 +722,11 @@ func restoreTreeRoot(paths BackupPaths, name string) (root, rel string, ok bool)
 		{BackupFilesUploadsPrefix, paths.UploadsDir},
 		{BackupFilesArtifactsPrefix, paths.ArtifactsDir},
 	} {
+		if tree.root == "" {
+			// An unconfigured root cannot own entries: layout validation
+			// rejects them before anything is written.
+			continue
+		}
 		if strings.HasPrefix(name, tree.prefix+"/") {
 			return tree.root, strings.TrimPrefix(name, tree.prefix+"/"), true
 		}
@@ -955,7 +970,7 @@ func preserveExternalDatabase(opts BackupRestoreOptions, index *restoreArchiveIn
 	if err != nil {
 		return err
 	}
-	dumpErr := backupExternalDump(index.manifest.DatabaseEngine, opts.Config, file)
+	dumpErr := backupExternalDump(context.Background(), index.manifest.DatabaseEngine, opts.Config, file)
 	closeErr := file.Close()
 	if dumpErr != nil {
 		_ = os.Remove(target)

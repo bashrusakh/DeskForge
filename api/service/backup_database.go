@@ -3,13 +3,16 @@ package service
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"rustdesk-server/api/config"
 )
@@ -20,6 +23,9 @@ const (
 	BackupAPIMySQLDumpName       = "database/api.mysql.sql"
 	BackupAPIPostgresDumpName    = "database/api.postgresql.dump"
 	backupDatabaseConnectTimeout = "10"
+	// backupDatabaseLockTimeout bounds waiting for a table lock in pg_dump so
+	// a stuck child cannot hold the export lock forever.
+	backupDatabaseLockTimeout = "30s"
 )
 
 // backupDatabaseCommand is one client invocation. Credentials live only in env.
@@ -40,6 +46,10 @@ var (
 	backupExternalRestore = restoreExternalDatabase
 )
 
+// backupCommandWaitDelay bounds how long Wait may keep reading a killed
+// child's pipes.
+const backupCommandWaitDelay = 5 * time.Second
+
 // BackupExternalDatabaseEntryName maps an external engine to its dump entry.
 func BackupExternalDatabaseEntryName(engine string) (string, error) {
 	switch engine {
@@ -53,14 +63,14 @@ func BackupExternalDatabaseEntryName(engine string) (string, error) {
 }
 
 // dumpExternalDatabase streams a logical dump of the configured external
-// database to w. The child process inherits only the credential environment it
-// needs; a missing client binary or a failed dump is an error.
-func dumpExternalDatabase(engine string, cfg *config.Config, w io.Writer) error {
+// database to w. The child is tied to ctx: a canceled request kills it (and
+// its process group) instead of holding the export lock forever.
+func dumpExternalDatabase(ctx context.Context, engine string, cfg *config.Config, w io.Writer) error {
 	command, err := externalDatabaseDumpCommand(engine, cfg)
 	if err != nil {
 		return err
 	}
-	return runBackupDatabaseCommand(command, nil, w)
+	return runBackupDatabaseCommand(ctx, command, nil, w)
 }
 
 // restoreExternalDatabase applies a dump from r to the configured external
@@ -74,7 +84,7 @@ func restoreExternalDatabase(engine string, cfg *config.Config, r io.Reader) err
 	if engine == config.TypePostgresql {
 		r = newPostgresRestoreReader(r)
 	}
-	return runBackupDatabaseCommand(command, r, nil)
+	return runBackupDatabaseCommand(context.Background(), command, r, nil)
 }
 
 func externalDatabaseDumpCommand(engine string, cfg *config.Config) (backupDatabaseCommand, error) {
@@ -99,10 +109,16 @@ func externalDatabaseRestoreCommand(engine string, cfg *config.Config) (backupDa
 	}
 }
 
-// runBackupDatabaseCommand executes one client with a bounded stderr capture.
-// Any credential value that a client might echo is redacted from the error.
-func runBackupDatabaseCommand(command backupDatabaseCommand, stdin io.Reader, stdout io.Writer) error {
-	cmd := exec.Command(command.path, command.args...)
+// runBackupDatabaseCommand executes one client tied to ctx with a bounded
+// stderr capture. Any credential value that a client might echo is redacted
+// from the error.
+func runBackupDatabaseCommand(ctx context.Context, command backupDatabaseCommand, stdin io.Reader, stdout io.Writer) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd := exec.CommandContext(ctx, command.path, command.args...)
+	configureBackupProcess(cmd)
+	cmd.WaitDelay = backupCommandWaitDelay
 	cmd.Env = command.env
 	if cmd.Env == nil {
 		// A nil Env would inherit the parent environment; an explicit empty
@@ -114,6 +130,9 @@ func runBackupDatabaseCommand(command backupDatabaseCommand, stdin io.Reader, st
 	stderr := &boundedBackupBuffer{limit: 2048}
 	cmd.Stderr = stderr
 	if err := backupRunCommand(cmd); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("backup: %s canceled: %w", command.client, ctxErr)
+		}
 		// Redact the full diagnostics first: truncating before redaction could
 		// keep only a credential prefix and leak it.
 		detail := oneLine(redactBackupCredentials(stderr.String(), command.env))
@@ -127,7 +146,10 @@ func runBackupDatabaseCommand(command backupDatabaseCommand, stdin io.Reader, st
 
 // mysqlDumpCommand builds the MySQL logical dump. The database is selected
 // explicitly and the flags keep the dump consistent without locking tables for
-// ordinary writes.
+// ordinary writes. Tablespace definitions are omitted (--no-tablespaces):
+// dumping them needs the PROCESS privilege and emits CREATE TABLESPACE
+// statements the restore cannot reconcile, so restored tables use the target's
+// default tablespace.
 func mysqlDumpCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 	if cfg == nil {
 		return backupDatabaseCommand{}, errors.New("backup: configuration is unavailable")
@@ -147,6 +169,7 @@ func mysqlDumpCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 		"--single-transaction",
 		"--quick",
 		"--lock-tables=false",
+		"--no-tablespaces",
 		"--routines",
 		"--triggers",
 		"--events",
@@ -202,7 +225,7 @@ func mysqlRestoreCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 	if err != nil {
 		return backupDatabaseCommand{}, err
 	}
-	args := []string{"--default-character-set=utf8mb4"}
+	args := []string{"--default-character-set=utf8mb4", "--connect-timeout=" + backupDatabaseConnectTimeout}
 	args = append(args, connection...)
 	args = append(args, "--database="+cfg.Mysql.Dbname)
 	return backupDatabaseCommand{
@@ -265,21 +288,48 @@ func mysqlHostPort(addr string) (host, port string) {
 //	"preferred"         -> TLS when available, otherwise plaintext
 //	"true"              -> TLS with server certificate verification
 //
-// A custom registered TLS profile has no client-side CA configuration here,
-// so it is reported instead of silently weakening verification.
+// Verification requires a CA bundle: without one the clients would silently
+// accept any certificate, so that case fails closed instead.
 func mysqlTLSArgs(mode string) ([]string, error) {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "", "false", "disable":
 		return nil, nil
 	case "skip-verify":
+		// --ssl alone is the explicit encrypt-without-verify mode of both
+		// clients.
 		return []string{"--ssl"}, nil
 	case "preferred":
 		return []string{"--ssl"}, nil
 	case "true":
-		return []string{"--ssl", "--ssl-verify-server-cert"}, nil
+		ca, err := mysqlCABundle()
+		if err != nil {
+			return nil, err
+		}
+		return []string{"--ssl", "--ssl-verify-server-cert", "--ssl-ca=" + ca}, nil
 	default:
 		return nil, fmt.Errorf("backup: mysql TLS mode %q has no client mapping (use false, true, skip-verify or preferred)", mode)
 	}
+}
+
+// mysqlCABundleCandidates are the distribution CA bundles, most common first.
+var mysqlCABundleCandidates = []string{
+	"/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu, Alpine
+	"/etc/pki/tls/certs/ca-bundle.crt",   // RHEL, Fedora
+	"/etc/ssl/ca-bundle.pem",             // SUSE
+}
+
+// mysqlCABundle is the verification CA resolver; tests replace it.
+var mysqlCABundle = resolveMySQLCABundle
+
+// resolveMySQLCABundle picks the system trust bundle or fails closed.
+func resolveMySQLCABundle() (string, error) {
+	for _, path := range mysqlCABundleCandidates {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("backup: mysql TLS verification needs a CA bundle; none of %s exists (use tls: skip-verify to accept any certificate deliberately)",
+		strings.Join(mysqlCABundleCandidates, ", "))
 }
 
 // mysqlCredentialEnv carries the password outside argv. No parent environment
@@ -310,7 +360,7 @@ func postgresDumpCommand(cfg *config.Config) (backupDatabaseCommand, error) {
 	return backupDatabaseCommand{
 		client: "pg_dump",
 		path:   clientPath,
-		args:   []string{"--format=plain", "--clean", "--if-exists", "--dbname=" + cfg.Postgresql.Dbname},
+		args:   []string{"--format=plain", "--clean", "--if-exists", "--lock-wait-timeout=" + backupDatabaseLockTimeout, "--dbname=" + cfg.Postgresql.Dbname},
 		env:    postgresConnectionEnv(cfg),
 	}, nil
 }

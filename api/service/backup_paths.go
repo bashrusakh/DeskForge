@@ -30,10 +30,12 @@ const (
 	BackupArtifactsDir = "/rdgen-data"
 	// BackupDeploymentDir is the read-only deployment mount.
 	BackupDeploymentDir = "/deployment"
-	// BackupExternalAPIDataDir is the packaged API data directory used when the
-	// database engine is external and has no local file.
-	BackupExternalAPIDataDir = "/app/data"
 )
+
+// BackupExternalAPIDataDir is the packaged API data directory used when the
+// database engine is external and has no local database file. It is a variable
+// only so tests can relocate it to a temporary root.
+var BackupExternalAPIDataDir = "/app/data"
 
 // BackupPaths is the resolved filesystem view of one export. Every field is a
 // root or a required file; tests construct it directly instead of mutating the
@@ -188,8 +190,13 @@ func nativeDatabasePath(dataDir, raw string) string {
 
 // validateRequiredKeys fails before streaming starts when either half of the
 // server key pair is missing or unreadable: a backup without it is not
-// restorable, so it must not be silently incomplete.
+// restorable, so it must not be silently incomplete. It also proves the
+// public half is actually public-key material: it is restored with 0644, so
+// archiving the private key under the .pub name would expose it.
 func (p BackupPaths) validateRequiredKeys() error {
+	if p.PublicKeyFile != "" && absoluteClean(p.PublicKeyFile) == absoluteClean(p.PrivateKeyFile) {
+		return fmt.Errorf("backup: public and private key files are the same path %q", p.PublicKeyFile)
+	}
 	for _, file := range []struct {
 		label string
 		path  string
@@ -213,6 +220,58 @@ func (p BackupPaths) validateRequiredKeys() error {
 		}
 		_ = source.Close()
 	}
+	public, err := os.ReadFile(p.PublicKeyFile)
+	if err != nil {
+		return fmt.Errorf("backup: public key %q cannot be read: %w", p.PublicKeyFile, err)
+	}
+	if err := config.ValidatePublicKeyMaterial(string(public)); err != nil {
+		return fmt.Errorf("backup: public key %q is invalid: %w", p.PublicKeyFile, err)
+	}
+	return nil
+}
+
+// restoreDestinationPath is one path a restore writes, with its report label.
+type restoreDestinationPath struct {
+	label string
+	path  string
+}
+
+// restoreDestinations lists every path a restore may write.
+func restoreDestinations(paths BackupPaths) []restoreDestinationPath {
+	return []restoreDestinationPath{
+		{"API data directory", paths.APIDataDir},
+		{"API database", paths.APIDBPath},
+		{"native data directory", paths.NativeDataDir},
+		{"native database", paths.NativeDBPath},
+		{"server public key", paths.PublicKeyFile},
+		{"server private key", paths.PrivateKeyFile},
+		{"uploads directory", paths.UploadsDir},
+		{"artifacts directory", paths.ArtifactsDir},
+	}
+}
+
+// ValidateRequiredRestoreDestinations fails before the first write when a
+// destination the restore always writes is missing (for example DB_URL
+// resolves to an in-memory database). APIDBPath is required only for the
+// SQLite engine: an external engine has no local API database file.
+func ValidateRequiredRestoreDestinations(paths BackupPaths, engine string) error {
+	required := []restoreDestinationPath{
+		{"API data directory", paths.APIDataDir},
+		{"native data directory", paths.NativeDataDir},
+		{"native database", paths.NativeDBPath},
+		{"server public key", paths.PublicKeyFile},
+		{"server private key", paths.PrivateKeyFile},
+		{"uploads directory", paths.UploadsDir},
+		{"artifacts directory", paths.ArtifactsDir},
+	}
+	if engine == "" || engine == config.TypeSqlite {
+		required = append(required, restoreDestinationPath{"API database", paths.APIDBPath})
+	}
+	for _, destination := range required {
+		if destination.path == "" {
+			return fmt.Errorf("backup restore: %s is not configured; check the restored .env (for example DB_URL)", destination.label)
+		}
+	}
 	return nil
 }
 
@@ -221,6 +280,13 @@ func (p BackupPaths) validateRequiredKeys() error {
 // backup is untrusted, so any path it influences must still resolve inside a
 // root the deployment actually mounts before anything is written.
 func ValidateRestoreDestinations(paths BackupPaths, roots []string) error {
+	engine := paths.DatabaseEngine
+	if engine == "" {
+		engine = config.TypeSqlite
+	}
+	if err := ValidateRequiredRestoreDestinations(paths, engine); err != nil {
+		return err
+	}
 	cleaned := make([]string, 0, len(roots))
 	for _, root := range roots {
 		if root != "" {
@@ -230,19 +296,7 @@ func ValidateRestoreDestinations(paths BackupPaths, roots []string) error {
 	if len(cleaned) == 0 {
 		return errors.New("backup restore: no destination roots are configured")
 	}
-	for _, destination := range []struct {
-		label string
-		path  string
-	}{
-		{"API data directory", paths.APIDataDir},
-		{"API database", paths.APIDBPath},
-		{"native data directory", paths.NativeDataDir},
-		{"native database", paths.NativeDBPath},
-		{"server public key", paths.PublicKeyFile},
-		{"server private key", paths.PrivateKeyFile},
-		{"uploads directory", paths.UploadsDir},
-		{"artifacts directory", paths.ArtifactsDir},
-	} {
+	for _, destination := range restoreDestinations(paths) {
 		if destination.path == "" {
 			continue
 		}

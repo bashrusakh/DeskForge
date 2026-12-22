@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -203,17 +204,28 @@ func postgresTestConfig(t *testing.T, dsn string) *config.Config {
 }
 
 // TestMySQLDumpRestoreIntegration exercises the real client pair when a test
-// database is configured. It scopes the dump to one disposable table so it
-// cannot disturb other suites sharing the database.
+// database is configured. It creates one dedicated database, dumps it whole
+// and restores it over itself, and treats unexpected client stderr as a
+// failure: the dump passes --no-tablespaces, so the PROCESS-privilege tablespace
+// warning must not appear.
 func TestMySQLDumpRestoreIntegration(t *testing.T) {
 	dsn := os.Getenv("DESKFORGE_TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("external test database not configured")
 	}
-	for _, client := range []string{"mysqldump", "mysql"} {
-		if _, err := exec.LookPath(client); err != nil {
-			t.Skipf("%s is not installed", client)
+	hasClient := func(names ...string) bool {
+		for _, name := range names {
+			if _, err := exec.LookPath(name); err == nil {
+				return true
+			}
 		}
+		return false
+	}
+	if !hasClient("mysqldump", "mariadb-dump") {
+		t.Skip("neither mysqldump nor mariadb-dump is installed")
+	}
+	if !hasClient("mysql", "mariadb") {
+		t.Skip("neither mysql nor mariadb client is installed")
 	}
 	cfg := mysqlTestConfig(t, dsn)
 	db, err := gorm.Open(mysql.New(mysql.Config{DSN: dsn, DefaultStringSize: 256}), &gorm.Config{
@@ -227,40 +239,46 @@ func TestMySQLDumpRestoreIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	table := fmt.Sprintf("deskforge_backup_test_%d", time.Now().UnixNano())
-	if err := db.Exec("CREATE TABLE " + table + " (value TEXT)").Error; err != nil {
+	name := fmt.Sprintf("deskforge_backup_test_%d", time.Now().UnixNano())
+	if err := db.Exec("CREATE DATABASE `" + name + "`").Error; err != nil {
+		t.Skipf("cannot create a dedicated test database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Exec("DROP DATABASE IF EXISTS `" + name + "`").Error })
+	if err := db.Exec("CREATE TABLE `" + name + "`.sample (value TEXT)").Error; err != nil {
 		t.Fatalf("create table: %v", err)
 	}
-	t.Cleanup(func() { _ = db.Exec("DROP TABLE IF EXISTS " + table).Error })
-	if err := db.Exec("INSERT INTO " + table + " (value) VALUES ('kept')").Error; err != nil {
+	if err := db.Exec("INSERT INTO `" + name + "`.sample (value) VALUES ('kept')").Error; err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 
+	cfg.Mysql.Dbname = name
 	dumpCommand, err := mysqlDumpCommand(cfg)
 	if err != nil {
 		t.Fatalf("mysqlDumpCommand: %v", err)
 	}
-	dumpCommand.args = append(dumpCommand.args, table)
-	var dump bytes.Buffer
-	if err := runBackupDatabaseCommand(dumpCommand, nil, &dump); err != nil {
-		t.Fatalf("dump: %v", err)
+	cmd := exec.Command(dumpCommand.path, dumpCommand.args...)
+	cmd.Env = dumpCommand.env
+	var dump, stderr bytes.Buffer
+	cmd.Stdout = &dump
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("dump: %v: %s", err, stderr.String())
 	}
 	if dump.Len() == 0 {
 		t.Fatal("dump is empty")
 	}
-	if err := db.Exec("DROP TABLE " + table).Error; err != nil {
+	if unexpected := unexpectedMySQLDumpStderr(stderr.String()); len(unexpected) != 0 {
+		t.Fatalf("dump wrote unexpected stderr: %v", unexpected)
+	}
+	if err := db.Exec("DROP TABLE `" + name + "`.sample").Error; err != nil {
 		t.Fatalf("drop before restore: %v", err)
 	}
 
-	restoreCommand, err := mysqlRestoreCommand(cfg)
-	if err != nil {
-		t.Fatalf("mysqlRestoreCommand: %v", err)
-	}
-	if err := runBackupDatabaseCommand(restoreCommand, &dump, nil); err != nil {
+	if err := restoreExternalDatabase(config.TypeMysql, cfg, bytes.NewReader(dump.Bytes())); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 	var values []string
-	if err := db.Raw("SELECT value FROM " + table).Scan(&values).Error; err != nil {
+	if err := db.Raw("SELECT value FROM `" + name + "`.sample").Scan(&values).Error; err != nil {
 		t.Fatalf("read restored table: %v", err)
 	}
 	if len(values) != 1 || values[0] != "kept" {
@@ -308,7 +326,7 @@ func TestPostgresDumpRestoreIntegration(t *testing.T) {
 	}
 	dumpCommand.args = append(dumpCommand.args, "--table="+table)
 	var dump bytes.Buffer
-	if err := runBackupDatabaseCommand(dumpCommand, nil, &dump); err != nil {
+	if err := runBackupDatabaseCommand(context.Background(), dumpCommand, nil, &dump); err != nil {
 		t.Fatalf("dump: %v", err)
 	}
 	if dump.Len() == 0 {
@@ -328,4 +346,105 @@ func TestPostgresDumpRestoreIntegration(t *testing.T) {
 	if len(values) != 1 || values[0] != "kept" {
 		t.Fatalf("restored rows = %v", values)
 	}
+}
+
+// unexpectedMySQLDumpStderr returns dump diagnostics that are not a
+// documented non-fatal notice: the MariaDB deprecation notice for the old
+// client name, or its TLS advisory when the deployment did not request TLS.
+func unexpectedMySQLDumpStderr(stderr string) []string {
+	unexpected := make([]string, 0)
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" ||
+			strings.Contains(line, "Deprecated program name") ||
+			strings.Contains(line, "ssl-verify-server-cert is disabled") {
+			continue
+		}
+		unexpected = append(unexpected, line)
+	}
+	return unexpected
+}
+
+// TestMySQLTLSArgs pins the verification contract: true needs a CA bundle and
+// fails closed without one, while skip-verify never claims verification.
+func TestMySQLTLSArgs(t *testing.T) {
+	previous := mysqlCABundle
+	t.Cleanup(func() { mysqlCABundle = previous })
+
+	mysqlCABundle = func() (string, error) { return "/test/ca.pem", nil }
+	args, err := mysqlTLSArgs("true")
+	if err != nil {
+		t.Fatalf("tls=true with a CA: %v", err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--ssl-verify-server-cert") || !strings.Contains(joined, "--ssl-ca=/test/ca.pem") {
+		t.Fatalf("tls=true args = %v", args)
+	}
+
+	mysqlCABundle = func() (string, error) { return "", errors.New("no CA bundle") }
+	if _, err := mysqlTLSArgs("true"); err == nil {
+		t.Fatal("tls=true without a CA bundle did not fail closed")
+	}
+
+	args, err = mysqlTLSArgs("skip-verify")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(args, " "); strings.Contains(joined, "--ssl-verify-server-cert") || strings.Contains(joined, "--ssl-ca") {
+		t.Fatalf("tls=skip-verify args = %v", args)
+	}
+}
+
+// TestBackupExternalDumpStopsOnCancel proves a canceled request kills a blocked
+// dump child and releases the export lock.
+func TestBackupExternalDumpStopsOnCancel(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	fixture.paths.APIDBPath = ""
+	fixture.paths.APIDataDir = t.TempDir()
+	fixture.paths.DatabaseEngine = "mysql"
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	writeBackupTestFile(t, filepath.Join(dir, "mysqldump"),
+		fmt.Sprintf("#!/bin/sh\n: > '%s'\n/bin/sleep 30\n", started), 0o755)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := fixture.export(t, func(request *BackupRequest) {
+			request.Context = ctx
+			request.DB = nil
+			request.Config = &config.Config{
+				Gorm:  config.Gorm{Type: config.TypeMysql},
+				Mysql: config.Mysql{Dbname: "deskforge"},
+			}
+		})
+		done <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatal("dump child did not start")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("export error = %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("export did not stop after cancel")
+	}
+	if !backupExportMu.TryLock() {
+		t.Fatal("export lock was not released")
+	}
+	backupExportMu.Unlock()
 }

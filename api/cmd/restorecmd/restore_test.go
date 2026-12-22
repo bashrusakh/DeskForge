@@ -24,6 +24,9 @@ import (
 
 const restoreTestPassword = "correct horse battery staple"
 
+// backupTestPublicKey is canonical base64 for a 32-byte Ed25519 public key.
+const backupTestPublicKey = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM="
+
 // restoreTestEnv is a disposable deployment whose archive was exported and
 // whose destination trees were then wiped: a restore must recreate them.
 type restoreTestEnv struct {
@@ -84,6 +87,10 @@ type restoreTestVariant struct {
 	// configContent is the restore-side configuration file; nil keeps the
 	// full default that mirrors the deployment.
 	configContent func(root string, paths service.BackupPaths) string
+	// externalEngine exports the API database as an external engine dump.
+	externalEngine string
+	// exportConfig is the BackupRequest configuration for that export.
+	exportConfig *config.Config
 }
 
 func newRestoreTestEnv(t *testing.T, password string) *restoreTestEnv {
@@ -130,7 +137,7 @@ func newRestoreTestEnvVariant(t *testing.T, variant restoreTestVariant) *restore
 	closeRestoreTestDB(t, native)
 
 	writeRestoreTestFile(t, filepath.Join(nativeData, "id_ed25519"), "PRIVATE-KEY", 0o600)
-	writeRestoreTestFile(t, filepath.Join(nativeData, "id_ed25519.pub"), "PUBLIC-KEY", 0o644)
+	writeRestoreTestFile(t, filepath.Join(nativeData, "id_ed25519.pub"), backupTestPublicKey, 0o644)
 	writeRestoreTestFile(t, filepath.Join(uploads, "logo.png"), "png-bytes", 0o644)
 	for name, content := range variant.uploads {
 		writeRestoreTestFile(t, filepath.Join(uploads, name), content, 0o644)
@@ -157,11 +164,16 @@ func newRestoreTestEnvVariant(t *testing.T, variant restoreTestVariant) *restore
 		LoggerPath:     filepath.Join(apiData, "api.log"),
 		DatabaseEngine: config.TypeSqlite,
 	}
+	if variant.externalEngine != "" {
+		paths.APIDBPath = ""
+		paths.DatabaseEngine = variant.externalEngine
+	}
 	var buffer bytes.Buffer
 	if _, err := (&service.BackupService{}).Export(service.BackupRequest{
 		Writer:      &buffer,
 		Paths:       paths,
 		DB:          db,
+		Config:      variant.exportConfig,
 		Environment: []string{"SECRET=value"},
 		Password:    variant.password,
 		AppVersion:  variant.appVersion,
@@ -265,7 +277,7 @@ func TestRestoreRoundTrip(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		filepath.Join(env.paths.UploadsDir, "logo.png"): "png-bytes",
-		filepath.Join(env.paths.PublicKeyFile):          "PUBLIC-KEY",
+		filepath.Join(env.paths.PublicKeyFile):          backupTestPublicKey,
 	} {
 		got, err := os.ReadFile(name)
 		if err != nil || string(got) != want {
@@ -803,5 +815,106 @@ func TestRestoreRejectsUnsupportedEntry(t *testing.T) {
 	_, err := env.run(options{dryRun: true})
 	if !errors.Is(err, service.ErrBackupRestoreInvalid) || !strings.Contains(err.Error(), "unsupported archive entry") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+// externalRestoreFixture prepares fake MySQL clients and a placeholder process
+// environment for the archive-only external restore tests.
+func externalRestoreFixture(t *testing.T, mysqlExit int) (*restoreTestEnv, string) {
+	t.Helper()
+	bin := t.TempDir()
+	record := filepath.Join(t.TempDir(), "mysql.invocation")
+	writeRestoreTestFile(t, filepath.Join(bin, "mysqldump"), "#!/bin/sh\nprintf '%s\\n' '-- archived dump' 'CREATE TABLE sample (value TEXT);'\n", 0o755)
+	writeRestoreTestFile(t, filepath.Join(bin, "mysql"), fmt.Sprintf(`#!/bin/sh
+{
+  printf 'args=%%s\n' "$*"
+  printf 'pwd=%%s\n' "$MYSQL_PWD"
+  while IFS= read -r line; do printf 'in=%%s\n' "$line"; done
+} > '%s'
+exit %d
+`, record, mysqlExit), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	env := newRestoreTestEnvVariant(t, restoreTestVariant{
+		externalEngine: "mysql",
+		exportConfig: &config.Config{
+			Gorm:  config.Gorm{Type: config.TypeMysql},
+			Mysql: config.Mysql{Dbname: "deskforge"},
+		},
+		deploymentEnv: func(root string, paths service.BackupPaths) string {
+			return "RUSTDESK_API_RUSTDESK_KEY_FILE=" + filepath.Join(root, "server", "id_ed25519.pub") + "\n" +
+				"RUSTDESK_API_GORM_TYPE=mysql\n" +
+				"RUSTDESK_API_MYSQL_ADDR=db.example.com:3306\n" +
+				"RUSTDESK_API_MYSQL_USERNAME=operator\n" +
+				"RUSTDESK_API_MYSQL_PASSWORD=archived-secret\n" +
+				"RUSTDESK_API_MYSQL_DBNAME=deskforge\n"
+		},
+		configContent: func(root string, paths service.BackupPaths) string {
+			return "gorm:\n  type: sqlite\n" // placeholder deployment
+		},
+	})
+	return env, record
+}
+
+// TestRestoreExternalDatabaseFromArchivedEnv is the archive-only full-loss
+// flow: placeholder configuration and empty process environment, with the
+// archived deployment/.env supplying the engine and credentials.
+func TestRestoreExternalDatabaseFromArchivedEnv(t *testing.T) {
+	t.Setenv("RUSTDESK_API_MYSQL_DBNAME", "")
+	previousAPIDataDir := service.BackupExternalAPIDataDir
+	service.BackupExternalAPIDataDir = t.TempDir()
+	t.Cleanup(func() { service.BackupExternalAPIDataDir = previousAPIDataDir })
+	env, record := externalRestoreFixture(t, 0)
+	roots := []string{env.root, service.BackupExternalAPIDataDir, "/rdgen-data"}
+	if _, err := env.run(options{restoreRoots: roots}); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	recorded, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatalf("mysql was not invoked: %v", err)
+	}
+	text := string(recorded)
+	for _, want := range []string{
+		"pwd=archived-secret",
+		"--host=db.example.com",
+		"--port=3306",
+		"--user=operator",
+		"--database=deskforge",
+		"in=-- archived dump",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("mysql invocation %q is missing %q", text, want)
+		}
+	}
+}
+
+// TestRestoreStagesSettingsBeforeDatabaseFailure keeps the archived settings
+// recoverable when the database step fails.
+func TestRestoreStagesSettingsBeforeDatabaseFailure(t *testing.T) {
+	t.Setenv("RUSTDESK_API_MYSQL_DBNAME", "")
+	previousAPIDataDir := service.BackupExternalAPIDataDir
+	service.BackupExternalAPIDataDir = t.TempDir()
+	t.Cleanup(func() { service.BackupExternalAPIDataDir = previousAPIDataDir })
+	env, _ := externalRestoreFixture(t, 1)
+	roots := []string{env.root, service.BackupExternalAPIDataDir, "/rdgen-data"}
+	_, err := env.run(options{restoreRoots: roots})
+	if err == nil || !strings.Contains(err.Error(), "mysql failed") {
+		t.Fatalf("error = %v", err)
+	}
+	stagedEnv, globErr := filepath.Glob(filepath.Join(service.BackupExternalAPIDataDir, service.BackupRestoreDirName, "safety-*", "deployment", ".env"))
+	if globErr != nil {
+		t.Fatal(globErr)
+	}
+	if len(stagedEnv) != 1 {
+		t.Fatalf("deployment settings were not staged before the database step: %v", stagedEnv)
+	}
+	if got, err := os.ReadFile(stagedEnv[0]); err != nil || !strings.Contains(string(got), "RUSTDESK_API_MYSQL_DBNAME") {
+		t.Fatalf("staged .env = %q (%v)", got, err)
+	}
+	stagedConfig, globErr := filepath.Glob(filepath.Join(service.BackupExternalAPIDataDir, service.BackupRestoreDirName, "safety-*", "config", "config.yaml"))
+	if globErr != nil {
+		t.Fatal(globErr)
+	}
+	if len(stagedConfig) != 1 {
+		t.Fatalf("configuration was not staged before the database step: %v", stagedConfig)
 	}
 }

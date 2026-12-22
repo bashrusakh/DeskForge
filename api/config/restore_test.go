@@ -41,3 +41,19 @@ func TestLoadForRestoreRejectsMalformedConfig(t *testing.T) {
 		t.Fatal("malformed configuration was accepted")
 	}
 }
+
+// TestLoadForRestoreEnvironmentOnlyDatabaseSettings is the regression for a
+// restore without a YAML file: Viper's Unmarshal ignores automatic-env keys
+// that no YAML key declares, so the database settings must be read directly.
+func TestLoadForRestoreEnvironmentOnlyDatabaseSettings(t *testing.T) {
+	t.Setenv("RUSTDESK_API_MYSQL_DBNAME", "deskforge")
+	t.Setenv("RUSTDESK_API_MYSQL_ADDR", "db.example.com:3306")
+	t.Setenv("RUSTDESK_API_POSTGRESQL_HOST", "pg.example.com")
+	cfg := Config{}
+	if _, err := LoadForRestore(&cfg, filepath.Join(t.TempDir(), "missing.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Mysql.Dbname != "deskforge" || cfg.Mysql.Addr != "db.example.com:3306" || cfg.Postgresql.Host != "pg.example.com" {
+		t.Fatalf("env-only database settings were not loaded: %+v", cfg)
+	}
+}
