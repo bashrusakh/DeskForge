@@ -1095,7 +1095,7 @@ The full reference is [`.env.example`](../.env.example). Use the admin panel for
 | Setting | Purpose / caveat |
 | --- | --- |
 | `RELAY` | Comma-separated reachable relays; nonempty value becomes the bundled HBBS CLI argument. |
-| `RENDEZVOUS_SERVERS`, `SOFTWARE_URL` | Portable aliases; explicit CLI/INI and hyphenated names win. |
+| `RELAY_SERVERS`, `RENDEZVOUS_SERVERS`, `SOFTWARE_URL` | Portable aliases; explicit CLI/INI and hyphenated names win. |
 | `RUSTDESK_API_RUSTDESK_KEY_FILE` | Validated native public-key file (default `/data/id_ed25519.pub`); older `RUSTDESK_API_KEY_FILE` was not read. |
 | `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder's GitHub Actions secret `WORKFLOW_PAYLOAD_KEY`. |
 | `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
