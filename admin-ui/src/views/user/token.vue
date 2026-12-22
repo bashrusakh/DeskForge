@@ -43,7 +43,7 @@
           <span> {{ row.token || '—' }} </span>
         </template>
         <template #expire="{ row }">
-          <div>{{ sessionExpiry(row.expired_at, now).date?.toLocaleString() || '—' }}</div>
+          <div>{{ display.formatDateTime(sessionExpiry(row.expired_at, now).date, { fallback: '—' }) }}</div>
           <el-tag :type="expiryTagType(row)">{{ T(expiryLabelKey(row)) }}</el-tag>
         </template>
         <template #actions="{ row }">
@@ -72,6 +72,7 @@
   import { T } from '@/utils/i18n'
   import { sessionExpiry } from '@/utils/sessionExpiry.ts'
   import { useReactiveNow } from '@/composables/useReactiveNow'
+  import { useDisplayTime } from '@/composables/useDisplayTime.ts'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
@@ -112,6 +113,7 @@
 
   watch(() => listQuery.page_size, handlerQuery)
   const now = useReactiveNow()
+  const display = useDisplayTime()
   const expiryLabelKey = (row: { expired_at: number }) => ({
     expired: 'SessionExpired',
     current: 'SessionNotExpired',

@@ -1,3 +1,5 @@
+import { formatDateTime, parseDisplayInstant, type DisplayTimeFormatOptions } from '@/utils/displayTime.ts'
+
 // The API classifies presence from the last HBBS registration snapshot and
 // returns it on each row. The UI only maps that value: it never infers
 // transport presence from HTTP activity (last_online_time) or a local window.
@@ -23,10 +25,13 @@ export function peerMatchStateKey (value: number): string {
   return key ?? 'DashboardUnknown'
 }
 
-export function peerInstant (seconds: number | null | undefined): string | null {
+export function peerInstant (
+  seconds: number | null | undefined,
+  options: Omit<DisplayTimeFormatOptions, 'mode'> = {},
+): string | null {
   if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds <= 0) return null
-  const date = new Date(seconds * 1000)
-  return Number.isFinite(date.getTime()) ? date.toISOString().replace('T', ' ').replace('.000Z', ' UTC') : null
+  if (!parseDisplayInstant(seconds)) return null
+  return formatDateTime(seconds, options)
 }
 
 // The snapshot-age cue is informational: it describes how old the server's

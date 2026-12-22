@@ -57,8 +57,8 @@ test('dashboard KPI strip keeps online/total context and snapshot controls', () 
   }
   assert.match(dashboard, /:aria-label="T\('Refresh'\) \+ ' — ' \+ T\('DashboardOverview'\)"/)
   assert.match(dashboard, /:aria-label="T\('Refresh'\) \+ ' — ' \+ T\('LoginHistory'\)"/)
-  assert.equal(count(dashboard, /T\('DashboardReceivedAt', \{ time: statsSnapshot\.receivedAt \|\| '—' \}\)/g), 1)
-  assert.equal(count(dashboard, /T\('DashboardReceivedAt', \{ time: logsSnapshot\.receivedAt \|\| '—' \}\)/g), 1)
+  assert.equal(count(dashboard, /T\('DashboardReceivedAt', \{ time: formatTimestamp\(statsSnapshot\.receivedAt, true\) \}\)/g), 1)
+  assert.equal(count(dashboard, /T\('DashboardReceivedAt', \{ time: formatTimestamp\(logsSnapshot\.receivedAt, true\) \}\)/g), 1)
   for (const key of ['DashboardRefreshFailedPrevious', 'FailedToLoad', 'DashboardLoading']) {
     assert.match(dashboard, new RegExp(`'${key}'`), key)
   }
@@ -105,7 +105,8 @@ test('health bar stays at the top and shares a single polling owner with relay a
   const login = dashboard.slice(dashboard.indexOf('<el-card v-if="canAccess(\'LoginLog\')" shadow="never" class="login-card">'))
   for (const key of ['LoginHistory', 'DashboardViewHistory', 'DashboardNoActivity']) assert.match(login, new RegExp(key))
   assert.match(login, /class="activity-list"/)
-  assert.match(login, /log\.created_at \|\| '—'/)
+  assert.match(login, /formatTimestamp\(log\.created_at\)/)
+  assert.match(dashboard, /display\.formatDateTime\(value, \{ withTimeZone, fallback: '—' \}\)/)
   assert.match(login, /:aria-label="T\('Refresh'\) \+ ' — ' \+ T\('LoginHistory'\)"/)
   assert.match(relay, /v-if="canAccess\('ServerCmd'\)"/)
   assert.match(dashboard, /if \(canAccess\('LoginLog'\)\) loadLogs\(\)/)

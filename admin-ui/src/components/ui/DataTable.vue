@@ -36,6 +36,7 @@
             v-for="column in columns"
             :key="column.key || column.prop || column.label"
             v-bind="getColumnProps(column, { fixedActions })"
+            :formatter="getColumnFormatter(column)"
         >
           <template v-if="column.slot && $slots[column.slot]" #default="scope">
             <slot
@@ -77,15 +78,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, provide, type PropType } from 'vue'
+import { computed, provide, useSlots, type PropType } from 'vue'
 import EmptyState from './EmptyState.vue'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
-import { getColumnProps, type TableColumn } from './dataTableColumns.ts'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
+import { formatDateTime } from '@/utils/displayTime.ts'
+import { getColumnProps, resolveColumnType, type TableColumn } from './dataTableColumns.ts'
 import { tableActionBusyKey } from './rowActions.ts'
 
 type TableRow = Record<string, unknown>
 type TableSort = { prop?: string, order?: 'ascending' | 'descending' }
+type ElTableFormatter = (row: TableRow, column: unknown, cellValue: unknown, index: number) => string
 
 const props = defineProps({
   data: {
@@ -189,8 +193,28 @@ defineEmits<{
 provide(tableActionBusyKey, computed(() => props.loading || props.error))
 
 const appStore = useAppStore()
+const display = useDisplayTime()
+const slots = useSlots()
 const tableSize = computed(() => props.density === 'compact' ? 'small' : 'default')
 const fixedActions = computed(() => !appStore.setting.isMobile)
+
+const dateFormatter = computed<ElTableFormatter>(() => {
+  const locale = display.locale.value
+  const timeZone = display.timeZone.value
+  return (_row, _column, cellValue) => formatDateTime(cellValue, {
+    locale, timeZone, fallback: '—',
+  })
+})
+
+const hasRenderedSlot = (column: TableColumn): boolean => Boolean(column.slot && slots[column.slot])
+
+// Date columns without a custom cell slot format through the shared display
+// preference; callers keep their own formatter and slots keep preformatted cells.
+const getColumnFormatter = (column: TableColumn): ElTableFormatter | undefined => {
+  if (typeof column.formatter === 'function') return column.formatter as ElTableFormatter
+  if (resolveColumnType(column) !== 'date' || hasRenderedSlot(column)) return undefined
+  return dateFormatter.value
+}
 
 const tableProps = computed(() => ({
   border: props.border,

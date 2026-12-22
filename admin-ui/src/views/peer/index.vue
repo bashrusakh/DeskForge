@@ -435,6 +435,7 @@
   import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.ts'
   import { peerInstant, peerMatchStateKey } from '@/utils/peerPresence.ts'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
+  import { useDisplayTime } from '@/composables/useDisplayTime.ts'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
   import { parseCsvRows } from '@/utils/file'
   import { downloadCsvRows } from '@/utils/exportCsv'
@@ -470,6 +471,7 @@
   import { createPeerForm, peerUpdatePayload, type PeerForm } from './peerForm.ts'
 
   const appStore = useAppStore()
+  const display = useDisplayTime()
 
   interface DirectoryRow {
     id: number
@@ -550,7 +552,11 @@
   const matchStateTagType = (value: number) => value === 1 ? 'success' : value === 2 ? 'danger' : value === 3 ? 'warning' : 'info'
   const deviceStatusHint = (row: PeerRow) => peerHbbsStatus(row) === 'unknown'
     ? T('PeerStatusUnknownHint')
-    : T('PeerStatusConfirmedAt', { time: peerInstant(row.hbbs_status_at) || '—' })
+    : T('PeerStatusConfirmedAt', {
+        time: peerInstant(row.hbbs_status_at, {
+          locale: display.locale.value, timeZone: display.timeZone.value, withTimeZone: true,
+        }) || '—',
+      })
   const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
@@ -754,7 +760,12 @@
         const { user_id: _userId, user: _user, ...rest } = item
         // Overwriting an existing key keeps its position, so the CSV column
         // order is unchanged from the mutating version.
-        return { ...rest, last_online_time: item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-' }
+        return {
+          ...rest,
+          last_online_time: item.last_online_time
+            ? display.formatDateTime(item.last_online_time, { withTimeZone: true, fallback: '-' })
+            : '-',
+        }
       })
       downloadCsvRows(data, 'peers.csv')
       if (truncated) {

@@ -25,7 +25,7 @@
           v-show="!listRes.error"
           @sort-change="changeSort"
           :default-sort="{ prop: 'created_at', order: 'descending' }"
-          :data="listRes.list"
+          :data="displayList"
           :loading="listRes.loading"
           selectable
           @selection-change="handleSelectionChange"
@@ -42,7 +42,7 @@
             { label: T('FileInfo'), type: 'text', slot: 'fileInfo', wrap: true, minWidth: 300, showOverflowTooltip: false },
             { label: T('Path'), prop: 'path', type: 'text' },
             { label: 'uuid', prop: 'uuid', type: 'text' },
-            { label: T('CreatedAt'), prop: 'created_at', type: 'date', minWidth: 330 }
+            { label: T('CreatedAt'), prop: 'created_at', type: 'date', minWidth: 330, slot: 'createdAt' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">
@@ -53,6 +53,7 @@
             <el-icon><Right/></el-icon> {{ row.from_peer }}
           </el-tag>
         </template>
+        <template #createdAt="{ row }">{{ row.created_at }}</template>
         <template #fileInfo="{ row }">
           <div v-if="row.fileInfo.invalid" role="status">
             <el-tag type="warning">{{ T('InvalidParam', { param: T('FileInfo') }) }}</el-tag>
@@ -139,6 +140,7 @@ const canDelete = computed(() => isAdminRole(userStore.role))
 const showDirFileNum = 3
 const {
   listRes,
+  displayList,
   listQuery,
   getList,
   handlerQuery,

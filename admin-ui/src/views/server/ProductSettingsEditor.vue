@@ -123,7 +123,7 @@
                   <span v-for="address in diagnostics.dns_addresses" :key="address">{{ address }}</span></div>
                 <div><span class="setting-hint">{{ T('ProductCertificateStatus') }}</span>
                   <strong>{{ T(diagnostics.tls_status === 'verified' ? 'ProductCertificateVerified' : 'ProductCertificateUnavailable') }}</strong>
-                  <span v-if="diagnostics.tls_not_after">{{ T('ProductCertificateExpiry', { value: new Date(diagnostics.tls_not_after).toLocaleString() }) }}</span></div>
+                  <span v-if="diagnostics.tls_not_after">{{ T('ProductCertificateExpiry', { value: formatTlsExpiry(diagnostics.tls_not_after) }) }}</span></div>
               </div>
               <div v-if="activeGateway && activeWebClient" class="product-actions">
                 <el-button icon="ElIconRefresh" :loading="probing" :disabled="busy || probing" @click="probeGateway">{{ T('ProductCheckGateway') }}</el-button>
@@ -143,6 +143,7 @@ import { ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { useUserStore } from '@/store/user'
 import { useAppStore } from '@/store/app'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { productSettings, saveProductSetting, resetProductSetting, applyProductSettings, connectionDiagnostics } from '@/api/client'
 import PageSection from '@/components/ui/PageSection.vue'
 import InfoHint from '@/components/ui/InfoHint.vue'
@@ -199,6 +200,8 @@ const criticalHelp = new Set([
   'ldap.user.admin-group', 'ldap.user.sync', 'ldap.user.enable-attr-value',
   'rustdesk.public-relay-server',
 ])
+const display = useDisplayTime()
+const formatTlsExpiry = (value: string): string => display.formatDateTime(value, { fallback: '—' })
 const snapshot = ref<SettingsSnapshot | null>(null)
 const drafts = reactive<SettingDrafts>({})
 const rows = computed<Record<string, ProductRow>>(() => Object.fromEntries(

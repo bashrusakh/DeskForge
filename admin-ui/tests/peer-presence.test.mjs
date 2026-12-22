@@ -52,9 +52,13 @@ test('snapshot age and staleness come from the server snapshot and window', () =
 
 test('the snapshot time is informational and never gates presence', () => {
   assert.equal(peerInstant(0), null)
-  assert.equal(peerInstant(1000), '1970-01-01 00:16:40 UTC')
+  assert.equal(peerInstant(1000, { locale: 'en', timeZone: 'UTC' }), '01/01/1970, 00:16:40')
+  assert.equal(peerInstant(1000, { locale: 'ru', timeZone: 'Europe/Berlin', withTimeZone: true }), '01.01.1970, 01:16:40 (GMT+1)')
+  assert.equal(peerInstant(Number.MAX_SAFE_INTEGER, { locale: 'en', timeZone: 'UTC' }), null)
   const state = src('composables/usePeerSnapshot.ts')
-  assert.match(state, /snapshotLabel = computed\(\(\) => peerInstant\(snapshot\.value\)\)/)
+  assert.match(state, /useDisplayTime\(\)/)
+  assert.match(state, /snapshotLabel = computed\(\(\) => peerInstant\(snapshot\.value, \{/)
+  assert.match(state, /timeZone: display\.timeZone\.value/)
   for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
     const text = src(path)
     assert.match(text, /DeviceSnapshotAt/)
@@ -83,9 +87,14 @@ test('only the accepted list generation may publish its snapshot metadata', asyn
 
 test('device rows keep HBBS, HTTP and inventory times separate', () => {
   const state = src('composables/usePeerSnapshot.ts')
-  assert.match(state, /peerInstant\(row\?\.last_hbbs_seen\)/)
-  assert.match(state, /peerInstant\(row\?\.last_online_time\)/)
-  assert.match(state, /peerInstant\(row\?\.last_sysinfo_at\)/)
+  assert.match(state, /peerInstant\(row\?\.last_hbbs_seen, displayOptions\(\)\)/)
+  assert.match(state, /peerInstant\(row\?\.last_online_time, displayOptions\(\)\)/)
+  assert.match(state, /peerInstant\(row\?\.last_sysinfo_at, displayOptions\(\)\)/)
+  const admin = src('views/peer/index.vue')
+  assert.match(admin, /peerInstant\(row\.hbbs_status_at, \{[\s\S]*?timeZone: display\.timeZone\.value/)
+  for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
+    assert.match(src(path), /display\.formatDateTime\(item\.last_online_time, \{ withTimeZone: true, fallback: '-' \}\)/)
+  }
   for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
     const text = src(path)
     assert.match(text, /#status="\{ row \}"/)
@@ -95,7 +104,6 @@ test('device rows keep HBBS, HTTP and inventory times separate', () => {
       assert.match(text, new RegExp(`value: '${value}'`))
     }
   }
-  const admin = src('views/peer/index.vue')
   for (const slot of ['lastHbbsSeen', 'lastOnlineTime', 'lastSysinfoAt']) {
     assert.ok(admin.includes(`#${slot}="{ row }"`), slot)
   }

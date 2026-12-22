@@ -102,19 +102,19 @@
             <span v-else class="license-hint">{{ T('LicenseNoDeniedFeatures') }}</span>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseExpiresAt')">
-            {{ status.expires_at ? formatTime(status.expires_at) : '—' }}
+            {{ status.expires_at ? formatLicenseTime(status.expires_at) : '—' }}
             <span v-if="daysLeft !== null && status.state !== 'grace'" class="license-hint">
               ({{ T('LicenseDaysLeft', { count: daysLeft }, daysLeft) }})
             </span>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseIssuedAt')">
-            {{ status.issued_at ? formatTime(status.issued_at) : '—' }}
+            {{ status.issued_at ? formatLicenseTime(status.issued_at) : '—' }}
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseNotBefore')">
-            {{ status.not_before ? formatTime(status.not_before) : '—' }}
+            {{ status.not_before ? formatLicenseTime(status.not_before) : '—' }}
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseGraceUntil')">
-            {{ status.grace_until ? formatTime(status.grace_until) : '—' }}
+            {{ status.grace_until ? formatLicenseTime(status.grace_until) : '—' }}
             <template v-if="status.grace_until">
               <span v-if="daysLeft !== null && status.state === 'grace'" class="license-hint">
                 ({{ T('LicenseDaysLeft', { count: daysLeft }, daysLeft) }})
@@ -140,13 +140,13 @@
             <span v-else class="license-hint">—</span>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseImportedAt')">
-            {{ status.imported_at ? formatTime(status.imported_at) : '—' }}
+            {{ status.imported_at ? formatLicenseTime(status.imported_at) : '—' }}
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseLastSeenAt')">
-            {{ status.last_seen_at ? formatTime(status.last_seen_at) : '—' }}
+            {{ status.last_seen_at ? formatLicenseTime(status.last_seen_at) : '—' }}
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseServerTime')">
-            {{ status.now ? formatTime(status.now) : '—' }}
+            {{ status.now ? formatLicenseTime(status.now) : '—' }}
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicensePublicKeys')">
             {{ T('LicensePublicKeysConfigured', { count: status.public_keys_configured }) }}
@@ -233,6 +233,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { licenseStatus as getStatus, licenseImport as importLicense, licenseProfileUpdate as updateProfile, licenseRevoke as revokeLicense, licenseResetClock as resetClock } from '@/api/client'
 import type { Schema } from '@/types/api'
 import PageHeader from '@/components/ui/PageHeader.vue'
@@ -384,6 +385,7 @@ const SOURCE_LABELS: Record<string, string> = {
   cloud: 'LicenseSourceCloud',
 }
 
+const display = useDisplayTime()
 const status = ref<LicenseStatus>({ ...STATUS_DEFAULTS })
 const profileDraft = ref<string>('off')
 const artifact = ref<string>('')
@@ -497,9 +499,9 @@ const confirmImport = async (): Promise<boolean> => {
   const now = status.value.now || Math.floor(Date.now() / 1000)
   const issues = []
   if (payload.expires_at && payload.expires_at <= now) {
-    issues.push(T('LicenseImportConfirmExpired', { time: formatTime(payload.expires_at) }))
+    issues.push(T('LicenseImportConfirmExpired', { time: formatLicenseTime(payload.expires_at) }))
   } else if (payload.not_before && payload.not_before > now) {
-    issues.push(T('LicenseImportConfirmNotYetValid', { time: formatTime(payload.not_before) }))
+    issues.push(T('LicenseImportConfirmNotYetValid', { time: formatLicenseTime(payload.not_before) }))
   }
   if (payload.scope?.type && status.value.profile !== 'off' && payload.scope.type !== status.value.profile) {
     issues.push(T('LicenseImportConfirmScope', {
@@ -638,9 +640,8 @@ const doRevoke = async (): Promise<void> => {
   }
 }
 
-const appLocale = (): string | undefined => document.documentElement.lang || undefined
-const formatTime = (unix: number): string => (unix
-  ? new Intl.DateTimeFormat(appLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(unix * 1000))
+const formatLicenseTime = (unix: number): string => (unix
+  ? display.formatDateTime(unix, { fallback: '—' })
   : '—')
 const PROFILE_LABELS: Record<string, string> = {
   off: 'LicenseProfileOff',

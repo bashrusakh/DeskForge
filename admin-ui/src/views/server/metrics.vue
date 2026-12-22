@@ -116,6 +116,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { serverMetrics as fetchMetrics } from '@/api/client'
 import type { Schema } from '@/types/api'
 import PageHeader from '@/components/ui/PageHeader.vue'
@@ -198,6 +199,7 @@ const METRIC_GROUPS: MetricGroupRule[] = [
   { key: 'other', label: 'MetricsGroupOther', match: null },
 ]
 
+const display = useDisplayTime()
 const snapshot = ref<MetricsSnapshot | null>(null)
 const loading = ref(false)
 const error = ref('')
@@ -310,7 +312,7 @@ const servers = computed(() => snapshot.value
   : [])
 
 const lastUpdatedText = computed(() => lastUpdated.value
-  ? new Intl.DateTimeFormat(appLocale(), { timeStyle: 'medium' }).format(lastUpdated.value)
+  ? display.formatDateTime(lastUpdated.value, { mode: 'time', fallback: '' })
   : '')
 
 const load = async (): Promise<void> => {

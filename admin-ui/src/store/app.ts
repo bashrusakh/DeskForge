@@ -5,6 +5,7 @@ import en from 'element-plus/es/locale/lang/en'
 import ruBase from 'element-plus/es/locale/lang/ru'
 import { adminConfig, appConfig, serverConfig } from '@/api/client'
 import { readServerIdentity } from '@/utils/serverIdentity.ts'
+import { readDisplayTimezone, writeDisplayTimezone } from '@/utils/displayTime.ts'
 import type { AdminConfig, AppConfig, RustdeskConfig, ServerIdentity } from '@/types/api'
 
 const SIDEBAR_WIDTH = '240px'
@@ -31,6 +32,7 @@ function applyDocumentLang (lang: string) {
 }
 const defaultLang = localStorage.getItem('lang') || 'en'
 const defaultThemeMode = localStorage.getItem('theme-mode') || 'auto'
+const defaultDisplayTimezone = readDisplayTimezone()
 const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
 const mobileViewport = window.matchMedia('(max-width: 768px)')
 
@@ -51,6 +53,7 @@ type AppSetting = {
   isMobile: boolean
   mobileMenuOpen: boolean
   themeMode: string
+  displayTimezone: string
   logo: string
   langs: Record<string, LangEntry>
   lang: string
@@ -71,6 +74,7 @@ export const useAppStore = defineStore('App', {
       isMobile: mobileViewport.matches,
       mobileMenuOpen: false,
       themeMode: defaultThemeMode,
+      displayTimezone: defaultDisplayTimezone,
       logo,
       langs: langs,
       lang: defaultLang,
@@ -117,6 +121,9 @@ export const useAppStore = defineStore('App', {
       this.setting.themeMode = mode
       localStorage.setItem('theme-mode', mode)
       applyTheme(mode)
+    },
+    setDisplayTimezone (timezone: string) {
+      this.setting.displayTimezone = writeDisplayTimezone(timezone)
     },
     sideCollapse () {
       this.setting.sideIsCollapse = !this.setting.sideIsCollapse
