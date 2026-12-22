@@ -117,7 +117,7 @@ storage:
     # Static credentials; leave both empty for the default AWS credential chain.
     access-key: ""
     secret-key: ""
-    secure: true
+    secure: true # use HTTPS when the endpoint omits a scheme
     # true for MinIO and most S3-compatible endpoints.
     path-style: false
     # Optional public host+scheme used only for presigned URLs.

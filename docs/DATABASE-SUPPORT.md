@@ -12,6 +12,10 @@ re-verified by final review with these drivers.
 
 ## Matrix
 
+The table below records the 2026-12-15 manual runtime verification at schema
+287. Later automated engine coverage is described under
+[Current CI coverage](#current-ci-coverage).
+
 | Engine | Driver (`api/go.mod`) | Selected by | Version verified | Startup migration | Auth/CRUD smoke | Automated `go test ./...` |
 | --- | --- | --- | --- | --- | --- | --- |
 | SQLite (default) | `gorm.io/driver/sqlite` v1.6.0 (`mattn/go-sqlite3` v1.14.55, CGO) | `gorm.type: sqlite` (default) | embedded SQLite from `mattn/go-sqlite3` v1.14.23 (runtime matrix) | OK, schema version 287 | OK (login + writes) | OK (general suite; targeted upgrade included) |
@@ -19,6 +23,30 @@ re-verified by final review with these drivers.
 | MySQL | `gorm.io/driver/mysql` v1.6.0 | `gorm.type: mysql` | MySQL 8.4.13 (`mysql:8`) | OK, schema version 287 | OK (login + writes) | Targeted schema-293 upgrade in CI; general suite uses SQLite |
 
 All three GORM backends are supported and were exercised at runtime.
+
+## Current CI coverage
+
+As of schema version 310 (2026-12-22), the Go CI job runs
+[`tests/protocol-credential-upgrade.sh`](../tests/protocol-credential-upgrade.sh)
+against disposable MySQL 8.4 (`mysql:8.4`) and PostgreSQL 16
+(`postgres:16-alpine`) containers. It covers:
+
+- protocol credential upgrade from frozen schema-292 fixtures to the current
+  schema (upgrade, rollback, key rejection, exact credential round-trip, share
+  expiry and restart);
+- account MFA login routes (`TestAccountMFALoginRoutes` on both engines);
+- address-book peer identity dedupe and upsert
+  (`TestAddressBookAddPeerKeepsOneRowPerIdentity`,
+  `TestDatabaseAutoUpdateCollapsesDuplicateAddressBookPeers`);
+- account-role migration from `users.is_admin`
+  (`TestUserRoleMigrationReplacesIsAdmin`);
+- external database logical dump/restore with the real client binaries
+  (`TestMySQLDumpRestoreIntegration`,
+  `TestPostgresDumpRestoreIntegration`).
+
+SQLite runs the general Go suite, and the protocol credential upgrade test also
+includes a SQLite subtest. This targeted CI coverage does not replace the full
+runtime matrix or general CRUD tests on external engines.
 
 ## Migration mechanism
 
@@ -57,12 +85,14 @@ All three GORM backends are supported and were exercised at runtime.
 ```yaml
 gorm:
   type: sqlite        # sqlite | mysql | postgresql
+  max-idle-conns: 10
+  max-open-conns: 100
 mysql:
   username: ""
   password: ""
   addr: ""
   dbname: ""
-  tls: "false"
+  tls: "false"        # false | true | skip-verify | preferred
 postgresql:
   host: "127.0.0.1"
   port: "5432"
@@ -73,9 +103,21 @@ postgresql:
   time-zone: "Asia/Shanghai"
 ```
 
-Environment overrides use the `RUSTDESK_API_` prefix (for example
-`RUSTDESK_API_GORM_TYPE`), as documented in
-[`api/README.md`](../api/README.md).
+Environment overrides use the `RUSTDESK_API_` prefix, with `.` and `-`
+replaced by `_` (for example `RUSTDESK_API_GORM_TYPE`):
+
+- `RUSTDESK_API_GORM_TYPE`, `RUSTDESK_API_GORM_MAX_IDLE_CONNS`,
+  `RUSTDESK_API_GORM_MAX_OPEN_CONNS`
+- `RUSTDESK_API_MYSQL_ADDR`, `RUSTDESK_API_MYSQL_USERNAME`,
+  `RUSTDESK_API_MYSQL_PASSWORD`, `RUSTDESK_API_MYSQL_DBNAME`,
+  `RUSTDESK_API_MYSQL_TLS`
+- `RUSTDESK_API_POSTGRESQL_HOST`, `RUSTDESK_API_POSTGRESQL_PORT`,
+  `RUSTDESK_API_POSTGRESQL_USER`, `RUSTDESK_API_POSTGRESQL_PASSWORD`,
+  `RUSTDESK_API_POSTGRESQL_DBNAME`, `RUSTDESK_API_POSTGRESQL_SSLMODE`,
+  `RUSTDESK_API_POSTGRESQL_TIME_ZONE`
+
+See [`.env.example`](../.env.example) for commented defaults and field
+descriptions.
 
 For MySQL, the API assembles the DSN from these fields as
 `<user>:<password>@(<host>:<port>)/<db>?charset=utf8mb4&parseTime=True&loc=Local&tls=<tls>`
@@ -145,24 +187,28 @@ repository root run:
 bash tests/protocol-credential-upgrade.sh
 ```
 
-This runs in the Go CI job and exercises the affected schema-292 tables,
-the current schema and startup data migration, rollback, key rejection, exact
-credential round-trip, share expiry and restart. It does not replace the full
-runtime matrix or general CRUD tests on external engines.
+This runs in the Go CI job and covers the protocol credential upgrade plus the
+MFA, address-book identity, role migration and backup dump/restore suites
+described under [Current CI coverage](#current-ci-coverage). It does not
+replace the full runtime matrix or general CRUD tests on external engines.
 
 ## Untested cells / limitations
 
-- The runtime matrix above records schema 287, not validation of subsequent
-  migrations. Live MySQL/PostgreSQL upgrades past schema 287 remain unverified;
-  schema 292's Builder column drop has SQLite regression tests. Schema 293's
-  targeted upgrade test is configured for SQLite, MySQL and PostgreSQL;
-  consult CI results for the tested revision.
+- The historical runtime matrix above records schema 287; later MySQL/PostgreSQL
+  coverage is limited to the targeted suites in
+  [`tests/protocol-credential-upgrade.sh`](../tests/protocol-credential-upgrade.sh)
+  (see [Current CI coverage](#current-ci-coverage)). Full runtime and general
+  CRUD coverage on external engines beyond those suites remains unverified.
 - MySQL `CREATE DATABASE IF NOT EXISTS` fallback (database pre-created in the test).
 - PostgreSQL database/role provisioning (manual by design; not automated).
-- General automated tests on MySQL/PostgreSQL beyond the targeted credential upgrade.
-- Other server versions (only PostgreSQL 16.16 and MySQL 8.4.13 were used),
-  other architectures/OSes, TLS (`sslmode=require/verify-*`, `mysql.tls=true`),
-  replication, failover, backups/restores, concurrency and load/performance.
+- General automated tests on MySQL/PostgreSQL beyond the targeted CI suites.
+- Other server versions (the historical runtime matrix used PostgreSQL 16.16
+  and MySQL 8.4.13), other architectures/OSes, TLS
+  (`sslmode=require/verify-*`, `mysql.tls=true`), replication, failover,
+  concurrency and load/performance. CI covers external database logical
+  dump/restore on MySQL 8.4 and PostgreSQL 16; full server archive export,
+  offline `apimain restore` on external engines, S3 artifact storage and custom
+  local artifact roots remain untested.
 - SQLite with multiple API processes or a network filesystem.
 - The Rust hbbs SQLite database (`db_v2.sqlite3`) was not exercised here.
 
