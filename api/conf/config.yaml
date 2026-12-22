@@ -91,6 +91,35 @@ gorm:
   type: "sqlite"
   max-idle-conns: 10
   max-open-conns: 100
+
+storage:
+  # Artifact backend for client builds and update payloads.
+  # local | s3. Empty resolves to s3 when storage.s3.bucket is set, else local.
+  # An explicit value always wins; invalid values stop API startup.
+  type: ""
+  local:
+    root: "/rdgen-data"
+  s3:
+    # S3-compatible endpoint (MinIO, Ceph, AWS). The scheme is optional:
+    # secure decides http/https when it is absent.
+    endpoint: ""
+    # Optional; an S3-compatible deployment usually accepts any region.
+    region: ""
+    # Setting a bucket switches an empty type to s3.
+    bucket: ""
+    # Optional key prefix inside the bucket.
+    prefix: ""
+    # Static credentials; leave both empty for the default AWS credential chain.
+    access-key: ""
+    secret-key: ""
+    secure: true
+    # true for MinIO and most S3-compatible endpoints.
+    path-style: false
+    # Optional public host+scheme used only for presigned URLs.
+    public-endpoint: ""
+  # Presigned artifact URL lifetime. Explicit values must be >0 and <=168h.
+  signed-url-ttl: 1h
+
 mysql:
   username: ""
   password: ""

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -1926,7 +1927,7 @@ func newCustomPersistenceDB(t *testing.T) *gorm.DB {
 		t.Fatalf("get sqlite handle: %v", err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.CustomBuild{}, &model.CustomPreset{}); err != nil {
+	if err := db.AutoMigrate(&model.CustomBuild{}, &model.CustomPreset{}, &model.SoftwareRelease{}); err != nil {
 		t.Fatalf("migrate test models: %v", err)
 	}
 	previousDB := DB
@@ -1961,6 +1962,14 @@ func mustStoredProducerManifestJSON(t *testing.T, build *model.CustomBuild, cont
 }
 
 func recordValidPublication(t *testing.T, build *model.CustomBuild) {
+	t.Helper()
+	recordValidPublicationOutput(t, build, nil)
+}
+
+// recordValidPublicationOutput seeds a complete publication. private output
+// files (custom_.txt) are written beside the manifest-declared public files and
+// recorded as the manifest's private filenames.
+func recordValidPublicationOutput(t *testing.T, build *model.CustomBuild, private map[string]string) {
 	t.Helper()
 	assetsJSON := mustTestReleaseAssetsJSON(t)
 	if build.Version == "" || build.Version == "legacy" {
@@ -2032,7 +2041,16 @@ func recordValidPublication(t *testing.T, build *model.CustomBuild) {
 		}
 		contents[name] = "published"
 	}
+	privateNames := make([]string, 0, len(private))
+	for name, value := range private {
+		if err := os.WriteFile(filepath.Join(outDir, name), []byte(value), 0600); err != nil {
+			t.Fatalf("write private output %q: %v", name, err)
+		}
+		privateNames = append(privateNames, name)
+	}
+	sort.Strings(privateNames)
 	producerManifest := producerManifestForBuild(build, contents)
+	producerManifest.PrivateFilenames = privateNames
 	if err := (&CustomBuildService{}).RecordPublishedOutput(build.Id, build.GithubRunId, build.GithubArtifactID, producerManifest); err != nil {
 		t.Fatalf("RecordPublishedOutput() error = %v", err)
 	}

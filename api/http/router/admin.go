@@ -462,6 +462,7 @@ func ShareRecordBind(rg *gin.RouterGroup) {
 
 func CustomBuildBind(rg *gin.RouterGroup) {
 	cont := &admin.CustomBuild{}
+	releaseCont := &admin.SoftwareRelease{}
 	aR := rg.Group("/custom_build").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureCustomClientBuilder))
 	aR.GET("/list", cont.List)
 	aR.GET("/manifest/:id", cont.Manifest)
@@ -470,6 +471,11 @@ func CustomBuildBind(rg *gin.RouterGroup) {
 	aR.POST("/create", cont.Create)
 	aR.POST("/delete", cont.Delete)
 	aR.GET("/versions", cont.Versions)
+	// Release approval is the only way a version becomes advertised. Approval
+	// reads the full published output, so it runs at the sensitive rate class.
+	aR.GET("/releases", releaseCont.List)
+	aR.POST("/release/approve", middleware.RateLimit(utils.RateClassSensitive), releaseCont.Approve)
+	aR.POST("/release/revoke", releaseCont.Revoke)
 }
 
 func CustomPresetBind(rg *gin.RouterGroup) {

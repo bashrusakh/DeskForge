@@ -26,6 +26,12 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 310 adds SoftwareRelease, the administrator-approved client
+// version advertised per (channel, platform) with its immutable approval
+// snapshot. It is a new-table addition only with no data transform: an
+// existing installation keeps its behavior until an administrator approves a
+// release, and no successful build is advertised by itself.
+//
 // DatabaseVersion 309 replaces the single users.is_admin flag with an explicit
 // users.role ("admin", "operator", "auditor" or "self-service"). Existing
 // admins keep full access and everyone else becomes self-service; the legacy
@@ -188,7 +194,7 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 309
+	DatabaseVersion                         = 310
 	roleMigrationVersion                    = 309
 	addressBookPeerIdentityVersion          = 308
 	customPresetUniqueIndexMigrationVersion = 283
@@ -1123,6 +1129,7 @@ func Migrate(version uint) error {
 			&model.DeviceGroupGrant{},
 			&model.CustomBuild{},
 			&model.CustomPreset{},
+			&model.SoftwareRelease{},
 			&model.GithubBuildConfig{},
 			&model.ServerCmdAudit{},
 			&model.ServerCmdState{},

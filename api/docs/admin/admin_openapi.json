@@ -1038,6 +1038,45 @@
         },
         "type": "object"
       },
+      "admin.SoftwareReleaseApproveForm": {
+        "properties": {
+          "build_id": {
+            "type": "integer"
+          },
+          "channel": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "replace": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "build_id"
+        ],
+        "type": "object"
+      },
+      "admin.SoftwareReleaseRevokeForm": {
+        "properties": {
+          "channel": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "platform": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 255,
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "platform"
+        ],
+        "type": "object"
+      },
       "admin.TagForm": {
         "properties": {
           "collection_id": {
@@ -2569,6 +2608,108 @@
         },
         "type": "object"
       },
+      "model.SoftwareReleaseAsset": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "private": {
+            "type": "boolean"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "model.SoftwareReleaseSafe": {
+        "properties": {
+          "app_name": {
+            "type": "string"
+          },
+          "approved_at": {
+            "type": "integer"
+          },
+          "approved_by_user_id": {
+            "type": "integer"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/model.SoftwareReleaseAsset"
+            },
+            "type": "array"
+          },
+          "build_id": {
+            "type": "integer"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "preset_id": {
+            "type": "integer"
+          },
+          "published_digest": {
+            "type": "string"
+          },
+          "revoke_reason": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "type": "integer"
+          },
+          "revoked_by_user_id": {
+            "type": "integer"
+          },
+          "settings_fingerprint": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "update_url": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "model.SoftwareReleaseSafeList": {
+        "properties": {
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/model.SoftwareReleaseSafe"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "model.StatusCode": {
         "enum": [
           1,
@@ -3446,6 +3587,37 @@
           },
           "port": {
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "service.SoftwareReleaseApproval": {
+        "properties": {
+          "release": {
+            "$ref": "#/components/schemas/model.SoftwareReleaseSafe"
+          },
+          "settings_diff": {
+            "items": {
+              "$ref": "#/components/schemas/service.SoftwareReleaseSettingsChange"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "service.SoftwareReleaseSettingsChange": {
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "new": {
+            "type": "string"
+          },
+          "not_delivered": {
+            "type": "boolean"
+          },
+          "old": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -6521,6 +6693,245 @@
           }
         },
         "summary": "Download a completed custom build by capability key",
+        "tags": [
+          "CustomBuild"
+        ]
+      }
+    },
+    "/admin/custom_build/release/approve": {
+      "post": {
+        "description": "Admin-only approval of a completed custom build for an update channel. The build must be done with a committed publication marker matching its published digest. The channel is an opaque capability: empty allocates a 32-character random key, a provided key must be an existing channel or a valid deliberately chosen token. Re-approving an active channel requires replace, and a different client template requires revoking first. The response carries the safe release view (channel key and relative update URL) and a non-secret settings diff.",
+        "operationId": "AdminCustomBuildReleaseApprove",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.SoftwareReleaseApproveForm"
+              }
+            }
+          },
+          "description": "Release approval",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.SoftwareReleaseApproval"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Approved release envelope"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Invalid approval request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Build was not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Build is not releasable or the channel is already bound"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Release approval failed"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Approve a software release",
+        "tags": [
+          "CustomBuild"
+        ]
+      }
+    },
+    "/admin/custom_build/release/revoke": {
+      "post": {
+        "description": "Admin-only revocation of the approved release for one (channel, platform). The release stops being advertised immediately; repeating the revocation of an already revoked release returns the stored revoked view.",
+        "operationId": "AdminCustomBuildReleaseRevoke",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.SoftwareReleaseRevokeForm"
+              }
+            }
+          },
+          "description": "Release revocation",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.SoftwareReleaseSafe"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Revoked release envelope"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Invalid revocation request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Release was not found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Release revocation failed"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Revoke a software release",
+        "tags": [
+          "CustomBuild"
+        ]
+      }
+    },
+    "/admin/custom_build/releases": {
+      "get": {
+        "description": "Admin-only list of the administrator-approved client releases per update channel and platform. Each row carries the opaque channel capability and its relative update URL; the safe view never includes custom_json, secrets, download keys or store paths.",
+        "operationId": "AdminCustomBuildReleases",
+        "parameters": [
+          {
+            "description": "Page number",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page (max 100)",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.SoftwareReleaseSafeList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Approved release list envelope"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Release list is unavailable"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List approved software releases",
         "tags": [
           "CustomBuild"
         ]

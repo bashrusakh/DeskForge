@@ -1110,7 +1110,11 @@ func buildDownloadArchive(ctx context.Context, build *model.CustomBuild) (archiv
 		if build.PublishedDigest != "" && !strings.EqualFold(build.PublishedDigest, beforeDigest) {
 			return errors.New("published output digest does not match recorded digest")
 		}
-		snapshotDir, files, snapshotErr := collectDownloadSnapshot(ctx, dir, build.Id)
+		source, sourceErr := service.OutputSourceForBuild(build)
+		if sourceErr != nil {
+			return fmt.Errorf("resolve published output: %w", sourceErr)
+		}
+		snapshotDir, files, snapshotErr := collectDownloadSnapshotFromSource(ctx, source, dir, build.Id)
 		if snapshotErr != nil {
 			return snapshotErr
 		}
@@ -1224,18 +1228,27 @@ func cleanupDownloadSnapshot(snapshotDir string) {
 	service.ReleaseBuildOutputSnapshot(snapshotDir)
 }
 
-func collectDownloadSnapshot(ctx context.Context, dir string, buildID uint) (string, []downloadSnapshotFile, error) {
+// collectDownloadSnapshotFromSource copies the exact redacted public output
+// into a restricted local snapshot. Reading through the source keeps store-backed
+// and legacy local output on one path.
+func collectDownloadSnapshotFromSource(ctx context.Context, source service.OutputSource, dir string, buildID uint) (string, []downloadSnapshotFile, error) {
+	if source == nil {
+		return "", nil, errors.New("download archive source is required")
+	}
 	if downloadArchiveMaxFiles <= 0 || downloadArchiveMaxFileBytes <= 0 || downloadArchiveMaxSourceBytes <= 0 {
 		return "", nil, errors.New("download archive source limits are invalid")
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := source.Files(ctx)
 	if err != nil {
-		return "", nil, fmt.Errorf("read build output directory: %w", err)
+		return "", nil, err
 	}
 	if len(entries) > downloadArchiveMaxFiles {
 		return "", nil, fmt.Errorf("build output contains too many files: %d", len(entries))
 	}
 	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return "", nil, fmt.Errorf("create output snapshot parent: %w", err)
+	}
 	snapshotDir, err := os.MkdirTemp(parent, fmt.Sprintf(".%d-snapshot-*", buildID))
 	if err != nil {
 		return "", nil, fmt.Errorf("create output snapshot: %w", err)
@@ -1258,43 +1271,39 @@ func collectDownloadSnapshot(ctx context.Context, dir string, buildID uint) (str
 		if err := ctx.Err(); err != nil {
 			return "", nil, err
 		}
-		full := filepath.Join(dir, entry.Name())
-		info, err := os.Lstat(full)
-		if err != nil {
-			return "", nil, fmt.Errorf("inspect build artifact %q: %w", entry.Name(), err)
+		if entry.Size < 0 || entry.Size > downloadArchiveMaxFileBytes {
+			return "", nil, fmt.Errorf("build artifact %q exceeds uncompressed limit", entry.Name)
 		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return "", nil, fmt.Errorf("build artifact %q is not a regular file", entry.Name())
-		}
-		if info.Size() < 0 || info.Size() > downloadArchiveMaxFileBytes {
-			return "", nil, fmt.Errorf("build artifact %q exceeds uncompressed limit", entry.Name())
-		}
-		if sourceBytes > downloadArchiveMaxSourceBytes-info.Size() {
+		if sourceBytes > downloadArchiveMaxSourceBytes-entry.Size {
 			return "", nil, errors.New("build artifact source exceeds aggregate uncompressed limit")
 		}
-		isCustomTxt := strings.EqualFold(entry.Name(), "custom_.txt")
-		if isCustomTxt && info.Size() > service.MaxPublicCustomTxtBytes {
+		isCustomTxt := strings.EqualFold(entry.Name, "custom_.txt")
+		if isCustomTxt && entry.Size > service.MaxPublicCustomTxtBytes {
 			// Never fall back to copying an oversized private custom_.txt.
 			// The client remains valid through its compiled L1 settings.
 			continue
 		}
-		input, err := os.Open(full)
+		input, openSize, err := source.Open(ctx, entry.Name)
 		if err != nil {
-			return "", nil, fmt.Errorf("open build artifact %q: %w", entry.Name(), err)
+			return "", nil, err
 		}
-		snapshotName := entry.Name()
+		if openSize >= 0 && openSize != entry.Size {
+			_ = input.Close()
+			return "", nil, fmt.Errorf("build artifact %q changed during snapshot", entry.Name)
+		}
+		snapshotName := entry.Name
 		var publicContents []byte
 		if isCustomTxt {
 			raw, readErr := io.ReadAll(io.LimitReader(input, service.MaxPublicCustomTxtBytes+1))
 			inputCloseErr := input.Close()
 			if readErr != nil {
-				return "", nil, fmt.Errorf("read build artifact %q: %w", entry.Name(), readErr)
+				return "", nil, fmt.Errorf("read build artifact %q: %w", entry.Name, readErr)
 			}
 			if inputCloseErr != nil {
-				return "", nil, fmt.Errorf("close build artifact %q: %w", entry.Name(), inputCloseErr)
+				return "", nil, fmt.Errorf("close build artifact %q: %w", entry.Name, inputCloseErr)
 			}
-			if int64(len(raw)) != info.Size() {
-				return "", nil, fmt.Errorf("build artifact %q changed during snapshot", entry.Name())
+			if int64(len(raw)) != entry.Size {
+				return "", nil, fmt.Errorf("build artifact %q changed during snapshot", entry.Name)
 			}
 			publicEncoded, transformErr := service.PublicCustomTxt(string(raw))
 			if transformErr != nil {
@@ -1313,7 +1322,7 @@ func collectDownloadSnapshot(ctx context.Context, dir string, buildID uint) (str
 		output, err := os.OpenFile(snapshotPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
 			_ = input.Close()
-			return "", nil, fmt.Errorf("create build snapshot %q: %w", entry.Name(), err)
+			return "", nil, fmt.Errorf("create build snapshot %q: %w", entry.Name, err)
 		}
 		hasher := sha256.New()
 		var copied int64
@@ -1321,7 +1330,7 @@ func collectDownloadSnapshot(ctx context.Context, dir string, buildID uint) (str
 		if publicContents != nil {
 			copied, copyErr = copyDownloadSourceLimit(ctx, io.MultiWriter(output, hasher), strings.NewReader(string(publicContents)), int64(len(publicContents)))
 		} else {
-			copyLimit := info.Size()
+			copyLimit := entry.Size
 			if copyLimit == 0 {
 				copyLimit = 1
 			}
@@ -1333,14 +1342,14 @@ func collectDownloadSnapshot(ctx context.Context, dir string, buildID uint) (str
 		}
 		outputCloseErr := output.Close()
 		if copyErr != nil {
-			return "", nil, fmt.Errorf("snapshot build artifact %q: %w", entry.Name(), copyErr)
+			return "", nil, fmt.Errorf("snapshot build artifact %q: %w", entry.Name, copyErr)
 		}
-		expectedSnapshotSize := info.Size()
+		expectedSnapshotSize := entry.Size
 		if publicContents != nil {
 			expectedSnapshotSize = int64(len(publicContents))
 		}
 		if inputCloseErr != nil || outputCloseErr != nil || copied != expectedSnapshotSize {
-			return "", nil, fmt.Errorf("build artifact %q changed during snapshot", entry.Name())
+			return "", nil, fmt.Errorf("build artifact %q changed during snapshot", entry.Name)
 		}
 		sourceBytes += copied
 		files = append(files, downloadSnapshotFile{
@@ -1938,7 +1947,7 @@ func (ct *CustomBuild) pollAndDownloadWithClock(buildId uint, runId int64, clock
 		// one exists, the exact stored provider artifact is downloaded again and
 		// atomically replaces it after validation. A proof mismatch was handled
 		// above and is terminal instead of being repaired by a guessed artifact.
-		_, outputExists, inspectErr := inspectPublishedArtifact(customBuildOutputDir(b.Id), b)
+		_, outputExists, inspectErr := inspectPublishedArtifact(b)
 		if outputExists && global.Logger != nil {
 			if inspectErr != nil {
 				global.Logger.Warn(fmt.Sprintf("custom build %d has an unproven/invalid final output; redownloading exact artifact: %s", buildId, service.GithubErrorDetail(inspectErr)))
@@ -2121,7 +2130,7 @@ func publishDownloadedArtifactWithManifest(build *model.CustomBuild, archivePath
 	if closeErr != nil {
 		return 0, service.ProducerManifest{}, fmt.Errorf("close artifact ZIP: %w", closeErr)
 	}
-	if _, exists, err := inspectPublishedArtifact(outDir, build); exists {
+	if _, exists, err := inspectPublishedArtifact(build); exists {
 		if proofSize, proofErr := service.ValidatePublishedOutputProof(build); proofErr == nil {
 			return proofSize, producerManifest, nil
 		}
@@ -2130,6 +2139,19 @@ func publishDownloadedArtifactWithManifest(build *model.CustomBuild, archivePath
 				return 0, service.ProducerManifest{}, fmt.Errorf("refusing to reuse unproven existing artifact output: %w", err)
 			}
 			return 0, service.ProducerManifest{}, errors.New("refusing to reuse unproven existing artifact output")
+		}
+		if _, statErr := os.Lstat(outDir); errors.Is(statErr, os.ErrNotExist) {
+			// The validated store marker is the only output and the local
+			// directory is gone (for example a fresh ephemeral disk). Restore
+			// the freshly extracted staging directory; the guarded database
+			// update that follows revalidates this digest before recording it.
+			if err := os.Rename(staging, outDir); err != nil {
+				return 0, service.ProducerManifest{}, fmt.Errorf("restore published artifact output: %w", err)
+			}
+			published = true
+			return fileSize, producerManifest, nil
+		} else if statErr != nil {
+			return 0, service.ProducerManifest{}, fmt.Errorf("inspect existing artifact output before replacement: %w", statErr)
 		}
 		if err := replacePublishedOutput(staging, outDir); err != nil {
 			return 0, service.ProducerManifest{}, err
@@ -2190,9 +2212,9 @@ func replacePublishedOutput(staging, outputDir string) error {
 // inspectPublishedArtifact validates an already-published output without
 // mutating it. A valid output is reusable after a crash between filesystem
 // publication and guarded status persistence.
-func inspectPublishedArtifact(outDir string, build *model.CustomBuild) (int64, bool, error) {
-	size, err := service.ValidatePublishedOutput(outDir, build)
-	if errors.Is(err, os.ErrNotExist) {
+func inspectPublishedArtifact(build *model.CustomBuild) (int64, bool, error) {
+	size, err := service.ValidatePublishedOutputSource(build)
+	if errors.Is(err, service.ErrPublishedOutputUnavailable) {
 		return 0, false, nil
 	} else if err != nil {
 		return 0, true, err

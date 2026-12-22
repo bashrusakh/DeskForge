@@ -791,7 +791,7 @@ func newAdminProvenanceDB(t *testing.T) (*gorm.DB, *sql.DB) {
 		t.Fatalf("get sqlite handle: %v", err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.CustomBuild{}, &model.GithubBuildConfig{}); err != nil {
+	if err := db.AutoMigrate(&model.CustomBuild{}, &model.GithubBuildConfig{}, &model.SoftwareRelease{}); err != nil {
 		t.Fatalf("migrate provenance models: %v", err)
 	}
 	return db, sqlDB

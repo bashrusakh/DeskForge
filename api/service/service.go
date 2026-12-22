@@ -27,6 +27,7 @@ type Service struct {
 	*AppService
 	*CustomBuildService
 	*CustomPresetService
+	*SoftwareReleaseService
 	*GithubBuildConfigService
 	*DeviceTokenService
 	*DeviceDeploymentService

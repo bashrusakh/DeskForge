@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
@@ -23,11 +24,6 @@ const (
 	maxPublishedOutputTotalBytes = uint64(1 << 30)
 )
 
-type publishedOutputFile struct {
-	name string
-	size int64
-}
-
 const publishedOutputPublicationContext = "github-artifact-canonical-output-v2"
 
 var (
@@ -47,141 +43,110 @@ func WithPublishedOutputExportLock(operation func() error) error {
 	return operation()
 }
 
-// publishedOutputManifest validates the canonical flat output and computes a
-// deterministic SHA-256 over the immutable publication identity followed by
-// relative names, sizes, and contents in name order. The provider does not
-// cryptographically sign this value; binding it here prevents a valid output
-// from being reused for another build, run, or artifact.
-func publishedOutputManifest(outputDir string, build *model.CustomBuild) (int64, string, error) {
+// enumerateOutputFiles validates the canonical flat output directory and
+// returns its regular files. It is the listing step shared by the local
+// staging validator and the legacy local source.
+func enumerateOutputFiles(outputDir string, build *model.CustomBuild) ([]OutputFile, error) {
 	if outputDir == "" {
-		return 0, "", errors.New("published output directory is required")
+		return nil, errors.New("published output directory is required")
 	}
 	if build == nil {
-		return 0, "", errors.New("build record is required")
+		return nil, errors.New("build record is required")
 	}
 	info, err := os.Lstat(outputDir)
 	if err != nil {
-		return 0, "", fmt.Errorf("inspect final artifact output: %w", err)
+		return nil, fmt.Errorf("inspect final artifact output: %w", err)
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return 0, "", errors.New("final artifact output is not a regular directory")
+		return nil, errors.New("final artifact output is not a regular directory")
 	}
 	entries, err := os.ReadDir(outputDir)
 	if err != nil {
-		return 0, "", fmt.Errorf("read final artifact output: %w", err)
+		return nil, fmt.Errorf("read final artifact output: %w", err)
 	}
 	if len(entries) == 0 {
-		return 0, "", errors.New("final artifact output contains no published files")
+		return nil, errors.New("final artifact output contains no published files")
 	}
 	if len(entries) > maxPublishedOutputFiles {
-		return 0, "", fmt.Errorf("final artifact output contains too many files: %d", len(entries))
+		return nil, fmt.Errorf("final artifact output contains too many files: %d", len(entries))
 	}
 
 	appName := build.AppName
 	if err := ValidateOutputAppName(appName); err != nil {
-		return 0, "", err
+		return nil, err
 	}
-	files := make([]publishedOutputFile, 0, len(entries))
+	files := make([]OutputFile, 0, len(entries))
 	seenWindowsNames := make(map[string]string)
-	var executableSize int64
 	foundExecutable := false
 	var totalBytes uint64
 	for _, entry := range entries {
 		if build.Platform == string(PlatformWindows) {
 			if err := ValidateWindowsArtifactFilename(entry.Name()); err != nil {
-				return 0, "", fmt.Errorf("invalid published Windows artifact %q: %w", entry.Name(), err)
+				return nil, fmt.Errorf("invalid published Windows artifact %q: %w", entry.Name(), err)
 			}
 			nameKey := WindowsArtifactNameKey(entry.Name())
 			if previous, exists := seenWindowsNames[nameKey]; exists {
-				return 0, "", fmt.Errorf("published Windows artifact names collide case-insensitively: %q and %q", previous, entry.Name())
+				return nil, fmt.Errorf("published Windows artifact names collide case-insensitively: %q and %q", previous, entry.Name())
 			}
 			seenWindowsNames[nameKey] = entry.Name()
 		}
 		entryPath := filepath.Join(outputDir, entry.Name())
 		entryInfo, err := os.Lstat(entryPath)
 		if err != nil {
-			return 0, "", fmt.Errorf("inspect final artifact %q: %w", entry.Name(), err)
+			return nil, fmt.Errorf("inspect final artifact %q: %w", entry.Name(), err)
 		}
 		if entryInfo.IsDir() || entryInfo.Mode()&os.ModeSymlink != 0 || !entryInfo.Mode().IsRegular() {
-			return 0, "", fmt.Errorf("final artifact output contains non-regular entry %q", entry.Name())
+			return nil, fmt.Errorf("final artifact output contains non-regular entry %q", entry.Name())
 		}
 		if entryInfo.Size() < 0 || uint64(entryInfo.Size()) > maxPublishedOutputFileBytes {
-			return 0, "", fmt.Errorf("final artifact %q exceeds published output file limit", entry.Name())
+			return nil, fmt.Errorf("final artifact %q exceeds published output file limit", entry.Name())
 		}
 		if totalBytes > maxPublishedOutputTotalBytes-uint64(entryInfo.Size()) {
-			return 0, "", errors.New("final artifact output exceeds published aggregate limit")
+			return nil, errors.New("final artifact output exceeds published aggregate limit")
 		}
 		totalBytes += uint64(entryInfo.Size())
 		relativeName, err := filepath.Rel(outputDir, entryPath)
 		if err != nil || relativeName == "." || strings.HasPrefix(relativeName, ".."+string(filepath.Separator)) || relativeName == ".." {
-			return 0, "", fmt.Errorf("invalid published output name %q", entry.Name())
+			return nil, fmt.Errorf("invalid published output name %q", entry.Name())
 		}
-		files = append(files, publishedOutputFile{name: filepath.ToSlash(relativeName), size: entryInfo.Size()})
+		files = append(files, OutputFile{Name: filepath.ToSlash(relativeName), Size: entryInfo.Size()})
 		if strings.EqualFold(entry.Name(), appName+".exe") {
-			executableSize = entryInfo.Size()
 			foundExecutable = true
 		}
 	}
 	if build.Platform == string(PlatformWindows) && !foundExecutable {
-		return 0, "", fmt.Errorf("final artifact output is missing required %s.exe", appName)
+		return nil, fmt.Errorf("final artifact output is missing required %s.exe", appName)
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
+	return files, nil
+}
 
-	hasher := sha256.New()
-	writeManifestString(hasher, publishedOutputPublicationContext)
-	writeManifestUint64(hasher, uint64(build.Id))
-	writeManifestUint64(hasher, uint64(build.GithubRunId))
-	writeManifestUint64(hasher, uint64(build.GithubArtifactID))
-	for _, identity := range []string{
-		build.GithubProvider,
-		build.GithubRepo,
-		build.GithubWorkflow,
-		build.WorkflowSelector,
-		build.GithubRef,
-		build.GithubArtifactName,
-		build.GithubRunUrl,
-		build.GithubHtmlUrl,
-		build.GithubSourceSha,
-		build.Platform,
-		build.AppName,
-		build.Version,
-		build.BuildRef,
-		build.SourceTag,
-		build.AssetsRelease,
-		build.AssetsReleaseAssets,
-	} {
-		writeManifestString(hasher, identity)
+// publishedOutputManifest validates the canonical flat output and computes a
+// deterministic SHA-256 over the immutable publication identity followed by
+// relative names, sizes, and contents in name order. The provider does not
+// cryptographically sign this value; binding it here prevents a valid output
+// from being reused for another build, run, or artifact.
+func publishedOutputManifest(outputDir string, build *model.CustomBuild) (int64, string, error) {
+	size, digest, err := publishedOutputManifestCapture(outputDir, build, nil)
+	return size, digest, err
+}
+
+// publishedOutputManifestCapture is publishedOutputManifest with an optional
+// sink for the per-file digests computed during the same read.
+func publishedOutputManifestCapture(outputDir string, build *model.CustomBuild, capture *[]OutputFile) (int64, string, error) {
+	files, err := enumerateOutputFiles(outputDir, build)
+	if err != nil {
+		return 0, "", err
 	}
-	writeManifestUint64(hasher, uint64(build.AssetsReleaseID))
-	for _, file := range files {
-		writeManifestString(hasher, file.name)
-		writeManifestUint64(hasher, uint64(file.size))
-		opened, err := os.Open(filepath.Join(outputDir, filepath.FromSlash(file.name)))
-		if err != nil {
-			return 0, "", fmt.Errorf("open published artifact %q: %w", file.name, err)
-		}
-		openedInfo, statErr := opened.Stat()
-		if statErr != nil {
-			_ = opened.Close()
-			return 0, "", fmt.Errorf("stat published artifact %q: %w", file.name, statErr)
-		}
-		if !openedInfo.Mode().IsRegular() || openedInfo.Size() != file.size {
-			_ = opened.Close()
-			return 0, "", fmt.Errorf("published artifact %q changed during manifest computation", file.name)
-		}
-		copied, copyErr := io.Copy(hasher, io.LimitReader(opened, file.size+1))
-		closeErr := opened.Close()
-		if copyErr != nil {
-			return 0, "", fmt.Errorf("read published artifact %q: %w", file.name, copyErr)
-		}
-		if closeErr != nil {
-			return 0, "", fmt.Errorf("close published artifact %q: %w", file.name, closeErr)
-		}
-		if copied != file.size {
-			return 0, "", fmt.Errorf("published artifact %q changed during manifest computation", file.name)
-		}
+	size, digest, hashed, err := publishedOutputDigest(context.Background(), build, files, func(_ context.Context, name string) (io.ReadCloser, int64, error) {
+		return openLocalOutputFile(outputDir, name)
+	})
+	if err != nil {
+		return 0, "", err
 	}
-	return executableSize, hex.EncodeToString(hasher.Sum(nil)), nil
+	if capture != nil {
+		*capture = hashed
+	}
+	return size, digest, nil
 }
 
 func writeManifestString(hasher io.Writer, value string) {
@@ -229,26 +194,84 @@ func ValidatePublishedOutputDigest(build *model.CustomBuild) (int64, error) {
 	return size, nil
 }
 
-// validateStoredProducerManifestOutput enforces the producer-owned proof for
+// validateStoredProducerManifestIdentity enforces the producer-owned proof for
 // provider-backed outputs. Legacy identity-less rows intentionally retain their
 // manifest-optional compatibility path; they remain non-public through the
-// completed-build provenance predicate.
-func validateStoredProducerManifestOutput(build *model.CustomBuild, outputDir string) error {
+// completed-build provenance predicate. The bool reports whether a manifest is
+// required for this row.
+func validateStoredProducerManifestIdentity(build *model.CustomBuild) (ProducerManifest, bool, error) {
 	if build == nil {
-		return errors.New("build record is required")
+		return ProducerManifest{}, false, errors.New("build record is required")
 	}
 	if !RequiresProducerManifest(build) {
-		return nil
+		return ProducerManifest{}, false, nil
 	}
 	manifest, err := ProducerManifestFromStoredJSON(build.ProducerManifestJSON)
 	if err != nil {
-		return fmt.Errorf("provider publication requires a valid stored producer manifest: %w", err)
+		return ProducerManifest{}, false, fmt.Errorf("provider publication requires a valid stored producer manifest: %w", err)
 	}
 	if err := ValidateProducerManifestForBuild(manifest, build); err != nil {
-		return fmt.Errorf("provider publication manifest does not match immutable build identity: %w", err)
+		return ProducerManifest{}, false, fmt.Errorf("provider publication manifest does not match immutable build identity: %w", err)
+	}
+	return manifest, true, nil
+}
+
+func validateStoredProducerManifestOutput(build *model.CustomBuild, outputDir string) error {
+	manifest, required, err := validateStoredProducerManifestIdentity(build)
+	if err != nil || !required {
+		return err
 	}
 	if _, err := ValidateProducerManifestOutput(manifest, outputDir); err != nil {
 		return fmt.Errorf("provider publication output does not match stored producer manifest: %w", err)
+	}
+	return nil
+}
+
+// validateProducerManifestMarkerFiles checks a store-only publication against
+// the validated producer manifest: public files must match the marker's name,
+// size and SHA-256, and the marker must carry exactly the declared private
+// filenames in addition to the public set.
+func validateProducerManifestMarkerFiles(manifest ProducerManifest, markerFiles []OutputFile) error {
+	public := make(map[string]ProducerManifestFile, len(manifest.Files))
+	for _, file := range manifest.Files {
+		public[file.Name] = file
+	}
+	private := make(map[string]struct{}, len(manifest.PrivateFilenames))
+	for _, name := range manifest.PrivateFilenames {
+		private[name] = struct{}{}
+	}
+	if len(markerFiles) != len(public)+len(private) {
+		return fmt.Errorf("publication marker contains %d files, want %d", len(markerFiles), len(public)+len(private))
+	}
+	seen := make(map[string]struct{}, len(markerFiles))
+	for _, file := range markerFiles {
+		if _, duplicate := seen[file.Name]; duplicate {
+			return fmt.Errorf("publication marker contains duplicate file %q", file.Name)
+		}
+		seen[file.Name] = struct{}{}
+		if declared, ok := public[file.Name]; ok {
+			if declared.Size != file.Size {
+				return fmt.Errorf("publication marker file %q size does not match the producer manifest", file.Name)
+			}
+			if !strings.EqualFold(declared.SHA256, file.SHA256) {
+				return fmt.Errorf("publication marker file %q digest does not match the producer manifest", file.Name)
+			}
+			continue
+		}
+		if _, ok := private[file.Name]; ok {
+			continue
+		}
+		return fmt.Errorf("publication marker contains unexpected file %q", file.Name)
+	}
+	for name := range public {
+		if _, ok := seen[name]; !ok {
+			return fmt.Errorf("publication marker is missing producer file %q", name)
+		}
+	}
+	for name := range private {
+		if _, ok := seen[name]; !ok {
+			return fmt.Errorf("publication marker is missing private file %q", name)
+		}
 	}
 	return nil
 }
@@ -264,11 +287,43 @@ func ValidatePublishedOutputProof(build *model.CustomBuild) (int64, error) {
 	if build.PublicationRecordedAt <= 0 || !validPublishedDigest(build.PublishedDigest) {
 		return 0, errors.New("published output marker or digest is missing")
 	}
+	// The producer manifest is revalidated against the local staging directory
+	// while it exists. A store-only output has no local bytes, so its marker
+	// file set is checked against the same validated manifest instead.
 	outputDir := BuildOutputDir(build.Id)
-	if err := validateStoredProducerManifestOutput(build, outputDir); err != nil {
+	localOutput := false
+	if _, statErr := os.Lstat(outputDir); statErr == nil {
+		localOutput = true
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return 0, fmt.Errorf("inspect published output: %w", statErr)
+	}
+	var manifest ProducerManifest
+	manifestRequired := false
+	if localOutput {
+		if err := validateStoredProducerManifestOutput(build, outputDir); err != nil {
+			return 0, err
+		}
+	} else {
+		var err error
+		manifest, manifestRequired, err = validateStoredProducerManifestIdentity(build)
+		if err != nil {
+			return 0, err
+		}
+	}
+	source, err := OutputSourceForBuild(build)
+	if err != nil {
 		return 0, err
 	}
-	size, digest, err := publishedOutputManifest(outputDir, build)
+	if !localOutput && manifestRequired {
+		files, err := source.Files(context.Background())
+		if err != nil {
+			return 0, fmt.Errorf("read published output files: %w", err)
+		}
+		if err := validateProducerManifestMarkerFiles(manifest, files); err != nil {
+			return 0, fmt.Errorf("store publication does not match stored producer manifest: %w", err)
+		}
+	}
+	size, digest, _, err := publishedOutputDigestFromSource(context.Background(), build, source)
 	if err != nil {
 		return 0, err
 	}
@@ -305,7 +360,11 @@ func PublishedOutputDigest(build *model.CustomBuild) (string, error) {
 	if build == nil {
 		return "", errors.New("build record is required")
 	}
-	_, digest, err := publishedOutputManifest(BuildOutputDir(build.Id), build)
+	source, err := OutputSourceForBuild(build)
+	if err != nil {
+		return "", err
+	}
+	_, digest, _, err := publishedOutputDigestFromSource(context.Background(), build, source)
 	return digest, err
 }
 
@@ -320,52 +379,51 @@ func PublishedOutputFileEntries(build *model.CustomBuild) ([]BuildHandoffOutputF
 	}
 	var files []BuildHandoffOutputFile
 	err := WithPublishedOutputExportLock(func() error {
-		outputDir := BuildOutputDir(build.Id)
-		if _, _, err := publishedOutputManifest(outputDir, build); err != nil {
+		source, err := OutputSourceForBuild(build)
+		if err != nil {
 			return err
 		}
-		entries, err := os.ReadDir(outputDir)
+		if _, _, _, err := publishedOutputDigestFromSource(context.Background(), build, source); err != nil {
+			return err
+		}
+		entries, err := source.Files(context.Background())
 		if err != nil {
 			return fmt.Errorf("read published output entries: %w", err)
 		}
 		files = make([]BuildHandoffOutputFile, 0, len(entries))
 		for _, entry := range entries {
-			if strings.EqualFold(entry.Name(), "custom_.txt") {
+			if strings.EqualFold(entry.Name, "custom_.txt") {
 				continue
 			}
-			path := filepath.Join(outputDir, entry.Name())
-			info, err := os.Lstat(path)
+			file, _, err := source.Open(context.Background(), entry.Name)
 			if err != nil {
-				return fmt.Errorf("inspect published output entry %q: %w", entry.Name(), err)
-			}
-			if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("published output entry %q is not a regular file", entry.Name())
-			}
-			file, err := os.Open(path)
-			if err != nil {
-				return fmt.Errorf("open published output entry %q: %w", entry.Name(), err)
+				return err
 			}
 			hasher := sha256.New()
 			copied, copyErr := io.Copy(hasher, io.LimitReader(file, int64(maxPublishedOutputFileBytes)+1))
 			closeErr := file.Close()
 			if copyErr != nil {
-				return fmt.Errorf("hash published output entry %q: %w", entry.Name(), copyErr)
+				return fmt.Errorf("hash published output entry %q: %w", entry.Name, copyErr)
 			}
 			if closeErr != nil {
-				return fmt.Errorf("close published output entry %q: %w", entry.Name(), closeErr)
+				return fmt.Errorf("close published output entry %q: %w", entry.Name, closeErr)
 			}
-			if copied != info.Size() {
-				return fmt.Errorf("published output entry %q changed during handoff export", entry.Name())
+			if copied != entry.Size {
+				return fmt.Errorf("published output entry %q changed during handoff export", entry.Name)
+			}
+			entryDigest := hex.EncodeToString(hasher.Sum(nil))
+			if entry.SHA256 != "" && !strings.EqualFold(entry.SHA256, entryDigest) {
+				return fmt.Errorf("published output entry %q changed during handoff export", entry.Name)
 			}
 			files = append(files, BuildHandoffOutputFile{
-				Name:   entry.Name(),
+				Name:   entry.Name,
 				Size:   copied,
-				SHA256: hex.EncodeToString(hasher.Sum(nil)),
+				SHA256: entryDigest,
 			})
 		}
 		sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 		publishedOutputEntriesHook()
-		_, digest, err := publishedOutputManifest(outputDir, build)
+		_, digest, _, err := publishedOutputDigestFromSource(context.Background(), build, source)
 		if err != nil {
 			return fmt.Errorf("recheck published output entries: %w", err)
 		}

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -25,6 +26,10 @@ var buildOutputDeletionTombstoneTempPattern = regexp.MustCompile(`^\.deskforge-b
 
 const maxNestedBuildOutputTempEntries = 256
 const maxBuildOutputDeletionTombstones = 256
+
+// buildOutputStoreCleanupTimeout bounds artifact-store cleanup driven by a
+// deletion tombstone, so one unreachable backend cannot stall the sweep.
+const buildOutputStoreCleanupTimeout = 2 * time.Minute
 
 var activeGithubArtifactTemps = struct {
 	sync.Mutex
@@ -392,6 +397,15 @@ func sweepBuildOutputDeletionTombstones(outputRoot string, entries []os.DirEntry
 				if _, err := os.Lstat(outputDir); err != nil && !errors.Is(err, os.ErrNotExist) {
 					return fmt.Errorf("verify deleted custom build output %q: %w", outputDir, err)
 				}
+			}
+			// The tombstone is the only remaining record of deletion intent,
+			// so it may go only after the artifact store cleanup succeeded.
+			// A failure keeps it for the next sweep to retry.
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), buildOutputStoreCleanupTimeout)
+			storeErr := removeBuildArtifactStoreData(cleanupCtx, buildID)
+			cancel()
+			if storeErr != nil {
+				return fmt.Errorf("remove deleted custom build artifact store data %d: %w", buildID, storeErr)
 			}
 			if err := removeBuildOutputDeletionTombstoneIfPresent(path); err != nil {
 				return fmt.Errorf("remove build deletion tombstone %q: %w", path, err)

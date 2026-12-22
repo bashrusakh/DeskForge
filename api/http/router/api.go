@@ -63,6 +63,21 @@ func ApiInit(g *gin.Engine) {
 		frg.POST("/switch-grant", middleware.PreLoginReportLimiter(utils.LimiterClassSwitchGrant), sg.Grant)
 	}
 
+	{
+		sw := &api.Software{}
+		// Public client update surface. The channel key is an opaque bearer
+		// capability; only administrator-approved releases are resolvable.
+		frg.POST("/software/version/latest", sw.LatestVersion)
+		frg.GET("/software/releases/latest", sw.LatestRelease)
+		// The tag view performs marker and custom_.txt store reads, so it
+		// carries the sensitive class on top of the public group budget.
+		frg.GET("/software/releases/tag/:version", middleware.RateLimit(utils.RateClassSensitive), sw.Tag)
+		// Downloads reach the artifact store, so they also carry the
+		// sensitive class on top of the public group budget.
+		frg.GET("/software/download/:channel/:platform/:name", middleware.RateLimit(utils.RateClassSensitive), sw.Download)
+		frg.HEAD("/software/download/:channel/:platform/:name", middleware.RateLimit(utils.RateClassSensitive), sw.Download)
+	}
+
 	if global.Config.App.WebClient == 1 {
 		WebClientRoutes(frg)
 	}
