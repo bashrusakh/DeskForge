@@ -356,6 +356,8 @@ jobs:
           base="$RUNNER_TEMP/admin-ui-base"
           git worktree add --detach "$base" HEAD^1
           (
+            cd "$base/packages/api-client"
+            bun install --frozen-lockfile --ignore-scripts
             cd "$base/admin-ui"
             bun install --lockfile-only --ignore-scripts
             bun install --frozen-lockfile --ignore-scripts
