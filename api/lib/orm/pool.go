@@ -36,6 +36,7 @@ func openWithPool(dialector gorm.Dialector, logwriter logger.Writer, pool poolCo
 	db, err := gorm.Open(dialector, &gorm.Config{
 		DisableForeignKeyConstraintWhenMigrating: true,
 		Logger:                                   newGormLogger(logwriter),
+		NowFunc:                                  func() time.Time { return time.Now().UTC() },
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open %s database: %w", engine, err)

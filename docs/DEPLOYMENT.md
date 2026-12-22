@@ -1698,6 +1698,17 @@ legitimate large uploads and long-running build/download responses.
 
 ## Upgrade compatibility reference
 
+### Timestamps
+
+The API stores, queries and serializes model timestamps in UTC (RFC3339 with a
+`Z` suffix in API responses) on SQLite, MySQL and PostgreSQL. Existing
+PostgreSQL databases created with a non-UTC `postgresql.time-zone` (or MySQL
+rows written under a mismatched old session/local zone) are not rewritten
+automatically; switching the zone can shift how old timestamp columns read.
+Back up first and see
+[Database support](DATABASE-SUPPORT.md#time-zones) before changing it on an
+existing installation.
+
 ### Credential migration
 
 > [!IMPORTANT]

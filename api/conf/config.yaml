@@ -142,7 +142,10 @@ postgresql:
   password: ""
   dbname: "postgres"
   sslmode: "disable" # disable, require, verify-ca, verify-full
-  time-zone: "Asia/Shanghai" # Time zone for PostgreSQL connection
+  # Session time zone (IANA); default UTC. Explicit non-UTC values are honored,
+  # but PostgreSQL timestamp columns store wall-clock values, so changing the
+  # zone on an existing database can shift reads (docs/DATABASE-SUPPORT.md).
+  time-zone: "UTC"
 
 rustdesk:
   id-server: "192.168.1.66"

@@ -33,7 +33,7 @@ type MaintenanceOptions struct {
 	BatchSize int
 	// MaxBatches caps the batches per table per run. Zero selects 100.
 	MaxBatches int
-	// Now is injectable for tests. Nil selects time.Now.
+	// Now is injectable for tests. Nil selects time.Now().UTC().
 	Now func() time.Time
 }
 
@@ -54,7 +54,7 @@ func (o MaintenanceOptions) normalized() MaintenanceOptions {
 		o.AuditRetentionDays = maxRetentionDays
 	}
 	if o.Now == nil {
-		o.Now = time.Now
+		o.Now = func() time.Time { return time.Now().UTC() }
 	}
 	return o
 }

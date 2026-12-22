@@ -65,6 +65,9 @@ func TestGormConfigDefaultsAndEnvOverrides(t *testing.T) {
 	if cfg.Gorm != want {
 		t.Fatalf("default gorm config = %+v, want %+v", cfg.Gorm, want)
 	}
+	if cfg.Postgresql.TimeZone != DefaultPostgresqlTimeZone {
+		t.Fatalf("default postgresql.time-zone = %q, want %q", cfg.Postgresql.TimeZone, DefaultPostgresqlTimeZone)
+	}
 
 	t.Setenv("RUSTDESK_API_GORM_TYPE", TypePostgresql)
 	t.Setenv("RUSTDESK_API_GORM_MAX_IDLE_CONNS", "3")
@@ -72,7 +75,7 @@ func TestGormConfigDefaultsAndEnvOverrides(t *testing.T) {
 	t.Setenv("RUSTDESK_API_GORM_CONN_MAX_LIFETIME", "45m")
 	t.Setenv("RUSTDESK_API_GORM_CONN_MAX_IDLE_TIME", "5m")
 	t.Setenv("RUSTDESK_API_GORM_CONNECT_TIMEOUT", "7s")
-	t.Setenv("RUSTDESK_API_POSTGRESQL_TIME_ZONE", "UTC")
+	t.Setenv("RUSTDESK_API_POSTGRESQL_TIME_ZONE", "Europe/Berlin")
 	t.Setenv("RUSTDESK_API_POSTGRESQL_SSLMODE", "require")
 	t.Setenv("RUSTDESK_API_MYSQL_TLS", "skip-verify")
 	Init(&cfg, path)
@@ -81,7 +84,7 @@ func TestGormConfigDefaultsAndEnvOverrides(t *testing.T) {
 		cfg.Gorm.ConnectTimeout != 7*time.Second {
 		t.Fatalf("environment gorm config = %+v", cfg.Gorm)
 	}
-	if cfg.Postgresql.TimeZone != "UTC" || cfg.Postgresql.Sslmode != "require" || cfg.Mysql.Tls != "skip-verify" {
+	if cfg.Postgresql.TimeZone != "Europe/Berlin" || cfg.Postgresql.Sslmode != "require" || cfg.Mysql.Tls != "skip-verify" {
 		t.Fatalf("environment database fields = %+v / %+v", cfg.Postgresql, cfg.Mysql)
 	}
 }

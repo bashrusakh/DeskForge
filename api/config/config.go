@@ -442,6 +442,7 @@ func applyDirectEnvKeys(v *viper.Viper, cfg *Config) {
 	cfg.Postgresql.Password = v.GetString("postgresql.password")
 	cfg.Postgresql.Dbname = v.GetString("postgresql.dbname")
 	cfg.Postgresql.Sslmode = v.GetString("postgresql.sslmode")
+	cfg.Postgresql.TimeZone = v.GetString("postgresql.time-zone")
 }
 
 // readConfigFile applies the shared defaults and environment bindings, then
@@ -462,6 +463,7 @@ func readConfigFile(v *viper.Viper, path string, allowMissing bool) error {
 	v.SetDefault("gorm.conn-max-lifetime", DefaultConnMaxLifetime)
 	v.SetDefault("gorm.conn-max-idle-time", DefaultConnMaxIdleTime)
 	v.SetDefault("gorm.connect-timeout", DefaultConnectTimeout)
+	v.SetDefault("postgresql.time-zone", DefaultPostgresqlTimeZone)
 	// Protective starting defaults for the commercial relay context, not
 	// final tariffs: an operator overrides them per deployment.
 	v.SetDefault("license.relay.free-channels", 1)

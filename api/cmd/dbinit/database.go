@@ -20,19 +20,22 @@ import (
 )
 
 // BuildPostgresDSN builds the PostgreSQL libpq keyword/value connection string.
+// An empty TimeZone selects config.DefaultPostgresqlTimeZone (UTC).
 func BuildPostgresDSN(cfg config.Postgresql, connectTimeout time.Duration) (string, error) {
 	if connectTimeout < time.Second {
 		return "", fmt.Errorf("connect timeout must be at least 1s, got %s", connectTimeout)
 	}
-	fields := make([]string, 0, 8)
-	if cfg.TimeZone != "" {
-		if !validPostgresTimeZone(cfg.TimeZone) {
-			return "", fmt.Errorf("postgresql.time-zone %q contains unsupported characters", cfg.TimeZone)
-		}
-		// GORM's PostgreSQL driver scans the keyword/value DSN for TimeZone to
-		// configure timestamp scan locations, so keep the zone unquoted and first.
-		fields = append(fields, "TimeZone="+cfg.TimeZone)
+	zone := cfg.TimeZone
+	if zone == "" {
+		zone = config.DefaultPostgresqlTimeZone
 	}
+	if !validPostgresTimeZone(zone) {
+		return "", fmt.Errorf("postgresql.time-zone %q contains unsupported characters", zone)
+	}
+	fields := make([]string, 0, 8)
+	// GORM's PostgreSQL driver scans the keyword/value DSN for TimeZone to
+	// configure timestamp scan locations, so keep the zone unquoted and first.
+	fields = append(fields, "TimeZone="+zone)
 	fields = append(fields,
 		"host="+quotePostgresValue(cfg.Host),
 		"port="+quotePostgresValue(cfg.Port),
@@ -92,10 +95,13 @@ func formatMySQLDSN(cfg config.Mysql, connectTimeout time.Duration, database str
 	dsnCfg.Addr = cfg.Addr
 	dsnCfg.DBName = database
 	dsnCfg.ParseTime = true
-	dsnCfg.Loc = time.Local
+	dsnCfg.Loc = time.UTC
 	dsnCfg.Timeout = connectTimeout
 	dsnCfg.TLSConfig = cfg.Tls
-	dsnCfg.Params = map[string]string{"charset": "utf8mb4"}
+	dsnCfg.Params = map[string]string{
+		"charset":   "utf8mb4",
+		"time_zone": "'+00:00'",
+	}
 	dsn := dsnCfg.FormatDSN()
 	if _, err := mysqlDriver.ParseDSN(dsn); err != nil {
 		return "", fmt.Errorf("invalid MySQL connection settings: %w", err)
