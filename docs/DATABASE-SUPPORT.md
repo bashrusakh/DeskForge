@@ -42,13 +42,19 @@ All three GORM backends are supported and were exercised at runtime.
   Schema 293 widens protocol credential columns before the separate startup
   data migration; schema 292 drops the retired Builder configuration column if present; see
   [API secrets and schema](../api/README.md#secrets-and-schema).
-- MySQL only: if the target database does not exist, `DatabaseAutoUpdate`
-  opens a DSN without a database on a separate connection and runs
-  `CREATE DATABASE IF NOT EXISTS`; the subsequent migration still runs on the
-  original pool. Pre-create the database, or restart the API after it is
-  created, so the original pool does not keep a connection made before the
-  database existed. **This branch was not exercised** (the test database was
-  pre-created by the container).
+- Schema 311 adds indexes only, with no data transform. Model-tagged indexes are
+  created by `AutoMigrate`; indexes on embedded `created_at` columns are added
+  by an idempotent version-gated helper after it. Fresh and 310-to-311
+  migrations are covered on SQLite; MySQL/PostgreSQL index-migration subtests
+  are DSN-gated (`DESKFORGE_TEST_MYSQL_DSN` / `DESKFORGE_TEST_POSTGRES_DSN`).
+- MySQL only: if the target database does not exist, startup recognizes the
+  missing-database error, opens a temporary connection without a database
+  using the same TLS and timeout settings, runs
+  `CREATE DATABASE IF NOT EXISTS` with a backtick-quoted identifier, closes
+  that connection, and retries the main pool. The configured MySQL user needs
+  `CREATE` privilege for this path; insufficient privilege or other creation
+  failure stops startup with a clear error. Pre-create the database to avoid
+  requiring that privilege.
 - PostgreSQL does not create its database or role; they must exist before the
   first start.
 
@@ -56,13 +62,18 @@ All three GORM backends are supported and were exercised at runtime.
 
 ```yaml
 gorm:
-  type: sqlite        # sqlite | mysql | postgresql
+  type: sqlite                 # sqlite | mysql | postgresql; unknown values abort startup
+  max-idle-conns: 10           # >= 0; database/sql caps effective idle at max-open
+  max-open-conns: 100          # >= 1
+  conn-max-lifetime: 30m       # 0 disables connection recycling
+  conn-max-idle-time: 10m      # 0 disables idle connection eviction
+  connect-timeout: 10s         # >= 1s for every engine; MySQL/PostgreSQL dial timeout; no query timeout
 mysql:
   username: ""
   password: ""
   addr: ""
   dbname: ""
-  tls: "false"
+  tls: "false"                 # true / false / skip-verify / preferred
 postgresql:
   host: "127.0.0.1"
   port: "5432"
@@ -70,17 +81,42 @@ postgresql:
   password: ""
   dbname: "postgres"
   sslmode: "disable"
-  time-zone: "Asia/Shanghai"
+  time-zone: "Asia/Shanghai"   # IANA time zone
 ```
 
-Environment overrides use the `RUSTDESK_API_` prefix (for example
-`RUSTDESK_API_GORM_TYPE`), as documented in
-[`api/README.md`](../api/README.md).
+Environment overrides use the `RUSTDESK_API_` prefix and are bound explicitly
+for every database key, including older config files that omit the key or its
+section: `RUSTDESK_API_GORM_TYPE`, `RUSTDESK_API_GORM_MAX_IDLE_CONNS`,
+`RUSTDESK_API_GORM_MAX_OPEN_CONNS`, `RUSTDESK_API_GORM_CONN_MAX_LIFETIME`,
+`RUSTDESK_API_GORM_CONN_MAX_IDLE_TIME`,
+`RUSTDESK_API_GORM_CONNECT_TIMEOUT`, `RUSTDESK_API_MYSQL_*` (including
+`RUSTDESK_API_MYSQL_TLS`) and `RUSTDESK_API_POSTGRESQL_*` (including
+`RUSTDESK_API_POSTGRESQL_TIME_ZONE`). See
+[`.env.example`](../.env.example) and
+[`api/README.md`](../api/README.md). Invalid pool bounds (negative
+`max-idle-conns` or lifetimes, `max-open-conns` below 1), unknown `gorm.type`
+values and `connect-timeout` below 1s abort startup. `max-idle-conns` may exceed
+`max-open-conns`; `database/sql` caps effective idle connections at
+`max-open-conns`. `connect-timeout` is validated for every engine even though
+only MySQL/PostgreSQL dialing uses it; no value silently falls back to SQLite.
 
-For MySQL, the API assembles the DSN from these fields as
-`<user>:<password>@(<host>:<port>)/<db>?charset=utf8mb4&parseTime=True&loc=Local&tls=<tls>`
-([`api/cmd/apimain.go`](../api/cmd/apimain.go)); `username` is the plain MySQL
-user, not part of a DSN.
+For MySQL, the DSN is constructed through the driver's `mysql.Config`
+(`FormatDSN`) with URL-escaped database name and parameters, producing
+`<user>:<password>@tcp(<host>:<port>)/<db>` plus `charset=utf8mb4`,
+`loc=Local`, `parseTime=true`, `timeout=<connect-timeout>` and `tls=<tls>`
+([`api/cmd/dbinit/database.go`](../api/cmd/dbinit/database.go)); `username` is
+the plain MySQL user, not part of a DSN. Only the dial timeout is configured;
+read and write timeouts remain unset so large migrations and queries are not
+cut off.
+
+For PostgreSQL, the DSN is built as libpq keyword/value pairs with
+single-quoted, escaped values (quotes, backslashes and `=` are escaped).
+Optional empty fields such as an empty password are represented safely. The
+configured `time-zone` is emitted first as a bare `TimeZone=<zone>` keyword
+because the GORM PostgreSQL driver scans the DSN for that form to configure
+timestamp locations; unsupported characters in the zone are rejected at
+startup. `connect-timeout` is rounded up to whole seconds in
+`connect_timeout`.
 
 The backup and restore clients treat `mysql.tls: "true"` as full certificate
 verification against the system CA bundle: a server with a private CA needs
@@ -120,14 +156,27 @@ token, so it proves read and write access on each engine.
 ### SQLite specifics
 
 - Default DSN is fixed in `api/lib/orm/sqlite.go`:
-  `./data/rustdeskapi.db?_txlock=immediate&_busy_timeout=5000` (relative to the
-  process working directory). It is not configurable through `config.yaml`.
+  `./data/rustdeskapi.db?_txlock=immediate&_busy_timeout=5000&_journal_mode=WAL&_synchronous=FULL`
+  (relative to the process working directory). It is not configurable through
+  `config.yaml`.
 - `_txlock=immediate` serializes writers at `BEGIN`; `_busy_timeout=5000`
   waits for the write lock instead of failing with `SQLITE_BUSY`.
-- The parent `data/` directory must already exist. Starting without it fails
-  with `unable to open database file` (the driver then nil-panics in the
-  migrator); this was reproduced and is an install-time requirement, not a
-  schema failure.
+- `_journal_mode=WAL` enables write-ahead logging: readers do not block the
+  writer and the writer does not block readers, while writers remain
+  serialized. WAL stores `rustdeskapi.db-wal` and `rustdeskapi.db-shm` next to
+  the database file.
+- `_synchronous=FULL` is the accepted default durability setting. It is a
+  durability increase over the previous default, not preservation of prior
+  behavior: `mattn/go-sqlite3` defaults every connection to
+  `synchronous=NORMAL` and keeps `NORMAL` for WAL unless `_synchronous` is set
+  explicitly, so earlier DSNs ran `NORMAL`. `FULL` adds a per-commit fsync cost
+  in exchange for full commit durability. Stop the API before copying the
+  database files, or use a SQLite-aware online backup that includes the WAL
+  contents; see [Updates and backups](DEPLOYMENT.md#updates-and-backups).
+- The API creates the parent `data/` directory (mode `0750` when absent)
+  before opening the default database. If directory creation or opening fails,
+  startup returns a contextual error instead of continuing with a nil database
+  handle and panicking later.
 
 ### Automated tests
 
@@ -157,12 +206,15 @@ runtime matrix or general CRUD tests on external engines.
   schema 292's Builder column drop has SQLite regression tests. Schema 293's
   targeted upgrade test is configured for SQLite, MySQL and PostgreSQL;
   consult CI results for the tested revision.
-- MySQL `CREATE DATABASE IF NOT EXISTS` fallback (database pre-created in the test).
+- MySQL missing-database auto-creation flow (unit tests cover identifier
+  quoting, DSN construction, error classification and create/retry flow; the
+  live matrix above used a pre-created database).
 - PostgreSQL database/role provisioning (manual by design; not automated).
 - General automated tests on MySQL/PostgreSQL beyond the targeted credential upgrade.
 - Other server versions (only PostgreSQL 16.16 and MySQL 8.4.13 were used),
-  other architectures/OSes, TLS (`sslmode=require/verify-*`, `mysql.tls=true`),
-  replication, failover, backups/restores, concurrency and load/performance.
+  other architectures/OSes, runtime TLS (`sslmode=require/verify-*`,
+  `mysql.tls=true`; DSN construction is unit-tested), replication, failover,
+  backups/restores, concurrency and load/performance.
 - SQLite with multiple API processes or a network filesystem.
 - The Rust hbbs SQLite database (`db_v2.sqlite3`) was not exercised here.
 

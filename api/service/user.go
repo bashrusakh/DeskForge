@@ -795,14 +795,26 @@ func (us *UserService) checkRoleTransition(current *model.User, counts adminCoun
 	return nil
 }
 
+// defaultTokenExpireLifetime is the session lifetime used when app.token-expire
+// is omitted, matching conf/config.yaml.
+const defaultTokenExpireLifetime = 168 * time.Hour
+
+func tokenExpireLifetime() time.Duration {
+	if Config == nil || Config.App.TokenExpire <= 0 {
+		return defaultTokenExpireLifetime
+	}
+	return Config.App.TokenExpire
+}
+
+// tokenRefreshThreshold is the remaining session lifetime at which a token is
+// renewed: one third of the effective lifetime, in seconds.
+func tokenRefreshThreshold() int64 {
+	return int64(tokenExpireLifetime() / (3 * time.Second))
+}
+
 // UserTokenExpireTimestamp token
 func (us *UserService) UserTokenExpireTimestamp() int64 {
-	exp := Config.App.TokenExpire
-	if exp == 0 {
-
-		exp = 604800
-	}
-	return time.Now().Add(exp).Unix()
+	return time.Now().Add(tokenExpireLifetime()).Unix()
 }
 
 func (us *UserService) RefreshAccessToken(ut *model.UserToken) {
@@ -811,7 +823,10 @@ func (us *UserService) RefreshAccessToken(ut *model.UserToken) {
 }
 
 func (us *UserService) AutoRefreshAccessToken(ut *model.UserToken) {
-	if ut.ExpiredAt-time.Now().Unix() < Config.App.TokenExpire.Milliseconds()/3000 {
+	if ut == nil {
+		return
+	}
+	if ut.ExpiredAt-time.Now().Unix() < tokenRefreshThreshold() {
 		us.RefreshAccessToken(ut)
 	}
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
+	"rustdesk-server/api/cmd/dbinit"
 	"rustdesk-server/api/cmd/restorecmd"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
@@ -27,6 +28,16 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 311 adds indexes only, with no data transform: login-log
+// list/range and retention lookups, created_at indexes on audit_conns,
+// audit_files and server_cmd_audits, the audit_conns open-report match
+// (registration_guid, conn_id, close_time), user_tokens.expired_at and
+// mfa_challenges.expires_at cleanup, address-book collection-rule ACL/list
+// lookups, and low-churn peer assignment and last-online lookups. Model tags
+// declare the non-created_at indexes; ensureHotPathIndexes creates the
+// indexes on embedded TimeModel.CreatedAt idempotently after AutoMigrate.
+// Existing rows are unchanged.
+//
 // DatabaseVersion 310 adds SoftwareRelease, the administrator-approved client
 // version advertised per (channel, platform) with its immutable approval
 // snapshot. It is a new-table addition only with no data transform: an
@@ -195,7 +206,8 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 310
+	DatabaseVersion                         = 311
+	hotPathIndexesMigrationVersion          = 311
 	roleMigrationVersion                    = 309
 	addressBookPeerIdentityVersion          = 308
 	customPresetUniqueIndexMigrationVersion = 283
@@ -523,45 +535,51 @@ func InitGlobal(serve bool) error {
 		ReportCaller: global.Config.Logger.ReportCaller,
 	})
 
+	if err := global.Config.Gorm.Validate(); err != nil {
+		return fmt.Errorf("database configuration: %w", err)
+	}
+
 	global.InitI18n()
 
 	//gorm
-	if global.Config.Gorm.Type == config.TypeMysql {
-
-		dsn := fmt.Sprintf("%s:%s@(%s)/%s?charset=utf8mb4&parseTime=True&loc=Local&tls=%s",
-			global.Config.Mysql.Username,
-			global.Config.Mysql.Password,
-			global.Config.Mysql.Addr,
-			global.Config.Mysql.Dbname,
-			global.Config.Mysql.Tls,
-		)
-
-		global.DB = orm.NewMysql(&orm.MysqlConfig{
-			Dsn:          dsn,
-			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
-			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, logger.GormWriter(global.Logger))
-	} else if global.Config.Gorm.Type == config.TypePostgresql {
-		dsn := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
-			global.Config.Postgresql.Host,
-			global.Config.Postgresql.Port,
-			global.Config.Postgresql.User,
-			global.Config.Postgresql.Password,
-			global.Config.Postgresql.Dbname,
-			global.Config.Postgresql.Sslmode,
-			global.Config.Postgresql.TimeZone,
-		)
-		global.DB = orm.NewPostgresql(&orm.PostgresqlConfig{
-			Dsn:          dsn,
-			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
-			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, logger.GormWriter(global.Logger))
-	} else {
-		//sqlite
-		global.DB = orm.NewSqlite(&orm.SqliteConfig{
-			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
-			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, logger.GormWriter(global.Logger))
+	gormConfig := global.Config.Gorm
+	gormWriter := logger.GormWriter(global.Logger)
+	switch gormConfig.Type {
+	case config.TypeMysql:
+		db, err := dbinit.OpenMySQLDatabase(global.Config.Mysql, gormConfig, gormWriter)
+		if err != nil {
+			return fmt.Errorf("initialize MySQL database: %w", err)
+		}
+		global.DB = db
+	case config.TypePostgresql:
+		dsn, err := dbinit.BuildPostgresDSN(global.Config.Postgresql, gormConfig.ConnectTimeout)
+		if err != nil {
+			return fmt.Errorf("build PostgreSQL DSN: %w", err)
+		}
+		db, err := orm.NewPostgresql(&orm.PostgresqlConfig{
+			Dsn:             dsn,
+			MaxIdleConns:    gormConfig.MaxIdleConns,
+			MaxOpenConns:    gormConfig.MaxOpenConns,
+			ConnMaxLifetime: gormConfig.ConnMaxLifetime,
+			ConnMaxIdleTime: gormConfig.ConnMaxIdleTime,
+		}, gormWriter)
+		if err != nil {
+			return fmt.Errorf("initialize PostgreSQL database: %w", err)
+		}
+		global.DB = db
+	case config.TypeSqlite:
+		db, err := orm.NewSqlite(&orm.SqliteConfig{
+			MaxIdleConns:    gormConfig.MaxIdleConns,
+			MaxOpenConns:    gormConfig.MaxOpenConns,
+			ConnMaxLifetime: gormConfig.ConnMaxLifetime,
+			ConnMaxIdleTime: gormConfig.ConnMaxIdleTime,
+		}, gormWriter)
+		if err != nil {
+			return fmt.Errorf("initialize SQLite database: %w", err)
+		}
+		global.DB = db
+	default:
+		return fmt.Errorf("unsupported gorm.type %q", gormConfig.Type)
 	}
 
 	//validator
@@ -599,42 +617,6 @@ func DatabaseAutoUpdate() error {
 	version := DatabaseVersion
 
 	db := global.DB
-
-	if global.Config.Gorm.Type == config.TypeMysql {
-		//пјЊ
-		dbName := db.Migrator().CurrentDatabase()
-		if dbName == "" {
-			dbName = global.Config.Mysql.Dbname
-			//  DSN пјЊ
-			dsnWithoutDB := fmt.Sprintf("%s:%s@(%s)/%s?charset=utf8mb4&parseTime=True&loc=Local",
-				global.Config.Mysql.Username,
-				global.Config.Mysql.Password,
-				global.Config.Mysql.Addr,
-				"",
-			)
-
-			dbWithoutDB := orm.NewMysql(&orm.MysqlConfig{
-				Dsn: dsnWithoutDB,
-			}, logger.GormWriter(global.Logger))
-			//  *sql.DB пјЊ
-			sqlDBWithoutDB, err := dbWithoutDB.DB()
-			if err != nil {
-				global.Logger.Error(fmt.Sprintf(" *sql.DB : %v", err))
-				return err
-			}
-			defer func() {
-				if err := sqlDBWithoutDB.Close(); err != nil {
-					global.Logger.Error(fmt.Sprintf(": %v", err))
-				}
-			}()
-
-			err = dbWithoutDB.Exec("CREATE DATABASE IF NOT EXISTS " + dbName + " DEFAULT CHARSET utf8mb4").Error
-			if err != nil {
-				global.Logger.Error(err.Error())
-				return err
-			}
-		}
-	}
 
 	if !db.Migrator().HasTable(&model.Version{}) {
 		if err := Migrate(uint(version)); err != nil {
@@ -1099,6 +1081,40 @@ func dedupeAddressBookPeers(db *gorm.DB, version uint) error {
 	return nil
 }
 
+type migrationIndex struct {
+	name      string
+	model     any
+	statement string
+}
+
+var hotPathIndexes = []migrationIndex{
+	{"idx_login_logs_created_at", &model.LoginLog{}, "CREATE INDEX idx_login_logs_created_at ON login_logs (created_at)"},
+	{"idx_login_logs_deleted_created_at", &model.LoginLog{}, "CREATE INDEX idx_login_logs_deleted_created_at ON login_logs (is_deleted, created_at)"},
+	{"idx_login_logs_user_deleted_created_at", &model.LoginLog{}, "CREATE INDEX idx_login_logs_user_deleted_created_at ON login_logs (user_id, is_deleted, created_at)"},
+	{"idx_audit_conns_created_at", &model.AuditConn{}, "CREATE INDEX idx_audit_conns_created_at ON audit_conns (created_at)"},
+	{"idx_audit_files_created_at", &model.AuditFile{}, "CREATE INDEX idx_audit_files_created_at ON audit_files (created_at)"},
+	{"idx_server_cmd_audits_created_at", &model.ServerCmdAudit{}, "CREATE INDEX idx_server_cmd_audits_created_at ON server_cmd_audits (created_at)"},
+}
+
+// ensureHotPathIndexes adds the schema-311 indexes that reference the embedded
+// TimeModel.CreatedAt column, which model tags cannot target per table. Each
+// index is guarded by HasIndex, so retries and fresh/upgraded installs stay
+// idempotent; the target-version gate keeps older migrations unchanged.
+func ensureHotPathIndexes(db *gorm.DB, version uint) error {
+	if version < hotPathIndexesMigrationVersion {
+		return nil
+	}
+	for _, index := range hotPathIndexes {
+		if db.Migrator().HasIndex(index.model, index.name) {
+			continue
+		}
+		if err := db.Exec(index.statement).Error; err != nil {
+			return fmt.Errorf("create index %s: %w", index.name, err)
+		}
+	}
+	return nil
+}
+
 func Migrate(version uint) error {
 	global.Logger.Info(fmt.Sprint("Migrating....", version))
 	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
@@ -1139,6 +1155,9 @@ func Migrate(version uint) error {
 			&model.License{},
 			&model.LicenseActivation{},
 		); err != nil {
+			return err
+		}
+		if err := ensureHotPathIndexes(db, version); err != nil {
 			return err
 		}
 		return preparePeerProjectionMigration(db, version)

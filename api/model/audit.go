@@ -14,7 +14,7 @@ const (
 type AuditConn struct {
 	IdModel
 	Action    string `json:"action" gorm:"default:'';not null;"`
-	ConnId    int64  `json:"conn_id" gorm:"default:0;not null;index"`
+	ConnId    int64  `json:"conn_id" gorm:"default:0;not null;index;index:idx_audit_conns_guid_conn_close,priority:2"`
 	PeerId    string `json:"peer_id" gorm:"default:'';not null;index"`
 	FromPeer  string `json:"from_peer" gorm:"default:'';not null;"`
 	FromName  string `json:"from_name" gorm:"default:'';not null;"`
@@ -22,13 +22,13 @@ type AuditConn struct {
 	SessionId string `json:"session_id" gorm:"default:'';not null;"`
 	Type      int    `json:"type" gorm:"default:0;not null;"`
 	Uuid      string `json:"uuid" gorm:"default:'';not null;"`
-	CloseTime int64  `json:"close_time" gorm:"default:0;not null;"`
+	CloseTime int64  `json:"close_time" gorm:"default:0;not null;index:idx_audit_conns_guid_conn_close,priority:3"`
 	// RegistrationGuid is the HBBS registration GUID this client report was
 	// correlated with at write time, canonical 32-character lower-case hex.
 	// It is NULL for rows created before schema 290 and is never backfilled;
 	// close/update matching ignores NULL rows so no GUID is attributed
 	// retroactively. size:32 keeps the index bound explicit for MySQL.
-	RegistrationGuid *string `json:"guid,omitempty" gorm:"default:null;size:32;index"`
+	RegistrationGuid *string `json:"guid,omitempty" gorm:"default:null;size:32;index;index:idx_audit_conns_guid_conn_close,priority:1"`
 	// Source records who reported the row. AuditSourceClient is a client
 	// claim, not a server observation.
 	Source string `json:"source" gorm:"size:16;default:'client';not null"`

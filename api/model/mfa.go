@@ -6,7 +6,7 @@ type MFAChallenge struct {
 	UserId      uint   `gorm:"primaryKey;autoIncrement:false"`
 	Digest      string `gorm:"size:64;uniqueIndex;not null"`
 	Fingerprint string `gorm:"size:64;not null"`
-	ExpiresAt   int64  `gorm:"not null"`
+	ExpiresAt   int64  `gorm:"not null;index:idx_mfa_challenges_expires_at"`
 	Client      string
 	DeviceId    string
 	Uuid        string

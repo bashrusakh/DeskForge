@@ -171,10 +171,10 @@ func (s *LicenseService) WithQuotasAdditional(units map[string]uint64, create fu
 // additional units of a quota fit without re-acquiring the lock; section must do
 // its counting and its write through check and one transaction, so no other
 // create can interleave between them. Use it when the units are known only after
-// a read that must itself be part of the serialized section. A nil service runs
-// section with a check that always passes.
+// a read that must itself be part of the serialized section. A nil service or
+// an unenforced profile skips the lock and provides a check that always passes.
 func (s *LicenseService) WithQuotaLock(section func(check func(name string, additional uint64) error) error) error {
-	if s == nil {
+	if s == nil || !s.Entitlements().Enforced {
 		return section(func(string, uint64) error { return nil })
 	}
 	quotaMu.Lock()

@@ -268,6 +268,16 @@ To migrate from direct endpoints to the gateway, configure the proxy first, sele
 - Actual Compose project's `rdgen-data` named volume.
 - Any external database.
 
+The default API SQLite database `data/api/rustdeskapi.db` uses WAL mode, so
+`data/api/rustdeskapi.db-wal` and `data/api/rustdeskapi.db-shm` are part of
+its live state. Stop the service before copying `data/api` (for example
+`docker compose stop`), or use a SQLite-aware online backup that includes the
+WAL contents. A direct file copy while the API is running can miss committed
+transactions still in `-wal`. When copying the files after stopping the
+service, copy the `.db` and both sidecars together; when restoring, restore the
+set together and remove stale sidecars if you replace the database from a
+single-file backup.
+
 Keep backups private. Check [credential migration](#credential-migration), [retired configuration](#retired-configuration) and schema compatibility.
 
 From the existing directory with the current project name and files:
