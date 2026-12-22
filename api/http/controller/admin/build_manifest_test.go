@@ -38,7 +38,7 @@ func TestCustomBuildManifestRequiresAdminPrivilege(t *testing.T) {
 		user *model.User
 	}{
 		{name: "missing user"},
-		{name: "non-admin", user: &model.User{IsAdmin: boolPointer(false)}},
+		{name: "non-admin", user: &model.User{Role: model.RoleSelfService}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router := newManifestRouter(tc.user)
@@ -89,7 +89,7 @@ func TestCustomBuildManifestEndpointReturnsVerifiedRedactedManifest(t *testing.T
 		t.Fatalf("create complete build: %v", err)
 	}
 
-	router := newManifestRouter(&model.User{IsAdmin: boolPointer(true)})
+	router := newManifestRouter(&model.User{Role: model.RoleAdmin})
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/admin/custom_build/manifest/101", nil)
 	router.ServeHTTP(recorder, request)
@@ -159,7 +159,7 @@ func TestCustomBuildManifestEndpointFailsClosedForPartialBuild(t *testing.T) {
 	if err := db.Create(legacy).Error; err != nil {
 		t.Fatalf("create legacy build: %v", err)
 	}
-	router := newManifestRouter(&model.User{IsAdmin: boolPointer(true)})
+	router := newManifestRouter(&model.User{Role: model.RoleAdmin})
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/admin/custom_build/manifest/102", nil))
 	if recorder.Code != http.StatusConflict {
@@ -187,10 +187,6 @@ func newManifestRouter(user *model.User) *gin.Engine {
 
 func testManifestLocalizer(_ string) *i18n.Localizer {
 	return i18n.NewLocalizer(i18n.NewBundle(language.English), "en")
-}
-
-func boolPointer(value bool) *bool {
-	return &value
 }
 
 func newAdminCompleteManifestBuild(t *testing.T) *model.CustomBuild {

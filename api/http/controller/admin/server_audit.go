@@ -10,16 +10,17 @@ import (
 	"rustdesk-server/api/service"
 )
 
-// ServerAudit exposes the admin-only history of actions a trusted server
-// process performed. There is no personal view: server-observed audit is an
-// administrator surface, and deleting rows is the retention mechanism.
+// ServerAudit exposes the history of actions a trusted server process
+// performed to administrators and the read-only auditor role. There is no
+// personal view; deleting rows (administrator-only) is the retention
+// mechanism.
 type ServerAudit struct {
 }
 
 // List
 // @Tags ServerAudit
 // @Summary List server-observed audit events
-// @Description Admin-only history of actions a trusted server process performed, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is the only retention mechanism; there is no personal list or export.
+// @Description History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only and is the only retention mechanism; there is no personal list or export.
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number"

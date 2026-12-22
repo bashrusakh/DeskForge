@@ -42,7 +42,7 @@ func mustCreateAccessUser(t *testing.T, db *gorm.DB, username string, groupId ui
 
 func mustCreateAccessAdmin(t *testing.T, db *gorm.DB) *model.User {
 	t.Helper()
-	admin := &model.User{Username: "admin", GroupId: accessGroupA, Status: model.COMMON_STATUS_ENABLE, IsAdmin: boolPtr(true)}
+	admin := &model.User{Username: "admin", GroupId: accessGroupA, Status: model.COMMON_STATUS_ENABLE, Role: model.RoleAdmin}
 	if err := db.Create(admin).Error; err != nil {
 		t.Fatalf("create admin: %v", err)
 	}

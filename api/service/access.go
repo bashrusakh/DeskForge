@@ -78,7 +78,7 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 	}
 	if !anonymous {
 		var operator model.User
-		err := db.Select("id", "group_id", "is_admin", "status").
+		err := db.Select("id", "group_id", "role", "status").
 			Where("id = ?", operatorId).First(&operator).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return model.AccessDecision{Reason: model.AccessReasonOperatorMissing}, nil
@@ -91,7 +91,7 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 		}
 		accessSubject.UserId = operator.Id
 		accessSubject.GroupId = operator.GroupId
-		accessSubject.IsAdmin = operator.IsAdmin != nil && *operator.IsAdmin
+		accessSubject.IsAdmin = operator.Role.IsAdmin()
 	}
 
 	var peer model.Peer

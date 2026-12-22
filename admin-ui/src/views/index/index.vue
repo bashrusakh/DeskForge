@@ -20,10 +20,10 @@
       </div>
       <div class="quick-actions">
         <span class="quick-actions-label">{{ T('QuickActions') }}</span>
-        <el-button text size="small" @click="$router.push('/admin/devices')">{{ T('AllDevices') }}</el-button>
-        <el-button text size="small" @click="$router.push('/admin/users')">{{ T('Users') }}</el-button>
-        <el-button text size="small" @click="$router.push('/admin/monitoring/login-logs')">{{ T('LoginHistory') }}</el-button>
-        <el-button text size="small" @click="$router.push('/admin/server/config')">{{ T('ServerConfig') }}</el-button>
+        <el-button v-if="canAccess('Peer')" text size="small" @click="$router.push('/admin/devices')">{{ T('AllDevices') }}</el-button>
+        <el-button v-if="canAccess('UserList')" text size="small" @click="$router.push('/admin/users')">{{ T('Users') }}</el-button>
+        <el-button v-if="canAccess('LoginLog')" text size="small" @click="$router.push('/admin/monitoring/login-logs')">{{ T('LoginHistory') }}</el-button>
+        <el-button v-if="canAccess('ServerConfig')" text size="small" @click="$router.push('/admin/server/config')">{{ T('ServerConfig') }}</el-button>
       </div>
     </el-card>
 
@@ -71,9 +71,9 @@
       </div>
     </section>
 
-    <div class="dashboard-activity">
+    <div class="dashboard-activity" :class="{ 'dashboard-activity--single': !canAccess('LoginLog') }">
       <relay-activity :health="health" />
-      <el-card shadow="never" class="login-card">
+      <el-card v-if="canAccess('LoginLog')" shadow="never" class="login-card">
         <template #header>
           <div class="activity-header">
             <span class="card-title">{{ T('LoginHistory') }}</span>
@@ -112,6 +112,8 @@ import { Connection, Refresh } from '@element-plus/icons-vue'
 import { loadAllUsers } from '@/global'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
+import { useUserStore } from '@/store/user'
+import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes.mjs'
 import { connectByClient } from '@/utils/peer'
 import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
 import { peerInstant } from '@/utils/peerPresence.mjs'
@@ -125,6 +127,9 @@ export default defineComponent({
   components: { Connection, ServerHealth, RelayActivity },
   setup () {
     const appStore = useAppStore()
+    const userStore = useUserStore()
+    // Server-projected route grants, not a second role matrix.
+    const canAccess = name => canAccessRoute(userStore.route_names, name)
     const { state: health, refreshNow: refreshHealth } = useServerHealth()
     const { allUsers, getAllUsers } = loadAllUsers()
     const accountLabel = log => allUsers.value?.find(user => user.id === log.user_id)?.username || (log.user_id ? T('DashboardAccountId', { id: log.user_id }) : T('DashboardUnknown'))
@@ -159,7 +164,7 @@ export default defineComponent({
       }
     }
 
-    onMounted(() => { loadStats(); loadLogs(); getAllUsers() })
+    onMounted(() => { loadStats(); if (canAccess('LoginLog')) loadLogs(); getAllUsers() })
 
     return {
       Refresh,
@@ -173,6 +178,7 @@ export default defineComponent({
       webClientEnabled,
       connectNative,
       openWebClient,
+      canAccess,
       T,
     }
   },
@@ -356,6 +362,10 @@ export default defineComponent({
     gap: 16px;
     align-items: stretch;
     min-width: 0;
+  }
+
+  .dashboard-activity--single {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .login-card {

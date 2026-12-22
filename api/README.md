@@ -57,7 +57,7 @@ the generated `api/docs/**`; regenerate it when they change.
 | Path | Description |
 | --- | --- |
 | `/admin/` | Admin UI (SPA) |
-| `/api/admin/*` | Admin UI REST API; public login/config/capability routes, authenticated user routes, and privileged administrator routes |
+| `/api/admin/*` | Admin UI REST API; public login/config/capability routes, authenticated user routes, and privileged console routes |
 | `/api/*` | PC client API (login, address book, peers) |
 | `/swagger/*`, `/admin/swagger/*` | Client and admin Swagger docs when the effective `app.show-swagger` setting is 1 (on by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
@@ -79,6 +79,38 @@ The provider callback and message paths are `/api/oidc/callback` and
 `/api/oidc/msg`; see [deployment guidance](../docs/DEPLOYMENT.md#oauth-redirect-compatibility)
 for upgrades. The existing `GET /api/` and `GET /api/version` endpoints remain
 available for external integrations and monitoring.
+
+## Roles and console access
+
+Every account has one stored role (`users.role`), and it is the only source of
+privilege: the middleware reads it from the authenticated account, never from a
+token claim, and an empty or unknown value is treated as `self-service`.
+
+| Role | Can use |
+| --- | --- |
+| `admin` | Everything: account and group administration, access policy, OAuth provider administration, user tokens, product settings, custom builds and all audit/share/login-log deletes. |
+| `operator` | Peer management, device groups, tags, global address books and collections, device tokens, the read-only user/group directory, login history, dashboard and metrics, plus every self-service route. |
+| `auditor` | Read-only login history, connection/file/server audit, share records, the account directory, dashboard and metrics, plus every self-service route. |
+| `self-service` | Personal address book, tags, devices, share records, profile and own login history only. |
+
+The REST guards under `/api/admin` implement this matrix: `admin` is required
+for account and policy administration and every account mutation, `admin` or
+`operator` for peer and device-resource management and the group/user picker,
+all three privileged roles for the read-only account directory, login-history
+reads and the dashboard and metrics, and `admin` or `auditor` for the remaining
+audit and share-record reads. The account directory read is available to every
+privileged role while every account mutation stays admin-only. Native `/api`
+routes and the personal `/my/*` routes are unchanged. The admin UI menu is
+projected from the same role model the API guards (`route_names` in the login
+payload), not a literal copy of its route list: some API-only surfaces have no
+page (server audit, for example), and the account directory read backs shared
+components rather than a page of its own.
+
+Upgrading from the single `is_admin` flag (schema 309) keeps former admins as
+`admin` and makes every other account `self-service`; the legacy column is
+dropped, so role is the only stored source. The native client's `is_admin`
+field remains in the current-user payload as a read-only compatibility
+projection of `role = 'admin'`; it is never written back.
 
 ## Local server commands
 
@@ -149,7 +181,9 @@ default and rationale.
 Infrastructure and diagnostics administration is deliberately never feature
 gated: `/api/admin/server_audit/*`, `/api/admin/metrics` and
 `/api/admin/device_token/*` stay available at every activation profile. They
-remain administrator-only and rate limited.
+remain role-guarded and rate limited: server-audit reads are
+administrator/auditor, metrics is open to all privileged roles, server-audit
+deletes stay admin-only, and device tokens are admin/operator.
 
 ## Internal policy channel
 
@@ -562,8 +596,9 @@ is actually known, not what was hoped:
 A second row never contradicts a row the transaction may have committed: an
 ambiguous outcome is always recorded as `unknown`. The post-transaction entry
 is best effort and never changes the operation's returned error.
-`GET /api/admin/server_audit/list` and the `delete`/`batchDelete` routes are
-administrator-only; there is no personal list. Deleting rows is the only
+`GET /api/admin/server_audit/list` is available to administrators and the
+read-only auditor role; the `delete`/`batchDelete` routes are administrator-only.
+There is no personal list. Deleting rows is the only
 retention mechanism, and it is not an immutability guarantee: an administrator
 can delete audit rows, including the rows of their own actions, and the
 deletion itself is not audited. Treat the table as tamper-evident only where
@@ -574,7 +609,7 @@ the database itself enforces that, not by policy of this API.
 
 Device management endpoints use a device API token: a credential separate from
 a user session (`api-token`/JWT). Administration is under
-`/api/admin/device_token` and is administrator-only:
+`/api/admin/device_token` and is available to administrators and operators:
 
 | Method and path | Behavior |
 | --- | --- |
@@ -712,7 +747,7 @@ singleton snapshot time used to classify it.
 
 ## Administrative assignment and registration import
 
-`POST /api/admin/peer/assign` (administrator) sets or clears one matched
+`POST /api/admin/peer/assign` (administrator or operator) sets or clears one matched
 device's owner and device group. `user_id` and `group_id` are optional: an
 explicit `0` clears, an omitted field keeps the stored value. A non-zero owner
 must be an existing account and a non-zero group an existing device group.
@@ -728,7 +763,7 @@ write changes nothing; a request that changes nothing is an idempotent success
 without a second audit entry. The response returns the updated assignment
 fields.
 
-`POST /api/admin/peer/import` (administrator) applies at most 1000
+`POST /api/admin/peer/import` (administrator or operator) applies at most 1000
 registration-bound metadata rows. Every row's `id` is resolved against HBBS
 before the first write, within one 30 s request deadline: an unknown id is a
 per-row `not_found`, while unreachable or unusable HBBS (or an expired
@@ -764,7 +799,8 @@ an empty value clears that column.
 ## Dashboard statistics
 
 Both `GET /api/admin/dashboard/stats` and `GET /api/admin/dashboard/health`
-require server-administrator privileges.
+require one of the privileged console roles (`admin`, `operator` or
+`auditor`).
 
 - `total_peers`, `online_peers`, `offline_peers`, `unknown_peers`: the catalog
   scope above at one snapshot instant, using the presence contract. They equal
@@ -787,6 +823,10 @@ Password and OIDC login enforce the same account factor for all clients.
 
 Unenrolled administrators under mandatory policy cannot use password-only API
 sessions or delegated SSO; native login directs them to admin-panel enrollment.
+The policy covers the `admin` role only: operator and auditor accounts are not
+subject to it, and extending it is a separate product decision. Status returns
+`required`, disabling required MFA is rejected, and local reset requires fresh
+enrollment.
 Status returns `required`, disabling required MFA is rejected, and local reset
 requires fresh enrollment.
 
@@ -930,6 +970,8 @@ recovery commands do not run this migration. Canonical
 non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
+
+Schema 309 replaces `users.is_admin` with `users.role` (`admin`, `operator`, `auditor` or `self-service`). Existing admins keep `admin`, every other account becomes `self-service`, and the legacy column is dropped; see [Roles and console access](#roles-and-console-access). The 308 migration below is not rerun by it.
 
 Schema 308 makes an address-book peer row unique per `(user_id, collection_id, peer id)` with the `idx_address_books_user_id_collection_id_id` unique index; before the index is created, existing duplicates are collapsed to the highest `row_id` of each group. `POST /api/ab/peer/add` upserts that row instead of appending a shadow copy. The 305 migration below is not rerun by it.
 

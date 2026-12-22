@@ -39,8 +39,7 @@ func mfaTestAccount(t *testing.T) (*UserService, *model.User) {
 	Jwt = jwt.NewJwt("mfa-test-jwt", time.Hour)
 	us := &UserService{}
 	AllService = &Service{UserService: us}
-	isAdmin := true
-	u := &model.User{Username: "test", Password: "password-hash", IsAdmin: &isAdmin, Status: model.COMMON_STATUS_ENABLE}
+	u := &model.User{Username: "test", Password: "password-hash", Role: model.RoleAdmin, Status: model.COMMON_STATUS_ENABLE}
 	if err := db.Create(u).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -671,7 +670,7 @@ func TestMFAOperatorUnlockPreservesFactorAndSessions(t *testing.T) {
 	}
 	if after.MFASecret != before.MFASecret || after.MFARecovery != before.MFARecovery ||
 		after.MFALastStep != before.MFALastStep || after.Password != before.Password ||
-		after.Status != before.Status || after.IsAdmin == nil || !*after.IsAdmin {
+		after.Status != before.Status || after.Role != before.Role {
 		t.Fatal("unlock modified account credentials, role or replay state")
 	}
 	if got, _ := us.InfoByAccessToken(existing.Token); got.Id != u.Id {
@@ -779,7 +778,7 @@ func TestRequiredMFAPolicyRoleAndConfiguration(t *testing.T) {
 	if token, challenge, err := us.BeginAdminLogin(u, &model.LoginLog{}, nil, 0); !errors.Is(err, ErrMFAEnrollmentUnavailable) || token != nil || challenge != "" {
 		t.Fatalf("missing encryption key failed open: %v", err)
 	}
-	if err := DB.Model(u).Update("is_admin", false).Error; err != nil {
+	if err := DB.Model(u).Update("role", model.RoleSelfService).Error; err != nil {
 		t.Fatal(err)
 	}
 	ordinary := us.InfoById(u.Id)
@@ -787,7 +786,7 @@ func TestRequiredMFAPolicyRoleAndConfiguration(t *testing.T) {
 	if err != nil || token == nil || challenge != "" {
 		t.Fatalf("policy changed ordinary user login: %v", err)
 	}
-	if err := DB.Model(u).Update("is_admin", true).Error; err != nil {
+	if err := DB.Model(u).Update("role", model.RoleAdmin).Error; err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := us.InfoByAccessToken(token.Token); got.Id != 0 {
@@ -796,6 +795,62 @@ func TestRequiredMFAPolicyRoleAndConfiguration(t *testing.T) {
 	Config.App.RequireAdminMFA = false
 	if token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); err != nil || token == nil || challenge != "" {
 		t.Fatalf("explicitly disabled policy broke legacy login: %v", err)
+	}
+}
+
+// TestRequiredMFAPolicyIsAdminOnly pins the deliberate scope of the mandatory
+// console policy: only the administrator role must enroll. Operators,
+// auditors and self-service accounts keep password-only login; extending the
+// policy to them is a separate product decision.
+func TestRequiredMFAPolicyIsAdminOnly(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	// A password-only session issued before the policy applies.
+	Config.App.RequireAdminMFA = false
+	legacy, _, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil || legacy == nil {
+		t.Fatalf("pre-policy login: %v", err)
+	}
+	Config.App.RequireAdminMFA = true
+	for _, tc := range []struct {
+		role     model.Role
+		required bool
+	}{
+		{model.RoleAdmin, true},
+		{model.RoleOperator, false},
+		{model.RoleAuditor, false},
+		{model.RoleSelfService, false},
+		{model.Role(""), false},
+		{model.Role("owner"), false},
+	} {
+		t.Run(string(tc.role), func(t *testing.T) {
+			if err := DB.Model(u).Update("role", tc.role).Error; err != nil {
+				t.Fatal(err)
+			}
+			account := us.InfoById(u.Id)
+			token, challenge, err := us.BeginAdminLogin(account,
+				&model.LoginLog{Client: model.LoginLogClientWebAdmin, Type: model.LoginLogTypeAccount}, nil, 0)
+			if tc.required {
+				if err != nil || token != nil || !IsMFAEnrollmentChallenge(challenge) {
+					t.Fatalf("web-admin login for %q did not require enrollment: token=%t challenge=%q err=%v",
+						tc.role, token != nil, challenge, err)
+				}
+				if token, challenge, err := us.BeginLogin(account, &model.LoginLog{}); !errors.Is(err, ErrMFAEnrollmentRequired) || token != nil || challenge != "" {
+					t.Fatalf("native login for %q bypassed enrollment: token=%t challenge=%q err=%v",
+						tc.role, token != nil, challenge, err)
+				}
+				if got, _ := us.InfoByAccessToken(legacy.Token); got.Id != 0 {
+					t.Fatalf("pre-policy session still authorized for %q", tc.role)
+				}
+				return
+			}
+			if err != nil || token == nil || challenge != "" {
+				t.Fatalf("role %q was forced to enroll: token=%t challenge=%q err=%v",
+					tc.role, token != nil, challenge, err)
+			}
+			if got, _ := us.InfoByAccessToken(legacy.Token); got.Id != u.Id {
+				t.Fatalf("admin-only policy blocked a %q session", tc.role)
+			}
+		})
 	}
 }
 

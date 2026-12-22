@@ -139,8 +139,6 @@ definitions:
         type: integer
       id:
         type: integer
-      is_admin:
-        type: boolean
       nickname:
         type: string
       password:
@@ -149,6 +147,14 @@ definitions:
         type: string
       remark:
         type: string
+      role:
+        allOf:
+        - $ref: '#/definitions/model.Role'
+        enum:
+        - admin
+        - operator
+        - auditor
+        - self-service
       status:
         allOf:
         - $ref: '#/definitions/model.StatusCode'
@@ -323,6 +329,8 @@ definitions:
         type: integer
       nickname:
         type: string
+      role:
+        $ref: '#/definitions/model.Role'
       route_names:
         items:
           type: string
@@ -350,6 +358,8 @@ definitions:
         type: boolean
       nickname:
         type: string
+      role:
+        $ref: '#/definitions/model.Role'
       route_names:
         items:
           type: string
@@ -416,6 +426,8 @@ definitions:
         items:
           type: string
         type: array
+      role:
+        $ref: '#/definitions/model.Role'
       route_names:
         items:
           type: string
@@ -720,12 +732,18 @@ definitions:
         type: integer
       id:
         type: integer
-      is_admin:
-        type: boolean
       nickname:
         type: string
       remark:
         type: string
+      role:
+        allOf:
+        - $ref: '#/definitions/model.Role'
+        enum:
+        - admin
+        - operator
+        - auditor
+        - self-service
       status:
         allOf:
         - $ref: '#/definitions/model.StatusCode'
@@ -1602,6 +1620,18 @@ definitions:
       total:
         type: integer
     type: object
+  model.Role:
+    enum:
+    - admin
+    - operator
+    - auditor
+    - self-service
+    type: string
+    x-enum-varnames:
+    - RoleAdmin
+    - RoleOperator
+    - RoleAuditor
+    - RoleSelfService
   model.ServerAudit:
     properties:
       action:
@@ -1808,12 +1838,12 @@ definitions:
         type: integer
       id:
         type: integer
-      is_admin:
-        type: boolean
       nickname:
         type: string
       remark:
         type: string
+      role:
+        $ref: '#/definitions/model.Role'
       status:
         $ref: '#/definitions/model.StatusCode'
       updated_at:
@@ -2736,8 +2766,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Admin-only batch creation of address-book entries from existing
-        peers.
+      description: Batch creation of address-book entries from existing peers for
+        administrators and operators.
       parameters:
       - description: Peer IDs and address-book destination payload
         in: body
@@ -5308,9 +5338,10 @@ paths:
       - Auth
   /admin/metrics:
     get:
-      description: 'Admin-only observability snapshot: API rate-limit/body-limit counters,
-        database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus
-        for the Prometheus text exposition format.'
+      description: 'Privileged observability snapshot for administrators, operators
+        and auditors: API rate-limit/body-limit counters, database pool statistics
+        and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus
+        text exposition format.'
       parameters:
       - description: 'Response format: json (default) or prometheus'
         in: query
@@ -7171,10 +7202,10 @@ paths:
     get:
       consumes:
       - application/json
-      description: Admin-only history of actions a trusted server process performed,
-        with the operator snapshot, object identity at event time, observed result
-        and bounded context. Deleting rows is the only retention mechanism; there
-        is no personal list or export.
+      description: History of actions a trusted server process performed, readable
+        by administrators and auditors, with the operator snapshot, object identity
+        at event time, observed result and bounded context. Deleting rows is administrator-only
+        and is the only retention mechanism; there is no personal list or export.
       parameters:
       - description: Page number
         in: query
@@ -7783,7 +7814,7 @@ paths:
       - ""
   /admin/user/groupUsers:
     post:
-      description: Admin-only group and user picker data.
+      description: Group and user picker data for administrators and operators.
       produces:
       - application/json
       responses:

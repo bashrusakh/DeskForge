@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { canAccessRoute } from '../src/layout/components/menu/sidebarRoutes.mjs'
 
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 const rule = (text, selector) => {
@@ -24,9 +25,13 @@ test('dashboard uses a compact quick-connect card without duplicate header conte
   assert.match(dashboard, /T\('DashboardConnect'\)/)
   assert.match(dashboard, /T\('ConfigWebClient'\)/)
   const actions = dashboard.match(/<div class="quick-actions">[\s\S]*?<\/div>/)?.[0] || ''
-  for (const key of ['AllDevices', 'Users', 'LoginHistory', 'ServerConfig']) {
-    assert.match(actions, new RegExp(`T\\('${key}'\\)`), key)
-  }
+  const quickActions = [...actions.matchAll(/v-if="canAccess\('([^']+)'\)"[^>]*>\{\{ T\('([^']+)'\) \}\}/g)]
+    .map(match => [match[1], match[2]])
+  assert.deepEqual(quickActions, [
+    ['Peer', 'AllDevices'], ['UserList', 'Users'], ['LoginLog', 'LoginHistory'], ['ServerConfig', 'ServerConfig'],
+  ])
+  assert.match(dashboard, /import \{ canAccessRoute \} from '@\/layout\/components\/menu\/sidebarRoutes\.mjs'/)
+  assert.match(dashboard, /const canAccess = name => canAccessRoute\(userStore\.route_names, name\)/)
   assert.equal(count(dashboard, /<el-button\b[^>]*\btext\b[^>]*\bsize="small"/g), 4)
   assert.equal(count(dashboard, /T\('AllDevices'\)/g), 1)
   assert.doesNotMatch(dashboard, /overview-grid|overview-card|DashboardAccountActivity|linear-gradient/)
@@ -97,11 +102,36 @@ test('health bar stays at the top and shares a single polling owner with relay a
   assert.match(columns, /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
   assert.match(columns, /align-items:\s*stretch/)
   assert.match(dashboard, /@media \(max-width: 1024px\)[\s\S]*?\.dashboard \.dashboard-activity\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
-  const login = dashboard.slice(dashboard.indexOf('<el-card shadow="never" class="login-card">'))
+  const login = dashboard.slice(dashboard.indexOf('<el-card v-if="canAccess(\'LoginLog\')" shadow="never" class="login-card">'))
   for (const key of ['LoginHistory', 'DashboardViewHistory', 'DashboardNoActivity']) assert.match(login, new RegExp(key))
   assert.match(login, /class="activity-list"/)
   assert.match(login, /log\.created_at \|\| '—'/)
   assert.match(login, /:aria-label="T\('Refresh'\) \+ ' — ' \+ T\('LoginHistory'\)"/)
+  assert.match(relay, /v-if="canAccess\('ServerCmd'\)"/)
+  assert.match(dashboard, /if \(canAccess\('LoginLog'\)\) loadLogs\(\)/)
+})
+
+test('dashboard links follow the server route projection for every console role', () => {
+  // Mirrors api/model/user.go RouteNamesForRole; the Go projection is authoritative.
+  const selfService = ['MyTagList', 'MyAddressBookList', 'MyInfo', 'MyAddressBookCollection',
+    'MyPeer', 'MyShareRecordList', 'MyLoginLog']
+  const admin = ['*']
+  const operator = [...selfService, 'DashboardHome', 'Peer', 'DeviceGroup', 'UserAddressBookName',
+    'UserAddressBook', 'UserTag', 'DeviceToken', 'ServerMetrics', 'LoginLog']
+  const auditor = [...selfService, 'DashboardHome', 'LoginLog', 'AuditConn', 'AuditFile',
+    'ShareRecord', 'ServerMetrics']
+  const targets = ['Peer', 'UserList', 'LoginLog', 'ServerConfig', 'ServerCmd']
+  const reachable = routeNames => targets.filter(name => canAccessRoute(routeNames, name))
+  assert.deepEqual(reachable(admin), targets)
+  assert.deepEqual(reachable(operator), ['Peer', 'LoginLog'])
+  assert.deepEqual(reachable(auditor), ['LoginLog'])
+  assert.deepEqual(reachable([]), [])
+  // Administrator-only targets stay unreachable for the reduced roles.
+  for (const routeNames of [operator, auditor]) {
+    for (const name of ['UserList', 'ServerConfig', 'ServerCmd']) {
+      assert.equal(canAccessRoute(routeNames, name), false, name)
+    }
+  }
 })
 
 test('dashboard layout uses theme tokens and avoids hardcoded colors', () => {

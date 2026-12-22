@@ -153,8 +153,7 @@ func TestGatedRoutesRespectProfile(t *testing.T) {
 		OauthService: &service.OauthService{},
 	}
 
-	isAdmin := true
-	admin := &model.User{Username: "admin", Status: model.COMMON_STATUS_ENABLE, IsAdmin: &isAdmin}
+	admin := &model.User{Username: "admin", Status: model.COMMON_STATUS_ENABLE, Role: model.RoleAdmin}
 	if err := db.Create(admin).Error; err != nil {
 		t.Fatal(err)
 	}

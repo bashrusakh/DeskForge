@@ -1,9 +1,10 @@
 import request from '@/utils/request'
 
-export function list (params) {
+export function list (params, options = {}) {
   return request({
     url: '/peer/list',
     params,
+    ...options,
   })
 }
 

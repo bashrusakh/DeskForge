@@ -11,7 +11,7 @@ type UserForm struct {
 	Nickname string           `json:"nickname"`
 	Avatar   string           `json:"avatar"`
 	GroupId  uint             `json:"group_id" validate:"required"`
-	IsAdmin  *bool            `json:"is_admin" `
+	Role     model.Role       `json:"role" validate:"omitempty,oneof=admin operator auditor self-service"`
 	Status   model.StatusCode `json:"status" validate:"required,gte=0"`
 	Remark   string           `json:"remark"`
 }
@@ -23,7 +23,7 @@ func (uf *UserForm) FromUser(user *model.User) *UserForm {
 	uf.Email = user.Email
 	uf.Avatar = user.Avatar
 	uf.GroupId = user.GroupId
-	uf.IsAdmin = user.IsAdmin
+	uf.Role = user.Role
 	uf.Status = user.Status
 	uf.Remark = user.Remark
 	return uf
@@ -36,7 +36,7 @@ func (uf *UserForm) ToUser() *model.User {
 	user.Email = uf.Email
 	user.Avatar = uf.Avatar
 	user.GroupId = uf.GroupId
-	user.IsAdmin = uf.IsAdmin
+	user.Role = uf.Role
 	user.Status = uf.Status
 	user.Remark = uf.Remark
 	return user

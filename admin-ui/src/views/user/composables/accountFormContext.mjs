@@ -1,5 +1,5 @@
 // Explicit fields: do not persist or compare unrelated server-owned fields.
-const editableFields = ['username', 'email', 'nickname', 'remark', 'group_id', 'is_admin', 'password', 'confirmPassword', 'withoutLocalPassword']
+const editableFields = ['username', 'email', 'nickname', 'remark', 'group_id', 'role', 'password', 'confirmPassword', 'withoutLocalPassword']
 export const accountFormSnapshot = form => JSON.stringify(editableFields.map(key => form[key] ?? null))
 
 const positive = (value, fallback) => {

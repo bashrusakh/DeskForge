@@ -30,7 +30,10 @@ type UserPayload struct {
 func (up *UserPayload) FromUser(user *model.User) *UserPayload {
 	up.Name = user.Username
 	up.Email = user.Email
-	up.IsAdmin = user.IsAdmin
+	// is_admin is the native client's compatibility projection of the stored
+	// role, not a second source of privilege. Keep its shape unchanged.
+	isAdmin := user.Role.IsAdmin()
+	up.IsAdmin = &isAdmin
 	up.Status = int(user.Status)
 	up.Info = map[string]interface{}{}
 	return up

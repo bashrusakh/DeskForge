@@ -8,6 +8,8 @@ import { batchDelete as admin_batchDelete, list as admin_list, remove as admin_r
 import { batchDelete as my_batchDelete, list as my_list, remove as my_remove } from '@/api/my/login_log'
 import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { useBatchRemove } from '@/composables/useBatchRemove'
+import { useUserStore } from '@/store/user'
+import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes.mjs'
 
 const apis = {
   admin: { batchDelete: admin_batchDelete, list: admin_list, remove: admin_remove, fetchPeers: admin_fetchPeers },
@@ -15,6 +17,10 @@ const apis = {
 }
 
 export function useRepositories (api_type = 'my') {
+  const userStore = useUserStore()
+  // /peer/list is projected only for roles with the Peer route; the personal
+  // /my/peer/list belongs to MyPeer, which every account has.
+  const peerRouteName = api_type === 'admin' ? 'Peer' : 'MyPeer'
 
   const listRes = reactive({
     list: [], total: 0, loading: false, error: false,
@@ -29,8 +35,9 @@ export function useRepositories (api_type = 'my') {
 
   const getList = createLatestListLoader(listQuery, listRes, apis[api_type].list, async rows => {
     const uuids = [...new Set(rows.filter(item => item.uuid && item.client === 'client' && !item.device_id).map(item => item.uuid))]
-    if (!uuids.length) return rows
-    const peers = await apis[api_type].fetchPeers({ uuids }).catch(() => false)
+    if (!uuids.length || !canAccessRoute(userStore.route_names, peerRouteName)) return rows
+    // Best-effort decoration: a denied optional read must not end the session or toast.
+    const peers = await apis[api_type].fetchPeers({ uuids }, { skipAuthRedirect: true, skipErrorMessage: true }).catch(() => false)
     const peerRows = peers?.data?.list
     if (!Array.isArray(peerRows)) return rows
     return rows.map(item => ({ ...item, peer: peerRows.find(peer => peer.uuid === item.uuid) }))

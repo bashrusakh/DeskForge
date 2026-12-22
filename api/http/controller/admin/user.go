@@ -153,7 +153,7 @@ func (ct *User) Update(c *gin.Context) {
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+": cannot disable your own account")
 			return
 		}
-		if service.AllService.UserService.IsAdmin(curUser) && u.IsAdmin != nil && !*u.IsAdmin {
+		if service.AllService.UserService.IsAdmin(curUser) && u.Role != "" && u.Role != model.RoleAdmin {
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+": cannot remove admin from your own account")
 			return
 		}
@@ -420,10 +420,10 @@ func (ct *User) MyOauth(c *gin.Context) {
 	response.Success(c, res)
 }
 
-// groupUsers returns the groups and users available to an administrator.
+// groupUsers returns the groups and users available to the console directory.
 // @Tags User
 // @Summary List users grouped by group
-// @Description Admin-only group and user picker data.
+// @Description Group and user picker data for administrators and operators.
 // @Produce json
 // @Success 200 {object} response.Response
 // @Failure 500 {object} response.Response
