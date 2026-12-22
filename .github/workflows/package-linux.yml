@@ -21,6 +21,7 @@ on:
       - 'api/**'
       - 'admin-ui/**'
       - 'web-client-ui/**'
+      - 'packages/api-client/**'
       - '.bun-version'
       - 'rust-toolchain.toml'
   workflow_dispatch:
@@ -146,6 +147,9 @@ jobs:
       - name: Build admin UI
         working-directory: admin-ui
         run: |
+          # Vite aliases @deskforge/api-client to packages/api-client sources,
+          # so that package's own dependencies must be installed first.
+          (cd ../packages/api-client && bun install --frozen-lockfile --ignore-scripts)
           bun install --frozen-lockfile --ignore-scripts
           bun run build
       - name: Build Swagger UI assets
@@ -156,6 +160,8 @@ jobs:
       - name: Build web client
         run: |
           set -eu
+          # The Web Client vite config aliases @deskforge/api-client too.
+          (cd packages/api-client && bun install --frozen-lockfile --ignore-scripts)
           (cd web-client-ui && bun install --frozen-lockfile --ignore-scripts)
           (cd api/resources/web/js && bun install --frozen-lockfile --ignore-scripts)
           (cd web-client-ui && bun run build)
