@@ -5,6 +5,7 @@
 import type { ConnectionContext } from '@core/connection'
 import ConnectionCycle from '@core/connection-cycle'
 import type { SharedPeer } from '@core/share'
+import type { TransportStats } from '@core/transport-stats'
 import { initAudio, playAudio } from '@core/audio'
 import { checkIfRetry } from '@core/gen_js_from_hbb'
 import { getPeers, removePeer as removeStoredPeer } from '@core/peers-store'
@@ -28,9 +29,20 @@ function readPeerSettings(id: string): Record<string, any> {
 
 export class RemoteSession {
   private cycle: ConnectionCycle | null = null
+  private readonly sessionEndListeners = new Set<() => void>()
+
+  onSessionEnd(listener: () => void): () => void {
+    this.sessionEndListeners.add(listener)
+    return () => this.sessionEndListeners.delete(listener)
+  }
+
+  private notifySessionEnd(): void {
+    for (const listener of [...this.sessionEndListeners]) listener()
+  }
 
   connect(id: string, share?: SharedPeer): void {
     const store = useSessionStore()
+    if (this.cycle) this.notifySessionEnd()
     this.cycle?.close()
     this.cycle = null
     if (!share) store.leaveGuest()
@@ -73,6 +85,7 @@ export class RemoteSession {
   }
 
   close(): void {
+    this.notifySessionEnd()
     this.cycle?.close()
     this.cycle = null
     useSessionStore().closeSession()
@@ -107,6 +120,16 @@ export class RemoteSession {
 
   getImageQuality(): string | undefined {
     return this.cycle?.connection?.getImageQuality() ?? useSessionStore().settings['image-quality']
+  }
+
+  async getTransportStats(): Promise<TransportStats | null> {
+    const connection = this.cycle?.connection
+    if (!connection) return null
+    try {
+      return await connection.getTransportStats()
+    } catch {
+      return null
+    }
   }
 
   getOption(name: string): any {

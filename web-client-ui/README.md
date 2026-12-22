@@ -178,6 +178,44 @@ worker dropped while awaiting a key frame or over the queue cap since the
 previous sample; these worker diagnostics are separate from decoded and
 presented FPS. Missing measurements show —.
 
+## Session diagnostics
+
+The Settings drawer has a Diagnostics section that downloads one JSON report
+locally; nothing is uploaded. **Record 60 s** captures a live session, and
+**Test quality profiles (4 × 20 s)** cycles the existing profiles
+`low → balanced → smooth → best` every 20 s through
+`remoteSession.setImageQuality`. The profile sweep records the active profile,
+restores the user's original profile on completion, early stop or session leave
+where the session is still available, and introduces no new wire fields or
+persisted test profiles. While either mode runs, **Stop & download** ends it
+early; completion, early stop and session end each auto-download the report,
+and **Download last** re-downloads the cached in-memory report. The section
+states that the report is generated locally and contains no passwords or
+tokens.
+
+While recording, a compact non-interactive countdown sits in the existing
+bottom status stack so Settings can be closed and the remote session used
+without changing pointer pass-through or the hint/quality-monitor layout.
+
+Reports use schema `deskforge.webclient.diagnostics` version 1 and contain:
+`mode` (`session` or `profile-sweep`), `startedAt`, `endedAt`, `durationMs`,
+`stopReason` (`completed`, `stopped` or `session-ended`), a sanitized
+environment summary (browser UA/platform/language/timezone, viewport, screen,
+DPR, secure context, hardware concurrency/device memory when available and
+WebCodecs availability), a sanitized session summary (peer version/platform/
+encoding flags, connection secure/direct/route candidate types, decode path,
+image quality, codec preference, display mode, remote/viewer geometry and
+available codecs), one sample per second on a monotonic `tMs` with ISO `at`
+timestamps plus the current quality status fields and connection/visibility/
+focus/msgbox state, and an events timeline (start/stop, profile changes,
+route/decode-path/visibility/msgbox changes). Direct WebRTC samples include
+selected candidate-pair RTT (ms), available outgoing bitrate, candidate types,
+transport byte/packet counters and data-channel message/byte counters when the
+browser exposes them; unsupported, missing or closed stats and WSS relay
+sessions record `null`. Stats are queried only while recording. Candidate IP
+addresses, passwords, access tokens, share credentials, OS passwords, peer
+IDs, usernames, hostnames and raw `localStorage` data are never exported.
+
 ## Internationalization
 
 Catalogs in `src/i18n/` cover English, Russian and Chinese with matching keys

@@ -136,5 +136,16 @@
   "PanViewport": { "One": "Navigate locally" },
   "PanActive": { "One": "Local navigation — use the toolbar control to return to remote input." },
   "CaptureWaiting": { "One": "Waiting for the new remote image. Input is paused." },
-  "CaptureUnavailable": { "One": "Remote display changed. Select a display or reconnect to resume input." }
+  "CaptureUnavailable": { "One": "Remote display changed. Select a display or reconnect to resume input." },
+  "Diagnostics": { "One": "Diagnostics" },
+  "DiagnosticsPrivacy": { "One": "The JSON report is generated locally in this browser and contains no passwords or tokens." },
+  "DiagnosticsSessionLabel": { "One": "Live session report (60 s)" },
+  "DiagnosticsRecord60": { "One": "Record 60 s" },
+  "DiagnosticsProfileSweepLabel": { "One": "Quality profile test (4 × 20 s)" },
+  "DiagnosticsTestProfiles": { "One": "Test quality profiles" },
+  "DiagnosticsStopDownload": { "One": "Stop & download" },
+  "DiagnosticsLastReport": { "One": "Last report" },
+  "DiagnosticsDownloadLast": { "One": "Download last" },
+  "DiagnosticsRecordingSession": { "One": "Recording session — {seconds} s left" },
+  "DiagnosticsRecordingProfiles": { "One": "Testing {profile} — {seconds} s left" }
 }

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import RemoteCanvas from './RemoteCanvas.vue'
 import SessionToolbar from './SessionToolbar.vue'
 import QualityMonitor from './QualityMonitor.vue'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from '../session/remote-session'
+import { diagnostics } from '../session/diagnostics-controller'
 import { useI18n } from '../i18n'
 import {
   ForwardedPointer,
@@ -18,6 +19,28 @@ import { canCaptureKey, compositionInput, releasesCapture } from '../session/cap
 
 const store = useSessionStore()
 const { t } = useI18n()
+const diagnosticsState = diagnostics.state
+const diagnosticsSecondsLeft = computed(() => Math.max(0, Math.ceil(diagnosticsState.remainingMs / 1000)))
+const diagnosticsStatus = computed(() => {
+  if (!diagnosticsState.active) return ''
+  if (diagnosticsState.mode === 'profile-sweep') {
+    return t('DiagnosticsRecordingProfiles', {
+      profile: qualityLabelFor(diagnosticsState.profile),
+      seconds: diagnosticsSecondsLeft.value,
+    })
+  }
+  return t('DiagnosticsRecordingSession', { seconds: diagnosticsSecondsLeft.value })
+})
+
+function qualityLabelFor(profile: string | null): string {
+  switch (profile) {
+    case 'low': return t('QualityLow')
+    case 'smooth': return t('QualitySmooth')
+    case 'best': return t('QualityBest')
+    default: return t('QualityBalanced')
+  }
+}
+
 const shellEl = ref<HTMLDivElement>()
 const rootEl = ref<HTMLDivElement>()
 const canvasView = ref<InstanceType<typeof RemoteCanvas>>()
@@ -252,6 +275,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  diagnostics.handleSessionEnd()
   releaseInput()
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
@@ -284,6 +308,9 @@ onBeforeUnmount(() => {
     </div>
     <div class="session-shell__bottom">
       <QualityMonitor v-if="store.showQualityMonitor" />
+      <p v-if="diagnosticsState.active" class="session-shell__recording">
+        {{ diagnosticsStatus }}
+      </p>
       <p v-if="!store.captureReady" class="session-shell__escape-hint" role="status">
         {{ t(store.captureConfirmed ? 'CaptureWaiting' : 'CaptureUnavailable') }}
       </p>
@@ -366,7 +393,8 @@ onBeforeUnmount(() => {
 
 /* Non-interactive while captured: keeps the hint visible without stealing
    pointer events from the remote canvas. */
-.session-shell__escape-hint {
+.session-shell__escape-hint,
+.session-shell__recording {
   max-width: 100%;
   margin: 0;
   padding: 6px 12px;
@@ -375,5 +403,11 @@ onBeforeUnmount(() => {
   color: #fff;
   font-size: 12px;
   pointer-events: none;
+}
+
+.session-shell__recording {
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 </style>

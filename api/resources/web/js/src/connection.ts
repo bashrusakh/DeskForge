@@ -30,6 +30,7 @@ import {
   type WebRtcOffer,
 } from "./webrtc-connect";
 import { formatTransportRoute, type TransportRoute } from "./transport-route";
+import type { TransportStats } from "./transport-stats";
 
 // What one racing transport hands to the session once selected.
 type SelectedLeg =
@@ -944,6 +945,19 @@ export default class Connection {
   refresh() {
     const misc = message.Misc.fromPartial({ refresh_video: true });
     this._ws?.sendMessage({ misc });
+  }
+
+  async getTransportStats(): Promise<TransportStats | null> {
+    if (this._closed) return null;
+    const ws = this._ws as
+      | (SessionTransport & { getTransportStats?: () => Promise<TransportStats | null> })
+      | undefined;
+    if (!ws || typeof ws.getTransportStats !== "function") return null;
+    try {
+      return await ws.getTransportStats();
+    } catch {
+      return null;
+    }
   }
 
   login(password: string | undefined = undefined) {

@@ -1,0 +1,357 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  DIAGNOSTICS_PROFILE_SLOT_MS,
+  DIAGNOSTICS_SCHEMA,
+  DIAGNOSTICS_SESSION_DURATION_MS,
+  DIAGNOSTICS_VERSION,
+  DiagnosticsRecorder,
+  diagnosticsFilename,
+  sanitizeTransportRoute,
+} from '../src/session/diagnostics.ts'
+
+function fakeClock() {
+  let monotonic = 0
+  let wall = Date.UTC(2026, 0, 2, 3, 4, 5)
+  return {
+    monotonic: () => monotonic,
+    wall: () => wall,
+    advance(ms) {
+      monotonic += ms
+      wall += ms
+    },
+  }
+}
+
+function sampleState(overrides = {}) {
+  return {
+    codec: 'vp9', decodedFps: 30, presentedFps: 29, videoKbps: 1500, delayMs: 18,
+    targetKbps: 2000, maxDecodeQueueSize: 3, droppedFrames: 1,
+    imageQuality: 'best', codecPreference: 'auto', displayMode: 'fit',
+    remote: { x: 10, y: 20, width: 1920, height: 1080 },
+    viewer: { width: 1280, height: 720 },
+    captureReady: true, visibilityState: 'visible', focused: true,
+    route: { transport: 'direct', local: 'host', remote: 'srflx' },
+    secure: true, direct: true, decodePath: 'webcodecs:vp9', msgbox: null,
+    ...overrides,
+  }
+}
+
+function setup({ transport = async () => null, original = 'best' } = {}) {
+  const clock = fakeClock()
+  const state = {
+    environment: {
+      userAgent: 'UA', platform: 'Win32', language: 'en-US', timezone: 'UTC',
+      viewport: { width: 1280, height: 720 }, screen: { width: 1920, height: 1080 },
+      devicePixelRatio: 1, secureContext: true, hardwareConcurrency: 8,
+      deviceMemory: 8, webCodecsAvailable: true,
+    },
+    session: {
+      peer: { version: '1.5.5', platform: 'Windows', encoding: { h264: true, h265: false, vp8: true, av1: true, i444: null } },
+      connection: { secure: true, direct: true, route: { transport: 'direct', local: 'host', remote: 'srflx' } },
+      decodePath: 'webcodecs:vp9', imageQuality: 'best', codecPreference: 'auto',
+      displayMode: 'fit', remote: { x: 10, y: 20, width: 1920, height: 1080 },
+      viewer: { width: 1280, height: 720 }, availableCodecs: ['vp9', 'av1'],
+    },
+    sample: sampleState(),
+  }
+  const downloads = []
+  const profileCalls = []
+  let currentTransport = transport
+  let transportCalls = 0
+  const recorder = new DiagnosticsRecorder({
+    clock,
+    capture: {
+      environment: () => state.environment,
+      session: () => state.session,
+      sample: () => state.sample,
+    },
+    transportStats: () => {
+      transportCalls++
+      return currentTransport()
+    },
+    download: (report, filename) => downloads.push({ report, filename }),
+    profiles: {
+      current: () => original,
+      set: (profile) => {
+        profileCalls.push(profile)
+        state.sample.imageQuality = profile
+      },
+    },
+  })
+  return {
+    recorder, clock, state, downloads, profileCalls,
+    transportCalls: () => transportCalls,
+    setTransport(fn) { currentTransport = fn },
+  }
+}
+
+test('recorder collects second samples and events, sanitizes the schema, then auto-downloads', async () => {
+  const { recorder, clock, state, downloads, profileCalls } = setup()
+  // Runtime extras on a capture object must not leak into the report.
+  state.sample = { ...state.sample, password: 'secret-password', username: 'operator', hostname: 'fixture', ip: '203.0.113.9' }
+  await recorder.start('session')
+  assert.equal(recorder.isActive, true)
+  assert.equal(recorder.currentMode, 'session')
+  assert.equal(recorder.remainingMs(), DIAGNOSTICS_SESSION_DURATION_MS)
+  assert.equal(downloads.length, 0)
+
+  clock.advance(1000)
+  state.sample = sampleState({
+    imageQuality: 'low', route: { transport: 'relay' }, secure: true, direct: false,
+    decodePath: 'ogv-vp9', visibilityState: 'hidden', focused: false,
+    msgbox: { type: 'error', title: 'Notice', text: 'changed' },
+  })
+  await recorder.poll()
+  assert.equal(recorder.remainingMs(), DIAGNOSTICS_SESSION_DURATION_MS - 1000)
+  for (let second = 2; second <= 59; second++) {
+    clock.advance(1000)
+    await recorder.poll()
+  }
+  assert.equal(recorder.isActive, true)
+  clock.advance(1000)
+  await recorder.poll()
+  assert.equal(recorder.isActive, false)
+  assert.equal(downloads.length, 1)
+
+  const { report, filename } = downloads[0]
+  assert.equal(report.schema, DIAGNOSTICS_SCHEMA)
+  assert.equal(report.version, DIAGNOSTICS_VERSION)
+  assert.equal(report.mode, 'session')
+  assert.equal(report.stopReason, 'completed')
+  assert.equal(report.durationMs, 60000)
+  assert.equal(report.startedAt, '2026-01-02T03:04:05.000Z')
+  assert.equal(report.endedAt, '2026-01-02T03:05:05.000Z')
+  assert.deepEqual(report.environment, state.environment)
+  assert.deepEqual(report.session, state.session)
+  assert.equal(filename, diagnosticsFilename(report))
+  assert.match(filename, /^deskforge-diagnostics-session-.*\.json$/)
+  assert.equal(report.samples.length, 60)
+  assert.equal(report.samples[0].tMs, 0)
+  assert.equal(report.samples.at(-1).tMs, 59000)
+
+  const first = report.samples[0]
+  assert.deepEqual({
+    codec: first.codec, decodedFps: first.decodedFps, presentedFps: first.presentedFps,
+    videoKbps: first.videoKbps, delayMs: first.delayMs, targetKbps: first.targetKbps,
+    maxDecodeQueueSize: first.maxDecodeQueueSize, droppedFrames: first.droppedFrames,
+    imageQuality: first.imageQuality, codecPreference: first.codecPreference, displayMode: first.displayMode,
+  }, {
+    codec: 'vp9', decodedFps: 30, presentedFps: 29, videoKbps: 1500, delayMs: 18,
+    targetKbps: 2000, maxDecodeQueueSize: 3, droppedFrames: 1,
+    imageQuality: 'best', codecPreference: 'auto', displayMode: 'fit',
+  })
+  assert.deepEqual(first.remote, { x: 10, y: 20, width: 1920, height: 1080 })
+  assert.deepEqual(first.viewer, { width: 1280, height: 720 })
+  assert.equal(first.captureReady, true)
+  assert.equal(first.visibilityState, 'visible')
+  assert.equal(first.focused, true)
+  assert.deepEqual(first.route, { transport: 'direct', local: 'host', remote: 'srflx' })
+  assert.equal(first.secure, true)
+  assert.equal(first.direct, true)
+  assert.equal(first.decodePath, 'webcodecs:vp9')
+  assert.equal(first.msgbox, null)
+  assert.equal(first.transportStats, null)
+
+  const changed = report.samples[1]
+  assert.equal(changed.imageQuality, 'low')
+  assert.equal(changed.decodePath, 'ogv-vp9')
+  assert.equal(changed.visibilityState, 'hidden')
+  assert.deepEqual(changed.route, { transport: 'relay' })
+  assert.deepEqual(report.events.map(event => event.type), [
+    'start', 'route-change', 'decode-path-change', 'visibility-change', 'msgbox-change', 'stop',
+  ])
+  assert.deepEqual(profileCalls, [])
+  const serialized = JSON.stringify(report)
+  for (const forbidden of ['password', 'username', 'hostname', '"ip"', 'secret-password', 'operator', 'fixture', '203.0.113.9']) {
+    assert.equal(serialized.includes(forbidden), false, forbidden)
+  }
+})
+
+test('jittered one-second polls stay on the elapsed grid without skipped or duplicate samples', async () => {
+  const { recorder, clock, downloads } = setup()
+  await recorder.start('session')
+  let previous = 0
+  const pollTimes = []
+  for (let second = 1; second < 60; second++) {
+    const at = second * 1000 + (second % 2 === 1 ? 5 : 0)
+    clock.advance(at - previous)
+    previous = at
+    pollTimes.push(at)
+    await recorder.poll()
+  }
+  assert.equal(recorder.isActive, true)
+  clock.advance(60000 - previous)
+  await recorder.poll()
+  assert.equal(recorder.isActive, false)
+  assert.equal(downloads.length, 1)
+  const { report } = downloads[0]
+  assert.equal(report.stopReason, 'completed')
+  assert.equal(report.durationMs, 60000)
+  assert.equal(report.samples.length, 60)
+  assert.deepEqual(report.samples.map(sample => sample.tMs), [0, ...pollTimes])
+  assert.deepEqual(report.samples.map(sample => Math.floor(sample.tMs / 1000)),
+    Array.from({ length: 60 }, (_, second) => second))
+})
+
+test('initial sample is serialized with polling and stops cleanly while transport stats are pending', async () => {
+  const { recorder, clock, downloads, transportCalls, setTransport } = setup()
+  let resolveFirst
+  setTransport(() => new Promise(resolve => { resolveFirst = resolve }))
+  const firstStart = recorder.start('session')
+  assert.equal(recorder.isActive, true)
+  clock.advance(1000)
+  await recorder.poll()
+  assert.equal(transportCalls(), 1)
+  let firstDone = false
+  void firstStart.then(() => { firstDone = true })
+  await Promise.resolve()
+  assert.equal(firstDone, false)
+  resolveFirst(null)
+  await firstStart
+  assert.equal(recorder.stop('stopped').samples.length, 1)
+  assert.equal(downloads.length, 1)
+
+  let resolveSecond
+  setTransport(() => new Promise(resolve => { resolveSecond = resolve }))
+  const secondStart = recorder.start('session')
+  await recorder.poll()
+  assert.equal(transportCalls(), 2)
+  const partial = recorder.stop('session-ended')
+  assert.equal(partial.stopReason, 'session-ended')
+  assert.equal(partial.samples.length, 0)
+  assert.equal(downloads.length, 2)
+  resolveSecond(null)
+  await secondStart
+  await recorder.poll()
+  assert.equal(recorder.isActive, false)
+  assert.equal(downloads.length, 2)
+})
+
+test('manual stop downloads once and the last report stays downloadable', async () => {
+  const { recorder, clock, state, downloads } = setup()
+  await recorder.start('session')
+  assert.equal(recorder.hasLastReport, false)
+  assert.equal(recorder.downloadLast(), false)
+  clock.advance(1500)
+  state.sample = sampleState({ codec: 'av1', imageQuality: 'smooth' })
+  await recorder.poll()
+  const report = recorder.stop('stopped')
+  assert.equal(report.stopReason, 'stopped')
+  assert.equal(report.durationMs, 1500)
+  assert.equal(report.endedAt, '2026-01-02T03:04:06.500Z')
+  assert.equal(report.samples.length, 2)
+  assert.equal(downloads.length, 1)
+  assert.equal(recorder.stop('stopped'), null)
+  assert.equal(downloads.length, 1)
+  assert.equal(recorder.hasLastReport, true)
+  assert.equal(recorder.downloadLast(), true)
+  assert.equal(downloads.length, 2)
+  assert.equal(downloads[1].report, report)
+  assert.equal(downloads[1].filename, downloads[0].filename)
+})
+
+test('transport stats are sampled when available and null when unavailable or failing', async () => {
+  const { recorder, downloads, setTransport } = setup()
+  setTransport(async () => { throw new Error('closed') })
+  await recorder.start('session')
+  assert.equal(recorder.stop('stopped').samples[0].transportStats, null)
+  setTransport(async () => null)
+  await recorder.start('session')
+  assert.equal(recorder.stop('stopped').samples[0].transportStats, null)
+  const stats = {
+    candidatePair: { rttMs: 12, availableOutgoingBitrateBps: 1000, localCandidateType: 'host', remoteCandidateType: 'srflx' },
+    transport: null,
+    dataChannel: null,
+  }
+  setTransport(async () => stats)
+  await recorder.start('session')
+  assert.deepEqual(recorder.stop('stopped').samples[0].transportStats, stats)
+  assert.equal(downloads.length, 3)
+})
+
+test('profile sweep cycles every 20 s and restores the original profile on completion', async () => {
+  const { recorder, clock, state, downloads, profileCalls } = setup({ original: 'smooth' })
+  await recorder.start('profile-sweep')
+  assert.deepEqual(profileCalls, ['low'])
+  assert.equal(state.sample.imageQuality, 'low')
+  assert.equal(recorder.currentProfile, 'low')
+  assert.equal(recorder.remainingMs(), 4 * DIAGNOSTICS_PROFILE_SLOT_MS)
+  for (const [at, profile] of [[20000, 'balanced'], [40000, 'smooth'], [60000, 'best']]) {
+    clock.advance(at - clock.monotonic())
+    await recorder.poll()
+    assert.equal(profileCalls.at(-1), profile)
+    assert.equal(recorder.currentProfile, profile)
+  }
+  clock.advance(20000)
+  await recorder.poll()
+  assert.equal(recorder.isActive, false)
+  assert.deepEqual(profileCalls, ['low', 'balanced', 'smooth', 'best', 'smooth'])
+  assert.equal(downloads.length, 1)
+  const { report } = downloads[0]
+  assert.equal(report.mode, 'profile-sweep')
+  assert.equal(report.stopReason, 'completed')
+  assert.equal(report.durationMs, 80000)
+  assert.deepEqual(
+    report.events.filter(event => event.type === 'profile-change' || event.type === 'profile-restore')
+      .map(event => [event.type, event.profile]),
+    [
+      ['profile-change', 'low'], ['profile-change', 'balanced'],
+      ['profile-change', 'smooth'], ['profile-change', 'best'],
+      ['profile-restore', 'smooth'],
+    ],
+  )
+  assert.equal(report.samples[0].imageQuality, 'low')
+  assert.equal(report.samples.find(sample => sample.tMs === 20000).imageQuality, 'balanced')
+})
+
+test('early profile stop restores the original and session leave downloads a partial report', async () => {
+  const { recorder, clock, state, downloads, profileCalls } = setup({ original: 'best' })
+  await recorder.start('profile-sweep')
+  assert.deepEqual(profileCalls, ['low'])
+  clock.advance(25000)
+  await recorder.poll()
+  assert.equal(recorder.currentProfile, 'balanced')
+  const report = recorder.stop('stopped')
+  assert.equal(report.stopReason, 'stopped')
+  assert.equal(report.durationMs, 25000)
+  assert.deepEqual(profileCalls, ['low', 'balanced', 'best'])
+  assert.equal(state.sample.imageQuality, 'best')
+  assert.equal(downloads.length, 1)
+  assert.equal(report.events.at(-2).type, 'profile-restore')
+  assert.equal(report.events.at(-2).profile, 'best')
+
+  const before = downloads.length
+  await recorder.start('session')
+  clock.advance(1500)
+  await recorder.poll()
+  const partial = recorder.stop('session-ended')
+  assert.equal(partial.stopReason, 'session-ended')
+  assert.equal(partial.durationMs, 1500)
+  assert.equal(partial.samples.length, 2)
+  assert.equal(downloads.length, before + 1)
+  assert.equal(recorder.stop('session-ended'), null)
+  assert.equal(downloads.length, before + 1)
+})
+
+test('visibility changes recorded between samples are not duplicated and routes stay sanitized', async () => {
+  const { recorder, clock, state, downloads } = setup()
+  assert.deepEqual(
+    sanitizeTransportRoute({ transport: 'relay', local: 'host', remote: 'bogus', address: '1.2.3.4' }),
+    { transport: 'relay', local: 'host', remote: 'unknown' },
+  )
+  await recorder.start('session')
+  clock.advance(250)
+  state.sample = sampleState({ visibilityState: 'hidden', focused: false })
+  recorder.notifyVisibilityChange()
+  clock.advance(750)
+  await recorder.poll()
+  const report = recorder.stop('session-ended')
+  assert.equal(report.samples[1].visibilityState, 'hidden')
+  assert.deepEqual(
+    report.events.filter(event => event.type === 'visibility-change')
+      .map(event => [event.tMs, event.visibilityState, event.focused]),
+    [[250, 'hidden', false]],
+  )
+  assert.equal(downloads.length, 1)
+})
