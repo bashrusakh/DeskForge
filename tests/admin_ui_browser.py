@@ -562,7 +562,7 @@ def verify_refresh_stability(browser):
         devices = page.locator(".devices-page")
         rows = devices.locator(".el-table__body-wrapper tbody tr")
         expect(rows).to_have_count(3)
-        expect(devices.locator(".peer-snapshot")).to_contain_text("1970-01-01")
+        expect(devices.locator(".peer-snapshot")).to_contain_text("01/01/1970")
         rows.first.locator(".el-checkbox").click()
         actions = devices.locator(".actions-toolbar .el-button")
         expect(actions.first).to_be_enabled()
