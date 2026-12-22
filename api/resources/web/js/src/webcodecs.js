@@ -4,13 +4,13 @@
 // @ fb1095305f851583c2dc8ebe8c7aca2d759ab91d (AGPL-3.0): the
 // VideoDecoder.isConfigSupported probe + codec strings, await-key /
 // decode-queue backpressure policy. The session, worker plumbing and
-// canvas sink of that project are NOT copied: its VideoPipeline draws
-// VideoFrames on an OffscreenCanvas inside a worker-resident session,
-// whereas DeskForge retains its own main-thread canvas and OGV fallback.
-// The worker transfers native VideoFrames when possible, with ImageBitmap
-// and actual I420 data as fallbacks. Only one result may await main-thread
-// consumption; the main thread presents at most one result per animation
-// frame, always the newest.
+// canvas sink of that project are NOT copied: DeskForge retains its own
+// main-thread DOM canvas and OGV fallback, so the worker rasterizes frames
+// on an OffscreenCanvas only for cheap ImageBitmap presentation. When that
+// is unavailable it transfers VideoFrames for direct main-thread drawing,
+// with browser ImageBitmap conversion and actual I420 data as further
+// fallbacks. Only one result may await main-thread consumption; the main
+// thread presents at most one result per animation frame, always the newest.
 // See NOTICE-webcodecs.txt in this directory.
 //
 // Codec strings are cortendesk's (same RustDesk-protocol host family):
@@ -233,8 +233,10 @@ export function yuvFrameFromPlanes(p) {
 // of that codec; await-key and queue-drop state are per decoder.
 // Protocol in: {t:'init', codecs:{av1:VideoDecoderConfig,...}} /
 // {t:'select', codec, generation} / {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
-// Out: {t:'native'|'bitmap', frame, codec, revision, decoded, queueSize} or
+// Out: {t:'native'|'raster'|'bitmap', frame, codec, revision, decoded, queueSize} or
 // {t:'yuv', codec, revision, decoded, queueSize, ...planes};
+// native carries a transferred VideoFrame, raster a worker-rasterized
+// ImageBitmap, and bitmap a createImageBitmap result.
 // main returns {t:'consumed', fallback?} after handling each result.
 // {t:'need-key', codec, queueSize?, dropped?}, {t:'error', codec, message}.
 export const WEBCODEC_WORKER_SOURCE = `
@@ -248,6 +250,9 @@ var failed = {};
 var defaultOnly = {};
 var native = null;
 var bitmap = false;
+var raster = false;
+var rasterCanvas = null;
+var rasterCtx = null;
 var revisions = {};
 var outstanding = false;
 var extracting = false;
@@ -317,11 +322,63 @@ function onOutput(codec, st, frame) {
   pending = { codec: codec, st: st, frame: frame };
   pump();
 }
+function disableRaster() {
+  raster = false;
+  rasterCanvas = null;
+  rasterCtx = null;
+}
+function rasterize(frame) {
+  if (!raster) return null;
+  try {
+    var width = frame.displayWidth;
+    var height = frame.displayHeight;
+    if (!(width > 0) || !(height > 0)) throw new Error('Invalid frame display size');
+    var canvas = rasterCanvas;
+    if (!canvas) {
+      if (typeof OffscreenCanvas !== 'function') throw new Error('OffscreenCanvas unavailable');
+      canvas = new OffscreenCanvas(width, height);
+      var ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx || typeof canvas.transferToImageBitmap !== 'function') {
+        throw new Error('OffscreenCanvas 2D unavailable');
+      }
+      rasterCanvas = canvas;
+      rasterCtx = ctx;
+    }
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    rasterCtx.drawImage(frame, 0, 0, width, height);
+    var image = canvas.transferToImageBitmap();
+    if (!image) throw new Error('OffscreenCanvas produced no bitmap');
+    return image;
+  } catch (e) {
+    disableRaster();
+    return null;
+  }
+}
 function pump() {
   if (outstanding || extracting || !pending) return;
   var item = pending;
   pending = null;
   var frame = item.frame;
+  if (raster) {
+    var image = rasterize(frame);
+    if (image) {
+      var posted = false;
+      try {
+        self.postMessage({ t: 'raster', codec: item.codec, revision: item.st.revision, generation: item.st.generation, frame: image, decoded: decoded, queueSize: item.st.dec.decodeQueueSize }, [image]);
+        posted = true;
+      } catch (e) {
+        try { image.close(); } catch (closeError) {}
+        disableRaster();
+      }
+      if (posted) {
+        outstanding = true;
+        decoded = 0;
+        frame.close();
+        return;
+      }
+    }
+  }
   if (native) {
     try {
       self.postMessage({ t: 'native', codec: item.codec, revision: item.st.revision, generation: item.st.generation, frame: frame, decoded: decoded, queueSize: item.st.dec.decodeQueueSize }, [frame]);
@@ -406,8 +463,12 @@ self.addEventListener('message', function (e) {
   var m = e.data;
   if (!m) return;
   if (m.t === 'consumed') {
-    if (m.fallback) native = false;
-    if (m.fallback === 'bitmap') bitmap = false;
+    if (m.fallback === 'raster') disableRaster();
+    else if (m.fallback) {
+      native = false;
+      disableRaster();
+      if (m.fallback === 'bitmap') bitmap = false;
+    }
     outstanding = false;
     pump();
     return;
@@ -416,6 +477,7 @@ self.addEventListener('message', function (e) {
     if (native === null) {
       native = !!m.native;
       bitmap = native && typeof createImageBitmap === 'function';
+      raster = native && typeof OffscreenCanvas === 'function';
     }
     CODECS = m.codecs || {};
     revisions = m.revisions || {};
@@ -467,6 +529,10 @@ self.addEventListener('message', function (e) {
 });
 `;
 
+function isImageResult(type) {
+  return type === 'native' || type === 'raster' || type === 'bitmap';
+}
+
 // Main-thread handle for the decode worker. Decoding itself is async
 // (VideoDecoder.decode only enqueues), so pushFrames never blocks the
 // caller's message loop.
@@ -502,7 +568,7 @@ export class WebCodecsPipeline {
     worker.onmessage = (e) => {
       const m = e.data;
       if (!m) return;
-      const image = m.t === 'native' || m.t === 'bitmap';
+      const image = isImageResult(m.t);
       if (this._disposed) {
         if (image) m.frame.close();
         return;
@@ -579,9 +645,10 @@ export class WebCodecsPipeline {
   // Runs on the animation frame for the retained newest result.
   _present(m) {
     if (this._disposed || !this._current(m)) return this._settle(m, false);
+    const image = isImageResult(m.t);
     let fallback = false;
     try {
-      if (m.t === 'native' || m.t === 'bitmap') {
+      if (image) {
         if (!this._onNativeFrame?.(m.frame, m.codec)) {
           fallback = m.t;
           this._onNeedKey(m.codec);
@@ -590,7 +657,7 @@ export class WebCodecsPipeline {
         this._onYuvFrame(yuvFrameFromPlanes(m), m.codec);
       }
     } catch (err) {
-      if (m.t === 'native' || m.t === 'bitmap') {
+      if (image) {
         fallback = m.t;
         this._onNeedKey(m.codec);
       } else this._onError(m.codec, err);
@@ -603,7 +670,7 @@ export class WebCodecsPipeline {
   // received result reaches exactly one consumed, including frames that are
   // superseded or cancelled before presentation.
   _settle(m, fallback) {
-    if (m.t === 'native' || m.t === 'bitmap') m.frame.close();
+    if (isImageResult(m.t)) m.frame.close();
     if (!this._disposed) this._worker?.postMessage({ t: 'consumed', fallback });
   }
 }

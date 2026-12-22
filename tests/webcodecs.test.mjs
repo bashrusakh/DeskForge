@@ -13,8 +13,9 @@ const CODECS = Object.fromEntries(Object.entries(mod.CODEC_STRINGS).map(([name, 
   [name, { codec, optimizeForLatency: true }]));
 
 // Run the shipped worker source against stub WebCodecs objects.
-function loadWorker(native = false, rejectTransfer = false, createBitmap) {
+function loadWorker(native = false, rejectTransfer = false, createBitmap, options = {}) {
   const posted = [];
+  const transfers = [];
   const chunks = [];
   const instances = [];
   let handler = null;
@@ -37,11 +38,14 @@ function loadWorker(native = false, rejectTransfer = false, createBitmap) {
     VideoDecoder: FakeVideoDecoder,
     EncodedVideoChunk: FakeChunk,
     createImageBitmap: createBitmap,
+    OffscreenCanvas: options.OffscreenCanvas,
     self: {
       addEventListener: (ev, cb) => { handler = cb; },
-      postMessage: (m) => {
+      postMessage: (m, transfer) => {
         if (rejectTransfer && m.t === 'native') throw new Error('transfer unsupported');
+        if (options.rejectRasterTransfer && m.t === 'raster') throw new Error('raster transfer unsupported');
         posted.push(m);
+        transfers.push(transfer || []);
       },
     },
   };
@@ -59,7 +63,7 @@ function loadWorker(native = false, rejectTransfer = false, createBitmap) {
     select(codec);
     send({t: 'frame', codec, data: new ArrayBuffer(2), key, pts});
   };
-  return {posted, chunks, instances, send, frame, select};
+  return {posted, transfers, chunks, instances, send, frame, select};
 }
 
 function fakeFrame() {
@@ -77,8 +81,35 @@ function fakeFrame() {
         {stride: 2, offset: 10, allocationSize: 2},
       ];
     },
-    close() { this.closed = true; },
+    close() { this.closed = true; this.closeCount = (this.closeCount || 0) + 1; },
   };
+}
+
+function fakeOffscreenCanvas({ context = true, draw = true, transfer = true, noTransfer = false } = {}) {
+  const canvases = [], bitmaps = [];
+  class OffscreenCanvas {
+    constructor(width, height) {
+      this.width = width; this.height = height;
+      this.draws = [];
+      canvases.push(this);
+    }
+    getContext(kind, options) {
+      if (!context || kind !== '2d') return null;
+      this.options = options;
+      return { drawImage: (...args) => {
+        if (!draw) throw new Error('draw failed');
+        this.draws.push(args);
+      } };
+    }
+    transferToImageBitmap() {
+      if (!transfer) throw new Error('transfer failed');
+      const bitmap = { width: this.width, height: this.height, closed: 0, close() { this.closed++; } };
+      bitmaps.push(bitmap);
+      return bitmap;
+    }
+  }
+  if (noTransfer) OffscreenCanvas.prototype.transferToImageBitmap = undefined;
+  return { OffscreenCanvas, canvases, bitmaps };
 }
 
 test('codec strings and preference order match the wire ranking', () => {
@@ -663,6 +694,151 @@ test('obsolete codec output and pending frames are closed on a codec switch', ()
   assert.equal(w.posted.length, 1);
 });
 
+test('worker rasterizes native VideoFrames to ImageBitmaps and keeps one outstanding result', () => {
+  const { OffscreenCanvas, canvases, bitmaps } = fakeOffscreenCanvas();
+  const w = loadWorker(true, false, undefined, { OffscreenCanvas });
+  w.frame('vp9', true, 0);
+  const a = fakeFrame();
+  w.instances[0].decodeQueueSize = 3;
+  w.instances[0].callbacks.output(a);
+  assert.equal(w.posted.length, 1);
+  const first = w.posted[0];
+  assert.equal(first.t, 'raster');
+  assert.equal(first.codec, 'vp9');
+  assert.equal(first.generation, 1);
+  assert.equal(first.decoded, 1);
+  assert.equal(first.queueSize, 3);
+  assert.equal(first.frame, bitmaps[0]);
+  assert.equal(w.transfers[0][0], first.frame);
+  assert.equal(a.closed, true);
+  assert.equal(a.closeCount, 1);
+  assert.equal(canvases.length, 1);
+  assert.equal(canvases[0].options.alpha, false);
+  assert.deepEqual(canvases[0].draws, [[a, 0, 0, 4, 2]]);
+  const b = fakeFrame(), c = fakeFrame();
+  c.displayWidth = 8;
+  c.displayHeight = 6;
+  w.instances[0].callbacks.output(b);
+  w.instances[0].callbacks.output(c);
+  assert.equal(w.posted.length, 1);
+  assert.equal(b.closed, true);
+  assert.equal(b.closeCount, 1);
+  assert.equal(c.closed, false);
+  w.send({ t: 'consumed' });
+  assert.equal(w.posted.length, 2);
+  const second = w.posted[1];
+  assert.equal(second.t, 'raster');
+  assert.equal(second.decoded, 2);
+  assert.equal(second.frame, bitmaps[1]);
+  assert.equal(c.closed, true);
+  assert.equal(c.closeCount, 1);
+  assert.equal(canvases.length, 1);
+  assert.equal(canvases[0].width, 8);
+  assert.equal(canvases[0].height, 6);
+  assert.deepEqual(canvases[0].draws[1], [c, 0, 0, 8, 6]);
+  assert.equal(second.frame.width, 8);
+  assert.equal(second.frame.height, 6);
+});
+
+test('worker falls back to native VideoFrame transfer when OffscreenCanvas rasterization is unavailable or fails', () => {
+  const cases = [
+    ['OffscreenCanvas missing', undefined],
+    ['2D context missing', fakeOffscreenCanvas({ context: false })],
+    ['transferToImageBitmap missing', fakeOffscreenCanvas({ noTransfer: true })],
+    ['drawImage throws', fakeOffscreenCanvas({ draw: false })],
+    ['transferToImageBitmap throws', fakeOffscreenCanvas({ transfer: false })],
+  ];
+  for (const [name, canvas] of cases) {
+    const w = loadWorker(true, false, undefined, { OffscreenCanvas: canvas?.OffscreenCanvas });
+    w.frame('vp9', true, 0);
+    const first = fakeFrame();
+    w.instances[0].callbacks.output(first);
+    assert.equal(w.posted.length, 1, name);
+    assert.equal(w.posted[0].t, 'native', name);
+    assert.equal(w.posted[0].frame, first, name);
+    assert.equal(first.closed, false, name);
+    assert.equal(w.transfers[0][0], first, name);
+    w.send({ t: 'consumed' });
+    const second = fakeFrame();
+    const canvasesBefore = canvas?.canvases.length || 0;
+    w.instances[0].callbacks.output(second);
+    assert.equal(w.posted[1].t, 'native', name);
+    assert.equal(w.posted[1].frame, second, name);
+    assert.equal(canvas?.canvases.length || 0, canvasesBefore, name);
+  }
+});
+
+test('worker closes the rasterized bitmap and falls back when its transfer fails', () => {
+  const { OffscreenCanvas, canvases, bitmaps } = fakeOffscreenCanvas();
+  const w = loadWorker(true, false, undefined, { OffscreenCanvas, rejectRasterTransfer: true });
+  w.frame('vp9', true, 0);
+  const frame = fakeFrame();
+  w.instances[0].callbacks.output(frame);
+  assert.equal(bitmaps.length, 1);
+  assert.equal(bitmaps[0].closed, 1);
+  assert.equal(w.posted.length, 1);
+  assert.equal(w.posted[0].t, 'native');
+  assert.equal(w.posted[0].frame, frame);
+  assert.equal(frame.closed, false);
+  w.send({ t: 'consumed' });
+  const next = fakeFrame();
+  w.instances[0].callbacks.output(next);
+  assert.equal(w.posted[1].t, 'native');
+  assert.equal(canvases.length, 1);
+});
+
+test('raster presentation fallback keeps native, ImageBitmap and I420 paths in order', async () => {
+  const { OffscreenCanvas, canvases } = fakeOffscreenCanvas();
+  const image = { width: 4, height: 2, closed: 0, close() { this.closed++; } };
+  const w = loadWorker(true, false, async (source, options) => {
+    assert.equal(options.resizeWidth, 4);
+    assert.equal(options.resizeHeight, 2);
+    return image;
+  }, { OffscreenCanvas });
+  w.frame('vp9', true, 0);
+  const a = fakeFrame();
+  w.instances[0].callbacks.output(a);
+  assert.equal(w.posted[0].t, 'raster');
+  assert.equal(a.closed, true);
+  w.send({ t: 'consumed', fallback: 'raster' });
+  const b = fakeFrame();
+  w.instances[0].callbacks.output(b);
+  assert.equal(w.posted[1].t, 'native');
+  assert.equal(w.posted[1].frame, b);
+  assert.equal(b.closed, false);
+  assert.equal(canvases.length, 1);
+  w.send({ t: 'consumed', fallback: 'native' });
+  const c = fakeFrame();
+  w.instances[0].callbacks.output(c);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(w.posted[2].t, 'bitmap');
+  assert.equal(w.posted[2].frame, image);
+  assert.equal(w.posted[2].decoded, 1);
+  assert.equal(c.closed, true);
+  assert.equal(c.closeCount, 1);
+  assert.equal(image.closed, 0);
+  w.send({ t: 'consumed', fallback: 'bitmap' });
+  const d = fakeFrame();
+  w.instances[0].callbacks.output(d);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(w.posted[3].t, 'yuv');
+  assert.equal(d.closed, true);
+  assert.equal(d.closeCount, 1);
+  assert.equal(canvases.length, 1);
+});
+
+test('worker leaves rasterization off when the main thread has no native presenter', async () => {
+  const { OffscreenCanvas, canvases } = fakeOffscreenCanvas();
+  const w = loadWorker(false, false, undefined, { OffscreenCanvas });
+  w.frame('vp9', true, 0);
+  const frame = fakeFrame();
+  w.instances[0].callbacks.output(frame);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(w.posted[0].t, 'yuv');
+  assert.equal(canvases.length, 0);
+  assert.equal(frame.closed, true);
+});
+
 // Deterministic animation-frame queue for the deferred presentation path.
 function fakeAnimationFrames() {
   let next = 1;
@@ -803,6 +979,78 @@ test('results present at most once per animation frame and every result is answe
     const late = fakeFrame();
     worker.onmessage({ data: { t: 'native', codec: 'av1', revision: 1, generation: 2, decoded: 1, frame: late } });
     assert.equal(late.closed, true);
+  } finally {
+    if (priorWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = priorWorker;
+    raf.restore();
+  }
+});
+
+test('pipeline presents worker-rasterized bitmaps and settles each result once', () => {
+  const priorWorker = globalThis.Worker;
+  let worker;
+  class FakeWorker {
+    constructor() { worker = this; this.sent = []; }
+    postMessage(m) { this.sent.push(m); }
+    terminate() { this.terminated = true; }
+  }
+  globalThis.Worker = FakeWorker;
+  const raf = fakeAnimationFrames();
+  try {
+    const presented = [], keys = [];
+    let drawFails = false;
+    const pipeline = new mod.WebCodecsPipeline({
+      onNativeFrame: frame => { presented.push(frame); return !drawFails; },
+      onYuvFrame: () => assert.fail('unexpected yuv'),
+      onDecoded: () => {},
+      onNeedKey: () => keys.push(1),
+      onError: () => assert.fail('unexpected error'),
+    });
+    pipeline.start(CODECS);
+    pipeline.pushFrames('vp9', [{ data: new Uint8Array(2), key: true }]);
+    const consumed = () => worker.sent.filter(m => m.t === 'consumed');
+    const result = (type, extra = {}) => worker.onmessage({
+      data: { t: type, codec: 'vp9', revision: 1, generation: 1, decoded: 1, ...extra },
+    });
+    const first = workerBitmap(4, 2);
+    result('raster', { frame: first });
+    assert.equal(first.closed, 0);
+    assert.equal(consumed().length, 0);
+    raf.flush();
+    assert.deepEqual(presented, [first]);
+    assert.equal(first.closed, 1);
+    assert.deepEqual(consumed(), [{ t: 'consumed', fallback: false }]);
+    const old = workerBitmap(4, 2), newest = workerBitmap(4, 2);
+    result('raster', { frame: old });
+    result('raster', { frame: newest });
+    assert.equal(old.closed, 1);
+    assert.equal(newest.closed, 0);
+    assert.equal(consumed().length, 2);
+    drawFails = true;
+    raf.flush();
+    assert.deepEqual(presented, [first, newest]);
+    assert.equal(newest.closed, 1);
+    assert.deepEqual(consumed()[2], { t: 'consumed', fallback: 'raster' });
+    assert.equal(keys.length, 1);
+    drawFails = false;
+    const stale = workerBitmap(4, 2);
+    result('raster', { frame: stale, generation: 99 });
+    assert.equal(stale.closed, 1);
+    assert.deepEqual(consumed()[3], { t: 'consumed', fallback: false });
+    assert.deepEqual(presented, [first, newest]);
+    const cancelled = workerBitmap(4, 2);
+    result('raster', { frame: cancelled });
+    pipeline.selectCodec(null);
+    assert.equal(cancelled.closed, 1);
+    assert.deepEqual(consumed()[4], { t: 'consumed', fallback: false });
+    pipeline.close();
+    const late = workerBitmap(4, 2);
+    worker.onmessage({ data: { t: 'raster', codec: 'av1', revision: 1, generation: 2, decoded: 1, frame: late } });
+    assert.equal(late.closed, 1);
+    assert.equal(worker.terminated, true);
+    assert.equal(consumed().length, 5);
+    raf.flush();
+    assert.deepEqual(presented, [first, newest]);
   } finally {
     if (priorWorker === undefined) delete globalThis.Worker;
     else globalThis.Worker = priorWorker;
