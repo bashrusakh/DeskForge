@@ -107,6 +107,8 @@ Server data (database, configuration, logs and keys) stays on the local `data/` 
 
 `.env.example` documents the endpoint, region, prefix, credentials, path-style and presigned-URL settings. An endpoint is required for S3; static credentials are optional when the default AWS credential chain is available. Invalid storage values stop API startup rather than falling back silently. Startup validates configuration syntax: the endpoint and public-endpoint URL shape (an optional http/https scheme, and a host), the key prefix and the signed-URL TTL. Endpoint reachability, credentials and bucket access are validated at first use by the artifact store.
 
+The official AWS SDK stack is always compiled into the API. S3 is selected when an S3 bucket is configured with an empty `storage.type`, or explicitly with `storage.type: s3`; `local` remains an explicitly selectable backend. A default deployment without S3 configuration stays on local storage under `rdgen-data`.
+
 ### Server address formats
 
 ID and relay addresses (`RUSTDESK_API_RUSTDESK_ID_SERVER`,

@@ -124,7 +124,9 @@ func validSoftwareUpdateHost(host string) bool {
 // @Param channel query string true "Opaque update channel capability"
 // @Param platform query string false "Client platform; without it the highest active version is chosen"
 // @Success 200 {object} SoftwareUpdateVersionAnswer "Update URL, empty when no release is active"
+// @Failure 400 {object} map[string]string "Update origin is unavailable"
 // @Failure 500 {object} map[string]string "Update resolution failed"
+// @Failure 503 {object} map[string]string "Artifact storage is unavailable"
 // @Router /software/version/latest [post]
 func (s *Software) LatestVersion(c *gin.Context) {
 	release, err := service.AllService.SoftwareReleaseService.LatestForChannel(c.Request.Context(), c.Query("channel"), c.Query("platform"))
@@ -161,6 +163,7 @@ func (s *Software) LatestVersion(c *gin.Context) {
 // @Param platform query string false "Client platform; without it the highest active version is chosen"
 // @Success 302 {string} string "Relative redirect to the release tag"
 // @Failure 404 {object} map[string]string "No active release"
+// @Failure 503 {object} map[string]string "Artifact storage is unavailable"
 // @Router /software/releases/latest [get]
 func (s *Software) LatestRelease(c *gin.Context) {
 	release, err := service.AllService.SoftwareReleaseService.LatestForChannel(c.Request.Context(), c.Query("channel"), c.Query("platform"))
@@ -190,6 +193,7 @@ func (s *Software) LatestRelease(c *gin.Context) {
 // @Success 200 {object} service.SoftwareUpdateTag "Release description"
 // @Failure 400 {object} map[string]string "Malformed version"
 // @Failure 404 {object} map[string]string "Version is not active"
+// @Failure 503 {object} map[string]string "Artifact storage is unavailable"
 // @Router /software/releases/tag/{version} [get]
 func (s *Software) Tag(c *gin.Context) {
 	version := c.Param("version")
@@ -241,6 +245,7 @@ func (s *Software) Tag(c *gin.Context) {
 // @Success 200 {file} binary "Artifact bytes"
 // @Success 302 {string} string "Short-lived signed URL on a remote backend"
 // @Failure 404 {object} map[string]string "Asset is not available"
+// @Failure 503 {object} map[string]string "Artifact storage is unavailable"
 // @Router /software/download/{channel}/{platform}/{name} [get]
 func (s *Software) Download(c *gin.Context) {
 	handle, err := service.AllService.SoftwareReleaseService.OpenReleaseAsset(

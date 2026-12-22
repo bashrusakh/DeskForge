@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/lib/artifactstore"
 	"rustdesk-server/api/model"
 )
@@ -21,6 +22,14 @@ const updatePrivateJSON = `{"conn-type":"outgoing","password":"password-secret",
 
 func updatePrivateCustomTxt() string {
 	return base64.StdEncoding.EncodeToString([]byte(updatePrivateJSON))
+}
+
+// privateCustomTxtWithPassword keeps the public settings identical and changes
+// only the secret, so the redacted fingerprint is unchanged.
+func privateCustomTxtWithPassword(password string) string {
+	return base64.StdEncoding.EncodeToString([]byte(
+		`{"conn-type":"outgoing","password":"` + password + `","app-name":"rustqs","default-settings":{"enable-audio":"Y"}}`,
+	))
 }
 
 func digestString(value string) string {
@@ -247,9 +256,11 @@ type fakeSignedStore struct {
 	artifactstore.Store
 	signed string
 	err    error
+	ttl    time.Duration
 }
 
-func (s fakeSignedStore) SignedURL(context.Context, string, time.Duration) (string, error) {
+func (s *fakeSignedStore) SignedURL(_ context.Context, _ string, ttl time.Duration) (string, error) {
+	s.ttl = ttl
 	return s.signed, s.err
 }
 
@@ -302,15 +313,24 @@ func TestSoftwareUpdateOpenReleaseAsset(t *testing.T) {
 	}
 	signed := "https://objects.example.test/bucket/output/1/rustqs.exe?X-Amz-Signature=short-lived"
 	previousStore, previousRemote := ArtifactStoreFor, ArtifactStoreIsRemote
+	previousSignedTTL := global.Config.Storage.SignedURLTTL
+	global.Config.Storage.SignedURLTTL = 90 * time.Minute
+	signedBackend := &fakeSignedStore{Store: store, signed: signed}
 	ArtifactStoreFor = func() (artifactstore.Store, error) {
-		return fakeSignedStore{Store: store, signed: signed}, nil
+		return signedBackend, nil
 	}
 	ArtifactStoreIsRemote = func() bool { return true }
-	t.Cleanup(func() { ArtifactStoreFor, ArtifactStoreIsRemote = previousStore, previousRemote })
+	t.Cleanup(func() {
+		ArtifactStoreFor, ArtifactStoreIsRemote = previousStore, previousRemote
+		global.Config.Storage.SignedURLTTL = previousSignedTTL
+	})
 
 	remote, err := svc.OpenReleaseAsset(context.Background(), channel, "windows", "rustqs.exe")
 	if err != nil || remote.SignedURL != signed || remote.Reader != nil {
 		t.Fatalf("OpenReleaseAsset(remote) = %#v, %v; want only the signed URL", remote, err)
+	}
+	if signedBackend.ttl != global.Config.Storage.SignedURLTTL {
+		t.Fatalf("presign ttl = %v, want the configured %v", signedBackend.ttl, global.Config.Storage.SignedURLTTL)
 	}
 	remoteCustom, err := svc.OpenReleaseAsset(context.Background(), channel, "windows", "custom_.txt")
 	if err != nil || remoteCustom.Contents == nil || remoteCustom.SignedURL != "" {
@@ -321,7 +341,7 @@ func TestSoftwareUpdateOpenReleaseAsset(t *testing.T) {
 	}
 
 	ArtifactStoreFor = func() (artifactstore.Store, error) {
-		return fakeSignedStore{Store: store, err: errors.New("presign failed for " + signed)}, nil
+		return &fakeSignedStore{Store: store, err: errors.New("presign failed for " + signed)}, nil
 	}
 	_, err = svc.OpenReleaseAsset(context.Background(), channel, "windows", "rustqs.exe")
 	if err == nil {
@@ -340,7 +360,40 @@ func TestSoftwareUpdateMalformedPrivateCustomTxtFailsClosed(t *testing.T) {
 	svc := &SoftwareReleaseService{}
 	channel := "CapabilityChannel05"
 	build := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.3", "", 0, "not-json")
-	approveRelease(t, build.Id, channel, false)
+	// Approval now rejects this content, so seed the release row directly to
+	// keep exercising the route/tag fail-closed defenses.
+	source, err := OutputSourceForBuild(build)
+	if err != nil {
+		t.Fatalf("OutputSourceForBuild: %v", err)
+	}
+	files, err := source.Files(context.Background())
+	if err != nil {
+		t.Fatalf("source files: %v", err)
+	}
+	assets := make([]model.SoftwareReleaseAsset, 0, len(files))
+	for _, file := range files {
+		assets = append(assets, model.SoftwareReleaseAsset{
+			Name: file.Name, Size: file.Size, SHA256: strings.ToLower(file.SHA256),
+			Private: strings.EqualFold(file.Name, "custom_.txt"),
+		})
+	}
+	assetsJSON, err := model.EncodeSoftwareReleaseAssets(assets)
+	if err != nil {
+		t.Fatalf("encode assets: %v", err)
+	}
+	fingerprint, err := SettingsFingerprint(build)
+	if err != nil {
+		t.Fatalf("settings fingerprint: %v", err)
+	}
+	if err := DB.Create(&model.SoftwareRelease{
+		Channel: strings.ToLower(channel), Platform: "windows", AppName: build.AppName,
+		PresetId: build.PresetId, SettingsFingerprint: fingerprint,
+		BuildId: build.Id, Version: build.Version, PublishedDigest: build.PublishedDigest,
+		AssetsJSON: model.SoftwareReleaseAssetsJSON(assetsJSON),
+		State:      model.SoftwareReleaseStateActive, ApprovedAt: 1,
+	}).Error; err != nil {
+		t.Fatalf("seed malformed release: %v", err)
+	}
 
 	if _, err := svc.OpenReleaseAsset(context.Background(), channel, "windows", "custom_.txt"); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorInvalid) {
 		t.Fatalf("OpenReleaseAsset(malformed) error = %v, want typed invalid", err)

@@ -5,11 +5,14 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -286,7 +289,7 @@ func (s *SoftwareReleaseService) Approve(buildID uint, channel string, operator 
 		}
 		return nil, &SoftwareReleaseError{Kind: kind, Err: fmt.Errorf("custom build %d is not a completed published output: %w", buildID, err)}
 	}
-	if _, err := requireCommittedSoftwareReleaseMarker(storeCtx, &build); err != nil {
+	if err := ensureSoftwareReleaseCommittedMarker(storeCtx, &build); err != nil {
 		kind := SoftwareReleaseErrorConflict
 		if errors.Is(err, errSoftwareReleaseStoreUnavailable) {
 			kind = SoftwareReleaseErrorUnavailable
@@ -764,6 +767,58 @@ func requireCommittedSoftwareReleaseMarker(ctx context.Context, build *model.Cus
 	return marker, nil
 }
 
+// ensureSoftwareReleaseCommittedMarker requires a matching store marker, and
+// upgrades a pre-existing build that has only the database proof plus its local
+// output by re-verifying and publishing exactly that output first.
+func ensureSoftwareReleaseCommittedMarker(ctx context.Context, build *model.CustomBuild) error {
+	if build == nil {
+		return errors.New("build record is required")
+	}
+	if build.PublicationRecordedAt <= 0 || !validPublishedDigest(build.PublishedDigest) {
+		return errors.New("publication marker or digest is missing")
+	}
+	store, err := ArtifactStoreFor()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errSoftwareReleaseStoreUnavailable, err)
+	}
+	marker, found, err := readPublishedOutputMarker(ctx, store, build)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errSoftwareReleaseStoreUnavailable, err)
+	}
+	if found {
+		if !publishedDigestMatches(marker.PublishedDigest, build.PublishedDigest) {
+			return errors.New("committed publication marker does not match the published digest")
+		}
+		return nil
+	}
+
+	// Upgrade path: builds completed before the artifact store existed have a
+	// database publication proof and a local output directory only. Verify it
+	// exactly as publication does before writing the commit marker.
+	outputDir := BuildOutputDir(build.Id)
+	if _, statErr := os.Lstat(outputDir); statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return errors.New("committed publication marker is missing and the local output is unavailable")
+		}
+		return fmt.Errorf("inspect local published output: %w", statErr)
+	}
+	if err := validateStoredProducerManifestOutput(build, outputDir); err != nil {
+		return fmt.Errorf("local published output does not match the producer manifest: %w", err)
+	}
+	var outputFiles []OutputFile
+	_, digest, err := publishedOutputManifestCapture(outputDir, build, &outputFiles)
+	if err != nil {
+		return fmt.Errorf("validate local published output: %w", err)
+	}
+	if !publishedDigestMatches(build.PublishedDigest, digest) {
+		return errors.New("local published output digest does not match the stored published digest")
+	}
+	if err := publishPublishedOutput(ctx, build, digest, outputFiles, build.ProducerManifestJSON); err != nil {
+		return fmt.Errorf("commit local published output: %w", err)
+	}
+	return nil
+}
+
 // snapshotSoftwareReleaseAssets records the canonical output file set at
 // approval. Private entries come from the validated producer manifest and the
 // known secret-bearing custom_.txt name.
@@ -795,6 +850,11 @@ func snapshotSoftwareReleaseAssets(ctx context.Context, build *model.CustomBuild
 			return nil, fmt.Errorf("published output file %q has no recorded digest", file.Name)
 		}
 		_, isPrivate := private[file.Name]
+		if strings.EqualFold(file.Name, "custom_.txt") {
+			if err := validateDeliverableCustomTxt(ctx, source, file); err != nil {
+				return nil, err
+			}
+		}
 		assets = append(assets, model.SoftwareReleaseAsset{
 			Name:    file.Name,
 			Size:    file.Size,
@@ -804,4 +864,33 @@ func snapshotSoftwareReleaseAssets(ctx context.Context, build *model.CustomBuild
 	}
 	sort.Slice(assets, func(i, j int) bool { return assets[i].Name < assets[j].Name })
 	return assets, nil
+}
+
+// validateDeliverableCustomTxt reads one private settings object through the
+// canonical source and proves the public transform accepts it. The raw bytes
+// are never returned or logged.
+func validateDeliverableCustomTxt(ctx context.Context, source OutputSource, file OutputFile) error {
+	if source == nil {
+		return errors.New("published output source is required")
+	}
+	reader, size, err := source.Open(ctx, file.Name)
+	if err != nil {
+		return fmt.Errorf("open private custom_.txt: %w", err)
+	}
+	defer func() { _ = reader.Close() }()
+	if size >= 0 && size != file.Size {
+		return errors.New("private custom_.txt size does not match the approved snapshot")
+	}
+	limit := int64(base64.StdEncoding.EncodedLen(MaxPublicCustomTxtBytes))
+	raw, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		return fmt.Errorf("read private custom_.txt: %w", err)
+	}
+	if int64(len(raw)) > limit {
+		return errors.New("private custom_.txt exceeds public parsing bounds")
+	}
+	if _, err := PublicCustomTxt(string(raw)); err != nil {
+		return fmt.Errorf("private custom_.txt cannot be delivered through the update channel: %w", err)
+	}
+	return nil
 }

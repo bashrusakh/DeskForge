@@ -3,6 +3,7 @@ package admin
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -263,7 +264,10 @@ func newAdminReleasableBuild(t *testing.T, db *gorm.DB) *model.CustomBuild {
 	if err := os.MkdirAll(outputDir, 0700); err != nil {
 		t.Fatalf("create output directory: %v", err)
 	}
-	for name, contents := range map[string]string{"rustqs.exe": "exe", "custom_.txt": "private-settings"} {
+	privateCustom := base64.StdEncoding.EncodeToString([]byte(
+		`{"conn-type":"outgoing","password":"router-secret","app-name":"rustqs","default-settings":{"enable-audio":"Y"}}`,
+	))
+	for name, contents := range map[string]string{"rustqs.exe": "exe", "custom_.txt": privateCustom} {
 		if err := os.WriteFile(filepath.Join(outputDir, name), []byte(contents), 0600); err != nil {
 			t.Fatalf("write output %q: %v", name, err)
 		}

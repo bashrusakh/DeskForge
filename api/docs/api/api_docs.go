@@ -1299,6 +1299,15 @@ const docTemplateapi = `{
                                 "type": "string"
                             }
                         }
+                    },
+                    "503": {
+                        "description": "Artifact storage is unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
                     }
                 }
             }
@@ -1337,6 +1346,15 @@ const docTemplateapi = `{
                     },
                     "404": {
                         "description": "No active release",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Artifact storage is unavailable",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -1404,6 +1422,15 @@ const docTemplateapi = `{
                                 "type": "string"
                             }
                         }
+                    },
+                    "503": {
+                        "description": "Artifact storage is unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
                     }
                 }
             }
@@ -1443,8 +1470,26 @@ const docTemplateapi = `{
                             "$ref": "#/definitions/api.SoftwareUpdateVersionAnswer"
                         }
                     },
+                    "400": {
+                        "description": "Update origin is unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
                     "500": {
                         "description": "Update resolution failed",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Artifact storage is unavailable",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -68,11 +69,11 @@ func newSoftwareReleaseCandidate(t *testing.T, customJSON string, presetID uint)
 }
 
 func newSoftwareReleaseCandidateForApp(t *testing.T, appName, customJSON string, presetID uint) *model.CustomBuild {
-	return newSoftwareReleaseCandidateFull(t, appName, "1.2.3", customJSON, presetID, "private-settings")
+	return newSoftwareReleaseCandidateFull(t, appName, "1.2.3", customJSON, presetID, updatePrivateCustomTxt())
 }
 
 func newSoftwareReleaseCandidateVersion(t *testing.T, version, customJSON string, presetID uint) *model.CustomBuild {
-	return newSoftwareReleaseCandidateFull(t, "rustqs", version, customJSON, presetID, "private-settings")
+	return newSoftwareReleaseCandidateFull(t, "rustqs", version, customJSON, presetID, updatePrivateCustomTxt())
 }
 
 func newSoftwareReleaseCandidateFull(t *testing.T, appName, version, customJSON string, presetID uint, privateContents string) *model.CustomBuild {
@@ -471,13 +472,13 @@ func TestSoftwareReleaseDeleteRevokesInSameTransaction(t *testing.T) {
 func TestSoftwareReleaseSettingsDiffMarksUndeliveredFields(t *testing.T) {
 	newSoftwareReleaseTestDB(t)
 	base := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.3",
-		`{"enable_audio":true,"permanent_password":"secret-a"}`, 2, "settings-a")
+		`{"enable_audio":true,"permanent_password":"secret-a"}`, 2, privateCustomTxtWithPassword("secret-a"))
 	approveRelease(t, base.Id, "CapabilityChannelNotDelivered01", false)
 	if _, err := (&SoftwareReleaseService{}).Revoke("CapabilityChannelNotDelivered01", "windows", softwareReleaseOperator(), "switch"); err != nil {
 		t.Fatalf("Revoke() error = %v", err)
 	}
 	changed := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.4",
-		`{"enable_audio":true,"permanent_password":"secret-b"}`, 2, "settings-b")
+		`{"enable_audio":true,"permanent_password":"secret-b"}`, 2, privateCustomTxtWithPassword("secret-b"))
 	approval := approveRelease(t, changed.Id, "CapabilityChannelNotDelivered01", false)
 
 	seen := map[string]bool{"password": false, "allow-hide-cm": false, "verification-method": false}
@@ -506,6 +507,83 @@ func TestSoftwareReleaseSettingsDiffMarksUndeliveredFields(t *testing.T) {
 		if strings.Contains(string(encoded), secret) {
 			t.Fatalf("approval JSON leaked %q: %s", secret, encoded)
 		}
+	}
+}
+
+// TestSoftwareReleaseApprovalUpgradesLegacyLocalOutput pins the upgrade path:
+// a build with only the database proof and a local output approves after the
+// output is re-verified and its commit marker is written.
+func TestSoftwareReleaseApprovalUpgradesLegacyLocalOutput(t *testing.T) {
+	newSoftwareReleaseTestDB(t)
+	build := newSoftwareReleaseCandidate(t, "", 0)
+	store, err := ArtifactStoreFor()
+	if err != nil {
+		t.Fatalf("artifact store: %v", err)
+	}
+	if err := store.DeletePrefix(context.Background(), artifactStatePrefix(build.Id)); err != nil {
+		t.Fatalf("remove marker: %v", err)
+	}
+	if _, found, err := readPublishedOutputMarker(context.Background(), store, build); err != nil || found {
+		t.Fatalf("marker before upgrade: found=%v err=%v", found, err)
+	}
+
+	approval := approveRelease(t, build.Id, "capabilitylegacy01", false)
+	if approval.Release.Id == 0 {
+		t.Fatal("approval returned no release")
+	}
+	marker, found, err := readPublishedOutputMarker(context.Background(), store, build)
+	if err != nil || !found {
+		t.Fatalf("marker after upgrade: found=%v err=%v", found, err)
+	}
+	if !publishedDigestMatches(marker.PublishedDigest, build.PublishedDigest) {
+		t.Fatalf("marker digest = %q, want the stored digest %q", marker.PublishedDigest, build.PublishedDigest)
+	}
+}
+
+// TestSoftwareReleaseApprovalRejectsCorruptLegacyLocalOutput pins that the
+// upgrade path never writes a marker for bytes that do not match the stored
+// publication proof.
+func TestSoftwareReleaseApprovalRejectsCorruptLegacyLocalOutput(t *testing.T) {
+	newSoftwareReleaseTestDB(t)
+	build := newSoftwareReleaseCandidate(t, "", 0)
+	store, err := ArtifactStoreFor()
+	if err != nil {
+		t.Fatalf("artifact store: %v", err)
+	}
+	if err := store.DeletePrefix(context.Background(), artifactStatePrefix(build.Id)); err != nil {
+		t.Fatalf("remove marker: %v", err)
+	}
+	entries, err := os.ReadDir(BuildOutputDir(build.Id))
+	if err != nil {
+		t.Fatalf("read local output: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.EqualFold(entry.Name(), "custom_.txt") {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(BuildOutputDir(build.Id), entry.Name()), []byte("corrupted"), 0600); err != nil {
+			t.Fatalf("corrupt local output: %v", err)
+		}
+		break
+	}
+
+	_, err = (&SoftwareReleaseService{}).Approve(build.Id, "capabilitycorrupt01", softwareReleaseOperator(), false)
+	if !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
+		t.Fatalf("Approve(corrupt legacy output) error = %v, want typed conflict", err)
+	}
+	if _, found, markerErr := readPublishedOutputMarker(context.Background(), store, build); markerErr != nil || found {
+		t.Fatalf("corrupt output wrote a marker: found=%v err=%v", found, markerErr)
+	}
+}
+
+// TestSoftwareReleaseApprovalRejectsUndeliverableCustomTxt pins that a private
+// settings file the public transform cannot handle is rejected at approval.
+func TestSoftwareReleaseApprovalRejectsUndeliverableCustomTxt(t *testing.T) {
+	newSoftwareReleaseTestDB(t)
+	build := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.3", "", 0, "not-base64")
+	_, err := (&SoftwareReleaseService{}).Approve(build.Id, "capabilitycustom01", softwareReleaseOperator(), false)
+	if !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
+		t.Fatalf("Approve(undeliverable custom_.txt) error = %v, want typed conflict", err)
 	}
 }
 
@@ -690,10 +768,10 @@ func TestSoftwareReleaseActiveForRejectsTamperedMarker(t *testing.T) {
 func TestSoftwareReleaseSecretOnlyChangeIsTemplateChange(t *testing.T) {
 	newSoftwareReleaseTestDB(t)
 	base := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.3",
-		`{"enable_audio":true,"permanent_password":"secret-a"}`, 2, "settings-a")
+		`{"enable_audio":true,"permanent_password":"secret-a"}`, 2, privateCustomTxtWithPassword("secret-a"))
 	approveRelease(t, base.Id, "channel-secret-0", false)
 	changed := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.4",
-		`{"enable_audio":true,"permanent_password":"secret-b"}`, 2, "settings-b")
+		`{"enable_audio":true,"permanent_password":"secret-b"}`, 2, privateCustomTxtWithPassword("secret-b"))
 
 	baseFingerprint, err := SettingsFingerprint(base)
 	if err != nil {

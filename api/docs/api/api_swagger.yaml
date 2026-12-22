@@ -1140,6 +1140,12 @@ paths:
             additionalProperties:
               type: string
             type: object
+        "503":
+          description: Artifact storage is unavailable
+          schema:
+            additionalProperties:
+              type: string
+            type: object
       summary: Download an approved release asset
       tags:
       - SoftwareUpdate
@@ -1166,6 +1172,12 @@ paths:
             type: string
         "404":
           description: No active release
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "503":
+          description: Artifact storage is unavailable
           schema:
             additionalProperties:
               type: string
@@ -1213,6 +1225,12 @@ paths:
             additionalProperties:
               type: string
             type: object
+        "503":
+          description: Artifact storage is unavailable
+          schema:
+            additionalProperties:
+              type: string
+            type: object
       summary: Describe an approved release
       tags:
       - SoftwareUpdate
@@ -1240,8 +1258,20 @@ paths:
           description: Update URL, empty when no release is active
           schema:
             $ref: '#/definitions/api.SoftwareUpdateVersionAnswer'
+        "400":
+          description: Update origin is unavailable
+          schema:
+            additionalProperties:
+              type: string
+            type: object
         "500":
           description: Update resolution failed
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "503":
+          description: Artifact storage is unavailable
           schema:
             additionalProperties:
               type: string
