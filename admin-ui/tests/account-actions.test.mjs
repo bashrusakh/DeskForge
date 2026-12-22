@@ -45,7 +45,7 @@ test('account management rejects self, missing identity and invalid IDs', () => 
 })
 
 test('account creation sends one valid password and omits UI-only fields', () => {
-  const account = { username: 'operator', group_id: 1, status: 1, is_admin: false }
+  const account = { username: 'operator', group_id: 1, status: 1, role: 'self-service' }
   const form = { ...account, password: 'some-password', confirmPassword: 'some-password', withoutLocalPassword: false }
   assert.deepEqual(buildCreateAccountPayload(form), { ...account, password: 'some-password' })
   assert.equal(buildCreateAccountPayload({ ...form, confirmPassword: 'different' }), null)

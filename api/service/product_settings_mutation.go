@@ -100,7 +100,7 @@ func (s *ProductSettings) authorizeChange(tx *gorm.DB, userID uint, token string
 		}
 		return nil, err
 	}
-	if account.Status != model.COMMON_STATUS_ENABLE || account.IsAdmin == nil || !*account.IsAdmin ||
+	if account.Status != model.COMMON_STATUS_ENABLE || !account.Role.IsAdmin() ||
 		(s.active.App.RequireAdminMFA && account.MFASecret == "") {
 		return nil, ErrProductSettingDenied
 	}

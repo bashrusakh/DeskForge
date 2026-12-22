@@ -93,8 +93,8 @@ func TestDeviceTokenAdminRoutes(t *testing.T) {
 	}
 	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
 
-	adminUser := &model.User{Username: "admin", Status: model.COMMON_STATUS_ENABLE, IsAdmin: boolPointer(true)}
-	ordinary := &model.User{Username: "ordinary", Status: model.COMMON_STATUS_ENABLE, IsAdmin: boolPointer(false)}
+	adminUser := &model.User{Username: "admin", Status: model.COMMON_STATUS_ENABLE, Role: model.RoleAdmin}
+	ordinary := &model.User{Username: "ordinary", Status: model.COMMON_STATUS_ENABLE, Role: model.RoleSelfService}
 	for _, user := range []*model.User{adminUser, ordinary} {
 		if err := db.Create(user).Error; err != nil {
 			t.Fatalf("create user: %v", err)
@@ -262,5 +262,3 @@ func TestDeviceTokenAdminRoutes(t *testing.T) {
 		}
 	}
 }
-
-func boolPointer(value bool) *bool { return &value }

@@ -25,10 +25,9 @@ func TestProductChangeRequiresCurrentAdminRecentSessionAndAtomicAudit(t *testing
 	s := NewProductSettings(db, baseline, func(string) string { return "" })
 	cfg := baseline
 	if err := s.Apply(&cfg); err != nil { t.Fatal(err) }
-	admin, ordinary := true, false
 	for _, user := range []*model.User{
-		{IdModel: model.IdModel{Id: 1}, Username: "admin", IsAdmin: &admin, Status: model.COMMON_STATUS_ENABLE},
-		{IdModel: model.IdModel{Id: 2}, Username: "ordinary", IsAdmin: &ordinary, Status: model.COMMON_STATUS_ENABLE},
+		{IdModel: model.IdModel{Id: 1}, Username: "admin", Role: model.RoleAdmin, Status: model.COMMON_STATUS_ENABLE},
+		{IdModel: model.IdModel{Id: 2}, Username: "ordinary", Role: model.RoleSelfService, Status: model.COMMON_STATUS_ENABLE},
 	} {
 		if err := db.Create(user).Error; err != nil { t.Fatal(err) }
 	}
@@ -71,6 +70,6 @@ func TestProductChangeRequiresCurrentAdminRecentSessionAndAtomicAudit(t *testing
 	if err := s.Change(1, "fresh", "192.0.2.1", "admin.title", nil, true); err != nil { t.Fatal(err) }
 	if err := s.Apply(&cfg); err != nil { t.Fatal(err) }
 	if cfg.Admin.Title != "Fallback" { t.Fatal("reset did not restore fallback") }
-	if err := db.Model(&model.User{}).Where("id = ?", 1).Update("is_admin", false).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.User{}).Where("id = ?", 1).Update("role", model.RoleSelfService).Error; err != nil { t.Fatal(err) }
 	if err := s.Change(1, "fresh", "192.0.2.1", "admin.title", json.RawMessage(`"Denied"`), false); !errors.Is(err, ErrProductSettingDenied) { t.Fatalf("demoted admin retained write access: %v", err) }
 }

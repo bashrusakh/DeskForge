@@ -6,6 +6,7 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 	"strconv"
 )
@@ -29,7 +30,10 @@ func (ct *Tag) Detail(c *gin.Context) {
 	iid, _ := strconv.Atoi(id)
 	t := service.AllService.TagService.InfoById(uint(iid))
 	u := service.AllService.UserService.CurUser(c)
-	if !service.AllService.UserService.IsAdmin(u) && t.UserId != u.Id {
+	// The console route guard owns access to the global tag directory. The
+	// owner check is only the personal-data fallback for self-service accounts
+	// in case that guard is ever widened.
+	if service.AllService.UserService.Role(u) == model.RoleSelfService && t.UserId != u.Id {
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
