@@ -149,9 +149,9 @@ test('native quality profiles use the same validated mapping for login and live 
   assert.match(methodBody(connection, 'getOptionMessage()'), /msg\.custom_fps = profile\.fps/);
   const live = methodBody(connection, 'setImageQuality(');
   assert.match(live, /setImageQuality\(value: string, persist = true\)/);
-  assert.match(live, /if \(persist\) \{\s*this\.setOption\("image-quality", value\);\s*\} else \{[\s\S]*?this\._imageQualityOverride = value;/);
+  assert.match(live, /if \(persist\) \{\s*this\.setOption\("image-quality", value\);\s*\} else \{[\s\S]*?this\.context\.imageQualityOverride = value;/);
   assert.match(live, /custom_fps: profile\.fps/);
-  assert.match(methodBody(connection, 'getImageQuality()'), /_imageQualityOverride \?\? this\.getOption\("image-quality"\)/);
+  assert.match(methodBody(connection, 'getImageQuality()'), /context\.imageQualityOverride \?\? this\.getOption\("image-quality"\)/);
 });
 
 test('topology updates use a separate event rather than repeating login', () => {

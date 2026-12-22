@@ -255,38 +255,62 @@ test('jittered one-second polls stay on the elapsed grid without skipped or dupl
     Array.from({ length: 60 }, (_, second) => second))
 })
 
-test('initial sample is serialized with polling and stops cleanly while transport stats are pending', async () => {
+test('pending transport stats do not serialize samples or stop and late results are discarded', async () => {
   const { recorder, clock, downloads, transportCalls, setTransport } = setup()
   let resolveFirst
   setTransport(() => new Promise(resolve => { resolveFirst = resolve }))
-  const firstStart = recorder.start('session')
+  await recorder.start('session')
   assert.equal(recorder.isActive, true)
+  assert.equal(transportCalls(), 1)
   clock.advance(1000)
   await recorder.poll()
-  assert.equal(transportCalls(), 1)
-  let firstDone = false
-  void firstStart.then(() => { firstDone = true })
-  await Promise.resolve()
-  assert.equal(firstDone, false)
-  resolveFirst(null)
-  await firstStart
-  assert.equal(recorder.stop('stopped').samples.length, 1)
+  assert.equal(transportCalls(), 1, 'a pending stats request is not duplicated')
+  const partial = recorder.stop('stopped')
+  assert.equal(partial.stopReason, 'stopped')
+  assert.equal(partial.samples.length, 2, 'initial and poll samples are captured while stats are pending')
+  assert.equal(partial.samples[0].transportStats, null)
+  assert.equal(partial.samples[1].transportStats, null)
   assert.equal(downloads.length, 1)
+  resolveFirst(null)
+  await Promise.resolve()
+  assert.equal(downloads[0].report.samples[0].transportStats, null)
 
   let resolveSecond
   setTransport(() => new Promise(resolve => { resolveSecond = resolve }))
-  const secondStart = recorder.start('session')
-  await recorder.poll()
+  await recorder.start('session')
   assert.equal(transportCalls(), 2)
-  const partial = recorder.stop('session-ended')
-  assert.equal(partial.stopReason, 'session-ended')
-  assert.equal(partial.samples.length, 0)
+  const secondPartial = recorder.stop('session-ended')
+  assert.equal(secondPartial.stopReason, 'session-ended')
+  assert.equal(secondPartial.samples.length, 1)
   assert.equal(downloads.length, 2)
   resolveSecond(null)
-  await secondStart
-  await recorder.poll()
+  await Promise.resolve()
+  assert.equal(downloads[1].report.samples[0].transportStats, null)
   assert.equal(recorder.isActive, false)
-  assert.equal(downloads.length, 2)
+})
+
+test('stale transport stats cannot attach to an old report or clear a newer run guard', async () => {
+  const { recorder, clock, downloads, transportCalls, setTransport } = setup()
+  const pending = []
+  setTransport(() => new Promise(resolve => pending.push(resolve)))
+  await recorder.start('session')
+  const first = recorder.stop('stopped')
+  await recorder.start('session')
+  assert.equal(transportCalls(), 2)
+  pending[0]({
+    candidatePair: null,
+    transport: null,
+    dataChannel: { messagesSent: 9, messagesReceived: 8, bytesSent: 7, bytesReceived: 6 },
+  })
+  await Promise.resolve()
+  assert.equal(first.samples[0].transportStats, null)
+  assert.equal(downloads[0].report.samples[0].transportStats, null)
+  clock.advance(1000)
+  await recorder.poll()
+  assert.equal(transportCalls(), 2, 'stale resolution does not clear the new run in-flight guard')
+  const second = recorder.stop('stopped')
+  assert.equal(second.samples.length, 2)
+  assert.equal(second.samples[1].transportStats, null)
 })
 
 test('manual stop downloads once and the last report stays downloadable', async () => {
@@ -316,9 +340,11 @@ test('transport stats are sampled when available and null when unavailable or fa
   const { recorder, downloads, setTransport } = setup()
   setTransport(async () => { throw new Error('closed') })
   await recorder.start('session')
+  await Promise.resolve()
   assert.equal(recorder.stop('stopped').samples[0].transportStats, null)
   setTransport(async () => null)
   await recorder.start('session')
+  await Promise.resolve()
   assert.equal(recorder.stop('stopped').samples[0].transportStats, null)
   const stats = {
     candidatePair: { rttMs: 12, availableOutgoingBitrateBps: 1000, localCandidateType: 'host', remoteCandidateType: 'srflx' },
@@ -327,8 +353,42 @@ test('transport stats are sampled when available and null when unavailable or fa
   }
   setTransport(async () => stats)
   await recorder.start('session')
+  await Promise.resolve()
   assert.deepEqual(recorder.stop('stopped').samples[0].transportStats, stats)
   assert.equal(downloads.length, 3)
+})
+
+test('slow transport stats attach only to their requesting sample and allow a later request', async () => {
+  const { recorder, clock, state, downloads, transportCalls, setTransport } = setup()
+  const pending = []
+  setTransport(() => new Promise(resolve => pending.push(resolve)))
+  await recorder.start('session')
+  assert.equal(transportCalls(), 1)
+  clock.advance(1000)
+  state.sample = sampleState({ codec: 'av1' })
+  await recorder.poll()
+  clock.advance(1000)
+  state.sample = sampleState({ codec: 'h264' })
+  await recorder.poll()
+  assert.equal(transportCalls(), 1, 'one in-flight stats request')
+  const stats = {
+    candidatePair: { rttMs: 5, availableOutgoingBitrateBps: null, localCandidateType: 'host', remoteCandidateType: 'host' },
+    transport: null,
+    dataChannel: null,
+  }
+  pending[0](stats)
+  await Promise.resolve()
+  clock.advance(1000)
+  await recorder.poll()
+  assert.equal(transportCalls(), 2, 'a settled request allows the next sample to request stats')
+  const report = recorder.stop('stopped')
+  assert.equal(report.samples.length, 4)
+  assert.deepEqual(report.samples[0].transportStats, stats)
+  assert.equal(report.samples[1].transportStats, null)
+  assert.equal(report.samples[2].transportStats, null)
+  assert.equal(report.samples[1].codec, 'av1')
+  assert.equal(report.samples[2].codec, 'h264')
+  assert.equal(downloads.length, 1)
 })
 
 test('profile sweep cycles every 20 s and restores the original profile on completion', async () => {
@@ -408,20 +468,51 @@ test('profile sweep restores the effective balanced default live when no profile
   assert.equal(downloads.length, 1)
 })
 
-test('never-settling transport stats still complete, restore and download on schedule', async () => {
-  for (const [mode, duration] of [['session', DIAGNOSTICS_SESSION_DURATION_MS], ['profile-sweep', 4 * DIAGNOSTICS_PROFILE_SLOT_MS]]) {
+test('never-settling transport stats still advance profiles, capture samples and complete', async () => {
+  for (const [mode, duration, expectedSamples] of [
+    ['session', DIAGNOSTICS_SESSION_DURATION_MS, 60],
+    ['profile-sweep', 4 * DIAGNOSTICS_PROFILE_SLOT_MS, 80],
+  ]) {
     const { recorder, clock, downloads, profileCalls, setTransport, transportCalls } = setup({ original: 'best' })
     setTransport(() => new Promise(() => {}))
-    void recorder.start(mode)
+    await recorder.start(mode)
     assert.equal(transportCalls(), 1)
-    clock.advance(duration)
+    assert.equal(recorder.isActive, true)
+    for (let second = 1; second < duration / 1000; second++) {
+      clock.advance(1000)
+      await recorder.poll()
+    }
+    assert.equal(recorder.isActive, true)
+    clock.advance(1000)
     await recorder.poll()
     assert.equal(recorder.isActive, false)
     assert.equal(downloads.length, 1)
-    assert.equal(downloads[0].report.stopReason, 'completed')
-    assert.equal(downloads[0].report.durationMs, duration)
-    if (mode === 'profile-sweep') assert.deepEqual(profileCalls, ['low', 'best'])
+    const report = downloads[0].report
+    assert.equal(report.stopReason, 'completed')
+    assert.equal(report.durationMs, duration)
+    assert.equal(report.samples.length, expectedSamples)
+    assert.equal(report.samples[0].tMs, 0)
+    assert.equal(report.samples.at(-1).tMs, duration - 1000)
+    assert.equal(transportCalls(), 1, 'one pending request for the whole run')
+    assert.equal(report.samples.every(sample => sample.transportStats === null), true)
     assert.equal(recorder.stop('stopped'), null)
+    if (mode === 'profile-sweep') {
+      assert.deepEqual(profileCalls, ['low', 'balanced', 'smooth', 'best', 'best'])
+      assert.equal(report.samples.find(sample => sample.tMs === 20000).imageQuality, 'balanced')
+      assert.equal(report.samples.find(sample => sample.tMs === 40000).imageQuality, 'smooth')
+      assert.equal(report.samples.find(sample => sample.tMs === 60000).imageQuality, 'best')
+      assert.deepEqual(
+        report.events.filter(event => event.type === 'profile-change' || event.type === 'profile-restore')
+          .map(event => [event.type, event.profile]),
+        [
+          ['profile-change', 'low'], ['profile-change', 'balanced'],
+          ['profile-change', 'smooth'], ['profile-change', 'best'],
+          ['profile-restore', 'best'],
+        ],
+      )
+    } else {
+      assert.deepEqual(profileCalls, [])
+    }
   }
 })
 

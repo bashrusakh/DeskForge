@@ -103,6 +103,8 @@ export class RemoteSession {
     const store = useSessionStore()
     const guestSettings = store.guest ? { ...store.settings } : undefined
     reconnectSession(store, guestSettings ? () => guestSettings : readPeerSettings, () => void cycle.reconnect())
+    const live = cycle.connection?.getImageQuality()
+    if (typeof live === 'string' && live) store.setSetting('image-quality', live)
   }
 
   refresh(): void {

@@ -232,7 +232,7 @@ export class DiagnosticsRecorder {
   private lastVisibility: string | null = null
   private lastMsgbox = ''
   private hasSample = false
-  private busy = false
+  private statsPending = false
   private run = 0
   private lastReport: DiagnosticsReport | null = null
 
@@ -266,10 +266,9 @@ export class DiagnosticsRecorder {
     const environment = this.deps.capture.environment()
     const session = this.deps.capture.session()
     this.run++
-    const run = this.run
     this.mode = mode
     this.active = true
-    this.busy = false
+    this.statsPending = false
     this.startedMonotonic = now
     this.startedAt = startedAt
     this.durationMs = mode === 'profile-sweep'
@@ -294,7 +293,7 @@ export class DiagnosticsRecorder {
       this.originalProfile = isQualityProfile(current) ? current : 'balanced'
       this.applyProfile(0)
     }
-    await this.captureExclusive(run)
+    this.captureSample()
   }
 
   async poll(): Promise<void> {
@@ -304,12 +303,11 @@ export class DiagnosticsRecorder {
       this.stop('completed')
       return
     }
-    if (this.busy) return
     if (this.mode === 'profile-sweep') this.updateProfile(elapsed)
     if (elapsed + SAMPLE_TOLERANCE_MS < this.nextSampleAt) return
     const grid = Math.max(elapsed, this.nextSampleAt)
     this.nextSampleAt = (Math.floor(grid / DIAGNOSTICS_SAMPLE_INTERVAL_MS) + 1) * DIAGNOSTICS_SAMPLE_INTERVAL_MS
-    await this.captureExclusive(this.run)
+    this.captureSample()
   }
 
   notifyVisibilityChange(): void {
@@ -354,7 +352,7 @@ export class DiagnosticsRecorder {
       events: this.events.slice(),
     }
     this.active = false
-    this.busy = false
+    this.statsPending = false
     this.mode = null
     this.activeProfile = null
     this.profileIndex = -1
@@ -420,16 +418,7 @@ export class DiagnosticsRecorder {
     }
   }
 
-  private async captureExclusive(run: number): Promise<void> {
-    this.busy = true
-    try {
-      await this.captureSample()
-    } finally {
-      if (this.run === run) this.busy = false
-    }
-  }
-
-  private async captureSample(): Promise<void> {
+  private captureSample(): void {
     if (!this.active) return
     const run = this.run
     const tMs = this.tMs()
@@ -466,18 +455,33 @@ export class DiagnosticsRecorder {
       msgbox: sanitizeNotice(state.msgbox),
       transportStats: null,
     }
+    this.samples.push(sample)
     // Observe state at capture time so async transport stats cannot reorder
     // later visibility events behind an older sample.
     this.observe(sample, tMs, at)
-    let transportStats: TransportStats | null = null
+    this.requestTransportStats(sample, run)
+  }
+
+  private requestTransportStats(sample: DiagnosticsSample, run: number): void {
+    if (this.statsPending) return
+    this.statsPending = true
+    let request: Promise<TransportStats | null>
     try {
-      transportStats = await this.deps.transportStats()
+      request = Promise.resolve(this.deps.transportStats())
     } catch {
-      transportStats = null
+      request = Promise.resolve(null)
     }
-    if (!this.active || this.run !== run) return
-    sample.transportStats = transportStats
-    this.samples.push(sample)
+    void request.then(
+      (stats) => {
+        if (!this.active || this.run !== run) return
+        sample.transportStats = stats ?? null
+        this.statsPending = false
+      },
+      () => {
+        if (!this.active || this.run !== run) return
+        this.statsPending = false
+      },
+    )
   }
 
   private observe(sample: DiagnosticsSample, tMs: number, at: string): void {

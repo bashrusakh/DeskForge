@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import * as message from '../../api/resources/web/js/src/message.ts'
 import { Connection, makeContext, removeConnectionBundle } from './connection-test-fixtures.mjs'
 
 test.after(removeConnectionBundle)
@@ -61,6 +62,47 @@ test('transient image-quality changes never touch peer options even after anothe
   connection.setImageQuality('best', false)
   assert.equal(connection.getImageQuality(), 'best')
   assert.equal(JSON.parse(storage.getItem('peers')).peer['image-quality'], 'best')
+})
+
+test('a fresh retry attempt resolves and sends the session-scoped live override without persisting', () => {
+  const options = { 'image-quality': 'best' }
+  const { connection: first, context, storage } = setup({
+    peers: { peer: { ...options } },
+    options: { ...options },
+  })
+  const before = storage.getItem('peers')
+  first.setImageQuality('low', false)
+  assert.equal(context.imageQualityOverride, 'low')
+  first.close()
+  assert.equal(context.imageQualityOverride, 'low', 'closing an attempt keeps the session override')
+  assert.equal(storage.getItem('peers'), before)
+
+  const sent = []
+  const second = new Connection(context)
+  second._ws = { next: async () => ({}), sendMessage: msg => sent.push(msg), close() {} }
+  assert.equal(second.getImageQuality(), 'low')
+  const option = second.getOptionMessage()
+  assert.ok(option)
+  assert.equal(option.image_quality, message.ImageQuality.Low)
+  assert.equal(option.custom_fps, 15)
+  second._hash = { salt: 'salt', challenge: 'challenge' }
+  context.password = Uint8Array.of(1)
+  second.login()
+  const loginOption = sent.at(-1).login_request.option
+  assert.equal(loginOption.image_quality, message.ImageQuality.Low)
+  assert.equal(loginOption.custom_fps, 15)
+
+  second.setImageQuality('best', false)
+  assert.equal(second.getImageQuality(), 'best')
+  assert.equal(context.options['image-quality'], 'best')
+  assert.equal(storage.getItem('peers'), before)
+  assert.equal(sent.at(-1).misc.option.custom_fps, 30)
+
+  second.setImageQuality('smooth')
+  assert.equal(context.imageQualityOverride, undefined)
+  assert.equal(second.getImageQuality(), 'smooth')
+  assert.equal(context.options['image-quality'], 'smooth')
+  assert.equal(JSON.parse(storage.getItem('peers')).peer['image-quality'], 'smooth')
 })
 
 test('persistent selection clears a transient override and restores balanced live-only', () => {

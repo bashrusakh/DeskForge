@@ -81,7 +81,9 @@ function capturePeer(peer: PeerInfo | null): DiagnosticsPeerSummary | null {
   }
 }
 
-function currentImageQuality(store: SessionStore): string {
+export function currentImageQuality(store: SessionStore): string {
+  const live = remoteSession.getImageQuality()
+  if (typeof live === 'string' && live) return live
   const value = store.settings['image-quality']
   return typeof value === 'string' && value ? value : 'balanced'
 }

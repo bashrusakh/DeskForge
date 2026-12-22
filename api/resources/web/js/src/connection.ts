@@ -78,6 +78,8 @@ export interface ConnectionContext {
   guest?: Omit<SharedPeer, "credential">;
   // Share credential consumed by the first hash challenge of the cycle.
   pendingShareCredential?: ShareCredential;
+  // Live-only image-quality override shared by retry attempts, never persisted.
+  imageQualityOverride?: string;
   // Authentication floor: set once a leg authenticated, never lowered.
   secure: boolean;
   // A PeerInfo was delivered in this cycle, so the session was established.
@@ -123,7 +125,6 @@ export default class Connection {
   _decoderGeneration: number;
   private _presentationSource = "";
   private _presentationRevision = 0;
-  private _imageQualityOverride: string | undefined;
   _lastRefreshMs: number;
   _videoTestSpeed: number[];
   private _quality = new QualityMonitor();
@@ -927,7 +928,6 @@ export default class Connection {
     this._quality = new QualityMonitor();
     this._presentationSource = "";
     this._presentationRevision++;
-    this._imageQualityOverride = undefined;
     this.context.sink.resetFrames?.();
     this.context.sink.takePresentedFrames?.();
     this._attempt++;
@@ -1263,7 +1263,7 @@ export default class Connection {
   }
 
   setOption(name: string, value: any) {
-    if (name === "image-quality") this._imageQualityOverride = undefined;
+    if (name === "image-quality") this.context.imageQualityOverride = undefined;
     if (value == undefined) {
       delete this.context.options[name];
     } else {
@@ -1431,7 +1431,7 @@ export default class Connection {
   }
 
   getImageQuality() {
-    return this._imageQualityOverride ?? this.getOption("image-quality");
+    return this.context.imageQualityOverride ?? this.getOption("image-quality");
   }
 
   getImageQualityEnum(
@@ -1459,7 +1459,7 @@ export default class Connection {
       this.setOption("image-quality", value);
     } else {
       // Live-only override: never mutates context.options or localStorage.
-      this._imageQualityOverride = value;
+      this.context.imageQualityOverride = value;
     }
     const option = message.OptionMessage.fromPartial({
       image_quality,

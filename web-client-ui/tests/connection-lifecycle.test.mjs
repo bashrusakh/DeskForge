@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { rolldown } from 'rolldown'
 import { challengeResponse, credentialHash } from '../../api/resources/web/js/src/password.ts'
+import { ImageQuality } from '../../api/resources/web/js/src/message.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'connection-lifecycle-'))
 const outfile = join(dir, 'connection.mjs')
@@ -394,6 +395,30 @@ test('an unsaved password survives a retry: no new prompt and the same challenge
   second.c.close()
 })
 
+test('a retry attempt over the same context resolves and sends the live-only override', async () => {
+  const { context } = makeContext({ options: { 'image-quality': 'best' } })
+  const first = new Connection(context)
+  first.setImageQuality('low', false)
+  first.close()
+  assert.equal(context.imageQualityOverride, 'low')
+  const { c, ws } = await hashAttempt(context, { salt: 'salt', challenge: 'challenge' })
+  assert.equal(c.getImageQuality(), 'low')
+  const option = c.getOptionMessage()
+  assert.equal(option.image_quality, ImageQuality.Low)
+  assert.equal(option.custom_fps, 15)
+  const login = ws.sent.filter(m => m.login_request).at(-1).login_request
+  assert.equal(login.option.image_quality, ImageQuality.Low)
+  assert.equal(login.option.custom_fps, 15)
+  c.setImageQuality('best', false)
+  assert.equal(c.getImageQuality(), 'best')
+  assert.equal(context.options['image-quality'], 'best')
+  assert.equal(context.imageQualityOverride, 'best')
+  c.setImageQuality('smooth')
+  assert.equal(context.imageQualityOverride, undefined)
+  assert.equal(c.getImageQuality(), 'smooth')
+  c.close()
+})
+
 test('a guest credential survives until the first hash, is consumed, and guest options stay in memory', async (t) => {
   const persisted = []
   const originalSet = globalThis.localStorage.setItem
@@ -445,7 +470,7 @@ test('Connection keeps only attempt-scoped state; session state lives on the con
     '_capabilitiesCurrent', '_deadCodecs', '_usedCodecs', '_warnedCodecs',
     '_supportedDecoding', '_loginSent', '_webcodecsFailureLogged',
     '_decodePathLogged', '_ogvAwaitingKey', '_decoderGeneration',
-    '_presentationSource', '_presentationRevision', '_imageQualityOverride',
+    '_presentationSource', '_presentationRevision',
     '_lastRefreshMs', '_videoTestSpeed', '_quality', '_closed', '_attempt',
     '_started', 'sessionAttempt', 'cancelRace', 'offerPeer',
   ])
@@ -464,7 +489,7 @@ test('Connection keeps only attempt-scoped state; session state lives on the con
     .map(match => match[1])
   assert.deepEqual(
     SESSION_FIELDS.slice().sort(),
-    ['established', 'guest', 'id', 'options', 'password', 'pendingShareCredential', 'secure', 'sink'],
+    ['established', 'guest', 'id', 'imageQualityOverride', 'options', 'password', 'pendingShareCredential', 'secure', 'sink'],
     'ConnectionContext is the transfer contract between attempts: update it deliberately when a field is added, renamed or removed',
   )
 

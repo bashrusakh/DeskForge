@@ -184,11 +184,12 @@ The Settings drawer has a Diagnostics section that downloads one JSON report
 locally; nothing is uploaded. **Record 60 s** captures a live session, and
 **Test quality profiles (4 × 20 s)** cycles the existing profiles
 `low → balanced → smooth → best` every 20 s through a live-only
-`remoteSession.setImageQuality(profile, false)` path. The sweep sends the same
-RustDesk `OptionMessage` profile changes without modifying persisted peer
-options or browser storage, even when another option is toggled during the
-sweep. It records the active profile, restores the user's original live profile
-on completion, early stop or session leave where the session is still
+`remoteSession.setImageQuality(profile, false)` path. The live-only override is
+session-scoped, so retry attempts resolve and send it without modifying
+persisted peer options or browser storage, even when another option is toggled
+during the sweep. The sweep sends the same RustDesk `OptionMessage` profile
+changes. It records the active profile, restores the user's original live
+profile on completion, early stop or session leave where the session is still
 available, and restores the effective default `balanced` live-only when no
 profile was stored. Normal UI profile selection remains persistent. While
 either mode runs, **Stop & download** ends it early; completion, early stop and
@@ -225,10 +226,14 @@ never exported. Direct WebRTC samples include selected candidate-pair RTT (ms),
 available outgoing bitrate, candidate types, transport byte/packet counters
 and data-channel message/byte counters when the browser exposes them;
 unsupported, missing or closed stats and WSS relay sessions record `null`.
-Stats are queried only while recording, and a non-settling stats query never
-blocks scheduled completion and download. Candidate IP addresses, passwords,
-access tokens, share credentials, OS passwords, peer IDs, usernames, hostnames
-and raw `localStorage` data are never exported.
+Per-second samples and profile slots are captured synchronously: a slow or
+non-settling stats query never delays samples or profile transitions. At most
+one stats request is in flight per run, and its result is attached only to the
+requesting sample while that run is active; late results after stop or a new
+run are discarded. A non-settling stats query never blocks scheduled completion
+and download. Candidate IP addresses, passwords, access tokens, share
+credentials, OS passwords, peer IDs, usernames, hostnames and raw `localStorage`
+data are never exported.
 
 ## Internationalization
 
