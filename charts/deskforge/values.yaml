@@ -1,0 +1,286 @@
+# Default values for the DeskForge Helm chart.
+#
+# DeskForge is one container: hbbs (ID/rendezvous), hbbr (relay), the Go API and
+# the admin UI run under s6 in the same Pod. The API talks to hbbs/hbbr over
+# loopback, so a single Pod with a single container is the only supported
+# topology. The chart intentionally exposes no replica count or autoscaling.
+
+# -- Override the chart name used in resource names.
+nameOverride: ""
+# -- Override the release-derived resource name.
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/bashrusakh/deskforge
+  # -- Image tag. Defaults to Chart.appVersion when empty.
+  tag: ""
+  # -- Image digest (for example sha256:...). Takes precedence over tag when set.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  # -- ServiceAccount name. Defaults to the full release name when create is true.
+  name: ""
+  annotations: {}
+  # The application never calls the Kubernetes API.
+  automountServiceAccountToken: false
+
+tls:
+  # -- TLS termination mode:
+  # `ingress`: HTTP/WS behind an Ingress; DESKFORGE_DOMAIN stays unset.
+  # `builtin`: the API terminates TLS with ACME on ports 80/443; the Ingress is disabled.
+  mode: ingress
+  # -- Bare public DNS hostname. Required for `builtin` mode; rejected in `ingress` mode.
+  domain: ""
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  #  - host: desk.example.org
+  #    paths:
+  #      - path: /
+  #        pathType: Prefix
+  # Ingress TLS configuration, for example:
+  # tls:
+  #  - secretName: deskforge-tls
+  #    hosts:
+  #      - desk.example.org
+  tls: []
+
+# Public endpoints announced to native clients and used by the API.
+# ID/relay endpoints are NEVER derived from the Ingress host or tls.domain:
+# those names serve HTTP/WS, while native clients need TCP/UDP on the native
+# Service. Set endpoints.* or native.service.externalAddress for external
+# clients. With the default ClusterIP native Service the chart announces the
+# in-cluster Service DNS name instead of the API's shipped 192.168.1.66 default.
+# The API origin may be derived from the HTTP host.
+endpoints:
+  # -- ID/rendezvous server, `host` or `host:port` (default port 21116).
+  # Required when the native Service is LoadBalancer/NodePort.
+  idServer: ""
+  # -- Relay server, `host` or `host:port` (default port 21117).
+  # Required when the native Service is LoadBalancer/NodePort.
+  relayServer: ""
+  # -- Public API origin, for example https://desk.example.org.
+  # Derived from the Ingress host or tls.domain when empty; otherwise the
+  # in-cluster API Service URL is announced.
+  apiServer: ""
+  # -- Public API origin used in download links. Defaults to apiServer.
+  publicApiServer: ""
+
+api:
+  # -- Enable the same-origin WebSocket gateway (/ws/id, /ws/relay).
+  # Built-in TLS forces the gateway on; setting false with tls.mode=builtin
+  # is rejected.
+  wsProxy: true
+  # -- Trusted reverse-proxy IPs/CIDRs for X-Forwarded-For handling
+  # (RUSTDESK_API_GIN_TRUST_PROXY). Unset trusts no proxy.
+  trustedProxies: ""
+  # -- Require TOTP for administrators (RUSTDESK_API_APP_REQUIRE_ADMIN_MFA).
+  # Matches the fresh-install default of install.sh/.env.example; set false to
+  # allow voluntary enrollment.
+  requireAdminMfa: true
+  # -- API log file inside the /app/data volume.
+  loggerPath: /app/data/log/api.log
+  service:
+    # -- Service type. Empty selects ClusterIP for `ingress` mode and
+    # LoadBalancer for `builtin` mode.
+    type: ""
+    annotations: {}
+    labels: {}
+    loadBalancerIP: ""
+    externalTrafficPolicy: ""
+    nodePorts:
+      # ingress mode: 21114
+      api: ""
+      # builtin mode: 80/443
+      http: ""
+      https: ""
+
+native:
+  # -- Trusted proxies for the native ID/relay servers (TRUSTED_PROXIES).
+  # The bundled WebSocket gateway connects from loopback, hence the default.
+  trustedProxies: 127.0.0.1
+  service:
+    # -- Native client traffic (TCP/UDP) cannot go through an Ingress.
+    # ClusterIP is local-only: the chart announces the Service DNS name.
+    # Use LoadBalancer/NodePort for external clients and set endpoints.* or
+    # externalAddress.
+    type: ClusterIP
+    annotations: {}
+    labels: {}
+    loadBalancerIP: ""
+    # -- Address (IP or DNS name, no port) announced to native clients when
+    # endpoints.* are empty. Defaults to loadBalancerIP for type LoadBalancer.
+    # Required for NodePort (a node address), where the announced port is the
+    # configured nodePort.
+    externalAddress: ""
+    externalTrafficPolicy: ""
+    # -- Publish the direct WebSocket ports 21118/21119 as well. In NodePort
+    # mode their nodePorts are derived as id + 2 and relay + 2.
+    websocketPorts: false
+    nodePorts:
+      # In NodePort mode `id` is required; `nat` defaults to id - 1 and
+      # `idUdp` defaults to id (hbbs port model). Explicit contradictory
+      # values are rejected.
+      nat: ""
+      id: ""
+      idUdp: ""
+      relay: ""
+      # With websocketPorts enabled, NodePort mode derives
+      # wsId = id + 2 and wsRelay = relay + 2; contradictory values are rejected.
+      wsId: ""
+      wsRelay: ""
+
+database:
+  # -- sqlite, mysql or postgresql.
+  type: sqlite
+  # External engines read their credentials from an existing Secret.
+  mysql:
+    # -- MySQL address, host:port. Required when type is mysql.
+    addr: ""
+    dbname: ""
+    tls: "false"
+    # -- Existing Secret with the MySQL username/password.
+    existingSecret: ""
+    usernameKey: mysql-username
+    passwordKey: mysql-password
+  postgresql:
+    # -- PostgreSQL host. Required when type is postgresql.
+    host: ""
+    port: "5432"
+    dbname: "postgres"
+    sslmode: "disable"
+    # -- Session time zone for PostgreSQL connections
+    # (RUSTDESK_API_POSTGRESQL_TIME_ZONE). UTC avoids inheriting the API
+    # config's Asia/Shanghai default.
+    timeZone: "UTC"
+    # -- Existing Secret with the PostgreSQL username/password.
+    existingSecret: ""
+    usernameKey: postgresql-username
+    passwordKey: postgresql-password
+
+secrets:
+  # -- Existing Secret holding the application keys. This is the documented
+  # default: create it before installing. See docs/HELM.md.
+  existingSecret: deskforge-secrets
+  jwtKeyKey: jwt-key
+  encryptionKeyKey: encryption-key
+  # -- Generate the keys once with lookup when existingSecret is empty.
+  # Unsafe for `helm template`/GitOps workflows; see docs/HELM.md.
+  generate: false
+
+persistence:
+  # /data: native keypair and ID/relay state.
+  data:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 5Gi
+    annotations: {}
+  # /app/data: API database (SQLite), logs and ACME certificates.
+  api:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 5Gi
+    annotations: {}
+  # /app/resources/public/upload: uploaded assets.
+  uploads:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 5Gi
+    annotations: {}
+  # /rdgen-data: Client Builder output. The API hardcodes this path.
+  rdgen:
+    enabled: false
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 20Gi
+    annotations: {}
+
+# -- Extra environment variables as a name/value map.
+env: {}
+# -- Extra environment entries (full Kubernetes env objects, including valueFrom).
+extraEnv: []
+# -- Extra envFrom sources.
+extraEnvFrom: []
+
+podAnnotations: {}
+podLabels: {}
+# -- Pod security context. The image runs s6 as root, so runAsNonRoot is not set.
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+securityContext: {}
+# -- Container resources. Limits are left unset: the relay is traffic-bound.
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+# -- Must be at least 40. The bundled managed API drains for up to 10s
+# (api/http/managed.go; the standalone HTTP server uses 30s in api/http/run.go)
+# and s6 still has to stop hbbs/hbbr, so 40s matches the Docker deployment.
+terminationGracePeriodSeconds: 40
+
+probes:
+  # In builtin TLS mode the startup probe is a TCP check on 443 (the listener),
+  # while readiness completes an HTTPS handshake with the configured SNI and
+  # only passes once ACME issuance works.
+  startup:
+    enabled: true
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 60
+  readiness:
+    enabled: true
+    periodSeconds: 10
+    timeoutSeconds: 10
+    failureThreshold: 3
+  liveness:
+    enabled: true
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+    exec:
+      # -- Run the image healthcheck (API + native listeners) as the liveness probe.
+      # When disabled, liveness probes only the API like readiness.
+      enabled: true
+      command:
+        - /usr/bin/healthcheck.sh
+
+tests:
+  enabled: true
+  image:
+    repository: curlimages/curl
+    # -- The smoke-test image must stay pinned by digest.
+    tag: "8.24.0"
+    digest: "sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c"
+    pullPolicy: IfNotPresent
+  # -- The curl image runs as UID 100; a numeric runAsUser lets the kubelet
+  # verify runAsNonRoot.
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL

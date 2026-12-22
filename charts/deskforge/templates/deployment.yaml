@@ -1,0 +1,311 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "deskforge.fullname" . }}
+  labels:
+    {{- include "deskforge.labels" . | nindent 4 }}
+spec:
+  # DeskForge runs hbbs, hbbr and the API in one container that shares a
+  # loopback namespace. Commercial mode supports one API process, so there is
+  # deliberately no replica count value and no autoscaler.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "deskforge.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "deskforge.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "deskforge.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      containers:
+        - name: deskforge
+          image: {{ include "deskforge.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: api
+              containerPort: 21114
+              protocol: TCP
+            - name: http
+              containerPort: 80
+              protocol: TCP
+            - name: https
+              containerPort: 443
+              protocol: TCP
+            - name: nat
+              containerPort: 21115
+              protocol: TCP
+            - name: id
+              containerPort: 21116
+              protocol: TCP
+            - name: id-udp
+              containerPort: 21116
+              protocol: UDP
+            - name: relay
+              containerPort: 21117
+              protocol: TCP
+            - name: ws-id
+              containerPort: 21118
+              protocol: TCP
+            - name: ws-relay
+              containerPort: 21119
+              protocol: TCP
+          env:
+            - name: RUSTDESK_API_RUSTDESK_KEY_FILE
+              value: /data/id_ed25519.pub
+            {{- with .Values.api.loggerPath }}
+            - name: RUSTDESK_API_LOGGER_PATH
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if eq .Values.tls.mode "builtin" }}
+            - name: DESKFORGE_DOMAIN
+              value: {{ .Values.tls.domain | quote }}
+            {{- end }}
+            {{- if .Values.api.wsProxy }}
+            - name: DESKFORGE_WS_PROXY
+              value: "1"
+            {{- end }}
+            - name: RUSTDESK_API_APP_REQUIRE_ADMIN_MFA
+              value: {{ .Values.api.requireAdminMfa | quote }}
+            {{- with (include "deskforge.idServer" .) }}
+            - name: RUSTDESK_API_RUSTDESK_ID_SERVER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- /*
+            Always set, even empty: hbbs reads the file directly and an empty
+            value disables relay advertisement instead of leaking the image's
+            RELAY=relay.example.com placeholder.
+            */}}
+            - name: RELAY
+              value: {{ include "deskforge.relayServer" . | quote }}
+            {{- with (include "deskforge.relayServer" .) }}
+            - name: RUSTDESK_API_RUSTDESK_RELAY_SERVER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with (include "deskforge.apiServer" .) }}
+            - name: RUSTDESK_API_RUSTDESK_API_SERVER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with (include "deskforge.publicApiServer" .) }}
+            - name: RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.api.trustedProxies }}
+            - name: RUSTDESK_API_GIN_TRUST_PROXY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.native.trustedProxies }}
+            - name: TRUSTED_PROXIES
+              value: {{ . | quote }}
+            {{- end }}
+            - name: RUSTDESK_API_GORM_TYPE
+              value: {{ .Values.database.type | quote }}
+            {{- if eq .Values.database.type "mysql" }}
+            - name: RUSTDESK_API_MYSQL_ADDR
+              value: {{ .Values.database.mysql.addr | quote }}
+            - name: RUSTDESK_API_MYSQL_DBNAME
+              value: {{ .Values.database.mysql.dbname | quote }}
+            - name: RUSTDESK_API_MYSQL_TLS
+              value: {{ .Values.database.mysql.tls | quote }}
+            - name: RUSTDESK_API_MYSQL_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.mysql.existingSecret }}
+                  key: {{ .Values.database.mysql.usernameKey | quote }}
+            - name: RUSTDESK_API_MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.mysql.existingSecret }}
+                  key: {{ .Values.database.mysql.passwordKey | quote }}
+            {{- else if eq .Values.database.type "postgresql" }}
+            - name: RUSTDESK_API_POSTGRESQL_HOST
+              value: {{ .Values.database.postgresql.host | quote }}
+            - name: RUSTDESK_API_POSTGRESQL_PORT
+              value: {{ .Values.database.postgresql.port | quote }}
+            - name: RUSTDESK_API_POSTGRESQL_DBNAME
+              value: {{ .Values.database.postgresql.dbname | quote }}
+            - name: RUSTDESK_API_POSTGRESQL_SSLMODE
+              value: {{ .Values.database.postgresql.sslmode | quote }}
+            {{- with .Values.database.postgresql.timeZone }}
+            - name: RUSTDESK_API_POSTGRESQL_TIME_ZONE
+              value: {{ . | quote }}
+            {{- end }}
+            - name: RUSTDESK_API_POSTGRESQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.postgresql.existingSecret }}
+                  key: {{ .Values.database.postgresql.usernameKey | quote }}
+            - name: RUSTDESK_API_POSTGRESQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.postgresql.existingSecret }}
+                  key: {{ .Values.database.postgresql.passwordKey | quote }}
+            {{- end }}
+            - name: RUSTDESK_API_JWT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "deskforge.secretName" . }}
+                  key: {{ .Values.secrets.jwtKeyKey | quote }}
+            - name: SECRET_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "deskforge.secretName" . }}
+                  key: {{ .Values.secrets.encryptionKeyKey | quote }}
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if .Values.probes.startup.enabled }}
+          startupProbe:
+            {{- if eq .Values.tls.mode "builtin" }}
+            tcpSocket:
+              port: https
+            {{- else }}
+            httpGet:
+              path: /api/version
+              port: api
+            {{- end }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          {{- end }}
+          {{- if .Values.probes.readiness.enabled }}
+          readinessProbe:
+            {{- if eq .Values.tls.mode "builtin" }}
+            # Prove an HTTPS handshake with the configured SNI instead of a bare
+            # TCP accept. This stays unready until ACME issuance succeeds.
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - >-
+                  curl -fsSk --connect-to {{ .Values.tls.domain }}:443:127.0.0.1:443
+                  https://{{ .Values.tls.domain }}/api/version >/dev/null
+            {{- else }}
+            httpGet:
+              path: /api/version
+              port: api
+            {{- end }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          {{- end }}
+          {{- if .Values.probes.liveness.enabled }}
+          livenessProbe:
+            {{- if .Values.probes.liveness.exec.enabled }}
+            exec:
+              command:
+                {{- toYaml .Values.probes.liveness.exec.command | nindent 16 }}
+            {{- else if eq .Values.tls.mode "builtin" }}
+            tcpSocket:
+              port: https
+            {{- else }}
+            httpGet:
+              path: /api/version
+              port: api
+            {{- end }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: api-data
+              mountPath: /app/data
+            - name: uploads
+              mountPath: /app/resources/public/upload
+            {{- if .Values.persistence.rdgen.enabled }}
+            - name: rdgen
+              mountPath: /rdgen-data
+            {{- end }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.data.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.data.existingClaim }}
+          {{- else if .Values.persistence.data.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "deskforge.fullname" . }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: api-data
+          {{- if .Values.persistence.api.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.api.existingClaim }}
+          {{- else if .Values.persistence.api.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "deskforge.fullname" . }}-api
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: uploads
+          {{- if .Values.persistence.uploads.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.uploads.existingClaim }}
+          {{- else if .Values.persistence.uploads.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "deskforge.fullname" . }}-uploads
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if .Values.persistence.rdgen.enabled }}
+        - name: rdgen
+          {{- if .Values.persistence.rdgen.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.rdgen.existingClaim }}
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ include "deskforge.fullname" . }}-rdgen
+          {{- end }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
