@@ -74,10 +74,10 @@ func (s *SoftwareReleaseService) LatestForChannel(ctx context.Context, channel, 
 	for i := range rows {
 		release, err := s.ActiveFor(ctx, normalizedChannel, rows[i].Platform)
 		if err != nil {
-			if IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorUnavailable) {
-				return nil, err
+			if IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorInvalid) {
+				continue // explicit stale snapshot is not advertised
 			}
-			continue // stale snapshots are not advertised
+			return nil, err
 		}
 		if best == nil {
 			best = release
@@ -117,10 +117,10 @@ func (s *SoftwareReleaseService) ReleaseForVersion(ctx context.Context, channel,
 	for i := range rows {
 		release, err := s.ActiveFor(ctx, normalizedChannel, rows[i].Platform)
 		if err != nil {
-			if IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorUnavailable) {
-				return nil, err
+			if IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorInvalid) {
+				continue // explicit stale snapshot is not advertised
 			}
-			continue
+			return nil, err
 		}
 		active = append(active, release)
 	}
@@ -183,8 +183,7 @@ func SoftwareUpdateTagFor(ctx context.Context, releases []*model.SoftwareRelease
 				public.BrowserDownloadURL = softwareUpdateDownloadURL(release.Channel, release.Platform, asset.Name)
 			default:
 				// Never generalize the custom_.txt exception: every other
-				// private entry stays unavailable.
-				public.Size = asset.Size
+				// private entry stays unavailable, including its raw size.
 			}
 			view.Assets = append(view.Assets, public)
 		}

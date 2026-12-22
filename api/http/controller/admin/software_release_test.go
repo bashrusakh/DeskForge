@@ -138,7 +138,7 @@ func TestSoftwareReleaseAdminLifecycleIsRedacted(t *testing.T) {
 	}
 	if approvalEnvelope.Code != 0 || approvalEnvelope.Data.Release.BuildId != build.Id ||
 		approvalEnvelope.Data.Release.Channel != "channelstable0001" ||
-		approvalEnvelope.Data.Release.UpdateUrl != "/api/software/releases/latest?channel=channelstable0001" ||
+		approvalEnvelope.Data.Release.UpdateUrl != "/api/software/releases/latest?channel=channelstable0001&platform=windows" ||
 		approvalEnvelope.Data.Release.State != model.SoftwareReleaseStateActive {
 		t.Fatalf("approve response = %s", approve.Body.String())
 	}

@@ -903,6 +903,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/custom_build/release/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a software release
+         * @description Admin-only approval of a completed custom build for an update channel. The build must be done with a committed publication marker matching its published digest. The channel is an opaque capability: empty allocates a 32-character random key, a provided key must be an existing channel or a valid deliberately chosen token. Re-approving an active channel requires replace, and a different client template requires revoking first. The response carries the safe release view (channel key and relative update URL) and a non-secret settings diff.
+         */
+        post: operations["AdminCustomBuildReleaseApprove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/custom_build/release/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a software release
+         * @description Admin-only revocation of the approved release for one (channel, platform). The release stops being advertised immediately; repeating the revocation of an already revoked release returns the stored revoked view.
+         */
+        post: operations["AdminCustomBuildReleaseRevoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/custom_build/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List approved software releases
+         * @description Admin-only list of the administrator-approved client releases per update channel and platform. Each row carries the opaque channel capability and its relative update URL; the safe view never includes custom_json, secrets, download keys or store paths.
+         */
+        get: operations["AdminCustomBuildReleases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/custom_build/versions": {
         parameters: {
             query?: never;
@@ -3573,6 +3633,16 @@ export interface components {
         "admin.SimpleDataQuery": {
             ids?: string[];
         };
+        "admin.SoftwareReleaseApproveForm": {
+            build_id: number;
+            channel?: string;
+            replace?: boolean;
+        };
+        "admin.SoftwareReleaseRevokeForm": {
+            channel: string;
+            platform: string;
+            reason?: string;
+        };
         "admin.TagForm": {
             collection_id?: number;
             color: number;
@@ -4201,6 +4271,39 @@ export interface components {
             page_size?: number;
             total?: number;
         };
+        "model.SoftwareReleaseAsset": {
+            name?: string;
+            private?: boolean;
+            sha256?: string;
+            size?: number;
+        };
+        "model.SoftwareReleaseSafe": {
+            app_name?: string;
+            approved_at?: number;
+            approved_by_user_id?: number;
+            assets?: components["schemas"]["model.SoftwareReleaseAsset"][];
+            build_id?: number;
+            channel?: string;
+            created_at?: string;
+            id?: number;
+            platform?: string;
+            preset_id?: number;
+            published_digest?: string;
+            revoke_reason?: string;
+            revoked_at?: number;
+            revoked_by_user_id?: number;
+            settings_fingerprint?: string;
+            state?: string;
+            update_url?: string;
+            updated_at?: string;
+            version?: string;
+        };
+        "model.SoftwareReleaseSafeList": {
+            list?: components["schemas"]["model.SoftwareReleaseSafe"][];
+            page?: number;
+            page_size?: number;
+            total?: number;
+        };
         /** @enum {integer} */
         "model.StatusCode": 1 | 2;
         "model.Tag": {
@@ -4524,6 +4627,16 @@ export interface components {
                 [key: string]: unknown;
             };
             port?: number;
+        };
+        "service.SoftwareReleaseApproval": {
+            release?: components["schemas"]["model.SoftwareReleaseSafe"];
+            settings_diff?: components["schemas"]["service.SoftwareReleaseSettingsChange"][];
+        };
+        "service.SoftwareReleaseSettingsChange": {
+            field?: string;
+            new?: string;
+            not_delivered?: boolean;
+            old?: string;
         };
         "service.WorkflowTagOption": {
             label?: string;
@@ -6440,6 +6553,159 @@ export interface operations {
                 };
             };
             /** @description ZIP packaging or validation failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminCustomBuildReleaseApprove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Release approval */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.SoftwareReleaseApproveForm"];
+            };
+        };
+        responses: {
+            /** @description Approved release envelope */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.SoftwareReleaseApproval"];
+                    };
+                };
+            };
+            /** @description Invalid approval request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Build was not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Build is not releasable or the channel is already bound */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Release approval failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminCustomBuildReleaseRevoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Release revocation */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.SoftwareReleaseRevokeForm"];
+            };
+        };
+        responses: {
+            /** @description Revoked release envelope */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.SoftwareReleaseSafe"];
+                    };
+                };
+            };
+            /** @description Invalid revocation request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Release was not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Release revocation failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminCustomBuildReleases: {
+        parameters: {
+            query?: {
+                /** @description Page number */
+                page?: number;
+                /** @description Rows per page (max 100) */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approved release list envelope */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.SoftwareReleaseSafeList"];
+                    };
+                };
+            };
+            /** @description Release list is unavailable */
             500: {
                 headers: {
                     [name: string]: unknown;

@@ -144,9 +144,10 @@ func (r *SoftwareRelease) Safe() (*SoftwareReleaseSafe, error) {
 		safeAssets = append(safeAssets, asset)
 	}
 	return &SoftwareReleaseSafe{
-		Id:                  r.Id,
-		Channel:             r.Channel,
-		UpdateUrl:           "/api/software/releases/latest?channel=" + url.QueryEscape(r.Channel),
+		Id:      r.Id,
+		Channel: r.Channel,
+		UpdateUrl: "/api/software/releases/latest?channel=" + url.QueryEscape(r.Channel) +
+			"&platform=" + url.QueryEscape(r.Platform),
 		Platform:            r.Platform,
 		AppName:             r.AppName,
 		PresetId:            r.PresetId,

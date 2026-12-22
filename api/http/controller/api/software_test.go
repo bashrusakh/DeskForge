@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -198,6 +199,74 @@ func newUpdateFixture(t *testing.T, remote bool) *updateFixture {
 	return fixture
 }
 
+// addRelease seeds one more approved release row for the fixture channel, with
+// a committed marker that agrees with its snapshot.
+func (f *updateFixture) addRelease(t *testing.T, platform, version string, files map[string]string) *model.CustomBuild {
+	t.Helper()
+	build := &model.CustomBuild{
+		Status:                model.CustomBuildStatusDone,
+		Platform:              platform,
+		AppName:               "rustqs",
+		Version:               version,
+		CustomJson:            `{"enable_audio":true}`,
+		PublishedDigest:       strings.Repeat("c", 64),
+		PublicationRecordedAt: time.Now().Unix(),
+	}
+	if err := f.db.Create(build).Error; err != nil {
+		t.Fatalf("create %s build: %v", platform, err)
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	assets := make([]model.SoftwareReleaseAsset, 0, len(names))
+	markerFiles := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		contents := files[name]
+		digest := updateTestDigest([]byte(contents))
+		assets = append(assets, model.SoftwareReleaseAsset{Name: name, Size: int64(len(contents)), SHA256: digest})
+		markerFiles = append(markerFiles, map[string]any{"name": name, "size": len(contents), "sha256": digest})
+	}
+	assetsJSON, err := model.EncodeSoftwareReleaseAssets(assets)
+	if err != nil {
+		t.Fatalf("encode %s assets: %v", platform, err)
+	}
+	marker, err := json.Marshal(map[string]any{
+		"schema_version":   1,
+		"build_id":         build.Id,
+		"version":          build.Version,
+		"published_digest": build.PublishedDigest,
+		"files":            markerFiles,
+	})
+	if err != nil {
+		t.Fatalf("encode %s marker: %v", platform, err)
+	}
+	markerKey := fmt.Sprintf("state/%d/published.json", build.Id)
+	if _, err := f.store.Put(context.Background(), markerKey, bytes.NewReader(marker), int64(len(marker))); err != nil {
+		t.Fatalf("store %s marker: %v", platform, err)
+	}
+	fingerprint, err := service.SettingsFingerprint(build)
+	if err != nil {
+		t.Fatalf("%s settings fingerprint: %v", platform, err)
+	}
+	if err := f.db.Create(&model.SoftwareRelease{
+		Channel:             f.channel,
+		Platform:            platform,
+		AppName:             build.AppName,
+		Version:             version,
+		BuildId:             build.Id,
+		PublishedDigest:     build.PublishedDigest,
+		AssetsJSON:          model.SoftwareReleaseAssetsJSON(assetsJSON),
+		State:               model.SoftwareReleaseStateActive,
+		SettingsFingerprint: fingerprint,
+		ApprovedAt:          1700000000,
+	}).Error; err != nil {
+		t.Fatalf("create %s release: %v", platform, err)
+	}
+	return build
+}
+
 func (f *updateFixture) serve(t *testing.T, method, target string, body io.Reader, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequest(method, target, body)
@@ -310,6 +379,39 @@ func TestSoftwareUpdateLatestRedirect(t *testing.T) {
 	assertNoStore(t, revoked)
 	if strings.Contains(revoked.Body.String(), f.channel) {
 		t.Fatalf("error body echoed the channel capability: %s", revoked.Body.String())
+	}
+}
+
+// TestSoftwareUpdatePlatformURLResolvesItsOwnRelease pins that each row's
+// update_url carries its platform, so two platform rows of one channel do not
+// resolve to each other's version.
+func TestSoftwareUpdatePlatformURLResolvesItsOwnRelease(t *testing.T) {
+	f := newUpdateFixture(t, false)
+	f.addRelease(t, "linux", "2.0.0", map[string]string{"rustqs-2.0.0.deb": "deb"})
+
+	var releases []model.SoftwareRelease
+	if err := f.db.Where("channel = ?", f.channel).Find(&releases).Error; err != nil {
+		t.Fatalf("read releases: %v", err)
+	}
+	if len(releases) != 2 {
+		t.Fatalf("releases = %d, want 2", len(releases))
+	}
+	for _, release := range releases {
+		safe, err := release.Safe()
+		if err != nil {
+			t.Fatalf("safe view: %v", err)
+		}
+		if !strings.Contains(safe.UpdateUrl, "platform="+release.Platform) {
+			t.Fatalf("update URL %q omits platform %q", safe.UpdateUrl, release.Platform)
+		}
+		recorder := f.serve(t, http.MethodGet, safe.UpdateUrl, nil, nil)
+		if recorder.Code != http.StatusFound {
+			t.Fatalf("GET %s status = %d, want 302", safe.UpdateUrl, recorder.Code)
+		}
+		location := recorder.Header().Get("Location")
+		if !strings.Contains(location, "/tag/"+release.Version) || !strings.Contains(location, "platform="+release.Platform) {
+			t.Fatalf("Location for %s = %q, want version %s on platform %s", safe.UpdateUrl, location, release.Version, release.Platform)
+		}
 	}
 }
 

@@ -75,8 +75,8 @@ func TestSoftwareUpdateChannelCapability(t *testing.T) {
 		!softwareReleaseChannelPattern.MatchString(first.Release.Channel) {
 		t.Fatalf("generated channel = %q, want a %d-character capability", first.Release.Channel, softwareReleaseChannelLength)
 	}
-	if first.Release.UpdateUrl != "/api/software/releases/latest?channel="+first.Release.Channel {
-		t.Fatalf("update URL = %q, want the relative channel URL", first.Release.UpdateUrl)
+	if first.Release.UpdateUrl != "/api/software/releases/latest?channel="+first.Release.Channel+"&platform=windows" {
+		t.Fatalf("update URL = %q, want the relative channel and platform URL", first.Release.UpdateUrl)
 	}
 	second := approveRelease(t, newSoftwareReleaseCandidate(t, "", 0).Id, "", false)
 	if second.Release.Channel == first.Release.Channel {
@@ -90,6 +90,57 @@ func TestSoftwareUpdateChannelCapability(t *testing.T) {
 	}
 	if _, err := svc.Approve(newSoftwareReleaseCandidate(t, "", 0).Id, "stable", softwareReleaseOperator(), false); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorInvalid) {
 		t.Fatalf("Approve(guessable name) error = %v, want typed invalid", err)
+	}
+}
+
+// TestSoftwareUpdatePropagatesInternalErrors pins that only an explicit stale
+// snapshot is skipped: a database error must not become an empty update answer
+// or a partial tag.
+func TestSoftwareUpdatePropagatesInternalErrors(t *testing.T) {
+	newSoftwareReleaseTestDB(t)
+	svc := &SoftwareReleaseService{}
+	channel := "CapabilityChannelInternal01"
+	build := newSoftwareUpdateCandidate(t, "windows", "1.2.3")
+	approveRelease(t, build.Id, channel, false)
+	if err := DB.Migrator().DropTable(&model.CustomBuild{}); err != nil {
+		t.Fatalf("drop build table: %v", err)
+	}
+
+	if _, err := svc.LatestForChannel(context.Background(), channel, ""); err == nil {
+		t.Fatal("LatestForChannel masked a database error")
+	} else if IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
+		t.Fatalf("LatestForChannel turned a database error into not-found: %v", err)
+	}
+	if _, err := svc.ReleaseForVersion(context.Background(), channel, "1.2.3"); err == nil {
+		t.Fatal("ReleaseForVersion masked a database error")
+	} else if IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
+		t.Fatalf("ReleaseForVersion turned a database error into not-found: %v", err)
+	}
+}
+
+// TestSoftwareUpdateTagHidesOtherPrivateMetadata pins that the custom_.txt
+// exception is not generalized: another private entry exposes neither size nor
+// digest nor URL.
+func TestSoftwareUpdateTagHidesOtherPrivateMetadata(t *testing.T) {
+	assetsJSON, err := model.EncodeSoftwareReleaseAssets([]model.SoftwareReleaseAsset{{
+		Name: "other.bin", Size: 123, SHA256: strings.Repeat("a", 64), Private: true,
+	}})
+	if err != nil {
+		t.Fatalf("encode assets: %v", err)
+	}
+	view, err := SoftwareUpdateTagFor(context.Background(), []*model.SoftwareRelease{{
+		Channel: "capabilitychannel01", Platform: "windows", Version: "1.2.3",
+		AssetsJSON: model.SoftwareReleaseAssetsJSON(assetsJSON),
+	}})
+	if err != nil {
+		t.Fatalf("SoftwareUpdateTagFor: %v", err)
+	}
+	if len(view.Assets) != 1 {
+		t.Fatalf("tag assets = %#v, want one private entry", view.Assets)
+	}
+	asset := view.Assets[0]
+	if asset.Name != "other.bin" || !asset.Private || asset.Size != 0 || asset.SHA256 != "" || asset.BrowserDownloadURL != "" {
+		t.Fatalf("private asset = %#v, want name and flag only", asset)
 	}
 }
 

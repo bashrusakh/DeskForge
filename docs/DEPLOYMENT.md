@@ -109,6 +109,8 @@ Server data (database, configuration, logs and keys) stays on the local `data/` 
 
 The official AWS SDK stack is always compiled into the API. S3 is selected when an S3 bucket is configured with an empty `storage.type`, or explicitly with `storage.type: s3`; `local` remains an explicitly selectable backend. A default deployment without S3 configuration stays on local storage under `rdgen-data`.
 
+With S3, `storage.local.root` is scratch/staging space rather than the durable artifact location: the canonical output, marker and database proof are written to S3 first, and the local output directory is then removed. It is retained only while a failure leaves the publication recoverable.
+
 ### Server address formats
 
 ID and relay addresses (`RUSTDESK_API_RUSTDESK_ID_SERVER`,

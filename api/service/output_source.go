@@ -113,7 +113,32 @@ func artifactStore(ctx context.Context, cfg config.Storage) (artifactstore.Store
 	default:
 		root = unresolvedArtifactStoreRoot()
 	}
-	return artifactstore.NewLocal(root)
+	return localArtifactStore(root)
+}
+
+// localArtifactStoreCache keeps the resolved local backend. Configuration is
+// fixed at startup, and rebuilding it would sweep staging on every request.
+var localArtifactStoreCache struct {
+	sync.Mutex
+	root  string
+	store artifactstore.Store
+	set   bool
+}
+
+func localArtifactStore(root string) (artifactstore.Store, error) {
+	localArtifactStoreCache.Lock()
+	defer localArtifactStoreCache.Unlock()
+	if localArtifactStoreCache.set && localArtifactStoreCache.root == root {
+		return localArtifactStoreCache.store, nil
+	}
+	store, err := artifactstore.NewLocal(root)
+	if err != nil {
+		return nil, err
+	}
+	localArtifactStoreCache.root = root
+	localArtifactStoreCache.store = store
+	localArtifactStoreCache.set = true
+	return store, nil
 }
 
 // unresolvedArtifactStoreRoot inverts the effective BuildOutputDir to the root
@@ -225,11 +250,11 @@ func OutputSourceForBuild(build *model.CustomBuild) (OutputSource, error) {
 	}
 	store, err := ArtifactStoreFor()
 	if err != nil {
-		return nil, fmt.Errorf("artifact store is unavailable: %w", err)
+		return nil, fmt.Errorf("%w: artifact store is unavailable: %w", errSoftwareReleaseStoreUnavailable, err)
 	}
 	marker, found, err := readPublishedOutputMarker(context.Background(), store, build)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errSoftwareReleaseStoreUnavailable, err)
 	}
 	if found {
 		return newStoreOutputSource(store, artifactOutputPrefix(build.Id), marker.Files), nil
@@ -463,7 +488,7 @@ func (s *storeOutputSource) Open(ctx context.Context, name string) (io.ReadClose
 	}
 	reader, size, err := s.store.Open(ctx, s.prefix+"/"+name)
 	if err != nil {
-		return nil, 0, fmt.Errorf("open published artifact %q: %w", name, err)
+		return nil, 0, fmt.Errorf("%w: open published artifact %q: %w", errSoftwareReleaseStoreUnavailable, name, err)
 	}
 	if size >= 0 && size != expected.Size {
 		_ = reader.Close()
@@ -604,6 +629,19 @@ func publishedOutputDigest(ctx context.Context, build *model.CustomBuild, files 
 // has no request context.
 const softwareReleasePublicationTimeout = 5 * time.Minute
 
+// removeLocalPublishedOutputAfterRemoteCommit deletes the local canonical
+// output once the remote store holds the publication and the row records it.
+// A local store owns that directory, so it is kept there.
+func removeLocalPublishedOutputAfterRemoteCommit(buildID uint) error {
+	if !ArtifactStoreIsRemote() {
+		return nil
+	}
+	if err := os.RemoveAll(BuildOutputDir(buildID)); err != nil {
+		return &BuildProgressPersistenceError{BuildID: buildID, Cause: fmt.Errorf("remove local published output: %w", err)}
+	}
+	return nil
+}
+
 // publishPublishedOutput makes the canonical files durable before the
 // database marker is written. A matching existing marker is reused; a
 // different one is never overwritten.
@@ -619,11 +657,11 @@ func publishPublishedOutput(ctx context.Context, build *model.CustomBuild, diges
 	}
 	store, err := ArtifactStoreFor()
 	if err != nil {
-		return fmt.Errorf("artifact store is unavailable: %w", err)
+		return fmt.Errorf("%w: artifact store is unavailable: %w", errSoftwareReleaseStoreUnavailable, err)
 	}
 	existing, found, err := readPublishedOutputMarker(ctx, store, build)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errSoftwareReleaseStoreUnavailable, err)
 	}
 	if found {
 		if publishedDigestMatches(existing.PublishedDigest, digest) {
@@ -664,13 +702,13 @@ func publishPublishedOutput(ctx context.Context, build *model.CustomBuild, diges
 		}
 	}
 	if err := store.DeletePrefix(ctx, stagingPrefix); err != nil {
-		return fmt.Errorf("clean publication staging: %w", err)
+		return fmt.Errorf("%w: clean publication staging: %w", errSoftwareReleaseStoreUnavailable, err)
 	}
 	stagingCleaned = true
 	// Recheck immediately before the commit write: a concurrent publication may
 	// have committed while this one was uploading.
 	if existing, found, err := readPublishedOutputMarker(ctx, store, build); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errSoftwareReleaseStoreUnavailable, err)
 	} else if found {
 		if publishedDigestMatches(existing.PublishedDigest, digest) {
 			return nil
@@ -692,7 +730,7 @@ func publishPublishedOutput(ctx context.Context, build *model.CustomBuild, diges
 		return errors.New("publication marker exceeds bounded size")
 	}
 	if _, err := store.Put(ctx, publishedOutputMarkerKey(build.Id), bytes.NewReader(encoded), int64(len(encoded))); err != nil {
-		return fmt.Errorf("write publication marker: %w", err)
+		return fmt.Errorf("%w: write publication marker: %w", errSoftwareReleaseStoreUnavailable, err)
 	}
 	return nil
 }
@@ -715,7 +753,7 @@ func uploadOutputDirectory(ctx context.Context, store artifactstore.Store, prefi
 		digest, putErr := store.Put(ctx, prefix+"/"+file.Name, input, file.Size)
 		closeErr := input.Close()
 		if putErr != nil {
-			return fmt.Errorf("upload output %q: %w", file.Name, putErr)
+			return fmt.Errorf("%w: upload output %q: %w", errSoftwareReleaseStoreUnavailable, file.Name, putErr)
 		}
 		if closeErr != nil {
 			return fmt.Errorf("close output %q after upload: %w", file.Name, closeErr)
@@ -737,7 +775,7 @@ func promoteOutputDirectory(ctx context.Context, store artifactstore.Store, stag
 	for _, file := range files {
 		reader, size, err := store.Open(ctx, stagingPrefix+"/"+file.Name)
 		if err != nil {
-			return fmt.Errorf("open staged output %q: %w", file.Name, err)
+			return fmt.Errorf("%w: open staged output %q: %w", errSoftwareReleaseStoreUnavailable, file.Name, err)
 		}
 		if size >= 0 && size != file.Size {
 			_ = reader.Close()
@@ -746,7 +784,7 @@ func promoteOutputDirectory(ctx context.Context, store artifactstore.Store, stag
 		digest, putErr := store.Put(ctx, artifactOutputPrefix(buildID)+"/"+file.Name, reader, file.Size)
 		closeErr := reader.Close()
 		if putErr != nil {
-			return fmt.Errorf("promote output %q: %w", file.Name, putErr)
+			return fmt.Errorf("%w: promote output %q: %w", errSoftwareReleaseStoreUnavailable, file.Name, putErr)
 		}
 		if closeErr != nil {
 			return fmt.Errorf("close staged output %q: %w", file.Name, closeErr)

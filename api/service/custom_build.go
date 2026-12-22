@@ -799,6 +799,19 @@ func (is *CustomBuildService) RecordPublishedOutput(buildID uint, expectedRunID,
 			return &BuildProgressPersistenceError{BuildID: buildID, Cause: err}
 		}
 	}
+	if build.PublicationRecordedAt > 0 && validPublishedDigest(build.PublishedDigest) {
+		// The store is authoritative once the row records the publication; the
+		// local directory is remote scratch and may already be gone.
+		proofCtx, cancel := context.WithTimeout(context.Background(), softwareReleaseMarkerTimeout)
+		_, markerErr := requireCommittedSoftwareReleaseMarker(proofCtx, &build)
+		cancel()
+		if markerErr == nil {
+			if _, err := ValidatePublishedOutputProof(&build); err != nil {
+				return &BuildProgressPersistenceError{BuildID: buildID, Cause: err}
+			}
+			return removeLocalPublishedOutputAfterRemoteCommit(buildID)
+		}
+	}
 	publicationBuild := build
 	if build.PublicationRecordedAt <= 0 && build.PublishedDigest == "" {
 		// A first publication may atomically persist the manifest with its
@@ -846,7 +859,7 @@ func (is *CustomBuildService) RecordPublishedOutput(buildID uint, expectedRunID,
 		return &BuildProgressPersistenceError{BuildID: buildID, Cause: tx.Error}
 	}
 	if tx.RowsAffected > 0 {
-		return nil
+		return removeLocalPublishedOutputAfterRemoteCommit(buildID)
 	}
 
 	var recorded model.CustomBuild
@@ -856,7 +869,7 @@ func (is *CustomBuildService) RecordPublishedOutput(buildID uint, expectedRunID,
 		model.CustomBuildStatusExtracting,
 	}, expectedRunID, expectedArtifactID).First(&recorded).Error
 	if err == nil && publishedDigestMatches(recorded.PublishedDigest, digest) {
-		return nil
+		return removeLocalPublishedOutputAfterRemoteCommit(buildID)
 	}
 	if err == nil {
 		err = fmt.Errorf("stored publication digest does not match computed digest")

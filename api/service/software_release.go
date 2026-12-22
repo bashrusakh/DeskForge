@@ -281,10 +281,12 @@ func (s *SoftwareReleaseService) Approve(buildID uint, channel string, operator 
 	}
 	if _, _, err := ValidateCompletedPublishedOutput(&build); err != nil {
 		kind := SoftwareReleaseErrorConflict
-		// The completed-output check also reads the artifact store. Probe the
-		// committed marker so an operational store failure keeps its distinct
-		// 503 classification instead of becoming a channel conflict.
-		if _, probeErr := requireCommittedSoftwareReleaseMarker(storeCtx, &build); errors.Is(probeErr, errSoftwareReleaseStoreUnavailable) {
+		// The completed-output check also reads the artifact store. Keep an
+		// operational store failure at its distinct 503 classification
+		// instead of turning it into a channel conflict.
+		if errors.Is(err, errSoftwareReleaseStoreUnavailable) {
+			kind = SoftwareReleaseErrorUnavailable
+		} else if _, probeErr := requireCommittedSoftwareReleaseMarker(storeCtx, &build); errors.Is(probeErr, errSoftwareReleaseStoreUnavailable) {
 			kind = SoftwareReleaseErrorUnavailable
 		}
 		return nil, &SoftwareReleaseError{Kind: kind, Err: fmt.Errorf("custom build %d is not a completed published output: %w", buildID, err)}
@@ -302,7 +304,11 @@ func (s *SoftwareReleaseService) Approve(buildID uint, channel string, operator 
 	}
 	assets, err := snapshotSoftwareReleaseAssets(storeCtx, &build)
 	if err != nil {
-		return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorConflict, Err: fmt.Errorf("custom build %d output assets are not releasable: %w", buildID, err)}
+		kind := SoftwareReleaseErrorConflict
+		if errors.Is(err, errSoftwareReleaseStoreUnavailable) || IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorUnavailable) {
+			kind = SoftwareReleaseErrorUnavailable
+		}
+		return nil, &SoftwareReleaseError{Kind: kind, Err: fmt.Errorf("custom build %d output assets are not releasable: %w", buildID, err)}
 	}
 	assetsJSON, err := model.EncodeSoftwareReleaseAssets(assets)
 	if err != nil {

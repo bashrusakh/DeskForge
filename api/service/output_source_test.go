@@ -340,6 +340,9 @@ func TestRecordPublishedOutputLeavesNoMarkerWhenUploadFails(t *testing.T) {
 	if _, _, err := store.Open(context.Background(), publishedOutputMarkerKey(build.Id)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("publication marker after failed upload = %v, want absent", err)
 	}
+	if _, err := os.Stat(BuildOutputDir(build.Id)); err != nil {
+		t.Fatalf("failed publication removed the recoverable local output: %v", err)
+	}
 	for _, prefix := range []string{artifactOutputPrefix(build.Id), artifactStagingPrefix(build.Id)} {
 		objects, err := store.List(context.Background(), prefix)
 		if err != nil {
@@ -810,4 +813,100 @@ func TestBuildOutputDirDerivesFromStorageRoot(t *testing.T) {
 	if got, want := BuildOutputDir(7), filepath.Join(config.DefaultStorageLocalRoot, "output", "7"); got != want {
 		t.Fatalf("BuildOutputDir(7) with empty root = %q, want %q", got, want)
 	}
+}
+
+func TestLocalArtifactStoreIsCached(t *testing.T) {
+	root := t.TempDir()
+	first, err := localArtifactStore(root)
+	if err != nil {
+		t.Fatalf("first local store: %v", err)
+	}
+	second, err := localArtifactStore(root)
+	if err != nil {
+		t.Fatalf("second local store: %v", err)
+	}
+	if first != second {
+		t.Fatal("the local store was rebuilt for the same root")
+	}
+	other, err := localArtifactStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("other local store: %v", err)
+	}
+	if other == first {
+		t.Fatal("a different root reused the cached local store")
+	}
+}
+
+func TestRemotePublicationRemovesLocalOutput(t *testing.T) {
+	build, _ := newPublicationBuild(t)
+	withTestArtifactStore(t, t.TempDir(), true)
+	manifest := producerManifestForBuild(build, map[string]string{"rustqs.exe": "published"})
+	if err := (&CustomBuildService{}).RecordPublishedOutput(build.Id, build.GithubRunId, build.GithubArtifactID, manifest); err != nil {
+		t.Fatalf("RecordPublishedOutput: %v", err)
+	}
+	if _, err := os.Stat(BuildOutputDir(build.Id)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("local output after remote publication = %v, want removed", err)
+	}
+	// The store proof alone makes a retry idempotent after the local copy is gone.
+	if err := (&CustomBuildService{}).RecordPublishedOutput(build.Id, build.GithubRunId, build.GithubArtifactID, manifest); err != nil {
+		t.Fatalf("retry after local removal: %v", err)
+	}
+}
+
+type failingPutStore struct {
+	artifactstore.Store
+}
+
+func (s failingPutStore) Put(context.Context, string, io.Reader, int64) (string, error) {
+	return "", errors.New("simulated put failure")
+}
+
+type customOpenFailingStore struct {
+	artifactstore.Store
+}
+
+func (s customOpenFailingStore) Open(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	if strings.HasSuffix(key, "/custom_.txt") {
+		return nil, 0, errors.New("simulated get failure")
+	}
+	return s.Store.Open(ctx, key)
+}
+
+func TestSoftwareReleaseApproveClassifiesStoreFailures(t *testing.T) {
+	t.Run("put", func(t *testing.T) {
+		newSoftwareReleaseTestDB(t)
+		build := newSoftwareReleaseCandidate(t, "", 0)
+		store, err := ArtifactStoreFor()
+		if err != nil {
+			t.Fatalf("artifact store: %v", err)
+		}
+		if err := store.DeletePrefix(context.Background(), artifactStatePrefix(build.Id)); err != nil {
+			t.Fatalf("remove marker: %v", err)
+		}
+		previous := ArtifactStoreFor
+		ArtifactStoreFor = func() (artifactstore.Store, error) { return failingPutStore{Store: store}, nil }
+		t.Cleanup(func() { ArtifactStoreFor = previous })
+
+		_, err = (&SoftwareReleaseService{}).Approve(build.Id, "capabilitystoreput01", softwareReleaseOperator(), false)
+		if !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorUnavailable) {
+			t.Fatalf("Approve(put failure) error = %v, want typed unavailable", err)
+		}
+	})
+
+	t.Run("get object", func(t *testing.T) {
+		newSoftwareReleaseTestDB(t)
+		build := newSoftwareReleaseCandidate(t, "", 0)
+		store, err := ArtifactStoreFor()
+		if err != nil {
+			t.Fatalf("artifact store: %v", err)
+		}
+		previous := ArtifactStoreFor
+		ArtifactStoreFor = func() (artifactstore.Store, error) { return customOpenFailingStore{Store: store}, nil }
+		t.Cleanup(func() { ArtifactStoreFor = previous })
+
+		_, err = (&SoftwareReleaseService{}).Approve(build.Id, "capabilitystoreget01", softwareReleaseOperator(), false)
+		if !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorUnavailable) {
+			t.Fatalf("Approve(get failure) error = %v, want typed unavailable", err)
+		}
+	})
 }

@@ -528,6 +528,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/software/download/{channel}/{platform}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download an approved release asset
+         * @description Public asset route. Resolves the active release, then streams the exact local artifact (Range and HEAD supported) or redirects to a short-lived signed URL on S3. Unknown, private or traversing names answer 404.
+         */
+        get: operations["SoftwareDownload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/software/releases/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Redirect to the latest approved release
+         * @description Public permanent update URL. Redirects (relative Location) to /api/software/releases/tag/<version>?channel=...&platform=... and answers 404 when nothing is active for the channel.
+         */
+        get: operations["SoftwareReleasesLatest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/software/releases/tag/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Describe an approved release
+         * @description Public release description built from the approved snapshot. Accept: text/html renders a minimal link page, otherwise JSON. Malformed versions answer 400; versions not active for the channel answer 404.
+         */
+        get: operations["SoftwareReleasesTag"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/software/version/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Probe the latest approved client version
+         * @description Public update probe. The body is ignored. Returns an absolute URL to the approved release tag for the channel, or an empty URL when nothing is active. Only administrator-approved releases are advertised.
+         */
+        post: operations["SoftwareVersionLatest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/switch-grant": {
         parameters: {
             query?: never;
@@ -694,6 +774,9 @@ export interface components {
         "api.ShareTokenForm": {
             share_token: string;
         };
+        "api.SoftwareUpdateVersionAnswer": {
+            url?: string;
+        };
         "api.SwitchGrantAnswer": {
             accepted?: boolean;
             server_time?: number;
@@ -752,6 +835,19 @@ export interface components {
             code?: number;
             data?: unknown;
             message?: string;
+        };
+        "service.SoftwareUpdateAsset": {
+            browser_download_url?: string;
+            name?: string;
+            private?: boolean;
+            sha256?: string;
+            size?: number;
+        };
+        "service.SoftwareUpdateTag": {
+            assets?: components["schemas"]["service.SoftwareUpdateAsset"][];
+            name?: string;
+            published_at?: number;
+            tag_name?: string;
         };
     };
     responses: never;
@@ -1803,6 +1899,240 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    SoftwareDownload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque update channel capability */
+                channel: string;
+                /** @description Client platform */
+                platform: string;
+                /** @description Flat asset name from the approved snapshot */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Artifact bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Short-lived signed URL on a remote backend */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Asset is not available */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Artifact storage is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+    };
+    SoftwareReleasesLatest: {
+        parameters: {
+            query: {
+                /** @description Opaque update channel capability */
+                channel: string;
+                /** @description Client platform; without it the highest active version is chosen */
+                platform?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Relative redirect to the release tag */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description No active release */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Artifact storage is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+    };
+    SoftwareReleasesTag: {
+        parameters: {
+            query: {
+                /** @description Opaque update channel capability */
+                channel: string;
+                /** @description Limit assets to one platform */
+                platform?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Release version */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Release description */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["service.SoftwareUpdateTag"];
+                    "text/html": components["schemas"]["service.SoftwareUpdateTag"];
+                };
+            };
+            /** @description Malformed version */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                    "text/html": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Version is not active */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                    "text/html": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Artifact storage is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                    "text/html": {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+    };
+    SoftwareVersionLatest: {
+        parameters: {
+            query: {
+                /** @description Opaque update channel capability */
+                channel: string;
+                /** @description Client platform; without it the highest active version is chosen */
+                platform?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Update URL, empty when no release is active */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["api.SoftwareUpdateVersionAnswer"];
+                };
+            };
+            /** @description Update origin is unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Update resolution failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Artifact storage is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
         };
