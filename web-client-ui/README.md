@@ -149,17 +149,21 @@ RustDesk negotiates the actual stream; a preference is not a forced encoder
 selection. WebCodecs requires a secure browser context; OGV software VP9
 remains available when WebCodecs cannot decode the stream. Fatal decoder
 failures remain excluded until reconnect.
-Where supported, decoded VideoFrames are transferred directly to the visible
-canvas without explicit I420 readback. The decode worker retains at most one
-pending decoded frame alongside one extraction or unconsumed result; obsolete
-pending frames are discarded without affecting encoded-frame acknowledgements.
-If native transfer or drawing fails, browser ImageBitmap conversion is
-attempted before readback of actual I420 frames; unsupported readback
-formats follow the existing codec failure/recovery policy. I420 is not
-requested as a conversion target from arbitrary decoded formats.
-Decoded results are presented on the main thread at most once per animation
-frame, newest wins: a superseded result is released and still answered to the
-worker, adding at most one refresh of latency.
+Where supported, the decode worker rasterizes decoded VideoFrames on an
+OffscreenCanvas and transfers ImageBitmaps to the visible main-thread canvas,
+so VideoFrame drawing stays off the UI thread. If OffscreenCanvas 2D or bitmap
+transfer is unavailable or fails, or rasterized presentation fails, the worker
+falls back to transferring VideoFrames directly for main-thread drawing. If
+that transfer or drawing fails, browser ImageBitmap conversion is attempted
+before readback of actual I420 frames; unsupported readback formats follow the
+existing codec failure/recovery policy. I420 is not requested as a conversion
+target from arbitrary decoded formats.
+The decode worker retains at most one pending decoded frame alongside one
+extraction or unconsumed result; obsolete pending frames are discarded without
+affecting encoded-frame acknowledgements. Decoded results are presented on the
+main thread at most once per animation frame, newest wins: a superseded result
+is released and still answered to the worker, adding at most one refresh of
+latency.
 Native/2D and legacy WebGL rendering use separate canvas contexts, with only
 the last successfully drawn surface visible. The WebGL path retains direct
 YUV rendering without an additional canvas-to-canvas copy.
