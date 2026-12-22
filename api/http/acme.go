@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -205,6 +206,11 @@ func runACME(handler http.Handler, rawDomain string, restart <-chan struct{}) er
 		return cert, err
 	}
 
+	// Serve, unlike ServeTLS, does not add the HTTP ALPN protocols.
+	tlsServer.TLSConfig = tlsServer.TLSConfig.Clone()
+	http2 := tlsServer.Protocols == nil || tlsServer.Protocols.HTTP2()
+	tlsServer.TLSConfig.NextProtos = httpsNextProtos(tlsServer.TLSConfig.NextProtos, http2)
+
 	plain, err := net.Listen("tcp", ":80")
 	if err != nil {
 		return fmt.Errorf("HTTP challenge listener: %w", err)
@@ -215,11 +221,15 @@ func runACME(handler http.Handler, rawDomain string, restart <-chan struct{}) er
 		return fmt.Errorf("HTTPS listener: %w", err)
 	}
 	defer secure.Close()
+	// Handshake before the HTTP server accepts a connection so failed
+	// handshakes stay out of its ErrorLog.
+	tlsListener := newHandshakeListener(secure, tlsServer.TLSConfig, tlsHandshakeTimeout(tlsServer), global.Logger, tlsServer.ErrorLog)
+	defer tlsListener.Close()
 	global.Logger.Info("Standalone HTTPS listeners ready; certificate is resolved on first TLS handshake", "domain", domain, "http", plain.Addr(), "https", secure.Addr())
 
 	errs := make(chan error, 2)
 	go func() { errs <- httpServer.Serve(plain) }()
-	go func() { errs <- tlsServer.ServeTLS(secure, "", "") }()
+	go func() { errs <- tlsServer.Serve(tlsListener) }()
 	defer httpServer.Close()
 	defer tlsServer.Close()
 	select {
@@ -228,4 +238,37 @@ func runACME(handler http.Handler, rawDomain string, restart <-chan struct{}) er
 	case <-restart:
 		return drainServers(httpServer, tlsServer)
 	}
+}
+
+// tlsHandshakeTimeout mirrors net/http's TLS handshake deadline: the smallest
+// positive of the server's read-header, read and write timeouts.
+func tlsHandshakeTimeout(server *http.Server) time.Duration {
+	var timeout time.Duration
+	for _, candidate := range [...]time.Duration{server.ReadHeaderTimeout, server.ReadTimeout, server.WriteTimeout} {
+		if candidate > 0 && (timeout == 0 || candidate < timeout) {
+			timeout = candidate
+		}
+	}
+	return timeout
+}
+
+// httpsNextProtos returns the ALPN protocols advertised on the HTTPS
+// listener: the configured entries plus HTTP/2 when enabled and HTTP/1.1.
+// Existing entries keep their order, so the ACME TLS-ALPN challenge protocol
+// stays advertised.
+func httpsNextProtos(configured []string, http2 bool) []string {
+	next := make([]string, 0, len(configured)+2)
+	for _, proto := range configured {
+		if proto == "h2" && !http2 {
+			continue
+		}
+		next = append(next, proto)
+	}
+	if http2 && !slices.Contains(next, "h2") {
+		next = append(next, "h2")
+	}
+	if !slices.Contains(next, "http/1.1") {
+		next = append(next, "http/1.1")
+	}
+	return next
 }
