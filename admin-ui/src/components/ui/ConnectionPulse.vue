@@ -4,16 +4,10 @@
   </span>
 </template>
 
-<script setup>
-  defineProps({
-    status: {
-      type: String,
-      default: 'unknown',
-    },
-    animated: {
-      type: Boolean,
-      default: true,
-    },
+<script setup lang="ts">
+  withDefaults(defineProps<{ status?: string, animated?: boolean }>(), {
+    status: 'unknown',
+    animated: true,
   })
 </script>
 

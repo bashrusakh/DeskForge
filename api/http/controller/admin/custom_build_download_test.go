@@ -163,7 +163,7 @@ func TestCustomBuildDownloadRouteRequiresBackendAuthAndAdminPrivilege(t *testing
 	global.Localizer = testManifestLocalizer
 	service.AllService = &service.Service{UserService: &service.UserService{}, CustomBuildService: &service.CustomBuildService{}}
 
-	nonAdmin := &model.User{Username: "download-non-admin", IsAdmin: boolPointer(false), Status: model.COMMON_STATUS_ENABLE}
+	nonAdmin := &model.User{Username: "download-non-admin", Role: model.RoleSelfService, Status: model.COMMON_STATUS_ENABLE}
 	if err := db.Create(nonAdmin).Error; err != nil {
 		t.Fatalf("create non-admin: %v", err)
 	}

@@ -19,11 +19,11 @@ type Metrics struct{}
 const prometheusContentType = "text/plain; version=0.0.4; charset=utf-8"
 
 // Metrics returns the API protection counters, database pool state and the
-// HBBS/HBBR metrics documents. Admin-only: registered under adminGuard, like
-// the dashboard routes.
+// HBBS/HBBR metrics documents. Available to the privileged console roles:
+// registered under privilegedGuard, like the dashboard routes.
 // @Tags Dashboard
 // @Summary Get protection and server metrics
-// @Description Admin-only observability snapshot: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.
+// @Description Privileged observability snapshot for administrators, operators and auditors: API rate-limit/body-limit counters, database pool statistics and the parsed HBBS/HBBR metrics. Use format=prometheus for the Prometheus text exposition format.
 // @Produce json
 // @Param format query string false "Response format: json (default) or prometheus"
 // @Success 200 {object} response.Response{data=service.MetricsSnapshot}

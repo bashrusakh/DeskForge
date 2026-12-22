@@ -137,12 +137,11 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 	if got := service.AllService.UserService.InfoByUsername("bad-account"); got.Id != 0 {
 		t.Fatal("invalid password left a user record behind")
 	}
-	adminFlag := true
-	actor := &model.User{Username: "actor", IsAdmin: &adminFlag, Status: model.COMMON_STATUS_ENABLE, GroupId: 1}
+	actor := &model.User{Username: "actor", Role: model.RoleAdmin, Status: model.COMMON_STATUS_ENABLE, GroupId: 1}
 	if err := db.Create(actor).Error; err != nil {
 		t.Fatal(err)
 	}
-	disabledAdmin := &model.User{Username: "disabled-admin", IsAdmin: &adminFlag, Status: model.COMMON_STATUS_DISABLED, GroupId: 1}
+	disabledAdmin := &model.User{Username: "disabled-admin", Role: model.RoleAdmin, Status: model.COMMON_STATUS_DISABLED, GroupId: 1}
 	if err := db.Create(disabledAdmin).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -173,9 +172,8 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 	}
 	// Admin edits can explicitly clear metadata without changing omitted values
 	// or overwriting authentication state from a stale UI payload.
-	ordinary := false
 	metadataUser := &model.User{
-		Username: "metadata-account", IsAdmin: &ordinary, Status: model.COMMON_STATUS_ENABLE,
+		Username: "metadata-account", Role: model.RoleSelfService, Status: model.COMMON_STATUS_ENABLE,
 		GroupId: 1, Email: "before@example.com", Nickname: "before", Remark: "notes",
 		Avatar: "avatar", Password: "stored-hash", MFASecret: "stored-secret",
 		MFARecovery: "stored-recovery", MFALastStep: 42, MFAFailures: 2, MFABlockedUntil: 12345,
@@ -200,7 +198,7 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 		if saved.Password != metadataUser.Password || saved.MFASecret != metadataUser.MFASecret ||
 			saved.MFARecovery != metadataUser.MFARecovery || saved.MFALastStep != metadataUser.MFALastStep ||
 			saved.MFAFailures != metadataUser.MFAFailures || saved.MFABlockedUntil != metadataUser.MFABlockedUntil ||
-			saved.Avatar != metadataUser.Avatar || saved.IsAdmin == nil || *saved.IsAdmin {
+			saved.Avatar != metadataUser.Avatar || saved.Role != metadataUser.Role {
 			t.Fatal("admin metadata edit changed unrelated or authentication fields")
 		}
 		return &saved

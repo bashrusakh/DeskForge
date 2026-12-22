@@ -349,6 +349,7 @@ mod test {
 
     #[test]
     fn test() {
+        let _guard = crate::config::lock_config_test_state();
         use super::*;
         use rand::{thread_rng, Rng};
         use std::time::Instant;
@@ -479,6 +480,7 @@ mod test {
 
     #[test]
     fn test_is_encrypted() {
+        let _guard = crate::config::lock_config_test_state();
         use super::*;
 
         // Empty data should not be considered encrypted
@@ -520,6 +522,7 @@ mod test {
 
     #[test]
     fn test_encrypted_payload_min_len_macbytes() {
+        let _guard = crate::config::lock_config_test_state();
         use super::*;
 
         let version = "00";
@@ -544,6 +547,7 @@ mod test {
 
     #[test]
     fn test_encryption_uses_random_nonce() {
+        let _guard = crate::config::lock_config_test_state();
         use super::*;
 
         let data = b"test password 123";
@@ -563,6 +567,7 @@ mod test {
 
     #[test]
     fn test_decrypt_legacy_zero_nonce_payload() {
+        let _guard = crate::config::lock_config_test_state();
         use super::*;
 
         let data = b"test password 123";
@@ -578,6 +583,7 @@ mod test {
 
     #[test]
     fn test_decrypt_legacy_payload_starting_with_v1_marker() {
+        let _guard = crate::config::lock_config_test_state();
         use super::*;
 
         let mut keybuf = crate::get_uuid().unwrap();
@@ -599,6 +605,7 @@ mod test {
 
     #[test]
     fn test_invalid_short_v1_payload_returns_error() {
+        let _guard = crate::config::lock_config_test_state();
         use super::*;
 
         let encrypted = vec![FORMAT_V1];
@@ -608,6 +615,7 @@ mod test {
 
     #[test]
     fn test_decrypt_legacy_string_does_not_request_store() {
+        let _guard = crate::config::lock_config_test_state();
         use super::*;
 
         let data = "test password 123";
@@ -628,6 +636,7 @@ mod test {
 
     #[test]
     fn test_decrypt_legacy_vec_does_not_request_store() {
+        let _guard = crate::config::lock_config_test_state();
         use super::*;
 
         let data = b"test password 123";
@@ -650,6 +659,7 @@ mod test {
     #[test]
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn test_decrypt_with_pk_fallback() {
+        let _guard = crate::config::lock_config_test_state();
         use super::*;
 
         let uuid = crate::get_uuid().unwrap();
@@ -682,6 +692,7 @@ mod test {
     #[test]
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn test_decrypt_v1_with_pk_fallback() {
+        let _guard = crate::config::lock_config_test_state();
         use super::*;
 
         let uuid = crate::get_uuid().unwrap();

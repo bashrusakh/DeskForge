@@ -82,20 +82,55 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { reactive, onMounted, onBeforeUnmount, ref } from 'vue'
   import { useUserStore } from '@/store/user'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
   import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
-  import { loginOptions, captcha } from '@/api/login'
+  import { loginOptions, captcha } from '@/api/client'
   import { getCode, removeCode } from '@/utils/auth'
+
+  interface LoginForm {
+    username: string
+    password: string
+    platform: string
+    captcha: string
+    captcha_id: string
+  }
+
+  interface CaptchaChallenge {
+    id: string
+    b64: string
+  }
+
+  interface MfaEnrollment {
+    qr?: string
+    secret?: string
+    proof?: string
+  }
+
+  interface LoginOptionsPayload {
+    ops: string[]
+    disable_pwd: boolean
+    register: boolean
+    need_captcha: boolean
+    auto_oidc: boolean
+  }
+
+  interface LoginOutcome {
+    token?: string
+    mfa_required?: boolean
+    challenge?: string
+    enrollment?: MfaEnrollment | null
+    recovery_codes?: string[]
+  }
 
   const oauthInfo = ref({})
   const userStore = useUserStore()
   const route = useRoute()
   const router = useRouter()
-  const options = reactive([]) // 存储 OIDC 登录选项
+  const options = reactive<Array<{ name: string }>>([]) // 存储 OIDC 登录选项
 
   let platform = window.navigator.platform
   if (navigator.platform.indexOf('Mac') === 0) {
@@ -114,7 +149,7 @@
   else if (/safari/i.test(userAgent) && !/chrome/i.test(userAgent)) browser = 'Safari'
   else if (/edg/i.test(userAgent)) browser = 'Edge'
 
-  const form = reactive({
+  const form = reactive<LoginForm>({
     username: '',
     password: '',
     platform: platform,
@@ -122,19 +157,19 @@
     captcha_id: ''
   })
 
-  const captchaCode = ref(null)
+  const captchaCode = ref<CaptchaChallenge | null>(null)
   const captchaRequired = ref(false)
   const captchaState = ref('idle')
   let captchaGeneration = 0
-  const redirect = route.query?.redirect
+  const redirect = route.query?.redirect as string | undefined
   const mfaChallenge = ref('')
   const mfaCode = ref('')
-  const mfaEnrollment = ref(null)
-  const mfaRecovery = ref([])
+  const mfaEnrollment = ref<MfaEnrollment | null>(null)
+  const mfaRecovery = ref<string[]>([])
   const mfaBusy = ref(false)
   const loginBusy = ref(false)
 
-  const acceptLogin = (res) => {
+  const acceptLogin = (res: LoginOutcome | undefined) => {
     if (res?.mfa_required && res.challenge) {
       mfaChallenge.value = res.challenge
       mfaEnrollment.value = res.enrollment || null
@@ -200,7 +235,7 @@
     invalidateCaptcha()
     const generation = captchaGeneration
     captchaState.value = 'loading'
-    const res = await captcha().catch(() => false)
+    const res = await captcha().catch(() => false) as { code?: number; data?: { captcha?: CaptchaChallenge } }
     if (generation !== captchaGeneration) return
     const challenge = res?.data?.captcha
     if (res?.code !== 0 || !challenge || typeof challenge.id !== 'string' || !challenge.id ||
@@ -218,7 +253,7 @@
     await loadLoginOptions(false)
   }
 
-  const handleOIDCLogin = async (provider) => {
+  const handleOIDCLogin = async (provider: string) => {
     if (loginBusy.value || mfaChallenge.value || loginOptionsState.value !== 'ready' || !options.some(o => o.name === provider)) return
     loginBusy.value = true
     try {
@@ -235,7 +270,7 @@
   import defaultImage from '@/assets/oidc.png'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
 
-  const providerImageMap = {
+  const providerImageMap: Record<string, string> = {
     google: googleImage,
     github: githubImage,
     oidc: oidcImage,
@@ -243,7 +278,7 @@
     default: defaultImage,
   }
 
-  const getProviderImage = (provider) => {
+  const getProviderImage = (provider: string) => {
     return providerImageMap[provider.toLowerCase()] || providerImageMap.default
   }
 
@@ -258,9 +293,9 @@
     disablePwd.value = false
     try {
       const res = await loginOptions()
-      const data = res?.data
+      const data = res?.data as LoginOptionsPayload | undefined
       if (res?.code !== 0 || !Array.isArray(data?.ops) || !data.ops.every(name => typeof name === 'string' && name.trim()) ||
-          !['disable_pwd', 'register', 'need_captcha', 'auto_oidc'].every(key => typeof data[key] === 'boolean')) {
+          !(['disable_pwd', 'register', 'need_captcha', 'auto_oidc'] as const).every(key => typeof data[key] === 'boolean')) {
         throw new Error('Invalid login options')
       }
       options.splice(0, options.length, ...data.ops.map(name => ({ name })))
@@ -294,7 +329,9 @@
         }
       } catch (error) {
         // The interceptor already displays the translated lockout message.
-        if (error?.code === 423) allowAutoOIDC = false
+        // Matches optional chaining on any non-null value, including primitives.
+        const code = error == null ? undefined : (error as { code?: unknown }).code
+        if (code === 423) allowAutoOIDC = false
       } finally {
         loginBusy.value = false
       }
@@ -311,7 +348,7 @@
   }
   const blocksEnrollmentNavigation = () =>
     (mfaBusy.value && !!mfaEnrollment.value) || mfaRecovery.value.length > 0
-  const beforeUnload = event => {
+  const beforeUnload = (event: BeforeUnloadEvent) => {
     if (!blocksEnrollmentNavigation()) return
     event.preventDefault()
     event.returnValue = ''

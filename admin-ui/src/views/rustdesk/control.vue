@@ -156,14 +156,20 @@
 </template>
 
 
-<script setup>
-  import { create, list, remove, sendCmd, update } from '@/api/rustdesk'
-  import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+<script setup lang="ts">
+  import {
+    rustdeskCmdCreate as create,
+    rustdeskCmdList as list,
+    rustdeskCmdRemove as remove,
+    rustdeskSendCmd as sendCmd,
+    rustdeskCmdUpdate as update,
+  } from '@/api/client'
+  import { computed, nextTick, onMounted, reactive, ref, type Ref } from 'vue'
   import { T } from '@/utils/i18n'
-  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.mjs'
+  import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus } from '@/utils/focus.ts'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { ID_TARGET, RELAY_TARGET } from '@/views/rustdesk/options'
-  import { classifyCommandHelp } from './commandCapabilities.mjs'
+  import { classifyCommandHelp } from './commandCapabilities.ts'
   import blocklist from '@/views/rustdesk/blocklist.vue'
   import blacklist from '@/views/rustdesk/blacklist.vue'
   import alwaysUseRelay from '@/views/rustdesk/always_use_relay.vue'
@@ -177,6 +183,7 @@
   import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import AppTabs from '@/components/ui/AppTabs.vue'
+  import type { ListState } from '@/utils/serverSort.ts'
 
   const activeName = ref('Simple')
 
@@ -186,21 +193,21 @@
   const canSendIdServerCmd = computed(() => idStatus.value === 'CommandAvailable')
   const canSendRelayServerCmd = computed(() => relayStatus.value === 'CommandAvailable')
   const canControlMustLogin = ref(false)
-  const capabilityType = status => status === 'CommandAvailable' ? 'success' :
+  const capabilityType = (status: string): 'success' | 'info' | 'warning' => status === 'CommandAvailable' ? 'success' :
     status === 'DashboardLoading' ? 'info' : 'warning'
-  const probe = async (target, status) => {
-    const res = await sendCmd({ cmd: 'h', target }, { skipErrorMessage: true }).catch(() => false)
-    const help = classifyCommandHelp(res, target, ID_TARGET)
+  const probe = async (target: string, status: Ref<string>) => {
+    const res = await sendCmd({ cmd: 'h', target }, { skipErrorMessage: true }).catch((): false => false)
+    const help = classifyCommandHelp(res || undefined, target, ID_TARGET)
     status.value = help.status
     if (target === ID_TARGET) {
       canControlMustLogin.value = help.mustLoginSupported
     }
   }
-  const refreshCapabilities = async (event) => {
+  const refreshCapabilities = async (event?: Event | null) => {
     if (checkingCapabilities.value) return
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
-    const scope = event?.currentTarget?.closest('.server-control-page') || null
+    const scope = (event?.currentTarget as HTMLElement | null)?.closest('.server-control-page') || null
     checkingCapabilities.value = true
     if (initiatedWithFocus) nextTick(() => { if (checkingCapabilities.value) keepFocusIn(scope) })
     try {
@@ -215,7 +222,7 @@
   }
   onMounted(refreshCapabilities)
 
-  const canSendCmd = (target) => {
+  const canSendCmd = (target: string) => {
     if (checkingCapabilities.value) return false
     if (target === ID_TARGET) {
       return canSendIdServerCmd.value
@@ -226,7 +233,7 @@
     return false
   }
 
-  const listRes = reactive({
+  const listRes = reactive<ListState<Record<string, unknown>>>({
     list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
@@ -238,24 +245,24 @@
     listRes.loading = true
     listRes.error = false
     try {
-      const res = await list(listQuery, { skipErrorMessage: true }).catch(() => false)
-      if (!Array.isArray(res?.data?.list)) {
+      const res = await list(listQuery, { skipErrorMessage: true }).catch((): false => false)
+      if (!res || !res.data || !Array.isArray(res.data.list)) {
         listRes.error = true
         listRes.list = []
         listRes.total = 0
         return
       }
       listRes.list = res.data.list.map(row => ({ ...row, commandKey: row.id ? 'saved-' + row.id : row.target + '-' + row.cmd }))
-      listRes.total = res.data.total
+      listRes.total = res.data.total as number
     } finally {
       listRes.loading = false
     }
   }
-  const refreshList = async (event) => {
+  const refreshList = async (event: Event) => {
     if (listRes.loading) return
     const initiatedWithFocus = triggeredWithFocus(event)
     const focused = document.activeElement
-    const scope = event?.currentTarget?.closest('.list-body') || null
+    const scope = (event.currentTarget as HTMLElement | null)?.closest('.list-body') || null
     const run = getList()
     if (!initiatedWithFocus) return run
     await nextTick()
@@ -272,7 +279,7 @@
     }
   }
   onMounted(getList)
-  const del = async (row) => {
+  const del = async (row: { id: number }) => {
     const cf = await ElMessageBox.confirm(T('Confirm?', { param: T('Delete') }), T('Delete'), {
       confirmButtonText: T('Confirm'),
       cancelButtonText: T('Cancel'),
@@ -290,7 +297,7 @@
       ElMessage.error(T('OperationFailed'))
     }
   }
-  const targetLabel = target => T(target === ID_TARGET ? 'CommandIdServer' : target === RELAY_TARGET ? 'RelayServer' : 'DashboardUnknown')
+  const targetLabel = (target: string) => T(target === ID_TARGET ? 'CommandIdServer' : target === RELAY_TARGET ? 'RelayServer' : 'DashboardUnknown')
   const saving = ref(false)
   const formData = reactive({
     id: 0,
@@ -305,7 +312,7 @@
     formVisible.value = true
     Object.assign(formData, { id: 0, cmd: '', alias: '', option: '', target: '', explain: '' })
   }
-  const toUpdate = (row) => {
+  const toUpdate = (row: { id: number; cmd: string; alias: string; option: string; target: string; explain: string }) => {
     formVisible.value = true
     formData.id = row.id
     formData.cmd = row.cmd
@@ -323,8 +330,8 @@
     saving.value = true
     try {
       const api = formData.id ? update : create
-      const res = await api({ ...formData }, { skipErrorMessage: true }).catch(() => false)
-      if (res?.code === 0) {
+      const res = await api({ ...formData }, { skipErrorMessage: true }).catch((): false => false)
+      if (res && res.code === 0) {
         ElMessage.success(T('OperationSuccess'))
         formVisible.value = false
         getList()
@@ -350,7 +357,7 @@
     res: '',
     example: '',
   })
-  const showCmd = (row) => {
+  const showCmd = (row: { cmd: string; id?: number; option?: string; target: string }) => {
     if (sending.value) return
     commandError.value = false
     commandCompleted.value = false
@@ -374,8 +381,8 @@
       customCmd.res = ''
       commandError.value = false
       commandCompleted.value = false
-      const res = await sendCmd(payload, { skipErrorMessage: true }).catch(() => false)
-      if (res?.code === 0) {
+      const res = await sendCmd(payload, { skipErrorMessage: true }).catch((): false => false)
+      if (res && res.code === 0) {
         customCmd.res = typeof res.data === 'string' ? res.data : ''
         commandCompleted.value = true
         ElMessage.success(T('OperationSuccess'))

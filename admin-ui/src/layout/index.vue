@@ -27,7 +27,7 @@
   </el-config-provider>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { useAppStore } from '@/store/app'
   import { useTagsStore } from '@/store/tags'
   import { ref, computed, watch } from 'vue'
@@ -47,8 +47,8 @@
     return appStore.setting.sideIsCollapse ? '64px' : 'var(--sideBarWidth)'
   })
 
-  const mobileAside = ref(null)
-  const cachedTags = ref([])
+  const mobileAside = ref<{ revealActive: () => void } | null>(null)
+  const cachedTags = ref<string[]>([])
 
   cachedTags.value = tagStore.cached
 

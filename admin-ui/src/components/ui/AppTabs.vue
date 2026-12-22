@@ -9,27 +9,18 @@
   </el-tabs>
 </template>
 
-<script setup>
-import { nextTick, onMounted, onUpdated, ref, watch } from 'vue'
+<script setup lang="ts">
+import { nextTick, onMounted, onUpdated, ref, watch, type ComponentPublicInstance } from 'vue'
 
-const props = defineProps({
-  modelValue: {
-    type: [String, Number],
-    default: undefined,
-  },
-  label: {
-    type: String,
-    required: true,
-  },
-})
+const props = defineProps<{ modelValue?: string | number, label: string }>()
 
-defineEmits(['update:modelValue'])
+defineEmits<{ 'update:modelValue': [value: string | number | undefined] }>()
 
-const tabs = ref(null)
+const tabs = ref<ComponentPublicInstance | null>(null)
 
 // Element Plus 2.x exposes no prop for the internal tablist accessible name.
 const applyLabel = () => {
-  const tablist = tabs.value?.$el?.querySelector('[role="tablist"]')
+  const tablist: HTMLElement | null = tabs.value?.$el?.querySelector('[role="tablist"]') ?? null
   if (!tablist) return
   if (props.label) tablist.setAttribute('aria-label', props.label)
   else tablist.removeAttribute('aria-label')

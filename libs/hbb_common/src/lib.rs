@@ -637,6 +637,8 @@ mod test {
 
     #[test]
     fn test_version_check_request_keeps_metadata_and_empty_url() {
+        let _guard = crate::config::lock_config_test_state();
+        let _file_guard = crate::config::ConfigFileRestoreGuard::new(crate::config::Config::file());
         let typ = "test-type".to_string();
         let (request, url) = version_check_request(typ.clone());
 

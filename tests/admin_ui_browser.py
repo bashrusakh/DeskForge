@@ -15,8 +15,9 @@ import re
 from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
-from admin_ui_fixtures import (ID_HELP, RELAY_HELP, USAGE_ROW, command_help, command_request,
-                               command_responses, mock_sidebar_api, peer_fixture, product_fixture)
+from admin_ui_fixtures import (AUDITOR_ROUTE_NAMES, ID_HELP, OPERATOR_ROUTE_NAMES, RELAY_HELP, USAGE_ROW,
+                               command_help, command_request, command_responses, mock_sidebar_api,
+                               peer_fixture, product_fixture)
 
 
 BASE = os.environ["DESKFORGE_TEST_URL"].rstrip("/")
@@ -391,6 +392,67 @@ def verify_authenticated_sidebar(browser):
         verify_navigation_modes(page)
         require(not pageerrors, f"pageerror during sidebar scenarios: {pageerrors}")
     print("PASS authenticated sidebar layout, independent scrolling and navigation modes", flush=True)
+
+
+def verify_console_roles(browser):
+    """Role-projected menus, an unregistered route and audit delete gating."""
+    for role, route_names, visible, hidden, forbidden in [
+        ("operator", OPERATOR_ROUTE_NAMES,
+         ["DashboardHome", "Peer", "LoginLog"],
+         ["UserList", "AuditConn", "ServerConfig"],
+         "/admin/#/admin/users"),
+        ("auditor", AUDITOR_ROUTE_NAMES,
+         ["DashboardHome", "LoginLog", "AuditConn", "AuditFile", "ShareRecord"],
+         ["Peer", "UserList", "ServerConfig"],
+         "/admin/#/admin/devices"),
+    ]:
+        with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 800}) as context:
+            context.set_default_timeout(20000)
+            context.route("**/api/admin/**", lambda route: mock_sidebar_api(
+                route, route_names=route_names, role=role))
+            context.add_init_script(
+                "localStorage.setItem('access_token', 'roles-test-token'); localStorage.setItem('lang', 'en')")
+            page = context.new_page()
+            pageerrors = []
+            page.on("pageerror", lambda error: pageerrors.append(str(error)))
+            page.goto(BASE + "/admin/#/dashboard", wait_until="domcontentloaded")
+            expect(page.locator(".dashboard")).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            for name in visible:
+                # Nested entries live in collapsed submenus; presence proves the projection.
+                expect(page.locator(f".app-left [data-menu-route='{name}']")).to_have_count(1)
+            for name in hidden:
+                expect(page.locator(f".app-left [data-menu-route='{name}']")).to_have_count(0)
+            # A route outside the server projection is not registered: catch-all -> 404.
+            page.goto(BASE + forbidden, wait_until="domcontentloaded")
+            expect(page.locator(".not-found-page")).to_be_visible()
+            require(not pageerrors, f"{role}: pageerror {pageerrors}")
+
+    # Auditors may read the audit lists, but deleting rows stays administrator-only.
+    for role, route_names in (("auditor", AUDITOR_ROUTE_NAMES), ("admin", None)):
+        with browser.new_context(locale="en-US", viewport={"width": 1280, "height": 800}) as context:
+            context.set_default_timeout(20000)
+            context.route("**/api/admin/**", lambda route: mock_sidebar_api(
+                route, route_names=route_names, role=role))
+            context.add_init_script(
+                "localStorage.setItem('access_token', 'roles-test-token'); localStorage.setItem('lang', 'en')")
+            page = context.new_page()
+            page.goto(BASE + "/admin/#/admin/monitoring/connections", wait_until="domcontentloaded")
+            table = page.locator(".data-table").first
+            expect(table).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            page.wait_for_timeout(300)  # let mount and activate list loads settle
+            row = table.locator(".el-table__body-wrapper tbody tr").first
+            expect(row).to_be_visible()
+            row.locator(".el-checkbox").click()
+            expect(page.locator(".actions-toolbar__count strong")).to_have_text("1")
+            delete = page.locator(".actions-toolbar button", has_text="Delete Selected")
+            expect(delete).to_be_visible()
+            if role == "auditor":
+                expect(delete).to_be_disabled()
+            else:
+                expect(delete).to_be_enabled()
+    print("PASS console roles: menu projection, unregistered route 404, audit delete gating", flush=True)
 
 
 def verify_api_documentation_menu(browser):
@@ -4092,6 +4154,7 @@ def main():
             require(not pageerrors, f"pageerror during /admin/ load: {pageerrors}")
 
         verify_authenticated_sidebar(browser)
+        verify_console_roles(browser)
         verify_api_documentation_menu(browser)
         verify_refresh_stability(browser)
         verify_product_settings(browser)

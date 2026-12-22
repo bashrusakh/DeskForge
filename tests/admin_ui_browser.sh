@@ -42,8 +42,8 @@ for prefix in "$www/swagger" "$www/admin/swagger"; do
     ln -s "$asset" "$prefix/"
   done
 done
-ln -s "$PWD/api/docs/api/api_swagger.json" "$www/swagger/doc.json"
-ln -s "$PWD/api/docs/admin/admin_swagger.json" "$www/admin/swagger/doc.json"
+ln -s "$PWD/api/docs/api/api_openapi.json" "$www/swagger/doc.json"
+ln -s "$PWD/api/docs/admin/admin_openapi.json" "$www/admin/swagger/doc.json"
 
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$www" >/dev/null 2>&1 &

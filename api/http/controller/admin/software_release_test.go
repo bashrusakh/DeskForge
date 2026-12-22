@@ -42,7 +42,7 @@ func TestSoftwareReleaseRoutesRequireAdminPrivilege(t *testing.T) {
 		user *model.User
 	}{
 		{name: "missing user"},
-		{name: "non-admin", user: &model.User{IsAdmin: boolPointer(false)}},
+		{name: "non-admin", user: &model.User{Role: model.RoleSelfService}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router := newSoftwareReleaseRouter(tc.user)
@@ -112,7 +112,7 @@ func TestSoftwareReleaseAdminLifecycleIsRedacted(t *testing.T) {
 	}
 	build := newAdminReleasableBuild(t, db)
 
-	router := newSoftwareReleaseRouter(&model.User{IdModel: model.IdModel{Id: 7}, IsAdmin: boolPointer(true)})
+	router := newSoftwareReleaseRouter(&model.User{IdModel: model.IdModel{Id: 7}, Role: model.RoleAdmin})
 	approveBody := []byte(`{"build_id":` + strconv.FormatUint(uint64(build.Id), 10) + `,"channel":"ChannelStable0001"}`)
 	approve := httptest.NewRecorder()
 	approveRequest := httptest.NewRequest(http.MethodPost, "/api/admin/custom_build/release/approve", bytes.NewReader(approveBody))

@@ -33,7 +33,7 @@ type FeatureGate struct {
 //	|                       | /api/admin/my/address_book_collection_rule/*                     |
 //	| device_groups         | /api/admin/group/*, /api/admin/device_group/*                     |
 //	| api_tokens            | /api/admin/user_token/*                                          |
-//	| multi_user            | /api/admin/user/* (admin-only subset)                             |
+//	| multi_user            | /api/admin/user/* (directory and account administration)         |
 //
 // LDAP administration is the commercial ldap feature too, but it is enforced
 // by the product-setting service (ldap.* keys only) rather than a route guard.
@@ -57,8 +57,10 @@ type FeatureGate struct {
 // /api/admin/server_audit/* (server-observed audit history),
 // /api/admin/metrics (the API's own observability snapshot) and
 // /api/admin/device_token/* (the device API credential). They are operator
-// infrastructure, not commercial features; they remain administrator-only and
-// rate limited.
+// infrastructure, not commercial features: all stay role-guarded and rate
+// limited, with server-audit reads for administrator/auditor (deletes
+// administrator-only), metrics for administrator, operator and auditor, and
+// device tokens for administrator/operator.
 var FeatureGatePolicy = []FeatureGate{
 	{Feature: model.LicenseFeatureSSO, RouteGroups: []string{"/api/admin/oauth/* (provider management only)"}},
 	{Feature: model.LicenseFeatureAudit, RouteGroups: []string{"/api/admin/audit_conn/*", "/api/admin/audit_file/*"}},
@@ -76,7 +78,7 @@ var FeatureGatePolicy = []FeatureGate{
 	}},
 	{Feature: model.LicenseFeatureDeviceGroups, RouteGroups: []string{"/api/admin/group/*", "/api/admin/device_group/*"}},
 	{Feature: model.LicenseFeatureAPITokens, RouteGroups: []string{"/api/admin/user_token/*"}},
-	{Feature: model.LicenseFeatureMultiUser, RouteGroups: []string{"/api/admin/user/* (admin-only subset)"}},
+	{Feature: model.LicenseFeatureMultiUser, RouteGroups: []string{"/api/admin/user/* (directory and account administration)"}},
 }
 
 // featureGuard returns the middleware for one feature id. It panics when the

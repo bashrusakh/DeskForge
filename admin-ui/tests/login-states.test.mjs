@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
 const source = readFileSync(new URL('../src/views/login/login.vue', import.meta.url), 'utf8')
+// The view is TypeScript; strip types before evaluating its slices as plain JS.
+const ts = code => new Bun.Transpiler({ loader: 'ts' }).transformSync(code)
 function setup() {
   const ref = value => ({ value })
   const ctx = {
@@ -18,7 +20,7 @@ function setup() {
   vm.createContext(ctx)
   const login = source.slice(source.indexOf('  const login = async '), source.indexOf('  const handleOIDCLogin = async '))
   const options = source.slice(source.indexOf('  const allowRegister = '), source.indexOf('  onMounted(async '))
-  vm.runInContext(login + options + '\n globalThis.api = { login, loadCaptcha, retryCaptcha, loadLoginOptions, loginOptionsState, disablePwd };', ctx)
+  vm.runInContext(ts(login + options + '\n globalThis.api = { login, loadCaptcha, retryCaptcha, loadLoginOptions, loginOptionsState, disablePwd };'), ctx)
   return ctx
 }
 

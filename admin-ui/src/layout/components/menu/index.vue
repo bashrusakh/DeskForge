@@ -14,9 +14,9 @@
   </div>
 </template>
 
-<script>
+<script lang="ts">
   import { defineComponent, computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-  import { buildSidebarRoutes } from './sidebarRoutes.mjs'
+  import { buildSidebarRoutes } from './sidebarRoutes.ts'
   import { useRouteStore } from '@/store/router'
   import MenuItem from '@/layout/components/menu/item.vue'
   import { useRoute } from 'vue-router'
@@ -33,24 +33,28 @@
       const route = useRoute()
       const app = useAppStore()
       const isCollapse = computed(() => app.setting.sideIsCollapse && !app.setting.isMobile)
-      const activeIndex = computed(() => route.meta?.activeMenu || route.name)
-      const menu = ref(null)
-      const menuHost = ref(null)
+      const activeIndex = computed<string | undefined>(() => {
+        const activeMenu = route.meta?.activeMenu
+        if (typeof activeMenu === 'string' && activeMenu) return activeMenu
+        return typeof route.name === 'string' ? route.name : undefined
+      })
+      const menu = ref<{ open: (name: string) => void } | null>(null)
+      const menuHost = ref<HTMLElement | null>(null)
       const activeGroup = computed(() => routes.value.find(section => {
         const children = (section.children || []).filter(child => !child.meta?.hide)
         return children.length > 1 && children.some(child => child.name === activeIndex.value)
       }))
-      const groupElement = () => [...(menuHost.value?.querySelectorAll('[data-menu-group]') || [])]
+      const groupElement = () => [...(menuHost.value?.querySelectorAll<HTMLElement>('[data-menu-group]') || [])]
         .find(el => el.dataset.menuGroup === activeGroup.value?.name)
 
       const revealVisibleItem = () => {
         const host = menuHost.value
-        const wrap = host?.closest('.scroll-sidebar')
+        const wrap = host?.closest<HTMLElement>('.scroll-sidebar')
         if (!wrap?.clientHeight) return
 
         // The native host survives Element Plus's keyed menu replacements.
         // Match the current route, not a possibly stale .is-active marker.
-        const item = [...host.querySelectorAll('[data-menu-route]')]
+        const item = [...host!.querySelectorAll<HTMLElement>('[data-menu-route]')]
           .find(el => el.dataset.menuRoute === activeIndex.value && el.getClientRects().length)
         const active = item || groupElement()?.querySelector('.el-sub-menu__title')
         if (!active?.getClientRects().length) return
@@ -72,14 +76,14 @@
       }
       watch([activeIndex, routes, isCollapse], revealActive, { flush: 'post' })
 
-      let contentObserver
+      let contentObserver: ResizeObserver | undefined
       onMounted(() => {
         // Submenu expansion animates max-height, so the active item keeps
         // moving after the reveal triggered by open(); a transitionend guard
         // is unreliable. Observe the menu content box itself and re-reveal
         // whenever its layout changes (expansion, fonts, locale, permissions).
         contentObserver = new ResizeObserver(() => revealVisibleItem())
-        contentObserver.observe(menuHost.value)
+        contentObserver.observe(menuHost.value!)
         revealActive()
       })
       onBeforeUnmount(() => contentObserver?.disconnect())

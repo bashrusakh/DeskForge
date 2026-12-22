@@ -64,25 +64,20 @@
     </el-form-item>
   </el-form>
 </template>
-<script setup>
+<script setup lang="ts">
 
   import { T } from '@/utils/i18n'
   import { loadAllUsers } from '@/global'
   import { onMounted, ref } from 'vue'
   import { useRepositories as useABRepositories } from '@/views/address_book'
-  import { batchCreate } from '@/api/address_book'
+  import { addressBookBatchCreate as batchCreate } from '@/api/client'
   import { ElMessage } from 'element-plus'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
-  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
+  import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.ts'
 
-  const emits = defineEmits(['cancel', 'success', 'busy'])
+  const emits = defineEmits<{ cancel: []; success: []; busy: [value: boolean] }>()
   const submitting = ref(false)
-  const props = defineProps({
-    peer: {
-      type: Object,
-      required: true,
-    },
-  })
+  const props = defineProps<{ peer: Record<string, unknown> }>()
   const { allUsers, getAllUsers } = loadAllUsers()
   onMounted(getAllUsers)
   const {
@@ -100,7 +95,7 @@
     fromPeer(props.peer)
   })
 
-  const changeUser = (val) => {
+  const changeUser = (val: number[]) => {
     changeUserForUpdate(val.length === 1 ? val[0] : null)
     if (val.length > 1) ABFormData.collection_id = 0
   }
@@ -133,9 +128,16 @@
     submitting.value = true
     emits('busy', true)
     try {
-      const res = await batchCreate({ ...ABFormData, user_ids: [...ABFormData.user_ids], tags: [...ABFormData.tags] }).catch(() => false)
+      const payload = {
+        ...ABFormData,
+        user_ids: [...ABFormData.user_ids],
+        tags: [...ABFormData.tags],
+        user_id: ABFormData.user_id ?? undefined,
+        collection_id: ABFormData.collection_id ?? undefined,
+      }
+      const res = await batchCreate(payload).catch(() => null)
       if (res?.code === 0) {
-        const { created, skipped, failed } = res.data || {}
+        const { created, skipped, failed } = (res.data || {}) as { created?: number; skipped?: number; failed?: number }
         if (![created, skipped, failed].every(Number.isInteger)) {
           ElMessage.warning(T('ABBatchUnknownResult'))
           return

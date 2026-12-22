@@ -40,17 +40,18 @@
     </el-form>
   </section>
 </template>
-<script setup>
+<script setup lang="ts">
 
   import { T } from '@/utils/i18n'
   import InfoHint from '@/components/ui/InfoHint.vue'
   import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-  import { sendCmd } from '@/api/rustdesk'
+  import { rustdeskSendCmd as sendCmd } from '@/api/client'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import DataTable from '@/components/ui/DataTable.vue'
-  import { getColumnProps } from '@/components/ui/dataTableColumns.mjs'
+  import { getColumnProps } from '@/components/ui/dataTableColumns.ts'
   import EmptyState from '@/components/ui/EmptyState.vue'
-  import { parseUsage, usageColumns } from './usage.mjs'
+  import { parseUsage, usageColumns } from './usage.ts'
+  import type { ButtonInstance } from 'element-plus'
 
   const props = defineProps({
     canSend: Boolean,
@@ -59,17 +60,17 @@
   const loading = ref(false)
   const failed = ref(false)
   const loaded = ref(false)
-  const refreshButton = ref(null)
-  const panel = ref(null)
-  const narrow = ref(null)
-  let observer
+  const refreshButton = ref<ButtonInstance | null>(null)
+  const panel = ref<HTMLElement | null>(null)
+  const narrow = ref<boolean | null>(null)
+  let observer: ResizeObserver | undefined
   let generation = 0
   const form = reactive({
     get_cmd: 'u',
-    list: [],
+    list: [] as Record<string, unknown>[],
     target: RELAY_TARGET,
   })
-  const columns = computed(() => usageColumns(T))
+  const columns = computed(() => usageColumns(T).map(column => ({ ...column })))
   const tableMinWidth = computed(() => columns.value.reduce((sum, column) => {
     const { width, minWidth } = getColumnProps(column)
     return sum + Number(width ?? minWidth)
@@ -80,7 +81,7 @@
       // Hidden tabs have zero width; retain their last valid presentation.
       if (width > 0) narrow.value = width < tableMinWidth.value
     })
-    observer.observe(panel.value)
+    observer.observe(panel.value!)
   })
   onBeforeUnmount(() => observer?.disconnect())
   const getList = async () => {
@@ -89,10 +90,10 @@
     loading.value = true
     failed.value = false
     try {
-      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }, { skipErrorMessage: true }).catch(_ => false)
+      const res = await sendCmd({ cmd: form.get_cmd, target: RELAY_TARGET }, { skipErrorMessage: true }).catch((): false => false)
       if (current !== generation || !props.canSend) return
-      if (res?.code === 0 && typeof res.data === 'string') {
-        form.list = parseUsage(res.data)
+      if (res && res.code === 0 && typeof res.data === 'string') {
+        form.list = parseUsage(res.data).map(row => ({ ...row }))
         loaded.value = true
       } else failed.value = true
     } finally {
@@ -100,7 +101,7 @@
       if (current !== generation && props.canSend) getList()
     }
   }
-  const refresh = async (event) => {
+  const refresh = async (event: Event) => {
     if (!props.canSend || loading.value) return
     const initiatedWithFocus = event?.currentTarget === document.activeElement
     await getList()

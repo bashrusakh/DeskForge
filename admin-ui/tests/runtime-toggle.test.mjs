@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRuntimeToggle, parseRuntimeToggle, runtimeToggleState } from '../src/views/rustdesk/runtimeToggle.mjs'
+import { createRuntimeToggle, parseRuntimeToggle, runtimeToggleState } from '../src/views/rustdesk/runtimeToggle.ts'
 
 const reply = data => ({ code: 0, data })
 

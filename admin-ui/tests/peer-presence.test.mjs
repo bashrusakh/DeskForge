@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import * as peerPresence from '../src/utils/peerPresence.mjs'
-import { createLatestListLoader } from '../src/utils/serverSort.mjs'
+import * as peerPresence from '../src/utils/peerPresence.ts'
+import { createLatestListLoader } from '../src/utils/serverSort.ts'
 
 const { peerInstant, peerMatchStateKey, peerPresenceValue, peerSnapshotAge, peerSnapshotStale } = peerPresence
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
@@ -14,7 +14,7 @@ test('presence is the API classification; a missing value is unknown, never offl
   ]) {
     assert.equal(peerPresenceValue(value), expected)
   }
-  const state = src('composables/usePeerSnapshot.js')
+  const state = src('composables/usePeerSnapshot.ts')
   assert.match(state, /peerPresenceValue\(row\?\.presence\)/)
   assert.doesNotMatch(state, /peerPresence\(row\.last_online_time/)
 })
@@ -22,10 +22,10 @@ test('presence is the API classification; a missing value is unknown, never offl
 test('the snapshot-age cue is informational and never gates a row presence', () => {
   // The composable has no presence timer of its own: the display clock is the
   // shared reactive-now composable and it cannot feed the presence function.
-  const state = src('composables/usePeerSnapshot.js')
+  const state = src('composables/usePeerSnapshot.ts')
   assert.doesNotMatch(state, /setInterval|clearInterval|performance\.now/)
-  assert.match(state, /const presence = row => peerPresenceValue\(row\?\.presence\)/)
-  assert.match(state, /windowSeconds\.value = data\.presence_window_seconds/)
+  assert.match(state, /const presence = \(row[^)]*\) => peerPresenceValue\(row\?\.presence\)/)
+  assert.match(state, /windowSeconds\.value = \w+\.presence_window_seconds/)
   assert.match(state, /peerSnapshotStale\(snapshot\.value, windowSeconds\.value, Math\.floor\(now\.value \/ 1000\)\)/)
   // Presence is a function of the server field alone: no snapshot age,
   // request time or activity timestamp can be passed in to flip it.
@@ -53,7 +53,7 @@ test('snapshot age and staleness come from the server snapshot and window', () =
 test('the snapshot time is informational and never gates presence', () => {
   assert.equal(peerInstant(0), null)
   assert.equal(peerInstant(1000), '1970-01-01 00:16:40 UTC')
-  const state = src('composables/usePeerSnapshot.js')
+  const state = src('composables/usePeerSnapshot.ts')
   assert.match(state, /snapshotLabel = computed\(\(\) => peerInstant\(snapshot\.value\)\)/)
   for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
     const text = src(path)
@@ -82,7 +82,7 @@ test('only the accepted list generation may publish its snapshot metadata', asyn
 })
 
 test('device rows keep HBBS, HTTP and inventory times separate', () => {
-  const state = src('composables/usePeerSnapshot.js')
+  const state = src('composables/usePeerSnapshot.ts')
   assert.match(state, /peerInstant\(row\?\.last_hbbs_seen\)/)
   assert.match(state, /peerInstant\(row\?\.last_online_time\)/)
   assert.match(state, /peerInstant\(row\?\.last_sysinfo_at\)/)
@@ -99,9 +99,9 @@ test('device rows keep HBBS, HTTP and inventory times separate', () => {
   for (const slot of ['lastHbbsSeen', 'lastOnlineTime', 'lastSysinfoAt']) {
     assert.ok(admin.includes(`#${slot}="{ row }"`), slot)
   }
-  // Shared defaults live in columnSettings.mjs; device-management columns in
+  // Shared defaults live in columnSettings.ts; device-management columns in
   // the page. Both are the All Devices column contract.
-  const columnContract = admin + src('views/peer/columnSettings.mjs')
+  const columnContract = admin + src('views/peer/columnSettings.ts')
   for (const name of ['last_hbbs_seen', 'last_online_time', 'last_sysinfo_at', 'match_state', 'guid']) {
     assert.ok(columnContract.includes(`name: '${name}'`), name)
   }
@@ -127,7 +127,7 @@ test('the All Devices editor cannot create or rewrite registered identity', () =
   assert.match(admin, /<el-input :model-value="formData\.id \|\| '—'" readonly\/>/)
   assert.match(admin, /<el-input :model-value="formData\.uuid \|\| '—'" readonly\/>/)
   assert.doesNotMatch(admin, /<el-input :model-value="[^"]*" disabled\/>/)
-  const form = src('views/peer/peerForm.mjs')
+  const form = src('views/peer/peerForm.ts')
   for (const field of ['match_state', 'guid', 'quarantine_reason', 'last_hbbs_seen', 'last_online_time', 'last_sysinfo_at', 'presence']) {
     assert.ok(form.includes(field + ':'), field)
   }

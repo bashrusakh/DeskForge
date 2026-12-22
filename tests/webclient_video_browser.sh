@@ -16,6 +16,7 @@ trap cleanup EXIT
 if [[ -n "${VIDEO_BASE_SHA:-}" ]]; then
   git fetch --no-tags --depth=1 origin "$VIDEO_BASE_SHA"
   if git diff --quiet "$VIDEO_BASE_SHA" HEAD -- \
+    api/resources/web/js/src/frame-coalescer.ts \
     api/resources/web/js/src/frame-sink.ts api/resources/web/js/src/webcodecs.js \
     api/resources/web/js/src/connection.ts api/resources/web/yuv.js \
     web-client-ui/src/components/RemoteCanvas.vue web-client-ui/src/components/QualityMonitor.vue \

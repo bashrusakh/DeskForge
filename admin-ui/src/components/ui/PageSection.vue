@@ -16,16 +16,10 @@
   </el-card>
 </template>
 
-<script setup>
-  defineProps({
-    title: {
-      type: String,
-      default: '',
-    },
-    subtitle: {
-      type: String,
-      default: '',
-    },
+<script setup lang="ts">
+  withDefaults(defineProps<{ title?: string, subtitle?: string }>(), {
+    title: '',
+    subtitle: '',
   })
 </script>
 

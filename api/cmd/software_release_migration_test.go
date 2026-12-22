@@ -17,7 +17,7 @@ import (
 
 // TestSoftwareReleaseTableMigratesThroughStartupGate runs the production
 // startup migration gate on installations that predate the approved
-// software-release table. Schema 309 adds software_releases with its unique
+// software-release table. Schema 310 adds software_releases with its unique
 // (channel, platform) identity and no data transform, so existing installations
 // keep their behavior until an administrator approves a release. MySQL is
 // included because assets_json holds up to 4 MiB and must migrate to LONGTEXT

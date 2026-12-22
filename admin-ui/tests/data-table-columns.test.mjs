@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { getColumnProps, resolveColumnType } from '../src/components/ui/dataTableColumns.mjs'
+import { getColumnProps, resolveColumnType } from '../src/components/ui/dataTableColumns.ts'
 
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 const vueFiles = dir => readdirSync(dir).flatMap(name => {

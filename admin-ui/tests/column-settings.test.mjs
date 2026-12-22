@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings, defaultPeerColumnSettings } from '../src/views/peer/columnSettings.mjs'
+import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings, defaultPeerColumnSettings } from '../src/views/peer/columnSettings.ts'
 
 const defaults = [{ name: 'id', visible: true, label: 'Id' }, { name: 'alias', visible: true, label: 'Alias' }]
 

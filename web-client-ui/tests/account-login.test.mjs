@@ -15,6 +15,32 @@ function sessionBody(extra = {}) {
   return { type: 'access_token', access_token: 'tok-1', user: { name: 'admin' }, ...extra }
 }
 
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+// Bun normalizes Request.credentials, so capture the raw init handed to the
+// Request constructor to assert the transport flags the client passes.
+function captureRequestInits() {
+  const Original = globalThis.Request
+  const inits = []
+  globalThis.Request = class extends Original {
+    constructor(input, init) {
+      inits.push(init ?? {})
+      super(input, init)
+    }
+  }
+  return {
+    inits,
+    restore: () => {
+      globalThis.Request = Original
+    },
+  }
+}
+
 function memoryStorage() {
   const map = new Map()
   return {
@@ -101,27 +127,36 @@ test('verification codes accept 6 digits or a 32 hex recovery code', () => {
 })
 
 test('login persists the session with the legacy transport flags', async () => {
-  const calls = []
+  const requests = []
   const storage = memoryStorage()
   const refreshed = []
-  const result = await login('admin', 'secret', {
-    storage,
-    apiBase: () => 'https://api.example.test/',
-    refreshServerConf: (token, base) => refreshed.push([token, base]),
-    fetch: async (url, init) => {
-      calls.push({ url, init })
-      return { status: 200, json: async () => sessionBody() }
-    },
-  })
+  const capture = captureRequestInits()
+  let result
+  try {
+    result = await login('admin', 'secret', {
+      storage,
+      apiBase: () => 'https://api.example.test/',
+      refreshServerConf: (token, base) => refreshed.push([token, base]),
+      fetch: async (request) => {
+        requests.push(request)
+        return jsonResponse(sessionBody())
+      },
+    })
+  } finally {
+    capture.restore()
+  }
   assert.equal(result.kind, 'session')
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, 'https://api.example.test/api/login')
-  assert.equal(calls[0].init.method, 'POST')
-  assert.equal(calls[0].init.credentials, 'omit')
-  assert.equal(calls[0].init.cache, 'no-store')
-  assert.equal(calls[0].init.redirect, 'error')
-  assert.ok(calls[0].init.signal)
-  assert.deepEqual(JSON.parse(calls[0].init.body), { username: 'admin', password: 'secret' })
+  assert.equal(requests.length, 1)
+  const request = requests[0]
+  assert.ok(request instanceof Request)
+  assert.equal(request.url, 'https://api.example.test/api/login')
+  assert.equal(request.method, 'POST')
+  assert.equal(request.headers.get('content-type'), 'application/json')
+  assert.equal(capture.inits[0].credentials, 'omit')
+  assert.equal(capture.inits[0].cache, 'no-store')
+  assert.equal(capture.inits[0].redirect, 'error')
+  assert.ok(capture.inits[0].signal instanceof AbortSignal)
+  assert.deepEqual(await request.json(), { username: 'admin', password: 'secret' })
   assert.equal(storage.getItem('access_token'), 'tok-1')
   assert.equal(JSON.parse(storage.getItem('user_info')).name, 'admin')
   assert.deepEqual(refreshed, [['tok-1', 'https://api.example.test/']])
@@ -132,22 +167,19 @@ test('verify posts the in-memory secret and trims the code', async () => {
   const storage = memoryStorage()
   const deps = {
     storage,
-    apiBase: () => '',
+    apiBase: () => 'https://api.example.test',
     refreshServerConf: () => {},
-    fetch: async (url, init) => {
-      bodies.push({ url, body: JSON.parse(init.body) })
+    fetch: async (request) => {
+      bodies.push({ url: request.url, body: await request.json() })
       if (bodies.length === 1) {
-        return {
-          status: 200,
-          json: async () => ({
-            type: 'email_check',
-            tfa_type: 'tfa_check',
-            secret: HEX64,
-            access_token: '',
-          }),
-        }
+        return jsonResponse({
+          type: 'email_check',
+          tfa_type: 'tfa_check',
+          secret: HEX64,
+          access_token: '',
+        })
       }
-      return { status: 200, json: async () => sessionBody() }
+      return jsonResponse(sessionBody())
     },
   }
   assert.equal((await login('admin', 'pw', deps)).kind, 'challenge')
@@ -156,7 +188,7 @@ test('verify posts the in-memory secret and trims the code', async () => {
   const recovery = ` ${'B'.repeat(32)} `
   const result = await verifyCode(recovery, deps)
   assert.equal(result.kind, 'session')
-  assert.equal(bodies[1].url, '/api/login')
+  assert.equal(bodies[1].url, 'https://api.example.test/api/login')
   assert.deepEqual(bodies[1].body, {
     type: 'email_code',
     tfaCode: 'B'.repeat(32),
@@ -168,18 +200,26 @@ test('logout clears the local session even when the request fails', async () => 
   const storage = memoryStorage()
   storage.setItem('access_token', 'tok')
   storage.setItem('user_info', '{"name":"admin"}')
-  const calls = []
-  await logout({
-    storage,
-    apiBase: () => 'https://api.example.test',
-    fetch: async (url, init) => {
-      calls.push({ url, init })
-      throw new Error('offline')
-    },
-  })
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, 'https://api.example.test/api/logout')
-  assert.equal(calls[0].init.headers.Authorization, 'Bearer tok')
+  const requests = []
+  const capture = captureRequestInits()
+  try {
+    await logout({
+      storage,
+      apiBase: () => 'https://api.example.test',
+      fetch: async (request) => {
+        requests.push(request)
+        throw new Error('offline')
+      },
+    })
+  } finally {
+    capture.restore()
+  }
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].url, 'https://api.example.test/api/logout')
+  assert.equal(requests[0].headers.get('authorization'), 'Bearer tok')
+  assert.equal(capture.inits[0].credentials, 'omit')
+  assert.equal(capture.inits[0].cache, 'no-store')
+  assert.equal(capture.inits[0].redirect, 'error')
   assert.equal(storage.getItem('access_token'), null)
   assert.equal(storage.getItem('user_info'), null)
 })

@@ -207,6 +207,7 @@ func (ct *Login) LoginOptions(c *gin.Context) {
 // @Description Public pre-authentication route returning the state code and provider URL for the admin OIDC flow.
 // @Accept  json
 // @Produce  json
+// @Param body body apiReq.OidcAuthRequest true "OIDC authorization request"
 // @Success 200 {object} response.Response{data=map[string]string} "Authorization state code and provider URL"
 // @Failure 400 {object} response.ErrorResponse "OIDC authorization could not be started"
 // @Router /admin/oidc/auth [post]
@@ -249,6 +250,8 @@ func (ct *Login) OidcAuth(c *gin.Context) {
 // @Summary Complete admin OIDC authorization
 // @Description Exchanges completed OIDC state for a session or mfa_required and an opaque challenge without a token. Required administrator enrollment includes QR, secret and proof.
 // @Produce  json
+// @Param code query string true "OIDC state code"
+// @Param uuid query string false "Device UUID"
 // @Success 200 {object} response.Response{data=adResp.LoginResult}
 // @Failure 400 {object} response.ErrorResponse "OIDC authorization query failed"
 // @Router /admin/oidc/auth-query [get]

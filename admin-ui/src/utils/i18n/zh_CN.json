@@ -1085,6 +1085,30 @@
   "AccountUserRoleHelp": {
     "One": "可以使用自己的设备和共享资源。"
   },
+  "RoleAdmin": {
+    "One": "管理员"
+  },
+  "RoleOperator": {
+    "One": "操作员"
+  },
+  "RoleAuditor": {
+    "One": "审计员"
+  },
+  "RoleSelfService": {
+    "One": "自助服务"
+  },
+  "RoleAdminHelp": {
+    "One": "完全访问：管理用户、设备、安全和服务器设置。"
+  },
+  "RoleOperatorHelp": {
+    "One": "管理设备、分组、地址簿和设备令牌；不能修改安全和服务器设置。"
+  },
+  "RoleAuditorHelp": {
+    "One": "只读访问监控和审计记录：登录、连接、文件传输和共享会话。"
+  },
+  "RoleSelfServiceHelp": {
+    "One": "只能使用自己的设备、地址簿和共享资源。"
+  },
   "AccountChooseGroup": {
     "One": "选择组"
   },

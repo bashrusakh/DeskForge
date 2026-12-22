@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { describeBulkRow, runBulkRemove } from '../src/composables/bulkRemoveResults.mjs'
+import { describeBulkRow, runBulkRemove } from '../src/composables/bulkRemoveResults.ts'
 
 test('partial deletion identifies exact unconfirmed rows including nonzero responses', async () => {
   const rows = [{ id: 1, name: 'one' }, { id: 2, name: 'two' }, { id: 3, name: 'three' }, { id: 4 }]

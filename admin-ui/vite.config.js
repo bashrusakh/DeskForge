@@ -1,31 +1,27 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import * as path from 'path'
-import * as dotenv from 'dotenv'
-import * as fs from 'fs'
 import vue from '@vitejs/plugin-vue'
-
-const NODE_ENV = process.env.NODE_ENV || 'development'
-const envFile = `.env.${NODE_ENV}`
-const envConfig = dotenv.parse(fs.readFileSync(envFile))
-for (const k in envConfig) {
-  process.env[k] = envConfig[k]
-}
 
 let alias = {
   '@': path.resolve(__dirname, './src'),
+  '@deskforge/api-client': path.resolve(__dirname, '../packages/api-client/src'),
   'vue$': 'vue/dist/vue.runtime.esm-bundler.js',
 }
 
-const conf = {
+const conf = env => ({
   base: './', // index.html文件所在位置
   root: './', // js导入的资源路径，src
   server: {
     open: true,
-    port: process.env.VITE_DEV_PORT,
+    port: env.VITE_DEV_PORT,
+    fs: {
+      // @deskforge/api-client resolves to ../packages/api-client/src.
+      allow: [path.resolve(__dirname, '..')],
+    },
     proxy: Object.fromEntries(
       // Swagger's same-origin Try it out also uses the native client API.
-      [...new Set([process.env.VITE_SERVER_API, '/api', '/swagger', '/admin/swagger'])].map(prefix => [
-        prefix, { target: process.env.VITE_SERVER_PATH, changeOrigin: true },
+      [...new Set([env.VITE_SERVER_API, '/api', '/swagger', '/admin/swagger'])].map(prefix => [
+        prefix, { target: env.VITE_SERVER_PATH, changeOrigin: true },
       ])
     ),
   },
@@ -44,7 +40,6 @@ const conf = {
             switch (arr[0]) {
               case '@popperjs':
               case '@vue':
-              case 'axios':
               case 'element-plus':
               case '@element-plus':
                 return '_' + arr[0]
@@ -72,7 +67,7 @@ const conf = {
   plugins: [
     vue(),
   ],
-}
+})
 
 // https://vitejs.dev/config/
-export default defineConfig(conf)
+export default defineConfig(({ mode }) => conf(loadEnv(mode, process.cwd(), '')))

@@ -25,17 +25,18 @@ function memoryStorage() {
 async function loginChallenge() {
   const result = await login('admin', 'pw', {
     storage: memoryStorage(),
-    apiBase: () => '',
+    apiBase: () => 'https://api.example.test',
     refreshServerConf: () => {},
-    fetch: async () => ({
-      status: 200,
-      json: async () => ({
-        type: 'email_check',
-        tfa_type: 'tfa_check',
-        secret: HEX64,
-        access_token: '',
-      }),
-    }),
+    fetch: async () =>
+      new Response(
+        JSON.stringify({
+          type: 'email_check',
+          tfa_type: 'tfa_check',
+          secret: HEX64,
+          access_token: '',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      ),
   })
   assert.equal(result.kind, 'challenge')
 }

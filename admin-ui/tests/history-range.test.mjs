@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { historyRangeField, historyRangeParams } from '../src/utils/historyRange.mjs'
+import { historyRangeField, historyRangeParams } from '../src/utils/historyRange.ts'
 
 test('range converts local instants to UTC without changing paging or other filters', () => {
   const q = { page: 2, user_id: 7, createdRange: [new Date('2026-10-25T01:00:00+02:00'), new Date('2026-10-25T03:00:00+01:00')] }

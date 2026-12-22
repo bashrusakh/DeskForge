@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { readServerIdentity, serverVersionText } from '../src/utils/serverIdentity.mjs'
+import { readServerIdentity, serverVersionText } from '../src/utils/serverIdentity.ts'
 
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 const t = key => key
@@ -43,9 +43,10 @@ test('loading, unknown and unavailable states stay distinct', () => {
 })
 
 test('the store fills identity from the existing admin config request and keeps it on refresh failure', () => {
-  const store = src('store/app.js')
+  const store = src('store/app.ts')
   assert.match(store, /serverIdentity: \{\s*version: '',\s*commit: '',\s*beta: false,\s*state: 'loading',?\s*\}/)
-  assert.match(store, /this\.setting\.serverIdentity = readServerIdentity\(res\.data\)/)
+  assert.match(store, /const data = res\.data as AdminConfig/)
+  assert.match(store, /this\.setting\.serverIdentity = readServerIdentity\(data\)/)
   assert.match(store, /if \(identity && identity\.state !== 'ready'\) identity\.state = 'error'/)
 })
 

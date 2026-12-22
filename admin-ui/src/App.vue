@@ -1,7 +1,7 @@
 <template>
   <router-view/>
 </template>
-<script>
+<script lang="ts">
   import { defineComponent, ref, onMounted } from 'vue'
 
   export default defineComponent({

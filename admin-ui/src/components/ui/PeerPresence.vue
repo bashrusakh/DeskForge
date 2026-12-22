@@ -5,10 +5,11 @@
   </span>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import ConnectionPulse from './ConnectionPulse.vue'
 import { T } from '@/utils/i18n'
-defineProps({ status: { type: String, default: 'unknown' } })
+
+withDefaults(defineProps<{ status?: string }>(), { status: 'unknown' })
 </script>
 
 <style scoped>

@@ -12,18 +12,11 @@
   </el-card>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { T } from '@/utils/i18n'
 
-  defineProps({
-    title: {
-      type: String,
-      default: undefined,
-    },
-    subtitle: {
-      type: String,
-      default: '',
-    },
+  withDefaults(defineProps<{ title?: string, subtitle?: string }>(), {
+    subtitle: '',
   })
 </script>
 

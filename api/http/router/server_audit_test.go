@@ -75,8 +75,11 @@ func TestServerAuditRoutesRequireServerAdmin(t *testing.T) {
 		token string
 		admin bool
 	}{{"ordinary", false}, {"admin", true}} {
-		isAdmin := account.admin
-		u := &model.User{Username: account.token, Status: model.COMMON_STATUS_ENABLE, IsAdmin: &isAdmin}
+		role := model.RoleSelfService
+		if account.admin {
+			role = model.RoleAdmin
+		}
+		u := &model.User{Username: account.token, Status: model.COMMON_STATUS_ENABLE, Role: role}
 		if err := db.Create(u).Error; err != nil {
 			t.Fatalf("create user: %v", err)
 		}

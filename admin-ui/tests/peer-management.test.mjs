@@ -5,7 +5,7 @@ import {
   peerAssignPayload, peerBulkAssignPlan, peerGroupLabel, peerHbbsStatus, peerHbbsStatusKey, peerHbbsStatusTagType,
   peerIsMatched, peerOwnerLabel, peerStatusActionDisabled, summarizeAssignOutcomes, summarizeDeleteOutcomes,
   summarizeImportResults,
-} from '../src/views/peer/peerManagement.mjs'
+} from '../src/views/peer/peerManagement.ts'
 
 test('registration status is unknown until HBBS confirms a marker', () => {
   assert.equal(peerHbbsStatus({ hbbs_status: null, hbbs_status_at: 0 }), 'unknown')

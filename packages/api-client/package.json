@@ -1,0 +1,24 @@
+{
+  "name": "@deskforge/api-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "scripts": {
+    "generate": "bun run generate:admin && bun run generate:native",
+    "generate:admin": "openapi-typescript ../../api/docs/admin/admin_openapi.json -o src/admin/api-schema.d.ts",
+    "generate:native": "openapi-typescript ../../api/docs/api/api_openapi.json -o src/native/api-schema.d.ts",
+    "check": "bun run check:admin && bun run check:native",
+    "check:admin": "openapi-typescript ../../api/docs/admin/admin_openapi.json -o src/admin/api-schema.d.ts --check",
+    "check:native": "openapi-typescript ../../api/docs/api/api_openapi.json -o src/native/api-schema.d.ts --check",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

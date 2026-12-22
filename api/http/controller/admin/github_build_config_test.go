@@ -466,8 +466,8 @@ func TestWorkflowRefApprovalEndpointRequiresAdminAndReturnsSafeStatus(t *testing
 		code     int
 		wantHTTP int
 	}{
-		{name: "non-admin", user: &model.User{IsAdmin: boolPointer(false)}, code: 403, wantHTTP: http.StatusOK},
-		{name: "admin", user: &model.User{IsAdmin: boolPointer(true)}, code: 0, wantHTTP: http.StatusOK},
+		{name: "non-admin", user: &model.User{Role: model.RoleSelfService}, code: 403, wantHTTP: http.StatusOK},
+		{name: "admin", user: &model.User{Role: model.RoleAdmin}, code: 0, wantHTTP: http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router := newWorkflowApprovalRouter(tc.user)
@@ -508,7 +508,7 @@ func TestWorkflowRefApprovalEndpointRequiresAdminAndReturnsSafeStatus(t *testing
 		{name: "invalid selector", body: `{"confirm":true,"workflow_tag":"../bad"}`, wantStatus: http.StatusBadRequest, wantCode: 101},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			router := newWorkflowApprovalRouter(&model.User{IsAdmin: boolPointer(true)})
+			router := newWorkflowApprovalRouter(&model.User{Role: model.RoleAdmin})
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodPost, "/api/admin/github_build_config/approve_workflow_ref", strings.NewReader(tc.body))
 			request.Header.Set("Content-Type", "application/json")

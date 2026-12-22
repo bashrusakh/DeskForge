@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
-const source = readFileSync(new URL('../src/views/address_book/rule.js', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../src/views/address_book/rule.ts', import.meta.url), 'utf8')
 const begin = source.indexOf('  const submitting = ref(false)')
 const end = source.indexOf('  const changeGId = ', begin)
 
@@ -26,7 +26,8 @@ test('grant waits for the current recipient list and rejects stale picker result
     getList() {},
   }
   vm.createContext(context)
-  vm.runInContext(source.slice(begin, end) + '\n globalThis.api = { submit, getGroupUsers, recipientsError, recipientsLoading };', context)
+  const script = new Bun.Transpiler({ loader: 'ts' }).transformSync(source.slice(begin, end))
+  vm.runInContext(script + '\n globalThis.api = { submit, getGroupUsers, recipientsError, recipientsLoading };', context)
   const api = context.api
   const older = api.getGroupUsers()
   const current = api.getGroupUsers()

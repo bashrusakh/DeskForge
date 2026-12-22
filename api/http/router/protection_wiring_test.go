@@ -65,9 +65,8 @@ func protectionEngine(t *testing.T) *gin.Engine {
 		t.Fatalf("migrate: %v", err)
 	}
 
-	adminFlag := true
 	accounts := map[string]*model.User{
-		wiringAdminToken:    {Username: "wiring-admin", Status: model.COMMON_STATUS_ENABLE, IsAdmin: &adminFlag},
+		wiringAdminToken:    {Username: "wiring-admin", Status: model.COMMON_STATUS_ENABLE, Role: model.RoleAdmin},
 		wiringNonAdminToken: {Username: "wiring-user", Status: model.COMMON_STATUS_ENABLE},
 	}
 	for token, account := range accounts {

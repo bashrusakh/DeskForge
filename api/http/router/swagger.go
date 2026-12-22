@@ -7,9 +7,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/swaggo/swag"
-	_ "rustdesk-server/api/docs/admin"
-	_ "rustdesk-server/api/docs/api"
+	admindocs "rustdesk-server/api/docs/admin"
+	apidocs "rustdesk-server/api/docs/api"
 )
 
 // Gin's /admin/*filepath static route owns the entire admin URL subtree.
@@ -18,7 +17,7 @@ func registerSwagger(g *gin.Engine, resources string, enabled bool) {
 	assets := filepath.Join(resources, "swagger")
 	if enabled {
 		g.GET("/swagger/*any", func(c *gin.Context) {
-			serveSwagger(c, assets, "api", "/swagger", c.Param("any"))
+			serveSwagger(c, assets, apidocs.OpenAPIDoc, "/swagger", c.Param("any"))
 		})
 	}
 
@@ -34,23 +33,18 @@ func registerSwagger(g *gin.Engine, resources string, enabled bool) {
 			c.Status(http.StatusNotFound)
 			return
 		}
-		serveSwagger(c, assets, "admin", "/admin/swagger", name)
+		serveSwagger(c, assets, admindocs.OpenAPIDoc, "/admin/swagger", name)
 	})
 	admin.StaticFS("/", http.Dir(filepath.Join(resources, "admin")))
 }
 
-func serveSwagger(c *gin.Context, assets, instance, prefix, name string) {
+func serveSwagger(c *gin.Context, assets string, document []byte, prefix, name string) {
 	c.Header("Cache-Control", "no-cache")
 	switch name {
 	case "", "/":
 		c.Redirect(http.StatusMovedPermanently, prefix+"/index.html")
 	case "/doc.json":
-		doc, err := swag.ReadDoc(instance)
-		if err != nil {
-			c.Status(http.StatusInternalServerError)
-			return
-		}
-		c.Data(http.StatusOK, "application/json; charset=utf-8", []byte(doc))
+		c.Data(http.StatusOK, "application/json; charset=utf-8", document)
 	case "/index.html", "/index.css", "/swagger-initializer.js",
 		"/swagger-ui.css", "/swagger-ui-bundle.js", "/swagger-ui-standalone-preset.js",
 		"/oauth2-redirect.html", "/oauth2-redirect.js", "/favicon-16x16.png", "/favicon-32x32.png":

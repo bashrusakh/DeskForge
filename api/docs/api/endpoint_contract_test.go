@@ -8,23 +8,23 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestNativeEndpointSwaggerContract(t *testing.T) {
+func TestNativeEndpointOpenAPIContract(t *testing.T) {
 	type spec struct {
 		Paths map[string]map[string]any `json:"paths" yaml:"paths"`
 	}
 	var document, embedded, yamlDoc spec
-	j, err := os.ReadFile("api_swagger.json")
+	j, err := os.ReadFile("api_openapi.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	y, err := os.ReadFile("api_swagger.yaml")
+	y, err := os.ReadFile("api_openapi.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(j, &document); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(SwaggerInfoapi.ReadDoc()), &embedded); err != nil {
+	if err := json.Unmarshal(OpenAPIDoc, &embedded); err != nil {
 		t.Fatal(err)
 	}
 	if err := yaml.Unmarshal(y, &yamlDoc); err != nil {

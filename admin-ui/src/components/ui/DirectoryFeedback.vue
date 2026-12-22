@@ -8,10 +8,16 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { T } from '@/utils/i18n'
-defineProps({ state: { type: Object, required: true } })
-defineEmits(['retry'])
+
+interface DirectoryState {
+  loading?: boolean
+  error?: boolean
+}
+
+defineProps<{ state: DirectoryState }>()
+defineEmits<{ retry: [] }>()
 </script>
 
 <style scoped>

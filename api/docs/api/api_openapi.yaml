@@ -1,0 +1,1552 @@
+components:
+  schemas:
+    api.AuditConnForm:
+      properties:
+        action:
+          type: string
+        conn_audit_ref:
+          type: string
+        conn_id:
+          type: integer
+        id:
+          type: string
+        ip:
+          type: string
+        nonce:
+          type: string
+        peer:
+          items:
+            type: string
+          type: array
+        session_id:
+          type: number
+        type:
+          type: integer
+        uuid:
+          type: string
+      type: object
+    api.AuditFileForm:
+      properties:
+        conn_audit_ref:
+          type: string
+        conn_id:
+          type: integer
+        id:
+          type: string
+        info:
+          type: string
+        is_file:
+          type: boolean
+        nonce:
+          type: string
+        path:
+          type: string
+        peer_id:
+          type: string
+        type:
+          type: integer
+        uuid:
+          type: string
+      type: object
+    api.DeviceCliForm:
+      properties:
+        device_group_name:
+          type: string
+        device_name:
+          type: string
+        device_username:
+          type: string
+        id:
+          type: string
+        note:
+          type: string
+        strategy_name:
+          type: string
+        user_name:
+          type: string
+        uuid:
+          type: string
+      type: object
+    api.DeviceDeployForm:
+      properties:
+        id:
+          type: string
+        pk:
+          type: string
+        uuid:
+          type: string
+      type: object
+    api.DeviceInfoInLogin:
+      properties:
+        name:
+          type: string
+        os:
+          type: string
+        type:
+          type: string
+      type: object
+    api.LoginRequest:
+      properties:
+        autoLogin:
+          type: boolean
+        deviceInfo:
+          $ref: '#/components/schemas/api.DeviceInfoInLogin'
+        id:
+          type: string
+        password:
+          description: Required for password login only
+          maxLength: 32
+          minLength: 4
+          type: string
+        secret:
+          description: Required for second-factor completion; opaque first-factor challenge
+          type: string
+        tfaCode:
+          description: Required for second-factor completion; authenticator or recovery code
+          type: string
+        type:
+          description: account (or omitted) for password login; email_code or tfa_code for second-factor completion
+          type: string
+        username:
+          description: Required for password login only
+          maxLength: 32
+          minLength: 2
+          type: string
+        uuid:
+          type: string
+      type: object
+    api.LoginRes:
+      properties:
+        access_token:
+          type: string
+        secret:
+          type: string
+        tfa_type:
+          type: string
+        type:
+          type: string
+        user:
+          $ref: '#/components/schemas/api.UserPayload'
+      type: object
+    api.PeerForm:
+      properties:
+        cpu:
+          type: string
+        hostname:
+          type: string
+        id:
+          type: string
+        memory:
+          type: string
+        os:
+          type: string
+        username:
+          type: string
+        uuid:
+          type: string
+        version:
+          type: string
+      type: object
+    api.ShareTokenForm:
+      properties:
+        share_token:
+          type: string
+      required:
+        - share_token
+      type: object
+    api.SoftwareUpdateVersionAnswer:
+      properties:
+        url:
+          type: string
+      type: object
+    api.SwitchGrantAnswer:
+      properties:
+        accepted:
+          type: boolean
+        server_time:
+          type: integer
+      type: object
+    api.SwitchGrantForm:
+      properties:
+        id:
+          type: string
+        signature:
+          type: string
+        switch_code_verifier:
+          type: string
+        timestamp:
+          type: string
+      type: object
+    api.UserPayload:
+      properties:
+        email:
+          type: string
+        info:
+          additionalProperties: true
+          type: object
+        is_admin:
+          type: boolean
+        name:
+          type: string
+        note:
+          type: string
+        status:
+          type: integer
+      type: object
+    model.AddressBookCollection:
+      properties:
+        created_at:
+          type: string
+        id:
+          type: integer
+        name:
+          type: string
+        updated_at:
+          type: string
+        user_id:
+          type: integer
+      required:
+        - name
+      type: object
+    model.DeviceDeployAnswer:
+      properties:
+        result:
+          type: string
+      type: object
+    model.Tag:
+      properties:
+        collection:
+          $ref: '#/components/schemas/model.AddressBookCollection'
+        collection_id:
+          type: integer
+        color:
+          description: color flutter,0x00000000  0xFFFFFFFF; ，6, rgba
+          type: integer
+        created_at:
+          type: string
+        id:
+          type: integer
+        name:
+          type: string
+        updated_at:
+          type: string
+        user_id:
+          type: integer
+      type: object
+    model.TagList:
+      properties:
+        list:
+          items:
+            $ref: '#/components/schemas/model.Tag'
+          type: array
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+      type: object
+    response.DataResponse:
+      properties:
+        data: {}
+        total:
+          type: integer
+      type: object
+    response.ErrorResponse:
+      properties:
+        error:
+          type: string
+      type: object
+    response.Response:
+      properties:
+        code:
+          type: integer
+        data: {}
+        message:
+          type: string
+      type: object
+    service.SoftwareUpdateAsset:
+      properties:
+        browser_download_url:
+          type: string
+        name:
+          type: string
+        private:
+          type: boolean
+        sha256:
+          type: string
+        size:
+          type: integer
+      type: object
+    service.SoftwareUpdateTag:
+      properties:
+        assets:
+          items:
+            $ref: '#/components/schemas/service.SoftwareUpdateAsset'
+          type: array
+        name:
+          type: string
+        published_at:
+          type: integer
+        tag_name:
+          type: string
+      type: object
+  securitySchemes:
+    BearerAuth:
+      in: header
+      name: Authorization
+      type: apiKey
+    token:
+      in: header
+      name: api-token
+      type: apiKey
+info:
+  contact: {}
+  title: API
+  version: "1.0"
+openapi: 3.0.3
+paths:
+  /:
+    get:
+      operationId: Root
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      tags:
+        - ""
+  /ab/peer/{guid}:
+    delete:
+      operationId: AbPeer
+      parameters:
+        - description: guid
+          in: path
+          name: guid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - '[Personal]'
+  /ab/peer/add/{guid}:
+    post:
+      operationId: AbPeerAdd
+      parameters:
+        - description: guid
+          in: path
+          name: guid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - '[Personal]'
+  /ab/peer/update/{guid}:
+    put:
+      operationId: AbPeerUpdate
+      parameters:
+        - description: guid
+          in: path
+          name: guid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - '[Personal]'
+  /ab/peers:
+    post:
+      description: Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
+      operationId: AbPeers
+      parameters:
+        - description: Current page number for address book peers
+          in: query
+          name: current
+          schema:
+            type: integer
+        - description: Page size for address book peers
+          in: query
+          name: pageSize
+          schema:
+            type: integer
+        - description: guid
+          in: query
+          name: ab
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      summary: List authorized address book peers
+      tags:
+        - '[Personal]'
+  /ab/personal:
+    post:
+      operationId: AbPersonal
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: string
+        description: string valid
+        x-originalParamName: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - '[Personal]'
+  /ab/settings:
+    post:
+      operationId: AbSettings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: string
+        description: string valid
+        x-originalParamName: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - '[Personal]'
+  /ab/shared/profiles:
+    post:
+      operationId: AbSharedProfiles
+      parameters:
+        - description: Current page number for shared profiles
+          in: query
+          name: current
+          schema:
+            type: integer
+        - description: Page size for shared profiles
+          in: query
+          name: pageSize
+          schema:
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - '[Personal]'
+  /ab/tag/{guid}:
+    delete:
+      operationId: AbTag
+      parameters:
+        - description: guid
+          in: path
+          name: guid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - '[Personal]'
+  /ab/tag/add/{guid}:
+    post:
+      operationId: AbTagAdd
+      parameters:
+        - description: guid
+          in: path
+          name: guid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - '[Personal]'
+  /ab/tag/rename/{guid}:
+    put:
+      operationId: AbTagRename
+      parameters:
+        - description: guid
+          in: path
+          name: guid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - '[Personal]'
+  /ab/tag/update/{guid}:
+    put:
+      operationId: AbTagUpdate
+      parameters:
+        - description: guid
+          in: path
+          name: guid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - '[Personal]'
+  /ab/tags/{guid}:
+    post:
+      operationId: AbTags
+      parameters:
+        - description: guid
+          in: path
+          name: guid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/model.TagList'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - '[Personal]'
+  /audit/conn:
+    post:
+      description: 'Client-reported connection audit. The report is correlated with the HBBS registration for id/uuid; nonce and conn_audit_ref are optional printable ASCII references of at most 128 bytes. A stored event and an already-recorded duplicate return an empty 200 body. An unknown registration or an unreachable HBBS returns 503 for retry; a mismatched UUID or malformed claim/reference is 400. A nonce makes a "new" event idempotent; close/update affect only the single open row matching the resolved GUID, conn_id and payload UUID bytes. A non-empty payload session id selects open rows carrying it; when none does, open rows with an empty stored session id (the stock client''s pre-login "new" event) are candidates, and rows carrying a different non-empty session id are never matched. Without a payload session id every open matching row is a candidate. Exactly one candidate is required: no match is 404, an ambiguous candidate set (including several empty-session rows) is 409 and writes nothing, a store failure is 500.'
+      operationId: AuditConn
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/api.AuditConnForm'
+        description: Audit connection form payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Service Unavailable
+      tags:
+        - ""
+  /audit/file:
+    post:
+      description: 'Client-reported file audit. Correlation, reference bounds, deduplication and response mapping follow /audit/conn: the row is stored under the resolved registration GUID with a client source marker and the client conn_id, which is always part of the dedup key (zero included). A stored event and an already-recorded duplicate return an empty 200 body; an unknown registration or unreachable HBBS returns 503; a mismatched UUID, malformed claim/reference or negative conn_id is 400.'
+      operationId: AuditFile
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/api.AuditFileForm'
+        description: Audit file form payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Service Unavailable
+      tags:
+        - ""
+  /currentUser:
+    post:
+      description: Returns the authenticated user for Rust client API requests.
+      operationId: CurrentUser
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/api.UserPayload'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      summary: Get the current Rust client user
+      tags:
+        - User
+  /device-group/accessible:
+    get:
+      operationId: DeviceGroupAccessible
+      parameters:
+        - description: Page number for the group list
+          in: query
+          name: page
+          schema:
+            type: integer
+        - description: Number of groups per page
+          in: query
+          name: pageSize
+          schema:
+            type: integer
+        - description: Group status filter
+          in: query
+          name: status
+          schema:
+            type: integer
+        - description: accessible
+          in: query
+          name: accessible
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.DataResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - ""
+  /devices/cli:
+    post:
+      description: The stock client's --assign flow, authenticated by a device API token with devices:write. Resolves the id/uuid claim against the HBBS registration and applies user_name (exact account; empty unassigns), device_group_name (exact device group; empty clears), device_name (administrator display name), note and device_username in one transaction. strategy_name, address_book_* and any other parameter are answered as not supported, never as applied. The answer is plain text, one line per requested field; unknown user/group or an invalid value aborts the whole transaction.
+      operationId: DevicesCli
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/api.DeviceCliForm'
+        description: Device CLI assignment
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Per-field plain-text result
+        "401":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Missing or unusable device API token
+        "403":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Token lacks devices:write
+      security:
+        - BearerAuth: []
+      summary: Assign a device from the stock client CLI
+      tags:
+        - Device
+  /devices/deploy:
+    post:
+      description: Announces the UUID and public key a stock client is about to register, authenticated by a device API token with devices:write. Answers exactly {"result":"<CODE>"} with OK (matching registration or stored deployment), NOT_ENABLED (RequireDeployment off), INVALID_INPUT, ID_TAKEN (the id is bound to another identity) or SERVER_ERROR. It never creates an HBBS registration.
+      operationId: DevicesDeploy
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/api.DeviceDeployForm'
+        description: Device identity
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/model.DeviceDeployAnswer'
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Missing or unusable device API token
+        "403":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Token lacks devices:write
+      security:
+        - BearerAuth: []
+      summary: Deploy a device identity
+      tags:
+        - Device
+  /heartbeat:
+    post:
+      description: The request body is limited to 64 KiB. The claim is validated and recorded in memory; no HBBS lookup and no database I/O happen on this path.
+      operationId: Heartbeat
+      responses:
+        "200":
+          description: OK
+        "413":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      tags:
+        - ""
+  /login:
+    post:
+      description: Password login requires username and password (type account or omitted). Second-factor completion uses type email_code or tfa_code, secret and tfaCode; username and password are not required. The first factor can return email_check with tfa_type tfa_check and an opaque secret instead of a session.
+      operationId: Login
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/api.LoginRequest'
+        description: Password credentials or second-factor challenge and code
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/api.LoginRes'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      tags:
+        - ""
+  /login-options:
+    get:
+      operationId: LoginOptions
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  type: string
+                type: array
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      tags:
+        - ""
+  /logout:
+    post:
+      operationId: Logout
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - ""
+  /oidc/auth:
+    post:
+      description: Starts OIDC authorization and returns the provider URL with the state code used by the follow-up query.
+      operationId: OidcAuth
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+          description: Authorization state code and provider URL
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: OIDC authorization could not be started
+      summary: Start OIDC authorization
+      tags:
+        - Oauth
+  /oidc/auth-query:
+    get:
+      description: Exchanges the OIDC state code and provider callback values for the Rust client login response.
+      operationId: OidcAuthQuery
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/api.LoginRes'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: OIDC authorization query failed
+      summary: Complete OIDC authorization
+      tags:
+        - Oauth
+  /oidc/callback:
+    get:
+      description: Renders the success/failure HTML result pages or redirects to the admin OAuth binding/app route. This handler is registered only for the canonical GET /oidc/callback route.
+      operationId: OidcCallback
+      responses:
+        "200":
+          content:
+            text/html:
+              schema:
+                type: string
+          description: Rendered OAuth success or failure HTML page
+        "302":
+          content:
+            text/html:
+              schema:
+                type: string
+          description: Redirect to the admin OAuth binding or app route
+          headers:
+            Location:
+              description: Admin OAuth binding or app redirect target
+              schema:
+                type: string
+      summary: Handle the OIDC provider callback
+      tags:
+        - Oauth
+  /oidc/msg:
+    get:
+      description: Returns JavaScript with localized title and message assignments when the corresponding query parameters are supplied.
+      operationId: OidcMsg
+      parameters:
+        - description: Localization language
+          in: query
+          name: lang
+          schema:
+            type: string
+        - description: Localized title message ID
+          in: query
+          name: title
+          schema:
+            type: string
+        - description: Localized body message ID
+          in: query
+          name: msg
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/javascript:
+              schema:
+                type: string
+          description: JavaScript response
+      summary: Get localized OAuth message script
+      tags:
+        - Oauth
+  /peers:
+    get:
+      operationId: Peers
+      parameters:
+        - description: Page number for the peer list
+          in: query
+          name: page
+          schema:
+            type: integer
+        - description: Number of peers per page
+          in: query
+          name: pageSize
+          schema:
+            type: integer
+        - description: Peer status filter
+          in: query
+          name: status
+          schema:
+            type: integer
+        - description: accessible
+          in: query
+          name: accessible
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.DataResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - ""
+  /server-config:
+    post:
+      description: Returns the ID server, public key, and the current user's web-client peers.
+      operationId: ServerConfig
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      summary: Get web-client server configuration
+      tags:
+        - WEBCLIENT
+  /shared-peer:
+    post:
+      description: Exchanges a valid share token for server settings and the original peer.tmppwd (legacy base64 hash) or peer.device_password (raw device password) after expiry and peer checks. Rejected tokens or credential authentication failures return a nonzero response code without credentials.
+      operationId: SharedPeer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/api.ShareTokenForm'
+        description: Share token exchange payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      summary: Exchange a web-client share token
+      tags:
+        - WEBCLIENT
+  /software/download/{channel}/{platform}/{name}:
+    get:
+      description: Public asset route. Resolves the active release, then streams the exact local artifact (Range and HEAD supported) or redirects to a short-lived signed URL on S3. Unknown, private or traversing names answer 404.
+      operationId: SoftwareDownload
+      parameters:
+        - description: Opaque update channel capability
+          in: path
+          name: channel
+          required: true
+          schema:
+            type: string
+        - description: Client platform
+          in: path
+          name: platform
+          required: true
+          schema:
+            type: string
+        - description: Flat asset name from the approved snapshot
+          in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                format: binary
+                type: string
+          description: Artifact bytes
+        "302":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: Short-lived signed URL on a remote backend
+        "404":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+          description: Asset is not available
+        "503":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+          description: Artifact storage is unavailable
+      summary: Download an approved release asset
+      tags:
+        - SoftwareUpdate
+  /software/releases/latest:
+    get:
+      description: Public permanent update URL. Redirects (relative Location) to /api/software/releases/tag/<version>?channel=...&platform=... and answers 404 when nothing is active for the channel.
+      operationId: SoftwareReleasesLatest
+      parameters:
+        - description: Opaque update channel capability
+          in: query
+          name: channel
+          required: true
+          schema:
+            type: string
+        - description: Client platform; without it the highest active version is chosen
+          in: query
+          name: platform
+          schema:
+            type: string
+      responses:
+        "302":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Relative redirect to the release tag
+        "404":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+          description: No active release
+        "503":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+          description: Artifact storage is unavailable
+      summary: Redirect to the latest approved release
+      tags:
+        - SoftwareUpdate
+  /software/releases/tag/{version}:
+    get:
+      description: 'Public release description built from the approved snapshot. Accept: text/html renders a minimal link page, otherwise JSON. Malformed versions answer 400; versions not active for the channel answer 404.'
+      operationId: SoftwareReleasesTag
+      parameters:
+        - description: Release version
+          in: path
+          name: version
+          required: true
+          schema:
+            type: string
+        - description: Opaque update channel capability
+          in: query
+          name: channel
+          required: true
+          schema:
+            type: string
+        - description: Limit assets to one platform
+          in: query
+          name: platform
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/service.SoftwareUpdateTag'
+            text/html:
+              schema:
+                $ref: '#/components/schemas/service.SoftwareUpdateTag'
+          description: Release description
+        "400":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+            text/html:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+          description: Malformed version
+        "404":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+            text/html:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+          description: Version is not active
+        "503":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+            text/html:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+          description: Artifact storage is unavailable
+      summary: Describe an approved release
+      tags:
+        - SoftwareUpdate
+  /software/version/latest:
+    post:
+      description: Public update probe. The body is ignored. Returns an absolute URL to the approved release tag for the channel, or an empty URL when nothing is active. Only administrator-approved releases are advertised.
+      operationId: SoftwareVersionLatest
+      parameters:
+        - description: Opaque update channel capability
+          in: query
+          name: channel
+          required: true
+          schema:
+            type: string
+        - description: Client platform; without it the highest active version is chosen
+          in: query
+          name: platform
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/api.SoftwareUpdateVersionAnswer'
+          description: Update URL, empty when no release is active
+        "400":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+          description: Update origin is unavailable
+        "500":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+          description: Update resolution failed
+        "503":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+          description: Artifact storage is unavailable
+      summary: Probe the latest approved client version
+      tags:
+        - SoftwareUpdate
+  /switch-grant:
+    post:
+      description: Answers {"accepted":true} on success, {"accepted":false} for an unknown id, unusable key, bad signature or malformed field, and {"accepted":false,"server_time":<now>} when the timestamp is outside the 300 s window. The verifier is kept in memory for 10 minutes and never persisted.
+      operationId: SwitchGrant
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/api.SwitchGrantForm'
+        description: Switch grant registration
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/api.SwitchGrantAnswer'
+          description: OK
+        "429":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Rate limit exceeded; Retry-After carries the wait
+      tags:
+        - System
+  /sysinfo:
+    post:
+      description: 'Inventory fields are bounded in bytes: hostname, username and os at most 255, cpu and memory at most 128, version at most 64. Over-cap values and NUL/control characters are rejected, never truncated. The request body is limited to 64 KiB.'
+      operationId: Sysinfo
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/api.PeerForm'
+        description: Peer request form payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: SYSINFO_UPDATED,ID_NOT_FOUND
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: ErrorResponse when the JSON body cannot be bound; empty body when the device claim or inventory is invalid
+        "403":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Forbidden
+        "413":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Service Unavailable
+      tags:
+        - System
+  /sysinfo_ver:
+    post:
+      operationId: SysinfoVer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      tags:
+        - System
+  /users:
+    get:
+      operationId: Users
+      parameters:
+        - description: Page number for the user list
+          in: query
+          name: page
+          schema:
+            type: integer
+        - description: Number of users per page
+          in: query
+          name: pageSize
+          schema:
+            type: integer
+        - description: User status filter
+          in: query
+          name: status
+          schema:
+            type: integer
+        - description: accessible
+          in: query
+          name: accessible
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.DataResponse'
+                  - properties:
+                      data:
+                        items:
+                          $ref: '#/components/schemas/api.UserPayload'
+                        type: array
+                    type: object
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.ErrorResponse'
+          description: Internal Server Error
+      security:
+        - BearerAuth: []
+      tags:
+        - ""
+  /version:
+    get:
+      operationId: Version
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      tags:
+        - ""
+servers:
+  - url: /api

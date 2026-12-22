@@ -15,6 +15,9 @@ bun install --frozen-lockfile --ignore-scripts
 # @core resolves to ../api/resources/web/js/src, so that shared package's
 # dependencies must be installed in its own tree too (CI and Docker do this).
 (cd ../api/resources/web/js && bun install --frozen-lockfile --ignore-scripts)
+# @deskforge/api-client resolves to ../packages/api-client/src; install its
+# dependencies in the package tree as well.
+(cd ../packages/api-client && bun install --frozen-lockfile --ignore-scripts)
 bun run dev        # Vite on :8889, proxies /api, /ws and /webclient-* to :21114
 bun run typecheck  # vue-tsc --noEmit (TS + SFC templates)
 bun run test           # bun test --isolate --parallel tests/*.test.mjs
@@ -147,6 +150,9 @@ If native transfer or drawing fails, browser ImageBitmap conversion is
 attempted before readback of actual I420 frames; unsupported readback
 formats follow the existing codec failure/recovery policy. I420 is not
 requested as a conversion target from arbitrary decoded formats.
+Decoded results are presented on the main thread at most once per animation
+frame, newest wins: a superseded result is released and still answered to the
+worker, adding at most one refresh of latency.
 Native/2D and legacy WebGL rendering use separate canvas contexts, with only
 the last successfully drawn surface visible. The WebGL path retains direct
 YUV rendering without an additional canvas-to-canvas copy.

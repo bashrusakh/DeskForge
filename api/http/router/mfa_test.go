@@ -131,8 +131,7 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 		codes = append(codes, code)
 		hashes = append(hashes, hex.EncodeToString(digest[:]))
 	}
-	isAdmin := true
-	u := &model.User{Username: "test", Password: password, IsAdmin: &isAdmin,
+	u := &model.User{Username: "test", Password: password, Role: model.RoleAdmin,
 		Status: model.COMMON_STATUS_ENABLE, MFASecret: seed, MFARecovery: strings.Join(hashes, ",")}
 	if err := db.Create(u).Error; err != nil {
 		t.Fatal(err)
@@ -437,7 +436,7 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 	// Exercise actual authenticated Web SSO approval, not just seeded
 	// completed states. A stale/legacy session must not gain fresh MFA rights.
 	global.Config.App.WebSso = true
-	plain := &model.User{Username: "delegated", Password: password, IsAdmin: &isAdmin, Status: model.COMMON_STATUS_ENABLE}
+	plain := &model.User{Username: "delegated", Password: password, Role: model.RoleAdmin, Status: model.COMMON_STATUS_ENABLE}
 	if err := db.Create(plain).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -574,7 +573,7 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 	}
 
 	// OIDC-only accounts must not create a first password using a stale token.
-	oidcOnly := &model.User{Username: "oidc-only", IsAdmin: &isAdmin, Status: model.COMMON_STATUS_ENABLE}
+	oidcOnly := &model.User{Username: "oidc-only", Role: model.RoleAdmin, Status: model.COMMON_STATUS_ENABLE}
 	if err := db.Create(oidcOnly).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +628,7 @@ func testAccountMFALoginRoutes(t *testing.T, dialector gorm.Dialector) {
 	// Required administrator enrollment is a pre-authentication flow,
 	// not a password-only session. Test both independent first factors.
 	global.Config.App.DisablePwdLogin = false
-	required := &model.User{Username: "required-admin", Password: password, IsAdmin: &isAdmin, Status: model.COMMON_STATUS_ENABLE}
+	required := &model.User{Username: "required-admin", Password: password, Role: model.RoleAdmin, Status: model.COMMON_STATUS_ENABLE}
 	if err := db.Create(required).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@
       </filter-bar>
       <actions-toolbar :selected="multipleSelection" :busy="listRes.loading || listRes.error">
         <template #default="{ disabled }">
-          <el-button type="danger" :disabled="disabled || listRes.loading" @click="toBatchDelete">
+          <el-button type="danger" :disabled="!canDelete || disabled || listRes.loading" @click="toBatchDelete">
             {{ T('DeleteSelected') }}
           </el-button>
         </template>
@@ -67,20 +67,25 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { onActivated, onMounted, ref, watch, reactive, computed } from 'vue'
   import { loadAllUsers } from '@/global'
-  import { useRepositories } from '@/views/login/log.js'
+  import { useRepositories } from '@/views/login/log.ts'
   import { T } from '@/utils/i18n'
-import { historyRangeField } from '@/utils/historyRange.mjs'
-  import { list } from '@/api/peer'
+import { historyRangeField } from '@/utils/historyRange'
   import { downBlob, jsonToCsv } from '@/utils/file'
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
+import { useUserStore } from '@/store/user'
+import { isAdminRole } from '@/utils/roles.ts'
+
+  const userStore = useUserStore()
+  // Deleting login history is administrator-only; auditors keep the read-only list.
+  const canDelete = computed(() => isAdminRole(userStore.role))
 
   const { allUsers, getAllUsers } = loadAllUsers()
   getAllUsers()
@@ -96,15 +101,15 @@ import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   } = useRepositories('admin')
 
   const sortFields = ["created_at"]
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, 'created_at', 'desc')
   onMounted(getList)
   onActivated(getList)
 
   watch(() => listQuery.page, getList)
 
   watch(() => listQuery.page_size, handlerQuery)
-  const multipleSelection = ref([])
-  const handleSelectionChange = (val) => {
+  const multipleSelection = ref<Record<string, unknown>[]>([])
+  const handleSelectionChange = (val: Record<string, unknown>[]) => {
     multipleSelection.value = val
   }
   const toBatchDelete = async () => {

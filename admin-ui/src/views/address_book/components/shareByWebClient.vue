@@ -38,28 +38,36 @@
   </el-form>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { T } from '@/utils/i18n'
   import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
   import { getV2ShareUrl } from '@/utils/webclient'
-  import { shareByWebClient } from '@/api/address_book'
+  import { addressBookShareByWebClient as shareByWebClient } from '@/api/client'
   import { CopyDocument } from '@element-plus/icons-vue'
   import { handleClipboard } from '@/utils/clipboard'
-  import { sharePasswordRequired, confirmedShareToken } from './shareValidation.mjs'
+  import { sharePasswordRequired, confirmedShareToken } from './shareValidation.ts'
+  import type { InputInstance } from 'element-plus'
+
+  interface ShareForm {
+    id: string | undefined
+    password_type: 'once' | 'fixed'
+    password: string
+    expire: number
+  }
 
   const props = defineProps({
     id: String,
   })
   const emits = defineEmits(['cancel', 'success', 'loading-change'])
-  const formData = reactive({
+  const formData = reactive<ShareForm>({
     id: props.id,
     password_type: 'once',
     password: '',
     expire: 1800,
   })
   const link = ref('')
-  const passwordInput = ref(null)
-  const shareLinkInput = ref(null)
+  const passwordInput = ref<InputInstance | null>(null)
+  const shareLinkInput = ref<InputInstance | null>(null)
   const passwordError = ref(false)
   const failed = ref(false)
   const loading = ref(false)
@@ -106,12 +114,13 @@
       return
     }
     const current = generation
-    const payload = { ...formData, credential_format: 'password' }
+    const payload = { ...formData, credential_format: 'password' as const }
     loading.value = true
     emits('loading-change', true)
     failed.value = false
     try {
-      const res = await shareByWebClient(payload)
+      // The API ignores a missing id for the create flow; the form keeps it optional.
+      const res = await shareByWebClient(payload as Parameters<typeof shareByWebClient>[0])
       if (!mounted || current !== generation) return
       const token = confirmedShareToken(res)
       if (!token) {
@@ -133,7 +142,7 @@
     }
   }
 
-  const copyLink = (e) => {
+  const copyLink = (e: MouseEvent) => {
     handleClipboard(link.value, e)
   }
 

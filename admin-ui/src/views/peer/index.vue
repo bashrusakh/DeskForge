@@ -260,7 +260,7 @@
         <el-form-item :label="T('PeerAssignUser')">
           <el-select v-model="assignForm.user_id" filterable>
             <el-option :value="0" :label="T('PeerAssignUnassignUser')"/>
-            <el-option v-if="assignRow && assignRow.user_id > 0 && !allUsers.some(user => user.id === assignRow.user_id)"
+            <el-option v-if="assignRow && Number(assignRow.user_id) > 0 && !allUsers.some(user => user.id === assignRow?.user_id)"
                        :value="assignRow.user_id" :label="'#' + assignRow.user_id"/>
             <el-option v-for="item in allUsers" :key="item.id" :label="item.username" :value="item.id"/>
           </el-select>
@@ -268,7 +268,7 @@
         <el-form-item :label="T('PeerAssignGroup')">
           <el-select v-model="assignForm.group_id" filterable>
             <el-option :value="0" :label="T('PeerAssignClearGroup')"/>
-            <el-option v-if="assignRow && assignRow.group_id > 0 && !groupListRes.list.some(group => group.id === assignRow.group_id)"
+            <el-option v-if="assignRow && Number(assignRow.group_id) > 0 && !groupListRes.list.some(group => group.id === assignRow?.group_id)"
                        :value="assignRow.group_id" :label="'#' + assignRow.group_id"/>
             <el-option v-for="item in groupListRes.list" :key="item.id" :label="item.name" :value="item.id"/>
           </el-select>
@@ -426,32 +426,31 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
   import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue'
-  import { assign, batchRemove, importPeers, list, remove, setStatus, update } from '@/api/peer'
-  import { list as groupList } from '@/api/device_group'
-  import { ElMessage, ElMessageBox } from 'element-plus'
+  import { peerAssign as assign, peerImport as importPeers, peerBatchDelete as batchRemove, peerList as list, peerRemove as remove, peerStatus as setStatus, peerUpdate as update, deviceGroupList as groupList, type PeerImportBody } from '@/api/client'
+  import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
-  import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.mjs'
-  import { peerInstant, peerMatchStateKey } from '@/utils/peerPresence.mjs'
+  import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.ts'
+  import { peerInstant, peerMatchStateKey } from '@/utils/peerPresence.ts'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
   import { parseCsvRows } from '@/utils/file'
   import { downloadCsvRows } from '@/utils/exportCsv'
-  import { preparePeerImport, importPeerRows } from './peerCsvImport.mjs'
+  import { preparePeerImport, importPeerRows, type PeerImportResult, type PeerImportSkip } from './peerCsvImport.ts'
   import {
     PEER_ASSIGN_KEEP, deleteOutcomeLine, deleteOutcomeMessageKey, peerAssignmentStateKey, peerAssignmentStateTagType,
     peerAssignPayload, peerBulkAssignPlan, peerGroupLabel, peerHbbsStatus, peerHbbsStatusKey, peerHbbsStatusTagType,
     peerIsMatched, peerOwnerLabel, peerStatusActionDisabled, summarizeAssignOutcomes, summarizeDeleteOutcomes,
     summarizeImportResults,
-  } from './peerManagement.mjs'
+  } from './peerManagement.ts'
   import { loadAllUsers } from '@/global'
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
-  import { normalizeDeviceId } from '@/utils/deviceConnection.mjs'
+  import { normalizeDeviceId } from '@/utils/deviceConnection.ts'
   import { ArrowUp, ArrowDown, Setting, Refresh } from '@element-plus/icons-vue'
-  import { batchCreateFromPeers } from '@/api/address_book'
+  import { addressBookBatchCreateFromPeers as batchCreateFromPeers } from '@/api/client'
   import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
   import createABForm from '@/views/peer/createABForm.vue'
   import { UploadFilled } from '@element-plus/icons-vue'
@@ -462,18 +461,48 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
-  import { applyServerSort, sortableColumn } from '@/utils/serverSort.mjs'
+  import { applyServerSort, sortableColumn, type ListState, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'
   import DirectoryFeedback from '@/components/ui/DirectoryFeedback.vue'
-  import { ownerId, collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.mjs'
-  import { loadDirectoryRows } from '@/utils/directoryRows.mjs'
-  import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings, defaultPeerColumnSettings } from './columnSettings.mjs'
-  import { createPeerForm, peerUpdatePayload } from './peerForm.mjs'
+  import { ownerId, collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.ts'
+  import { loadDirectoryRows } from '@/utils/directoryRows.ts'
+  import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSettings, defaultPeerColumnSettings, type ColumnSetting } from './columnSettings.ts'
+  import { createPeerForm, peerUpdatePayload, type PeerForm } from './peerForm.ts'
 
   const appStore = useAppStore()
 
+  interface DirectoryRow {
+    id: number
+    name?: string
+  }
+
+  // A device row as the API projects it. The fields the merged device
+  // management reads are typed; the rest stays open for the column pipeline.
+  interface PeerRow {
+    row_id: number
+    id?: string
+    user_id?: number | null
+    group_id?: number | null
+    assignment_state?: number | null
+    match_state?: number | null
+    hbbs_status?: number | null
+    hbbs_status_at?: number | null
+    presence?: string
+    last_online_time?: number
+    last_hbbs_seen?: number
+    last_sysinfo_at?: number
+    [key: string]: unknown
+  }
+
+  interface BatchAssignOutcome {
+    row: PeerRow
+    result: string
+    owner?: number
+    reason?: string
+  }
+
   //group
-  const groupListRes = reactive({
+  const groupListRes = reactive<ListState<DirectoryRow>>({
     list: [], total: 0, loading: false, error: false,
   })
   const getGroupList = async () => {
@@ -496,20 +525,20 @@
   onActivated(getGroupList)
   //
 
-  const listRes = reactive({
+  const listRes = reactive<ListState<PeerRow>>({
     list: [], total: 0, loading: false, error: false,
   })
   const listQuery = reactive({
     page: 1,
     page_size: 10,
     sort_by: "", sort_order: "",
-    time_ago: null,
-    presence: null,
-    match_state: null,
+    time_ago: null as number | null,
+    presence: null as string | null,
+    match_state: null as number | null,
     id: '',
     hostname: '',
     alias: '',
-    group_id: null,
+    group_id: null as number | null,
     username: '',
     ip: '',
   })
@@ -517,12 +546,12 @@
   const sortFields = ["id","hostname","last_online_time","created_at"]
   const { getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale, lastSeenAbsolute, hbbsSeenLabel, inventoryLabel } = usePeerSnapshot(listQuery, listRes, list)
   const matchStateOptions = computed(() => [0, 1, 2, 3].map(value => ({ value, label: T(peerMatchStateKey(value)) })))
-  const matchStateLabel = value => T(peerMatchStateKey(value))
-  const matchStateTagType = value => value === 1 ? 'success' : value === 2 ? 'danger' : value === 3 ? 'warning' : 'info'
-  const deviceStatusHint = row => peerHbbsStatus(row) === 'unknown'
+  const matchStateLabel = (value: number) => T(peerMatchStateKey(value))
+  const matchStateTagType = (value: number) => value === 1 ? 'success' : value === 2 ? 'danger' : value === 3 ? 'warning' : 'info'
+  const deviceStatusHint = (row: PeerRow) => peerHbbsStatus(row) === 'unknown'
     ? T('PeerStatusUnknownHint')
     : T('PeerStatusConfirmedAt', { time: peerInstant(row.hbbs_status_at) || '—' })
-  const changeSort = event => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
+  const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
     if (listQuery.page === 1) {
@@ -534,7 +563,7 @@
 
   // Status is applied by HBBS and read back by the API: the list is refreshed
   // only after a confirmed answer, and a failure never reports success.
-  const changeStatus = async (row, status) => {
+  const changeStatus = async (row: PeerRow, status: number) => {
     const cf = await ElMessageBox.confirm(
       T(status === 1 ? 'PeerDisableConfirm' : 'PeerEnableConfirm', {
         id: row.id || '#' + row.row_id,
@@ -556,7 +585,7 @@
 
   // Delete ends the registration and clears the assignment; the row stays as
   // history. The outcome token is reported instead of a generic success.
-  const deletePeer = async (row) => {
+  const deletePeer = async (row: PeerRow) => {
     const cf = await ElMessageBox.confirm(
       T('PeerDeleteConfirm', { id: row.id || '#' + row.row_id }),
       {
@@ -566,9 +595,9 @@
       },
     ).catch(_ => false)
     if (!cf) return false
-    const res = await remove({ row_id: row.row_id }).catch(_ => false)
+    const res = await remove({ row_id: row.row_id }).catch(() => null)
     if (!res) return false
-    const outcome = res.data && typeof res.data === 'object' ? res.data : {}
+    const outcome = res.data && typeof res.data === 'object' ? res.data as Record<string, unknown> : {}
     ElMessage[outcome.result === 'deleted' ? 'success' : 'warning'](T(deleteOutcomeMessageKey(outcome)))
     getList()
     return true
@@ -581,12 +610,12 @@
   watch(() => listQuery.page_size, handlerQuery)
 
   const formVisible = ref(false)
-  const form = ref(null)
+  const form = ref<FormInstance>()
   const submitting = ref(false)
-  const formData = reactive(createPeerForm())
+  const formData = reactive<PeerForm>(createPeerForm())
   const noteOriginal = ref('')
 
-  const toEdit = (row) => {
+  const toEdit = (row: PeerRow) => {
     Object.assign(formData, createPeerForm(row))
     noteOriginal.value = formData.note
     formVisible.value = true
@@ -599,7 +628,7 @@
       // Identity fields stay in the payload unchanged: the update endpoint
       // writes id/uuid unconditionally, so omitting them would clear them.
       // Note is sent only when changed: omitted keeps, empty clears.
-      const res = await update(peerUpdatePayload(formData, noteOriginal.value)).catch(() => false)
+      const res = await update(peerUpdatePayload(formData, noteOriginal.value)).catch(() => null)
       if (res?.code === 0) {
         ElMessage.success(T('OperationSuccess'))
         formVisible.value = false
@@ -637,11 +666,12 @@
       },
       get options() {
         const options = [{ value: 0, label: T('UngroupedDevices') }]
-        if (listQuery.group_id > 0 && !groupListRes.list.some(group => group.id === listQuery.group_id)) {
-          options.push({ value: listQuery.group_id, label: '#' + listQuery.group_id })
+        const groupId = listQuery.group_id
+        if (groupId !== null && groupId > 0 && !groupListRes.list.some(group => group.id === groupId)) {
+          options.push({ value: groupId, label: '#' + groupId })
         }
         for (const group of groupListRes.list) {
-          options.push({ value: group.id, label: group.name })
+          options.push({ value: group.id, label: group.name! })
         }
         return options
       },
@@ -687,12 +717,22 @@
     // responsive if pagination is misbehaving server-side.
     const PAGE_SIZE = 1000
     const MAX_ROWS = 100000
-    const q = { ...listQuery, page_size: PAGE_SIZE, page: 1 }
+    // The list serializer drops null filters, which the generated query type
+    // omits.
+    const q = {
+      ...listQuery,
+      page_size: PAGE_SIZE,
+      page: 1,
+      time_ago: listQuery.time_ago ?? undefined,
+      presence: listQuery.presence ?? undefined,
+      match_state: listQuery.match_state ?? undefined,
+      group_id: listQuery.group_id ?? undefined,
+    }
     const all = []
     let truncated = false
     let pageFailed = false
     while (all.length < MAX_ROWS) {
-      const res = await list(q).catch(_ => false)
+      const res = await list(q).catch(_ => null)
       if (res?.code === 0 && res.data?.total === 0 && res.data.list == null) break
       if (res?.code !== 0 || !res.data || !Array.isArray(res.data.list)) {
         pageFailed = true
@@ -711,10 +751,10 @@
     }
     if (all.length) {
       const data = all.slice(0, MAX_ROWS).map(item => {
-        item.last_online_time = item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-'
-        delete item.user_id
-        delete item.user
-        return item
+        const { user_id: _userId, user: _user, ...rest } = item
+        // Overwriting an existing key keeps its position, so the CSV column
+        // order is unchanged from the mutating version.
+        return { ...rest, last_online_time: item.last_online_time ? new Date(item.last_online_time * 1000).toLocaleString() : '-' }
       })
       downloadCsvRows(data, 'peers.csv')
       if (truncated) {
@@ -730,9 +770,9 @@
   const importResultVisible = ref(false)
   const importResult = reactive({
     total: 0, updated: 0, notFound: 0, invalid: 0, error: 0, failed: 0,
-    rows: [], failures: [], skipped: [],
+    rows: [] as PeerImportResult[], failures: [] as PeerImportResult[], skipped: [] as PeerImportSkip[],
   })
-  const parseCsv = async file => {
+  const parseCsv = async (file: File) => {
     if (importing.value) return false
     importing.value = true
     try {
@@ -745,7 +785,7 @@
         ElMessage.error(T('ImportMissingColumns', { param: prepared.missing.join(', ') }))
         return false
       }
-      const { results, requestFailed } = await importPeerRows(prepared.valid, importPeers)
+      const { results, requestFailed } = await importPeerRows(prepared.valid, payload => importPeers(payload as PeerImportBody))
       if (requestFailed) {
         // Nothing is reported as imported without a per-row result.
         ElMessage.error(T('PeerImportRequestFailed'))
@@ -767,15 +807,15 @@
 
   const ABFormVisible = ref(false)
   const ABFormBusy = ref(false)
-  const clickRow = ref({})
-  const toAddressBook = (row) => {
+  const clickRow = ref<Record<string, unknown>>({})
+  const toAddressBook = (row: Record<string, unknown>) => {
     clickRow.value = row
     ABFormVisible.value = true
   }
 
-  const multipleSelection = ref([])
-  const handleSelectionChange = (val) => {
-    multipleSelection.value = val
+  const multipleSelection = ref<PeerRow[]>([])
+  const handleSelectionChange = (val: Record<string, unknown>[]) => {
+    multipleSelection.value = val as PeerRow[]
   }
   // The batch endpoint answers one outcome per row. Report each one instead of
   // a generic success; a kept or unknown row must stay visible.
@@ -794,7 +834,7 @@
       },
     ).catch(_ => false)
     if (!cf) return
-    const res = await batchRemove({ row_ids: rows.map(row => row.row_id) }).catch(_ => false)
+    const res = await batchRemove({ row_ids: rows.map(row => row.row_id) }).catch(() => null)
     if (!res) return
     multipleSelection.value = []
     getList()
@@ -828,12 +868,12 @@
   // the device group. Only changed fields are sent; an explicit 0 clears.
   const assignVisible = ref(false)
   const assignSubmitting = ref(false)
-  const assignRow = ref(null)
+  const assignRow = ref<PeerRow | null>(null)
   const assignForm = reactive({ user_id: 0, group_id: 0 })
   const assignVerifyOwner = ref(false)
   const assignCanVerifyOwner = computed(() =>
     assignRow.value?.assignment_state === 1 && Number(assignRow.value?.user_id) > 0)
-  const toAssign = (row) => {
+  const toAssign = (row: PeerRow) => {
     assignRow.value = row
     assignForm.user_id = Number(row.user_id) || 0
     assignForm.group_id = Number(row.group_id) || 0
@@ -851,7 +891,7 @@
     }
     assignSubmitting.value = true
     try {
-      const res = await assign(payload).catch(() => false)
+      const res = await assign(payload).catch(() => null)
       if (!res) return
       assignVisible.value = false
       getList()
@@ -874,7 +914,7 @@
   const BATCH_ASSIGN_OUTCOME_LIMIT = 20
   const batchAssignVisible = ref(false)
   const batchAssignSubmitting = ref(false)
-  const batchAssignRows = ref([])
+  const batchAssignRows = ref<PeerRow[]>([])
   const batchAssignForm = reactive({ user_id: PEER_ASSIGN_KEEP, group_id: PEER_ASSIGN_KEEP })
   const batchAssignVerifyOwner = ref(false)
   const batchAssignUnverifiedRows = computed(() =>
@@ -898,7 +938,7 @@
     batchAssignVerifyOwner.value = false
     batchAssignVisible.value = true
   }
-  const batchAssignOutcomeLines = outcomes => {
+  const batchAssignOutcomeLines = (outcomes: BatchAssignOutcome[]) => {
     // Failures and blocked rows first so a bounded list never hides the rows
     // that need action.
     const ordered = [
@@ -922,7 +962,7 @@
     }
     return lines
   }
-  const reportBatchAssignOutcomes = outcomes => {
+  const reportBatchAssignOutcomes = (outcomes: BatchAssignOutcome[]) => {
     const { assigned, cleared, unverified, unchanged, failed } = summarizeAssignOutcomes(outcomes)
     if (!failed && !unverified) {
       if (assigned && cleared) ElMessage.success(T('PeerBatchAssignDoneMixed', { assigned, cleared }))
@@ -953,14 +993,16 @@
     }
     batchAssignSubmitting.value = true
     try {
-      const outcomes = []
+      const outcomes: BatchAssignOutcome[] = []
       for (const item of plan) {
         if (item.unchanged) {
           outcomes.push({ row: item.row, result: 'unchanged' })
           continue
         }
-        const res = await assign(item.payload).catch(error => error)
-        if (res?.code === 0) {
+        const res = await assign(item.payload).catch((error: unknown) => ({
+          message: error instanceof Error ? error.message : String(error),
+        }))
+        if ('code' in res && res.code === 0) {
           // The stored post-state decides the outcome: a successful request
           // that leaves the owner unverified is not an assignment success, and
           // an explicit 0 is a clear, not an assignment.
@@ -992,11 +1034,17 @@
     getList: getCollectionListForBatchCreateAB,
   } = useCollectionRepositories('admin')
   collectionListQueryForBatchCreateAB.page_size = 9999
-  const batchABForm = ref(null)
+  const batchABForm = ref<FormInstance>()
   const batchABSubmitting = ref(false)
   const batchABFormVisible = ref(false)
-  const batchABFormData = ref({ collection_id: null, tags: [], peer_ids: [], user_id: null })
-  const changeUserForBatchCreateAB = (val) => {
+  interface BatchABFormData {
+    collection_id: number | null
+    tags: string[]
+    peer_ids: number[]
+    user_id: number | null
+  }
+  const batchABFormData = ref<BatchABFormData>({ collection_id: null, tags: [], peer_ids: [], user_id: null })
+  const changeUserForBatchCreateAB = (val: number | null) => {
     batchABFormData.value.collection_id = null
     getCollectionListForBatchCreateAB.reset()
     collectionListQueryForBatchCreateAB.user_id = ownerId(val)
@@ -1039,9 +1087,9 @@
         return
       }
       if (!peer_ids.length) { ElMessage.warning(T('PleaseSelectData')); return }
-      const res = await batchCreateFromPeers({ user_id: owner, collection_id: collection, peer_ids: [...peer_ids], tags: [] }).catch(() => false)
+      const res = await batchCreateFromPeers({ user_id: owner, collection_id: collection, peer_ids: [...peer_ids], tags: [] }).catch(() => null)
       if (res?.code === 0) {
-        const { created, skipped, failed } = res.data || {}
+        const { created, skipped, failed } = (res.data || {}) as { created?: number; skipped?: number; failed?: number }
         if ([created, skipped, failed].every(Number.isInteger)) {
           ElMessage[failed ? 'warning' : 'success'](T('ABBatchResult', { created, skipped, failed }))
           if (failed) return
@@ -1060,7 +1108,7 @@
   const columnSettingVisible = ref(false)
   // Device-management projections on top of the shared defaults: available
   // in column settings, hidden by default so the standard budget is unchanged.
-  const deviceManagementColumns = [
+  const deviceManagementColumns: ColumnSetting[] = [
     { name: 'match_state', visible: false, label: 'DeviceRegistrationState' },
     { name: 'hbbs_status', visible: false, label: 'DeviceStatus' },
     { name: 'guid', visible: false, label: 'DeviceGuid' },
@@ -1068,11 +1116,11 @@
     { name: 'last_sysinfo_at', visible: false, label: 'DeviceInventoryUpdated' },
     { name: 'note', visible: false, label: 'Note' },
   ]
-  const allColumns = ref(cloneColumnSettings([...defaultPeerColumnSettings, ...deviceManagementColumns]))
-  const visibleColumns = ref(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
-  const columnDraft = ref([])
+  const allColumns = ref<ColumnSetting[]>(cloneColumnSettings([...defaultPeerColumnSettings, ...deviceManagementColumns]))
+  const visibleColumns = ref<ColumnSetting[]>(readColumnSettings(() => localStorage.getItem('peer_visible_columns'), allColumns.value))
+  const columnDraft = ref<ColumnSetting[]>([])
 
-  const columnProps = {
+  const columnProps: Record<string, { prop: string; label?: string; type?: string; slot?: string }> = {
     id: { prop: 'id', label: 'ID', type: 'text', slot: 'id' },
     cpu: { prop: 'cpu', label: 'CPU', type: 'text' },
     hostname: { prop: 'hostname', label: T('Hostname'), type: 'text' },
@@ -1111,12 +1159,17 @@
     columnDraft.value = cloneColumnSettings(visibleColumns.value)
     columnSettingVisible.value = true
   }
-  const reorderColumn = async (index, direction, event) => {
-    const button = event?.currentTarget
-    const row = button?.closest('.column-setting-row')
+  interface ColumnRow extends HTMLElement {
+    querySelector(selectors: 'button:not(:disabled)'): HTMLButtonElement | null
+  }
+  const reorderColumn = async (index: number, direction: number, event?: MouseEvent) => {
+    const button = event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null
+    const row = button?.closest<ColumnRow>('.column-setting-row')
     if (!moveColumn(columnDraft.value, index, direction)) return
     await nextTick()
     if (!row?.isConnected) return
+    // A row can only exist when its trigger button did.
+    if (!button) return
     // Keep focus on the moved record, including at the first/last boundary.
     if (!button.disabled) button.focus()
     else row.querySelector('button:not(:disabled)')?.focus()

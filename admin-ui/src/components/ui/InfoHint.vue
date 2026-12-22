@@ -22,23 +22,23 @@
   </el-tooltip>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import { InfoFilled } from '@element-plus/icons-vue'
 import { ClickOutside as vClickOutside } from 'element-plus'
 
-defineProps({ label: { type: String, required: true } })
-const tooltip = ref(null)
-const content = ref(null)
+defineProps<{ label: string }>()
+const tooltip = ref<{ onOpen: (event: Event) => void, onClose: () => void } | null>(null)
+const content = ref<HTMLElement | null>(null)
 const visible = ref(false)
 
-const open = event => tooltip.value?.onOpen(event)
+const open = (event: Event) => tooltip.value?.onOpen(event)
 const dismiss = () => {
   if (visible.value) tooltip.value?.onClose()
 }
 // Escape must also work for pointer-triggered help when focus is elsewhere.
 // Observe it only while visible, without capturing or consuming other controls' events.
-const onEscape = event => {
+const onEscape = (event: KeyboardEvent) => {
   if (event.key === 'Escape') dismiss()
 }
 const listen = () => document.addEventListener('keydown', onEscape)

@@ -12,13 +12,16 @@
   </svg>
 </template>
 
-<script setup>
+<script setup lang="ts">
+  import type { PropType } from 'vue'
+
+  type PlatformName = 'windows' | 'android' | 'mac' | 'linux'
+
   const props = defineProps({
     name: {
-      type: String,
+      type: String as PropType<PlatformName | ''>,
       required: true,
       default: '',
-      values: ['windows', 'android', 'mac', 'linux'],
     },
     color: {
       type: String,

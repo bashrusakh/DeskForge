@@ -2,6 +2,7 @@
 // adapter (api/resources/web/auth.js). The server owns challenge validation
 // and token issuance; codes and challenge secrets stay in memory and are
 // never logged or persisted.
+import { nativeClient } from '@deskforge/api-client/runtime/api-client'
 
 // API origin discovery shared by the session facade, account login and the
 // hash bootstrap. ConfigJs stores it as the localStorage "api-server"
@@ -157,38 +158,24 @@ function endpoint(apiBase: string, path: string): string {
   return url.href
 }
 
-interface HttpResponse {
-  status: number
-  body: any
+// Transport flags every account request keeps: no cookies, no cache, and a
+// redirect is an error rather than a silent retarget.
+const REQUEST_FLAGS = { credentials: 'omit', cache: 'no-store', redirect: 'error' } as const
+
+function accountClient(deps: AccountLoginDeps, token?: string) {
+  return nativeClient({
+    baseUrl: endpoint((deps.apiBase ?? apiBase)(), '/api'),
+    fetch: deps.fetch ?? globalThis.fetch.bind(globalThis),
+    getToken: token === undefined ? undefined : () => token,
+  })
 }
 
-async function postJson(
-  path: string,
-  payload: any,
-  deps: AccountLoginDeps,
-  headers: Record<string, string> = {}
-): Promise<HttpResponse> {
-  const fetchImpl = deps.fetch ?? globalThis.fetch.bind(globalThis)
-  const url = endpoint((deps.apiBase ?? apiBase)(), path)
+// Bound the whole request (fetch plus body parsing) to 20 seconds.
+async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 20000)
   try {
-    const response = await fetchImpl(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      credentials: 'omit',
-      cache: 'no-store',
-      redirect: 'error',
-      signal: controller.signal,
-      body: payload === undefined ? undefined : JSON.stringify(payload),
-    })
-    let body: any = null
-    try {
-      body = await response.json()
-    } catch {
-      body = null
-    }
-    return { status: response.status, body }
+    return await work(controller.signal)
   } finally {
     clearTimeout(timeout)
   }
@@ -217,8 +204,14 @@ export async function login(
 ): Promise<LoginResult> {
   let result: LoginResult
   try {
-    const { body } = await postJson('/api/login', { username, password }, deps)
-    result = classifyLoginResponse(body)
+    const { data, error } = await withTimeout((signal) =>
+      accountClient(deps).POST('/login', {
+        body: { username, password },
+        ...REQUEST_FLAGS,
+        signal,
+      })
+    )
+    result = classifyLoginResponse(data ?? error)
   } catch {
     return { kind: 'error', message: LOGIN_FAILED, retryable: true }
   }
@@ -247,12 +240,14 @@ export async function verifyCode(
   }
   let result: VerifyResult
   try {
-    const { status, body } = await postJson(
-      '/api/login',
-      { type: 'email_code', tfaCode: value, secret: pendingSecret },
-      deps
+    const { data, error, response } = await withTimeout((signal) =>
+      accountClient(deps).POST('/login', {
+        body: { type: 'email_code', tfaCode: value, secret: pendingSecret },
+        ...REQUEST_FLAGS,
+        signal,
+      })
     )
-    result = classifyVerifyResponse(status, body)
+    result = classifyVerifyResponse(response.status, data ?? error)
   } catch {
     return { kind: 'error', message: VERIFY_FAILED, retryable: true }
   }
@@ -270,7 +265,13 @@ export async function logout(deps: AccountLoginDeps = {}): Promise<void> {
   const token = storage.getItem('access_token')
   try {
     if (token) {
-      await postJson('/api/logout', undefined, deps, { Authorization: `Bearer ${token}` })
+      await withTimeout((signal) =>
+        accountClient(deps, token).POST('/logout', {
+          ...REQUEST_FLAGS,
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+        })
+      )
     }
   } catch {
     // Local session is cleared even when the server cannot be reached.

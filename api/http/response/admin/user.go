@@ -10,6 +10,7 @@ type LoginPayload struct {
 	Token            string   `json:"token"`
 	RouteNames       []string `json:"route_names"`
 	Nickname         string   `json:"nickname"`
+	Role             model.Role `json:"role"`
 	HasLocalPassword bool     `json:"has_local_password"`
 }
 
@@ -19,6 +20,7 @@ func (lp *LoginPayload) FromUser(user *model.User) {
 	lp.Email = user.Email
 	lp.Avatar = user.Avatar
 	lp.Nickname = user.Nickname
+	lp.Role = user.Role
 	lp.HasLocalPassword = user.Password != ""
 }
 
