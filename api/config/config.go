@@ -456,11 +456,41 @@ func readConfigFile(v *viper.Viper, path string, allowMissing bool) error {
 	v.SetEnvPrefix("RUSTDESK_API")
 	v.SetDefault("app.require-admin-mfa", false)
 	v.SetDefault("app.show-swagger", 1)
+	v.SetDefault("gorm.type", TypeSqlite)
+	v.SetDefault("gorm.max-idle-conns", DefaultMaxIdleConns)
+	v.SetDefault("gorm.max-open-conns", DefaultMaxOpenConns)
+	v.SetDefault("gorm.conn-max-lifetime", DefaultConnMaxLifetime)
+	v.SetDefault("gorm.conn-max-idle-time", DefaultConnMaxIdleTime)
+	v.SetDefault("gorm.connect-timeout", DefaultConnectTimeout)
 	// Protective starting defaults for the commercial relay context, not
 	// final tariffs: an operator overrides them per deployment.
 	v.SetDefault("license.relay.free-channels", 1)
 	v.SetDefault("license.relay.free-bandwidth-mbps", 5)
 	v.SetDefault("license.relay.pro-bandwidth-mbps", 32)
+	// Bind database keys explicitly so environment overrides also work with
+	// older config files that omit the keys or their sections.
+	for _, key := range []string{
+		"gorm.type",
+		"gorm.max-idle-conns",
+		"gorm.max-open-conns",
+		"gorm.conn-max-lifetime",
+		"gorm.conn-max-idle-time",
+		"gorm.connect-timeout",
+		"mysql.username",
+		"mysql.password",
+		"mysql.addr",
+		"mysql.dbname",
+		"mysql.tls",
+		"postgresql.host",
+		"postgresql.port",
+		"postgresql.user",
+		"postgresql.password",
+		"postgresql.dbname",
+		"postgresql.sslmode",
+		"postgresql.time-zone",
+	} {
+		_ = v.BindEnv(key)
+	}
 	// Bind the request-protection keys explicitly so RUSTDESK_API_APP_*
 	// overrides work even with an older config file that predates them.
 	for _, key := range []string{

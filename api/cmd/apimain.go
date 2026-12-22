@@ -523,45 +523,51 @@ func InitGlobal(serve bool) error {
 		ReportCaller: global.Config.Logger.ReportCaller,
 	})
 
+	if err := global.Config.Gorm.Validate(); err != nil {
+		return fmt.Errorf("database configuration: %w", err)
+	}
+
 	global.InitI18n()
 
 	//gorm
-	if global.Config.Gorm.Type == config.TypeMysql {
-
-		dsn := fmt.Sprintf("%s:%s@(%s)/%s?charset=utf8mb4&parseTime=True&loc=Local&tls=%s",
-			global.Config.Mysql.Username,
-			global.Config.Mysql.Password,
-			global.Config.Mysql.Addr,
-			global.Config.Mysql.Dbname,
-			global.Config.Mysql.Tls,
-		)
-
-		global.DB = orm.NewMysql(&orm.MysqlConfig{
-			Dsn:          dsn,
-			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
-			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, logger.GormWriter(global.Logger))
-	} else if global.Config.Gorm.Type == config.TypePostgresql {
-		dsn := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
-			global.Config.Postgresql.Host,
-			global.Config.Postgresql.Port,
-			global.Config.Postgresql.User,
-			global.Config.Postgresql.Password,
-			global.Config.Postgresql.Dbname,
-			global.Config.Postgresql.Sslmode,
-			global.Config.Postgresql.TimeZone,
-		)
-		global.DB = orm.NewPostgresql(&orm.PostgresqlConfig{
-			Dsn:          dsn,
-			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
-			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, logger.GormWriter(global.Logger))
-	} else {
-		//sqlite
-		global.DB = orm.NewSqlite(&orm.SqliteConfig{
-			MaxIdleConns: global.Config.Gorm.MaxIdleConns,
-			MaxOpenConns: global.Config.Gorm.MaxOpenConns,
-		}, logger.GormWriter(global.Logger))
+	gormConfig := global.Config.Gorm
+	gormWriter := logger.GormWriter(global.Logger)
+	switch gormConfig.Type {
+	case config.TypeMysql:
+		db, err := openMySQLDatabase(global.Config.Mysql, gormConfig, gormWriter)
+		if err != nil {
+			return fmt.Errorf("initialize MySQL database: %w", err)
+		}
+		global.DB = db
+	case config.TypePostgresql:
+		dsn, err := buildPostgresDSN(global.Config.Postgresql, gormConfig.ConnectTimeout)
+		if err != nil {
+			return fmt.Errorf("build PostgreSQL DSN: %w", err)
+		}
+		db, err := orm.NewPostgresql(&orm.PostgresqlConfig{
+			Dsn:             dsn,
+			MaxIdleConns:    gormConfig.MaxIdleConns,
+			MaxOpenConns:    gormConfig.MaxOpenConns,
+			ConnMaxLifetime: gormConfig.ConnMaxLifetime,
+			ConnMaxIdleTime: gormConfig.ConnMaxIdleTime,
+		}, gormWriter)
+		if err != nil {
+			return fmt.Errorf("initialize PostgreSQL database: %w", err)
+		}
+		global.DB = db
+	case config.TypeSqlite:
+		db, err := orm.NewSqlite(&orm.SqliteConfig{
+			MaxIdleConns:    gormConfig.MaxIdleConns,
+			MaxOpenConns:    gormConfig.MaxOpenConns,
+			ConnMaxLifetime: gormConfig.ConnMaxLifetime,
+			ConnMaxIdleTime: gormConfig.ConnMaxIdleTime,
+		}, gormWriter)
+		if err != nil {
+			return fmt.Errorf("initialize SQLite database: %w", err)
+		}
+		global.DB = db
+	default:
+		return fmt.Errorf("unsupported gorm.type %q", gormConfig.Type)
 	}
 
 	//validator
@@ -599,42 +605,6 @@ func DatabaseAutoUpdate() error {
 	version := DatabaseVersion
 
 	db := global.DB
-
-	if global.Config.Gorm.Type == config.TypeMysql {
-		//пјЊ
-		dbName := db.Migrator().CurrentDatabase()
-		if dbName == "" {
-			dbName = global.Config.Mysql.Dbname
-			//  DSN пјЊ
-			dsnWithoutDB := fmt.Sprintf("%s:%s@(%s)/%s?charset=utf8mb4&parseTime=True&loc=Local",
-				global.Config.Mysql.Username,
-				global.Config.Mysql.Password,
-				global.Config.Mysql.Addr,
-				"",
-			)
-
-			dbWithoutDB := orm.NewMysql(&orm.MysqlConfig{
-				Dsn: dsnWithoutDB,
-			}, logger.GormWriter(global.Logger))
-			//  *sql.DB пјЊ
-			sqlDBWithoutDB, err := dbWithoutDB.DB()
-			if err != nil {
-				global.Logger.Error(fmt.Sprintf(" *sql.DB : %v", err))
-				return err
-			}
-			defer func() {
-				if err := sqlDBWithoutDB.Close(); err != nil {
-					global.Logger.Error(fmt.Sprintf(": %v", err))
-				}
-			}()
-
-			err = dbWithoutDB.Exec("CREATE DATABASE IF NOT EXISTS " + dbName + " DEFAULT CHARSET utf8mb4").Error
-			if err != nil {
-				global.Logger.Error(err.Error())
-				return err
-			}
-		}
-	}
 
 	if !db.Migrator().HasTable(&model.Version{}) {
 		if err := Migrate(uint(version)); err != nil {
