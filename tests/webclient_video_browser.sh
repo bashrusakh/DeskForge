@@ -59,6 +59,14 @@ if [[ -n "${VIDEO_BASE_SHA:-}" ]]; then
       bun install --lockfile-only --ignore-scripts
       bun install --frozen-lockfile --ignore-scripts
     )
+    # Older base revisions predate the shared API client package, so install
+    # its locked dependencies only when the package and lockfile are present.
+    if [[ -f "$base/packages/api-client/package.json" && -f "$base/packages/api-client/bun.lock" ]]; then
+      (
+        cd "$base/packages/api-client"
+        bun install --frozen-lockfile --ignore-scripts
+      )
+    fi
     "$python" tests/webclient_video_browser.py "$base" "$output/base" base
   fi
 fi
