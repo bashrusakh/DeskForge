@@ -113,7 +113,10 @@ select a display or reconnect. Previously forwarded
 buttons and keys are released on capture invalidation, cancellation and
 focus loss. The software YUV worker tags its actual coalesced output with
 the generation and frame size; late conversions cannot reopen input or
-overwrite a newer capture. Peers from 1.2.4 identify the video source in
+overwrite a newer capture. When available, that worker transfers an
+ImageBitmap for direct canvas drawing and falls back to RGBA pixels for the
+putImageData path when bitmap creation is unavailable or fails. Peers from
+1.2.4 identify the video source in
 each frame, so queued frames for the previous monitor are acknowledged and
 discarded before decoding. Older peers retain their legacy single-display
 stream behavior; their frames cannot be disambiguated by source index.
@@ -128,14 +131,18 @@ Older peers may ignore the FPS field; RustDesk remains responsible for native
 adaptation. No browser-side QoS controller is introduced.
 
 Settings offer Auto or a preferred codec among the browser's advertised
-capabilities. Auto ranks WebCodecs-supported codec configurations using
-browser-reported smoothness and power efficiency when available, rechecking
-on connection and remote display changes. MediaCapabilities is advisory
-(container playback, using a representative 30 FPS workload when the stream
-rate is unknown). The codec level is chosen for the requested picture size
-and frame rate using the existing profiles; this is a capability estimate,
-not bitstream-level negotiation. A hardware preference is not proof of
-hardware decoding. On decoder failure the worker retries the accepted
+capabilities. Auto advertises the browser's supported codec configurations
+and the OGV VP9 baseline, and sends the RustDesk Auto preference so the host
+chooses the encoder with its hardware-aware policy. Explicit choices send
+the selected codec as the preference while it is supported and alive; when
+it is unavailable or becomes dead, browser probe ranking chooses among the
+remaining supported codecs. Capabilities are rechecked on connection and
+remote display changes. MediaCapabilities is advisory (container playback,
+using a representative 30 FPS workload when the stream rate is unknown) and
+only ranks that fallback order. The codec level is chosen for the requested
+picture size and frame rate using the existing profiles; this is a capability
+estimate, not bitstream-level negotiation. A hardware preference is not proof
+of hardware decoding. On decoder failure the worker retries the accepted
 default configuration once before declaring the codec dead. Changed
 configurations replace only the affected decoder at the next key frame.
 RustDesk negotiates the actual stream; a preference is not a forced encoder
@@ -160,8 +167,12 @@ Decoder FPS reflects output counts reported by the worker, which may arrive
 later under load; canvas draw FPS does not measure compositor refresh or
 end-to-end latency.
 The optional local quality monitor uses peer TestDelay messages as its sample
-clock and reports the incoming codec, decoded FPS, local canvas draw FPS, encoded video payload
-bitrate, peer-reported delay and target bitrate. Missing measurements show —.
+clock and reports the incoming codec, decoded FPS, local canvas draw FPS,
+encoded video payload bitrate, peer-reported delay and target bitrate. It also
+shows the peak WebCodecs decode queue size and the number of frames the decode
+worker dropped while awaiting a key frame or over the queue cap since the
+previous sample; these worker diagnostics are separate from decoded and
+presented FPS. Missing measurements show —.
 
 ## Internationalization
 

@@ -36,7 +36,7 @@ export const CODEC_STRINGS = {
 };
 
 // SupportedDecoding_PreferCodec enum values (message.ts / message.proto).
-const PREFER_ENUM = { av1: 5, vp9: 1, h264: 2, h265: 3, vp8: 4 };
+const PREFER_ENUM = { auto: 0, av1: 5, vp9: 1, h264: 2, h265: 3, vp8: 4 };
 
 // Backpressure cap mirrored from cortendesk media/video.ts: above this
 // many chunks queued in a decoder, delta frames are dropped until the
@@ -188,7 +188,7 @@ export function buildSupportedDecoding(probed, deadCodecs, preferred = 'auto', r
   const dead = new Set(deadCodecs || []);
   const alive = (c) => !!(probed && probed[c]) && !dead.has(c);
   const requested = preferred === 'vp9' || (CODEC_PREFERENCE.includes(preferred) && alive(preferred));
-  const preferCodec = requested ? preferred : ranking.find(alive) || 'vp9';
+  const preferCodec = preferred === 'auto' ? 'auto' : requested ? preferred : ranking.find(alive) || 'vp9';
   return {
     ability_vp9: 1,
     ability_av1: alive('av1') ? 1 : 0,
@@ -233,10 +233,10 @@ export function yuvFrameFromPlanes(p) {
 // of that codec; await-key and queue-drop state are per decoder.
 // Protocol in: {t:'init', codecs:{av1:VideoDecoderConfig,...}} /
 // {t:'select', codec, generation} / {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
-// Out: {t:'native'|'bitmap', frame, codec, revision, decoded} or
-// {t:'yuv', codec, revision, decoded, ...planes};
+// Out: {t:'native'|'bitmap', frame, codec, revision, decoded, queueSize} or
+// {t:'yuv', codec, revision, decoded, queueSize, ...planes};
 // main returns {t:'consumed', fallback?} after handling each result.
-// {t:'need-key', codec}, {t:'error', codec, message}.
+// {t:'need-key', codec, queueSize?, dropped?}, {t:'error', codec, message}.
 export const WEBCODEC_WORKER_SOURCE = `
 // noinspection
 var CODECS = {};
@@ -324,7 +324,7 @@ function pump() {
   var frame = item.frame;
   if (native) {
     try {
-      self.postMessage({ t: 'native', codec: item.codec, revision: item.st.revision, generation: item.st.generation, frame: frame, decoded: decoded }, [frame]);
+      self.postMessage({ t: 'native', codec: item.codec, revision: item.st.revision, generation: item.st.generation, frame: frame, decoded: decoded, queueSize: item.st.dec.decodeQueueSize }, [frame]);
       outstanding = true;
       decoded = 0;
       return; // ownership moved to the receiving thread
@@ -356,7 +356,7 @@ async function extract(codec, st, frame) {
           resizeWidth: frame.displayWidth, resizeHeight: frame.displayHeight
         });
         if (!current()) return;
-        self.postMessage({ t: 'bitmap', codec: codec, revision: st.revision, generation: st.generation, frame: image, decoded: decoded }, [image]);
+        self.postMessage({ t: 'bitmap', codec: codec, revision: st.revision, generation: st.generation, frame: image, decoded: decoded, queueSize: st.dec.decodeQueueSize }, [image]);
         image = null; // ownership moved
         outstanding = true;
         decoded = 0;
@@ -390,7 +390,7 @@ async function extract(codec, st, frame) {
     }
     var y = plane(0), u = plane(1), v = plane(2);
     self.postMessage({
-      t: 'yuv', codec: codec, revision: st.revision, generation: st.generation, decoded: decoded, y: y, u: u, v: v,
+      t: 'yuv', codec: codec, revision: st.revision, generation: st.generation, decoded: decoded, queueSize: st.dec.decodeQueueSize, y: y, u: u, v: v,
       yStride: layout[0].stride, uStride: layout[1].stride, vStride: layout[2].stride,
       width: rect.width, height: rect.height, chromaWidth: cw, chromaHeight: ch,
       cropLeft: 0, cropTop: 0, cropWidth: rect.width, cropHeight: rect.height,
@@ -446,10 +446,13 @@ self.addEventListener('message', function (e) {
     if (failed[m.codec] || m.codec !== activeCodec) return;
     var st = getState(m.codec);
     if (!st) return;
-    if (st.awaitingKey && !m.key) { self.postMessage({ t: 'need-key', codec: m.codec }); return; }
+    if (st.awaitingKey && !m.key) {
+      self.postMessage({ t: 'need-key', codec: m.codec, queueSize: st.dec.decodeQueueSize, dropped: 1 });
+      return;
+    }
     if (!m.key && st.dec.decodeQueueSize > MAX_QUEUE) {
       st.awaitingKey = true;
-      self.postMessage({ t: 'need-key', codec: m.codec });
+      self.postMessage({ t: 'need-key', codec: m.codec, queueSize: st.dec.decodeQueueSize, dropped: 1 });
       return;
     }
     try {
@@ -477,6 +480,7 @@ export class WebCodecsPipeline {
     this._configs = {};
     this._revisions = {};
     this._onNeedKey = callbacks.onNeedKey;
+    this._onDecodeTelemetry = callbacks.onDecodeTelemetry;
     this._onError = callbacks.onError;
     this._worker = null;
     this._objectUrl = null;
@@ -502,6 +506,9 @@ export class WebCodecsPipeline {
       if (this._disposed) {
         if (image) m.frame.close();
         return;
+      }
+      if (typeof m.queueSize === 'number' || typeof m.dropped === 'number') {
+        try { this._onDecodeTelemetry?.(m.queueSize, m.dropped); } catch { /* ignored */ }
       }
       if (image || m.t === 'yuv') {
         // Statistics must not interrupt the frame-consumption protocol.

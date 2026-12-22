@@ -1564,6 +1564,11 @@ export default class Connection {
         onDecoded: (count: number) => {
           if (generation === this._decoderGeneration) this._quality.decoded(count);
         },
+        onDecodeTelemetry: (queueSize?: number, dropped?: number) => {
+          if (generation !== this._decoderGeneration) return;
+          if (typeof queueSize === "number") this._quality.decodeQueueSize(queueSize);
+          if (typeof dropped === "number" && dropped > 0) this._quality.dropped(dropped);
+        },
         onNeedKey: (_codec: string) => {
           if (generation === this._decoderGeneration) this._requestRefresh();
         },

@@ -262,7 +262,7 @@ test('probe is secure-context gated and does not cache across displays or sessio
   }
 });
 
-test('Auto ranks smooth, efficient codecs, but only advertises supported WebCodecs profiles', async () => {
+test('Auto advertises supported profiles with Auto prefer; probe ranking guides explicit fallback', async () => {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const mediaQueries = [];
   globalThis.isSecureContext = true;
@@ -291,12 +291,12 @@ test('Auto ranks smooth, efficient codecs, but only advertises supported WebCode
     assert.deepEqual(result.preference, ['h264', 'h265', 'vp8', 'vp9']);
     assert.ok(mediaQueries.every(v => v.width === 1920 && v.height === 1080 && v.framerate === 60 && v.bitrate === 4000000));
     const build = (dead, explicit) => mod.buildSupportedDecoding(result.configs, dead, explicit, result.preference);
-    assert.equal(build([], 'auto').prefer, 2);
+    assert.equal(build([], 'auto').prefer, 0);
     assert.equal(build([], 'vp9').prefer, 1);
     assert.equal(build([], 'h265').prefer, 3);
     assert.equal(build([], 'av1').ability_av1, 0);
     assert.equal(build([], 'av1').prefer, 2);
-    assert.equal(build(['h264'], 'auto').prefer, 3);
+    assert.equal(build(['h264'], 'auto').prefer, 0);
     assert.equal(build(['h264'], 'h264').prefer, 3);
     const larger = await mod.probeDecoding({ width: 3840, height: 2160 });
     assert.equal(larger.configs.h265, undefined);
@@ -330,29 +330,30 @@ test('worker retains unchanged decoders and applies updated configurations at a 
   assert.equal(w.chunks.length, 3);
 });
 
-test('advertisement builder encodes ranking, dead codecs and the OGV VP9 baseline', () => {
+test('advertisement builder sends Auto preference with abilities, dead codecs and the OGV VP9 baseline', () => {
   const all = {av1: true, vp9: true, h264: true, h265: true, vp8: true};
   let sd = mod.buildSupportedDecoding(all, []);
   assert.deepEqual(
     {vp9: sd.ability_vp9, av1: sd.ability_av1, h264: sd.ability_h264, h265: sd.ability_h265, vp8: sd.ability_vp8},
     {vp9: 1, av1: 1, h264: 1, h265: 1, vp8: 1},
   );
-  assert.equal(sd.prefer, 5); // AV1 first
+  assert.equal(sd.prefer, 0); // Auto lets the host choose
   assert.equal(sd.prefer_chroma, 0); // I420 only
 
   sd = mod.buildSupportedDecoding({av1: false, vp9: true, h264: true, h265: false, vp8: true}, []);
   assert.equal(sd.ability_av1, 0); // never advertise an unprobed codec
-  assert.equal(sd.prefer, 1); // VP9 next
+  assert.equal(sd.ability_h264, 1);
+  assert.equal(sd.prefer, 0);
 
   sd = mod.buildSupportedDecoding(all, ['av1', 'vp9']);
   assert.equal(sd.ability_av1, 0); // dead this session
   assert.equal(sd.ability_vp9, 1); // OGV still guarantees VP9
-  assert.equal(sd.prefer, 2); // H264 next alive
+  assert.equal(sd.prefer, 0);
 
   sd = mod.buildSupportedDecoding(null, []);
   assert.deepEqual(
     {vp9: sd.ability_vp9, av1: sd.ability_av1, h264: sd.ability_h264, h265: sd.ability_h265, vp8: sd.ability_vp8, prefer: sd.prefer},
-    {vp9: 1, av1: 0, h264: 0, h265: 0, vp8: 0, prefer: 1},
+    {vp9: 1, av1: 0, h264: 0, h265: 0, vp8: 0, prefer: 0},
   );
 });
 
@@ -382,12 +383,26 @@ test('codec switches preserve independent key recovery and reject deltas on retu
 });
 
 
-test('manual codec preference never advertises an unsupported or dead codec', () => {
+test('manual codec preference sends its enum and never advertises an unsupported or dead codec', () => {
   const all = {av1: true, vp9: true, h264: true, h265: true, vp8: true};
+  assert.equal(mod.buildSupportedDecoding(all, [], 'auto').prefer, 0);
+  assert.equal(mod.buildSupportedDecoding(all, [], 'vp9').prefer, 1);
   assert.equal(mod.buildSupportedDecoding(all, [], 'h264').prefer, 2);
   assert.equal(mod.buildSupportedDecoding(all, [], 'h265').prefer, 3);
-  assert.equal(mod.buildSupportedDecoding(all, ['h264'], 'h264').prefer, 5);
+  assert.equal(mod.buildSupportedDecoding(all, [], 'vp8').prefer, 4);
+  assert.equal(mod.buildSupportedDecoding(all, [], 'av1').prefer, 5);
+  for (const [codec, value] of [['h264', 2], ['h265', 3], ['vp8', 4], ['av1', 5]]) {
+    for (const [probed, dead] of [[{...all, [codec]: false}, []], [all, [codec]]]) {
+      const built = mod.buildSupportedDecoding(probed, dead, codec);
+      assert.equal(built['ability_' + codec], 0);
+      assert.notEqual(built.prefer, value);
+    }
+  }
+  assert.equal(mod.buildSupportedDecoding(all, ['h264'], 'h264').prefer, 5); // live fallback
+  assert.equal(mod.buildSupportedDecoding(all, ['av1'], 'auto').prefer, 0);
+  assert.equal(mod.buildSupportedDecoding(all, ['av1'], 'auto').ability_av1, 0);
   assert.equal(mod.buildSupportedDecoding({av1: true}, [], 'vp9').prefer, 1);
+  assert.equal(mod.buildSupportedDecoding(null, [], 'vp9').prefer, 1);
   assert.equal(mod.buildSupportedDecoding(null, [], 'av1').prefer, 1);
   assert.equal(mod.buildSupportedDecoding(all, [], 'unknown').prefer, 5);
 });
@@ -457,16 +472,16 @@ test('connection rejects stale probes, retains fatal failures across displays an
   conn._setDecoderDisplay(0, 1920, 1080);
   conn._refreshDecodingCapabilities();
   await resolve(1, ['h264', 'vp9']);
-  assert.equal(conn._supportedDecoding.prefer, 2);
+  assert.equal(conn._supportedDecoding.prefer, 0); // Auto
   assert.equal(advertisements.length, 1);
   await resolve(0, ['av1', 'vp9']); // stale login-time probe
-  assert.equal(conn._supportedDecoding.prefer, 2);
+  assert.equal(conn._supportedDecoding.prefer, 0);
   assert.equal(conn._supportedDecoding.ability_av1, 0);
   assert.equal(advertisements.length, 1);
 
   conn._usedCodecs.add('h264');
   conn._onCodecDead('h264', new Error('decoder failed'));
-  assert.equal(conn._supportedDecoding.prefer, 1);
+  assert.equal(conn._supportedDecoding.prefer, 0);
   assert.equal(conn._supportedDecoding.ability_h264, 0);
   assert.equal(advertisements.length, 2);
 
@@ -478,6 +493,7 @@ test('connection rejects stale probes, retains fatal failures across displays an
   assert.equal(conn._supportedDecoding.ability_h264, 0);
   await resolve(2, ['h264', 'vp9']);
   assert.ok(conn._webcodecs);
+  assert.equal(conn._supportedDecoding.prefer, 0);
   assert.equal(conn._supportedDecoding.ability_h264, 0);
   assert.equal(conn._supportedDecoding.ability_vp9, 1);
   assert.equal(advertisements.length, 2);
@@ -491,6 +507,32 @@ test('connection rejects stale probes, retains fatal failures across displays an
   conn.close();
   await resolve(3, ['av1', 'vp9']);
   assert.equal(advertisements.length, 2); // closed generation cannot publish
+});
+
+test('connection sends Auto prefer and explicit codec changes with change detection', async () => {
+  const { conn, advertisements, resolve } = loadConnection();
+  conn.loadVideoDecoder();
+  await resolve(0, mod.CODEC_PREFERENCE);
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(advertisements.length, 1);
+  conn.setCodecPreference('h264');
+  assert.equal(conn._supportedDecoding.prefer, 2);
+  assert.equal(advertisements.length, 2);
+  conn.setCodecPreference('h264'); // unchanged preference is not resent
+  assert.equal(advertisements.length, 2);
+  conn.setCodecPreference('auto');
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(advertisements.length, 3);
+  conn.setCodecPreference('auto');
+  assert.equal(advertisements.length, 3);
+  // A dead codec still changes abilities while prefer remains Auto (0).
+  conn._onCodecDead('h264', new Error('decoder failed'));
+  assert.equal(conn._supportedDecoding.ability_h264, 0);
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(advertisements.length, 4);
+  conn.setCodecPreference('h264'); // unavailable explicit codec is rejected
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(advertisements.length, 4);
 });
 
 test('worker withdrawal recreates a decoder at the next key frame', () => {
@@ -771,7 +813,7 @@ test('results present at most once per animation frame and every result is answe
 function loadCanvasSink(withWebGL = false) {
   const source = readFileSync(new URL('../api/resources/web/js/src/frame-sink.ts', import.meta.url), 'utf8');
   const body = source.slice(source.indexOf('export interface YuvFormat')).replace(/export /g, '');
-  const workers = [], drawn = [], sizes = [], surfaces = [], yuvDraws = [];
+  const workers = [], drawn = [], sizes = [], surfaces = [], yuvDraws = [], created = [];
   let glLost = false, glReleased = false;
   const gl = {
     isContextLost: () => glLost,
@@ -782,6 +824,7 @@ function loadCanvasSink(withWebGL = false) {
     constructor() { workers.push(this); this.sent = []; }
     postMessage(frame) { this.sent.push(frame); }
     reply(pixels) { this.onmessage({data: { generation: this.sent.at(-1).presentationGeneration, pixels }}); }
+    replyBitmap(bitmap) { this.onmessage({data: { generation: this.sent.at(-1).presentationGeneration, bitmap }}); }
     terminate() { this.terminated = true; }
   }
   class FakeImageData {
@@ -805,9 +848,11 @@ function loadCanvasSink(withWebGL = false) {
       },
     } : undefined,
     webAssetUrl: value => new URL(value, 'https://desk.example/'),
-    document: { createElement: () => ({
-      width: 0, height: 0, getContext: () => ({ putImageData() {} }),
-    }) },
+    document: { createElement: () => {
+      const canvas = { width: 0, height: 0, getContext: () => ({ putImageData() {} }) };
+      created.push(canvas);
+      return canvas;
+    } },
   };
   const Sink = vm.runInNewContext(stripTypeScriptTypes(body) + '\nCanvasFrameSink;', ctx);
   const sink = new Sink(({ width, height, surface }) => {
@@ -815,7 +860,7 @@ function loadCanvasSink(withWebGL = false) {
     surfaces.push(surface);
   });
   sink.attach(canvas, legacyCanvas);
-  return { sink, canvas, workers, drawn, sizes, surfaces, yuvDraws,
+  return { sink, canvas, workers, drawn, sizes, surfaces, yuvDraws, created,
     loseGL: () => { glLost = true; }, glReleased: () => glReleased };
 
 }
@@ -885,6 +930,67 @@ test('canvas sink accepts an explicit dropped completion without wedging the que
   assert.equal(drawn.length, 0);
   worker.reply(new Uint8Array(4 * 2 * 4));
   assert.equal(sink.takePresentedFrames(), 1);
+});
+
+const workerBitmap = (width, height) => ({
+  width, height, closed: 0, close() { this.closed++; },
+});
+
+test('canvas sink draws worker ImageBitmaps for direct and cropped frames and closes them once', () => {
+  const { sink, canvas, workers, drawn, sizes, surfaces, created } = loadCanvasSink();
+  sink.draw(yuv(1));
+  const worker = workers[0];
+  assert.equal(worker.sent[0].presentationVersion, 3);
+  const direct = workerBitmap(4, 2);
+  worker.replyBitmap(direct);
+  assert.equal(drawn[0][0], direct);
+  assert.deepEqual(drawn[0].slice(1), [0, 0, 4, 2]);
+  assert.equal(direct.closed, 1);
+  assert.deepEqual(sizes, [[4, 2]]);
+  assert.deepEqual(surfaces, ['2d']);
+  assert.equal(created.length, 0);
+  const latest = yuv(3, 8, 4, { cropLeft: 2, cropWidth: 4, displayWidth: 6 });
+  sink.draw(latest);
+  const cropped = workerBitmap(8, 4);
+  worker.replyBitmap(cropped);
+  assert.equal(canvas.width, 6);
+  assert.equal(canvas.height, 4);
+  assert.equal(drawn[1][0], cropped);
+  assert.deepEqual(drawn[1].slice(1), [2, 0, 4, 4, 0, 0, 6, 4]);
+  assert.equal(cropped.closed, 1);
+  assert.equal(created.length, 0);
+  assert.deepEqual(sizes, [[4, 2], [6, 4]]);
+  assert.equal(sink.takePresentedFrames(), 2);
+});
+
+test('canvas sink closes stale, mismatched, reset and detached worker bitmaps without drawing', () => {
+  const { sink, workers, drawn, created } = loadCanvasSink();
+  sink.draw(yuv(1));
+  sink.draw(yuv(2));
+  const worker = workers[0];
+  assert.equal(worker.sent.length, 1);
+  const stale = workerBitmap(4, 2);
+  worker.onmessage({ data: { generation: 99, bitmap: stale } });
+  assert.equal(stale.closed, 1);
+  assert.equal(drawn.length, 0);
+  assert.equal(worker.sent.length, 2);
+  const wrong = workerBitmap(5, 2);
+  worker.replyBitmap(wrong);
+  assert.equal(wrong.closed, 1);
+  assert.equal(drawn.length, 0);
+  sink.reset();
+  const afterReset = workerBitmap(4, 2);
+  worker.replyBitmap(afterReset);
+  assert.equal(afterReset.closed, 1);
+  sink.draw(yuv(3));
+  const next = workers[1];
+  assert.equal(workers.length, 2);
+  sink.detach();
+  const afterDetach = workerBitmap(4, 2);
+  next.replyBitmap(afterDetach);
+  assert.equal(afterDetach.closed, 1);
+  assert.equal(drawn.length, 0);
+  assert.equal(created.length, 0);
 });
 
 test('native and legacy WebGL draw directly to their own visible surfaces', () => {
@@ -1078,4 +1184,115 @@ test('connection acks once and refreshes once for an unsupported codec frame', (
   ] } });
   assert.equal(acks.length, 1);
   assert.equal(refreshes.length, 1);
+});
+
+test('worker reports decode queue size and dropped frames without changing the drop policy', async () => {
+  const w = loadWorker();
+  // Awaiting-key delta drop still posts need-key and records the drop.
+  w.frame('vp9', false, 10);
+  assert.equal(w.chunks.length, 0);
+  assert.equal(w.posted.length, 1);
+  assert.equal(w.posted[0].t, 'need-key');
+  assert.equal(w.posted[0].queueSize, 0);
+  assert.equal(w.posted[0].dropped, 1);
+  w.frame('vp9', true, 20);
+  assert.equal(w.chunks.length, 1);
+  assert.equal(w.posted.length, 1);
+  // Queue overflow still drops the delta and includes the actual queue size.
+  w.instances[0].decodeQueueSize = 31;
+  w.frame('vp9', false, 30);
+  assert.equal(w.chunks.length, 1);
+  assert.equal(w.posted.length, 2);
+  assert.equal(w.posted.at(-1).t, 'need-key');
+  assert.equal(w.posted.at(-1).queueSize, 31);
+  assert.equal(w.posted.at(-1).dropped, 1);
+  // I420 results carry queue size on the existing result message.
+  w.instances[0].decodeQueueSize = 7;
+  w.instances[0].callbacks.output(fakeFrame());
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(w.posted.length, 3);
+  assert.equal(w.posted.at(-1).t, 'yuv');
+  assert.equal(w.posted.at(-1).queueSize, 7);
+  assert.equal(w.posted.at(-1).decoded, 1);
+});
+
+test('worker bitmap results include the observed decode queue size', async () => {
+  const image = { width: 8, height: 6, closed: false, close() { this.closed = true; } };
+  const frame = fakeFrame();
+  frame.format = 'NV12';
+  frame.displayWidth = 8;
+  frame.displayHeight = 6;
+  const w = loadWorker(true, true, async () => image);
+  w.frame('vp9', true, 0);
+  w.instances[0].decodeQueueSize = 4;
+  w.instances[0].callbacks.output(frame);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(w.posted.length, 1);
+  assert.equal(w.posted[0].t, 'bitmap');
+  assert.equal(w.posted[0].queueSize, 4);
+});
+
+test('pipeline forwards decode telemetry and preserves result acknowledgements', () => {
+  const priorWorker = globalThis.Worker;
+  let worker;
+  class FakeWorker {
+    constructor() { worker = this; this.sent = []; }
+    postMessage(m) { this.sent.push(m); }
+    terminate() { this.terminated = true; }
+  }
+  globalThis.Worker = FakeWorker;
+  const raf = fakeAnimationFrames();
+  try {
+    const telemetry = [], keys = [], decoded = [];
+    const pipeline = new mod.WebCodecsPipeline({
+      onNativeFrame: () => true,
+      onYuvFrame: () => {},
+      onDecoded: count => decoded.push(count),
+      onNeedKey: () => keys.push(1),
+      onDecodeTelemetry: (queueSize, dropped) => telemetry.push([queueSize, dropped]),
+      onError: () => assert.fail('unexpected error'),
+    });
+    pipeline.start(CODECS);
+    worker.onmessage({ data: { t: 'need-key', codec: 'vp9', queueSize: 31, dropped: 1 } });
+    assert.deepEqual(telemetry, [[31, 1]]);
+    assert.equal(keys.length, 1);
+    assert.equal(worker.sent.filter(m => m.t === 'consumed').length, 0);
+    pipeline.pushFrames('vp9', [{ data: new Uint8Array(2), key: true }]);
+    const frame = fakeFrame();
+    worker.onmessage({ data: {
+      t: 'native', codec: 'vp9', revision: 1, generation: 1, decoded: 2, queueSize: 4, frame,
+    } });
+    assert.deepEqual(telemetry.at(-1), [4, undefined]);
+    assert.deepEqual(decoded, [2]);
+    assert.equal(frame.closed, false);
+    assert.equal(worker.sent.filter(m => m.t === 'consumed').length, 0);
+    raf.flush();
+    assert.equal(frame.closed, true);
+    assert.equal(worker.sent.filter(m => m.t === 'consumed').length, 1);
+  } finally {
+    if (priorWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = priorWorker;
+    raf.restore();
+  }
+});
+
+test('connection forwards decode telemetry to the quality monitor for the current generation only', () => {
+  const { conn, pipelines } = loadConnection();
+  const calls = [];
+  conn._quality = {
+    video() {},
+    decoded() {},
+    decodeQueueSize(size) { calls.push(['queue', size]); },
+    dropped(count) { calls.push(['dropped', count]); },
+  };
+  conn._installWebCodecs(0, { vp9: CODECS.vp9 });
+  const callbacks = pipelines[0].callbacks;
+  callbacks.onDecodeTelemetry(31, 2);
+  callbacks.onDecodeTelemetry(0, undefined);
+  callbacks.onDecodeTelemetry(undefined, 0);
+  callbacks.onDecodeTelemetry(undefined, 1);
+  assert.deepEqual(calls, [['queue', 31], ['dropped', 2], ['queue', 0], ['dropped', 1]]);
+  conn._decoderGeneration = 1;
+  callbacks.onDecodeTelemetry(99, 5);
+  assert.deepEqual(calls, [['queue', 31], ['dropped', 2], ['queue', 0], ['dropped', 1]]);
 });

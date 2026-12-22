@@ -6,8 +6,9 @@ import vm from 'node:vm';
 // api/resources/web/yuv.js is a classic worker script, not a module. Run it in
 // a vm sandbox with a stubbed worker surface so the message loop can be driven
 // synchronously.
-function loadYuv(overrides = {}) {
+function loadYuv(overrides = {}, suffix = '', rejectBitmapTransfer = false) {
   const posted = [];
+  const transfers = [];
   const warnings = [];
   const listeners = {};
   const context = {
@@ -17,17 +18,21 @@ function loadYuv(overrides = {}) {
       addEventListener: (type, fn) => {
         listeners[type] = fn;
       },
-      postMessage: (message) => posted.push(message),
+      postMessage: (message, transfer) => {
+        if (rejectBitmapTransfer && message.bitmap) throw new Error('bitmap transfer unsupported');
+        posted.push(message);
+        transfers.push(transfer || []);
+      },
     },
     ...overrides,
   };
   vm.runInNewContext(
-    readFileSync(new URL('../api/resources/web/yuv.js', import.meta.url), 'utf8'),
+    readFileSync(new URL('../api/resources/web/yuv.js', import.meta.url), 'utf8') + suffix,
     context
   );
   const receive = listeners.message;
-  listeners.message = ({data}) => receive({data: {...data, presentationGeneration: 1, presentationVersion: 2}});
-  return { posted, warnings, listeners };
+  listeners.message = ({data}) => receive({data: {presentationGeneration: 1, presentationVersion: 2, ...data}});
+  return { posted, transfers, warnings, listeners };
 }
 
 test('the yuv worker drops frames instead of posting undefined before wasm init', () => {
@@ -71,6 +76,78 @@ test('the yuv worker still posts converted frames once wasm is ready', async () 
   assert.equal(posted.length, 1);
   // Cross-realm Uint8Array: check the shape, not instanceof.
   assert.equal(posted[0].pixels.byteLength, 2 * 2 * 4);
+});
+
+const v3PixelsStub = '\nI420ToARGB = function () {' +
+  ' var out = new Uint8Array(32); out[0] = 9; out[31] = 255; return out; };\n';
+const v3Frame = { y: {}, u: {}, v: {}, format: { width: 4, height: 2 }, presentationGeneration: 7, presentationVersion: 3 };
+
+test('the yuv worker v3 transfers an ImageBitmap built from converted pixels', async () => {
+  let imageData;
+  const bitmap = { width: 4, height: 2, closed: 0, close() { this.closed++; } };
+  const { posted, transfers, listeners } = loadYuv({
+    ImageData: class { constructor(pixels, width, height) { this.pixels = pixels; this.width = width; this.height = height; } },
+    createImageBitmap: async data => {
+      imageData = data;
+      return bitmap;
+    },
+  }, v3PixelsStub);
+  listeners.message({ data: v3Frame });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].generation, 7);
+  assert.equal(posted[0].bitmap, bitmap);
+  assert.equal(posted[0].pixels, undefined);
+  assert.equal(transfers[0].length, 1);
+  assert.equal(transfers[0][0], bitmap);
+  assert.equal(imageData.width, 4);
+  assert.equal(imageData.height, 2);
+  assert.equal(imageData.pixels[0], 9);
+  assert.equal(imageData.pixels[31], 255);
+  assert.equal(bitmap.closed, 0);
+});
+
+test('the yuv worker v3 falls back to transferred pixels when bitmap creation is unavailable or fails', async () => {
+  const unavailable = loadYuv({}, v3PixelsStub);
+  unavailable.listeners.message({ data: v3Frame });
+  assert.equal(unavailable.posted.length, 1);
+  assert.equal(unavailable.posted[0].generation, 7);
+  assert.equal(unavailable.posted[0].pixels.byteLength, 32);
+  assert.equal(unavailable.posted[0].pixels[0], 9);
+  assert.equal(unavailable.transfers[0][0], unavailable.posted[0].pixels.buffer);
+
+  const rejecting = loadYuv({
+    ImageData: class { constructor(pixels, width, height) { Object.assign(this, { pixels, width, height }); } },
+    createImageBitmap: () => Promise.reject(new Error('bitmap failed')),
+  }, v3PixelsStub);
+  rejecting.listeners.message({ data: v3Frame });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(rejecting.posted.length, 1);
+  assert.equal(rejecting.posted[0].pixels.byteLength, 32);
+  assert.equal(rejecting.posted[0].bitmap, undefined);
+  assert.equal(rejecting.transfers[0][0], rejecting.posted[0].pixels.buffer);
+});
+
+test('the yuv worker v3 closes a bitmap on transfer failure and completes early drops with null', async () => {
+  const bitmap = { width: 4, height: 2, closed: 0, close() { this.closed++; } };
+  const { posted, transfers, listeners } = loadYuv({
+    ImageData: class { constructor(pixels, width, height) { Object.assign(this, { pixels, width, height }); } },
+    createImageBitmap: async () => bitmap,
+  }, v3PixelsStub, true);
+  listeners.message({ data: v3Frame });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(bitmap.closed, 1);
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].pixels.byteLength, 32);
+  assert.equal(posted[0].bitmap, undefined);
+  assert.equal(transfers[0][0], posted[0].pixels.buffer);
+
+  const early = loadYuv();
+  early.listeners.message({ data: v3Frame });
+  assert.equal(early.posted.length, 1);
+  assert.equal(early.posted[0].generation, 7);
+  assert.equal(early.posted[0].pixels, null);
+  assert.equal(early.warnings.length, 1);
 });
 
 test('the yuv worker recreates its heap view after malloc grows memory', async () => {

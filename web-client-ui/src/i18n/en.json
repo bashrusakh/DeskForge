@@ -97,6 +97,8 @@
   "IncomingCodec": { "One": "Incoming codec" },
   "DecodedFps": { "One": "Decoded FPS" },
   "PresentedFps": { "One": "Presented FPS" },
+  "MaxDecodeQueue": { "One": "Max decode queue" },
+  "DroppedFrames": { "One": "Dropped frames" },
   "VideoBitrate": { "One": "Video bitrate" },
   "NetworkDelay": { "One": "Network delay" },
   "TargetBitrate": { "One": "Target bitrate" },

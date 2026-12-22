@@ -42,17 +42,26 @@ test('software path: no submission or stale worker reply can report a presented 
   const messages = []
   const draws = []
   const presented = []
-  const canvas = { width: 0, height: 0, getContext: () => ({ putImageData: image => draws.push([image.width, image.height]) }) }
+  const canvas = {
+    width: 0, height: 0,
+    getContext: () => ({
+      putImageData: image => draws.push([image.width, image.height]),
+      drawImage: (image, ...args) => draws.push([image.width, image.height, ...args]),
+    }),
+  }
   try {
     set('document', { baseURI: 'https://desk.example/webclient/ui/' })
     set('window', { __DESKFORGE_WEB_ROOT__: '/webclient/' })
     set('YUVCanvas', undefined)
     set('Worker', class {
-      constructor(url) { worker = this; assert.equal(url.searchParams.get('presentation'), '2') }
+      constructor(url) { worker = this; assert.equal(url.searchParams.get('presentation'), '3') }
       postMessage(message) { messages.push(message) }
       terminate() {}
       reply(generation, width, height, bytes = width * height * 4) {
         this.onmessage({ data: { generation, width, height, pixels: new Uint8Array(bytes) } })
+      }
+      replyBitmap(generation, bitmap) {
+        this.onmessage({ data: { generation, bitmap } })
       }
     })
     set('ImageData', class { constructor(pixels, width, height) { this.width = width; this.height = height } })
@@ -62,6 +71,7 @@ test('software path: no submission or stale worker reply can report a presented 
     sink.setGeneration(1)
     sink.draw(frame(4, 2))
     assert.equal(messages[0].presentationGeneration, 1)
+    assert.equal(messages[0].presentationVersion, 3)
     assert.deepEqual(presented, [])
     assert.deepEqual(draws, [])
     const old = worker
@@ -82,9 +92,29 @@ test('software path: no submission or stale worker reply can report a presented 
     sink.setGeneration(3)
     worker.reply(2, 4, 2)
     assert.deepEqual(draws, [[2, 2]])
+    sink.draw(frame(4, 2))
+    const live = worker
+    assert.equal(messages.at(-1).presentationGeneration, 3)
+    const bitmap = { width: 4, height: 2, closed: 0, close() { this.closed++ } }
+    live.replyBitmap(3, bitmap)
+    assert.equal(bitmap.closed, 1)
+    assert.deepEqual(draws.at(-1), [4, 2, 0, 0, 4, 2])
+    assert.deepEqual(presented.at(-1), { generation: 3, width: 4, height: 2, surface: '2d' })
+    assert.equal(canvas.width, 4)
+    assert.equal(canvas.height, 2)
+    sink.setGeneration(4)
+    const staleBitmap = { width: 4, height: 2, closed: 0, close() { this.closed++ } }
+    live.replyBitmap(3, staleBitmap)
+    assert.equal(staleBitmap.closed, 1)
     sink.detach()
-    worker.reply(3, 4, 2)
-    assert.equal(presented.length, 1)
+    const detachedBitmap = { width: 4, height: 2, closed: 0, close() { this.closed++ } }
+    live.replyBitmap(4, detachedBitmap)
+    assert.equal(detachedBitmap.closed, 1)
+    assert.deepEqual(presented, [
+      { generation: 2, width: 2, height: 2, surface: '2d' },
+      { generation: 3, width: 4, height: 2, surface: '2d' },
+    ])
+    assert.deepEqual(draws, [[2, 2], [4, 2, 0, 0, 4, 2]])
   } finally {
     for (const [key, descriptor] of Object.entries(original)) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor)

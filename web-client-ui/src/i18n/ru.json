@@ -97,6 +97,8 @@
   "IncomingCodec": { "One": "Входящий кодек" },
   "DecodedFps": { "One": "FPS декодирования" },
   "PresentedFps": { "One": "FPS отрисовки" },
+  "MaxDecodeQueue": { "One": "Макс. очередь декодера" },
+  "DroppedFrames": { "One": "Отброшено кадров" },
   "VideoBitrate": { "One": "Видеобитрейт" },
   "NetworkDelay": { "One": "Сетевая задержка" },
   "TargetBitrate": { "One": "Целевой битрейт" },
