@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"rustdesk-server/api/model"
 )
 
@@ -326,8 +327,22 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 			return err
 		}
 		changed := changedPeerMetadata(current, u, hostname, username, alias, note)
-		if err := tx.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes).Error; err != nil {
-			return err
+		if len(changed) == 0 {
+			return nil
+		}
+		res := tx.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			// MySQL reports changed rows, not matched rows. Zero affected rows
+			// with the row absent is a vanished row; with the row still present
+			// the update converged on the stored values and is a no-op success.
+			var exists model.Peer
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Select("row_id").Where("row_id = ?", u.RowId).First(&exists).Error; err != nil {
+				return err
+			}
 		}
 		entry := peerAuditEntry(operator, model.ServerAuditActionPeerMetadataUpdate, current)
 		for _, name := range changed {

@@ -88,23 +88,22 @@ func (r *Rustdesk) CmdAuditList(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	page := q.Page
-	if page == 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize == 0 {
-		pageSize = 20
-	}
-	res := &model.ServerCmdAuditList{}
+	page, pageSize := model.NormalizePagination(q.Page, q.PageSize)
+	res := &model.ServerCmdAuditList{ServerCmdAudits: []*model.ServerCmdAudit{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
-	global.DB.Model(&model.ServerCmdAudit{}).Count(&res.Total)
-	global.DB.Model(&model.ServerCmdAudit{}).
-		Order("id desc").
+	tx := global.DB.Model(&model.ServerCmdAudit{})
+	if err := tx.Count(&res.Total).Error; err != nil {
+		response.FailStatus(c, 500, 500, "failed to load command audit history")
+		return
+	}
+	if err := tx.Order("id desc").
 		Offset(int((page - 1) * pageSize)).
 		Limit(int(pageSize)).
-		Find(&res.ServerCmdAudits)
+		Find(&res.ServerCmdAudits).Error; err != nil {
+		response.FailStatus(c, 500, 500, "failed to load command audit history")
+		return
+	}
 	response.Success(c, res)
 }
 
