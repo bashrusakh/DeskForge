@@ -230,6 +230,24 @@ func TestMaintenanceOptionsNormalizeRetention(t *testing.T) {
 	}
 }
 
+func TestMaintenanceDefaultNowUsesUTC(t *testing.T) {
+	originalLocal := time.Local
+	time.Local = time.FixedZone("local-test", 5*60*60)
+	t.Cleanup(func() { time.Local = originalLocal })
+
+	defaults := MaintenanceOptions{}.normalized()
+	got := defaults.Now()
+	if got.Location() != time.UTC || got.Format(time.RFC3339) != got.UTC().Format(time.RFC3339) {
+		t.Fatalf("default Now() = %v (%v), want UTC", got, got.Location())
+	}
+
+	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("injected", 2*60*60))
+	injected := MaintenanceOptions{Now: func() time.Time { return fixed }}.normalized()
+	if got := injected.Now(); got != fixed {
+		t.Fatalf("injected Now() = %v, want preserved %v", got, fixed)
+	}
+}
+
 func TestStartMaintenanceStops(t *testing.T) {
 	newMaintenanceTestDB(t)
 	m := StartMaintenance(MaintenanceOptions{Interval: time.Hour})

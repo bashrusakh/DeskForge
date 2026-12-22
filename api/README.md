@@ -78,6 +78,14 @@ generated from the annotations in the controllers; regenerate them with
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
 | `/ws/id`, `/ws/relay` | Same-origin gateway to local HBBS/HBBR; see [gateway configuration](../docs/DEPLOYMENT.md#websocket-gateway) |
 
+### Timestamps
+
+Timestamps serialized from the API models (`created_at` and `updated_at`) use
+strict RFC3339 UTC with a `Z` suffix, for example `2026-12-23T10:15:30Z`.
+Unix-second fields (such as `expires_at`, `close_time`, `created_at_unix` and
+token expiry values) remain numbers. Storage and query conventions are UTC on
+every database engine; see [Database support](../docs/DATABASE-SUPPORT.md#time-zones).
+
 ### Software update API
 
 Only an administrator-approved release is advertised. An approval is

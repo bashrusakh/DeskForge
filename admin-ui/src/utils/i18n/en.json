@@ -1066,6 +1066,27 @@
   "Theme": {
     "One": "Theme"
   },
+  "Timezone": {
+    "One": "Time zone"
+  },
+  "TimezoneHelp": {
+    "One": "Show times in your browser's time zone or choose a specific IANA time zone."
+  },
+  "TimezoneBrowserLocal": {
+    "One": "Browser local time"
+  },
+  "TimezoneEffective": {
+    "One": "Current time zone: {zone}"
+  },
+  "TimezoneFilterNote": {
+    "One": "History date-range filters always use your browser's local time."
+  },
+  "TimezoneNoMatch": {
+    "One": "No matching time zone"
+  },
+  "TimezoneTriggerLabel": {
+    "One": "Time zone: {zone}. Change time zone."
+  },
   "ThemeAuto": {
     "One": "Auto"
   },
@@ -1517,7 +1538,7 @@
     "One": "A save is in progress."
   },
   "DashboardReceivedAt": {
-    "One": "Last received (browser clock, UTC): {time}"
+    "One": "Last received: {time}"
   },
   "DashboardRefreshFailedPrevious": {
     "One": "Refresh failed. Showing the previous snapshot, not current data."
@@ -1997,7 +2018,7 @@
     "One": "Device status, ownership and connection actions."
   },
   "DeviceSnapshotAt": {
-    "One": "Presence snapshot (UTC): {time}"
+    "One": "Presence snapshot: {time}"
   },
   "DeviceSnapshotStale": {
     "One": "Snapshot older than the server presence window; device status may be outdated."
@@ -2378,7 +2399,7 @@
     "One": "Allow pop-ups for this site and try connecting again."
   },
   "HistoryCreatedRange": {
-    "One": "Created (local time)"
+    "One": "Created (browser local time)"
   },
   "HistoryRangeFrom": {
     "One": "From (inclusive)"
@@ -2936,7 +2957,7 @@
     "One": "Total devices"
   },
   "DashboardPresenceSnapshotAt": {
-    "One": "Presence snapshot (UTC): {time}"
+    "One": "Presence snapshot: {time}"
   },
   "DashboardPresenceSnapshotUnavailable": {
     "One": "Presence snapshot unavailable"

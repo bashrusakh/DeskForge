@@ -81,7 +81,7 @@ postgresql:
   password: ""
   dbname: "postgres"
   sslmode: "disable"
-  time-zone: "Asia/Shanghai"   # IANA time zone
+  time-zone: "UTC"             # IANA time zone; default UTC
 ```
 
 Environment overrides use the `RUSTDESK_API_` prefix and are bound explicitly
@@ -103,26 +103,55 @@ only MySQL/PostgreSQL dialing uses it; no value silently falls back to SQLite.
 For MySQL, the DSN is constructed through the driver's `mysql.Config`
 (`FormatDSN`) with URL-escaped database name and parameters, producing
 `<user>:<password>@tcp(<host>:<port>)/<db>` plus `charset=utf8mb4`,
-`loc=Local`, `parseTime=true`, `timeout=<connect-timeout>` and `tls=<tls>`
+`parseTime=true`, `timeout=<connect-timeout>`, `tls=<tls>` and the escaped
+session parameter `time_zone='+00:00'`. The driver's `Loc` is `time.UTC`; the
+driver omits `loc` from the formatted DSN for UTC (its default), so no
+`loc=Local` is emitted
 ([`api/cmd/dbinit/database.go`](../api/cmd/dbinit/database.go)); `username` is
-the plain MySQL user, not part of a DSN. Only the dial timeout is configured;
-read and write timeouts remain unset so large migrations and queries are not
-cut off.
+the plain MySQL user, not part of a DSN. MySQL `TIMESTAMP` conversions therefore
+use UTC regardless of the server's default session time zone. Only the dial
+timeout is configured; read and write timeouts remain unset so large migrations
+and queries are not cut off.
 
 For PostgreSQL, the DSN is built as libpq keyword/value pairs with
 single-quoted, escaped values (quotes, backslashes and `=` are escaped).
-Optional empty fields such as an empty password are represented safely. The
-configured `time-zone` is emitted first as a bare `TimeZone=<zone>` keyword
-because the GORM PostgreSQL driver scans the DSN for that form to configure
-timestamp locations; unsupported characters in the zone are rejected at
-startup. `connect-timeout` is rounded up to whole seconds in
-`connect_timeout`.
+Optional empty fields such as an empty password are represented safely.
+`postgresql.time-zone` defaults to `UTC`, and an empty value also selects `UTC`
+in `BuildPostgresDSN`; an explicit IANA zone is still honored. The zone is
+emitted first as a bare `TimeZone=<zone>` keyword because the GORM PostgreSQL
+driver scans the DSN for that form to configure timestamp scan locations and the
+session time zone; unsupported characters in the zone are rejected at startup.
+`connect-timeout` is rounded up to whole seconds in `connect_timeout`.
 
 The backup and restore clients treat `mysql.tls: "true"` as full certificate
 verification against the system CA bundle: a server with a private CA needs
 that CA installed in the system trust store, or `skip-verify` must be chosen
 deliberately (encryption without verification). The export fails closed when no
 CA bundle exists instead of silently accepting any certificate.
+
+### Time zones
+
+All default storage and query conventions are UTC on SQLite, MySQL and
+PostgreSQL:
+
+- The shared GORM pool config sets `NowFunc` to `time.Now().UTC()`, so generated
+  `created_at`/`updated_at` values are UTC on every engine.
+- `custom_types.AutoTime` normalizes values to UTC when writing and serializing.
+  API responses serialize model timestamps as strict RFC3339 UTC strings ending
+  in `Z` (for example `2026-12-23T10:15:30Z`); Unix-second fields remain numbers.
+- History ranges (`created_from`/`created_to`), dashboard windows and the
+  maintenance default clock use UTC boundaries.
+- MySQL uses `Loc = time.UTC` and the session `time_zone='+00:00'` described
+  above; PostgreSQL defaults its session `TimeZone` to `UTC` as described above.
+  An explicit non-UTC `postgresql.time-zone` is still honored.
+
+Legacy data: PostgreSQL `timestamp` columns store wall-clock values. Existing
+rows written under a non-UTC `postgresql.time-zone` (or MySQL rows written with
+an old session/local time zone mismatch) are not rewritten automatically.
+Switching an existing installation to UTC can shift how those timestamp columns
+read; back up first and either keep the old explicit zone or migrate/verify the
+stored timestamps before switching. Fresh installations and default
+configurations use UTC.
 
 ## How it was verified
 

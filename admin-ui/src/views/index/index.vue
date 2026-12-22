@@ -33,7 +33,7 @@
         <div class="kpi-panel__meta">
           <el-button size="small" :icon="Refresh" :loading="statsSnapshot.loading" :disabled="statsSnapshot.loading"
                      :aria-label="T('Refresh') + ' — ' + T('DashboardOverview')" @click="loadStats">{{ T('Refresh') }}</el-button>
-          <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: statsSnapshot.receivedAt || '—' }) }}</span>
+          <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: formatTimestamp(statsSnapshot.receivedAt, true) }) }}</span>
           <span class="dashboard-snapshot-time">
             {{ presenceSnapshotAt ? T('DashboardPresenceSnapshotAt', { time: presenceSnapshotAt }) : T('DashboardPresenceSnapshotUnavailable') }}
           </span>
@@ -83,7 +83,7 @@
         <div class="dashboard-snapshot-controls">
           <el-button size="small" :icon="Refresh" :loading="logsSnapshot.loading" :disabled="logsSnapshot.loading"
                      :aria-label="T('Refresh') + ' — ' + T('LoginHistory')" @click="loadLogs">{{ T('Refresh') }}</el-button>
-          <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: logsSnapshot.receivedAt || '—' }) }}</span>
+          <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: formatTimestamp(logsSnapshot.receivedAt, true) }) }}</span>
         </div>
         <div v-if="logsSnapshot.error" role="alert" class="dashboard-load-state">
           {{ T(logsSnapshot.receivedAt ? 'DashboardRefreshFailedPrevious' : 'FailedToLoad') }}
@@ -95,7 +95,7 @@
               <strong>{{ accountLabel(log) }}</strong>
               <span>{{ loginMethod(log) }} · {{ loginClient(log) }}<template v-if="log.device_id"> · {{ log.device_id }}</template></span>
             </div>
-            <span class="activity-time">{{ log.created_at || '—' }}</span>
+            <span class="activity-time">{{ formatTimestamp(log.created_at) }}</span>
           </div>
         </div>
         <el-empty v-else-if="logsSnapshot.receivedAt" :description="T('DashboardNoActivity')" />
@@ -116,6 +116,7 @@ import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes.ts'
 import { connectByClient } from '@/utils/peer'
 import { normalizeDeviceId } from '@/utils/deviceConnection.ts'
 import { peerInstant } from '@/utils/peerPresence.ts'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
 import RelayActivity from '@/components/dashboard/RelayActivity.vue'
 import { useServerHealth } from '@/components/dashboard/useServerHealth'
@@ -127,6 +128,7 @@ export default defineComponent({
   setup () {
     const appStore = useAppStore()
     const userStore = useUserStore()
+    const display = useDisplayTime()
     // Server-projected route grants, not a second role matrix.
     const canAccess = (name: string) => canAccessRoute(userStore.route_names, name)
     const { state: health, refreshNow: refreshHealth } = useServerHealth()
@@ -137,7 +139,14 @@ export default defineComponent({
     const statsSnapshot = reactive<SnapshotState<DashboardStats>>({ data: {} as DashboardStats, loading: false, error: false, receivedAt: null })
     const logsSnapshot = reactive<SnapshotState<DashboardLogRow[]>>({ data: [], loading: false, error: false, receivedAt: null })
     const stats = computed(() => statsSnapshot.data ?? {} as DashboardStats)
-    const presenceSnapshotAt = computed(() => peerInstant(stats.value.snapshot_at))
+    const presenceSnapshotAt = computed(() => peerInstant(stats.value.snapshot_at, {
+      locale: display.locale.value,
+      timeZone: display.timeZone.value,
+      withTimeZone: true,
+    }))
+    const formatTimestamp = (value: unknown, withTimeZone = false): string => value
+      ? display.formatDateTime(value, { withTimeZone, fallback: '—' })
+      : '—'
     const recentLogs = computed(() => logsSnapshot.data ?? [])
     const quickId = ref('')
     const webClientEnabled = computed(() => Number(appStore.setting.appConfig.web_client) === 1)
@@ -170,6 +179,7 @@ export default defineComponent({
       health, refreshHealth,
       stats,
       presenceSnapshotAt,
+      formatTimestamp,
       recentLogs,
       accountLabel, loginMethod, loginClient,
       statsSnapshot, logsSnapshot, loadStats, loadLogs,

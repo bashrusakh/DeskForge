@@ -40,11 +40,11 @@ test('parseUsage splits lines on CRLF, trims each line and splits columns on whi
   assert.deepEqual(parseUsage('single'), [['single']])
 })
 
-test('usageColumns keeps localized descriptors and aligns numeric and date columns through DataTable sizing', () => {
+test('usageColumns keeps localized descriptors and aligns text and numeric columns through DataTable sizing', () => {
   const columns = usageColumns(key => translate('en', key))
   assert.deepEqual(columns, [
     { prop: '0', label: 'IP', type: 'text' },
-    { prop: '1', label: 'Time', type: 'date' },
+    { prop: '1', label: 'Time', type: 'text' },
     { prop: '2', label: 'Total', type: 'number' },
     { prop: '3', label: 'Highest', type: 'number' },
     { prop: '4', label: 'Average', type: 'number' },
@@ -57,8 +57,9 @@ test('usageColumns keeps localized descriptors and aligns numeric and date colum
   assert.equal(props[0].minWidth, 150)
   assert.equal(props[0].width, undefined)
   assert.equal(props[1].align, 'left')
-  assert.equal(props[1].width, 156)
-  assert.equal(props[1].minWidth, undefined)
+  assert.equal(props[1].headerAlign, 'left')
+  assert.equal(props[1].minWidth, 150)
+  assert.equal(props[1].width, undefined)
   for (const numeric of props.slice(2)) {
     assert.equal(numeric.align, 'right')
     assert.equal(numeric.headerAlign, 'right')
@@ -72,7 +73,7 @@ test('usageColumns keeps localized descriptors and aligns numeric and date colum
   for (const lang of ['en', 'ru', 'zh_CN']) {
     const localized = usageColumns(key => translate(lang, key))
     assert.deepEqual(localized.map(column => column.prop), ['0', '1', '2', '3', '4', '5'])
-    assert.deepEqual(localized.map(column => column.type), ['text', 'date', 'number', 'number', 'number', 'number'])
+    assert.deepEqual(localized.map(column => column.type), ['text', 'text', 'number', 'number', 'number', 'number'])
     for (const column of localized) {
       assert.equal(typeof column.label, 'string', `${lang} column ${column.prop} label`)
       assert.ok(column.label.trim().length > 0, `${lang} column ${column.prop} label is empty`)

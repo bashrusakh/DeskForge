@@ -32,7 +32,7 @@ TOKEN_HEADER_KEYS = (
     "Name", "DeviceTokenScopes", "DeviceTokenCreatedBy", "DeviceTokenExpiresAt",
     "Status", "DeviceTokenLastUsed", "Actions",
 )
-TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+TIME = re.compile(r"\b\d{2}:\d{2}:\d{2}\b")
 
 
 def format_message(template, **values):
@@ -144,7 +144,8 @@ def check_access(page, translate, revision, label, output, report):
     expect(rule_rows).to_have_count(len(ACCESS_RULES["list"]))
     expect(rule_rows.first).to_contain_text(ACCESS_GROUPS[0]["name"])
     expect(rule_rows.first).to_contain_text(ACCESS_GROUPS[1]["name"])
-    expect(rules).to_contain_text(ACCESS_RULES["list"][0]["created_at"])
+    expect(rule_rows.first).to_contain_text("2026")
+    expect(rule_rows.first).to_contain_text("10:00:00")
 
     grant_rows = grants.locator(".el-table__body-wrapper tbody tr")
     expect(grant_rows).to_have_count(2)
@@ -202,9 +203,11 @@ def check_tokens(page, translate, revision, label, output, report):
     active = by_name["CI deploy token"]
     expect(active.locator("td").nth(2)).to_have_text(ACCESS_USERS[0]["username"])
     expect(active.locator("td").nth(3)).to_have_text(translate("DeviceTokenNever"))
-    expect(active.locator("td").nth(5)).to_have_text(TIMESTAMP)
+    expect(active.locator("td").nth(5)).to_contain_text("2026")
+    expect(active.locator("td").nth(5)).to_contain_text(TIME)
     expired = by_name["Expired bootstrap"]
-    expect(expired.locator("td").nth(3)).to_have_text(TIMESTAMP)
+    expect(expired.locator("td").nth(3)).to_contain_text("2020")
+    expect(expired.locator("td").nth(3)).to_contain_text(TIME)
     expect(expired.locator("td").nth(5)).to_have_text(translate("DeviceTokenNever"))
     revoked = by_name["Old operator token"]
     expect(revoked.locator("td").nth(3)).to_have_text(translate("DeviceTokenNever"))

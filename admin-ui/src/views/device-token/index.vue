@@ -117,8 +117,8 @@ import AppDialog from '@/components/ui/AppDialog.vue'
 import RowActions from '@/components/ui/RowActions.vue'
 import CopyableText from '@/components/ui/CopyableText.vue'
 import { createLatestListLoader, type ListState } from '@/utils/serverSort.ts'
-import { formatTime } from '@/utils/time'
 import { useReactiveNow } from '@/composables/useReactiveNow'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { loadAllUsers } from '@/global'
 import { deviceTokenCreate as createToken, deviceTokenList as tokenList, deviceTokenRevoke as revokeToken } from '@/api/client'
 import type { Schema } from '@/types/api'
@@ -149,8 +149,9 @@ const userName = (id: unknown): string =>
 
 // Expiry is a live local clock: a row turns expired without a reload.
 const now = useReactiveNow(30000)
+const display = useDisplayTime()
 const stateOf = (row: TokenRow) => tokenState(row, now.value)
-const formatUnix = (value: number): string => formatTime(Number(value) * 1000)
+const formatUnix = (value: number): string => display.formatDateTime(value, { fallback: '—' })
 
 const listRes = reactive<ListState<TokenRow>>({ list: [], total: 0, loading: false, error: false })
 const listQuery = reactive({ page: 1, page_size: 10 })

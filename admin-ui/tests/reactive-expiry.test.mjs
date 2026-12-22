@@ -52,7 +52,8 @@ test('expiry views depend on the reactive clock and lifecycle stops hidden timer
   const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
   assert.match(src('views/user/token.vue'), /sessionExpiry\(row.expired_at, now.value\)/)
   assert.match(src('views/user/token.vue'), /prop: 'expired_at'[^\n]*minWidth: 200/)
-  assert.match(src('views/share_record/index.ts'), /shareExpiry\(row, now.value\)/)
+  assert.match(src('views/share_record/index.ts'), /useDisplayTime\(\)/)
+  assert.match(src('views/share_record/index.ts'), /shareExpiry\(row, now\.value, \{[\s\S]*?timeZone: display\.timeZone\.value/)
   for (const path of ['views/share_record/index.vue', 'views/my/share_record/index.vue']) {
     assert.match(src(path), /T\(expiryStatusKey\(row\)\)/)
     assert.match(src(path), /durationLabel\(row\)/)

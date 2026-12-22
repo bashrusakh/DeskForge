@@ -228,6 +228,7 @@
   import { T } from '@/utils/i18n'
   import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.ts'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
+  import { useDisplayTime } from '@/composables/useDisplayTime.ts'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
   import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
   import { useBatchRemove } from '@/composables/useBatchRemove'
@@ -249,6 +250,7 @@
   import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.ts'
 
   const appStore = useAppStore()
+  const display = useDisplayTime()
   const listRes = reactive<ListState<Record<string, unknown>>>({
     list: [], total: 0, loading: false, error: false,
   })
@@ -389,7 +391,9 @@
     if (rows !== null) {
       const data = rows.map(item => {
         const row: Record<string, unknown> = { ...item }
-        row.last_online_time = item.last_online_time ? new Date(Number(item.last_online_time) * 1000).toLocaleString() : '-'
+        row.last_online_time = item.last_online_time
+          ? display.formatDateTime(item.last_online_time, { withTimeZone: true, fallback: '-' })
+          : '-'
         delete row.user_id
         delete row.user
         return row

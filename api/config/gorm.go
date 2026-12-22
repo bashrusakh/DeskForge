@@ -17,6 +17,8 @@ const (
 	DefaultConnMaxLifetime = 30 * time.Minute
 	DefaultConnMaxIdleTime = 10 * time.Minute
 	DefaultConnectTimeout  = 10 * time.Second
+	// DefaultPostgresqlTimeZone keeps PostgreSQL timestamp scans and queries in UTC.
+	DefaultPostgresqlTimeZone = "UTC"
 )
 
 type Gorm struct {
@@ -70,5 +72,5 @@ type Postgresql struct {
 	Password string `mapstructure:"password"`
 	Dbname   string `mapstructure:"dbname"`
 	Sslmode  string `mapstructure:"sslmode"`   // "disable", "require", "verify-ca", "verify-full"
-	TimeZone string `mapstructure:"time-zone"` // e.g., "Asia/Shanghai"
+	TimeZone string `mapstructure:"time-zone"` // IANA time zone; empty selects UTC
 }

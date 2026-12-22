@@ -5,8 +5,11 @@ import { applyServerSort, sortableColumn } from '../src/utils/serverSort.ts'
 
 test('share expiry uses the server timestamp and distinguishes unlimited and missing values', () => {
   const row = { expire: 3600, expires_at: 1700000000, created_at: 'not a date' }
-  assert.deepEqual(shareExpiry(row, 1700000000000), { kind: 'active', label: '2023-11-14 22:13:20 UTC' })
-  assert.equal(shareExpiry(row, 1700000000001).kind, 'expired')
+  assert.deepEqual(shareExpiry(row, 1700000000000, { locale: 'en', timeZone: 'UTC' }), {
+    kind: 'active', label: '11/14/2023, 22:13:20 (UTC)',
+  })
+  assert.equal(shareExpiry(row, 1700000000000, { locale: 'zh-CN', timeZone: 'Asia/Tokyo' }).label, '2023/11/15 07:13:20 (GMT+9)')
+  assert.equal(shareExpiry(row, 1700000000001, { locale: 'en', timeZone: 'UTC' }).kind, 'expired')
   assert.equal(shareExpiry({ expire: 0, expires_at: null }).kind, 'forever')
   for (const expires_at of [null, undefined, '1700000000', Infinity, Number.MAX_SAFE_INTEGER]) {
     assert.equal(shareExpiry({ expire: 3600, expires_at }).kind, 'unknown')

@@ -59,7 +59,7 @@ func TestBuildPostgresDSN(t *testing.T) {
 		}
 	})
 
-	t.Run("empty optional fields", func(t *testing.T) {
+	t.Run("empty optional fields default timezone to UTC", func(t *testing.T) {
 		cfg := config.Postgresql{
 			Host: "127.0.0.1", Port: "5432", User: "desk",
 			Password: "", Dbname: "postgres", Sslmode: "", TimeZone: "",
@@ -76,8 +76,11 @@ func TestBuildPostgresDSN(t *testing.T) {
 			parsed.Host != "127.0.0.1" || parsed.Port != 5432 || parsed.ConnectTimeout != 10*time.Second {
 			t.Fatalf("parsed empty-field connection = %+v", parsed)
 		}
-		if strings.Contains(dsn, "TimeZone=") {
-			t.Fatalf("empty time zone emitted in DSN %q", dsn)
+		if !strings.HasPrefix(dsn, "TimeZone="+config.DefaultPostgresqlTimeZone+" ") || strings.Count(dsn, "TimeZone=") != 1 {
+			t.Fatalf("DSN default TimeZone form = %q", dsn)
+		}
+		if parsed.RuntimeParams["TimeZone"] != config.DefaultPostgresqlTimeZone {
+			t.Fatalf("runtime TimeZone = %q, want %q", parsed.RuntimeParams["TimeZone"], config.DefaultPostgresqlTimeZone)
 		}
 	})
 
@@ -114,7 +117,7 @@ func TestBuildMySQLDSN(t *testing.T) {
 	}
 	if parsed.User != cfg.Username || parsed.Passwd != cfg.Password || parsed.Addr != cfg.Addr ||
 		parsed.DBName != cfg.Dbname || parsed.Net != "tcp" || !parsed.ParseTime ||
-		parsed.Loc.String() != "Local" || parsed.Timeout != 5*time.Second {
+		parsed.Loc != time.UTC || parsed.Timeout != 5*time.Second {
 		t.Fatalf("parsed MySQL connection = %+v", parsed)
 	}
 	if parsed.ReadTimeout != 0 || parsed.WriteTimeout != 0 {
@@ -123,8 +126,11 @@ func TestBuildMySQLDSN(t *testing.T) {
 	if parsed.TLSConfig != "skip-verify" || parsed.TLS == nil || !parsed.TLS.InsecureSkipVerify {
 		t.Fatalf("TLS = %+v (config %q)", parsed.TLS, parsed.TLSConfig)
 	}
-	if !strings.Contains(dsn, "charset=utf8mb4") {
-		t.Fatalf("charset missing from DSN %q", dsn)
+	if !strings.Contains(dsn, "charset=utf8mb4") || strings.Contains(dsn, "loc=Local") {
+		t.Fatalf("charset/loc parameters in DSN %q", dsn)
+	}
+	if parsed.Params["time_zone"] != "'+00:00'" || !strings.Contains(dsn, "time_zone=%27%2B00%3A00%27") {
+		t.Fatalf("session time_zone parameter = %q in DSN %q", parsed.Params["time_zone"], dsn)
 	}
 
 	for _, tlsMode := range []string{"false", "true", "skip-verify", "preferred"} {
@@ -153,7 +159,8 @@ func TestBuildMySQLDSN(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseDSN server DSN: %v", err)
 	}
-	if serverCfg.DBName != "" || serverCfg.Timeout != 5*time.Second || serverCfg.TLSConfig != "false" {
+	if serverCfg.DBName != "" || serverCfg.Timeout != 5*time.Second || serverCfg.TLSConfig != "false" ||
+		serverCfg.Loc != time.UTC || serverCfg.Params["time_zone"] != "'+00:00'" {
 		t.Fatalf("server DSN = %+v", serverCfg)
 	}
 
