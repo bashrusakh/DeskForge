@@ -1123,7 +1123,8 @@ export default class Connection {
         // blocks msgLoop.
         this.selectPresentationSource("webcodecs:" + codec);
         this._usedCodecs.add(codec);
-        this._webcodecs.pushFrames(codec, framed.frames);
+        // The decoded message is consumed here; transfer its shared frame buffer once.
+        this._webcodecs.pushFrames(codec, framed.frames, true);
       } else {
         // Frame arrived in a codec the probe rejected, not yet probed,
         // or dead this session (VP9 never reaches here: OGV above).
