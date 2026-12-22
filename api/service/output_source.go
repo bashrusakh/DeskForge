@@ -143,7 +143,9 @@ func artifactStoreSharesOutputRoot() bool {
 	if err != nil {
 		return false
 	}
-	outputRoot, err := filepath.Abs(filepath.Dir(BuildOutputDir(0)))
+	// unresolvedArtifactStoreRoot inverts the same BuildOutputDir owner to
+	// the storage root, rather than its output/<id> directory.
+	outputRoot, err := filepath.Abs(unresolvedArtifactStoreRoot())
 	if err != nil {
 		return false
 	}
@@ -159,15 +161,32 @@ var s3ArtifactStoreCache struct {
 	set    bool
 }
 
+// newS3ArtifactStore is the S3 constructor seam used by the cache test.
+var newS3ArtifactStore = func(ctx context.Context, cfg artifactstore.S3Config) (artifactstore.Store, error) {
+	return artifactstore.NewS3(ctx, cfg)
+}
+
 func s3ArtifactStore(ctx context.Context, cfg artifactstore.S3Config) (artifactstore.Store, error) {
+	s3ArtifactStoreCache.Lock()
+	if s3ArtifactStoreCache.set && s3ArtifactStoreCache.config == cfg {
+		store := s3ArtifactStoreCache.store
+		s3ArtifactStoreCache.Unlock()
+		return store, nil
+	}
+	s3ArtifactStoreCache.Unlock()
+
+	// The constructor may consult the credential chain, so it runs without
+	// the cache mutex; a concurrent caller may build the same client again
+	// and the first stored result wins.
+	store, err := newS3ArtifactStore(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+
 	s3ArtifactStoreCache.Lock()
 	defer s3ArtifactStoreCache.Unlock()
 	if s3ArtifactStoreCache.set && s3ArtifactStoreCache.config == cfg {
 		return s3ArtifactStoreCache.store, nil
-	}
-	store, err := artifactstore.NewS3(ctx, cfg)
-	if err != nil {
-		return nil, err
 	}
 	s3ArtifactStoreCache.config = cfg
 	s3ArtifactStoreCache.store = store
@@ -580,6 +599,10 @@ func publishedOutputDigest(ctx context.Context, build *model.CustomBuild, files 
 	}
 	return executableSize, hex.EncodeToString(hasher.Sum(nil)), hashed, nil
 }
+
+// softwareReleasePublicationTimeout bounds background publication work that
+// has no request context.
+const softwareReleasePublicationTimeout = 5 * time.Minute
 
 // publishPublishedOutput makes the canonical files durable before the
 // database marker is written. A matching existing marker is reused; a

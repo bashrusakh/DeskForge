@@ -7,13 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"rustdesk-server/api/global"
+	"rustdesk-server/api/lib/artifactstore"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 	"rustdesk-server/api/utils"
@@ -127,7 +127,7 @@ func validSoftwareUpdateHost(host string) bool {
 // @Failure 500 {object} map[string]string "Update resolution failed"
 // @Router /software/version/latest [post]
 func (s *Software) LatestVersion(c *gin.Context) {
-	release, err := service.AllService.SoftwareReleaseService.LatestForChannel(c.Query("channel"), c.Query("platform"))
+	release, err := service.AllService.SoftwareReleaseService.LatestForChannel(c.Request.Context(), c.Query("channel"), c.Query("platform"))
 	if err != nil {
 		if service.IsSoftwareReleaseErrorKind(err, service.SoftwareReleaseErrorNotFound) ||
 			service.IsSoftwareReleaseErrorKind(err, service.SoftwareReleaseErrorInvalid) {
@@ -163,7 +163,7 @@ func (s *Software) LatestVersion(c *gin.Context) {
 // @Failure 404 {object} map[string]string "No active release"
 // @Router /software/releases/latest [get]
 func (s *Software) LatestRelease(c *gin.Context) {
-	release, err := service.AllService.SoftwareReleaseService.LatestForChannel(c.Query("channel"), c.Query("platform"))
+	release, err := service.AllService.SoftwareReleaseService.LatestForChannel(c.Request.Context(), c.Query("channel"), c.Query("platform"))
 	if err != nil {
 		softwareUpdateFailed(c, err)
 		return
@@ -197,7 +197,7 @@ func (s *Software) Tag(c *gin.Context) {
 		softwareUpdateError(c, http.StatusBadRequest, "invalid version")
 		return
 	}
-	releases, err := service.AllService.SoftwareReleaseService.ReleaseForVersion(c.Query("channel"), version)
+	releases, err := service.AllService.SoftwareReleaseService.ReleaseForVersion(c.Request.Context(), c.Query("channel"), version)
 	if err != nil {
 		softwareUpdateFailed(c, err)
 		return
@@ -211,7 +211,7 @@ func (s *Software) Tag(c *gin.Context) {
 		}
 		releases = filtered
 	}
-	view, err := service.SoftwareUpdateTagFor(releases)
+	view, err := service.SoftwareUpdateTagFor(c.Request.Context(), releases)
 	if err != nil {
 		softwareUpdateFailed(c, err)
 		return
@@ -244,7 +244,7 @@ func (s *Software) Tag(c *gin.Context) {
 // @Router /software/download/{channel}/{platform}/{name} [get]
 func (s *Software) Download(c *gin.Context) {
 	handle, err := service.AllService.SoftwareReleaseService.OpenReleaseAsset(
-		c.Param("channel"), c.Param("platform"), c.Param("name"),
+		c.Request.Context(), c.Param("channel"), c.Param("platform"), c.Param("name"),
 	)
 	if err != nil {
 		softwareUpdateFailed(c, err)
@@ -259,7 +259,7 @@ func (s *Software) Download(c *gin.Context) {
 	if handle.Contents != nil {
 		// A derived public asset (custom_.txt): the transformed bytes are
 		// served directly, never a redirect to the private stored object.
-		c.Header("Content-Disposition", softwareUpdateDisposition(handle.Name))
+		c.Header("Content-Disposition", artifactstore.ContentDispositionForKey(handle.Name))
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Data(http.StatusOK, "text/plain; charset=utf-8", handle.Contents)
 		return
@@ -274,58 +274,10 @@ func (s *Software) Download(c *gin.Context) {
 		softwareUpdateFailed(c, errors.New("release asset stream is not seekable"))
 		return
 	}
-	c.Header("Content-Type", softwareUpdateContentType(handle.Name))
-	c.Header("Content-Disposition", softwareUpdateDisposition(handle.Name))
+	c.Header("Content-Type", artifactstore.ContentTypeForKey(handle.Name))
+	c.Header("Content-Disposition", artifactstore.ContentDispositionForKey(handle.Name))
 	c.Header("X-Content-Type-Options", "nosniff")
 	http.ServeContent(c.Writer, c.Request, handle.Name, time.Time{}, seeker)
-}
-
-// softwareUpdateContentType is an allowlist: markup types such as text/html or
-// image/svg+xml are never echoed from an artifact extension.
-func softwareUpdateContentType(name string) string {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".txt":
-		return "text/plain; charset=utf-8"
-	case ".json":
-		return "application/json"
-	case ".png":
-		return "image/png"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".zip":
-		return "application/zip"
-	case ".gz":
-		return "application/gzip"
-	case ".deb":
-		return "application/vnd.debian.binary-package"
-	case ".rpm":
-		return "application/x-rpm"
-	case ".apk":
-		return "application/vnd.android.package-archive"
-	default:
-		return "application/octet-stream"
-	}
-}
-
-// softwareUpdateDisposition builds an attachment header from a sanitized
-// filename, so quotes, separators or control bytes in an artifact name cannot
-// inject another header parameter.
-func softwareUpdateDisposition(name string) string {
-	safe := make([]rune, 0, len(name))
-	for _, char := range name {
-		switch {
-		case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z',
-			char >= '0' && char <= '9', char == '.', char == '-', char == '_':
-			safe = append(safe, char)
-		default:
-			safe = append(safe, '_')
-		}
-	}
-	filename := strings.Trim(string(safe), ".")
-	if filename == "" {
-		filename = "download"
-	}
-	return `attachment; filename="` + filename + `"`
 }
 
 // renderSoftwareUpdatePage is the minimal HTML alternative. Only public assets

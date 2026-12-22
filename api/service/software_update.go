@@ -57,9 +57,9 @@ type SoftwareReleaseAssetHandle struct {
 // revoked or stale approval disappears on the very next call. With a platform
 // it is exactly that row; without one the highest active version across the
 // channel's platform rows is chosen for display.
-func (s *SoftwareReleaseService) LatestForChannel(channel, platform string) (*model.SoftwareRelease, error) {
+func (s *SoftwareReleaseService) LatestForChannel(ctx context.Context, channel, platform string) (*model.SoftwareRelease, error) {
 	if strings.TrimSpace(platform) != "" {
-		return s.ActiveFor(channel, platform)
+		return s.ActiveFor(ctx, channel, platform)
 	}
 	normalizedChannel, err := NormalizeSoftwareReleaseChannel(channel)
 	if err != nil {
@@ -72,8 +72,11 @@ func (s *SoftwareReleaseService) LatestForChannel(channel, platform string) (*mo
 	}
 	var best *model.SoftwareRelease
 	for i := range rows {
-		release, err := s.ActiveFor(normalizedChannel, rows[i].Platform)
+		release, err := s.ActiveFor(ctx, normalizedChannel, rows[i].Platform)
 		if err != nil {
+			if IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorUnavailable) {
+				return nil, err
+			}
 			continue // stale snapshots are not advertised
 		}
 		if best == nil {
@@ -96,7 +99,7 @@ func (s *SoftwareReleaseService) LatestForChannel(channel, platform string) (*mo
 // ReleaseForVersion returns every active row of the channel whose approval
 // snapshot version equals the validated version. Each row is revalidated
 // through ActiveFor; a row revoked or made stale in between is omitted.
-func (s *SoftwareReleaseService) ReleaseForVersion(channel, version string) ([]*model.SoftwareRelease, error) {
+func (s *SoftwareReleaseService) ReleaseForVersion(ctx context.Context, channel, version string) ([]*model.SoftwareRelease, error) {
 	normalizedChannel, err := NormalizeSoftwareReleaseChannel(channel)
 	if err != nil {
 		return nil, err
@@ -112,8 +115,11 @@ func (s *SoftwareReleaseService) ReleaseForVersion(channel, version string) ([]*
 	}
 	active := make([]*model.SoftwareRelease, 0, len(rows))
 	for i := range rows {
-		release, err := s.ActiveFor(normalizedChannel, rows[i].Platform)
+		release, err := s.ActiveFor(ctx, normalizedChannel, rows[i].Platform)
 		if err != nil {
+			if IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorUnavailable) {
+				return nil, err
+			}
 			continue
 		}
 		active = append(active, release)
@@ -126,7 +132,7 @@ func (s *SoftwareReleaseService) ReleaseForVersion(channel, version string) ([]*
 
 // SoftwareUpdateTagFor builds the public tag view from active rows of one
 // version. Private snapshot entries are listed without digest or URL.
-func SoftwareUpdateTagFor(releases []*model.SoftwareRelease) (*SoftwareUpdateTag, error) {
+func SoftwareUpdateTagFor(ctx context.Context, releases []*model.SoftwareRelease) (*SoftwareUpdateTag, error) {
 	if len(releases) == 0 || releases[0] == nil {
 		return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorNotFound, Err: errors.New("no active release for version")}
 	}
@@ -159,7 +165,7 @@ func SoftwareUpdateTagFor(releases []*model.SoftwareRelease) (*SoftwareUpdateTag
 			case strings.EqualFold(asset.Name, "custom_.txt"):
 				// The settings file always carries secrets, whatever the
 				// snapshot flag claims. Describe only the transformed view.
-				derived, err := publicCustomTxtAsset(release)
+				derived, err := publicCustomTxtAsset(ctx, release)
 				if err != nil {
 					if IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorUnavailable) {
 						return nil, err
@@ -214,11 +220,11 @@ func validateSoftwareUpdateAssetName(name string) error {
 // OpenReleaseAsset resolves the active release for (channel, platform) and
 // prepares exactly one approved asset. Private entries are never served. On a
 // remote backend it returns a short-lived signed URL instead of opening bytes.
-func (s *SoftwareReleaseService) OpenReleaseAsset(channel, platform, name string) (*SoftwareReleaseAssetHandle, error) {
+func (s *SoftwareReleaseService) OpenReleaseAsset(ctx context.Context, channel, platform, name string) (*SoftwareReleaseAssetHandle, error) {
 	if err := validateSoftwareUpdateAssetName(name); err != nil {
 		return nil, err
 	}
-	release, err := s.ActiveFor(channel, platform)
+	release, err := s.ActiveFor(ctx, channel, platform)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +247,7 @@ func (s *SoftwareReleaseService) OpenReleaseAsset(channel, platform, name string
 	// the client settings and secrets, whatever a stored snapshot claims, so it
 	// is only ever served through the public transform.
 	if strings.EqualFold(asset.Name, "custom_.txt") {
-		contents, err := publicCustomTxtAsset(release)
+		contents, err := publicCustomTxtAsset(ctx, release)
 		if err != nil {
 			return nil, err
 		}
@@ -267,14 +273,16 @@ func (s *SoftwareReleaseService) OpenReleaseAsset(channel, platform, name string
 		if ttl <= 0 {
 			ttl = config.DefaultSignedURLTTL
 		}
-		signed, err := store.SignedURL(context.Background(), key, ttl)
+		presignCtx, cancel := context.WithTimeout(ctx, softwareReleaseMarkerTimeout)
+		signed, err := store.SignedURL(presignCtx, key, ttl)
+		cancel()
 		if err != nil {
 			return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorUnavailable, Err: errors.New("signed download URL is unavailable")}
 		}
 		handle.SignedURL = signed
 		return handle, nil
 	}
-	reader, size, err := store.Open(context.Background(), key)
+	reader, size, err := store.Open(ctx, key)
 	if err != nil {
 		return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorUnavailable, Err: errors.New("release asset is unavailable in the artifact store")}
 	}
@@ -290,7 +298,7 @@ func (s *SoftwareReleaseService) OpenReleaseAsset(channel, platform, name string
 // and returns its public-transformed base64(JSON) content. The raw bytes and
 // digest are used only for the snapshot integrity check; neither is returned
 // or logged.
-func publicCustomTxtAsset(release *model.SoftwareRelease) ([]byte, error) {
+func publicCustomTxtAsset(ctx context.Context, release *model.SoftwareRelease) ([]byte, error) {
 	if release == nil {
 		return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorInvalid, Err: errors.New("release is required")}
 	}
@@ -313,7 +321,9 @@ func publicCustomTxtAsset(release *model.SoftwareRelease) ([]byte, error) {
 	if err != nil {
 		return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorUnavailable, Err: errors.New("artifact store is unavailable")}
 	}
-	reader, size, err := store.Open(context.Background(), artifactOutputPrefix(release.BuildId)+"/"+asset.Name)
+	readCtx, cancel := context.WithTimeout(ctx, softwareReleaseMarkerTimeout)
+	defer cancel()
+	reader, size, err := store.Open(readCtx, artifactOutputPrefix(release.BuildId)+"/"+asset.Name)
 	if err != nil {
 		return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorUnavailable, Err: errors.New("release asset is unavailable in the artifact store")}
 	}

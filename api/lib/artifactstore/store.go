@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -43,6 +44,55 @@ type Store interface {
 	// SignedURL returns a time-limited GET URL for key, or
 	// ErrSignedURLUnsupported when the backend cannot issue one.
 	SignedURL(ctx context.Context, key string, ttl time.Duration) (string, error)
+}
+
+// ContentTypeForKey is the allowlisted media type for a stored object name:
+// markup types such as text/html or image/svg+xml are never echoed from an
+// artifact extension.
+func ContentTypeForKey(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".txt":
+		return "text/plain; charset=utf-8"
+	case ".json":
+		return "application/json"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".zip":
+		return "application/zip"
+	case ".gz":
+		return "application/gzip"
+	case ".deb":
+		return "application/vnd.debian.binary-package"
+	case ".rpm":
+		return "application/x-rpm"
+	case ".apk":
+		return "application/vnd.android.package-archive"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+// ContentDispositionForKey builds an attachment header from a sanitized
+// filename, so quotes, separators or control bytes in an artifact name cannot
+// inject another header parameter.
+func ContentDispositionForKey(name string) string {
+	safe := make([]rune, 0, len(name))
+	for _, char := range name {
+		switch {
+		case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z',
+			char >= '0' && char <= '9', char == '.', char == '-', char == '_':
+			safe = append(safe, char)
+		default:
+			safe = append(safe, '_')
+		}
+	}
+	filename := strings.Trim(string(safe), ".")
+	if filename == "" {
+		filename = "download"
+	}
+	return `attachment; filename="` + filename + `"`
 }
 
 // ErrSignedURLUnsupported is returned by backends without presigning support.

@@ -136,8 +136,8 @@ func TestSoftwareReleaseAdminLifecycleIsRedacted(t *testing.T) {
 		t.Fatalf("approve response JSON: %v", err)
 	}
 	if approvalEnvelope.Code != 0 || approvalEnvelope.Data.Release.BuildId != build.Id ||
-		approvalEnvelope.Data.Release.Channel != "ChannelStable0001" ||
-		approvalEnvelope.Data.Release.UpdateUrl != "/api/software/releases/latest?channel=ChannelStable0001" ||
+		approvalEnvelope.Data.Release.Channel != "channelstable0001" ||
+		approvalEnvelope.Data.Release.UpdateUrl != "/api/software/releases/latest?channel=channelstable0001" ||
 		approvalEnvelope.Data.Release.State != model.SoftwareReleaseStateActive {
 		t.Fatalf("approve response = %s", approve.Body.String())
 	}
@@ -158,7 +158,7 @@ func TestSoftwareReleaseAdminLifecycleIsRedacted(t *testing.T) {
 
 	list := httptest.NewRecorder()
 	router.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/api/admin/custom_build/releases", nil))
-	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), `"channel":"ChannelStable0001"`) {
+	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), `"channel":"channelstable0001"`) {
 		t.Fatalf("list HTTP status = %d, body=%s", list.Code, list.Body.String())
 	}
 	for _, forbidden := range []string{"router-secret", "custom_json", "download_key", "rdgen-data"} {

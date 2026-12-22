@@ -93,7 +93,7 @@ const (
 const (
 	DefaultStorageLocalRoot = "/rdgen-data"
 	DefaultSignedURLTTL     = time.Hour
-	MaxSignedURLTTL         = 7 * 24 * time.Hour
+	MaxSignedURLTTL         = artifactstore.MaxSignedURLTTL
 )
 
 // Storage configures where client-build artifacts and update payloads live.
@@ -149,7 +149,10 @@ func redactStorageSecret(secret string) string {
 // Resolve reads the storage settings from v, applies the documented defaults
 // and validates the effective backend. An explicit type wins; an empty type
 // selects s3 when a bucket is configured and local otherwise. Invalid values
-// are returned as errors, never silently replaced by defaults.
+// are returned as errors, never silently replaced by defaults. This validates
+// configuration syntax only (endpoint/public-endpoint URL shape, prefix, TTL):
+// reachability, credentials and bucket access are first-use concerns owned by
+// the artifact store.
 func (s *Storage) Resolve(v *viper.Viper) error {
 	if v == nil {
 		return fmt.Errorf("storage: no configuration source")
@@ -190,6 +193,14 @@ func (s *Storage) Resolve(v *viper.Viper) error {
 		}
 		if s.S3.Endpoint == "" {
 			return fmt.Errorf("storage.s3.endpoint is required when storage.type is %q", StorageTypeS3)
+		}
+		if _, err := artifactstore.NormalizeEndpoint(s.S3.Endpoint, s.S3.Secure); err != nil {
+			return fmt.Errorf("storage.s3.endpoint: %w", err)
+		}
+		if s.S3.PublicEndpoint != "" {
+			if _, err := artifactstore.NormalizeEndpoint(s.S3.PublicEndpoint, s.S3.Secure); err != nil {
+				return fmt.Errorf("storage.s3.public-endpoint: %w", err)
+			}
 		}
 		if (s.S3.AccessKey == "") != (s.S3.SecretKey == "") {
 			return fmt.Errorf("storage.s3.access-key and storage.s3.secret-key must be set together")

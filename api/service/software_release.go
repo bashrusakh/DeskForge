@@ -101,22 +101,30 @@ const (
 	// the unique (channel, platform) insert; the loser retries against the row
 	// the winner committed.
 	softwareReleaseApproveAttempts = 3
+	// softwareReleaseMarkerTimeout bounds one marker read or presign call.
+	softwareReleaseMarkerTimeout = 10 * time.Second
+	// softwareReleaseApprovalTimeout bounds the artifact-store work of one
+	// approval.
+	softwareReleaseApprovalTimeout = 5 * time.Minute
 )
 
-// softwareReleaseChannelPattern is the opaque capability vocabulary: a
-// mixed-case token long enough that an operator name or channel label cannot be
-// guessed. It is deliberately not a human-readable channel name.
-var softwareReleaseChannelPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
+// softwareReleaseChannelPattern is the canonical opaque capability
+// vocabulary: a lowercase token long enough that an operator name or channel
+// label cannot be guessed. It is deliberately not a human-readable channel
+// name.
+var softwareReleaseChannelPattern = regexp.MustCompile(`^[a-z0-9_-]{16,64}$`)
 
 // softwareReleaseChannelAlphabet excludes characters that would need escaping
-// in a query string or path segment.
-const softwareReleaseChannelAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+// in a query string or path segment. With 36 symbols over 32 characters a key
+// carries about 165 bits, above the 150-bit floor.
+const softwareReleaseChannelAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 // NormalizeSoftwareReleaseChannel validates the opaque update-channel
-// capability. Only surrounding whitespace is normalized: the key is a bearer
-// capability, so its case is significant and must be preserved.
+// capability and canonicalizes it to lowercase. Channel identity is
+// case-insensitive: MySQL's default collation compares case-insensitively, so
+// storing one canonical form keeps every engine consistent.
 func NormalizeSoftwareReleaseChannel(value string) (string, error) {
-	channel := strings.TrimSpace(value)
+	channel := strings.ToLower(strings.TrimSpace(value))
 	if !softwareReleaseChannelPattern.MatchString(channel) {
 		return "", &SoftwareReleaseError{
 			Kind: SoftwareReleaseErrorInvalid,
@@ -253,6 +261,10 @@ func (s *SoftwareReleaseService) Approve(buildID uint, channel string, operator 
 	if operator == nil || operator.Id == 0 {
 		return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorInvalid, Err: errors.New("operator is required")}
 	}
+	// Approval runs outside an HTTP context but its store work is still
+	// bounded; the lifecycle operations themselves are short DB transactions.
+	storeCtx, cancel := context.WithTimeout(context.Background(), softwareReleaseApprovalTimeout)
+	defer cancel()
 
 	var build model.CustomBuild
 	if err := DB.First(&build, buildID).Error; err != nil {
@@ -269,12 +281,12 @@ func (s *SoftwareReleaseService) Approve(buildID uint, channel string, operator 
 		// The completed-output check also reads the artifact store. Probe the
 		// committed marker so an operational store failure keeps its distinct
 		// 503 classification instead of becoming a channel conflict.
-		if _, probeErr := requireCommittedSoftwareReleaseMarker(&build); errors.Is(probeErr, errSoftwareReleaseStoreUnavailable) {
+		if _, probeErr := requireCommittedSoftwareReleaseMarker(storeCtx, &build); errors.Is(probeErr, errSoftwareReleaseStoreUnavailable) {
 			kind = SoftwareReleaseErrorUnavailable
 		}
 		return nil, &SoftwareReleaseError{Kind: kind, Err: fmt.Errorf("custom build %d is not a completed published output: %w", buildID, err)}
 	}
-	if _, err := requireCommittedSoftwareReleaseMarker(&build); err != nil {
+	if _, err := requireCommittedSoftwareReleaseMarker(storeCtx, &build); err != nil {
 		kind := SoftwareReleaseErrorConflict
 		if errors.Is(err, errSoftwareReleaseStoreUnavailable) {
 			kind = SoftwareReleaseErrorUnavailable
@@ -285,7 +297,7 @@ func (s *SoftwareReleaseService) Approve(buildID uint, channel string, operator 
 	if err != nil {
 		return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorConflict, Err: fmt.Errorf("custom build %d settings are not releasable: %w", buildID, err)}
 	}
-	assets, err := snapshotSoftwareReleaseAssets(&build)
+	assets, err := snapshotSoftwareReleaseAssets(storeCtx, &build)
 	if err != nil {
 		return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorConflict, Err: fmt.Errorf("custom build %d output assets are not releasable: %w", buildID, err)}
 	}
@@ -606,15 +618,6 @@ func (s *SoftwareReleaseService) Revoke(channel, platform string, operator *mode
 	return view, nil
 }
 
-// RevokeForBuild revokes every active release of buildID in its own
-// transaction. CustomBuildService.Delete calls the transaction-scoped form
-// instead so a build row and its advertisement cannot diverge.
-func (s *SoftwareReleaseService) RevokeForBuild(buildID uint) error {
-	return DB.Transaction(func(tx *gorm.DB) error {
-		return revokeSoftwareReleasesForBuild(tx, buildID)
-	})
-}
-
 // revokeSoftwareReleasesForBuild revokes active releases of buildID inside the
 // caller's transaction. It is a no-op when the build was never approved, so
 // ordinary build deletion keeps its existing behavior.
@@ -658,7 +661,7 @@ func revokeSoftwareReleasesForBuild(tx *gorm.DB, buildID uint) error {
 // It is the cheap public-API gate: it revalidates the approval snapshot against
 // the build row and the committed publication marker but never hashes artifact
 // bytes.
-func (s *SoftwareReleaseService) ActiveFor(channel, platform string) (*model.SoftwareRelease, error) {
+func (s *SoftwareReleaseService) ActiveFor(ctx context.Context, channel, platform string) (*model.SoftwareRelease, error) {
 	normalizedChannel, err := NormalizeSoftwareReleaseChannel(channel)
 	if err != nil {
 		return nil, err
@@ -699,9 +702,13 @@ func (s *SoftwareReleaseService) ActiveFor(channel, platform string) (*model.Sof
 	if fingerprint != release.SettingsFingerprint {
 		return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorInvalid, Err: errors.New("active release settings changed")}
 	}
-	marker, err := requireCommittedSoftwareReleaseMarker(&build)
+	marker, err := requireCommittedSoftwareReleaseMarker(ctx, &build)
 	if err != nil {
-		return nil, &SoftwareReleaseError{Kind: SoftwareReleaseErrorInvalid, Err: err}
+		kind := SoftwareReleaseErrorInvalid
+		if errors.Is(err, errSoftwareReleaseStoreUnavailable) {
+			kind = SoftwareReleaseErrorUnavailable
+		}
+		return nil, &SoftwareReleaseError{Kind: kind, Err: err}
 	}
 	assets, err := model.DecodeSoftwareReleaseAssets(string(release.AssetsJSON))
 	if err != nil {
@@ -731,7 +738,7 @@ func softwareReleaseAssetsMatchMarker(markerFiles []OutputFile, assets []model.S
 // requireCommittedSoftwareReleaseMarker proves the artifact store holds the
 // commit marker for this build and that its digest is the row's published
 // digest. It reads one small marker object and never streams output files.
-func requireCommittedSoftwareReleaseMarker(build *model.CustomBuild) (*publishedOutputMarker, error) {
+func requireCommittedSoftwareReleaseMarker(ctx context.Context, build *model.CustomBuild) (*publishedOutputMarker, error) {
 	if build == nil {
 		return nil, errors.New("build record is required")
 	}
@@ -742,7 +749,9 @@ func requireCommittedSoftwareReleaseMarker(build *model.CustomBuild) (*published
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errSoftwareReleaseStoreUnavailable, err)
 	}
-	marker, found, err := readPublishedOutputMarker(context.Background(), store, build)
+	markerCtx, cancel := context.WithTimeout(ctx, softwareReleaseMarkerTimeout)
+	defer cancel()
+	marker, found, err := readPublishedOutputMarker(markerCtx, store, build)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errSoftwareReleaseStoreUnavailable, err)
 	}
@@ -758,12 +767,12 @@ func requireCommittedSoftwareReleaseMarker(build *model.CustomBuild) (*published
 // snapshotSoftwareReleaseAssets records the canonical output file set at
 // approval. Private entries come from the validated producer manifest and the
 // known secret-bearing custom_.txt name.
-func snapshotSoftwareReleaseAssets(build *model.CustomBuild) ([]model.SoftwareReleaseAsset, error) {
+func snapshotSoftwareReleaseAssets(ctx context.Context, build *model.CustomBuild) ([]model.SoftwareReleaseAsset, error) {
 	source, err := OutputSourceForBuild(build)
 	if err != nil {
 		return nil, err
 	}
-	files, err := source.Files(context.Background())
+	files, err := source.Files(ctx)
 	if err != nil {
 		return nil, err
 	}

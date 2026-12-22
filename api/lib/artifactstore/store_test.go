@@ -163,6 +163,12 @@ func TestS3PresignURL(t *testing.T) {
 			if parsed.Query().Get("X-Amz-Signature") == "" {
 				t.Fatal("presigned URL has no signature")
 			}
+			if got := parsed.Query().Get("response-content-type"); got != "application/zip" {
+				t.Fatalf("response-content-type = %q, want application/zip", got)
+			}
+			if got := parsed.Query().Get("response-content-disposition"); got != `attachment; filename="client.zip"` {
+				t.Fatalf("response-content-disposition = %q", got)
+			}
 		})
 	}
 }

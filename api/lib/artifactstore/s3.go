@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -29,8 +30,8 @@ const metadataSHA256Key = "sha256"
 // maxDeleteBatch is the S3 DeleteObjects per-request limit.
 const maxDeleteBatch = 1000
 
-// maxSignedURLTTL is the S3 SigV4 presign limit.
-const maxSignedURLTTL = 7 * 24 * time.Hour
+// MaxSignedURLTTL is the S3 SigV4 presign limit, shared with config validation.
+const MaxSignedURLTTL = 7 * 24 * time.Hour
 
 // S3Config configures an S3-compatible backend. AccessKey/SecretKey are
 // optional: when both are empty the default AWS credential chain is used.
@@ -83,7 +84,7 @@ func NewS3(ctx context.Context, cfg S3Config) (*S3, error) {
 	if bucket == "" {
 		return nil, errors.New("artifactstore: s3 bucket is required")
 	}
-	endpoint, err := normalizeEndpoint(cfg.Endpoint, cfg.Secure)
+	endpoint, err := NormalizeEndpoint(cfg.Endpoint, cfg.Secure)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +126,7 @@ func NewS3(ctx context.Context, cfg S3Config) (*S3, error) {
 			}
 			public = scheme + "://" + public
 		}
-		publicEndpoint, err := normalizeEndpoint(public, cfg.Secure)
+		publicEndpoint, err := NormalizeEndpoint(public, cfg.Secure)
 		if err != nil {
 			return nil, fmt.Errorf("artifactstore: s3 public endpoint: %w", err)
 		}
@@ -144,9 +145,10 @@ func NewS3(ctx context.Context, cfg S3Config) (*S3, error) {
 	}, nil
 }
 
-// normalizeEndpoint accepts host[:port] or a full URL. An explicit scheme
-// wins; otherwise secure selects https and its absence http.
-func normalizeEndpoint(endpoint string, secure bool) (string, error) {
+// NormalizeEndpoint accepts host[:port] or a full URL. An explicit scheme
+// wins; otherwise secure selects https and its absence http. Config validation
+// uses it to reject unusable endpoint syntax at startup.
+func NormalizeEndpoint(endpoint string, secure bool) (string, error) {
 	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
 		return "", errors.New("artifactstore: s3 endpoint is required")
@@ -386,12 +388,15 @@ func (s *S3) SignedURL(ctx context.Context, key string, ttl time.Duration) (stri
 	if err := validateKey(key); err != nil {
 		return "", err
 	}
-	if ttl <= 0 || ttl > maxSignedURLTTL {
-		return "", fmt.Errorf("artifactstore: signed URL ttl must be greater than 0 and at most %s", maxSignedURLTTL)
+	if ttl <= 0 || ttl > MaxSignedURLTTL {
+		return "", fmt.Errorf("artifactstore: signed URL ttl must be greater than 0 and at most %s", MaxSignedURLTTL)
 	}
+	name := path.Base(key)
 	request, err := s.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(s.objectKey(key)),
+		Bucket:                     aws.String(s.bucket),
+		Key:                        aws.String(s.objectKey(key)),
+		ResponseContentDisposition: aws.String(ContentDispositionForKey(name)),
+		ResponseContentType:        aws.String(ContentTypeForKey(name)),
 	}, func(o *s3.PresignOptions) {
 		o.Expires = ttl
 	})

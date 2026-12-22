@@ -128,7 +128,9 @@ func (is *CustomBuildService) Delete(u *model.CustomBuild) error {
 	} else if !os.IsNotExist(err) {
 		return &CustomBuildCleanupPending{Directory: dir, Cause: fmt.Errorf("verify cleanup: %w", err)}
 	}
-	if err := removeBuildArtifactStoreData(context.Background(), id); err != nil {
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), buildOutputStoreCleanupTimeout)
+	defer cancel()
+	if err := removeBuildArtifactStoreData(cleanupCtx, id); err != nil {
 		return &CustomBuildCleanupPending{Directory: dir, Cause: err}
 	}
 	if err := removeBuildOutputDeletionTombstoneIfPresent(tombstone); err != nil {
@@ -822,7 +824,9 @@ func (is *CustomBuildService) RecordPublishedOutput(buildID uint, expectedRunID,
 	// The store marker is the commit point: it is written only after every
 	// canonical file is durably stored and verified. The guarded DB update
 	// below remains last.
-	if err := publishPublishedOutput(context.Background(), &publicationBuild, digest, outputFiles, manifestJSON); err != nil {
+	publicationCtx, cancel := context.WithTimeout(context.Background(), softwareReleasePublicationTimeout)
+	defer cancel()
+	if err := publishPublishedOutput(publicationCtx, &publicationBuild, digest, outputFiles, manifestJSON); err != nil {
 		return &BuildProgressPersistenceError{BuildID: buildID, Cause: err}
 	}
 

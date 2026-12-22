@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -265,6 +266,10 @@ func (l *Local) Put(ctx context.Context, key string, r io.Reader, size int64) (s
 		cleanup()
 		return "", fmt.Errorf("artifactstore: write %q: declared size %d, read %d", key, size, written)
 	}
+	if err := syncFile(tmp); err != nil {
+		cleanup()
+		return "", fmt.Errorf("artifactstore: sync %q: %w", key, err)
+	}
 	if err := tmp.Close(); err != nil {
 		cleanup()
 		return "", fmt.Errorf("artifactstore: close %q: %w", key, err)
@@ -273,7 +278,33 @@ func (l *Local) Put(ctx context.Context, key string, r io.Reader, size int64) (s
 		cleanup()
 		return "", fmt.Errorf("artifactstore: publish %q: %w", key, err)
 	}
+	if err := syncDir(parent); err != nil {
+		return "", fmt.Errorf("artifactstore: sync directory for %q: %w", key, err)
+	}
 	return hashed.Sum(), nil
+}
+
+// syncFile and syncDir are seams for the durability regression test.
+var (
+	syncFile = func(file *os.File) error { return file.Sync() }
+	syncDir  = syncDirectory
+)
+
+// syncDirectory flushes a directory entry update after the atomic rename.
+// Directory fsync is best-effort where the platform does not support it.
+func syncDirectory(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	if err := dir.Sync(); err != nil {
+		if runtime.GOOS == "windows" {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // Open returns a regular-file reader for key and the file size.

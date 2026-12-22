@@ -69,7 +69,9 @@ func ApiInit(g *gin.Engine) {
 		// capability; only administrator-approved releases are resolvable.
 		frg.POST("/software/version/latest", sw.LatestVersion)
 		frg.GET("/software/releases/latest", sw.LatestRelease)
-		frg.GET("/software/releases/tag/:version", sw.Tag)
+		// The tag view performs marker and custom_.txt store reads, so it
+		// carries the sensitive class on top of the public group budget.
+		frg.GET("/software/releases/tag/:version", middleware.RateLimit(utils.RateClassSensitive), sw.Tag)
 		// Downloads reach the artifact store, so they also carry the
 		// sensitive class on top of the public group budget.
 		frg.GET("/software/download/:channel/:platform/:name", middleware.RateLimit(utils.RateClassSensitive), sw.Download)

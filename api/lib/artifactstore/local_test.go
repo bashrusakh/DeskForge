@@ -135,6 +135,31 @@ func TestLocalPutRejectsInvalidKey(t *testing.T) {
 	}
 }
 
+func TestLocalPutSyncsFileAndDirectory(t *testing.T) {
+	store, err := NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousFile, previousDir := syncFile, syncDir
+	t.Cleanup(func() { syncFile, syncDir = previousFile, previousDir })
+	var events []string
+	syncFile = func(file *os.File) error {
+		events = append(events, "file")
+		return file.Sync()
+	}
+	syncDir = func(path string) error {
+		events = append(events, "dir:"+filepath.Base(path))
+		return nil
+	}
+	if _, err := store.Put(context.Background(), "builds/42/client.zip", strings.NewReader("x"), 1); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	want := []string{"file", "dir:42"}
+	if !slices.Equal(events, want) {
+		t.Fatalf("sync order = %v, want %v (file before rename, directory after)", events, want)
+	}
+}
+
 func TestLocalListPrefixBoundary(t *testing.T) {
 	ctx := context.Background()
 	store, err := NewLocal(t.TempDir())

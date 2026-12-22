@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -695,6 +696,104 @@ func TestValidatePublishedOutputProofRejectsMarkerOutsideProducerManifest(t *tes
 
 	if _, err := ValidatePublishedOutputProof(build); err == nil {
 		t.Fatal("ValidatePublishedOutputProof accepted a marker outside the producer manifest")
+	}
+}
+
+func TestArtifactStoreSharesOutputRoot(t *testing.T) {
+	previousConfig := global.Config
+	previousDir := BuildOutputDir
+	t.Cleanup(func() {
+		global.Config = previousConfig
+		BuildOutputDir = previousDir
+	})
+	root := t.TempDir()
+	global.Config.Storage = config.Storage{
+		Type:  config.StorageTypeLocal,
+		Local: config.StorageLocal{Root: root},
+	}
+	BuildOutputDir = func(uint) string { return filepath.Join(root, "output", "1") }
+	if !artifactStoreSharesOutputRoot() {
+		t.Fatal("equal store and output roots were not detected")
+	}
+	other := t.TempDir()
+	BuildOutputDir = func(uint) string { return filepath.Join(other, "output", "1") }
+	if artifactStoreSharesOutputRoot() {
+		t.Fatal("different store and output roots were treated as equal")
+	}
+}
+
+func TestS3ArtifactStoreDoesNotSerializeConstruction(t *testing.T) {
+	previousConstructor := newS3ArtifactStore
+	t.Cleanup(func() { newS3ArtifactStore = previousConstructor })
+	reset := func() {
+		s3ArtifactStoreCache.Lock()
+		s3ArtifactStoreCache.config = artifactstore.S3Config{}
+		s3ArtifactStoreCache.store = nil
+		s3ArtifactStoreCache.set = false
+		s3ArtifactStoreCache.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
+
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var calls int32
+	newS3ArtifactStore = func(context.Context, artifactstore.S3Config) (artifactstore.Store, error) {
+		atomic.AddInt32(&calls, 1)
+		entered <- struct{}{}
+		<-release
+		return nil, nil
+	}
+	cfg := artifactstore.S3Config{Endpoint: "http://minio:9000", Bucket: "artifacts"}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = s3ArtifactStore(context.Background(), cfg)
+	}()
+	<-entered
+	go func() {
+		defer wg.Done()
+		_, _ = s3ArtifactStore(context.Background(), cfg)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("second construction serialized behind the slow first constructor")
+	}
+	close(release)
+	wg.Wait()
+	if got := atomic.LoadInt32(&calls); got != 2 {
+		t.Fatalf("constructor calls = %d, want 2 concurrent calls", got)
+	}
+}
+
+type blockingOpenStore struct {
+	artifactstore.Store
+}
+
+func (s blockingOpenStore) Open(ctx context.Context, _ string) (io.ReadCloser, int64, error) {
+	<-ctx.Done()
+	return nil, 0, ctx.Err()
+}
+
+func TestActiveForHonorsCanceledContext(t *testing.T) {
+	newSoftwareReleaseTestDB(t)
+	build := newSoftwareReleaseCandidate(t, "", 0)
+	approveRelease(t, build.Id, "capabilitycancel01", false)
+	previous := ArtifactStoreFor
+	ArtifactStoreFor = func() (artifactstore.Store, error) { return blockingOpenStore{}, nil }
+	t.Cleanup(func() { ArtifactStoreFor = previous })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	if _, err := (&SoftwareReleaseService{}).ActiveFor(ctx, "capabilitycancel01", "windows"); err == nil {
+		t.Fatal("ActiveFor() error = nil for a canceled context")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("ActiveFor took %v after cancellation", elapsed)
 	}
 }
 

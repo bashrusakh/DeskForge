@@ -76,11 +76,38 @@ func TestSoftwareUpdateChannelCapability(t *testing.T) {
 
 	chosen := "AdminChosenKey_0123"
 	third := approveRelease(t, newSoftwareReleaseCandidate(t, "", 0).Id, chosen, false)
-	if third.Release.Channel != chosen {
-		t.Fatalf("chosen channel = %q, want %q preserved verbatim", third.Release.Channel, chosen)
+	if third.Release.Channel != strings.ToLower(chosen) {
+		t.Fatalf("chosen channel = %q, want canonical %q", third.Release.Channel, strings.ToLower(chosen))
 	}
 	if _, err := svc.Approve(newSoftwareReleaseCandidate(t, "", 0).Id, "stable", softwareReleaseOperator(), false); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorInvalid) {
 		t.Fatalf("Approve(guessable name) error = %v, want typed invalid", err)
+	}
+}
+
+// TestSoftwareUpdateChannelIsCaseInsensitive pins the canonical lowercase
+// identity shared by every engine, including MySQL's case-insensitive collation.
+func TestSoftwareUpdateChannelIsCaseInsensitive(t *testing.T) {
+	newSoftwareReleaseTestDB(t)
+	svc := &SoftwareReleaseService{}
+	build := newSoftwareUpdateCandidate(t, "windows", "1.2.3")
+	mixed := "CapabilityChannelCaseVariant01"
+	approval := approveRelease(t, build.Id, mixed, false)
+	canonical := strings.ToLower(mixed)
+	if approval.Release.Channel != canonical {
+		t.Fatalf("approved channel = %q, want %q", approval.Release.Channel, canonical)
+	}
+	var stored model.SoftwareRelease
+	if err := DB.First(&stored, approval.Release.Id).Error; err != nil {
+		t.Fatalf("read release: %v", err)
+	}
+	if stored.Channel != canonical {
+		t.Fatalf("stored channel = %q, want %q", stored.Channel, canonical)
+	}
+	for _, variant := range []string{mixed, strings.ToUpper(mixed), canonical} {
+		active, err := svc.ActiveFor(context.Background(), variant, "windows")
+		if err != nil || active.Id != approval.Release.Id {
+			t.Fatalf("ActiveFor(%q) = %#v, %v; want the one canonical release", variant, active, err)
+		}
 	}
 }
 
@@ -95,25 +122,25 @@ func TestSoftwareUpdateLatestForChannel(t *testing.T) {
 
 	windows := newSoftwareUpdateCandidate(t, "windows", "1.2.3")
 	approveRelease(t, windows.Id, channel, false)
-	latest, err := svc.LatestForChannel(channel, "")
+	latest, err := svc.LatestForChannel(context.Background(), channel, "")
 	if err != nil || latest.Platform != "windows" || latest.Version != "1.2.3" {
 		t.Fatalf("LatestForChannel(single) = %#v, %v", latest, err)
 	}
 
 	linux := newSoftwareUpdateCandidate(t, "linux", "1.5.0")
 	approveRelease(t, linux.Id, channel, false)
-	latest, err = svc.LatestForChannel(channel, "")
+	latest, err = svc.LatestForChannel(context.Background(), channel, "")
 	if err != nil || latest.Platform != "linux" || latest.Version != "1.5.0" {
 		t.Fatalf("LatestForChannel(display) = %#v, %v; want the highest version", latest, err)
 	}
-	latest, err = svc.LatestForChannel(channel, "windows")
+	latest, err = svc.LatestForChannel(context.Background(), channel, "windows")
 	if err != nil || latest.Platform != "windows" || latest.Version != "1.2.3" {
 		t.Fatalf("LatestForChannel(windows) = %#v, %v", latest, err)
 	}
 
 	isolated := newSoftwareUpdateCandidate(t, "windows", "9.0.0")
 	approveRelease(t, isolated.Id, other, false)
-	latest, err = svc.LatestForChannel(channel, "")
+	latest, err = svc.LatestForChannel(context.Background(), channel, "")
 	if err != nil || latest.Version != "1.5.0" {
 		t.Fatalf("LatestForChannel(channel) = %#v, %v; another channel leaked", latest, err)
 	}
@@ -121,14 +148,14 @@ func TestSoftwareUpdateLatestForChannel(t *testing.T) {
 	if _, err := svc.Revoke(channel, "linux", softwareReleaseOperator(), "retired"); err != nil {
 		t.Fatalf("Revoke(linux) error = %v", err)
 	}
-	latest, err = svc.LatestForChannel(channel, "")
+	latest, err = svc.LatestForChannel(context.Background(), channel, "")
 	if err != nil || latest.Platform != "windows" {
 		t.Fatalf("LatestForChannel after revoke = %#v, %v; want the remaining platform", latest, err)
 	}
 	if _, err := svc.Revoke(channel, "windows", softwareReleaseOperator(), "retired"); err != nil {
 		t.Fatalf("Revoke(windows) error = %v", err)
 	}
-	if _, err := svc.LatestForChannel(channel, ""); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
+	if _, err := svc.LatestForChannel(context.Background(), channel, ""); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
 		t.Fatalf("LatestForChannel after revoking all = %v, want typed not-found", err)
 	}
 }
@@ -146,11 +173,11 @@ func TestSoftwareUpdateReleaseForVersionAndTag(t *testing.T) {
 	linux := newSoftwareUpdateCandidate(t, "linux", "1.2.3")
 	approveRelease(t, linux.Id, channel, false)
 
-	releases, err := svc.ReleaseForVersion(channel, "1.2.3")
+	releases, err := svc.ReleaseForVersion(context.Background(), channel, "1.2.3")
 	if err != nil || len(releases) != 2 {
 		t.Fatalf("ReleaseForVersion(1.2.3) = %d rows, %v; want 2", len(releases), err)
 	}
-	view, err := SoftwareUpdateTagFor(releases)
+	view, err := SoftwareUpdateTagFor(context.Background(), releases)
 	if err != nil {
 		t.Fatalf("SoftwareUpdateTagFor() error = %v", err)
 	}
@@ -191,11 +218,11 @@ func TestSoftwareUpdateReleaseForVersionAndTag(t *testing.T) {
 	// exact: 1.2.3 now has only the windows row.
 	linuxUpdate := newSoftwareUpdateCandidate(t, "linux", "2.0.0")
 	approveRelease(t, linuxUpdate.Id, channel, true)
-	releases, err = svc.ReleaseForVersion(channel, "1.2.3")
+	releases, err = svc.ReleaseForVersion(context.Background(), channel, "1.2.3")
 	if err != nil || len(releases) != 1 || releases[0].Platform != "windows" {
 		t.Fatalf("ReleaseForVersion(1.2.3) after replacement = %#v, %v; want only windows", releases, err)
 	}
-	releases, err = svc.ReleaseForVersion(channel, "2.0.0")
+	releases, err = svc.ReleaseForVersion(context.Background(), channel, "2.0.0")
 	if err != nil || len(releases) != 1 || releases[0].Platform != "linux" {
 		t.Fatalf("ReleaseForVersion(2.0.0) = %#v, %v; want the linux row", releases, err)
 	}
@@ -203,13 +230,13 @@ func TestSoftwareUpdateReleaseForVersionAndTag(t *testing.T) {
 	if _, err := svc.Revoke(channel, "windows", softwareReleaseOperator(), "retired"); err != nil {
 		t.Fatalf("Revoke(windows) error = %v", err)
 	}
-	if _, err := svc.ReleaseForVersion(channel, "1.2.3"); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
+	if _, err := svc.ReleaseForVersion(context.Background(), channel, "1.2.3"); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
 		t.Fatalf("ReleaseForVersion after revoke error = %v, want typed not-found", err)
 	}
-	if _, err := svc.ReleaseForVersion(channel, "not-a-version"); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorInvalid) {
+	if _, err := svc.ReleaseForVersion(context.Background(), channel, "not-a-version"); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorInvalid) {
 		t.Fatalf("ReleaseForVersion(malformed) error = %v, want typed invalid", err)
 	}
-	if _, err := svc.ReleaseForVersion(channel, "9.9.9"); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
+	if _, err := svc.ReleaseForVersion(context.Background(), channel, "9.9.9"); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
 		t.Fatalf("ReleaseForVersion(unknown) error = %v, want typed not-found", err)
 	}
 }
@@ -235,7 +262,7 @@ func TestSoftwareUpdateOpenReleaseAsset(t *testing.T) {
 	build := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.3", "", 0, updatePrivateCustomTxt())
 	approveRelease(t, build.Id, channel, false)
 
-	handle, err := svc.OpenReleaseAsset(channel, "windows", "rustqs.exe")
+	handle, err := svc.OpenReleaseAsset(context.Background(), channel, "windows", "rustqs.exe")
 	if err != nil {
 		t.Fatalf("OpenReleaseAsset(rustqs.exe) error = %v", err)
 	}
@@ -246,7 +273,7 @@ func TestSoftwareUpdateOpenReleaseAsset(t *testing.T) {
 	}
 
 	for _, name := range []string{"missing.exe", "../rustqs.exe", "..", "state/1/published.json"} {
-		if _, err := svc.OpenReleaseAsset(channel, "windows", name); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
+		if _, err := svc.OpenReleaseAsset(context.Background(), channel, "windows", name); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorNotFound) {
 			t.Fatalf("OpenReleaseAsset(%q) error = %v, want typed not-found", name, err)
 		}
 	}
@@ -255,7 +282,7 @@ func TestSoftwareUpdateOpenReleaseAsset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("public custom_.txt: %v", err)
 	}
-	derived, err := svc.OpenReleaseAsset(channel, "windows", "custom_.txt")
+	derived, err := svc.OpenReleaseAsset(context.Background(), channel, "windows", "custom_.txt")
 	if err != nil {
 		t.Fatalf("OpenReleaseAsset(custom_.txt) error = %v", err)
 	}
@@ -281,11 +308,11 @@ func TestSoftwareUpdateOpenReleaseAsset(t *testing.T) {
 	ArtifactStoreIsRemote = func() bool { return true }
 	t.Cleanup(func() { ArtifactStoreFor, ArtifactStoreIsRemote = previousStore, previousRemote })
 
-	remote, err := svc.OpenReleaseAsset(channel, "windows", "rustqs.exe")
+	remote, err := svc.OpenReleaseAsset(context.Background(), channel, "windows", "rustqs.exe")
 	if err != nil || remote.SignedURL != signed || remote.Reader != nil {
 		t.Fatalf("OpenReleaseAsset(remote) = %#v, %v; want only the signed URL", remote, err)
 	}
-	remoteCustom, err := svc.OpenReleaseAsset(channel, "windows", "custom_.txt")
+	remoteCustom, err := svc.OpenReleaseAsset(context.Background(), channel, "windows", "custom_.txt")
 	if err != nil || remoteCustom.Contents == nil || remoteCustom.SignedURL != "" {
 		t.Fatalf("OpenReleaseAsset(remote custom_.txt) = %#v, %v; want a proxy, not a signed URL", remoteCustom, err)
 	}
@@ -296,7 +323,7 @@ func TestSoftwareUpdateOpenReleaseAsset(t *testing.T) {
 	ArtifactStoreFor = func() (artifactstore.Store, error) {
 		return fakeSignedStore{Store: store, err: errors.New("presign failed for " + signed)}, nil
 	}
-	_, err = svc.OpenReleaseAsset(channel, "windows", "rustqs.exe")
+	_, err = svc.OpenReleaseAsset(context.Background(), channel, "windows", "rustqs.exe")
 	if err == nil {
 		t.Fatal("OpenReleaseAsset(remote failure) returned no error")
 	}
@@ -315,14 +342,14 @@ func TestSoftwareUpdateMalformedPrivateCustomTxtFailsClosed(t *testing.T) {
 	build := newSoftwareReleaseCandidateFull(t, "rustqs", "1.2.3", "", 0, "not-json")
 	approveRelease(t, build.Id, channel, false)
 
-	if _, err := svc.OpenReleaseAsset(channel, "windows", "custom_.txt"); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorInvalid) {
+	if _, err := svc.OpenReleaseAsset(context.Background(), channel, "windows", "custom_.txt"); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorInvalid) {
 		t.Fatalf("OpenReleaseAsset(malformed) error = %v, want typed invalid", err)
 	}
-	releases, err := svc.ReleaseForVersion(channel, "1.2.3")
+	releases, err := svc.ReleaseForVersion(context.Background(), channel, "1.2.3")
 	if err != nil {
 		t.Fatalf("ReleaseForVersion: %v", err)
 	}
-	if _, err := SoftwareUpdateTagFor(releases); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
+	if _, err := SoftwareUpdateTagFor(context.Background(), releases); !IsSoftwareReleaseErrorKind(err, SoftwareReleaseErrorConflict) {
 		t.Fatalf("SoftwareUpdateTagFor(malformed) error = %v, want typed conflict", err)
 	}
 }

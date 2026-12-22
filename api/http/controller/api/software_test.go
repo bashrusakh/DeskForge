@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -32,7 +33,7 @@ import (
 )
 
 const (
-	updateTestChannel = "CapabilityChannel11"
+	updateTestChannel = "capabilitychannel11"
 	updateTestVersion = "1.2.3"
 )
 
@@ -444,6 +445,35 @@ func TestSoftwareUpdateDownloadLocal(t *testing.T) {
 		if strings.Contains(rejected.Body.String(), f.channel) || strings.Contains(rejected.Body.String(), "output/") {
 			t.Fatalf("download(%q) error body leaked state: %s", name, rejected.Body.String())
 		}
+	}
+}
+
+// TestSoftwareUpdateTagStoreOutageIs503AndRevokedIs404 pins the error contract:
+// an artifact-store outage is operational (503), while a revoked release is a
+// plain 404.
+func TestSoftwareUpdateTagStoreOutageIs503AndRevokedIs404(t *testing.T) {
+	f := newUpdateFixture(t, false)
+	previous := service.ArtifactStoreFor
+	service.ArtifactStoreFor = func() (artifactstore.Store, error) { return nil, errors.New("store down") }
+	t.Cleanup(func() { service.ArtifactStoreFor = previous })
+
+	target := "/api/software/releases/tag/" + updateTestVersion + "?channel=" + f.channel
+	outage := f.serve(t, http.MethodGet, target, nil, nil)
+	if outage.Code != http.StatusServiceUnavailable {
+		t.Fatalf("store outage status = %d, want 503; body=%s", outage.Code, outage.Body.String())
+	}
+	if strings.Contains(outage.Body.String(), "store down") {
+		t.Fatalf("store outage body leaked the cause: %s", outage.Body.String())
+	}
+
+	service.ArtifactStoreFor = previous
+	if err := f.db.Model(&model.SoftwareRelease{}).Where("channel = ?", f.channel).
+		Update("state", model.SoftwareReleaseStateRevoked).Error; err != nil {
+		t.Fatalf("revoke release: %v", err)
+	}
+	revoked := f.serve(t, http.MethodGet, target, nil, nil)
+	if revoked.Code != http.StatusNotFound {
+		t.Fatalf("revoked status = %d, want 404; body=%s", revoked.Code, revoked.Body.String())
 	}
 }
 

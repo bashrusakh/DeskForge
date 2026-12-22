@@ -85,6 +85,47 @@ func TestStorageResolve(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "s3 rejects malformed endpoint",
+			settings: map[string]any{
+				"storage.type":        "s3",
+				"storage.s3.bucket":   "artifacts",
+				"storage.s3.endpoint": "ftp://minio:9000",
+			},
+			wantErr: true,
+		},
+		{
+			name: "s3 rejects endpoint without host",
+			settings: map[string]any{
+				"storage.type":        "s3",
+				"storage.s3.bucket":   "artifacts",
+				"storage.s3.endpoint": "http://",
+			},
+			wantErr: true,
+		},
+		{
+			name: "s3 rejects malformed public endpoint",
+			settings: map[string]any{
+				"storage.type":               "s3",
+				"storage.s3.bucket":          "artifacts",
+				"storage.s3.endpoint":        "http://minio:9000",
+				"storage.s3.public-endpoint": "ftp://cdn.example.test",
+			},
+			wantErr: true,
+		},
+		{
+			name: "s3 accepts bare public endpoint",
+			settings: map[string]any{
+				"storage.type":               "s3",
+				"storage.s3.bucket":          "artifacts",
+				"storage.s3.endpoint":        "http://minio:9000",
+				"storage.s3.public-endpoint": "cdn.example.test",
+			},
+			wantType:   StorageTypeS3,
+			wantTTL:    time.Hour,
+			wantRoot:   DefaultStorageLocalRoot,
+			wantSecure: true,
+		},
+		{
 			name:     "unknown type",
 			settings: map[string]any{"storage.type": "ftp"},
 			wantErr:  true,
