@@ -546,7 +546,7 @@ def verify_refresh_stability(browser):
         stats = dict.fromkeys(("online_peers", "offline_peers", "unknown_peers", "total_peers",
                                "total_users", "total_groups", "recent_logins", "total_logins"), 0)
         stats.update(online_peers=2, offline_peers=1, total_peers=3)
-        verify_delayed_refresh(page, "dashboard/stats", page.locator(".kpi-panel__meta button"),
+        verify_delayed_refresh(page, "dashboard/stats", page.locator(".kpi-panel__meta > button"),
                                kpi, stats,
                                lambda: expect(kpi.locator(".kpi-value").first).to_have_text("0 / 0"))
         expect(kpi.locator(".kpi-value").first).to_have_text("2 / 3")
@@ -555,14 +555,16 @@ def verify_refresh_stability(browser):
         login = page.locator(".login-card")
         empty = login.locator(".el-empty")
         expect(empty).to_be_visible()
-        verify_delayed_refresh(page, "login_log/list", login.locator(".dashboard-snapshot-controls button"),
+        verify_delayed_refresh(page, "login_log/list", login.locator(".dashboard-snapshot-controls > button"),
                                empty, {"list": [], "total": 0})
 
         page.evaluate("location.hash = '#/admin/devices'")
         devices = page.locator(".devices-page")
         rows = devices.locator(".el-table__body-wrapper tbody tr")
         expect(rows).to_have_count(3)
-        expect(devices.locator(".peer-snapshot")).to_contain_text("01/01/1970")
+        snapshot = devices.locator(".peer-snapshot")
+        expect(snapshot).to_contain_text("01/01/1970")
+        expect(snapshot).not_to_contain_text("(UTC)")
         rows.first.locator(".el-checkbox").click()
         actions = devices.locator(".actions-toolbar .el-button")
         expect(actions.first).to_be_enabled()

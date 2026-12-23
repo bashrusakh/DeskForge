@@ -153,8 +153,8 @@ def check_access(page, translate, revision, label, output, report):
     expect(grant_rows.first).to_contain_text(ACCESS_USERS[1]["username"])
     expect(grant_rows.nth(1)).to_contain_text("Lab")
     expect(grant_rows.nth(1)).to_contain_text(ACCESS_GROUPS[2]["name"])
-    expect(grants.locator(".el-tag").filter(has_text=translate("User"))).to_have_count(1)
-    expect(grants.locator(".el-tag").filter(has_text=translate("Group"))).to_have_count(1)
+    expect(grant_rows.locator(".el-tag").filter(has_text=translate("User"))).to_have_count(1)
+    expect(grant_rows.locator(".el-tag").filter(has_text=translate("Group"))).to_have_count(1)
 
     summary = report_section.locator(".report-summary")
     expect(summary).to_contain_text(translate("MustLogin"))
@@ -168,6 +168,13 @@ def check_access(page, translate, revision, label, output, report):
     expect(unverified).to_contain_text(ACCESS_REPORT["unverified"]["list"][0]["after"])
 
     if revision == "head":
+        wrapped = unverified.locator(".el-table__body td.data-table__cell--wrap")
+        expect(wrapped).to_have_count(2)
+        for cell in wrapped.all():
+            style = cell.locator(".cell").evaluate(
+                "el => ({ whiteSpace: getComputedStyle(el).whiteSpace })")
+            require(style["whiteSpace"] == "normal",
+                    f"{label}: unverified consequence does not wrap: {style}")
         expect(switches.nth(0)).to_be_enabled()
         require(policy.locator(".el-form-item__label").all_inner_texts() == [
             translate("UnassignedMode"), translate("RequireDeployment"), translate("SwitchBypass"),
@@ -225,10 +232,10 @@ def check_tokens(page, translate, revision, label, output, report):
         ])
         expect(expired.locator(".el-tag").last).to_have_text(translate("DeviceTokenExpired"))
         expect(revoked.locator(".el-tag").last).to_have_text(translate("DeviceTokenRevoked"))
-        # Only a live token offers the revoke action.
-        expect(active.locator("button")).to_have_count(1)
-        expect(expired.locator("button")).to_have_count(1)
-        expect(revoked.locator("button")).to_have_count(0)
+        # Only row actions count here; cell text disclosures are separate controls.
+        expect(active.locator(".row-actions button")).to_have_count(1)
+        expect(expired.locator(".row-actions button")).to_have_count(1)
+        expect(revoked.locator(".row-actions button")).to_have_count(0)
 
 
 def check_context(browser, width, height, lang, theme, revision, output, report):
