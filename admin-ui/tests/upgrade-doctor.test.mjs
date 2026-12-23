@@ -182,3 +182,10 @@ test('the page never runs the update check on mount', () => {
   assert.match(view, /@click="checkForUpdates"/)
   assert.equal((view.match(/configUpdateCheck\(\)/g) || []).length, 1)
 })
+
+test('a successful check renders the server message as data, not only when unavailable', () => {
+  const view = readFileSync(new URL('../src/views/server/upgrade.vue', import.meta.url), 'utf8')
+  // One rendering in each positive branch (up to date and update available);
+  // the unavailable alert keeps showing it as its description.
+  assert.equal((view.match(/\{\{ checkResult\.message \}\}/g) || []).length, 2)
+})

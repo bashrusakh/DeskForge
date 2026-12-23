@@ -36,6 +36,8 @@
           :description="loadError"
       />
 
+      <p class="upgrade-note">{{ T('UpgradeEnglishDiagnostics') }}</p>
+
       <page-section :title="T('UpgradeBuildTitle')" :subtitle="T('UpgradeBuildHelp')">
         <el-descriptions class="upgrade-details" :column="1" border size="small" label-width="40%">
           <el-descriptions-item :label="T('UpgradeVersion')">
@@ -88,14 +90,16 @@
           />
           <template v-if="checkResult">
             <div v-if="checkError" class="upgrade-muted">{{ T('UpgradeCheckPrevious') }}</div>
-            <el-alert
-                v-if="checkResult.status === 'up_to_date'"
-                type="success"
-                :closable="false"
-                show-icon
-                :title="T('UpgradeUpToDateTitle')"
-                :description="T('UpgradeUpToDateDetail', { version: checkResult.currentVersion || '—' })"
-            />
+            <template v-if="checkResult.status === 'up_to_date'">
+              <el-alert
+                  type="success"
+                  :closable="false"
+                  show-icon
+                  :title="T('UpgradeUpToDateTitle')"
+                  :description="T('UpgradeUpToDateDetail', { version: checkResult.currentVersion || '—' })"
+              />
+              <p v-if="checkResult.message" class="upgrade-note">{{ checkResult.message }}</p>
+            </template>
             <template v-else-if="checkResult.status === 'update_available'">
               <el-alert
                   type="warning"
@@ -104,6 +108,7 @@
                   :title="T('UpgradeAvailableTitle')"
                   :description="T('UpgradeAvailableDetail', { version: checkResult.latestVersion || checkResult.latestTag || '—' })"
               />
+              <p v-if="checkResult.message" class="upgrade-note">{{ checkResult.message }}</p>
               <el-descriptions class="upgrade-details" :column="1" border size="small" label-width="40%">
                 <el-descriptions-item :label="T('UpgradeCurrent')">
                   {{ checkResult.currentVersion || '—' }}
@@ -115,6 +120,9 @@
                   </el-tag>
                   <el-tag v-if="checkResult.latestChannel" class="upgrade-chip" size="small" type="info">
                     {{ checkResult.latestChannel }}
+                  </el-tag>
+                  <el-tag v-else-if="checkResult.latestBeta" class="upgrade-chip" size="small" type="warning">
+                    {{ T('UpgradeChannelBeta') }}
                   </el-tag>
                 </el-descriptions-item>
                 <el-descriptions-item v-if="checkResult.schemaVersion !== null" :label="T('UpgradeSchemaVersion')">
@@ -379,6 +387,15 @@ onMounted(loadReport)
 .upgrade-muted {
   color: var(--color-muted);
   font-size: var(--font-size-secondary);
+  overflow-wrap: anywhere;
+}
+
+.upgrade-note {
+  max-width: var(--measure-form);
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-secondary);
   overflow-wrap: anywhere;
 }
 

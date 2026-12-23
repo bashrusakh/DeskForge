@@ -4416,5 +4416,8 @@
   },
   "UpgradeDeploymentGroup": {
     "One": "Deployment"
+  },
+  "UpgradeEnglishDiagnostics": {
+    "One": "Server-provided diagnostic text - finding titles, details, hints, advisory summaries and environment purposes - is shown in English. Interface labels follow the selected language."
   }
 }
