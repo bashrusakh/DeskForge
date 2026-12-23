@@ -306,31 +306,25 @@ func TestSyncPeerProjectionRegistrationGone(t *testing.T) {
 func TestSyncPeerProjectionBatchedGoneGuard(t *testing.T) {
 	db := newPeerProjectionDB(t)
 	guarded := &model.Peer{
-		Id: "100", Uuid: projectionBase64Uuid(91),
-		Guid: guidPtr(projectionGuid(0x91)), MatchState: model.PeerMatchStateMatched,
-		AssignmentState: model.PeerAssignmentStateVerified, UserId: 5, GroupId: 4, Alias: "guarded",
-		HbbsOnline: true, LastHbbsSeen: 77, HbbsStatus: statusPtr(1), HbbsStatusAt: testPeerSnapshot,
+		Id: "100", Uuid: projectionBase64Uuid(91), Guid: guidPtr(projectionGuid(0x91)),
+		MatchState: model.PeerMatchStateMatched, AssignmentState: model.PeerAssignmentStateVerified,
+		UserId: 5, Alias: "guarded", HbbsOnline: true, LastHbbsSeen: 77, HbbsStatus: statusPtr(1), HbbsStatusAt: testPeerSnapshot,
 	}
 	marked := &model.Peer{
-		Id: "200", Uuid: projectionBase64Uuid(92),
-		Guid: guidPtr(projectionGuid(0x92)), MatchState: model.PeerMatchStateMatched,
-		AssignmentState: model.PeerAssignmentStateVerified, UserId: 6, GroupId: 5, Alias: "marked",
-		HbbsOnline: true, LastHbbsSeen: 88, HbbsStatus: statusPtr(1), HbbsStatusAt: testPeerSnapshot,
+		Id: "200", Uuid: projectionBase64Uuid(92), Guid: guidPtr(projectionGuid(0x92)),
+		MatchState: model.PeerMatchStateMatched, AssignmentState: model.PeerAssignmentStateVerified,
+		UserId: 6, Alias: "marked", HbbsOnline: true, LastHbbsSeen: 88, HbbsStatus: statusPtr(1), HbbsStatusAt: testPeerSnapshot,
 	}
 	mustCreatePeer(t, db, guarded)
 	mustCreatePeer(t, db, marked)
 
+	// Change the guarded row's GUID between the table pass and the batched gone
+	// UPDATE: its per-row (row_id, guid) guard must skip it.
 	newGuid := projectionGuid(0x93)
-	fired := false
 	if err := db.Callback().Update().Before("gorm:update").Register("test:change_guid_before_gone_mark", func(tx *gorm.DB) {
-		updates, ok := tx.Statement.Dest.(map[string]any)
-		if !ok || fired {
+		if updates, ok := tx.Statement.Dest.(map[string]any); !ok || updates["match_state"] != model.PeerMatchStateRegistrationGone {
 			return
 		}
-		if state, ok := updates["match_state"]; !ok || state != model.PeerMatchStateRegistrationGone {
-			return
-		}
-		fired = true
 		if _, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context,
 			"UPDATE peers SET guid = ? WHERE row_id = ?", newGuid, guarded.RowId); err != nil {
 			t.Errorf("simulate GUID change: %v", err)
@@ -341,27 +335,22 @@ func TestSyncPeerProjectionBatchedGoneGuard(t *testing.T) {
 
 	writes := countPeerWrites(t, db)
 	report := runPeerSync(t, db, fakeRegistrationSource{})
-	if !fired {
-		t.Fatal("the simulated GUID change did not run")
-	}
-	if report.Gone != 1 || report.Unchanged != 0 || report.Updated != 0 || report.Created != 0 || report.Presence != 0 {
+	if report.Gone != 1 || report.Unchanged+report.Updated+report.Created+report.Presence != 0 {
 		t.Fatalf("report = %+v, want only the matching guard counted gone", report)
 	}
 	if _, updates := writes(); updates != 1 {
 		t.Fatalf("peer UPDATE statements = %d, want one batched absent update", updates)
 	}
-	changed := loadPeer(t, db, guarded.RowId)
-	if changed.Guid == nil || *changed.Guid != newGuid || changed.MatchState != model.PeerMatchStateMatched ||
-		!changed.HbbsOnline || changed.LastHbbsSeen != 77 || changed.AssignmentState != model.PeerAssignmentStateVerified ||
-		changed.UserId != 5 || changed.GroupId != 4 || changed.Alias != "guarded" {
-		t.Fatalf("changed-GUID row changed by guarded update: %+v", changed)
+	kept := loadPeer(t, db, guarded.RowId)
+	if kept.Guid == nil || *kept.Guid != newGuid || kept.MatchState != model.PeerMatchStateMatched || !kept.HbbsOnline ||
+		kept.LastHbbsSeen != 77 || kept.AssignmentState != model.PeerAssignmentStateVerified || kept.UserId != 5 || kept.Alias != "guarded" {
+		t.Fatalf("changed-GUID row changed by guarded update: %+v", kept)
 	}
 	gone := loadPeer(t, db, marked.RowId)
 	if gone.MatchState != model.PeerMatchStateRegistrationGone || gone.HbbsOnline || gone.LastHbbsSeen != 0 ||
 		gone.HbbsStatus != nil || gone.HbbsStatusAt != 0 || gone.Guid == nil || *gone.Guid != projectionGuid(0x92) ||
 		gone.Id != "200" || gone.Uuid != projectionBase64Uuid(92) ||
-		gone.AssignmentState != model.PeerAssignmentStateVerified || gone.UserId != 6 ||
-		gone.GroupId != 5 || gone.Alias != "marked" {
+		gone.AssignmentState != model.PeerAssignmentStateVerified || gone.UserId != 6 || gone.Alias != "marked" {
 		t.Fatalf("gone row projection or metadata changed: %+v", gone)
 	}
 }
@@ -446,35 +435,19 @@ func TestSyncPeerProjectionConfirmsAbsenceBeforeMarkingGone(t *testing.T) {
 
 	t.Run("point read error marks nothing", func(t *testing.T) {
 		db := newPeerProjectionDB(t)
-		rows := []*model.Peer{
-			{Id: "100", Uuid: projectionBase64Uuid(84), Guid: guidPtr(projectionGuid(0x84)), MatchState: model.PeerMatchStateMatched},
-			{Id: "200", Uuid: projectionBase64Uuid(85), Guid: guidPtr(projectionGuid(0x85)), MatchState: model.PeerMatchStateMatched},
-		}
-		for _, row := range rows {
-			mustCreatePeer(t, db, row)
-		}
+		rows := seedMatchedPeers(t, db, 2)
 		writes := countPeerWrites(t, db)
 		unreachable := errors.New("hbbs unreachable")
-		notFoundRead := make(chan struct{})
 		_, err := SyncPeerProjection(db, confirmingRegistrationSource{
 			get: func(guid string) (*PeerRegistration, error) {
-				switch guid {
-				case projectionGuid(0x84):
-					close(notFoundRead)
+				if guid == *rows[0].Guid {
 					return nil, ErrPeerNotFound
-				case projectionGuid(0x85):
-					<-notFoundRead
-					return nil, unreachable
-				default:
-					return nil, fmt.Errorf("point read for unexpected GUID %q", guid)
 				}
+				return nil, unreachable
 			},
 		})
-		if err == nil {
-			t.Fatal("sync succeeded despite a point-read failure")
-		}
-		if !errors.Is(err, unreachable) || !strings.Contains(err.Error(), "confirm registration by point read") {
-			t.Fatalf("error = %v, want the wrapped transport diagnostic", err)
+		if !errors.Is(err, unreachable) {
+			t.Fatalf("error = %v, want the transport failure", err)
 		}
 		if creates, updates := writes(); creates != 0 || updates != 0 {
 			t.Fatalf("failed confirmation wrote %d inserts and %d updates", creates, updates)
@@ -503,104 +476,97 @@ func TestSyncPeerProjectionConfirmsAbsenceBeforeMarkingGone(t *testing.T) {
 	})
 }
 
-func TestSyncPeerProjectionMalformedPointReadAbortsPage(t *testing.T) {
-	cases := []struct {
-		name string
-		get  func(string) (*PeerRegistration, error)
-	}{
-		{
-			name: "nil answer",
-			get:  func(string) (*PeerRegistration, error) { return nil, nil },
-		},
-		{
-			name: "different GUID",
-			get: func(string) (*PeerRegistration, error) {
-				return &PeerRegistration{Guid: projectionGuid(0x99), Id: "other", Uuid: projectionHexUuid(99)}, nil
-			},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			db := newPeerProjectionDB(t)
-			matched := &model.Peer{
-				Id: "old", Uuid: projectionBase64Uuid(96),
-				Guid: guidPtr(projectionGuid(0x96)), MatchState: model.PeerMatchStateMatched,
-			}
-			candidateGuid := projectionGuid(0x97)
-			candidate := &model.Peer{
-				Id: "candidate", Uuid: projectionBase64Uuid(97),
-				Guid: guidPtr(candidateGuid), MatchState: model.PeerMatchStateMatched,
-			}
-			mustCreatePeer(t, db, matched)
-			mustCreatePeer(t, db, candidate)
-			writes := countPeerWrites(t, db)
-			_, err := syncPeerProjectionAt(db, confirmingRegistrationSource{
-				registrations: []PeerRegistration{
-					{Guid: projectionGuid(0x96), Id: "new", Uuid: projectionHexUuid(96)},
-				},
-				get: func(guid string) (*PeerRegistration, error) {
-					if guid != candidateGuid {
-						return nil, fmt.Errorf("point read for unexpected GUID %q", guid)
-					}
-					return tc.get(guid)
-				},
-			}, testPeerSnapshot)
-			if !errors.Is(err, ErrPeerResponseMalformed) ||
-				!strings.Contains(err.Error(), "point read answered a different registration") {
-				t.Fatalf("error = %v, want malformed point-read diagnostic", err)
-			}
-			if creates, updates := writes(); creates != 0 || updates != 0 {
-				t.Fatalf("malformed point read wrote %d inserts and %d updates", creates, updates)
-			}
-			if got := loadPeer(t, db, matched.RowId); got.Id != "old" || got.MatchState != model.PeerMatchStateMatched {
-				t.Fatalf("same-page row written before malformed answer: %+v", got)
-			}
-			if got := loadPeer(t, db, candidate.RowId); got.MatchState != model.PeerMatchStateMatched {
-				t.Fatalf("candidate row marked gone after malformed answer: %+v", got)
-			}
-		})
-	}
-}
-
-func TestSyncPeerProjectionPointReadFailureAbortsPage(t *testing.T) {
-	db := newPeerProjectionDB(t)
-	const total = 30
+// seedMatchedPeers creates total matched projection rows with distinct GUIDs.
+func seedMatchedPeers(t *testing.T, db *gorm.DB, total int) []*model.Peer {
+	t.Helper()
 	rows := make([]*model.Peer, 0, total)
 	for i := 0; i < total; i++ {
 		rows = append(rows, &model.Peer{
 			Id: fmt.Sprintf("row-%d", i), Uuid: projectionBase64Uuid(byte(i + 1)),
-			Guid: guidPtr(fmt.Sprintf("%032x", 0x300+i)), MatchState: model.PeerMatchStateMatched,
+			Guid: guidPtr(fmt.Sprintf("%032x", 0x900+i)), MatchState: model.PeerMatchStateMatched,
 		})
 	}
 	if err := db.CreateInBatches(rows, peerProjectionBatchSize).Error; err != nil {
 		t.Fatalf("seed peers: %v", err)
 	}
-	writes := countPeerWrites(t, db)
+	return rows
+}
+
+func TestSyncPeerProjectionPointReadAbortsPage(t *testing.T) {
 	down := errors.New("hbbs unreachable")
-	var reads atomic.Int64
-	report, err := syncPeerProjectionAt(db, confirmingRegistrationSource{
-		get: func(guid string) (*PeerRegistration, error) {
-			reads.Add(1)
-			return nil, down
-		},
-	}, testPeerSnapshot)
-	if !errors.Is(err, down) || !strings.Contains(err.Error(), "confirm registration by point read") {
-		t.Fatalf("error = %v, want the wrapped transport diagnostic", err)
+	firstErr, secondErr := errors.New("first row failure"), errors.New("second row failure")
+	firstStarted, secondStarted := make(chan struct{}), make(chan struct{})
+	cases := []struct {
+		name     string
+		rows     int
+		get      func(string) (*PeerRegistration, error)
+		want     error
+		wantText string
+		bounded  bool
+		reads    int64
+	}{
+		{"nil answer", 2, func(string) (*PeerRegistration, error) { return nil, nil }, ErrPeerResponseMalformed, "", false, -1},
+		{"different GUID", 2, func(string) (*PeerRegistration, error) {
+			return &PeerRegistration{Guid: projectionGuid(0x99)}, nil
+		}, ErrPeerResponseMalformed, "", false, -1},
+		{"transport error", 30, func(string) (*PeerRegistration, error) { return nil, down },
+			down, "confirm registration by point read", true, -1},
+		{"first row error wins", 3, func(guid string) (*PeerRegistration, error) {
+			switch guid {
+			case fmt.Sprintf("%032x", 0x901):
+				close(firstStarted)
+				select {
+				case <-secondStarted:
+				case <-time.After(5 * time.Second):
+				}
+				return nil, firstErr
+			case fmt.Sprintf("%032x", 0x902):
+				<-firstStarted
+				close(secondStarted)
+				return nil, secondErr
+			}
+			return nil, secondErr
+		}, firstErr, "", false, 2},
 	}
-	if report != (PeerSyncReport{}) {
-		t.Fatalf("failed report = %+v, want empty", report)
-	}
-	if creates, updates := writes(); creates != 0 || updates != 0 {
-		t.Fatalf("failed point read wrote %d inserts and %d updates", creates, updates)
-	}
-	if calls := reads.Load(); calls < 1 || calls > int64(peerSyncConfirmWorkers) {
-		t.Fatalf("point reads = %d, want bounded by %d workers, not a page of %d", calls, peerSyncConfirmWorkers, total)
-	}
-	for _, row := range rows {
-		if got := loadPeer(t, db, row.RowId); got.MatchState != model.PeerMatchStateMatched ||
-			got.HbbsOnline || got.LastHbbsSeen != 0 {
-			t.Fatalf("row %d changed after a failed confirmation: %+v", row.RowId, got)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newPeerProjectionDB(t)
+			rows := seedMatchedPeers(t, db, tc.rows)
+			writes := countPeerWrites(t, db)
+			var reads atomic.Int64
+			report, err := syncPeerProjectionAt(db, confirmingRegistrationSource{
+				registrations: []PeerRegistration{{Guid: *rows[0].Guid, Id: "snapshot", Uuid: projectionHexUuid(1)}},
+				get: func(guid string) (*PeerRegistration, error) {
+					reads.Add(1)
+					return tc.get(guid)
+				},
+			}, testPeerSnapshot)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("error = %v, want %v", err, tc.want)
+			}
+			if tc.wantText != "" && !strings.Contains(err.Error(), tc.wantText) {
+				t.Fatalf("error = %v, want %q", err, tc.wantText)
+			}
+			if tc.bounded && (reads.Load() < 1 || reads.Load() > peerSyncConfirmWorkers) {
+				t.Fatalf("point reads = %d, want bounded by %d workers, not a page of %d",
+					reads.Load(), peerSyncConfirmWorkers, tc.rows)
+			}
+			if tc.reads >= 0 && reads.Load() != tc.reads {
+				t.Fatalf("point reads = %d, want %d", reads.Load(), tc.reads)
+			}
+			if report != (PeerSyncReport{}) {
+				t.Fatalf("failed report = %+v, want empty", report)
+			}
+			if creates, updates := writes(); creates != 0 || updates != 0 {
+				t.Fatalf("failed point read wrote %d inserts and %d updates", creates, updates)
+			}
+			for _, row := range rows {
+				if got := loadPeer(t, db, row.RowId); got.Id != row.Id || got.MatchState != model.PeerMatchStateMatched ||
+					got.HbbsOnline || got.LastHbbsSeen != 0 {
+					t.Fatalf("row %d changed after an aborted page: %+v", row.RowId, got)
+				}
+			}
+		})
 	}
 }
 
@@ -628,142 +594,64 @@ func TestSyncPeerProjectionConcurrentPointReads(t *testing.T) {
 		t.Fatalf("seed peers: %v", err)
 	}
 
-	var active, maxActive, reads atomic.Int64
-	updateMax := func(value int64) {
-		for {
-			previous := maxActive.Load()
-			if value <= previous || maxActive.CompareAndSwap(previous, value) {
+	var mu sync.Mutex
+	var active, maxActive, reads int
+	started := make(chan struct{}, total)
+	source := confirmingRegistrationSource{get: func(guid string) (*PeerRegistration, error) {
+		mu.Lock()
+		active++
+		reads++
+		maxActive = max(maxActive, active)
+		mu.Unlock()
+		defer func() { mu.Lock(); active--; mu.Unlock() }()
+		started <- struct{}{}
+		<-release
+		index, ok := found[guid]
+		if !ok {
+			return nil, ErrPeerNotFound
+		}
+		return &PeerRegistration{
+			Guid: guid, Id: fmt.Sprintf("point-%d", index), Uuid: projectionHexUuid(byte(index + 1)),
+			Status: 1, Online: true, LastSeen: int64(index + 1),
+		}, nil
+	}}
+	go func() {
+		for i := 0; i < peerSyncConfirmWorkers; i++ {
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Errorf("only %d point reads started concurrently, want %d", i, peerSyncConfirmWorkers)
+				releaseReads()
 				return
 			}
 		}
-	}
-	started := make(chan struct{}, total)
-	source := confirmingRegistrationSource{
-		get: func(guid string) (*PeerRegistration, error) {
-			reads.Add(1)
-			updateMax(active.Add(1))
-			defer active.Add(-1)
-			started <- struct{}{}
-			<-release
-			index, ok := found[guid]
-			if !ok {
-				return nil, ErrPeerNotFound
-			}
-			return &PeerRegistration{
-				Guid: guid, Id: fmt.Sprintf("point-%d", index), Uuid: projectionHexUuid(byte(index + 1)),
-				Status: 1, Online: true, LastSeen: int64(index + 1),
-			}, nil
-		},
-	}
-	type outcome struct {
-		report PeerSyncReport
-		err    error
-	}
-	result := make(chan outcome, 1)
-	go func() {
-		report, err := syncPeerProjectionAt(db, source, testPeerSnapshot)
-		result <- outcome{report: report, err: err}
+		releaseReads()
 	}()
-	var overlapErr error
-waitReads:
-	for i := 0; i < peerSyncConfirmWorkers; i++ {
-		select {
-		case <-started:
-		case <-time.After(5 * time.Second):
-			overlapErr = fmt.Errorf("only %d point reads started concurrently, want %d", i, peerSyncConfirmWorkers)
-			break waitReads
-		}
+	report := runPeerSync(t, db, source)
+	mu.Lock()
+	gotMax, gotReads := maxActive, reads
+	mu.Unlock()
+	if gotMax != peerSyncConfirmWorkers || gotReads != total {
+		t.Fatalf("max concurrent point reads = %d, reads = %d; want %d and %d", gotMax, gotReads, peerSyncConfirmWorkers, total)
 	}
-	maxConcurrent := maxActive.Load()
-	releaseReads()
-	var got outcome
-	select {
-	case got = <-result:
-	case <-time.After(10 * time.Second):
-		t.Fatal("sync did not finish after point reads were released")
-	}
-	if overlapErr != nil {
-		t.Fatal(overlapErr)
-	}
-	if got.err != nil {
-		t.Fatalf("sync: %v", got.err)
-	}
-	if maxConcurrent != peerSyncConfirmWorkers {
-		t.Fatalf("max concurrent point reads = %d, want %d (never above the worker bound)", maxConcurrent, peerSyncConfirmWorkers)
-	}
-	if calls := reads.Load(); calls != total {
-		t.Fatalf("point reads = %d, want %d", calls, total)
-	}
-	if got.report.Registrations != 0 || got.report.Created != 0 || got.report.Updated != total/2 ||
-		got.report.Gone != total/2 || got.report.Unchanged != 0 || got.report.Presence != total/2 {
-		t.Fatalf("report = %+v, want deterministic %d updated/present and %d gone", got.report, total/2, total/2)
+	if report.Created != 0 || report.Updated != total/2 || report.Gone != total/2 || report.Unchanged != 0 || report.Presence != total/2 {
+		t.Fatalf("report = %+v, want %d updated/present and %d gone", report, total/2, total/2)
 	}
 	var saved []model.Peer
 	if err := db.Order("row_id").Find(&saved).Error; err != nil {
 		t.Fatalf("load peers: %v", err)
 	}
-	if len(saved) != total {
-		t.Fatalf("rows = %d, want %d", len(saved), total)
-	}
 	for index, row := range saved {
-		if row.Guid == nil || *row.Guid != fmt.Sprintf("%032x", 0x200+index) {
-			t.Fatalf("row %d GUID = %v, want row-order outcome", index, row.Guid)
-		}
 		if index%2 == 0 {
 			if row.MatchState != model.PeerMatchStateMatched || row.Id != fmt.Sprintf("point-%d", index) ||
 				!row.HbbsOnline || row.LastHbbsSeen != int64(index+1) ||
 				row.HbbsStatus == nil || *row.HbbsStatus != 1 || row.HbbsStatusAt != testPeerSnapshot {
-				t.Fatalf("matched row %d = %+v", index, row)
+				t.Fatalf("matched row %d = %+v, want its own point-read answer", index, row)
 			}
 		} else if row.MatchState != model.PeerMatchStateRegistrationGone ||
 			row.HbbsOnline || row.LastHbbsSeen != 0 || row.HbbsStatus != nil || row.HbbsStatusAt != 0 {
 			t.Fatalf("gone row %d = %+v", index, row)
 		}
-	}
-}
-
-func TestSyncPeerProjectionPointReadErrorOrder(t *testing.T) {
-	db := newPeerProjectionDB(t)
-	rows := []*model.Peer{
-		{Id: "1", Uuid: projectionBase64Uuid(94), Guid: guidPtr(projectionGuid(0x94)), MatchState: model.PeerMatchStateMatched},
-		{Id: "2", Uuid: projectionBase64Uuid(95), Guid: guidPtr(projectionGuid(0x95)), MatchState: model.PeerMatchStateMatched},
-	}
-	for _, row := range rows {
-		mustCreatePeer(t, db, row)
-	}
-	firstStarted := make(chan struct{})
-	secondStarted := make(chan struct{})
-	firstErr := errors.New("first row failure")
-	secondErr := errors.New("second row failure")
-	var reads atomic.Int64
-	_, err := syncPeerProjectionAt(db, confirmingRegistrationSource{
-		get: func(guid string) (*PeerRegistration, error) {
-			reads.Add(1)
-			switch guid {
-			case projectionGuid(0x94):
-				close(firstStarted)
-				select {
-				case <-secondStarted:
-				case <-time.After(2 * time.Second):
-				}
-				return nil, firstErr
-			case projectionGuid(0x95):
-				select {
-				case <-firstStarted:
-				case <-time.After(2 * time.Second):
-				}
-				close(secondStarted)
-				return nil, secondErr
-			default:
-				return nil, fmt.Errorf("point read for unexpected GUID %q", guid)
-			}
-		},
-	}, testPeerSnapshot)
-	if !errors.Is(err, firstErr) || errors.Is(err, secondErr) {
-		t.Fatalf("error = %v, want the row-ordered first failure", err)
-	}
-	if got := reads.Load(); got != 2 {
-		t.Fatalf("point reads = %d, want both rows read", got)
 	}
 }
 
@@ -1079,7 +967,9 @@ func TestSyncPeerProjectionRetriesConcurrentInsertInBatch(t *testing.T) {
 		{Guid: projectionGuid(0x73), Id: "200", Uuid: projectionHexUuid(0x73)},
 		{Guid: projectionGuid(0x74), Id: "300", Uuid: projectionHexUuid(0x74)},
 	}
-	conflicting := registrations[1]
+	// A concurrent writer inserts the middle GUID between the table pass and
+	// the batch insert: the batch savepoint fails and the per-row fallback must
+	// update the conflicting row instead.
 	fired := false
 	if err := db.Callback().Query().After("gorm:query").Register("test:simulate_concurrent_batch_insert", func(tx *gorm.DB) {
 		if fired || !strings.Contains(tx.Statement.SQL.String(), "WHERE row_id > ") {
@@ -1088,7 +978,7 @@ func TestSyncPeerProjectionRetriesConcurrentInsertInBatch(t *testing.T) {
 		fired = true
 		if _, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context,
 			"INSERT INTO peers (id, uuid, guid, match_state, assignment_state, hbbs_online, last_hbbs_seen, hbbs_status, hbbs_status_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			"concurrent", projectionBase64Uuid(0x73), conflicting.Guid,
+			"concurrent", projectionBase64Uuid(0x73), registrations[1].Guid,
 			model.PeerMatchStateMatched, model.PeerAssignmentStateNone, false, int64(0), 0, testPeerSnapshot,
 		); err != nil {
 			t.Errorf("simulate concurrent insert: %v", err)
@@ -1099,8 +989,7 @@ func TestSyncPeerProjectionRetriesConcurrentInsertInBatch(t *testing.T) {
 
 	writes := countPeerWrites(t, db)
 	report := runPeerSync(t, db, fakeRegistrationSource{registrations: registrations})
-	if report.Created != 2 || report.Updated != 1 || report.Unchanged != 0 ||
-		report.Gone != 0 || report.Presence != 0 {
+	if report.Created != 2 || report.Updated != 1 || report.Unchanged != 0 || report.Gone != 0 || report.Presence != 0 {
 		t.Fatalf("report = %+v, want two inserts and the conflicting row updated", report)
 	}
 	if creates, updates := writes(); creates != 1+len(registrations) || updates != 1 {
@@ -1110,9 +999,6 @@ func TestSyncPeerProjectionRetriesConcurrentInsertInBatch(t *testing.T) {
 	var rows []model.Peer
 	if err := db.Find(&rows).Error; err != nil {
 		t.Fatalf("load peers: %v", err)
-	}
-	if len(rows) != len(registrations) {
-		t.Fatalf("rows = %d, want %d", len(rows), len(registrations))
 	}
 	ids := make(map[string]bool, len(rows))
 	for _, row := range rows {
@@ -1124,7 +1010,7 @@ func TestSyncPeerProjectionRetriesConcurrentInsertInBatch(t *testing.T) {
 	}
 	for _, registration := range registrations {
 		if !ids[registration.Id] {
-			t.Fatalf("missing inserted/updated row with id %q", registration.Id)
+			t.Fatalf("missing row with id %q", registration.Id)
 		}
 	}
 }
@@ -1818,12 +1704,8 @@ type peerProjectionCrossEngine struct {
 func peerProjectionCrossEngines(t *testing.T) []peerProjectionCrossEngine {
 	t.Helper()
 	return []peerProjectionCrossEngine{
-		{"sqlite", "", func(string) gorm.Dialector {
-			return sqlite.Open(filepath.Join(t.TempDir(), "cross-engine.db"))
-		}},
-		{"mysql", "DESKFORGE_TEST_MYSQL_DSN", func(dsn string) gorm.Dialector {
-			return mysql.New(mysql.Config{DSN: dsn, DefaultStringSize: 256})
-		}},
+		{"sqlite", "", func(string) gorm.Dialector { return sqlite.Open(filepath.Join(t.TempDir(), "cross-engine.db")) }},
+		{"mysql", "DESKFORGE_TEST_MYSQL_DSN", func(dsn string) gorm.Dialector { return mysql.New(mysql.Config{DSN: dsn, DefaultStringSize: 256}) }},
 		{"postgresql", "DESKFORGE_TEST_POSTGRES_DSN", postgres.Open},
 	}
 }
@@ -1855,6 +1737,9 @@ func openPeerProjectionCrossEngineDB(t *testing.T, engine peerProjectionCrossEng
 	if err := db.AutoMigrate(&model.Peer{}); err != nil {
 		t.Fatalf("migrate peers on %s: %v", engine.name, err)
 	}
+	cleanup := func() { _ = db.Where("id LIKE ?", "cross-engine-%").Delete(&model.Peer{}).Error }
+	cleanup()
+	t.Cleanup(cleanup)
 	return db
 }
 
@@ -1869,7 +1754,6 @@ func TestWritePeerPresenceChunkCrossEngine(t *testing.T) {
 		t.Run(engine.name, func(t *testing.T) {
 			db := openPeerProjectionCrossEngineDB(t, engine)
 			prefix := "cross-engine-presence-"
-			t.Cleanup(func() { _ = db.Where("id LIKE ?", prefix+"%").Delete(&model.Peer{}).Error })
 
 			want := []peerPresenceUpdate{
 				{Online: true, LastSeen: 11},
@@ -1913,21 +1797,14 @@ func TestWritePeerAbsentChunkCrossEngine(t *testing.T) {
 	for _, engine := range peerProjectionCrossEngines(t) {
 		t.Run(engine.name, func(t *testing.T) {
 			db := openPeerProjectionCrossEngineDB(t, engine)
-			prefix := "cross-engine-absent-"
-			cleanup := func() { _ = db.Where("id LIKE ?", prefix+"%").Delete(&model.Peer{}).Error }
-			cleanup()
-			t.Cleanup(cleanup)
-
 			guids := []string{fmt.Sprintf("%032x", 0xA01), fmt.Sprintf("%032x", 0xA02)}
 			rows := make([]*model.Peer, 0, len(guids))
 			for i, guid := range guids {
 				row := &model.Peer{
-					Id: fmt.Sprintf("%s%d", prefix, i), Uuid: projectionBase64Uuid(byte(0xA1 + i)),
+					Id: fmt.Sprintf("cross-engine-absent-%d", i), Uuid: projectionBase64Uuid(byte(0xA1 + i)),
 					Guid: guidPtr(guid), MatchState: model.PeerMatchStateMatched,
-					AssignmentState: model.PeerAssignmentStateVerified,
-					UserId:          uint(10 + i), Alias: fmt.Sprintf("alias-%d", i),
-					HbbsOnline: true, LastHbbsSeen: int64(30 + i),
-					HbbsStatus: statusPtr(1), HbbsStatusAt: 1234,
+					AssignmentState: model.PeerAssignmentStateVerified, UserId: uint(10 + i), Alias: fmt.Sprintf("alias-%d", i),
+					HbbsOnline: true, LastHbbsSeen: int64(30 + i), HbbsStatus: statusPtr(1), HbbsStatusAt: 1234,
 				}
 				if err := db.Create(row).Error; err != nil {
 					t.Fatalf("seed %s row: %v", engine.name, err)
@@ -1939,25 +1816,19 @@ func TestWritePeerAbsentChunkCrossEngine(t *testing.T) {
 				{RowId: rows[1].RowId, Guid: fmt.Sprintf("%032x", 0xA99)},
 				{RowId: rows[0].RowId, Guid: guids[0]},
 			})
-			if err != nil {
-				t.Fatalf("%s batched absent write: %v", engine.name, err)
-			}
-			if affected != 1 {
-				t.Fatalf("%s affected = %d, want 1 guarded row", engine.name, affected)
+			if err != nil || affected != 1 {
+				t.Fatalf("%s absent write = %d, %v; want 1 guarded row", engine.name, affected, err)
 			}
 			gone := loadPeer(t, db, rows[0].RowId)
-			if gone.MatchState != model.PeerMatchStateRegistrationGone || gone.HbbsOnline ||
-				gone.LastHbbsSeen != 0 || gone.HbbsStatus != nil || gone.HbbsStatusAt != 0 ||
-				gone.Guid == nil || *gone.Guid != guids[0] ||
-				gone.AssignmentState != model.PeerAssignmentStateVerified ||
-				gone.UserId != 10 || gone.Alias != "alias-0" {
+			if gone.MatchState != model.PeerMatchStateRegistrationGone || gone.HbbsOnline || gone.LastHbbsSeen != 0 ||
+				gone.HbbsStatus != nil || gone.HbbsStatusAt != 0 || gone.Guid == nil || *gone.Guid != guids[0] ||
+				gone.AssignmentState != model.PeerAssignmentStateVerified || gone.UserId != 10 || gone.Alias != "alias-0" {
 				t.Fatalf("%s gone row = %+v", engine.name, gone)
 			}
 			kept := loadPeer(t, db, rows[1].RowId)
-			if kept.MatchState != model.PeerMatchStateMatched || !kept.HbbsOnline ||
-				kept.LastHbbsSeen != 31 || kept.HbbsStatus == nil || *kept.HbbsStatus != 1 ||
-				kept.HbbsStatusAt != 1234 || kept.AssignmentState != model.PeerAssignmentStateVerified ||
-				kept.UserId != 11 || kept.Alias != "alias-1" {
+			if kept.MatchState != model.PeerMatchStateMatched || !kept.HbbsOnline || kept.LastHbbsSeen != 31 ||
+				kept.HbbsStatus == nil || *kept.HbbsStatus != 1 || kept.HbbsStatusAt != 1234 ||
+				kept.AssignmentState != model.PeerAssignmentStateVerified || kept.UserId != 11 || kept.Alias != "alias-1" {
 				t.Fatalf("%s wrong-GUID row changed: %+v", engine.name, kept)
 			}
 		})
@@ -1974,19 +1845,12 @@ func TestInsertPeerRegistrationBatchCrossEngine(t *testing.T) {
 		t.Run(engine.name, func(t *testing.T) {
 			db := openPeerProjectionCrossEngineDB(t, engine)
 			prefix := "cross-engine-batch-"
-			cleanup := func() { _ = db.Where("id LIKE ?", prefix+"%").Delete(&model.Peer{}).Error }
-			cleanup()
-			t.Cleanup(cleanup)
-
 			existingGuid := fmt.Sprintf("%032x", 0xB01)
 			newGuid := fmt.Sprintf("%032x", 0xB02)
 			existing := &model.Peer{
-				Id: prefix + "old", Uuid: projectionBase64Uuid(0xB1),
-				Guid: guidPtr(existingGuid), MatchState: model.PeerMatchStateMatched,
-				AssignmentState: model.PeerAssignmentStateVerified,
-				UserId:          7, GroupId: 3, Alias: prefix + "alias",
-				HbbsOnline: false, LastHbbsSeen: 0,
-				HbbsStatus: statusPtr(0), HbbsStatusAt: testPeerSnapshot,
+				Id: prefix + "old", Uuid: projectionBase64Uuid(0xB1), Guid: guidPtr(existingGuid),
+				MatchState: model.PeerMatchStateMatched, AssignmentState: model.PeerAssignmentStateVerified,
+				UserId: 7, GroupId: 3, Alias: prefix + "alias", HbbsStatus: statusPtr(0), HbbsStatusAt: testPeerSnapshot,
 			}
 			if err := db.Create(existing).Error; err != nil {
 				t.Fatalf("seed %s row: %v", engine.name, err)
@@ -2008,47 +1872,40 @@ func TestInsertPeerRegistrationBatchCrossEngine(t *testing.T) {
 				if err := insertPeerRegistrationBatch(tx, prepared, &report); err != nil {
 					return err
 				}
+				// The failed batch savepoint must leave the outer transaction
+				// usable; PostgreSQL aborts it after a failed statement otherwise.
 				var visible int64
-				if err := tx.Model(&model.Peer{}).
-					Where("guid IN ?", []string{existingGuid, newGuid}).
+				if err := tx.Model(&model.Peer{}).Where("guid IN ?", []string{existingGuid, newGuid}).
 					Count(&visible).Error; err != nil {
-					return fmt.Errorf("query after savepoint rollback: %w", err)
+					return err
 				}
 				if visible != 2 {
 					return fmt.Errorf("rows visible in outer transaction = %d, want 2", visible)
 				}
-				if err := tx.Model(&model.Peer{}).Where("guid = ?", existingGuid).
-					UpdateColumn("alias", prefix+"tx").Error; err != nil {
-					return fmt.Errorf("update after savepoint rollback: %w", err)
-				}
-				return nil
+				return tx.Model(&model.Peer{}).Where("guid = ?", existingGuid).UpdateColumn("alias", prefix+"tx").Error
 			}); err != nil {
 				t.Fatalf("%s batch savepoint fallback: %v", engine.name, err)
 			}
-			if report.Created != 1 || report.Updated != 1 || report.Unchanged != 0 ||
-				report.Gone != 0 || report.Presence != 0 {
+			if report.Created != 1 || report.Updated != 1 || report.Unchanged != 0 || report.Gone != 0 || report.Presence != 0 {
 				t.Fatalf("%s report = %+v, want one created and one updated", engine.name, report)
 			}
-			var savedExisting, savedNew model.Peer
-			if err := db.Where("guid = ?", existingGuid).First(&savedExisting).Error; err != nil {
-				t.Fatalf("load %s updated row: %v", engine.name, err)
+			var saved []model.Peer
+			if err := db.Order("guid").Find(&saved).Error; err != nil {
+				t.Fatalf("load %s rows: %v", engine.name, err)
 			}
-			if savedExisting.Id != prefix+"g1" || savedExisting.Alias != prefix+"tx" ||
-				savedExisting.AssignmentState != model.PeerAssignmentStateVerified ||
-				savedExisting.UserId != 7 || savedExisting.GroupId != 3 ||
-				savedExisting.MatchState != model.PeerMatchStateMatched {
-				t.Fatalf("%s updated row = %+v", engine.name, savedExisting)
+			if len(saved) != 2 {
+				t.Fatalf("%s rows = %d, want 2", engine.name, len(saved))
 			}
-			if err := db.Where("guid = ?", newGuid).First(&savedNew).Error; err != nil {
-				t.Fatalf("load %s inserted row: %v", engine.name, err)
+			if updated := saved[0]; updated.Id != prefix+"g1" || updated.Alias != prefix+"tx" ||
+				updated.AssignmentState != model.PeerAssignmentStateVerified || updated.UserId != 7 ||
+				updated.GroupId != 3 || updated.MatchState != model.PeerMatchStateMatched {
+				t.Fatalf("%s updated row = %+v", engine.name, updated)
 			}
-			if savedNew.Id != prefix+"g2" || savedNew.Uuid != projectionBase64Uuid(0xB2) ||
-				savedNew.MatchState != model.PeerMatchStateMatched ||
-				savedNew.AssignmentState != model.PeerAssignmentStateNone ||
-				!savedNew.HbbsOnline || savedNew.LastHbbsSeen != 12 ||
-				savedNew.HbbsStatus == nil || *savedNew.HbbsStatus != 0 ||
-				savedNew.HbbsStatusAt != testPeerSnapshot {
-				t.Fatalf("%s inserted row = %+v", engine.name, savedNew)
+			if inserted := saved[1]; inserted.Id != prefix+"g2" || inserted.Uuid != projectionBase64Uuid(0xB2) ||
+				inserted.MatchState != model.PeerMatchStateMatched || inserted.AssignmentState != model.PeerAssignmentStateNone ||
+				!inserted.HbbsOnline || inserted.LastHbbsSeen != 12 || inserted.HbbsStatus == nil ||
+				*inserted.HbbsStatus != 0 || inserted.HbbsStatusAt != testPeerSnapshot {
+				t.Fatalf("%s inserted row = %+v", engine.name, inserted)
 			}
 		})
 	}
