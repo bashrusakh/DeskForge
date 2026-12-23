@@ -447,7 +447,10 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 	response.Success(c, outcomes)
 }
 
-// SimpleData returns the requested peer IDs and versions for authenticated clients.
+// SimpleData returns the requested peer IDs and versions with their computed
+// presence. Rows are one page of at most MaxBatchIDs; presence is set only for
+// an Id whose complete matched set is exactly one matched row, so page
+// truncation never makes a duplicated Id look unique.
 // @Tags Peer
 // @Summary Get peer version data
 // @Description Authenticated peer version lookup used by the admin panel.
@@ -472,10 +475,34 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res := service.AllService.PeerService.List(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
-
-		tx.Select("id,version")
-		tx.Where("id in (?)", f.Ids)
-	})
+	snapshot, err := model.PresenceSyncedAt(global.DB)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load device")
+		return
+	}
+	res, err := simpleDataPresence(f.Ids, snapshot)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load device")
+		return
+	}
 	response.Success(c, res)
+}
+
+// simpleDataPresence selects the presence inputs of ids, classifies each row's
+// presence and clears the internal columns again, so only id, version and
+// presence are populated.
+func simpleDataPresence(ids []string, snapshot int64) (*model.PeerList, error) {
+	res := service.AllService.PeerService.List(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
+		tx.Select("id,version,match_state,hbbs_online")
+		tx.Where("id in (?)", ids)
+	})
+	if err := service.AllService.PeerService.ApplyUniqueMatchedPresence(res.Peers, snapshot, model.PeerPresenceNow()); err != nil {
+		return nil, err
+	}
+	// match_state and hbbs_online are presence inputs, not response data.
+	for _, peer := range res.Peers {
+		peer.MatchState = model.PeerMatchStateUnreconciled
+		peer.HbbsOnline = false
+	}
+	return res, nil
 }

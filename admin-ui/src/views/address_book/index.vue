@@ -35,6 +35,7 @@
           row-key="row_id"
           :columns="[
             { prop: 'id', label: 'ID', type: 'text', slot: 'id', minWidth: 170 },
+            { label: T('Status'), type: 'status', slot: 'status' },
             { label: T('Owner'), type: 'tag', slot: 'owner' },
             { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'username', label: T('Username'), type: 'text' },
@@ -51,6 +52,9 @@
             <PlatformIcons :name="platformIcon(row.platform)" style="width: 20px;height: 20px;display: inline-block" color="var(--basicBlack)"/>
             <copyable-text :text="row.id" />
           </div>
+        </template>
+        <template #status="{ row }">
+          <peer-presence :status="presence(row)"/>
         </template>
         <template #owner="{ row }">
           <div class="data-table__cell-inline">
@@ -173,6 +177,7 @@
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import CopyableText from '@/components/ui/CopyableText.vue'
   import CellText from '@/components/ui/CellText.vue'
+  import PeerPresence from '@/components/ui/PeerPresence.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
@@ -188,6 +193,7 @@
     listRes,
     listQuery,
     getList,
+    presence,
     handlerQuery,
     collectionListRes,
     getCollectionList,
