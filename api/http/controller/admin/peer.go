@@ -472,10 +472,13 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res := service.AllService.PeerService.List(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
-
+	res, err := service.AllService.PeerService.ListChecked(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
 		tx.Select("id,version")
 		tx.Where("id in (?)", f.Ids)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load device")
+		return
+	}
 	response.Success(c, res)
 }
