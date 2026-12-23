@@ -5,7 +5,7 @@ The Rust ID/relay server keeps its own SQLite database (`db_v2.sqlite3`, sqlx,
 `server/src/peer.rs`) and is not part of this matrix.
 
 Verification date: 2026-12-23 · branch `fix/680-utc-cross-engine-coverage`
-(timestamp suites verified at `b59c2d0b`, base `c262f724`); the runtime matrix
+(timestamp suites verified at `ac1c7780`, base `c262f724`); the runtime matrix
 was verified on 2026-12-15 on branch `chore/arch-optimization` (HEAD `1592400`;
 verified at `42facae`).
 Environment: Linux amd64, Go 1.27.5 (`GOTOOLCHAIN=go1.27.5`), Docker 29.10.1.
@@ -274,17 +274,21 @@ Reading the result:
 
 - `stored_wall_clock` is the value as stored. Compare it with the API log line
   for the same event; the log line shows the host's **local** wall clock and
-  its offset (`2026-12-23 12:15:30.000000 +02:00`). On MySQL the shift also
+  its offset (`2026-07-23 12:15:30.000000 +02:00`). On MySQL the shift also
   depends on the server's session zone, so read that too:
-  `SELECT @@global.time_zone, @@session.time_zone;` on the MySQL server.
-  - The stored value equals the log's local wall clock → the row holds a local
-    wall clock: **affected**, shifted by the log's offset. This is the
-    PostgreSQL case, and the MySQL case when the server's session zone was UTC.
+  `SELECT @@global.time_zone, @@session.time_zone;` on the MySQL server. The
+  three cases below are one installation's values: a `Europe/Berlin` host in
+  July, where the host's offset is `+02:00`, so the UTC instant of that event
+  is `10:15:30`.
+  - The stored value equals the log's local wall clock (`12:15:30`) → the row
+    holds a local wall clock: **affected**, shifted by the log's offset. This is
+    the PostgreSQL case, and the MySQL case when the server's session zone was
+    UTC.
   - The stored value equals the log's local wall clock **minus the MySQL
-    server's session offset** (for example `07:15:30` for a server whose
-    session zone was `+05:00`) → **affected**, shifted by the host's offset
-    minus the server's session offset. Convert it with that server zone as the
-    second conversion zone of step 4.
+    server's session offset** (`07:15:30` for a server whose session zone was
+    `+05:00`) → **affected**, shifted by the host's offset minus the server's
+    session offset. Convert it with that server zone as the second conversion
+    zone of step 4.
   - The stored value equals the log's local wall clock **minus the log's
     offset** (`10:15:30`) → the row already holds the UTC instant: **not
     affected**.
@@ -498,10 +502,24 @@ The same script runs the UTC timestamp matrix (`TestUTCTimestampMatrix*`) on
 SQLite, MySQL and PostgreSQL: a stored instant is the same instant on the way
 back, the history range, the dashboard window, the retention cutoff and the
 share-record expiry order select exactly the intended rows, and a row without a
-creation instant breaks none of them. The matrix runs twice: once with the
-database servers' default time zone and once with a non-UTC server default
+creation instant breaks none of them. The matrix runs three times: once with
+the database servers' default time zone, once with a non-UTC server default
 (`ALTER DATABASE ... SET timezone` on PostgreSQL, `SET GLOBAL time_zone` on
-MySQL), so the session-level pinning is proven to win over the server default.
+MySQL) — so the session-level pinning is proven to win over the server default
+— and once with the **test process itself** pinned to `TZ=Europe/Berlin`, after
+the server defaults were made non-UTC. That third phase covers the other half
+of the storage convention: the host process's own time zone selects the API's
+log output and nothing else, so the stored instants must not depend on it
+(`TestUTCTimestampMatrixHostTimeZoneDoesNotChangeStorage` writes a row whose
+creation instant the ORM generates from the process clock and asserts that it
+reads back as the same UTC instant). The zone applies to the test process
+only; the database servers keep the non-UTC defaults of the phase before.
+
+The third phase needs the runner's system time-zone data: without it the test
+process cannot enter `Europe/Berlin` and falls back to UTC, so the phase would
+prove nothing. The suite fails loudly in that case instead of passing
+silently — the test asserts that the process really entered the requested
+zone.
 
 The script also runs the legacy timestamp procedure
 (`TestLegacyTimestampProcedure*`) against MySQL and PostgreSQL. It writes rows
