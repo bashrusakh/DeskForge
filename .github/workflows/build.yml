@@ -1000,7 +1000,7 @@ jobs:
   publish-verdict:
     timeout-minutes: 5
     name: Publication verdict
-    needs: [ci-gate, publish-image-platform, publish-image]
+    needs: [ci-gate, publish-image-platform, publish-image, publish-release-manifest]
     if: ${{ !cancelled() && (((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch'))) }}
     runs-on: ubuntu-26.04
     steps:
@@ -1010,6 +1010,8 @@ jobs:
           CURRENT: ${{ needs.ci-gate.outputs.release-current }}
           BUILD: ${{ needs.publish-image-platform.result }}
           PUBLISH: ${{ needs.publish-image.result }}
+          MANIFEST: ${{ needs.publish-release-manifest.result }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           set -eu
           test "$CI" = success
@@ -1017,6 +1019,9 @@ jobs:
             true)
               test "$BUILD" = success
               test "$PUBLISH" = success
+              # A tag publication is complete only when its release manifest
+              # is an asset of the tag's release.
+              if [ "$REF_TYPE" = tag ]; then test "$MANIFEST" = success; fi
               ;;
             false)
               test "$BUILD" = skipped

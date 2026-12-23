@@ -307,16 +307,16 @@ apimain config-doctor            # human-readable report
 apimain config-doctor --json     # machine-readable report
 ```
 
-The same report and explicit update check are available in the Admin UI at **Server > Upgrade** (`/admin/server/upgrade`). The page never checks for updates on load; it shows the build and schema identity, environment presence (never values) and the findings.
+The same report and explicit update check are available in the Admin UI at **Server > Upgrade** (`/admin/server/upgrade`). The page never checks for updates on load; it shows the build and schema identity, environment presence (never values) and the findings. The server-generated report text is English only: localizing diagnostics is an accepted limitation, and the Admin UI adds its own presentation.
 
 The report covers:
 
 - **Build identity** - the version, commit and channel marker of the running image, and the schema version this build expects next to the version the database records.
 - **Environment presence** - whether each tracked operator setting is set. Only presence is reported: a value is never returned, and no secret value appears in the response, the logs or the command output.
 - **Disabled optional features** - the backup export, the artifact storage mode, the commercial licensing state, the native metrics and STUN endpoints, the browser client, the WebSocket gateway and the administrator two-factor policy. A finding carries a `hint` naming the environment setting to change only when an operator action exists; a purely informational finding may have none. A finding that describes one effective setting names where that value came from (`deployment`, `env`, `override` or `default`), so a saved product override is never reported as a deployment value.
-- **Deployment checks** - the read-only deployment mount (without it the backup archive contains neither `.env` nor the Compose files), metrics ports that reuse a listener port (the API HTTP port, HBBS and HBBR with their derived NAT-test and WebSocket ports, or the internal policy port `21120` by default), the artifact storage backup coverage (the archive covers the local `/rdgen-data` volume only, so an S3 bucket, a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT` and the client update payloads stored there must be backed up separately) and a pending schema migration.
+- **Deployment checks** - the read-only deployment mount (without it the backup archive contains neither `.env` nor the Compose files), listener ports (an invalid port setting, or a metrics port that reuses the API HTTP port, HBBS or HBBR with their derived NAT-test and WebSocket ports, or the internal policy port `21120` by default), the artifact storage backup coverage (the archive covers the local `/rdgen-data` volume only, so an S3 bucket, a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT` and the client update payloads stored there must be backed up separately) and the schema state (pending, ahead of this build, or unknown).
 
-`apimain config-doctor` exits 0 when the report was produced without an error-level finding and 1 when it contains one or the configuration could not be read. A warning never fails the command.
+`apimain config-doctor` exits 0 when the report was produced without an error-level finding and 1 when it contains one or the configuration could not be read. With `--check-update` it exits 0 when the check result was printed and 1 when the check could not run. A warning never fails the command.
 
 #### The release manifest
 
@@ -334,7 +334,7 @@ The manifest is generated from the repository itself, so it cannot claim a versi
 
 The check runs only when an administrator asks for it. No startup path, no page load and no background task performs it, and the request follows no operator-supplied URL, so it cannot be turned into a request against an internal service. An unreachable or unreadable manifest is reported as an unavailable check with a message; the server stays on the running release.
 
-`apimain config-doctor --check-update` runs the same check from the host.
+`apimain config-doctor --check-update` runs the same check from the host; it prints only the release check instead of the report.
 
 > [!IMPORTANT]
 > Discovery reports; it never acts. It does not pull an image, rewrite `.env` or the Compose files, change the schema or restart a service. Perform the upgrade yourself after you have read the release notes and made a backup.

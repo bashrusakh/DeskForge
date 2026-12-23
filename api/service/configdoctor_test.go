@@ -137,6 +137,18 @@ func doctorFindings(report *DoctorReport, id string) []DoctorCheck {
 	return found
 }
 
+// doctorCollisions returns the metrics-port collision findings: a listener
+// collision or a shared exporter port.
+func doctorCollisions(report *DoctorReport) []DoctorCheck {
+	var found []DoctorCheck
+	for _, check := range append(append([]DoctorCheck{}, report.Features...), report.Deployment...) {
+		if strings.HasPrefix(check.ID, "deployment.metrics_port_collision") || check.ID == "deployment.metrics_port_shared" {
+			found = append(found, check)
+		}
+	}
+	return found
+}
+
 // A metrics exporter must not reuse a listener port of the deployment or the
 // other exporter's port. The listener set is resolved from the effective
 // configuration, so moving a default port frees it and moving a listener
@@ -147,7 +159,8 @@ func TestDoctorReportPortCollisions(t *testing.T) {
 		hbbsMetrics  string
 		hbbrMetrics  string
 		hbbsPort     string
-		hbbrPort     string
+		relayPort    int
+		relayInvalid bool
 		domain       string
 		apiAddr      string
 		internalPort int
@@ -168,15 +181,15 @@ func TestDoctorReportPortCollisions(t *testing.T) {
 		{name: "moved HBBS port frees the default", hbbsPort: "21130", hbbsMetrics: "21116", want: false},
 		{name: "moved HBBS NAT-test port", hbbsPort: "21130", hbbsMetrics: "21129", want: true, wantTitle: "listener"},
 		{name: "moved HBBS WebSocket port", hbbsPort: "21130", hbbsMetrics: "21132", want: true, wantTitle: "listener"},
-		{name: "moved HBBR port collides", hbbrPort: "21131", hbbrMetrics: "21131", want: true, wantTitle: "listener"},
-		{name: "moved HBBR port frees the default", hbbrPort: "21131", hbbrMetrics: "21117", want: false},
-		{name: "moved HBBR WebSocket port", hbbrPort: "21131", hbbrMetrics: "21133", want: true, wantTitle: "listener"},
+		{name: "moved HBBR port collides", relayPort: 21131, hbbrMetrics: "21131", want: true, wantTitle: "listener"},
+		{name: "moved HBBR port frees the default", relayPort: 21131, hbbrMetrics: "21117", want: false},
+		{name: "moved HBBR WebSocket port", relayPort: 21131, hbbrMetrics: "21133", want: true, wantTitle: "listener"},
 		{name: "moved API HTTP port collides", apiAddr: "127.0.0.1:21140", hbbsMetrics: "21140", want: true, wantTitle: "listener"},
 		{name: "moved API HTTP port frees the default", apiAddr: "127.0.0.1:21140", hbbsMetrics: "21114", want: false},
 		{name: "moved internal policy port collides", internalPort: 21141, hbbsMetrics: "21141", want: true, wantTitle: "listener"},
 		{name: "moved internal policy port frees the default", internalPort: 21141, hbbsMetrics: "21120", want: false},
 		{name: "invalid HBBS port contributes no listener", hbbsPort: "not-a-port", hbbsMetrics: "21116", want: false},
-		{name: "invalid HBBR port contributes no listener", hbbrPort: "not-a-port", hbbrMetrics: "21117", want: false},
+		{name: "invalid HBBR port contributes no listener", relayInvalid: true, hbbrMetrics: "21117", want: false},
 		{name: "standalone HTTPS listens on 443", domain: "desk.example.org", hbbsMetrics: "443", want: true, wantTitle: "listener"},
 		{name: "standalone HTTPS frees gin.api-addr", domain: "desk.example.org", hbbsMetrics: "21114", want: false},
 		// Metrics exporters against each other.
@@ -185,7 +198,6 @@ func TestDoctorReportPortCollisions(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HBBR_PORT", tc.hbbrPort)
 			env := map[string]string{}
 			if tc.hbbsMetrics != "" {
 				env["HBBS_METRICS_PORT"] = tc.hbbsMetrics
@@ -209,12 +221,21 @@ func TestDoctorReportPortCollisions(t *testing.T) {
 				cfg.Gin.ApiAddr = tc.apiAddr
 			}
 			options := doctorTestOptions(t, env, cfg)
-			options.RelayPort = config.LocalRelayPort
+			relayPort := tc.relayPort
+			if relayPort == 0 {
+				relayPort = 21117
+			}
+			options.RelayPort = func(int) (int, error) {
+				if tc.relayInvalid {
+					return relayPort, errors.New("HBBR_PORT must be a TCP port in 1..65535")
+				}
+				return relayPort, nil
+			}
 			if tc.internalPort != 0 {
 				port := tc.internalPort
 				options.InternalPort = func() (int, error) { return port, nil }
 			}
-			collisions := doctorFindings(NewDoctor(options).Report(), "deployment.metrics_port_collision")
+			collisions := doctorCollisions(NewDoctor(options).Report())
 			if !tc.want {
 				if len(collisions) != 0 {
 					t.Fatalf("unexpected collision findings: %+v", collisions)
@@ -271,20 +292,26 @@ func TestDoctorReportFlagsTheMissingDeploymentMount(t *testing.T) {
 	}
 }
 
-// An S3 artifact store is not part of the backup archive.
+// An S3 artifact store is not part of the backup archive; the S3 finding
+// already carries the backup advice, so no second finding repeats it.
 func TestDoctorReportFlagsTheArtifactStoreBackupCoverage(t *testing.T) {
 	cfg := config.Config{
 		App:     config.App{WebClient: 1, RequireAdminMFA: true},
 		Jwt:     config.Jwt{Key: "k"},
 		Storage: config.Storage{Type: config.StorageTypeS3},
 	}
-	report := NewDoctor(doctorTestOptions(t, nil, cfg)).Report()
-
-	if _, ok := doctorFinding(report, "storage.s3"); !ok {
-		t.Fatalf("no S3 storage finding: %+v", report.Features)
+	s3Report := NewDoctor(doctorTestOptions(t, nil, cfg)).Report()
+	if _, ok := doctorFinding(s3Report, "storage.s3"); !ok {
+		t.Fatalf("no S3 storage finding: %+v", s3Report.Features)
 	}
-	if _, ok := doctorFinding(report, "storage.backup_coverage"); !ok {
-		t.Fatalf("no backup coverage finding: %+v", report.Features)
+	if _, ok := doctorFinding(s3Report, "storage.backup_coverage"); ok {
+		t.Fatalf("the S3 backup advice is duplicated: %+v", s3Report.Features)
+	}
+
+	cfg.Storage = config.Storage{Type: config.StorageTypeLocal, Local: config.StorageLocal{Root: "/srv/custom-artifacts"}}
+	localReport := NewDoctor(doctorTestOptions(t, nil, cfg)).Report()
+	if _, ok := doctorFinding(localReport, "storage.backup_coverage"); !ok {
+		t.Fatalf("no backup coverage finding for a custom local root: %+v", localReport.Features)
 	}
 }
 
@@ -305,6 +332,197 @@ func TestDoctorReportFlagsAPendingSchemaMigration(t *testing.T) {
 	}
 	if !strings.Contains(check.Detail, "records schema 1") {
 		t.Fatalf("detail = %q, want the recorded version", check.Detail)
+	}
+}
+
+// A database ahead of the build means an older binary would run against a
+// schema it does not know.
+func TestDoctorReportFlagsADatabaseAheadOfTheBuild(t *testing.T) {
+	previous := CompiledSchemaVersion()
+	SetCompiledSchemaVersion(310)
+	t.Cleanup(func() { SetCompiledSchemaVersion(previous) })
+
+	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+	options := doctorTestOptions(t, nil, cfg)
+	options.SchemaVersion = func() (int, error) { return 311, nil }
+	report := NewDoctor(options).Report()
+
+	check, ok := doctorFinding(report, "schema.ahead")
+	if !ok {
+		t.Fatalf("no ahead schema finding: %+v", report.Deployment)
+	}
+	if check.Severity != DoctorSeverityError {
+		t.Fatalf("severity = %q, want %q", check.Severity, DoctorSeverityError)
+	}
+	if _, ok := doctorFinding(report, "schema.pending"); ok {
+		t.Fatal("an ahead database was reported as pending")
+	}
+}
+
+// The STUN setting follows the native parser: Y enables, N/empty disables and
+// any other value stops the server.
+func TestDoctorReportClassifiesSTUNLikeTheServer(t *testing.T) {
+	cases := []struct {
+		value   string
+		enabled bool
+		invalid bool
+	}{
+		{"", false, false},
+		{"N", false, false},
+		{"n", false, false},
+		{"Y", true, false},
+		{"y", true, false},
+		{"true", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.value, func(t *testing.T) {
+			env := map[string]string{}
+			if tc.value != "" {
+				env["STUN"] = tc.value
+			}
+			cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+			report := NewDoctor(doctorTestOptions(t, env, cfg)).Report()
+			_, disabled := doctorFinding(report, "stun.disabled")
+			_, invalid := doctorFinding(report, "stun.invalid")
+			switch {
+			case tc.invalid:
+				if !invalid || disabled {
+					t.Fatalf("STUN=%q: invalid = %v, disabled = %v", tc.value, invalid, disabled)
+				}
+			case tc.enabled:
+				if invalid || disabled {
+					t.Fatalf("STUN=%q: invalid = %v, disabled = %v", tc.value, invalid, disabled)
+				}
+			default:
+				if invalid || !disabled {
+					t.Fatalf("STUN=%q: invalid = %v, disabled = %v", tc.value, invalid, disabled)
+				}
+			}
+		})
+	}
+}
+
+// Two findings never share an id: the id carries the setting or subject it is
+// about.
+func TestDoctorReportKeepsFindingIDsUnique(t *testing.T) {
+	env := map[string]string{
+		"HBBS_METRICS_PORT": "21116",
+		"HBBR_METRICS_PORT": "21116",
+	}
+	cfg := config.Config{
+		App:   config.App{WebClient: 1, RequireAdminMFA: true},
+		Admin: config.Admin{IdServerPort: 70000, RelayServerPort: 70001},
+		Gin:   config.Gin{ApiAddr: "0.0.0.0:21114"},
+		Jwt:   config.Jwt{Key: "k"},
+	}
+	report := NewDoctor(doctorTestOptions(t, env, cfg)).Report()
+	seen := map[string]bool{}
+	for _, check := range append(append([]DoctorCheck{}, report.Features...), report.Deployment...) {
+		if seen[check.ID] {
+			t.Fatalf("duplicate finding id %q: %+v", check.ID, report.Deployment)
+		}
+		seen[check.ID] = true
+	}
+	if len(doctorFindings(report, "deployment.metrics_port_shared")) != 1 {
+		t.Fatalf("shared metrics port not reported: %+v", report.Deployment)
+	}
+}
+
+// An unusable HBBS port or API address is an error finding, not a silently
+// dropped listener.
+func TestDoctorReportFlagsInvalidListenerSettings(t *testing.T) {
+	env := map[string]string{"HBBS_PORT": "not-a-port"}
+	cfg := config.Config{
+		App: config.App{WebClient: 1, RequireAdminMFA: true},
+		Gin: config.Gin{ApiAddr: "not-an-address"},
+		Jwt: config.Jwt{Key: "k"},
+	}
+	report := NewDoctor(doctorTestOptions(t, env, cfg)).Report()
+
+	for _, id := range []string{"deployment.hbbs_port_invalid", "deployment.api_addr_invalid"} {
+		check, ok := doctorFinding(report, id)
+		if !ok {
+			t.Fatalf("missing finding %s: %+v", id, report.Deployment)
+		}
+		if check.Severity != DoctorSeverityError {
+			t.Fatalf("finding %s severity = %q, want %q", id, check.Severity, DoctorSeverityError)
+		}
+	}
+}
+
+// The warning codes of the license owner drive the rendered detail.
+func TestLicenseWarningDetailUsesTheProducerCodes(t *testing.T) {
+	if got := licenseWarningDetail(LicenseWarning{Code: "license_expiring", DaysLeft: 7}); got != "the license expires in 7 day(s)" {
+		t.Fatalf("expiring detail = %q", got)
+	}
+	if got := licenseWarningDetail(LicenseWarning{Code: "license_grace", DaysLeft: 3}); got != "the license is in its grace period with 3 day(s) left" {
+		t.Fatalf("grace detail = %q", got)
+	}
+}
+
+// Every tracked setting must stay a real template setting, so a rename cannot
+// leave the doctor stale.
+func TestDoctorTrackedSettingsExistInTheTemplate(t *testing.T) {
+	template, err := os.ReadFile("../../.env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := map[string]bool{}
+	for _, line := range strings.Split(string(template), "\n") {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "#")
+		if name, _, ok := strings.Cut(line, "="); ok {
+			declared[name] = true
+		}
+	}
+	for _, setting := range doctorEnvSettings {
+		if !declared[setting.Name] {
+			t.Fatalf("doctor tracks %s, which .env.example does not declare", setting.Name)
+		}
+	}
+}
+
+// Only the irreversible migrations this server has not applied are listed;
+// without a schema reader every migration of the release is listed with a note.
+func TestDoctorUpdateCheckListsOnlyUnappliedIrreversibleMigrations(t *testing.T) {
+	const manifest = `{
+		"manifest_version": 1,
+		"release": {"tag": "v9.9.9", "version": "9.9.9", "commit": "1111111111111111111111111111111111111111", "channel": "stable"},
+		"database": {"schema_version": 312, "irreversible_migrations": [
+			{"version": 309, "summary": "applied"},
+			{"version": 311, "summary": "pending"},
+			{"version": 312, "summary": "pending too"}
+		]},
+		"env_schema": [], "compose": {}, "advisories": []
+	}`
+	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+	fetcher := func(context.Context, string) ([]byte, error) { return []byte(manifest), nil }
+
+	known := doctorTestOptions(t, nil, cfg)
+	known.Fetcher = fetcher
+	known.SchemaVersion = func() (int, error) { return 310, nil }
+	result, err := NewDoctor(known).CheckUpdate(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.IrreversibleMigrations) != 2 ||
+		result.IrreversibleMigrations[0].Version != 311 || result.IrreversibleMigrations[1].Version != 312 {
+		t.Fatalf("migrations = %+v, want only 311 and 312", result.IrreversibleMigrations)
+	}
+	if result.Message != "" {
+		t.Fatalf("unexpected note: %q", result.Message)
+	}
+
+	unknown := doctorTestOptions(t, nil, cfg)
+	unknown.Fetcher = fetcher
+	result, err = NewDoctor(unknown).CheckUpdate(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.IrreversibleMigrations) != 3 {
+		t.Fatalf("migrations = %+v, want every migration when the schema is unknown", result.IrreversibleMigrations)
+	}
+	if result.Message == "" {
+		t.Fatal("no note for an unknown schema version")
 	}
 }
 
@@ -342,7 +560,7 @@ func TestDoctorReportFlagsAnInvalidMetricsPort(t *testing.T) {
 	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
 	report := NewDoctor(doctorTestOptions(t, env, cfg)).Report()
 
-	check, ok := doctorFinding(report, "deployment.metrics_port_invalid")
+	check, ok := doctorFinding(report, "deployment.metrics_port_invalid.hbbs_metrics_port")
 	if !ok {
 		t.Fatalf("no metrics port finding: %+v", report.Deployment)
 	}

@@ -572,7 +572,6 @@ export function collectRepoEnvSources(root) {
 
 function main(argv) {
   const root = resolve(argv[2] ?? process.cwd());
-  const tracked = listTracked(root);
   const trackedMarkdown = listTracked(root, '*.md');
   const input = collectRepoEnvSources(root);
   const envText = readRepoFile(root, '.env.example');

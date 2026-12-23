@@ -148,8 +148,9 @@ type DoctorOptions struct {
 	Config *config.Config
 	// Getenv reads the operator environment. Only presence is used.
 	Getenv func(string) string
-	// ConfigPath is the configuration file the deployment uses.
-	ConfigPath string
+	// DeploymentDir is the deployment directory whose presence the report
+	// checks. An empty value selects the bundled /deployment mount.
+	DeploymentDir string
 	// App reports the running build identity.
 	App *AppService
 	// ProductSettings is the effective product configuration owner. A nil
@@ -180,41 +181,44 @@ type DoctorOptions struct {
 // writes a file, never mutates the configuration and never contacts the
 // network unless an update check is explicitly requested.
 type Doctor struct {
-	cfg        *config.Config
-	getenv     func(string) string
-	configPath string
-	app        *AppService
-	product    *ProductSettings
-	license    *LicenseService
-	schema     func() (int, error)
-	stat       func(string) (os.FileInfo, error)
-	internal   func() (int, error)
-	relay      func(int) (int, error)
-	secretKey  func() bool
-	fetcher    ReleaseManifestFetcher
+	cfg           *config.Config
+	getenv        func(string) string
+	deploymentDir string
+	app           *AppService
+	product       *ProductSettings
+	license       *LicenseService
+	schema        func() (int, error)
+	stat          func(string) (os.FileInfo, error)
+	internal      func() (int, error)
+	relay         func(int) (int, error)
+	secretKey     func() bool
+	fetcher       ReleaseManifestFetcher
 }
 
 // NewDoctor builds a doctor from its explicit dependencies.
 func NewDoctor(opts DoctorOptions) *Doctor {
 	d := &Doctor{
-		cfg:        opts.Config,
-		getenv:     opts.Getenv,
-		configPath: opts.ConfigPath,
-		app:        opts.App,
-		product:    opts.ProductSettings,
-		license:    opts.License,
-		schema:     opts.SchemaVersion,
-		stat:       opts.Stat,
-		internal:   opts.InternalPort,
-		relay:      opts.RelayPort,
-		secretKey:  opts.SecretEncryptionKeyConfigured,
-		fetcher:    opts.Fetcher,
+		cfg:           opts.Config,
+		getenv:        opts.Getenv,
+		deploymentDir: opts.DeploymentDir,
+		app:           opts.App,
+		product:       opts.ProductSettings,
+		license:       opts.License,
+		schema:        opts.SchemaVersion,
+		stat:          opts.Stat,
+		internal:      opts.InternalPort,
+		relay:         opts.RelayPort,
+		secretKey:     opts.SecretEncryptionKeyConfigured,
+		fetcher:       opts.Fetcher,
 	}
 	if d.cfg == nil {
 		d.cfg = &config.Config{}
 	}
 	if d.getenv == nil {
 		d.getenv = os.Getenv
+	}
+	if d.deploymentDir == "" {
+		d.deploymentDir = BackupDeploymentDir
 	}
 	if d.app == nil {
 		d.app = &AppService{}
@@ -254,7 +258,9 @@ func (d *Doctor) Report() *DoctorReport {
 }
 
 // CheckUpdate performs the explicit update check. It is the only path that
-// reaches the network, and it never runs on startup or on a page load.
+// reaches the network, and it never runs on startup or on a page load. When
+// the running schema version is known, only the irreversible migrations this
+// server has not applied yet are reported.
 func (d *Doctor) CheckUpdate(ctx context.Context) (*UpdateCheckResult, error) {
 	if d.fetcher == nil {
 		return nil, errDoctorOffline
@@ -264,7 +270,31 @@ func (d *Doctor) CheckUpdate(ctx context.Context) (*UpdateCheckResult, error) {
 		Commit:  d.app.GetAppCommit(),
 		Beta:    d.app.IsBeta(),
 	}
-	return CheckReleaseUpdate(ctx, d.fetcher, current)
+	result, err := CheckReleaseUpdate(ctx, d.fetcher, current)
+	if err != nil {
+		return nil, err
+	}
+	state := d.schemaState()
+	if !state.Known {
+		if len(result.IrreversibleMigrations) > 0 {
+			result.Message = "The running schema version is unknown, so every irreversible migration of the release is listed."
+		}
+		return result, nil
+	}
+	result.IrreversibleMigrations = irreversibleMigrationsAfter(result.IrreversibleMigrations, state.Current)
+	return result, nil
+}
+
+// irreversibleMigrationsAfter keeps the irreversible migrations a server at
+// schema has not applied yet.
+func irreversibleMigrationsAfter(migrations []ReleaseManifestMigration, schema int) []ReleaseManifestMigration {
+	pending := make([]ReleaseManifestMigration, 0, len(migrations))
+	for _, migration := range migrations {
+		if migration.Version > schema {
+			pending = append(pending, migration)
+		}
+	}
+	return pending
 }
 
 // errDoctorOffline reports that the doctor has no manifest fetcher, so the
@@ -340,6 +370,8 @@ func (d *Doctor) featureChecks() []DoctorCheck {
 }
 
 // storageChecks reports the artifact storage mode and its backup coverage.
+// The S3 finding already carries the backup advice, so a second finding for
+// the same store would only repeat it; a custom local root keeps its own.
 func (d *Doctor) storageChecks() []DoctorCheck {
 	checks := make([]DoctorCheck, 0, 2)
 	storageType := strings.ToLower(strings.TrimSpace(d.cfg.Storage.Type))
@@ -347,47 +379,44 @@ func (d *Doctor) storageChecks() []DoctorCheck {
 		storageType = config.StorageTypeLocal
 	}
 	if storageType == config.StorageTypeS3 {
-		checks = append(checks, DoctorCheck{
+		return append(checks, DoctorCheck{
 			ID:       "storage.s3",
 			Severity: DoctorSeverityInfo,
 			Title:    "Artifact storage uses an S3-compatible bucket",
 			Detail:   "Client build artifacts and client update payloads live in the bucket, not on the API data volume.",
-			Hint:     "Back up the bucket separately: the server backup archive does not include it.",
-		})
-	} else {
-		checks = append(checks, DoctorCheck{
-			ID:       "storage.local",
-			Severity: DoctorSeverityInfo,
-			Title:    "Artifact storage uses the local backend",
-			Detail:   "Client build artifacts and client update payloads are written to the local artifact root.",
-			Hint:     "Keep the artifact root on a backed-up volume; the server backup archive covers /rdgen-data only.",
+			Hint:     "Back up the bucket and its client update payloads separately: the server backup archive does not include them.",
 		})
 	}
+	checks = append(checks, DoctorCheck{
+		ID:       "storage.local",
+		Severity: DoctorSeverityInfo,
+		Title:    "Artifact storage uses the local backend",
+		Detail:   "Client build artifacts and client update payloads are written to the local artifact root.",
+		Hint:     "Keep the artifact root on a backed-up volume; the server backup archive covers /rdgen-data only.",
+	})
 	root := strings.TrimSpace(d.cfg.Storage.Local.Root)
 	if root == "" {
 		root = config.DefaultStorageLocalRoot
 	}
-	if storageType != config.StorageTypeLocal || root != config.DefaultStorageLocalRoot {
+	if root != config.DefaultStorageLocalRoot {
 		checks = append(checks, DoctorCheck{
 			ID:       "storage.backup_coverage",
 			Severity: DoctorSeverityInfo,
 			Title:    "The backup archive does not cover the artifact store",
-			Detail:   "The archive contains the local /rdgen-data volume only; an S3 bucket or a custom local root is not part of it.",
-			Hint:     "Back up the artifact store and its client update payloads separately.",
+			Detail:   "The archive contains the local /rdgen-data volume only; a custom local root is not part of it.",
+			Hint:     "Back up the custom artifact root and its client update payloads separately.",
 		})
 	}
 	return checks
 }
 
-// licenseChecks reports the commercial licensing state.
+// licenseChecks reports the commercial licensing state. The offline CLI has
+// no licensing owner, so it reports nothing rather than a finding that would
+// describe a defect that is not there; the API process owns the license
+// service.
 func (d *Doctor) licenseChecks() []DoctorCheck {
 	if d.license == nil {
-		return []DoctorCheck{{
-			ID:       "license.unavailable",
-			Severity: DoctorSeverityInfo,
-			Title:    "The commercial licensing state is unavailable",
-			Detail:   "The licensing owner is not initialized, so no commercial state can be reported.",
-		}}
+		return nil
 	}
 	entitlements := d.license.Entitlements()
 	checks := make([]DoctorCheck, 0, 3)
@@ -415,9 +444,9 @@ func (d *Doctor) licenseChecks() []DoctorCheck {
 // license content.
 func licenseWarningDetail(warning LicenseWarning) string {
 	switch warning.Code {
-	case "expiring":
+	case "license_expiring":
 		return "the license expires in " + strconv.FormatInt(warning.DaysLeft, 10) + " day(s)"
-	case "grace":
+	case "license_grace":
 		return "the license is in its grace period with " + strconv.FormatInt(warning.DaysLeft, 10) + " day(s) left"
 	default:
 		return "the commercial state reports " + warning.Code
@@ -438,7 +467,17 @@ func (d *Doctor) observabilityChecks() []DoctorCheck {
 			Hint:     "Set HBBS_METRICS_PORT and/or HBBR_METRICS_PORT to a free port and recreate the container.",
 		})
 	}
-	if !d.stunEnabled() {
+	enabled, invalid := d.stunState()
+	switch {
+	case invalid:
+		checks = append(checks, DoctorCheck{
+			ID:       "stun.invalid",
+			Severity: DoctorSeverityError,
+			Title:    "The STUN setting is not Y or N",
+			Detail:   "The native server refuses to start when STUN is neither Y nor N.",
+			Hint:     "Set STUN=Y to enable it or STUN=N to disable it, then recreate the container.",
+		})
+	case !enabled:
 		checks = append(checks, DoctorCheck{
 			ID:       "stun.disabled",
 			Severity: DoctorSeverityInfo,
@@ -512,64 +551,29 @@ func (d *Doctor) accessChecks() []DoctorCheck {
 func (d *Doctor) deploymentChecks(schema DoctorSchema) []DoctorCheck {
 	checks := make([]DoctorCheck, 0, 8)
 
-	if _, err := d.stat(BackupDeploymentDir); err != nil {
+	if _, err := d.stat(d.deploymentDir); err != nil {
 		checks = append(checks, DoctorCheck{
 			ID:       "deployment.mount_missing",
 			Severity: DoctorSeverityWarning,
 			Title:    "The deployment directory is not mounted",
-			Detail:   "Without the " + BackupDeploymentDir + " mount the backup archive contains neither .env nor the Compose files.",
-			Hint:     "Mount the Compose project directory read-only at " + BackupDeploymentDir + " and recreate the container.",
+			Detail:   "Without the " + d.deploymentDir + " mount the backup archive contains neither .env nor the Compose files.",
+			Hint:     "Mount the Compose project directory read-only at " + d.deploymentDir + " and recreate the container.",
 		})
 	}
 
-	internalPort, internalErr := d.internal()
-	if internalErr != nil {
-		checks = append(checks, DoctorCheck{
-			ID:       "deployment.internal_port_invalid",
-			Severity: DoctorSeverityError,
-			Title:    "The internal policy port is invalid",
-			Detail:   internalErr.Error(),
-			Hint:     "Set " + config.InternalPortEnv + " to a TCP port in 1..65535.",
-		})
-	}
-
-	if _, err := d.relay(d.cfg.Admin.RelayServerPort); err != nil {
-		checks = append(checks, DoctorCheck{
-			ID:       "deployment.relay_port_invalid",
-			Severity: DoctorSeverityError,
-			Title:    "The relay port is invalid",
-			Detail:   err.Error(),
-			Hint:     "Set " + config.RelayPortEnv + " to a TCP port in 1..65535.",
-		})
-	}
-
-	for _, admin := range []struct {
-		name string
-		port int
-	}{
-		{"admin.id-server-port", d.cfg.Admin.IdServerPort},
-		{"admin.relay-server-port", d.cfg.Admin.RelayServerPort},
-	} {
-		if admin.port != 0 && (admin.port < 1 || admin.port > 65535) {
-			checks = append(checks, DoctorCheck{
-				ID:       "deployment.admin_port_invalid",
-				Severity: DoctorSeverityError,
-				Title:    "An administrator port is out of range",
-				Detail:   admin.name + " is " + strconv.Itoa(admin.port) + ", which is not a TCP port.",
-				Hint:     "Set " + admin.name + " to a TCP port in 1..65535.",
-			})
-		}
-	}
-
-	checks = append(checks, d.portCollisionChecks(internalPort, internalErr == nil)...)
+	checks = append(checks, d.portChecks()...)
 
 	switch {
 	case !schema.Known:
+		detail := "The database could not be read, so the pending migration state is unknown."
+		if d.schema == nil {
+			detail = "The database schema is not read by this command."
+		}
 		checks = append(checks, DoctorCheck{
 			ID:       "schema.unknown",
 			Severity: DoctorSeverityInfo,
-			Title:    "The recorded database schema version is unknown",
-			Detail:   "The database could not be read, so the pending migration state is unknown.",
+			Title:    "The database schema version is unknown",
+			Detail:   detail,
 		})
 	case schema.Expected > 0 && schema.Current < schema.Expected:
 		checks = append(checks, DoctorCheck{
@@ -579,6 +583,15 @@ func (d *Doctor) deploymentChecks(schema DoctorSchema) []DoctorCheck {
 			Detail: "The database records schema " + strconv.Itoa(schema.Current) +
 				" while this build expects schema " + strconv.Itoa(schema.Expected) + ".",
 			Hint: "The migration runs at API startup. Back up the database before the first start of the new image.",
+		})
+	case schema.Expected > 0 && schema.Current > schema.Expected:
+		checks = append(checks, DoctorCheck{
+			ID:       "schema.ahead",
+			Severity: DoctorSeverityError,
+			Title:    "The database is ahead of the schema this build expects",
+			Detail: "The database records schema " + strconv.Itoa(schema.Current) +
+				" while this build expects schema " + strconv.Itoa(schema.Expected) + ".",
+			Hint: "Do not start an older binary without a matching backup: it cannot undo migrations it does not know.",
 		})
 	}
 
@@ -600,84 +613,135 @@ type doctorListenerPort struct {
 	port  int
 }
 
-// effectiveListenerPorts reports every TCP port the bundled services listen
-// on for the effective configuration; it owns the port derivation. HBBS serves
-// HBBS_PORT (default 21116), the NAT-test/command port one below it and
-// WebSocket two above it (server/src/main.rs, rendezvous_server.rs). HBBR
-// serves the local relay port (HBBR_PORT over admin.relay-server-port, default
-// 21117) and WebSocket two above it (server/src/relay_server.rs). The API
-// serves HTTP on gin.api-addr (or :80/:443 under standalone HTTPS) and the
-// loopback policy channel on the internal port. WS_SOCKET and WS_ONLY are
-// alternate native modes.
-func (d *Doctor) effectiveListenerPorts(internalPort int, internalValid bool) []doctorListenerPort {
-	listeners := make([]doctorListenerPort, 0, 8)
-	if internalValid {
-		listeners = append(listeners, doctorListenerPort{owner: "the loopback policy listener", port: internalPort})
-	}
-	listeners = append(listeners, d.apiListenerPorts()...)
-	if base := d.hbbsBasePort(); base > 0 {
-		listeners = append(listeners,
-			doctorListenerPort{owner: "the HBBS ID server", port: base},
-			doctorListenerPort{owner: "the HBBS NAT-test/command listener", port: base - 1},
-			doctorListenerPort{owner: "the HBBS WebSocket endpoint", port: base + 2},
-		)
-	}
-	if relay, err := d.relay(d.cfg.Admin.RelayServerPort); err == nil && relay > 0 {
-		listeners = append(listeners, doctorListenerPort{owner: "the HBBR relay server", port: relay})
-		if relay <= 65533 {
-			listeners = append(listeners, doctorListenerPort{owner: "the HBBR WebSocket endpoint", port: relay + 2})
-		}
-	}
-	return listeners
+// portChecks reports every port finding of the deployment: a port setting
+// that cannot be used, and a metrics exporter that reuses a listener port or
+// the other exporter's port.
+func (d *Doctor) portChecks() []DoctorCheck {
+	listeners, checks := d.resolveListenerPorts()
+	return append(checks, d.metricsPortChecks(listeners)...)
 }
 
-// apiListenerPorts reports the TCP ports of the API HTTP server. Standalone
-// HTTPS serves :80 and :443 instead of gin.api-addr (api/http/http.go,
-// api/http/acme.go).
-func (d *Doctor) apiListenerPorts() []doctorListenerPort {
+// resolveListenerPorts reports every TCP port the bundled services listen on
+// and a finding for each port setting that cannot be used. It owns the port
+// derivation: HBBS serves HBBS_PORT (default 21116), the NAT-test/command port
+// one below it and WebSocket two above it (server/src/main.rs,
+// rendezvous_server.rs); HBBR serves the local relay port (HBBR_PORT over
+// admin.relay-server-port, default 21117) and WebSocket two above it
+// (server/src/relay_server.rs); the API serves HTTP on gin.api-addr (or :80
+// and :443 under standalone HTTPS) and the loopback policy channel on the
+// internal port. WS_SOCKET and WS_ONLY are alternate native modes.
+func (d *Doctor) resolveListenerPorts() ([]doctorListenerPort, []DoctorCheck) {
+	listeners := make([]doctorListenerPort, 0, 8)
+	findings := make([]DoctorCheck, 0, 5)
+
+	internalPort, internalErr := d.internal()
+	if internalErr != nil {
+		findings = append(findings, invalidPortFinding(
+			"deployment.internal_port_invalid", "The internal policy port is invalid",
+			internalErr.Error(), "Set "+config.InternalPortEnv+" to a TCP port in 1..65535."))
+	} else {
+		listeners = append(listeners, doctorListenerPort{owner: "the loopback policy listener", port: internalPort})
+	}
+
+	relayPort, relayErr := d.relay(d.cfg.Admin.RelayServerPort)
+	if relayErr != nil {
+		findings = append(findings, invalidPortFinding(
+			"deployment.relay_port_invalid", "The relay port is invalid",
+			relayErr.Error(), "Set "+config.RelayPortEnv+" to a TCP port in 1..65535."))
+	} else if relayPort > 0 {
+		listeners = append(listeners, doctorListenerPort{owner: "the HBBR relay server", port: relayPort})
+		if relayPort <= 65533 {
+			listeners = append(listeners, doctorListenerPort{owner: "the HBBR WebSocket endpoint", port: relayPort + 2})
+		}
+	}
+
+	hbbsPort, hbbsErr := d.hbbsBasePort()
+	if hbbsErr != "" {
+		findings = append(findings, invalidPortFinding(
+			"deployment.hbbs_port_invalid", "The HBBS port is invalid",
+			hbbsErr, "Set "+hbbsPortEnv+" to a TCP port in 3..65533."))
+	} else {
+		listeners = append(listeners,
+			doctorListenerPort{owner: "the HBBS ID server", port: hbbsPort},
+			doctorListenerPort{owner: "the HBBS NAT-test/command listener", port: hbbsPort - 1},
+			doctorListenerPort{owner: "the HBBS WebSocket endpoint", port: hbbsPort + 2},
+		)
+	}
+
+	apiPorts, apiErr := d.apiListenerPorts()
+	if apiErr != "" {
+		findings = append(findings, invalidPortFinding(
+			"deployment.api_addr_invalid", "The API listen address is invalid",
+			apiErr, "Set RUSTDESK_API_GIN_API_ADDR to host:port, for example 0.0.0.0:21114."))
+	} else {
+		listeners = append(listeners, apiPorts...)
+	}
+
+	for _, admin := range []struct {
+		name    string
+		subject string
+		port    int
+	}{
+		{"admin.id-server-port", "id_server_port", d.cfg.Admin.IdServerPort},
+		{"admin.relay-server-port", "relay_server_port", d.cfg.Admin.RelayServerPort},
+	} {
+		if admin.port != 0 && (admin.port < 1 || admin.port > 65535) {
+			findings = append(findings, invalidPortFinding(
+				"deployment.admin_port_invalid."+admin.subject, "An administrator port is out of range",
+				admin.name+" is "+strconv.Itoa(admin.port)+", which is not a TCP port.",
+				"Set "+admin.name+" to a TCP port in 1..65535."))
+		}
+	}
+
+	return listeners, findings
+}
+
+// apiListenerPorts reports the TCP ports of the API HTTP server and a detail
+// when gin.api-addr cannot be used. Standalone HTTPS serves :80 and :443
+// instead of gin.api-addr (api/http/http.go, api/http/acme.go).
+func (d *Doctor) apiListenerPorts() ([]doctorListenerPort, string) {
 	if strings.TrimSpace(d.getenv("DESKFORGE_DOMAIN")) != "" {
 		return []doctorListenerPort{
 			{owner: "the standalone HTTP listener", port: 80},
 			{owner: "the standalone HTTPS listener", port: 443},
-		}
+		}, ""
 	}
 	addr := strings.TrimSpace(d.cfg.Gin.ApiAddr)
 	if addr == "" {
 		// net/http serves ":http" (port 80) for an empty address.
-		return []doctorListenerPort{{owner: "the API HTTP server", port: 80}}
+		return []doctorListenerPort{{owner: "the API HTTP server", port: 80}}, ""
 	}
 	_, rawPort, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil
+		return nil, "RUSTDESK_API_GIN_API_ADDR is not a host:port address."
 	}
 	port, err := strconv.Atoi(rawPort)
 	if err != nil || port < 1 || port > 65535 {
-		return nil
+		return nil, "RUSTDESK_API_GIN_API_ADDR has no TCP port in 1..65535."
 	}
-	return []doctorListenerPort{{owner: "the API HTTP server", port: port}}
+	return []doctorListenerPort{{owner: "the API HTTP server", port: port}}, ""
 }
 
 // hbbsBasePort resolves HBBS's base port from HBBS_PORT (docker/scripts/
-// hbbs-run.sh passes it to hbbs -p). hbbs rejects a base below 3 and cannot
-// bind its WebSocket port above 65533, so such a value contributes no
-// listener.
-func (d *Doctor) hbbsBasePort() int {
+// hbbs-run.sh passes it to hbbs -p) and a detail when it cannot be used. hbbs
+// rejects a base below 3 and cannot bind its WebSocket port above 65533.
+func (d *Doctor) hbbsBasePort() (int, string) {
 	raw := strings.TrimSpace(d.getenv(hbbsPortEnv))
 	if raw == "" {
-		return config.DefaultIdServerPort
+		return config.DefaultIdServerPort, ""
 	}
 	port, err := strconv.Atoi(raw)
 	if err != nil || port < 3 || port > 65533 {
-		return 0
+		return 0, hbbsPortEnv + " is not a TCP port in 3..65533."
 	}
-	return port
+	return port, ""
 }
 
-// portCollisionChecks reports metrics ports that reuse a listener port or
-// each other's port.
-func (d *Doctor) portCollisionChecks(internalPort int, internalValid bool) []DoctorCheck {
+// metricsPortChecks reports a metrics exporter that reuses a listener port or
+// the other exporter's port. IDs carry the metrics setting so findings stay
+// unique within one report.
+func (d *Doctor) metricsPortChecks(listeners []doctorListenerPort) []DoctorCheck {
 	checks := make([]DoctorCheck, 0, 3)
-	listeners := d.effectiveListenerPorts(internalPort, internalValid)
 	metrics := make([]doctorMetricsPort, 0, 2)
 	for _, setting := range []string{"HBBS_METRICS_PORT", "HBBR_METRICS_PORT"} {
 		port, set, valid := d.portSetting(setting)
@@ -687,14 +751,12 @@ func (d *Doctor) portCollisionChecks(internalPort int, internalValid bool) []Doc
 		if !entry.set {
 			continue
 		}
+		subject := strings.ToLower(entry.name)
 		if !entry.valid {
-			checks = append(checks, DoctorCheck{
-				ID:       "deployment.metrics_port_invalid",
-				Severity: DoctorSeverityError,
-				Title:    "A metrics port is not a TCP port",
-				Detail:   entry.name + " is not a TCP port in 1..65535.",
-				Hint:     "Set " + entry.name + " to a TCP port in 1..65535.",
-			})
+			checks = append(checks, invalidPortFinding(
+				"deployment.metrics_port_invalid."+subject, "A metrics port is not a TCP port",
+				entry.name+" is not a TCP port in 1..65535.",
+				"Set "+entry.name+" to a TCP port in 1..65535."))
 			continue
 		}
 		for _, listener := range listeners {
@@ -702,19 +764,18 @@ func (d *Doctor) portCollisionChecks(internalPort int, internalValid bool) []Doc
 				continue
 			}
 			checks = append(checks, DoctorCheck{
-				ID:       "deployment.metrics_port_collision",
+				ID:       "deployment.metrics_port_collision." + subject,
 				Severity: DoctorSeverityWarning,
 				Title:    "A metrics port reuses a listener port",
-				Detail: entry.name + " uses " + strconv.Itoa(entry.port) +
-					", already bound by " + listener.owner + ".",
-				Hint: "Choose a free port for " + entry.name + ".",
+				Detail:   entry.name + " uses " + strconv.Itoa(entry.port) + ", already bound by " + listener.owner + ".",
+				Hint:     "Choose a free port for " + entry.name + ".",
 			})
 			break
 		}
 	}
 	if metrics[0].set && metrics[0].valid && metrics[1].set && metrics[1].valid && metrics[0].port == metrics[1].port {
 		checks = append(checks, DoctorCheck{
-			ID:       "deployment.metrics_port_collision",
+			ID:       "deployment.metrics_port_shared",
 			Severity: DoctorSeverityWarning,
 			Title:    "Both metrics exporters use the same port",
 			Detail:   "HBBS_METRICS_PORT and HBBR_METRICS_PORT are both " + strconv.Itoa(metrics[0].port) + ".",
@@ -722,6 +783,12 @@ func (d *Doctor) portCollisionChecks(internalPort int, internalValid bool) []Doc
 		})
 	}
 	return checks
+}
+
+// invalidPortFinding renders one error-level finding for a port setting that
+// cannot be used.
+func invalidPortFinding(id, title, detail, hint string) DoctorCheck {
+	return DoctorCheck{ID: id, Severity: DoctorSeverityError, Title: title, Detail: detail, Hint: hint}
 }
 
 // portSetting reads one port-valued operator setting. It reports whether the
@@ -739,10 +806,18 @@ func (d *Doctor) portSetting(name string) (int, bool, bool) {
 	return port, true, true
 }
 
-// stunEnabled reports whether the native STUN responder is enabled. The
-// native server accepts "Y" and treats everything else as disabled.
-func (d *Doctor) stunEnabled() bool {
-	return strings.EqualFold(strings.TrimSpace(d.getenv("STUN")), "Y")
+// stunState classifies the STUN setting exactly like the native parser
+// (server/src/stun.rs): empty or N disables it, Y enables it and any other
+// value stops the native server.
+func (d *Doctor) stunState() (enabled, invalid bool) {
+	switch strings.ToUpper(strings.TrimSpace(d.getenv("STUN"))) {
+	case "", "N":
+		return false, false
+	case "Y":
+		return true, false
+	default:
+		return false, true
+	}
 }
 
 // summarizeChecks counts the findings by severity.

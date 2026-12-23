@@ -240,7 +240,14 @@ const InternalPortEnv = "RUSTDESK_API_ADMIN_INTERNAL_PORT"
 // default; callers must treat it as a startup error. HBBS treats the same
 // value as unavailable and fails closed.
 func InternalPort() (int, error) {
-	raw, ok := os.LookupEnv(InternalPortEnv)
+	return InternalPortFrom(os.LookupEnv)
+}
+
+// InternalPortFrom resolves the policy port from an environment lookup. It is
+// the same precedence for the process environment and for the deployment .env
+// file the offline doctor reads.
+func InternalPortFrom(lookup func(string) (string, bool)) (int, error) {
+	raw, ok := lookup(InternalPortEnv)
 	if !ok || strings.TrimSpace(raw) == "" {
 		return DefaultInternalPort, nil
 	}
@@ -368,11 +375,18 @@ const RelayPortEnv = "HBBR_PORT"
 // caller must report it, so the value is never silently ignored. HBBS treats
 // the same value as unavailable and fails closed.
 func LocalRelayPort(configured int) (int, error) {
+	return LocalRelayPortFrom(os.LookupEnv, configured)
+}
+
+// LocalRelayPortFrom resolves the local relay port from an environment lookup
+// over the configured fallback. It is the same precedence for the process
+// environment and for the deployment .env file the offline doctor reads.
+func LocalRelayPortFrom(lookup func(string) (string, bool), configured int) (int, error) {
 	fallback := configured
 	if fallback <= 0 {
 		fallback = DefaultRelayServerPort
 	}
-	raw, ok := os.LookupEnv(RelayPortEnv)
+	raw, ok := lookup(RelayPortEnv)
 	if !ok || strings.TrimSpace(raw) == "" {
 		return fallback, nil
 	}

@@ -329,7 +329,6 @@ func doctorService() *service.Doctor {
 	return service.NewDoctor(service.DoctorOptions{
 		Config:          &global.Config,
 		Getenv:          os.Getenv,
-		ConfigPath:      global.ConfigPath,
 		App:             &service.AppService{},
 		ProductSettings: service.RuntimeProductSettings,
 		License:         license,

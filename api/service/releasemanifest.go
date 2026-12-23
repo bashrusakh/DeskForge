@@ -25,11 +25,12 @@ const ReleaseManifestVersion = 1
 const ReleaseManifestURL = "https://github.com/bashrusakh/DeskForge/releases/latest/download/release-manifest.json"
 
 // releaseManifestHosts are the only hosts a manifest request may reach. The
-// published asset is served from github.com and redirected to the GitHub
-// object store; every redirect is checked against this list.
+// published asset is served from github.com, which redirects to the GitHub
+// release-asset host (verified against a live public release asset); every
+// redirect is checked against this list.
 var releaseManifestHosts = map[string]bool{
-	"github.com":                    true,
-	"objects.githubusercontent.com": true,
+	"github.com":                           true,
+	"release-assets.githubusercontent.com": true,
 }
 
 // releaseManifestMaxBytes bounds the manifest body. The published document
@@ -106,11 +107,10 @@ type ReleaseManifestAdvisory struct {
 // a fake; the production fetcher only reaches the allowlisted hosts.
 type ReleaseManifestFetcher func(ctx context.Context, url string) ([]byte, error)
 
-// NewReleaseManifestFetcher returns the production fetcher. It accepts only
-// allowlisted hosts, follows only allowlisted redirects and reads a bounded
-// body within a bounded time.
-func NewReleaseManifestFetcher() ReleaseManifestFetcher {
-	client := &http.Client{
+// releaseManifestClient is the HTTP client of the manifest fetcher. It follows
+// only redirects to allowlisted hosts.
+func releaseManifestClient() *http.Client {
+	return &http.Client{
 		Timeout: releaseManifestTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
@@ -122,6 +122,18 @@ func NewReleaseManifestFetcher() ReleaseManifestFetcher {
 			return nil
 		},
 	}
+}
+
+// NewReleaseManifestFetcher returns the production fetcher. It accepts only
+// allowlisted hosts, follows only allowlisted redirects and reads a bounded
+// body within a bounded time.
+func NewReleaseManifestFetcher() ReleaseManifestFetcher {
+	return newReleaseManifestFetcher(releaseManifestClient())
+}
+
+// newReleaseManifestFetcher adapts one client so tests can drive the redirect
+// policy with an injected transport instead of the network.
+func newReleaseManifestFetcher(client *http.Client) ReleaseManifestFetcher {
 	return func(ctx context.Context, rawURL string) ([]byte, error) {
 		parsed, err := url.Parse(rawURL)
 		if err != nil {
@@ -185,7 +197,10 @@ const (
 	UpdateCheckUnavailable = "unavailable"
 )
 
-// UpdateIdentity identifies one release or the running build.
+// UpdateIdentity identifies one release or the running build. Commit is the
+// build identity for display only: it never orders releases, because two
+// commits of the same version (a rebuild or a reordered tag) are not newer or
+// older than each other.
 type UpdateIdentity struct {
 	Version string `json:"version"`
 	Commit  string `json:"commit"`
@@ -258,21 +273,20 @@ func CheckReleaseUpdate(ctx context.Context, fetcher ReleaseManifestFetcher, cur
 	return result, nil
 }
 
-// releaseUpdateAvailable reports whether the published release is an upgrade
-// of the running build. A beta build is never told to move to a stable
-// release of the same version: the beta already contains it.
+// releaseUpdateAvailable reports whether the published release is newer than
+// the running build. Only the version ordering decides it: a greater published
+// version is an update, an equal version is up to date (a beta build already
+// contains the stable release of its version) and a lower one is not an
+// update. A commit difference never claims a newer release. When the running
+// version cannot be parsed, a named published version is reported because the
+// running build cannot be proven current; when the published version cannot
+// be parsed, no update is claimed.
 func releaseUpdateAvailable(current, published UpdateIdentity) bool {
-	if comparison, ok := compareReleaseVersions(published.Version, current.Version); ok {
-		if comparison != 0 {
-			return comparison > 0
-		}
-	} else if published.Version != current.Version {
-		return true
+	if _, ok := parseReleaseVersion(current.Version); !ok {
+		return strings.TrimSpace(published.Version) != ""
 	}
-	if current.Beta {
-		return false
-	}
-	return published.Commit != "" && current.Commit != "" && published.Commit != current.Commit
+	comparison, ok := compareReleaseVersions(published.Version, current.Version)
+	return ok && comparison > 0
 }
 
 // compareReleaseVersions compares two MAJOR.MINOR.PATCH versions. It reports

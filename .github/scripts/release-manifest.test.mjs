@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { parseEnvKeys } from './check-docs-env.mjs';
+import { parseDatabaseVersion, parseEnvKeys } from './check-docs-env.mjs';
 import {
   CHANNELS,
   COMPOSE_FILES,
@@ -12,7 +12,6 @@ import {
   buildManifest,
   composeBaselines,
   isSecretEnvName,
-  parseDatabaseVersion,
   parseEnvTemplate,
   parseMigrationComments,
   parseMigrationVersions,
@@ -23,6 +22,7 @@ import {
 const root = repoRoot();
 const envText = readFileSync(join(root, '.env.example'), 'utf8');
 const apimainText = readFileSync(join(root, 'api/cmd/apimain.go'), 'utf8');
+const schemaVersion = parseDatabaseVersion(apimainText);
 
 test('parses the operator environment template with its sections and descriptions', () => {
   const entries = parseEnvTemplate(envText);
@@ -76,13 +76,14 @@ test('agrees with the drift guard on the template keys', () => {
 });
 
 test('reads the schema version from the migration owner', () => {
-  assert.equal(parseDatabaseVersion(apimainText), 310);
+  assert.equal(parseDatabaseVersion('const DatabaseVersion = 310'), 310);
+  assert.ok(Number.isInteger(schemaVersion) && schemaVersion > 0);
   assert.throws(() => parseDatabaseVersion('const DatabaseVersion ='), /could not find DatabaseVersion/);
 });
 
 test('reads the declared migration versions and their descriptions', () => {
   const versions = parseMigrationVersions(apimainText);
-  assert.equal(versions.get('DatabaseVersion'), 310);
+  assert.equal(versions.get('DatabaseVersion'), schemaVersion);
   assert.equal(versions.get('roleMigrationVersion'), 309);
 
   const comments = parseMigrationComments(apimainText);
@@ -125,7 +126,7 @@ test('builds the manifest of one release', () => {
   );
   assert.equal(manifest.image.tag, '1.2.3');
   assert.equal(manifest.image.digest, `sha256:${'a'.repeat(64)}`);
-  assert.equal(manifest.database.schema_version, 310);
+  assert.equal(manifest.database.schema_version, schemaVersion);
   assert.deepEqual(
     manifest.database.irreversible_migrations.map((entry) => entry.version),
     IRREVERSIBLE_MIGRATIONS.map((entry) => entry.version),
@@ -191,6 +192,21 @@ test('the manifest validation detects drift', () => {
   assert.ok(
     validateManifest(missingSetting, context).some((error) => error.includes('missing template setting TZ')),
     'a missing environment setting was accepted',
+  );
+
+  const misclassified = structuredClone(manifest);
+  misclassified.env_schema[0].active = !misclassified.env_schema[0].active;
+  assert.ok(
+    validateManifest(misclassified, context).some((error) => error.includes('template line')),
+    'a misclassified active flag was accepted',
+  );
+
+  const leakedSecret = structuredClone(manifest);
+  const secret = leakedSecret.env_schema.find((entry) => entry.sensitivity === 'secret');
+  secret.example = 'not-a-real-value';
+  assert.ok(
+    validateManifest(leakedSecret, context).some((error) => error.includes('publishes a value for a secret')),
+    'a secret example was accepted',
   );
 });
 

@@ -366,7 +366,7 @@ func ConfigBind(rg *gin.RouterGroup) {
 	aR.GET("/doctor", middleware.NoCache(), rs.Doctor)
 	// The update check is an explicit administrator action that reads the
 	// published release manifest: it is the only outbound request of the
-	// console, so it runs in the sensitive request class.
+	// upgrade discovery surface, so it runs in the sensitive request class.
 	aR.POST("/update_check", middleware.NoCache(), middleware.RateLimit(utils.RateClassSensitive), rs.UpdateCheck)
 	aR.POST("/product_settings/save", middleware.NoCache(), rs.SaveProductSetting)
 	aR.POST("/product_settings/reset", middleware.NoCache(), rs.ResetProductSetting)

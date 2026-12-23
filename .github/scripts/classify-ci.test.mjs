@@ -127,8 +127,9 @@ test('publication jobs explicitly handle skipped ancestors and verdict checks bo
     assert.ok(block);
     assert.ok(block.includes("!cancelled() && needs." + dependency + ".result == 'success'"));
   }
-  assert.ok(workflow.includes('needs: [ci-gate, publish-image-platform, publish-image]'));
+  assert.ok(workflow.includes('needs: [ci-gate, publish-image-platform, publish-image, publish-release-manifest]'));
   assert.ok(workflow.includes('test "$PUBLISH" = success'));
+  assert.ok(workflow.includes('if [ "$REF_TYPE" = tag ]; then test "$MANIFEST" = success; fi'));
 });
 
 

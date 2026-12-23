@@ -32,6 +32,7 @@ import {
   collectRepoEnvSources,
   collectRequiredEnvSources,
   missingTemplateEnv,
+  parseDatabaseVersion,
   parseEnvKeys,
 } from './check-docs-env.mjs';
 
@@ -170,13 +171,6 @@ export function parseEnvTemplate(text) {
     description = [];
   }
   return entries;
-}
-
-// parseDatabaseVersion reads the schema version from the migration owner.
-export function parseDatabaseVersion(apimainText) {
-  const match = /\bDatabaseVersion\s*=\s*(\d+)/.exec(apimainText);
-  if (!match) throw new Error('could not find DatabaseVersion in api/cmd/apimain.go');
-  return Number(match[1]);
 }
 
 // parseMigrationVersions reads the declared migration version constants of
@@ -328,6 +322,24 @@ export function validateManifest(manifest, context) {
   const required = missingTemplateEnv(envText, collectRequiredEnvSources(collectRepoEnvSources(root)));
   for (const { key } of required) {
     errors.push(`manifest env_schema cannot describe required operator setting ${key}: it is missing from .env.example`);
+  }
+
+  // The classification of every entry must agree with the raw template, not
+  // only with the parser that produced it: an entry is active exactly when its
+  // key is uncommented there, and a secret entry never carries a value.
+  const templateLines = envText.split(/\r?\n/);
+  const lineByKey = new Map(parseEnvKeys(envText).map(({ key, line }) => [key, line]));
+  for (const entry of manifest.env_schema) {
+    const line = templateLines[(lineByKey.get(entry.name) ?? 0) - 1] ?? '';
+    const active = line.trim() !== '' && !line.trimStart().startsWith('#');
+    if (entry.active !== active) {
+      errors.push(
+        `manifest env_schema entry ${entry.name} is marked active=${entry.active}, but its template line is ${active ? 'active' : 'commented'}`,
+      );
+    }
+    if (entry.sensitivity === 'secret' && entry.example !== undefined) {
+      errors.push(`manifest env_schema entry ${entry.name} publishes a value for a secret setting`);
+    }
   }
 
   // The Compose baseline must describe the files the tree actually ships.

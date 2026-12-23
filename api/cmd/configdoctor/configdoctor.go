@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -27,14 +28,15 @@ var ErrFindings = errors.New("config-doctor: the report contains error-level fin
 // options is one doctor invocation. It is a plain value so tests exercise the
 // real path without mutating flag state.
 type options struct {
-	configPath  string
-	jsonOutput  bool
-	checkUpdate bool
-	stdout      io.Writer
-	stderr      io.Writer
-	getenv      func(string) string
-	stat        func(string) (os.FileInfo, error)
-	fetcher     service.ReleaseManifestFetcher
+	configPath    string
+	deploymentDir string
+	jsonOutput    bool
+	checkUpdate   bool
+	stdout        io.Writer
+	stderr        io.Writer
+	getenv        func(string) string
+	stat          func(string) (os.FileInfo, error)
+	fetcher       service.ReleaseManifestFetcher
 }
 
 // NewCommand returns the `config-doctor` subcommand. The caller registers it
@@ -53,13 +55,16 @@ the disabled optional features with a hint naming the environment setting to
 change when an operator action exists, and the deployment checks that affect
 an upgrade.
 
-The command works offline. The update check runs only with --check-update,
-which reads the published release manifest; without it no outbound request is
-made.
+The command works offline. With --check-update it prints only the release
+check, which reads the published release manifest; without it no outbound
+request is made.
 
 The exit status is 0 when the report was produced without an error-level
 finding, and 1 when the report contains one or when the configuration could
-not be read. A warning never fails the command.`,
+not be read. With --check-update the exit status is 0 when the check result
+was printed (an unreachable manifest is reported as unavailable) and 1 when
+the check could not run or the configuration could not be read. A warning
+never fails the command.`,
 		Args: cobra.NoArgs,
 		// The doctor must work on a deployment whose database is not
 		// reachable: load the configuration only, like check-key-generation,
@@ -77,7 +82,8 @@ not be read. A warning never fails the command.`,
 		SilenceUsage: true,
 	}
 	cmd.Flags().BoolVar(&flags.jsonOutput, "json", false, "print the report as JSON")
-	cmd.Flags().BoolVar(&flags.checkUpdate, "check-update", false, "also read the published release manifest and report the available release")
+	cmd.Flags().BoolVar(&flags.checkUpdate, "check-update", false, "print only the release check instead of the report (reads the published release manifest)")
+	cmd.Flags().StringVar(&flags.deploymentDir, "deployment-dir", "", "deployment directory to inspect (default: /deployment when present, else the current directory)")
 	return cmd
 }
 
@@ -99,12 +105,18 @@ func Run(opts options) error {
 		return fmt.Errorf("config-doctor: read deployment configuration: %w", err)
 	}
 
+	deploymentDir := resolveDeploymentDir(opts.deploymentDir, opts.stat)
+	lookup := deploymentEnvLookup(deploymentDir, opts.getenv)
 	doctorOptions := service.DoctorOptions{
-		Config:     &global.Config,
-		Getenv:     opts.getenv,
-		ConfigPath: opts.configPath,
-		App:        &service.AppService{},
-		Stat:       opts.stat,
+		Config:        &global.Config,
+		Getenv:        func(name string) string { value, _ := lookup(name); return value },
+		DeploymentDir: deploymentDir,
+		App:           &service.AppService{},
+		Stat:          opts.stat,
+		// The port resolvers read the same merged environment as the rest of
+		// the report, so a value from the deployment .env is not ignored.
+		InternalPort: func() (int, error) { return config.InternalPortFrom(lookup) },
+		RelayPort:    func(configured int) (int, error) { return config.LocalRelayPortFrom(lookup, configured) },
 	}
 	if opts.checkUpdate {
 		// The update check is the only outbound request of the command, and
@@ -144,6 +156,60 @@ func Run(opts options) error {
 		return fmt.Errorf("%w: %d", ErrFindings, report.Summary.Errors)
 	}
 	return nil
+}
+
+// resolveDeploymentDir selects the deployment directory the report inspects:
+// the explicit flag, else /deployment when it exists (the bundled container),
+// else the current directory (a host checkout).
+func resolveDeploymentDir(explicit string, stat func(string) (os.FileInfo, error)) string {
+	if explicit != "" {
+		return explicit
+	}
+	if _, err := stat(service.BackupDeploymentDir); err == nil {
+		return service.BackupDeploymentDir
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	return dir
+}
+
+// deploymentEnvLookup resolves a setting from the process environment first
+// and the deployment .env file second. Only presence is ever reported.
+func deploymentEnvLookup(deploymentDir string, process func(string) string) func(string) (string, bool) {
+	fileValues := readEnvFile(filepath.Join(deploymentDir, ".env"))
+	return func(name string) (string, bool) {
+		if value := strings.TrimSpace(process(name)); value != "" {
+			return value, true
+		}
+		value, ok := fileValues[name]
+		return value, ok
+	}
+}
+
+// readEnvFile parses the KEY=value lines of a deployment .env file. A missing
+// or unreadable file contributes no values: the doctor still works without a
+// deployment.
+func readEnvFile(path string) map[string]string {
+	values := map[string]string{}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return values
+	}
+	for _, line := range strings.Split(string(content), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		name, value, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(name) == "" {
+			continue
+		}
+		values[strings.TrimSpace(name)] = strings.Trim(strings.TrimSpace(value), `"'`)
+	}
+	return values
 }
 
 // writeJSON renders one value as indented JSON.

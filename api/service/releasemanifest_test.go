@@ -3,6 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -171,5 +174,97 @@ func TestReleaseManifestFetcherRejectsForeignHosts(t *testing.T) {
 		if _, err := fetcher(context.Background(), rawURL); err == nil {
 			t.Fatalf("the fetcher accepted %s", rawURL)
 		}
+	}
+}
+
+// redirectTransport serves a recorded redirect chain: each allowlisted host
+// answers with the next location, and the asset host answers with the body.
+type redirectTransport struct {
+	requests []string
+	chain    map[string]string
+}
+
+func (t *redirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.requests = append(t.requests, req.URL.String())
+	target, ok := t.chain[req.URL.Hostname()]
+	if !ok {
+		return nil, fmt.Errorf("unexpected request to %s", req.URL)
+	}
+	if target == "" {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader(validManifest)),
+			Request:    req,
+		}, nil
+	}
+	return &http.Response{
+		StatusCode: http.StatusFound,
+		Header:     http.Header{"Location": []string{target}},
+		Body:       http.NoBody,
+		Request:    req,
+	}, nil
+}
+
+// A real GitHub release asset redirects from github.com to the GitHub
+// release-asset host. The fetcher follows that recorded chain and reads the
+// manifest.
+func TestReleaseManifestFetcherFollowsTheGitHubAssetChain(t *testing.T) {
+	transport := &redirectTransport{chain: map[string]string{
+		"github.com":                           "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sp=r",
+		"release-assets.githubusercontent.com": "",
+	}}
+	client := releaseManifestClient()
+	client.Transport = transport
+	body, err := newReleaseManifestFetcher(client)(context.Background(), ReleaseManifestURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != validManifest {
+		t.Fatalf("body = %q, want the manifest", body)
+	}
+	if len(transport.requests) != 2 {
+		t.Fatalf("requests = %v, want the github.com request and the asset request", transport.requests)
+	}
+}
+
+// A redirect to a host that is not GitHub-owned is still refused.
+func TestReleaseManifestFetcherRejectsAForeignRedirect(t *testing.T) {
+	transport := &redirectTransport{chain: map[string]string{
+		"github.com": "https://release-assets.example.com/asset",
+	}}
+	client := releaseManifestClient()
+	client.Transport = transport
+	if _, err := newReleaseManifestFetcher(client)(context.Background(), ReleaseManifestURL); err == nil {
+		t.Fatal("the fetcher followed a redirect to a foreign host")
+	}
+}
+
+// Availability depends only on the version ordering. The image reports a
+// short commit while the manifest carries the full one, and a rebuilt or
+// reordered release of the same version is not newer.
+func TestReleaseUpdateAvailabilityDependsOnlyOnTheVersion(t *testing.T) {
+	cases := []struct {
+		name      string
+		current   UpdateIdentity
+		published UpdateIdentity
+		want      bool
+	}{
+		{"newer published", UpdateIdentity{Version: "1.2.3", Commit: "abcdef0"}, UpdateIdentity{Version: "1.2.4", Commit: "0123456789abcdef0123456789abcdef01234567"}, true},
+		{"same version short and full commit", UpdateIdentity{Version: "1.2.3", Commit: "0123456"}, UpdateIdentity{Version: "1.2.3", Commit: "0123456789abcdef0123456789abcdef01234567"}, false},
+		{"same version different commit", UpdateIdentity{Version: "1.2.3", Commit: "aaaaaaa"}, UpdateIdentity{Version: "1.2.3", Commit: "bbbbbbb"}, false},
+		{"older published", UpdateIdentity{Version: "1.2.3"}, UpdateIdentity{Version: "1.2.2"}, false},
+		{"beta same version", UpdateIdentity{Version: "1.2.3", Beta: true}, UpdateIdentity{Version: "1.2.3"}, false},
+		{"unparseable running", UpdateIdentity{Version: "dev"}, UpdateIdentity{Version: "1.2.3"}, true},
+		{"absent running", UpdateIdentity{}, UpdateIdentity{Version: "1.2.3"}, true},
+		{"unparseable published", UpdateIdentity{Version: "1.2.3"}, UpdateIdentity{Version: "dev"}, false},
+		{"absent published", UpdateIdentity{Version: "1.2.3"}, UpdateIdentity{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := releaseUpdateAvailable(tc.current, tc.published); got != tc.want {
+				t.Fatalf("releaseUpdateAvailable(%+v, %+v) = %v, want %v", tc.current, tc.published, got, tc.want)
+			}
+		})
 	}
 }

@@ -139,8 +139,14 @@ bun .github/scripts/release-manifest.mjs --tag v1.2.3 --commit <sha>  # print th
 ```
 
 `--check` runs in the always-run `changes` job. It fails when the manifest
-would claim a schema version, an environment setting, a migration or a Compose
-baseline that the repository does not have.
+drifts from the repository it describes: an irreversible migration that
+`api/cmd/apimain.go` no longer declares (or no longer describes as dropping
+data), an operator setting required by the code, configuration, Compose files,
+Docker scripts or native sources that `.env.example` lacks (or a template key
+no source declares), a missing Compose baseline file, an environment entry
+whose active or secret classification disagrees with the raw template, or a
+schema version that `api/README.md` and `docs/DATABASE-SUPPORT.md` do not
+document.
 
 ## CI build order and cache
 
