@@ -492,10 +492,13 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 // presence and clears the internal columns again, so only id, version and
 // presence are populated.
 func simpleDataPresence(ids []string, snapshot int64) (*model.PeerList, error) {
-	res := service.AllService.PeerService.List(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
+	res, err := service.AllService.PeerService.ListChecked(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
 		tx.Select("id,version,match_state,hbbs_online")
 		tx.Where("id in (?)", ids)
 	})
+	if err != nil {
+		return nil, err
+	}
 	if err := service.AllService.PeerService.ApplyUniqueMatchedPresence(res.Peers, snapshot, model.PeerPresenceNow()); err != nil {
 		return nil, err
 	}
