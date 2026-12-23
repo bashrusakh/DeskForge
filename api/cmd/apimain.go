@@ -28,6 +28,23 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 312 enforces database uniqueness constraints and
+// conflict-safe server-command state writes. AddressBookCollectionRule is
+// unique on (type, collection_id, to_id) via idx_ab_rules_type_coll_to;
+// UserToken.Token and ShareRecord.ShareToken become unique indexes. Duplicate
+// rows fail closed in preflight (naming the duplicate count) before any DDL,
+// preserving existing rows and schema. ServerCmdState gains IdentityKey
+// (SHA-256 hex canonical row identity, unique): relay-list add/remove rows
+// include canonical list, direction and exact option, generic add/remove rows
+// include exact command and option, and replace rows are unique per target and
+// canonical command ignoring option. Existing server_cmd_states rows are
+// backfilled in Go with exact-case classification and exact duplicates are
+// deduplicated keeping the highest id (last replay value for replace rows),
+// logging the removed count; the column is added before AutoMigrate so the
+// unique index can be created. Existing non-unique indexes are dropped only
+// after preflight passes so AutoMigrate recreates them as unique. Fresh
+// installs get all columns/indexes from AutoMigrate; retries are idempotent.
+//
 // DatabaseVersion 311 adds indexes only, with no data transform: login-log
 // list/range and retention lookups, created_at indexes on audit_conns,
 // audit_files and server_cmd_audits, the audit_conns open-report match
@@ -206,7 +223,8 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 311
+	DatabaseVersion                         = 312
+	uniquenessConstraintsMigrationVersion   = 312
 	hotPathIndexesMigrationVersion          = 311
 	roleMigrationVersion                    = 309
 	addressBookPeerIdentityVersion          = 308
@@ -220,6 +238,12 @@ const (
 var errDuplicateCustomPresetNames = errors.New("duplicate custom preset owner/name rows")
 
 var errInvalidCustomBrandingFields = errors.New("non-string custom branding field values")
+
+var (
+	errDuplicateAddressBookCollectionRules = errors.New("duplicate address book collection rules")
+	errDuplicateUserTokens                 = errors.New("duplicate user tokens")
+	errDuplicateShareTokens                = errors.New("duplicate share record tokens")
+)
 
 // peerProjectionSource returns the HBBS registration source used by the
 // one-shot GUID projection. Tests replace it with a fake.
@@ -672,8 +696,17 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 			return errors.New("duplicate OAuth identities; resolve conflicting bindings before migration")
 		}
 	}
+	if err := preflightUniquenessConstraintDuplicates(db, version); err != nil {
+		return fmt.Errorf("uniqueness constraints preflight: %w", err)
+	}
 	if err := dedupeAddressBookPeers(db, version); err != nil {
 		return fmt.Errorf("address book peer dedupe: %w", err)
+	}
+	if err := prepareServerCmdStateIdentityKeys(db, version); err != nil {
+		return fmt.Errorf("server_cmd_states identity keys: %w", err)
+	}
+	if err := dropLegacyNonUniqueIndexes(db, version); err != nil {
+		return fmt.Errorf("unique constraints index migration: %w", err)
 	}
 	if err := migrate(db); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
@@ -1078,6 +1111,161 @@ func dedupeAddressBookPeers(db *gorm.DB, version uint) error {
 	}
 	if len(stale) > 0 && global.Logger != nil {
 		global.Logger.Info(fmt.Sprintf("address book peer dedupe: removed %d duplicate rows", len(stale)))
+	}
+	return nil
+}
+
+func preflightUniquenessConstraintDuplicates(db *gorm.DB, version uint) error {
+	if version < uniquenessConstraintsMigrationVersion {
+		return nil
+	}
+	checks := []struct {
+		err     error
+		model   any
+		columns string
+		label   string
+	}{
+		{errDuplicateAddressBookCollectionRules, &model.AddressBookCollectionRule{}, "type, collection_id, to_id", "address book collection rules"},
+		{errDuplicateUserTokens, &model.UserToken{}, "token", "user tokens"},
+		{errDuplicateShareTokens, &model.ShareRecord{}, "share_token", "share records"},
+	}
+	for _, check := range checks {
+		if !db.Migrator().HasTable(check.model) {
+			continue
+		}
+		type duplicateGroup struct {
+			Count int64 `gorm:"column:count"`
+		}
+		var groups []duplicateGroup
+		if err := db.Model(check.model).
+			Select("COUNT(*) AS count").
+			Group(check.columns).
+			Having("COUNT(*) > ?", 1).
+			Find(&groups).Error; err != nil {
+			return fmt.Errorf("query duplicate %s: %w", check.label, err)
+		}
+		if len(groups) == 0 {
+			continue
+		}
+		total, extra := int64(0), int64(0)
+		for _, group := range groups {
+			total += group.Count
+			extra += group.Count - 1
+		}
+		return fmt.Errorf("%w: found %d duplicate rows (%d extra) in %d group(s)",
+			check.err, total, extra, len(groups))
+	}
+	return nil
+}
+
+// prepareServerCmdStateIdentityKeys adds the nullable identity column on an
+// upgrade, computes keys in Go with exact case (MySQL collations can fold
+// case), keeps the highest id of each identity for replay last-wins semantics
+// and deduplicates exact additive/remove copies, all in one DML transaction so
+// a retry sees either the old rows or the complete backfilled state.
+func prepareServerCmdStateIdentityKeys(db *gorm.DB, version uint) error {
+	if version < uniquenessConstraintsMigrationVersion ||
+		!db.Migrator().HasTable(&model.ServerCmdState{}) {
+		return nil
+	}
+	if !db.Migrator().HasColumn(&model.ServerCmdState{}, "IdentityKey") {
+		if err := db.Migrator().AddColumn(&model.ServerCmdState{}, "IdentityKey"); err != nil {
+			return fmt.Errorf("add identity_key column: %w", err)
+		}
+	}
+	var rows []model.ServerCmdState
+	if err := db.Select("id", "target", "cmd", "option", "identity_key").
+		Order("id asc").Find(&rows).Error; err != nil {
+		return fmt.Errorf("load rows: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	keys := make([]string, len(rows))
+	survivors := make(map[string]uint, len(rows))
+	for i := range rows {
+		keys[i] = model.ServerCmdStateIdentityKey(rows[i].Target, rows[i].Cmd, rows[i].Option)
+		survivors[keys[i]] = rows[i].Id
+	}
+	type identityUpdate struct {
+		id  uint
+		key string
+	}
+	var stale []uint
+	var updates []identityUpdate
+	for i := range rows {
+		if survivors[keys[i]] != rows[i].Id {
+			stale = append(stale, rows[i].Id)
+			continue
+		}
+		if rows[i].IdentityKey == nil || *rows[i].IdentityKey != keys[i] {
+			updates = append(updates, identityUpdate{id: rows[i].Id, key: keys[i]})
+		}
+	}
+	if len(stale) == 0 && len(updates) == 0 {
+		return nil
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		for start := 0; start < len(stale); start += 500 {
+			end := min(start+500, len(stale))
+			if err := tx.Where("id IN ?", stale[start:end]).
+				Delete(&model.ServerCmdState{}).Error; err != nil {
+				return fmt.Errorf("delete duplicate rows: %w", err)
+			}
+		}
+		for _, update := range updates {
+			if err := tx.Model(&model.ServerCmdState{}).
+				Where("id = ?", update.id).
+				UpdateColumn("identity_key", update.key).Error; err != nil {
+				return fmt.Errorf("update row %d: %w", update.id, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if len(stale) > 0 && global.Logger != nil {
+		global.Logger.Info(fmt.Sprintf("server_cmd_states dedupe: removed %d duplicate rows", len(stale)))
+	}
+	return nil
+}
+
+// dropLegacyNonUniqueIndexes removes pre-312 non-unique indexes whose model
+// tags are now unique; AutoMigrate then recreates each with the same name.
+// An already-unique index (a successful prior attempt whose version write
+// failed) is left intact, so retries are idempotent without dropping it.
+func dropLegacyNonUniqueIndexes(db *gorm.DB, version uint) error {
+	if version < uniquenessConstraintsMigrationVersion {
+		return nil
+	}
+	targets := []struct {
+		model any
+		name  string
+	}{
+		{&model.AddressBookCollectionRule{}, model.AddressBookCollectionRuleUniqueIndex},
+		{&model.UserToken{}, model.UserTokenTokenUniqueIndex},
+		{&model.ShareRecord{}, model.ShareRecordTokenUniqueIndex},
+	}
+	for _, target := range targets {
+		if !db.Migrator().HasTable(target.model) {
+			continue
+		}
+		indexes, err := db.Migrator().GetIndexes(target.model)
+		if err != nil {
+			return fmt.Errorf("list %T indexes: %w", target.model, err)
+		}
+		for _, index := range indexes {
+			if index.Name() != target.name {
+				continue
+			}
+			if unique, ok := index.Unique(); ok && unique {
+				break
+			}
+			if err := db.Migrator().DropIndex(target.model, target.name); err != nil {
+				return fmt.Errorf("drop legacy non-unique index %s: %w", target.name, err)
+			}
+			break
+		}
 	}
 	return nil
 }

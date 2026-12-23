@@ -35,13 +35,35 @@ All three GORM backends are supported and were exercised at runtime.
     tables/columns.
 - `Migrate` also runs data preflights before `AutoMigrate` (custom-preset
   duplicate names, custom-build branding fields, OAuth identity duplicates,
-  and the address-book peer dedupe that collapses duplicates before the 308
-  unique index),
-  applies explicit schema changes after `AutoMigrate`, then records the version.
+  the schema-312 duplicate address-book collection rules, user tokens and share
+  tokens, and the address-book peer dedupe that collapses duplicates before the
+  308 unique index). The schema-312 pre-AutoMigrate work also adds/backfills the
+  `server_cmd_states.identity_key` column, deduplicates its rows and removes
+  legacy non-unique indexes so `AutoMigrate` can create the unique indexes.
+  Explicit schema changes run after `AutoMigrate`, then the version is recorded.
   Schema 294 adds the explicit share credential format with a legacy hash default.
   Schema 293 widens protocol credential columns before the separate startup
   data migration; schema 292 drops the retired Builder configuration column if present; see
   [API secrets and schema](../api/README.md#secrets-and-schema).
+- Schema 312 enforces the existing uniqueness invariants in the database.
+  `AddressBookCollectionRule` is unique on `(type, collection_id, to_id)` via
+  `idx_ab_rules_type_coll_to`; `UserToken.Token` and
+  `ShareRecord.ShareToken` use unique indexes with their existing names. On an
+  upgrade, duplicate rules, access tokens or share tokens fail closed during
+  preflight with an error naming the duplicate count, before any DDL: existing
+  rows and schema are preserved and the version is not recorded. After the
+  preflight passes, the legacy non-unique indexes are dropped only when they
+  are still non-unique and `AutoMigrate` recreates them as unique; retries are
+  idempotent. `ServerCmdState` gains a nullable `identity_key` (SHA-256 hex of
+  the canonical row identity with a unique index). Existing
+  `server_cmd_states` rows are backfilled in Go with exact-case classification
+  and exact duplicates are removed deterministically keeping the highest id
+  (the last replay value for replace rows); the removed count is logged in a
+  single DML transaction before `AutoMigrate` creates the unique index. Fresh
+  installs get the column and unique index from `AutoMigrate`. Schema-312
+  preflight, clean-upgrade, fresh-install and idempotent-retry cases are
+  covered on SQLite; MySQL/PostgreSQL subtests are DSN-gated
+  (`DESKFORGE_TEST_MYSQL_DSN` / `DESKFORGE_TEST_POSTGRES_DSN`).
 - Schema 311 adds indexes only, with no data transform. Model-tagged indexes are
   created by `AutoMigrate`; indexes on embedded `created_at` columns are added
   by an idempotent version-gated helper after it. Fresh and 310-to-311
@@ -227,8 +249,9 @@ bash tests/protocol-credential-upgrade.sh
 
 This runs in the Go CI job and exercises the affected schema-292 tables,
 the current schema and startup data migration, rollback, key rejection, exact
-credential round-trip, share expiry and restart. It does not replace the full
-runtime matrix or general CRUD tests on external engines.
+credential round-trip, share expiry, restart and the schema-311/312 migration
+suites. It does not replace the full runtime matrix or general CRUD tests on
+external engines.
 
 ## Untested cells / limitations
 
