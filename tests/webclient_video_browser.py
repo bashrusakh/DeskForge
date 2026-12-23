@@ -87,7 +87,10 @@ SETUP = """async ({lang, software}) => {
     current_display: 0, username: 'operator', hostname: 'fixture', platform: 'Linux'
   });
   store.showQualityMonitor = true;
-  store.qualityStatus = {codec:'vp9', decodedFps:60, presentedFps:55, maxDecodeQueueSize:12, droppedFrames:0, videoKbps:4200, delayMs:20, targetKbps:5000};
+  store.qualityStatus = {codec:'vp9', decodedFps:60, presentedFps:55, maxDecodeQueueSize:12, droppedFrames:0, videoKbps:4200, delayMs:20, targetKbps:5000,
+    workerCoalescedFrames:3, mainCoalescedFrames:2, drawAvgMs:1.25, drawMaxMs:4.5,
+    rafWaitAvgMs:8, rafWaitMaxMs:16, presentationPath:'webcodecs:raster', presentationSurface:'2d',
+    canvasWidth:1280, canvasHeight:720, unexpectedQualityExtra:'Zq'};
   putCursor({id:'18446744073709551615', hotx:0, hoty:0, width:8, height:8, colors:new Uint8Array(8*8*4).fill(255)});
   store.settings['show-remote-cursor'] = true;
   store.cursor = {id:'18446744073709551615', x:420, y:380, version:1};
@@ -638,6 +641,12 @@ def exercise_diagnostics(browser, url, root, output):
         assert sample["codec"] == "vp9" and sample["decodedFps"] == 60 and sample["presentedFps"] == 55
         assert sample["videoKbps"] == 4200 and sample["delayMs"] == 20 and sample["targetKbps"] == 5000
         assert sample["maxDecodeQueueSize"] == 12 and sample["droppedFrames"] == 0
+        assert sample["workerCoalescedFrames"] == 3 and sample["mainCoalescedFrames"] == 2
+        assert sample["drawAvgMs"] == 1.25 and sample["drawMaxMs"] == 4.5
+        assert sample["rafWaitAvgMs"] == 8 and sample["rafWaitMaxMs"] == 16
+        assert sample["presentationPath"] == "webcodecs:raster"
+        assert sample["presentationSurface"] == "2d"
+        assert sample["canvasWidth"] == 1280 and sample["canvasHeight"] == 720
         assert sample["imageQuality"] == "best" and sample["codecPreference"] == "auto"
         assert sample["displayMode"] == "fit"
         assert sample["remote"] == {"x": 100, "y": 200, "width": 1280, "height": 720}
