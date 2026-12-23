@@ -38,18 +38,29 @@
             v-bind="getColumnProps(column, { fixedActions })"
             :formatter="getColumnFormatter(column)"
         >
-          <template v-if="column.slot && $slots[column.slot]" #default="scope">
-            <slot
-                :name="column.slot || 'cell'"
-                v-bind="{
-                  row: scope.row,
-                  column: scope.column,
-                  $index: scope.$index,
-                  cellValue: getCell(scope.row, column.prop)
-                }"
-            >
-              {{ getCell(scope.row, column.prop) }}
-            </slot>
+          <template #header>
+            <span class="data-table__header-label">{{ column.label }}</span>
+          </template>
+          <template #default="scope">
+            <template v-if="!isBuiltinColumn(column)">
+              <slot
+                  v-if="column.slot && $slots[column.slot]"
+                  :name="column.slot || 'cell'"
+                  v-bind="{
+                    row: scope.row,
+                    column: scope.column,
+                    $index: scope.$index,
+                    cellValue: getCell(scope.row, column.prop)
+                  }"
+              >
+                {{ getCell(scope.row, column.prop) }}
+              </slot>
+              <cell-text
+                  v-else-if="!column.wrap"
+                  :text="formatDefaultCell(scope.row, column)"
+              />
+              <span v-else>{{ formatDefaultCell(scope.row, column) }}</span>
+            </template>
           </template>
         </el-table-column>
 
@@ -80,11 +91,12 @@
 <script setup lang="ts">
 import { computed, provide, useSlots, type PropType } from 'vue'
 import EmptyState from './EmptyState.vue'
+import CellText from './CellText.vue'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
 import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { formatDateTime } from '@/utils/displayTime.ts'
-import { getColumnProps, resolveColumnType, type TableColumn } from './dataTableColumns.ts'
+import { formatCellValue, getColumnProps, isBuiltinColumn, resolveColumnType, type TableColumn } from './dataTableColumns.ts'
 import { tableActionBusyKey } from './rowActions.ts'
 
 type TableRow = Record<string, unknown>
@@ -223,7 +235,7 @@ const tableProps = computed(() => ({
   maxHeight: props.maxHeight || undefined,
 }))
 
-const getCell = (row: unknown, prop?: string): unknown => {
+const getCell = (row: unknown, prop?: string): string | number => {
   if (!prop) {
     return ''
   }
@@ -232,7 +244,14 @@ const getCell = (row: unknown, prop?: string): unknown => {
       .split('.')
       .reduce<unknown>((current, key) =>
         current === null || current === undefined ? undefined : Reflect.get(Object(current), key), row)
-  return value ?? ''
+  return formatCellValue(value)
+}
+
+const formatDefaultCell = (row: TableRow, column: TableColumn): string | number => {
+  const value = getCell(row, column.prop)
+  const formatter = getColumnFormatter(column)
+  if (formatter) return formatter(row, null, value, 0)
+  return value
 }
 </script>
 
@@ -305,6 +324,44 @@ const getCell = (row: unknown, prop?: string): unknown => {
   word-break: normal;
 }
 
+:deep(.data-table__table th.el-table__cell.is-sortable > .cell) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+:deep(.data-table__table th.el-table__cell.is-sortable > .cell .data-table__header-label) {
+  display: -webkit-box;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-height: 32px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+:deep(.data-table__table th.el-table__cell.is-sortable.is-left > .cell) {
+  justify-content: flex-start;
+}
+
+:deep(.data-table__table th.el-table__cell.is-sortable.is-center > .cell) {
+  justify-content: center;
+}
+
+:deep(.data-table__table th.el-table__cell.is-sortable.is-right > .cell) {
+  justify-content: flex-end;
+}
+
+:deep(.data-table__table th.el-table__cell.is-sortable > .cell .caret-wrapper) {
+  flex: 0 0 auto;
+  margin-inline-start: -2px;
+}
+
 :deep(.data-table__table .el-table__body td.el-table__cell > .cell) {
   line-height: 20px;
   overflow: hidden;
@@ -330,6 +387,98 @@ const getCell = (row: unknown, prop?: string): unknown => {
 :deep(.data-table__table .el-table__body td.el-table__cell .el-tag),
 :deep(.data-table__table .el-table__body td.el-table__cell .el-button) {
   vertical-align: middle;
+}
+
+:deep(.data-table__table .el-tag) {
+  height: var(--table-tag-height, 20px);
+  padding: 0 var(--table-tag-padding-x, 6px);
+  max-width: 100%;
+  min-width: 0;
+}
+
+:deep(.data-table__table .el-tag__content) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:deep(.data-table__table .data-table__cell-stack) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--table-cell-gap, 4px);
+  min-width: 0;
+  max-width: 100%;
+}
+
+:deep(.data-table__table .data-table__cell-inline) {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--table-cell-gap, 4px);
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+:deep(.data-table__table .data-table__cell-inline > *) {
+  min-width: 0;
+}
+
+:deep(.data-table__table .data-table__cell-meta) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:deep(.data-table__table .data-table__cell-tags) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--table-cell-gap, 4px);
+  min-width: 0;
+  max-width: 100%;
+}
+
+:deep(.data-table__table .copyable-text) {
+  padding-inline: 4px;
+  min-height: var(--table-control-height, 24px);
+}
+
+:deep(.data-table__table .el-table__body td.data-table__cell--actions > .cell .row-actions > .el-button:last-child) {
+  margin-inline-end: -2px;
+}
+
+:deep(.data-table__table .el-table__body td.data-table__cell--actions > .cell .row-actions > .el-dropdown:last-child) {
+  margin-inline-end: -4px;
+}
+
+:deep(.data-table__table.el-table--scrollable-x .el-table-fixed-column--right),
+:deep(.data-table__table.el-table--scrollable-x .el-table__fixed-right-patch) {
+  position: static !important;
+}
+
+:deep(.data-table__table.el-table--scrollable-x .el-table-fixed-column--right.is-first-column::before),
+:deep(.data-table__table.el-table--scrollable-x .el-table-fixed-column--right.is-last-column::before) {
+  content: none !important;
+  box-shadow: none !important;
+}
+
+:deep(.data-table__table.el-table--scrollable-x .el-table__fixed-right-patch) {
+  display: none !important;
+}
+
+:deep(.data-table__table.el-table--scrollable-x .el-table__body-wrapper .el-scrollbar__bar.is-horizontal) {
+  display: block !important;
+  --el-scrollbar-opacity: 0.65;
+  --el-scrollbar-hover-opacity: 0.85;
+  --el-scrollbar-bg-color: var(--color-muted);
+  --el-scrollbar-hover-bg-color: var(--color-muted);
 }
 
 :deep(.table-actions .el-button) {

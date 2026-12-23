@@ -2996,6 +2996,9 @@
   "PeerStatusConfirmedAt": {
     "One": "确认时间：{time}"
   },
+  "PeerStatusConfirmedUnavailable": {
+    "One": "确认时间不可用：{reason}"
+  },
   "EnableDevice": {
     "One": "启用设备"
   },

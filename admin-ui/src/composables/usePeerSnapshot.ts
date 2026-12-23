@@ -35,6 +35,7 @@ export type PeerListFetcher = (params: never) => Promise<{
 export interface PeerSnapshot {
   getList: LatestListLoader
   presence: (row?: PeerSnapshotRow | null) => PeerPresence
+  snapshotAt: ComputedRef<number | null>
   snapshotLabel: ComputedRef<string | null>
   snapshotAgeLabel: ComputedRef<string | null>
   snapshotStale: ComputedRef<boolean>
@@ -50,6 +51,8 @@ export function usePeerSnapshot (query: Record<string, unknown>, state: PeerSnap
   const displayOptions = () => ({ locale: display.locale.value, timeZone: display.timeZone.value })
   // Display-only clock for the snapshot age cue. It never gates presence.
   const now = useReactiveNow(30000)
+  const snapshotAt = computed(() =>
+    Number.isSafeInteger(snapshot.value) && snapshot.value !== null && snapshot.value > 0 ? snapshot.value : null)
   const snapshotLabel = computed(() => peerInstant(snapshot.value, {
     ...displayOptions(), withTimeZone: true,
   }))
@@ -76,7 +79,7 @@ export function usePeerSnapshot (query: Record<string, unknown>, state: PeerSnap
   const hbbsSeenLabel = (row?: PeerSnapshotRow | null) => peerInstant(row?.last_hbbs_seen, displayOptions())
   const inventoryLabel = (row?: PeerSnapshotRow | null) => peerInstant(row?.last_sysinfo_at, displayOptions())
   return {
-    getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale,
+    getList, presence, snapshotAt, snapshotLabel, snapshotAgeLabel, snapshotStale,
     lastSeenAbsolute, hbbsSeenLabel, inventoryLabel,
   }
 }

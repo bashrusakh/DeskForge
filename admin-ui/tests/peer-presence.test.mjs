@@ -59,10 +59,14 @@ test('the snapshot time is informational and never gates presence', () => {
   assert.match(state, /useDisplayTime\(\)/)
   assert.match(state, /snapshotLabel = computed\(\(\) => peerInstant\(snapshot\.value, \{/)
   assert.match(state, /timeZone: display\.timeZone\.value/)
+  assert.match(state, /const snapshotAt = computed\(\(\) =>/)
   for (const path of ['views/peer/index.vue', 'views/my/peer/index.vue']) {
     const text = src(path)
     assert.match(text, /DeviceSnapshotAt/)
     assert.match(text, /DashboardPresenceSnapshotUnavailable/)
+    assert.match(text, /<cell-text[\s\S]*?T\('DeviceSnapshotAt', \{ time: snapshotShort \}\)/)
+    assert.match(text, /T\('DeviceSnapshotAt', \{ time: snapshotFull \}\)/)
+    assert.match(text, /display\.formatDateTime\(snapshotAt\.value/)
     // The stale cue sits with the snapshot metadata...
     assert.match(text, /v-if="snapshotStale[^"]*"[^>]*>[^<]*\{\{ T\('DeviceSnapshotStale'\) \}\}/)
     // ...and the status cell still renders only the server presence.
@@ -104,9 +108,14 @@ test('device rows keep HBBS, HTTP and inventory times separate', () => {
       assert.match(text, new RegExp(`value: '${value}'`))
     }
   }
-  for (const slot of ['lastHbbsSeen', 'lastOnlineTime', 'lastSysinfoAt']) {
+  for (const [slot, label] of [
+    ['lastHbbsSeen', 'hbbsSeenLabel'], ['lastOnlineTime', 'lastSeenAbsolute'], ['lastSysinfoAt', 'inventoryLabel'],
+  ]) {
     assert.ok(admin.includes(`#${slot}="{ row }"`), slot)
+    assert.match(admin, new RegExp(`#${slot}="\\{ row \\}"[\\s\\S]*?<cell-text :text="${label}\\(row\\) \\|\\| '—'"`), slot)
   }
+  const my = src('views/my/peer/index.vue')
+  assert.match(my, /#lastOnlineTime="\{ row \}"[\s\S]*?<cell-text :text="lastSeenAbsolute\(row\) \|\| '—'"/)
   // Shared defaults live in columnSettings.ts; device-management columns in
   // the page. Both are the All Devices column contract.
   const columnContract = admin + src('views/peer/columnSettings.ts')
@@ -165,11 +174,15 @@ test('owner verification is opt-in, never pre-selected from an unverified row', 
   assert.match(admin, /v-if="batchAssignVerifiableRows\.length && batchAssignForm\.user_id === PEER_ASSIGN_KEEP"/)
 })
 
-test('an ownerless unverified row is not rendered as unassigned', () => {
+test('an ownerless unverified row is not rendered as unassigned and verified state stays text', () => {
   const admin = src('views/peer/index.vue')
   // The state line is outside the owner-only branch, so state 1 without an
-  // owner stays visible; state 0 without an owner stays plain.
-  assert.match(admin, /row\.assignment_state !== 2 && \(row\.user_id \|\| row\.assignment_state\)/)
+  // owner stays visible; state 0 without an owner stays plain. Verified (2) is
+  // shown too: its label is the primary non-color cue, not tag color alone.
+  assert.match(admin, /row\.user_id \|\| row\.assignment_state/)
+  assert.doesNotMatch(admin, /assignment_state !== 2/)
+  assert.match(admin, /peerAssignmentStateKey\(row\.assignment_state\)/)
+  assert.match(admin, /peerAssignmentStateTagType\(row\.assignment_state\)/)
 })
 
 test('device footers report an unknown count after a failed load', () => {
@@ -182,11 +195,20 @@ test('device footers report an unknown count after a failed load', () => {
 test('supplemental device help is reachable without hover-only native titles', () => {
   const admin = src('views/peer/index.vue')
   // Values already shown in full need no native title.
-  assert.doesNotMatch(admin, /:title="(hbbsSeenLabel|lastSeenAbsolute|inventoryLabel)\(row\)/)
+  assert.doesNotMatch(admin, /:title="(hbbsSeenLabel|lastSeenAbsolute|inventoryLabel|serverTimeFullValue)\(row\)/)
   assert.doesNotMatch(src('views/my/peer/index.vue'), /:title="lastSeenAbsolute/)
-  // The truncated quarantine reason opens on hover and keyboard focus.
-  assert.match(admin, /:content="row\.quarantine_reason"[\s\S]*?:trigger="\['hover', 'focus'\]"/)
-  assert.match(admin, /class="device-quarantine" tabindex="0"/)
+  // HBBS status uses the shared disclosure around the status tag; the hint
+  // carries the confirmed instant in the selected display time zone.
+  const hbbsSlot = admin.slice(admin.indexOf('#hbbsStatus='), admin.indexOf('</template>', admin.indexOf('#hbbsStatus=')))
+  assert.match(hbbsSlot, /<disclosure-tooltip[\s\S]*?:content="deviceStatusHint\(row\)"/)
+  assert.match(hbbsSlot, /<el-tag :type="peerHbbsStatusTagType\(peerHbbsStatus\(row\)\)"/)
+  assert.doesNotMatch(hbbsSlot, /<el-tooltip/)
+  // The registration stack has one accessible disclosure for the quarantine
+  // reason through CellText, not a second popper on the tag.
+  const registration = admin.slice(admin.indexOf('#registration='), admin.indexOf('</template>', admin.indexOf('#registration=')))
+  assert.match(registration, /class="data-table__cell-stack"/)
+  assert.match(registration, /<cell-text :text="row\.quarantine_reason"/)
+  assert.doesNotMatch(registration, /el-tooltip|disclosure-tooltip/)
   // Icon-only column controls keep an accessible name and a managed tooltip.
   assert.doesNotMatch(admin, /:title="T\('MoveColumn(Up|Down)'/)
   assert.match(admin, /:aria-label="T\('MoveColumnUp'/)
@@ -198,4 +220,6 @@ test('the import result dialog offers one explicit Close action', () => {
   const dialog = admin.slice(admin.indexOf('v-model="importResultVisible"'), admin.indexOf('</app-dialog>', admin.indexOf('v-model="importResultVisible"')))
   assert.match(dialog, /:show-confirm="false"/)
   assert.match(dialog, /:cancel-text="T\('Close'\)"/)
+  assert.match(dialog, /<data-table[\s\S]*density="compact"[\s\S]*:data="importResult\.failures"[\s\S]*:columns="importFailureColumns"/)
+  assert.doesNotMatch(dialog, /<el-table/)
 })
