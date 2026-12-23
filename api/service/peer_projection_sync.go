@@ -39,10 +39,8 @@ type PeerSyncReport struct {
 // transaction over the whole snapshot plus a full-table scan.
 const peerSyncWriteBatchSize = 100
 
-// peerSyncConfirmWorkers bounds the concurrent HBBS point reads for one page.
-// ServerCmdRegistrationSource opens one loopback connection per read and HBBS
-// handles each loopback connection in its own task, so a small pool hides the
-// per-read round trip without flooding HBBS.
+// peerSyncConfirmWorkers bounds the concurrent HBBS point reads for one page:
+// each read is a loopback connection that HBBS serves as its own task.
 const peerSyncConfirmWorkers = 8
 
 // preparedPeerRegistration is one validated registration ready to apply.
@@ -101,24 +99,22 @@ func preparePeerRegistration(registration PeerRegistration, at int64) (preparedP
 // a row inserts a projection row with assignment none and no inventory; a
 // concurrent insert of the same unique GUID is retried as an update.
 //
-// Rows with a GUID absent from the snapshot are confirmed with bounded
-// concurrent point reads (RegistrationLookup) in the same pass. A registration
-// still present at HBBS keeps its row matched and is re-applied instead of
-// being marked gone; a confirmed absence is marked registration_gone in
-// bounded batches; a transport or malformed answer aborts the page before any
-// row from it is written or any row is marked gone. This matters because HBBS
-// paging is not a snapshot: a shifted window can omit a live registration. A
-// row already marked registration_gone is not point-read again; a later
-// complete snapshot containing the GUID restores it. NULL-GUID (quarantined
-// legacy) rows are never touched.
+// Rows with a GUID absent from the snapshot are confirmed with a point read
+// (RegistrationLookup) in the same pass. A registration still present at HBBS
+// keeps its row matched and is re-applied instead of being marked gone; a
+// confirmed absence is marked registration_gone in bounded batches; a
+// transport or malformed answer aborts before any row is marked gone. This
+// matters because HBBS paging is not a snapshot: a shifted window can omit a
+// live registration. A row already marked registration_gone is not point-read
+// again; a later complete snapshot containing the GUID restores it. NULL-GUID
+// (quarantined legacy) rows are never touched.
 //
 // Writes run in short bounded transactions (peerSyncWriteBatchSize rows), not
 // one transaction over the whole snapshot. Identity and status columns are
-// written per changed row; changed presence columns, absent marks and unseen
-// registration inserts are written one statement per bounded chunk (a
-// conflicting unseen insert chunk falls back to the per-row savepoint path).
-// Partial completion is safe and convergent: every row update is idempotent
-// and the next run repairs what a failed or interrupted run left behind.
+// written per changed row; changed presence columns are written one statement
+// per bounded chunk. Partial completion is safe and convergent: every row
+// update is idempotent and the next run repairs what a failed or interrupted
+// run left behind.
 //
 // The sync is idempotent for peer identity: a second run over the same
 // snapshot writes no identity row and reports every managed row as unchanged
@@ -146,9 +142,8 @@ func SyncPeerProjection(db *gorm.DB, source RegistrationSource) (PeerSyncReport,
 //     already confirmed at the snapshot instant or later is never overwritten by
 //     an older observation;
 //   - a registration the pass did not see is inserted afterwards;
-//   - a GUID absent from the snapshot is confirmed with a bounded concurrent
-//     point read before its row is marked gone; any fatal answer aborts the
-//     page before it is written;
+//   - a GUID absent from the snapshot is confirmed with a point read before its
+//     row is marked gone;
 //   - the singleton records the instant after the whole snapshot (including
 //     the absence pass) is applied. A failed run leaves the previous instant,
 //     whose presence ages into unknown, never into offline.
@@ -270,17 +265,15 @@ func syncPeerProjectionAt(db *gorm.DB, source RegistrationSource, snapshot int64
 	return report, nil
 }
 
-// peerConfirmationResult is one candidate GUID's point-read answer. skipped
-// marks a candidate whose read was not started because another read in the
-// same page had already failed fatally.
+// peerConfirmationResult is one candidate GUID's point-read answer; skipped
+// marks a read not started because another read in the page failed fatally.
 type peerConfirmationResult struct {
 	registration *PeerRegistration
 	err          error
 	skipped      bool
 }
 
-// peerConfirmationFailed reports whether one point-read answer must abort the
-// page and stop scheduling further reads.
+// peerConfirmationFailed reports whether one point-read answer must abort the page.
 func peerConfirmationFailed(guid string, registration *PeerRegistration, err error) bool {
 	if err != nil {
 		return !errors.Is(err, ErrPeerNotFound)
@@ -288,11 +281,9 @@ func peerConfirmationFailed(guid string, registration *PeerRegistration, err err
 	return registration == nil || registration.Guid != guid
 }
 
-// confirmPeerRegistrations resolves the point reads for one page with a
-// bounded worker pool. A failed read other than ErrPeerNotFound, or a nil or
-// different-GUID answer, stops scheduling new reads; in-flight workers finish
-// and the caller aborts before applying any row of the page. Results are
-// indexed by candidate order so the caller processes rows deterministically.
+// confirmPeerRegistrations resolves one page's point reads with a bounded
+// worker pool. A fatal answer stops scheduling; results stay indexed by
+// candidate order so the caller applies rows deterministically.
 func confirmPeerRegistrations(lookup RegistrationLookup, guids []string) []peerConfirmationResult {
 	results := make([]peerConfirmationResult, len(guids))
 	for i := range results {
@@ -592,9 +583,7 @@ func recordPresenceSnapshot(db *gorm.DB, snapshot int64) error {
 // registration the table pass did not see. It runs after the pass because only
 // a complete pass proves a GUID has no row. The missing list is bounded by the
 // registered peers and is normally empty, so a steady-state tick opens no
-// insert transaction. Each bounded chunk is one INSERT statement; a conflicting
-// chunk falls back to the per-row savepoint path so a concurrent same-GUID
-// insert is retried as an update.
+// insert transaction.
 func insertUnseenPeerRegistrations(db *gorm.DB, prepared []preparedPeerRegistration, seen map[string]struct{}, report *PeerSyncReport) error {
 	var missing []preparedPeerRegistration
 	for _, registration := range prepared {
@@ -618,9 +607,7 @@ func insertUnseenPeerRegistrations(db *gorm.DB, prepared []preparedPeerRegistrat
 	return nil
 }
 
-// newPeerRegistrationRow builds the projection row for one unseen
-// registration: assignment none, no inventory, and the HBBS identity, presence
-// and status facts of the snapshot.
+// newPeerRegistrationRow builds the projection row for one unseen registration.
 func newPeerRegistrationRow(registration preparedPeerRegistration) model.Peer {
 	guid := registration.Guid
 	status := registration.Status
@@ -637,12 +624,10 @@ func newPeerRegistrationRow(registration preparedPeerRegistration) model.Peer {
 	}
 }
 
-// insertPeerRegistrationBatch creates one bounded chunk's projection rows with
-// one INSERT statement. The insert runs in a savepoint: when a row conflicts
-// with a concurrent writer's unique GUID, rolling back the savepoint keeps the
-// outer transaction usable (PostgreSQL aborts a transaction after a failed
-// statement) and the chunk falls back to the per-row savepoint path, which
-// retries each conflicting row as an update.
+// insertPeerRegistrationBatch creates one bounded chunk with one INSERT. A
+// unique conflict rolls back to its savepoint (PostgreSQL aborts the transaction
+// on a failed statement) and falls back to the per-row path, which retries as
+// updates.
 func insertPeerRegistrationBatch(tx *gorm.DB, batch []preparedPeerRegistration, report *PeerSyncReport) error {
 	if len(batch) == 0 {
 		return nil
@@ -666,11 +651,8 @@ func insertPeerRegistrationBatch(tx *gorm.DB, batch []preparedPeerRegistration, 
 	return nil
 }
 
-// insertPeerRegistration creates one projection row from its registration.
-// The insert runs in a savepoint: when a concurrent writer inserted the same
-// unique GUID first, rolling back to the savepoint keeps the outer transaction
-// usable (PostgreSQL aborts a transaction after a failed statement) and the
-// update can be retried.
+// insertPeerRegistration retries one conflicting row insert as an update
+// through the same savepoint path as the batch.
 func insertPeerRegistration(tx *gorm.DB, registration preparedPeerRegistration, report *PeerSyncReport) error {
 	created := newPeerRegistrationRow(registration)
 	createErr := tx.Transaction(func(savepoint *gorm.DB) error {
@@ -705,8 +687,8 @@ type peerAbsence struct {
 }
 
 // markAbsentPeerRegistrations marks rows confirmed absent from HBBS as
-// registration_gone in short bounded transactions, one UPDATE statement per
-// chunk. The update is guarded per row by the (row_id, guid) pair seen during
+// registration_gone in short bounded transactions, one UPDATE per chunk. The
+// update is guarded per row by the (row_id, guid) pair seen during
 // confirmation; a row that changed meanwhile is left to the next run. Only
 // projection columns are written, so metadata, owner and assignment survive.
 // The status projection is cleared to unknown: a gone registration has no
@@ -736,11 +718,8 @@ func markAbsentPeerRegistrations(db *gorm.DB, absent []peerAbsence, report *Peer
 	return nil
 }
 
-// markPeerAbsentChunk marks one bounded chunk with one portable UPDATE
-// (SQLite, MySQL, PostgreSQL). All rows receive the same projection values;
-// each row keeps its own (row_id, guid) guard so a row whose GUID changed after
-// the table pass is not matched and is left for the next run. The returned
-// count is RowsAffected, so only rows actually marked gone are reported.
+// markPeerAbsentChunk marks one bounded chunk with one portable UPDATE. Each row
+// keeps its (row_id, guid) guard; RowsAffected reports only rows actually marked.
 func markPeerAbsentChunk(tx *gorm.DB, absent []peerAbsence) (int64, error) {
 	if len(absent) == 0 {
 		return 0, nil
