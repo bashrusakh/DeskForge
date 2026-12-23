@@ -223,3 +223,9 @@ test('the import result dialog offers one explicit Close action', () => {
   assert.match(dialog, /<data-table[\s\S]*density="compact"[\s\S]*:data="importResult\.failures"[\s\S]*:columns="importFailureColumns"/)
   assert.doesNotMatch(dialog, /<el-table/)
 })
+
+test('both address-book lists bind the enriched peer presence', () => {
+  for (const path of ['views/address_book/index.vue', 'views/my/address_book/index.vue']) {
+    assert.match(src(path), /<peer-presence :status="presence\(row\)"\/>/, path)
+  }
+})

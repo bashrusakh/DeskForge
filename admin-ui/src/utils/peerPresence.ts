@@ -13,6 +13,18 @@ export function peerPresenceValue (value: unknown): PeerPresence {
     : 'unknown'
 }
 
+// Presence belongs to the device id, not to one peer row: the simpleData
+// enrichment can return several rows for the same id and only the sole
+// matched row carries a value. The server guarantees at most one non-empty
+// presence per device; the client still accepts exactly one and treats zero
+// or several (even equal ones) as unknown instead of guessing.
+export function peerPresenceFromRows (rows: readonly { presence?: unknown }[] | null | undefined): string | undefined {
+  const values = (rows ?? [])
+    .map(row => row?.presence)
+    .filter((value): value is string => typeof value === 'string' && value !== '')
+  return values.length === 1 ? values[0] : undefined
+}
+
 const matchStateKeys = [
   'PeerMatchStateUnreconciled',
   'PeerMatchStateMatched',

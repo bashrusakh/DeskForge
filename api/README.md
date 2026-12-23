@@ -206,7 +206,11 @@ a device password for shared books.
 `POST /api/ab/peers` accepts `current` (1-based page) and `pageSize` query
 parameters. Both default to the first page and 1000 peers when omitted or zero,
 and `pageSize` is capped at 1000; `total` is the full filtered count on every
-page.
+page. Each returned row carries `online`, computed at read time from the
+[device presence contract](#device-presence-and-catalog): it is `true` only
+when the peer id has exactly one matched registration and that registration is
+online at the current snapshot. The field is a boolean, so unknown and offline
+are both `false`; the stored address-book value is not used.
 
 ## Web-share credential contract
 
