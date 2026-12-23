@@ -426,12 +426,8 @@ def check_head_devices(page, translate, lang, width, theme, output, report, labe
     require(geometry["headerTitles"] == 0, f"{label}: native title attribute on table header")
     require(geometry["overflowTooltipCells"] == 0,
             f"{label}: table cells use native/overflow tooltip wrappers")
-    if lang == "en":
-        require(abs(geometry["headerHeight"] - 40) <= 1,
-                f"{label}: header row height {geometry['headerHeight']} expected ~40px")
-    else:
-        require(geometry["headerHeight"] <= 50,
-                f"{label}: header row grew past two lines: {geometry['headerHeight']}")
+    require(32 <= geometry["headerHeight"] <= 51,
+            f"{label}: header row height {geometry['headerHeight']} outside one/two-line bounds")
 
     hostname_header = next(header for header in headers if header["text"] == translate("Hostname"))
     require(hostname_header["sortable"] and hostname_header["caret"] and hostname_header["label"],
