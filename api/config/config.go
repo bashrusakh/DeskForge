@@ -411,6 +411,23 @@ func readConfig(v *viper.Viper, path string) error {
 // only surviving copy), but an unreadable or malformed one is an error. It
 // never opens a database.
 func LoadForRestore(cfg *Config, path string) (*viper.Viper, error) {
+	return loadOffline(cfg, path, false)
+}
+
+// LoadForDiagnostics loads deployment configuration for the read-only
+// upgrade doctor. A missing configuration file is allowed (the operator may
+// run the doctor before one exists), but an unreadable or malformed one is an
+// error. It never opens a database, and it resolves the artifact storage
+// settings because the doctor reports the effective storage mode.
+func LoadForDiagnostics(cfg *Config, path string) (*viper.Viper, error) {
+	return loadOffline(cfg, path, true)
+}
+
+// loadOffline loads deployment configuration without opening a database.
+// resolveStorage selects whether the artifact storage settings are resolved;
+// the doctor needs the effective storage mode, the restore path must not
+// fail on a storage setting it does not use.
+func loadOffline(cfg *Config, path string, resolveStorage bool) (*viper.Viper, error) {
 	v := viper.New()
 	if err := readConfigFile(v, path, true); err != nil {
 		return nil, err
@@ -419,6 +436,11 @@ func LoadForRestore(cfg *Config, path string) (*viper.Viper, error) {
 		return nil, err
 	}
 	applyDirectEnvKeys(v, cfg)
+	if resolveStorage {
+		if err := cfg.Storage.Resolve(v); err != nil {
+			return nil, err
+		}
+	}
 	cfg.Admin.Init()
 	return v, nil
 }

@@ -294,6 +294,49 @@ Use the same Compose file selection for every command. Check health, admin acces
 
 **Rollback:** pin the previous image version or digest. If the upgrade migrated the database, stop the new deployment and restore matching pre-upgrade data, config and named-volume backups before starting the previous image. Do not assume older binaries can read a newer schema.
 
+### Upgrade discovery
+
+DeskForge can tell an operator what a newer release would change **without touching the deployment**. Discovery is read-only: it never rewrites a file, never changes the configuration and never sends telemetry. There is no automatic update, no background request and no call home.
+
+#### The doctor report
+
+`GET /api/admin/config/doctor` (administrator only) returns the report of the running deployment. The same report is available locally, without a database and without the console:
+
+```sh
+apimain config-doctor            # human-readable report
+apimain config-doctor --json     # machine-readable report
+```
+
+The report covers:
+
+- **Build identity** - the version, commit and channel marker of the running image, and the schema version this build expects next to the version the database records.
+- **Environment presence** - whether each tracked operator setting is set. Only presence is reported: a value is never returned, and no secret value appears in the response, the logs or the command output.
+- **Disabled optional features** - the backup export, the artifact storage mode, the commercial licensing state, the native metrics and STUN endpoints, the browser client, the WebSocket gateway and the administrator two-factor policy, each with the exact environment setting that changes it. A finding that describes one effective setting names where that value came from (`deployment`, `env`, `override` or `default`), so a saved product override is never reported as a deployment value.
+- **Deployment checks** - the read-only deployment mount (without it the backup archive contains neither `.env` nor the Compose files), the reserved ports (a metrics exporter must not reuse the internal policy port `21120` or a native listener port `21114`-`21119`), the artifact storage backup coverage (the archive covers the local `/rdgen-data` volume only, so an S3 bucket, a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT` and the client update payloads stored there must be backed up separately) and a pending schema migration.
+
+`apimain config-doctor` exits 0 when the report was produced without an error-level finding and 1 when it contains one or the configuration could not be read. A warning never fails the command.
+
+#### The release manifest
+
+Every stable `vMAJOR.MINOR.PATCH` tag publishes a release manifest as an asset of that tag's GitHub Release. The tag-pinned copy is the authoritative record of that release:
+
+```text
+https://github.com/bashrusakh/DeskForge/releases/download/vMAJOR.MINOR.PATCH/release-manifest.json
+```
+
+The manifest is generated from the repository itself, so it cannot claim a version, an environment setting or a Compose baseline the tree does not have. It carries the release identity, the published image digest, the expected schema version with the migrations that cannot be undone, the operator environment surface (names, descriptions, scope and sensitivity, never a secret value), the SHA-256 of `compose.yaml` and `compose.standalone.yaml`, and the release notes link. The schema version and the irreversible migrations come from the migration owner in `api/cmd/apimain.go`; schema `309` is irreversible because it drops the legacy `users.is_admin` column after copying the data into `users.role`.
+
+#### Checking for a newer release
+
+`POST /api/admin/config/update_check` (administrator only) is the **explicit** update check. It reads the newest stable manifest from a fixed location and compares it with the running version and commit, then answers whether a newer release exists, its release notes link and the published advisories.
+
+The check runs only when an administrator asks for it. No startup path, no page load and no background task performs it, and the request follows no operator-supplied URL, so it cannot be turned into a request against an internal service. An unreachable or unreadable manifest is reported as an unavailable check with a message; the server stays on the running release.
+
+`apimain config-doctor --check-update` runs the same check from the host.
+
+> [!IMPORTANT]
+> Discovery reports; it never acts. It does not pull an image, rewrite `.env` or the Compose files, change the schema or restart a service. Perform the upgrade yourself after you have read the release notes and made a backup.
+
 ### Server backup and restore
 
 The admin backup export is the consistent, complete alternative to copying the directories above: one archive with the environment, configuration, databases, keys and local data volumes. The archive covers local `/rdgen-data` only: it does **not** include S3 bucket contents or a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT`. Back up S3/custom artifact store contents and client update payloads separately (see [Artifact storage](#artifact-storage)).

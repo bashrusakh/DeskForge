@@ -1,0 +1,343 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"rustdesk-server/api/config"
+	"rustdesk-server/api/global"
+)
+
+// doctorTestOptions builds a doctor with injected dependencies so the report
+// never depends on the process environment or the filesystem.
+func doctorTestOptions(t *testing.T, env map[string]string, cfg config.Config) DoctorOptions {
+	t.Helper()
+	if cfg.Rustdesk.WsProxy == nil {
+		disabled := false
+		cfg.Rustdesk.WsProxy = &disabled
+	}
+	// The build identity is read from the resources directory. The service
+	// package's tests run one directory below it.
+	previousResources := global.Config.Gin.ResourcesPath
+	global.Config.Gin.ResourcesPath = "../resources"
+	t.Cleanup(func() { global.Config.Gin.ResourcesPath = previousResources })
+	return DoctorOptions{
+		Config:                        &cfg,
+		Getenv:                        func(name string) string { return env[name] },
+		Stat:                          func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
+		InternalPort:                  func() (int, error) { return config.DefaultInternalPort, nil },
+		RelayPort:                     func(int) (int, error) { return 21117, nil },
+		SecretEncryptionKeyConfigured: func() bool { return true },
+	}
+}
+
+// doctorFinding finds one finding by its stable identifier.
+func doctorFinding(report *DoctorReport, id string) (DoctorCheck, bool) {
+	for _, check := range append(append([]DoctorCheck{}, report.Features...), report.Deployment...) {
+		if check.ID == id {
+			return check, true
+		}
+	}
+	return DoctorCheck{}, false
+}
+
+// A healthy deployment still reports the informational findings, but no
+// error-level one.
+func TestDoctorReportHasNoErrorFindingOnAHealthyDeployment(t *testing.T) {
+	cfg := config.Config{
+		App:     config.App{WebClient: 1, RequireAdminMFA: true},
+		Admin:   config.Admin{IdServerPort: 21116, RelayServerPort: 21117},
+		Jwt:     config.Jwt{Key: "a-signing-key"},
+		Backup:  config.Backup{Enabled: true},
+		Storage: config.Storage{Type: config.StorageTypeLocal, Local: config.StorageLocal{Root: config.DefaultStorageLocalRoot}},
+	}
+	env := map[string]string{
+		"HBBR_PORT":         "21117",
+		"HBBS_METRICS_PORT": "21130",
+		"STUN":              "Y",
+	}
+	doctor := NewDoctor(doctorTestOptions(t, env, cfg))
+	report := doctor.Report()
+
+	if report.Summary.Errors != 0 {
+		t.Fatalf("errors = %d, want 0: %+v", report.Summary.Errors, report.Features)
+	}
+	if report.Build.Version == "" {
+		t.Fatal("build.version is empty")
+	}
+	if report.Schema.Expected != CompiledSchemaVersion() {
+		t.Fatalf("schema.expected = %d, want %d", report.Schema.Expected, CompiledSchemaVersion())
+	}
+	if report.Schema.Known {
+		t.Fatal("schema.current_known = true without a database reader")
+	}
+}
+
+// The report never carries an environment value: only the presence of a
+// setting is reported.
+func TestDoctorReportNeverExposesEnvironmentValues(t *testing.T) {
+	const secretValue = "super-secret-value"
+	env := map[string]string{
+		"SECRET_ENCRYPTION_KEY":              secretValue,
+		"RUSTDESK_API_JWT_KEY":               secretValue,
+		"RUSTDESK_API_STORAGE_S3_SECRET_KEY": secretValue,
+	}
+	cfg := config.Config{
+		App: config.App{WebClient: 1, RequireAdminMFA: true},
+		Jwt: config.Jwt{Key: "a-signing-key"},
+	}
+	doctor := NewDoctor(doctorTestOptions(t, env, cfg))
+	report := doctor.Report()
+
+	rendered, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rendered), secretValue) {
+		t.Fatalf("report leaked an environment value: %s", rendered)
+	}
+	for _, entry := range report.Environment {
+		if !entry.Set && env[entry.Name] != "" {
+			t.Fatalf("environment entry %s was not reported as set", entry.Name)
+		}
+	}
+}
+
+// A missing JWT key is an error-level finding: HBBS refuses every session
+// token without it.
+func TestDoctorReportFlagsAnEmptyJWTSigningKey(t *testing.T) {
+	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}}
+	doctor := NewDoctor(doctorTestOptions(t, nil, cfg))
+	report := doctor.Report()
+
+	check, ok := doctorFinding(report, "jwt_key.missing")
+	if !ok {
+		t.Fatal("jwt_key.missing finding is missing")
+	}
+	if check.Severity != DoctorSeverityError {
+		t.Fatalf("severity = %q, want %q", check.Severity, DoctorSeverityError)
+	}
+	if report.Summary.Errors != 1 {
+		t.Fatalf("errors = %d, want 1", report.Summary.Errors)
+	}
+}
+
+// A metrics exporter must not reuse the loopback policy port or a native
+// listener port.
+func TestDoctorReportDetectsReservedPortCollisions(t *testing.T) {
+	for _, port := range []string{"21120", "21116", "21114"} {
+		t.Run(port, func(t *testing.T) {
+			env := map[string]string{"HBBS_METRICS_PORT": port}
+			cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+			doctor := NewDoctor(doctorTestOptions(t, env, cfg))
+			report := doctor.Report()
+
+			if _, ok := doctorFinding(report, "deployment.metrics_port_collision"); !ok {
+				t.Fatalf("no collision finding for metrics port %s: %+v", port, report.Deployment)
+			}
+		})
+	}
+}
+
+// Two metrics exporters cannot share one port.
+func TestDoctorReportDetectsSharedMetricsPort(t *testing.T) {
+	env := map[string]string{"HBBS_METRICS_PORT": "21130", "HBBR_METRICS_PORT": "21130"}
+	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+	doctor := NewDoctor(doctorTestOptions(t, env, cfg))
+	report := doctor.Report()
+
+	check, ok := doctorFinding(report, "deployment.metrics_port_collision")
+	if !ok {
+		t.Fatalf("no collision finding: %+v", report.Deployment)
+	}
+	if !strings.Contains(check.Title, "same port") {
+		t.Fatalf("title = %q, want the shared-port explanation", check.Title)
+	}
+}
+
+// An invalid internal policy port is a startup error for the API and a
+// fail-closed condition for HBBS.
+func TestDoctorReportFlagsAnInvalidInternalPort(t *testing.T) {
+	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+	options := doctorTestOptions(t, nil, cfg)
+	options.InternalPort = func() (int, error) {
+		return 0, errors.New("RUSTDESK_API_ADMIN_INTERNAL_PORT must be a TCP port in 1..65535")
+	}
+	report := NewDoctor(options).Report()
+
+	check, ok := doctorFinding(report, "deployment.internal_port_invalid")
+	if !ok {
+		t.Fatalf("no internal port finding: %+v", report.Deployment)
+	}
+	if check.Severity != DoctorSeverityError {
+		t.Fatalf("severity = %q, want %q", check.Severity, DoctorSeverityError)
+	}
+}
+
+// Without the deployment mount the backup archive contains neither .env nor
+// the Compose files.
+func TestDoctorReportFlagsTheMissingDeploymentMount(t *testing.T) {
+	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+	report := NewDoctor(doctorTestOptions(t, nil, cfg)).Report()
+
+	check, ok := doctorFinding(report, "deployment.mount_missing")
+	if !ok {
+		t.Fatalf("no deployment mount finding: %+v", report.Deployment)
+	}
+	if check.Severity != DoctorSeverityWarning {
+		t.Fatalf("severity = %q, want %q", check.Severity, DoctorSeverityWarning)
+	}
+}
+
+// An S3 artifact store is not part of the backup archive.
+func TestDoctorReportFlagsTheArtifactStoreBackupCoverage(t *testing.T) {
+	cfg := config.Config{
+		App:     config.App{WebClient: 1, RequireAdminMFA: true},
+		Jwt:     config.Jwt{Key: "k"},
+		Storage: config.Storage{Type: config.StorageTypeS3},
+	}
+	report := NewDoctor(doctorTestOptions(t, nil, cfg)).Report()
+
+	if _, ok := doctorFinding(report, "storage.s3"); !ok {
+		t.Fatalf("no S3 storage finding: %+v", report.Features)
+	}
+	if _, ok := doctorFinding(report, "storage.backup_coverage"); !ok {
+		t.Fatalf("no backup coverage finding: %+v", report.Features)
+	}
+}
+
+// A database behind the expected schema means the next startup migrates it.
+func TestDoctorReportFlagsAPendingSchemaMigration(t *testing.T) {
+	previous := CompiledSchemaVersion()
+	SetCompiledSchemaVersion(310)
+	t.Cleanup(func() { SetCompiledSchemaVersion(previous) })
+
+	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+	options := doctorTestOptions(t, nil, cfg)
+	options.SchemaVersion = func() (int, error) { return 1, nil }
+	report := NewDoctor(options).Report()
+
+	check, ok := doctorFinding(report, "schema.pending")
+	if !ok {
+		t.Fatalf("no pending schema finding: %+v", report.Deployment)
+	}
+	if !strings.Contains(check.Detail, "records schema 1") {
+		t.Fatalf("detail = %q, want the recorded version", check.Detail)
+	}
+}
+
+// The disabled optional features report the exact environment hint.
+func TestDoctorReportDescribesDisabledFeatures(t *testing.T) {
+	cfg := config.Config{
+		App: config.App{WebClient: 0, RequireAdminMFA: false},
+		Jwt: config.Jwt{Key: "k"},
+	}
+	report := NewDoctor(doctorTestOptions(t, nil, cfg)).Report()
+
+	for id, hint := range map[string]string{
+		"backup.disabled":     "RUSTDESK_API_BACKUP_ENABLED=true",
+		"web_client.disabled": "RUSTDESK_API_APP_WEB_CLIENT=1",
+		"gateway.disabled":    "DESKFORGE_WS_PROXY=1",
+		"mfa.disabled":        "RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true",
+		"metrics.disabled":    "HBBS_METRICS_PORT",
+		"stun.disabled":       "STUN=Y",
+	} {
+		check, ok := doctorFinding(report, id)
+		if !ok {
+			t.Fatalf("missing finding %s: %+v", id, report.Features)
+		}
+		if !strings.Contains(check.Hint, hint) {
+			t.Fatalf("finding %s hint = %q, want it to name %q", id, check.Hint, hint)
+		}
+	}
+}
+
+// An invalid metrics port is a startup error for the native server. The
+// report names the setting without echoing the value.
+func TestDoctorReportFlagsAnInvalidMetricsPort(t *testing.T) {
+	const invalidValue = "not-a-port"
+	env := map[string]string{"HBBS_METRICS_PORT": invalidValue}
+	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+	report := NewDoctor(doctorTestOptions(t, env, cfg)).Report()
+
+	check, ok := doctorFinding(report, "deployment.metrics_port_invalid")
+	if !ok {
+		t.Fatalf("no metrics port finding: %+v", report.Deployment)
+	}
+	if check.Severity != DoctorSeverityError {
+		t.Fatalf("severity = %q, want %q", check.Severity, DoctorSeverityError)
+	}
+	rendered, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rendered), invalidValue) {
+		t.Fatalf("the report echoed the invalid setting value: %s", rendered)
+	}
+}
+
+// The doctor is offline unless a manifest fetcher is injected, and the update
+// check is the only path that would reach the network.
+func TestDoctorUpdateCheckRequiresAnInjectedFetcher(t *testing.T) {
+	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+	doctor := NewDoctor(doctorTestOptions(t, nil, cfg))
+
+	if _, err := doctor.CheckUpdate(context.Background()); err == nil {
+		t.Fatal("the update check ran without a manifest fetcher")
+	}
+}
+
+// The update check reports the published release and never the manifest body.
+func TestDoctorUpdateCheckUsesTheInjectedFetcher(t *testing.T) {
+	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+	options := doctorTestOptions(t, nil, cfg)
+	options.Fetcher = func(context.Context, string) ([]byte, error) {
+		return []byte(`{
+			"manifest_version": 1,
+			"release": {
+				"tag": "v9.9.9",
+				"version": "9.9.9",
+				"commit": "1111111111111111111111111111111111111111",
+				"channel": "stable",
+				"release_notes_url": "https://github.com/bashrusakh/DeskForge/releases/tag/v9.9.9"
+			},
+			"database": {"schema_version": 310, "irreversible_migrations": []},
+			"env_schema": [],
+			"compose": {},
+			"advisories": []
+		}`), nil
+	}
+	result, err := NewDoctor(options).CheckUpdate(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != UpdateCheckAvailable || !result.Available {
+		t.Fatalf("result = %+v, want an available update", result)
+	}
+	if result.ReleaseNotesURL != "https://github.com/bashrusakh/DeskForge/releases/tag/v9.9.9" {
+		t.Fatalf("release notes url = %q", result.ReleaseNotesURL)
+	}
+}
+
+// An unreachable manifest is an unavailable check, not a failure.
+func TestDoctorUpdateCheckReportsAnUnavailableManifest(t *testing.T) {
+	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
+	options := doctorTestOptions(t, nil, cfg)
+	options.Fetcher = func(context.Context, string) ([]byte, error) {
+		return nil, errors.New("dial tcp: network is unreachable")
+	}
+	result, err := NewDoctor(options).CheckUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("an unreachable manifest must not fail the check: %v", err)
+	}
+	if result.Status != UpdateCheckUnavailable {
+		t.Fatalf("status = %q, want %q", result.Status, UpdateCheckUnavailable)
+	}
+	if result.Available {
+		t.Fatal("an unavailable manifest must not report an available update")
+	}
+}

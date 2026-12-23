@@ -312,3 +312,62 @@ func (co *Config) ApplyProductSettings(c *gin.Context) {
 		response.FailStatus(c, http.StatusServiceUnavailable, 503, "failed to apply product configuration")
 	}
 }
+
+// releaseManifestFetcher reads the published release manifest for the
+// explicit update check. It is a variable so a test can inject a fake and no
+// request leaves the process.
+var releaseManifestFetcher = service.NewReleaseManifestFetcher()
+
+// doctorService builds the read-only doctor from the running server's
+// configuration owners. The doctor never writes a file, never changes the
+// configuration and only reaches the network on an explicit update check.
+func doctorService() *service.Doctor {
+	var license *service.LicenseService
+	if service.AllService != nil {
+		license = service.AllService.LicenseService
+	}
+	return service.NewDoctor(service.DoctorOptions{
+		Config:          &global.Config,
+		Getenv:          os.Getenv,
+		ConfigPath:      global.ConfigPath,
+		App:             &service.AppService{},
+		ProductSettings: service.RuntimeProductSettings,
+		License:         license,
+		SchemaVersion:   func() (int, error) { return service.CurrentSchemaVersion(service.DB) },
+		Fetcher:         releaseManifestFetcher,
+	})
+}
+
+// Doctor reports the read-only upgrade and configuration state of the running
+// server.
+// @Tags ADMIN
+// @Summary Read the upgrade and configuration doctor report
+// @Description Administrator-only, read-only report of the running deployment. It lists the build identity, whether each tracked operator environment setting is set (never its value), the optional features that are disabled with the exact environment hint, and the deployment checks that affect an upgrade: the deployment mount, the reserved ports and the artifact storage backup coverage. The report never changes the configuration and never contacts the network.
+// @Produce json
+// @Success 200 {object} response.Response{data=service.DoctorReport}
+// @Failure 500 {object} response.Response
+// @Router /admin/config/doctor [get]
+// @Security token
+func (co *Config) Doctor(c *gin.Context) {
+	response.Success(c, doctorService().Report())
+}
+
+// UpdateCheck reads the published release manifest on an explicit
+// administrator action. It is the only path that reaches the network: no
+// startup, page load or background task performs it.
+// @Tags ADMIN
+// @Summary Check the published release manifest
+// @Description Administrator-only, explicit update check. It reads the published release manifest from its fixed location, compares it with the running version and commit and returns whether a newer release exists, its release notes link and the published advisories. An unreachable or unreadable manifest is reported as an unavailable check and the server stays on the running release. The request never changes the deployment.
+// @Produce json
+// @Success 200 {object} response.Response{data=service.UpdateCheckResult}
+// @Failure 503 {object} response.Response
+// @Router /admin/config/update_check [post]
+// @Security token
+func (co *Config) UpdateCheck(c *gin.Context) {
+	result, err := doctorService().CheckUpdate(c.Request.Context())
+	if err != nil {
+		response.FailStatus(c, http.StatusServiceUnavailable, 503, "the release update check is unavailable")
+		return
+	}
+	response.Success(c, result)
+}

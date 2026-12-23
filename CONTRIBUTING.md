@@ -125,6 +125,23 @@ tests run with the other `.github/scripts` tests:
 (cd .github/scripts && bun test --isolate --timeout 120000 check-docs-env.test.mjs)
 ```
 
+The release manifest generator describes one release: its identity, the
+expected schema version, the operator environment surface, the Compose
+baseline and the release notes. It is derived from the repository itself, so
+it cannot claim a version, an environment setting or a Compose baseline the
+tree does not have, and it is published as a tag-pinned GitHub Release asset
+for stable tags.
+
+```bash
+bun .github/scripts/release-manifest.mjs --check                     # validate against the repository
+bun .github/scripts/release-manifest.mjs --tag v1.2.3 --commit <sha>  # print the manifest
+(cd .github/scripts && bun test --isolate --timeout 120000 release-manifest.test.mjs)
+```
+
+`--check` runs in the always-run `changes` job. It fails when the manifest
+would claim a schema version, an environment setting, a migration or a Compose
+baseline that the repository does not have.
+
 ## CI build order and cache
 
 PR checks select jobs by changed paths; unknown paths or history require full CI.
