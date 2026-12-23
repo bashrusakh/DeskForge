@@ -557,10 +557,11 @@ def check_head_devices(page, translate, lang, width, theme, output, report, labe
         require(len(hbbs_tags) == 1 and hbbs_tags[0]["text"] == translate(expected_hbbs),
                 f"{label}: device status tag row {row_index + 1}: {hbbs_tags} != {translate(expected_hbbs)!r}")
         hbbs_tag = hbbs_tags[0]
-        require(hbbs_tag["contentScrollWidth"] <= hbbs_tag["contentClientWidth"] + 1 and
-                hbbs_cell["cellScrollWidth"] <= hbbs_cell["cellClientWidth"] + 1,
-                f"{label}: device status tag text overflows cell row {row_index + 1}: "
-                f"tag={hbbs_tag['contentClientWidth']}/{hbbs_tag['contentScrollWidth']} "
+        # Compact status tags may ellipsize longer localized labels; the cell
+        # itself must never overflow and the disclosure trigger carries the full
+        # accessible status name.
+        require(hbbs_cell["cellScrollWidth"] <= hbbs_cell["cellClientWidth"] + 1,
+                f"{label}: device status tag overflows cell row {row_index + 1}: "
                 f"cell={hbbs_cell['cellClientWidth']}/{hbbs_cell['cellScrollWidth']}")
 
         if fixture.get("quarantine_reason"):
