@@ -33,9 +33,28 @@
         <div class="kpi-panel__meta">
           <el-button size="small" :icon="Refresh" :loading="statsSnapshot.loading" :disabled="statsSnapshot.loading"
                      :aria-label="T('Refresh') + ' — ' + T('DashboardOverview')" @click="loadStats">{{ T('Refresh') }}</el-button>
-          <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: formatTimestamp(statsSnapshot.receivedAt, true) }) }}</span>
           <span class="dashboard-snapshot-time">
-            {{ presenceSnapshotAt ? T('DashboardPresenceSnapshotAt', { time: presenceSnapshotAt }) : T('DashboardPresenceSnapshotUnavailable') }}
+            <template v-if="statsSnapshot.receivedAt">
+              <template v-if="statsReceivedShort && statsReceivedFull">
+                <cell-text
+                    :text="T('DashboardReceivedAt', { time: statsReceivedShort })"
+                    :detail="T('DashboardReceivedAt', { time: statsReceivedFull })"
+                    always-hint
+                />
+              </template>
+              <template v-else>{{ T('DashboardReceivedAt', { time: '—' }) }}</template>
+            </template>
+            <template v-else>{{ T('DashboardReceivedAt', { time: '—' }) }}</template>
+          </span>
+          <span class="dashboard-snapshot-time">
+            <template v-if="presenceSnapshotShort && presenceSnapshotFull">
+              <cell-text
+                  :text="T('DashboardPresenceSnapshotAt', { time: presenceSnapshotShort })"
+                  :detail="T('DashboardPresenceSnapshotAt', { time: presenceSnapshotFull })"
+                  always-hint
+              />
+            </template>
+            <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
           </span>
         </div>
       </div>
@@ -83,7 +102,19 @@
         <div class="dashboard-snapshot-controls">
           <el-button size="small" :icon="Refresh" :loading="logsSnapshot.loading" :disabled="logsSnapshot.loading"
                      :aria-label="T('Refresh') + ' — ' + T('LoginHistory')" @click="loadLogs">{{ T('Refresh') }}</el-button>
-          <span class="dashboard-snapshot-time">{{ T('DashboardReceivedAt', { time: formatTimestamp(logsSnapshot.receivedAt, true) }) }}</span>
+          <span class="dashboard-snapshot-time">
+            <template v-if="logsSnapshot.receivedAt">
+              <template v-if="logsReceivedShort && logsReceivedFull">
+                <cell-text
+                    :text="T('DashboardReceivedAt', { time: logsReceivedShort })"
+                    :detail="T('DashboardReceivedAt', { time: logsReceivedFull })"
+                    always-hint
+                />
+              </template>
+              <template v-else>{{ T('DashboardReceivedAt', { time: '—' }) }}</template>
+            </template>
+            <template v-else>{{ T('DashboardReceivedAt', { time: '—' }) }}</template>
+          </span>
         </div>
         <div v-if="logsSnapshot.error" role="alert" class="dashboard-load-state">
           {{ T(logsSnapshot.receivedAt ? 'DashboardRefreshFailedPrevious' : 'FailedToLoad') }}
@@ -95,7 +126,7 @@
               <strong>{{ accountLabel(log) }}</strong>
               <span>{{ loginMethod(log) }} · {{ loginClient(log) }}<template v-if="log.device_id"> · {{ log.device_id }}</template></span>
             </div>
-            <span class="activity-time">{{ formatTimestamp(log.created_at) }}</span>
+            <span class="activity-time"><cell-text :text="formatTimestamp(log.created_at)" /></span>
           </div>
         </div>
         <el-empty v-else-if="logsSnapshot.receivedAt" :description="T('DashboardNoActivity')" />
@@ -115,8 +146,8 @@ import { useUserStore } from '@/store/user'
 import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes.ts'
 import { connectByClient } from '@/utils/peer'
 import { normalizeDeviceId } from '@/utils/deviceConnection.ts'
-import { peerInstant } from '@/utils/peerPresence.ts'
 import { useDisplayTime } from '@/composables/useDisplayTime.ts'
+import CellText from '@/components/ui/CellText.vue'
 import ServerHealth from '@/components/dashboard/ServerHealth.vue'
 import RelayActivity from '@/components/dashboard/RelayActivity.vue'
 import { useServerHealth } from '@/components/dashboard/useServerHealth'
@@ -124,7 +155,7 @@ import { createSnapshotLoader, readDashboardStats, readDashboardLogs, type Dashb
 
 export default defineComponent({
   name: 'Home',
-  components: { Connection, ServerHealth, RelayActivity },
+  components: { Connection, ServerHealth, RelayActivity, CellText },
   setup () {
     const appStore = useAppStore()
     const userStore = useUserStore()
@@ -139,14 +170,19 @@ export default defineComponent({
     const statsSnapshot = reactive<SnapshotState<DashboardStats>>({ data: {} as DashboardStats, loading: false, error: false, receivedAt: null })
     const logsSnapshot = reactive<SnapshotState<DashboardLogRow[]>>({ data: [], loading: false, error: false, receivedAt: null })
     const stats = computed(() => statsSnapshot.data ?? {} as DashboardStats)
-    const presenceSnapshotAt = computed(() => peerInstant(stats.value.snapshot_at, {
-      locale: display.locale.value,
-      timeZone: display.timeZone.value,
-      withTimeZone: true,
-    }))
     const formatTimestamp = (value: unknown, withTimeZone = false): string => value
       ? display.formatDateTime(value, { withTimeZone, fallback: '—' })
       : '—'
+    const snapshotAt = computed(() => {
+      const value = stats.value.snapshot_at
+      return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null
+    })
+    const presenceSnapshotShort = computed(() => snapshotAt.value === null ? null : formatTimestamp(snapshotAt.value))
+    const presenceSnapshotFull = computed(() => snapshotAt.value === null ? null : formatTimestamp(snapshotAt.value, true))
+    const statsReceivedShort = computed(() => statsSnapshot.receivedAt ? formatTimestamp(statsSnapshot.receivedAt) : null)
+    const statsReceivedFull = computed(() => statsSnapshot.receivedAt ? formatTimestamp(statsSnapshot.receivedAt, true) : null)
+    const logsReceivedShort = computed(() => logsSnapshot.receivedAt ? formatTimestamp(logsSnapshot.receivedAt) : null)
+    const logsReceivedFull = computed(() => logsSnapshot.receivedAt ? formatTimestamp(logsSnapshot.receivedAt, true) : null)
     const recentLogs = computed(() => logsSnapshot.data ?? [])
     const quickId = ref('')
     const webClientEnabled = computed(() => Number(appStore.setting.appConfig.web_client) === 1)
@@ -178,7 +214,8 @@ export default defineComponent({
       Refresh,
       health, refreshHealth,
       stats,
-      presenceSnapshotAt,
+      presenceSnapshotShort, presenceSnapshotFull,
+      statsReceivedShort, statsReceivedFull, logsReceivedShort, logsReceivedFull,
       formatTimestamp,
       recentLogs,
       accountLabel, loginMethod, loginClient,
@@ -287,7 +324,9 @@ export default defineComponent({
   }
 
   .dashboard-snapshot-time {
+    display: inline-block;
     min-width: 0;
+    max-width: 100%;
     color: var(--color-muted);
     font-size: 12px;
     overflow-wrap: break-word;
@@ -443,6 +482,8 @@ export default defineComponent({
       }
 
       .activity-time {
+        min-width: 0;
+        max-width: 100%;
         color: var(--color-muted);
         font-size: 12px;
         white-space: nowrap;

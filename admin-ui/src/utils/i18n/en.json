@@ -3010,6 +3010,9 @@
   "PeerStatusConfirmedAt": {
     "One": "Confirmed at {time}"
   },
+  "PeerStatusConfirmedUnavailable": {
+    "One": "Confirmation time unavailable: {reason}"
+  },
   "EnableDevice": {
     "One": "Enable device"
   },

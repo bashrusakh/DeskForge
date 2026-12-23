@@ -102,25 +102,29 @@
             <span v-else class="license-hint">{{ T('LicenseNoDeniedFeatures') }}</span>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseExpiresAt')">
-            {{ status.expires_at ? formatLicenseTime(status.expires_at) : '—' }}
-            <span v-if="daysLeft !== null && status.state !== 'grace'" class="license-hint">
-              ({{ T('LicenseDaysLeft', { count: daysLeft }, daysLeft) }})
-            </span>
-          </el-descriptions-item>
-          <el-descriptions-item :label="T('LicenseIssuedAt')">
-            {{ status.issued_at ? formatLicenseTime(status.issued_at) : '—' }}
-          </el-descriptions-item>
-          <el-descriptions-item :label="T('LicenseNotBefore')">
-            {{ status.not_before ? formatLicenseTime(status.not_before) : '—' }}
-          </el-descriptions-item>
-          <el-descriptions-item :label="T('LicenseGraceUntil')">
-            {{ status.grace_until ? formatLicenseTime(status.grace_until) : '—' }}
-            <template v-if="status.grace_until">
-              <span v-if="daysLeft !== null && status.state === 'grace'" class="license-hint">
+            <div class="license-date">
+              <cell-text :text="formatLicenseTime(status.expires_at)" />
+              <span v-if="daysLeft !== null && status.state !== 'grace'" class="license-hint">
                 ({{ T('LicenseDaysLeft', { count: daysLeft }, daysLeft) }})
               </span>
-              <span class="license-hint">({{ T('LicenseGracePeriod', { days: Math.round((status.grace_period_seconds || 0) / 86400) }) }})</span>
-            </template>
+            </div>
+          </el-descriptions-item>
+          <el-descriptions-item :label="T('LicenseIssuedAt')">
+            <cell-text :text="formatLicenseTime(status.issued_at)" />
+          </el-descriptions-item>
+          <el-descriptions-item :label="T('LicenseNotBefore')">
+            <cell-text :text="formatLicenseTime(status.not_before)" />
+          </el-descriptions-item>
+          <el-descriptions-item :label="T('LicenseGraceUntil')">
+            <div class="license-date">
+              <cell-text :text="formatLicenseTime(status.grace_until)" />
+              <template v-if="status.grace_until">
+                <span v-if="daysLeft !== null && status.state === 'grace'" class="license-hint">
+                  ({{ T('LicenseDaysLeft', { count: daysLeft }, daysLeft) }})
+                </span>
+                <span class="license-hint">({{ T('LicenseGracePeriod', { days: Math.round((status.grace_period_seconds || 0) / 86400) }) }})</span>
+              </template>
+            </div>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseScope')">
             <template v-if="status.scope_type">
@@ -140,13 +144,13 @@
             <span v-else class="license-hint">—</span>
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseImportedAt')">
-            {{ status.imported_at ? formatLicenseTime(status.imported_at) : '—' }}
+            <cell-text :text="formatLicenseTime(status.imported_at)" />
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseLastSeenAt')">
-            {{ status.last_seen_at ? formatLicenseTime(status.last_seen_at) : '—' }}
+            <cell-text :text="formatLicenseTime(status.last_seen_at)" />
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicenseServerTime')">
-            {{ status.now ? formatLicenseTime(status.now) : '—' }}
+            <cell-text :text="formatLicenseTime(status.now)" />
           </el-descriptions-item>
           <el-descriptions-item :label="T('LicensePublicKeys')">
             {{ T('LicensePublicKeysConfigured', { count: status.public_keys_configured }) }}
@@ -241,6 +245,7 @@ import PageSection from '@/components/ui/PageSection.vue'
 import DangerZone from '@/components/ui/DangerZone.vue'
 import InfoHint from '@/components/ui/InfoHint.vue'
 import LoadingState from '@/components/ui/LoadingState.vue'
+import CellText from '@/components/ui/CellText.vue'
 
 type ApiLicenseStatus = Schema<'service.LicenseStatus'>
 
@@ -726,6 +731,24 @@ onMounted(loadStatus)
   margin-left: var(--space-2);
   color: var(--color-muted);
   font-size: var(--font-size-secondary);
+}
+
+.license-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.license-date :deep(.cell-text),
+.license-date :deep(.disclosure-tooltip__trigger) {
+  width: auto;
+  max-width: 100%;
+}
+
+.license-date .license-hint {
+  margin-left: 0;
 }
 
 .license-page :deep(.el-descriptions__content) {

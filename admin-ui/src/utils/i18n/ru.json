@@ -3036,6 +3036,9 @@
   "PeerStatusConfirmedAt": {
     "One": "Подтверждено: {time}"
   },
+  "PeerStatusConfirmedUnavailable": {
+    "One": "Время подтверждения недоступно: {reason}"
+  },
   "EnableDevice": {
     "One": "Включить устройство"
   },

@@ -37,17 +37,26 @@
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">
-          <span v-if="row.user_id"><el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username || '#' + row.user_id }}</el-tag></span>
+          <div class="data-table__cell-inline">
+            <el-tag v-if="row.user_id">
+              <cell-text :text="allUsers?.find(u => u.id === row.user_id)?.username || '#' + row.user_id" />
+            </el-tag>
+            <span v-else class="data-table__cell-meta">—</span>
+          </div>
         </template>
         <template #token="{ row }">
-          <span> {{ row.token || '—' }} </span>
+          <cell-text :text="row.token || '—'" />
         </template>
         <template #expire="{ row }">
-          <div>{{ display.formatDateTime(sessionExpiry(row.expired_at, now).date, { fallback: '—' }) }}</div>
-          <el-tag :type="expiryTagType(row)">{{ T(expiryLabelKey(row)) }}</el-tag>
+          <div class="data-table__cell-stack">
+            <cell-text :text="display.formatDateTime(sessionExpiry(row.expired_at, now).date, { fallback: '—' })" />
+            <el-tag :type="expiryTagType(row)">{{ T(expiryLabelKey(row)) }}</el-tag>
+          </div>
         </template>
         <template #actions="{ row }">
-          <el-button type="danger" link @click="del(row)">{{ T('RevokeSession') }}</el-button>
+          <row-actions :actions="[
+            { id: 'revoke', label: T('RevokeSession'), danger: true, run: () => del(row) }
+          ]" />
         </template>
       </data-table>
       <template #footer>
@@ -77,6 +86,8 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import FilterBar from '@/components/ui/FilterBar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import RowActions from '@/components/ui/RowActions.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 

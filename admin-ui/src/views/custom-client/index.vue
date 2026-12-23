@@ -13,7 +13,9 @@
             <el-button :disabled="submitting || savingPreset || switchingPreset" @click="requestResetForm">{{ T('Reset') }}</el-button>
           </div>
           <div class="builder-action-bar__context">
-            <span class="builder-action-bar__preset" :title="selectedPreset?.name || T('BuilderNoPreset')">{{ selectedPreset?.name || T('BuilderNoPreset') }}</span>
+            <span class="builder-action-bar__preset">
+              <cell-text :text="selectedPreset?.name || T('BuilderNoPreset')" />
+            </span>
             <span v-if="dirty" class="builder-action-bar__dirty">
               <span class="builder-action-bar__dirty-dot" aria-hidden="true"></span>{{ T('BuilderUnsavedChanges') }}
             </span>
@@ -744,7 +746,7 @@
           ]"
       >
         <template #preset="{ row }">
-          <span>{{ row.preset_name || '—' }}</span>
+          <cell-text :text="row.preset_name || '—'" />
         </template>
         <template #status="{ row }">
           <el-popover v-if="row.build_log" placement="top" trigger="click" :width="480" popper-class="build-log-popover">
@@ -758,11 +760,11 @@
                 aria-haspopup="dialog"
                  :aria-label="`${T('ViewBuildLog')}: #${row.id} — ${row.app_name || ''} — ${T(statusLabel(row.status))}`"
               >
-                <el-tag :class="['build-status-tag', `build-status-tag--${statusType(row.status)}`]" :type="statusType(row.status)" size="small">{{ T(statusLabel(row.status)) }}</el-tag>
+                <el-tag :type="statusType(row.status)">{{ T(statusLabel(row.status)) }}</el-tag>
               </button>
             </template>
           </el-popover>
-          <el-tag v-else :class="['build-status-tag', `build-status-tag--${statusType(row.status)}`]" :type="statusType(row.status)" size="small">{{ T(statusLabel(row.status)) }}</el-tag>
+          <el-tag v-else :type="statusType(row.status)">{{ T(statusLabel(row.status)) }}</el-tag>
         </template>
         <template #actions="{ row }">
           <row-actions :actions="[
@@ -849,6 +851,7 @@ import { InfoFilled, Key, Loading, Location } from '@element-plus/icons-vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import DataTable from '@/components/ui/DataTable.vue'
+import CellText from '@/components/ui/CellText.vue'
 import RowActions from '@/components/ui/RowActions.vue'
 import ImageAttachField from '@/components/ui/ImageAttachField.vue'
 import AppTabs from '@/components/ui/AppTabs.vue'
@@ -920,7 +923,7 @@ const extractApiError = (error: ApiFailure | null | undefined, fallbackKey: stri
 
 export default defineComponent({
   name: 'CustomClientBuilds',
-  components: { PageHeader, PageSection, DataTable, RowActions, ImageAttachField, AppTabs, FormSection, InfoHint, SettingsList, SettingsRow, InfoFilled, Key, Loading, Location },
+  components: { PageHeader, PageSection, DataTable, CellText, RowActions, ImageAttachField, AppTabs, FormSection, InfoHint, SettingsList, SettingsRow, InfoFilled, Key, Loading, Location },
   setup () {
     const formRef = ref<FormInstance | null>(null)
     const actionBarRef = ref<HTMLElement | null>(null)
@@ -2407,34 +2410,6 @@ export default defineComponent({
   &--empty   { color: var(--color-text); }
   &--ready   { color: var(--color-muted); }
   &--error   { color: var(--color-danger); }
-}
-
-:deep(.build-status-tag) {
-  font-weight: 600;
-
-  &.el-tag--info {
-    color: var(--color-text);
-    background-color: var(--color-surface-2);
-    border-color: var(--color-border);
-  }
-
-  &.el-tag--warning {
-    color: var(--color-text);
-    background-color: var(--color-warning-soft);
-    border-color: var(--color-warning);
-  }
-
-  &.el-tag--success {
-    color: var(--color-text);
-    background-color: var(--color-success-soft);
-    border-color: var(--color-success);
-  }
-
-  &.el-tag--danger {
-    color: var(--color-text);
-    background-color: var(--color-danger-soft);
-    border-color: var(--color-danger);
-  }
 }
 
 .preset-controls {
