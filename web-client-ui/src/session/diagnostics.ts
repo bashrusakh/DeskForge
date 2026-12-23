@@ -114,7 +114,15 @@ export interface DiagnosticsSampleState {
   presentationSurface: CanvasSurface | null
   canvasWidth: number | null
   canvasHeight: number | null
+  inputToPresentAvgMs: number | null
+  inputToPresentMaxMs: number | null
+  inputToPresentSamples: number | null
+  frameGapAvgMs: number | null
+  frameGapMaxMs: number | null
+  inputMessagesSent: number | null
+  sendBufferedMaxBytes: number | null
   imageQuality: string | null
+  requestedFps: number | null
   codecPreference: string | null
   displayMode: string | null
   remote: DiagnosticsRemoteGeometry
@@ -222,6 +230,10 @@ function nonNegativeFinite(value: unknown): number | null {
 
 function nonNegativeInteger(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+function positiveInteger(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null
 }
 
 export function sanitizePresentationPath(value: unknown): PresentationPath | null {
@@ -473,7 +485,15 @@ export class DiagnosticsRecorder {
       presentationSurface: sanitizePresentationSurface(state.presentationSurface),
       canvasWidth: nonNegativeInteger(state.canvasWidth),
       canvasHeight: nonNegativeInteger(state.canvasHeight),
+      inputToPresentAvgMs: nonNegativeFinite(state.inputToPresentAvgMs),
+      inputToPresentMaxMs: nonNegativeFinite(state.inputToPresentMaxMs),
+      inputToPresentSamples: nonNegativeInteger(state.inputToPresentSamples),
+      frameGapAvgMs: nonNegativeFinite(state.frameGapAvgMs),
+      frameGapMaxMs: nonNegativeFinite(state.frameGapMaxMs),
+      inputMessagesSent: nonNegativeInteger(state.inputMessagesSent),
+      sendBufferedMaxBytes: nonNegativeFinite(state.sendBufferedMaxBytes),
       imageQuality: state.imageQuality ?? null,
+      requestedFps: positiveInteger(state.requestedFps),
       codecPreference: state.codecPreference ?? null,
       displayMode: state.displayMode ?? null,
       remote: {

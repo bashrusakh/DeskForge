@@ -2,6 +2,7 @@
 // queries WebRTC stats only while recording and downloads local JSON files.
 import { reactive } from 'vue'
 import type { PeerInfo } from '@core/message'
+import { qualityProfile } from '@core/quality-profile'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from './remote-session'
 import {
@@ -144,7 +145,15 @@ function captureSample(store: SessionStore): DiagnosticsSampleState {
     presentationSurface: quality?.presentationSurface ?? null,
     canvasWidth: quality?.canvasWidth ?? null,
     canvasHeight: quality?.canvasHeight ?? null,
+    inputToPresentAvgMs: quality?.inputToPresentAvgMs ?? null,
+    inputToPresentMaxMs: quality?.inputToPresentMaxMs ?? null,
+    inputToPresentSamples: quality?.inputToPresentSamples ?? null,
+    frameGapAvgMs: quality?.frameGapAvgMs ?? null,
+    frameGapMaxMs: quality?.frameGapMaxMs ?? null,
+    inputMessagesSent: quality?.inputMessagesSent ?? null,
+    sendBufferedMaxBytes: quality?.sendBufferedMaxBytes ?? null,
     imageQuality: currentImageQuality(store),
+    requestedFps: qualityProfile(currentImageQuality(store))?.fps ?? null,
     codecPreference: currentCodecPreference(store),
     displayMode: store.displayMode || null,
     remote: { x: store.remoteX, y: store.remoteY, width: store.remoteWidth, height: store.remoteHeight },
