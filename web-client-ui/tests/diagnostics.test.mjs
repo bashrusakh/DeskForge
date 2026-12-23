@@ -9,6 +9,8 @@ import {
   classifyNoticeType,
   diagnosticsFilename,
   sanitizeNotice,
+  sanitizePresentationPath,
+  sanitizePresentationSurface,
   sanitizeTransportRoute,
 } from '../src/session/diagnostics.ts'
 import { diagnosticsAnnouncement } from '../src/session/diagnostics-announcements.ts'
@@ -30,6 +32,10 @@ function sampleState(overrides = {}) {
   return {
     codec: 'vp9', decodedFps: 30, presentedFps: 29, videoKbps: 1500, delayMs: 18,
     targetKbps: 2000, maxDecodeQueueSize: 3, droppedFrames: 1,
+    workerCoalescedFrames: 2, mainCoalescedFrames: 1,
+    drawAvgMs: 1.5, drawMaxMs: 3, rafWaitAvgMs: 4, rafWaitMaxMs: 8,
+    presentationPath: 'webcodecs:raster', presentationSurface: '2d',
+    canvasWidth: 1920, canvasHeight: 1080,
     imageQuality: 'best', codecPreference: 'auto', displayMode: 'fit',
     remote: { x: 10, y: 20, width: 1920, height: 1080 },
     viewer: { width: 1280, height: 720 },
@@ -141,10 +147,19 @@ test('recorder collects second samples and events, sanitizes the schema, then au
     codec: first.codec, decodedFps: first.decodedFps, presentedFps: first.presentedFps,
     videoKbps: first.videoKbps, delayMs: first.delayMs, targetKbps: first.targetKbps,
     maxDecodeQueueSize: first.maxDecodeQueueSize, droppedFrames: first.droppedFrames,
+    workerCoalescedFrames: first.workerCoalescedFrames, mainCoalescedFrames: first.mainCoalescedFrames,
+    drawAvgMs: first.drawAvgMs, drawMaxMs: first.drawMaxMs,
+    rafWaitAvgMs: first.rafWaitAvgMs, rafWaitMaxMs: first.rafWaitMaxMs,
+    presentationPath: first.presentationPath, presentationSurface: first.presentationSurface,
+    canvasWidth: first.canvasWidth, canvasHeight: first.canvasHeight,
     imageQuality: first.imageQuality, codecPreference: first.codecPreference, displayMode: first.displayMode,
   }, {
     codec: 'vp9', decodedFps: 30, presentedFps: 29, videoKbps: 1500, delayMs: 18,
     targetKbps: 2000, maxDecodeQueueSize: 3, droppedFrames: 1,
+    workerCoalescedFrames: 2, mainCoalescedFrames: 1,
+    drawAvgMs: 1.5, drawMaxMs: 3, rafWaitAvgMs: 4, rafWaitMaxMs: 8,
+    presentationPath: 'webcodecs:raster', presentationSurface: '2d',
+    canvasWidth: 1920, canvasHeight: 1080,
     imageQuality: 'best', codecPreference: 'auto', displayMode: 'fit',
   })
   assert.deepEqual(first.remote, { x: 10, y: 20, width: 1920, height: 1080 })
@@ -175,6 +190,47 @@ test('recorder collects second samples and events, sanitizes the schema, then au
     '203.0.113.9', 'Notice', 'changed',
   ]) {
     assert.equal(serialized.includes(forbidden), false, forbidden)
+  }
+})
+
+test('presentation diagnostics export only bounded enums and finite values without runtime extras', async () => {
+  const { recorder, state, downloads } = setup()
+  state.sample = sampleState({
+    workerCoalescedFrames: 2,
+    mainCoalescedFrames: undefined,
+    drawAvgMs: -1,
+    drawMaxMs: Number.NaN,
+    rafWaitAvgMs: Number.POSITIVE_INFINITY,
+    rafWaitMaxMs: 4,
+    presentationPath: 'peer-controlled:raster',
+    presentationSurface: 'offscreen',
+    canvasWidth: 1920.5,
+    canvasHeight: 1080,
+    password: 'secret-password',
+    extraRuntimeField: 'must-not-leak',
+  })
+  await recorder.start('session')
+  const report = recorder.stop('stopped')
+  const sample = report.samples[0]
+  assert.equal(sample.workerCoalescedFrames, 2)
+  assert.equal(sample.mainCoalescedFrames, null)
+  assert.equal(sample.drawAvgMs, null)
+  assert.equal(sample.drawMaxMs, null)
+  assert.equal(sample.rafWaitAvgMs, null)
+  assert.equal(sample.rafWaitMaxMs, 4)
+  assert.equal(sample.presentationPath, null)
+  assert.equal(sample.presentationSurface, null)
+  assert.equal(sample.canvasWidth, null)
+  assert.equal(sample.canvasHeight, 1080)
+  assert.equal(sanitizePresentationPath('webcodecs:yuv'), 'webcodecs:yuv')
+  assert.equal(sanitizePresentationPath('webcodecs:external'), null)
+  assert.equal(sanitizePresentationPath(7), null)
+  assert.equal(sanitizePresentationSurface('2d'), '2d')
+  assert.equal(sanitizePresentationSurface('webgl'), 'webgl')
+  assert.equal(sanitizePresentationSurface('offscreen'), null)
+  const raw = JSON.stringify(downloads[0].report)
+  for (const forbidden of ['secret-password', 'must-not-leak', 'peer-controlled', 'offscreen']) {
+    assert.equal(raw.includes(forbidden), false, forbidden)
   }
 })
 

@@ -3,6 +3,8 @@
 // transport stats, profile actions and download.
 import { iceCandidateType, type TransportRoute } from '@core/transport-route'
 import type { TransportStats } from '@core/transport-stats'
+import { isPresentationPath, type PresentationPath } from '@core/quality-monitor'
+import { isCanvasSurface, type CanvasSurface } from '@core/frame-sink'
 
 export type DiagnosticsMode = 'session' | 'profile-sweep'
 export type DiagnosticsStopReason = 'completed' | 'stopped' | 'session-ended'
@@ -102,6 +104,16 @@ export interface DiagnosticsSampleState {
   targetKbps: number | null
   maxDecodeQueueSize: number | null
   droppedFrames: number | null
+  workerCoalescedFrames: number | null
+  mainCoalescedFrames: number | null
+  drawAvgMs: number | null
+  drawMaxMs: number | null
+  rafWaitAvgMs: number | null
+  rafWaitMaxMs: number | null
+  presentationPath: PresentationPath | null
+  presentationSurface: CanvasSurface | null
+  canvasWidth: number | null
+  canvasHeight: number | null
   imageQuality: string | null
   codecPreference: string | null
   displayMode: string | null
@@ -202,6 +214,22 @@ export function classifyNoticeType(value: unknown): DiagnosticsNoticeType {
 export function sanitizeNotice(notice: { type?: unknown } | null | undefined): DiagnosticsNotice | null {
   if (!notice || typeof notice !== 'object') return null
   return { type: classifyNoticeType(notice.type) }
+}
+
+function nonNegativeFinite(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+}
+
+function nonNegativeInteger(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+export function sanitizePresentationPath(value: unknown): PresentationPath | null {
+  return isPresentationPath(value) ? value : null
+}
+
+export function sanitizePresentationSurface(value: unknown): CanvasSurface | null {
+  return isCanvasSurface(value) ? value : null
 }
 
 function routeKey(route: TransportRoute | null, secure: boolean | null, direct: boolean | null): string {
@@ -435,6 +463,16 @@ export class DiagnosticsRecorder {
       targetKbps: state.targetKbps ?? null,
       maxDecodeQueueSize: state.maxDecodeQueueSize ?? null,
       droppedFrames: state.droppedFrames ?? null,
+      workerCoalescedFrames: nonNegativeInteger(state.workerCoalescedFrames),
+      mainCoalescedFrames: nonNegativeInteger(state.mainCoalescedFrames),
+      drawAvgMs: nonNegativeFinite(state.drawAvgMs),
+      drawMaxMs: nonNegativeFinite(state.drawMaxMs),
+      rafWaitAvgMs: nonNegativeFinite(state.rafWaitAvgMs),
+      rafWaitMaxMs: nonNegativeFinite(state.rafWaitMaxMs),
+      presentationPath: sanitizePresentationPath(state.presentationPath),
+      presentationSurface: sanitizePresentationSurface(state.presentationSurface),
+      canvasWidth: nonNegativeInteger(state.canvasWidth),
+      canvasHeight: nonNegativeInteger(state.canvasHeight),
       imageQuality: state.imageQuality ?? null,
       codecPreference: state.codecPreference ?? null,
       displayMode: state.displayMode ?? null,

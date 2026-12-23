@@ -177,6 +177,20 @@ shows the peak WebCodecs decode queue size and the number of frames the decode
 worker dropped while awaiting a key frame or over the queue cap since the
 previous sample; these worker diagnostics are separate from decoded and
 presented FPS. Missing measurements show —.
+Each sample also carries presentation attribution for the same interval:
+worker-side decoded-result coalescing (replaced pending results, excluding
+stream resets and teardown) and main-thread `FrameCoalescer` supersession
+(excluding intentional cancellation), successful canvas draw timing
+(average/maximum ms around the actual draw call), decoded-result arrival to
+presentation-callback animation-frame wait timing (average/maximum ms), the
+observed WebCodecs result path (`webcodecs:raster`, `webcodecs:native`,
+`webcodecs:bitmap` or `webcodecs:yuv`), the canvas surface that received the
+latest draw (`2d` or `webgl`), and that canvas's backing-store dimensions.
+Timing, path, surface and dimension fields are null when nothing was observed
+in the interval; coalescing counters are null when no corresponding telemetry
+was observed. A decoded-versus-presented FPS gap can therefore come from worker
+or main-thread coalescing, animation-frame scheduling, or canvas draw cost, not
+only from `droppedFrames` (which counts only worker key-frame/queue-cap drops).
 
 ## Session diagnostics
 
@@ -220,13 +234,22 @@ timestamps plus the current quality status fields and connection/visibility/
 focus/msgbox state, and an events timeline (start/stop, profile changes
 including observed manual quality changes, profile restore, route/decode-path/
 visibility/msgbox changes) whose timestamps remain monotonic even when
-transport stats resolve slowly. The msgbox field is only a bounded notice
-classification (`error`, `input-password`, `re-input-password`, `connecting`,
-`success` or `other` for unknown types); free-form notice title and text are
-never exported. Direct WebRTC samples include selected candidate-pair RTT (ms),
-available outgoing bitrate, candidate types, transport byte/packet counters
-and data-channel message/byte counters when the browser exposes them;
-unsupported, missing or closed stats and WSS relay sessions record `null`.
+transport stats resolve slowly. Quality status fields include `decodedFps`,
+`presentedFps`, `maxDecodeQueueSize`, `droppedFrames`, and the presentation
+attribution fields `workerCoalescedFrames`, `mainCoalescedFrames`, `drawAvgMs`,
+`drawMaxMs`, `rafWaitAvgMs`, `rafWaitMaxMs`, `presentationPath` (bounded to
+`webcodecs:raster`, `webcodecs:native`, `webcodecs:bitmap` or `webcodecs:yuv`),
+`presentationSurface` (`2d` or `webgl`), `canvasWidth` and `canvasHeight`;
+unobserved fields are `null`. These additive nullable fields keep schema
+version 1 compatible with existing v1 consumers; field names and meanings are
+described in the quality monitor section above. The msgbox field is only a
+bounded notice classification (`error`, `input-password`,
+`re-input-password`, `connecting`, `success` or `other` for unknown types);
+free-form notice title and text are never exported. Direct WebRTC samples
+include selected candidate-pair RTT (ms), available outgoing bitrate, candidate
+types, transport byte/packet counters and data-channel message/byte counters
+when the browser exposes them; unsupported, missing or closed stats and WSS
+relay sessions record `null`.
 Per-second samples and profile slots are captured synchronously: a slow or
 non-settling stats query never delays samples or profile transitions. At most
 one stats request is in flight per run, and its result is attached only to the

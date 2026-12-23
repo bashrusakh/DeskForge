@@ -799,9 +799,11 @@ export default class Connection {
         const test_delay = msg?.test_delay;
         if (!test_delay.from_client) {
           ws.sendMessage({ test_delay });
+          const presented = this.context.sink.takePresentedFrames?.();
+          const presentation = this.context.sink.takePresentationMetrics?.();
           this.context.sink.emit({ name: "quality_status", payload: this._quality.sample(
             performance.now(), test_delay.last_delay, test_delay.target_bitrate,
-            this.context.sink.takePresentedFrames?.()
+            presented, presentation
           ) });
         }
       } else if (msg?.login_response) {
@@ -901,6 +903,7 @@ export default class Connection {
       this._presentationSource = source;
       this._presentationRevision++;
       this.context.sink.resetFrames?.();
+      this._quality.resetPresentation?.();
     }
     return this._presentationRevision;
   }
@@ -930,6 +933,7 @@ export default class Connection {
     this._presentationRevision++;
     this.context.sink.resetFrames?.();
     this.context.sink.takePresentedFrames?.();
+    this.context.sink.takePresentationMetrics?.();
     this._attempt++;
     this._ws?.close();
     this._ws = undefined;
@@ -1502,6 +1506,7 @@ export default class Connection {
     this._presentationSource = "";
     this._presentationRevision++;
     this.context.sink.resetFrames?.();
+    this._quality.resetPresentation?.();
     this._videoDecoder?.close();
     this._videoDecoder = undefined;
     this._stopWebCodecs();
@@ -1587,10 +1592,20 @@ export default class Connection {
         onDecoded: (count: number) => {
           if (generation === this._decoderGeneration) this._quality.decoded(count);
         },
-        onDecodeTelemetry: (queueSize?: number, dropped?: number) => {
+        onDecodeTelemetry: (queueSize?: number, dropped?: number, coalesced?: number) => {
           if (generation !== this._decoderGeneration) return;
           if (typeof queueSize === "number") this._quality.decodeQueueSize(queueSize);
           if (typeof dropped === "number" && dropped > 0) this._quality.dropped(dropped);
+          if (typeof coalesced === "number") this._quality.workerCoalesced(coalesced);
+        },
+        onMainCoalesced: (count: number) => {
+          if (generation === this._decoderGeneration) this._quality.mainCoalesced(count);
+        },
+        onPresentationWait: (ms: number) => {
+          if (generation === this._decoderGeneration) this._quality.rafWait(ms);
+        },
+        onPresentationPath: (path: string) => {
+          if (generation === this._decoderGeneration) this._quality.presentationPath(path);
         },
         onNeedKey: (_codec: string) => {
           if (generation === this._decoderGeneration) this._requestRefresh();
