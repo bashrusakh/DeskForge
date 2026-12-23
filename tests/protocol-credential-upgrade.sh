@@ -103,3 +103,11 @@ docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_role; GR
 export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_role sslmode=disable TimeZone=UTC"
 export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_role?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
 go test -p 1 -count=1 -v ./cmd -run '^TestUserRoleMigrationReplacesIsAdmin$'
+
+# Projection cross-engine fixtures migrate the peers table and clean up their
+# rows; keep them in their own database.
+docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_projection'
+docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_projection; GRANT ALL PRIVILEGES ON deskforge_projection.* TO 'fixture'@'%';"
+export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_projection sslmode=disable TimeZone=UTC"
+export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_projection?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
+go test -p 1 -count=1 -v ./service -run '^(TestWritePeerPresenceChunkCrossEngine|TestWritePeerAbsentChunkCrossEngine|TestInsertPeerRegistrationBatchCrossEngine)$'
