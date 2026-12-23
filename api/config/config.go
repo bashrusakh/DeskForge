@@ -251,12 +251,16 @@ func InternalPort() (int, error) {
 	return port, nil
 }
 
-// Audit bounds stored audit/login history. Retention is opt-in: zero keeps
-// rows forever and is the default.
+// DefaultAuditRetentionDays is the default number of days audit/login history
+// is kept. An explicit 0 keeps history forever.
+const DefaultAuditRetentionDays = 90
+
+// Audit bounds stored audit/login history. Retention defaults to
+// DefaultAuditRetentionDays days; an explicit 0 keeps rows forever.
 type Audit struct {
-	// RetentionDays purges AuditConn, AuditFile, LoginLog and ServerCmdAudit
-	// rows older than this many days. 0 = keep forever; a positive value
-	// enables the daily bounded purge.
+	// RetentionDays purges AuditConn, AuditFile, LoginLog, ServerCmdAudit and
+	// ServerAudit rows older than this many days. 0 = keep forever; a positive
+	// value enables the daily bounded purge.
 	RetentionDays int `mapstructure:"retention-days"`
 }
 
@@ -464,6 +468,7 @@ func readConfigFile(v *viper.Viper, path string, allowMissing bool) error {
 	v.SetDefault("gorm.conn-max-idle-time", DefaultConnMaxIdleTime)
 	v.SetDefault("gorm.connect-timeout", DefaultConnectTimeout)
 	v.SetDefault("postgresql.time-zone", DefaultPostgresqlTimeZone)
+	v.SetDefault("audit.retention-days", DefaultAuditRetentionDays)
 	// Protective starting defaults for the commercial relay context, not
 	// final tariffs: an operator overrides them per deployment.
 	v.SetDefault("license.relay.free-channels", 1)

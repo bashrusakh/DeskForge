@@ -131,8 +131,9 @@ CA bundle exists instead of silently accepting any certificate.
 
 ### Time zones
 
-All default storage and query conventions are UTC on SQLite, MySQL and
-PostgreSQL:
+Timestamp storage and query conventions are UTC on SQLite, MySQL and
+PostgreSQL. This is an API database-storage convention only; it has no client
+protocol impact.
 
 - The shared GORM pool config sets `NowFunc` to `time.Now().UTC()`, so generated
   `created_at`/`updated_at` values are UTC on every engine.
@@ -145,13 +146,14 @@ PostgreSQL:
   above; PostgreSQL defaults its session `TimeZone` to `UTC` as described above.
   An explicit non-UTC `postgresql.time-zone` is still honored.
 
-Legacy data: PostgreSQL `timestamp` columns store wall-clock values. Existing
-rows written under a non-UTC `postgresql.time-zone` (or MySQL rows written with
-an old session/local time zone mismatch) are not rewritten automatically.
-Switching an existing installation to UTC can shift how those timestamp columns
-read; back up first and either keep the old explicit zone or migrate/verify the
-stored timestamps before switching. Fresh installations and default
-configurations use UTC.
+Legacy data: PostgreSQL `timestamp` columns store wall-clock components without
+a zone. The default container image runs with `TZ=UTC`, so rows written by
+default installations already stored UTC wall-clock values and read the same
+after the switch to UTC defaults. Only installations that ran the API under a
+non-UTC OS timezone (or MySQL rows written with a mismatched old session/local
+time zone) may need manual normalization; automatic conversion is not applied
+because the prior effective zone is not recorded. Back up first and verify or
+migrate stored timestamps before switching.
 
 ## How it was verified
 

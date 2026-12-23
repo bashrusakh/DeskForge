@@ -12,15 +12,15 @@ import (
 
 // ServerAudit exposes the history of actions a trusted server process
 // performed to administrators and the read-only auditor role. There is no
-// personal view; deleting rows (administrator-only) is the retention
-// mechanism.
+// personal view; deleting rows (administrator-only) and the bounded retention
+// pass are the retention mechanisms.
 type ServerAudit struct {
 }
 
 // List
 // @Tags ServerAudit
 // @Summary List server-observed audit events
-// @Description History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only and is the only retention mechanism; there is no personal list or export.
+// @Description History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only, and the bounded retention pass also removes rows older than the configured retention window; there is no personal list or export.
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number"
@@ -72,7 +72,7 @@ func (ct *ServerAudit) List(c *gin.Context) {
 // Delete
 // @Tags ServerAudit
 // @Summary Delete one server-observed audit event
-// @Description Permanently removes one audit row. Deletion is the retention mechanism: audit history is kept until an administrator deletes it. The deletion itself is not audited.
+// @Description Permanently removes one audit row. Audit history is also bounded by the retention pass; the deletion itself is not audited.
 // @Accept  json
 // @Produce  json
 // @Param body body admin.ServerAuditId true "Server audit row to delete"
@@ -105,7 +105,7 @@ func (ct *ServerAudit) Delete(c *gin.Context) {
 // BatchDelete
 // @Tags ServerAudit
 // @Summary Delete server-observed audit events
-// @Description Permanently removes the given audit rows; unknown ids are ignored. Deletion is the retention mechanism. The deletion itself is not audited.
+// @Description Permanently removes the given audit rows; unknown ids are ignored. Audit history is also bounded by the retention pass. The deletion itself is not audited.
 // @Accept  json
 // @Produce  json
 // @Param body body admin.ServerAuditLogIds true "Server audit row ids to delete"

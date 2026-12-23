@@ -157,8 +157,7 @@ database:
     dbname: "postgres"
     sslmode: "disable"
     # -- Session time zone for PostgreSQL connections
-    # (RUSTDESK_API_POSTGRESQL_TIME_ZONE). UTC avoids inheriting the API
-    # config's Asia/Shanghai default.
+    # (RUSTDESK_API_POSTGRESQL_TIME_ZONE). UTC matches the API default.
     timeZone: "UTC"
     # -- Existing Secret with the PostgreSQL username/password.
     existingSecret: ""

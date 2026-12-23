@@ -46,9 +46,10 @@ app:
 
 audit:
   # Days to keep audit/login history (audit_conn, audit_file, login_log,
-  # server_cmd_audit). 0 = keep forever (default). Enabling retention is an
-  # operator decision; see docs/DEPLOYMENT.md.
-  retention-days: 0
+  # server_cmd_audit and server_audits). Default 90; 0 = keep forever.
+  # Runs at startup then daily; history older than this window is purged on
+  # the next pass (back up before upgrading). See docs/DEPLOYMENT.md.
+  retention-days: 90
 
 # Administrator backup export (GET/POST /api/admin/backup). Off by default:
 # the archive contains the process environment and the server key pair.
@@ -142,9 +143,10 @@ postgresql:
   password: ""
   dbname: "postgres"
   sslmode: "disable" # disable, require, verify-ca, verify-full
-  # Session time zone (IANA); default UTC. Explicit non-UTC values are honored,
-  # but PostgreSQL timestamp columns store wall-clock values, so changing the
-  # zone on an existing database can shift reads (docs/DATABASE-SUPPORT.md).
+  # Session time zone (IANA); default UTC. Explicit non-UTC values are honored.
+  # PostgreSQL timestamp columns store wall-clock components; default container
+  # installs already stored UTC wall-clock values (TZ=UTC), so only non-UTC
+  # OS-timezone installations may need manual normalization (DATABASE-SUPPORT.md).
   time-zone: "UTC"
 
 rustdesk:

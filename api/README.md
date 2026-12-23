@@ -229,9 +229,11 @@ by endpoint class (public, user, admin, sensitive), caps list pages at 10000
 rows (the admin UI warns when an export is truncated) and batch ID operations
 at 1000 IDs, and trusts no reverse proxy unless `RUSTDESK_API_GIN_TRUST_PROXY`
 is set. Audit fields are bounded per field and the audit-file columns are
-sized (`text`) to hold those bounds. Audit/login retention is opt-in via
-`RUSTDESK_API_AUDIT_RETENTION_DAYS` (0 keeps history forever). These are
-protective infrastructure bounds, not commercial quotas. See
+sized (`text`) to hold those bounds. Audit/login retention defaults to 90
+days via `audit.retention-days` (`RUSTDESK_API_AUDIT_RETENTION_DAYS`; 0 keeps
+history forever); the maintenance pass also removes expired user tokens, MFA
+challenges and device deployments. These are protective infrastructure bounds,
+not commercial quotas. See
 [Deployment](../docs/DEPLOYMENT.md#api-request-protection) for every setting,
 default and rationale.
 
@@ -603,8 +605,9 @@ matched, so no GUID is attributed retroactively.
 
 These rows are untrusted historical client claims, not verified session facts:
 `source=client` marks the reporter. The admin audit lists are the only
-visibility surface and deleting records is the only retention mechanism; there
-is no personal audit list or export. The admin lists accept exact `guid` and
+visibility surface; administrators can delete rows and the maintenance pass
+purges rows older than the configured retention window. There is no personal
+audit list or export. The admin lists accept exact `guid` and
 `source` filters. A delayed report for a reused ID/UUID cannot be distinguished
 from a new registration; it is stored as a claimed client report under the GUID
 resolved at write time and never rewrites existing rows.
@@ -655,11 +658,12 @@ ambiguous outcome is always recorded as `unknown`. The post-transaction entry
 is best effort and never changes the operation's returned error.
 `GET /api/admin/server_audit/list` is available to administrators and the
 read-only auditor role; the `delete`/`batchDelete` routes are administrator-only.
-There is no personal list. Deleting rows is the only
-retention mechanism, and it is not an immutability guarantee: an administrator
-can delete audit rows, including the rows of their own actions, and the
-deletion itself is not audited. Treat the table as tamper-evident only where
-the database itself enforces that, not by policy of this API.
+There is no personal list. Administrators can delete rows explicitly, and the
+maintenance pass purges rows older than the configured audit retention window
+(default 90 days; 0 keeps them). Neither is an immutability guarantee: an
+administrator can delete audit rows, including the rows of their own actions,
+and the deletion itself is not audited. Treat the table as tamper-evident only
+where the database itself enforces that, not by policy of this API.
 
 
 ## Device API tokens
@@ -740,7 +744,9 @@ Known limits of the P1 deployment check:
 - **No per-token rate limit.** Device API requests are not rate-limited per
   token: every deploy request can create or replace one `device_deployments`
   row and writes one `server_audits` row, so a token holder can grow both
-  tables. Revocation is the containment for a leaked token; it also removes
+  tables within the retention window. The maintenance pass bounds them over
+  time (audit retention defaults to 90 days; expired deployments are always
+  purged). Revocation is the containment for a leaked token; it also removes
   the token's unconsumed deployments.
 
 ## Device presence and catalog

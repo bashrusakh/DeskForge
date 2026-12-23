@@ -2775,7 +2775,7 @@ export interface paths {
         put?: never;
         /**
          * Delete server-observed audit events
-         * @description Permanently removes the given audit rows; unknown ids are ignored. Deletion is the retention mechanism. The deletion itself is not audited.
+         * @description Permanently removes the given audit rows; unknown ids are ignored. Audit history is also bounded by the retention pass. The deletion itself is not audited.
          */
         post: operations["AdminServerAuditBatchDelete"];
         delete?: never;
@@ -2795,7 +2795,7 @@ export interface paths {
         put?: never;
         /**
          * Delete one server-observed audit event
-         * @description Permanently removes one audit row. Deletion is the retention mechanism: audit history is kept until an administrator deletes it. The deletion itself is not audited.
+         * @description Permanently removes one audit row. Audit history is also bounded by the retention pass; the deletion itself is not audited.
          */
         post: operations["AdminServerAuditDelete"];
         delete?: never;
@@ -2813,7 +2813,7 @@ export interface paths {
         };
         /**
          * List server-observed audit events
-         * @description History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only and is the only retention mechanism; there is no personal list or export.
+         * @description History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only, and the bounded retention pass also removes rows older than the configured retention window; there is no personal list or export.
          */
         get: operations["AdminServerAuditList"];
         put?: never;

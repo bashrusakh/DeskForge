@@ -73,8 +73,8 @@ const (
 // payloads.
 //
 // Visibility is admin-only. An administrator can delete rows, including their
-// own, and the deletion is not audited: that is the retention mechanism, not an
-// immutability guarantee.
+// own, and the deletion is not audited; the bounded retention pass also purges
+// rows older than the configured window. Neither is an immutability guarantee.
 type ServerAudit struct {
 	IdModel
 	// OperatorUserId is the acting account id, 0 for a system action.

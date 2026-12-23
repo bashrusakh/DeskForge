@@ -687,7 +687,8 @@ the permission model and does not change what the quota counts. Login and
 device registration never fail on a quota. An explicit assignment that would
 exceed a quota is rejected with an entitlement error (`managed_devices` or
 `assignments`) and writes nothing. Session duration and P2P are never
-commercially limited. Audit retention stays a separate setting (0 by default).
+commercially limited. Audit retention stays a separate setting (90 days by
+default; 0 keeps history forever).
 
 ### Free tier
 
@@ -1667,26 +1668,34 @@ originally 288) only widens MySQL storage; it preserves existing rows. The
 startup migration and the bounded audit queries are exercised on SQLite by
 default.
 
-Audit/login history is kept forever by default. Setting a positive
-`audit.retention-days` (`RUSTDESK_API_AUDIT_RETENTION_DAYS`) enables a daily
-maintenance pass that deletes older `audit_conn`, `audit_file`, `login_log`
-and `server_cmd_audit` rows in batches of 1000, at most 100 batches per table
-per run. The pass does not cover the server-observed audit table
-(`server_audits`): an administrator deletes those rows explicitly in the
-admin console. Enabling retention is an **operator decision**: it permanently
-deletes history. The pass runs once at startup and then daily (containers
-often restart more often than that, so a ticker-only schedule would never
-run); each purge is logged, and hitting the batch cap is logged as a warning.
+Audit/login history retention defaults to 90 days
+(`audit.retention-days` / `RUSTDESK_API_AUDIT_RETENTION_DAYS`). A positive
+value enables the maintenance pass to delete older `audit_conn`, `audit_file`,
+`login_log`, `server_cmd_audit` and `server_audits` rows in batches of 1000,
+at most 100 batches per table per run. Setting `0` keeps audit/login history
+forever and disables only that purge loop. The pass runs once at startup and
+then daily (containers often restart more often than that, so a ticker-only
+schedule would never run); each purge is logged, and hitting the batch cap is
+logged as a warning.
+
+> [!IMPORTANT]
+> After upgrading, existing history older than the effective retention window
+> (90 days by default) is permanently deleted on the next pass. Back up the
+> database first and set `audit.retention-days: 0` if the old history must be
+> kept.
 
 The same pass always removes rows that can no longer be used: `user_token`
 rows whose `expired_at` is in the past (including legacy zero expiry, which
-the authentication check already rejects) and `mfa_challenge` rows whose
-`expires_at` is in the past. This needs no opt-in because no authentication
-path can accept those rows; it is bounded and logged the same way.
+the authentication check already rejects), `mfa_challenge` rows whose
+`expires_at` is in the past, and `device_deployments` rows with a positive
+`expires_at` in the past (consumed or not; `expires_at = 0` is preserved).
+This needs no opt-in and is not disabled by audit retention `0` because no
+authentication or deployment path can accept those rows; it is bounded and
+logged the same way.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `RUSTDESK_API_AUDIT_RETENTION_DAYS` | 0 | Days to keep audit/login history; 0 = forever, positive = daily bounded purge |
+| `RUSTDESK_API_AUDIT_RETENTION_DAYS` | 90 | Days to keep audit/login history (`audit_conn`, `audit_file`, `login_log`, `server_cmd_audit`, `server_audits`); 0 = forever, positive = daily bounded purge |
 
 ### HTTP server timeouts
 
@@ -1701,11 +1710,15 @@ legitimate large uploads and long-running build/download responses.
 ### Timestamps
 
 The API stores, queries and serializes model timestamps in UTC (RFC3339 with a
-`Z` suffix in API responses) on SQLite, MySQL and PostgreSQL. Existing
-PostgreSQL databases created with a non-UTC `postgresql.time-zone` (or MySQL
-rows written under a mismatched old session/local zone) are not rewritten
-automatically; switching the zone can shift how old timestamp columns read.
-Back up first and see
+`Z` suffix in API responses) on SQLite, MySQL and PostgreSQL; this is an
+API/database storage concern with no client protocol impact. PostgreSQL
+`timestamp` columns store wall-clock components, and the default container image
+runs with `TZ=UTC`, so rows written by default installations already stored UTC
+wall-clock values and read the same after the switch to UTC defaults. Only
+installations that ran the API under a non-UTC OS timezone (or MySQL rows
+written with a mismatched old session/local time zone) may need manual
+normalization; no automatic conversion is applied because the prior effective
+zone is not recorded. Back up first and see
 [Database support](DATABASE-SUPPORT.md#time-zones) before changing it on an
 existing installation.
 
