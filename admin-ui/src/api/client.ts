@@ -765,6 +765,21 @@ export const connectionDiagnostics = () =>
     useServerErrorMessage: true,
   })
 
+// Upgrade discovery: the doctor report is read-only, and the update check
+// reaches the published release manifest only when an administrator asks for
+// it. The page renders both outcomes inline, so the shared toast is suppressed.
+export const configDoctor = () =>
+  adminRequest(signal => adminApi.GET('/admin/config/doctor', { signal }), {
+    skipErrorMessage: true,
+    useServerErrorMessage: true,
+  })
+
+export const configUpdateCheck = () =>
+  adminRequest(signal => adminApi.POST('/admin/config/update_check', { signal }), {
+    skipErrorMessage: true,
+    useServerErrorMessage: true,
+  })
+
 // --- backup export ---------------------------------------------------------
 // Migrated from src/api/backup.js. The backup page renders one scoped status
 // for every outcome, so the shared toast is suppressed. A 403 here means a

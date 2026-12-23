@@ -4254,5 +4254,167 @@
   },
   "BackupRestoreDocs": {
     "One": "Deployment guide: updates and backups"
+  },
+  "ServerUpgrade": {
+    "One": "Upgrade"
+  },
+  "UpgradeDiscovery": {
+    "One": "Upgrade"
+  },
+  "UpgradeDiscoveryHelp": {
+    "One": "Inspect the running build, environment and published release before upgrading. Nothing on this page changes the deployment."
+  },
+  "UpgradeBuildTitle": {
+    "One": "Running build"
+  },
+  "UpgradeBuildHelp": {
+    "One": "Identity and database schema of the process serving this page."
+  },
+  "UpgradeVersion": {
+    "One": "Version"
+  },
+  "UpgradeChannelBeta": {
+    "One": "Beta"
+  },
+  "UpgradeChannelStable": {
+    "One": "Stable"
+  },
+  "UpgradeCommit": {
+    "One": "Commit"
+  },
+  "UpgradeUptime": {
+    "One": "Uptime"
+  },
+  "UpgradeGeneratedAt": {
+    "One": "Report generated"
+  },
+  "UpgradeSchemaExpected": {
+    "One": "Schema expected by this build"
+  },
+  "UpgradeSchemaCurrent": {
+    "One": "Schema recorded in the database"
+  },
+  "UpgradeSchemaUnknown": {
+    "One": "Unknown"
+  },
+  "UpgradeCheckTitle": {
+    "One": "Update check"
+  },
+  "UpgradeCheckHelp": {
+    "One": "Reads the published release manifest once, only when you ask. Discovery never downloads or installs an update."
+  },
+  "UpgradeCheckAction": {
+    "One": "Check for updates"
+  },
+  "UpgradeCheckIdle": {
+    "One": "No check has run in this session."
+  },
+  "UpgradeCheckFailedTitle": {
+    "One": "The update check failed"
+  },
+  "UpgradeCheckFailedFallback": {
+    "One": "The update check could not be completed."
+  },
+  "UpgradeCheckPrevious": {
+    "One": "Last successful check:"
+  },
+  "UpgradeUpToDateTitle": {
+    "One": "You are running the latest release"
+  },
+  "UpgradeUpToDateDetail": {
+    "One": "The published release is not newer than this build ({version})."
+  },
+  "UpgradeAvailableTitle": {
+    "One": "A newer release is available"
+  },
+  "UpgradeAvailableDetail": {
+    "One": "The published release {version} is newer than this build."
+  },
+  "UpgradeCurrent": {
+    "One": "Current"
+  },
+  "UpgradeLatest": {
+    "One": "Latest"
+  },
+  "UpgradeSchemaVersion": {
+    "One": "Release schema version"
+  },
+  "UpgradeReleaseNotes": {
+    "One": "Release notes"
+  },
+  "UpgradeManifestUrl": {
+    "One": "Release manifest"
+  },
+  "UpgradeAdvisories": {
+    "One": "Advisories"
+  },
+  "UpgradeAdvisoryLink": {
+    "One": "Details"
+  },
+  "UpgradeIrreversibleMigrations": {
+    "One": "Irreversible migrations"
+  },
+  "UpgradeMigrationEntry": {
+    "One": "Schema {version}: {summary}"
+  },
+  "UpgradeIrreversibleHelp": {
+    "One": "These migrations cannot be undone. Back up the database before starting the new image."
+  },
+  "UpgradeUnavailableTitle": {
+    "One": "The update check is unavailable"
+  },
+  "UpgradeUnknownFallback": {
+    "One": "The check returned no readable status."
+  },
+  "UpgradeUnavailableFallback": {
+    "One": "The published release manifest could not be read. The server stays on the running release."
+  },
+  "UpgradeEnvironmentTitle": {
+    "One": "Environment"
+  },
+  "UpgradeEnvironmentHelp": {
+    "One": "Whether each tracked operator setting is set. Values are never read or shown."
+  },
+  "UpgradeEnvironmentName": {
+    "One": "Setting"
+  },
+  "UpgradeEnvironmentPurpose": {
+    "One": "Purpose"
+  },
+  "UpgradeEnvironmentState": {
+    "One": "State"
+  },
+  "UpgradeEnvironmentEmpty": {
+    "One": "The report lists no environment settings."
+  },
+  "UpgradeEnvironmentSet": {
+    "One": "Set"
+  },
+  "UpgradeEnvironmentNotSet": {
+    "One": "Not set"
+  },
+  "UpgradeFindingsTitle": {
+    "One": "Findings"
+  },
+  "UpgradeFindingsHelp": {
+    "One": "What this deployment reports about optional features and the upgrade path."
+  },
+  "UpgradeSeverityError": {
+    "One": "Error"
+  },
+  "UpgradeSeverityWarning": {
+    "One": "Warning"
+  },
+  "UpgradeSeverityInfo": {
+    "One": "Info"
+  },
+  "UpgradeNoFindings": {
+    "One": "No findings."
+  },
+  "UpgradeFeaturesGroup": {
+    "One": "Features"
+  },
+  "UpgradeDeploymentGroup": {
+    "One": "Deployment"
   }
 }

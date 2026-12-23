@@ -4280,5 +4280,167 @@
   },
   "BackupRestoreDocs": {
     "One": "Руководство по развёртыванию: обновления и резервные копии"
+  },
+  "ServerUpgrade": {
+    "One": "Обновление"
+  },
+  "UpgradeDiscovery": {
+    "One": "Обновление"
+  },
+  "UpgradeDiscoveryHelp": {
+    "One": "Проверьте текущую сборку, окружение и опубликованный релиз перед обновлением. Эта страница ничего не меняет в развёртывании."
+  },
+  "UpgradeBuildTitle": {
+    "One": "Текущая сборка"
+  },
+  "UpgradeBuildHelp": {
+    "One": "Идентичность и схема базы данных процесса, обслуживающего эту страницу."
+  },
+  "UpgradeVersion": {
+    "One": "Версия"
+  },
+  "UpgradeChannelBeta": {
+    "One": "Бета"
+  },
+  "UpgradeChannelStable": {
+    "One": "Стабильная"
+  },
+  "UpgradeCommit": {
+    "One": "Коммит"
+  },
+  "UpgradeUptime": {
+    "One": "Время работы"
+  },
+  "UpgradeGeneratedAt": {
+    "One": "Отчёт сформирован"
+  },
+  "UpgradeSchemaExpected": {
+    "One": "Схема, ожидаемая этой сборкой"
+  },
+  "UpgradeSchemaCurrent": {
+    "One": "Схема, записанная в базе данных"
+  },
+  "UpgradeSchemaUnknown": {
+    "One": "Неизвестно"
+  },
+  "UpgradeCheckTitle": {
+    "One": "Проверка обновлений"
+  },
+  "UpgradeCheckHelp": {
+    "One": "Однократно читает опубликованный манифест релиза, только по вашему запросу. Обнаружение никогда не скачивает и не устанавливает обновление."
+  },
+  "UpgradeCheckAction": {
+    "One": "Проверить обновления"
+  },
+  "UpgradeCheckIdle": {
+    "One": "В этой сессии проверка ещё не выполнялась."
+  },
+  "UpgradeCheckFailedTitle": {
+    "One": "Не удалось проверить обновления"
+  },
+  "UpgradeCheckFailedFallback": {
+    "One": "Проверку обновлений не удалось завершить."
+  },
+  "UpgradeCheckPrevious": {
+    "One": "Последняя успешная проверка:"
+  },
+  "UpgradeUpToDateTitle": {
+    "One": "У вас последний релиз"
+  },
+  "UpgradeUpToDateDetail": {
+    "One": "Опубликованный релиз не новее этой сборки ({version})."
+  },
+  "UpgradeAvailableTitle": {
+    "One": "Доступен новый релиз"
+  },
+  "UpgradeAvailableDetail": {
+    "One": "Опубликованный релиз {version} новее этой сборки."
+  },
+  "UpgradeCurrent": {
+    "One": "Текущая"
+  },
+  "UpgradeLatest": {
+    "One": "Последняя"
+  },
+  "UpgradeSchemaVersion": {
+    "One": "Версия схемы в релизе"
+  },
+  "UpgradeReleaseNotes": {
+    "One": "Примечания к выпуску"
+  },
+  "UpgradeManifestUrl": {
+    "One": "Манифест релиза"
+  },
+  "UpgradeAdvisories": {
+    "One": "Предупреждения"
+  },
+  "UpgradeAdvisoryLink": {
+    "One": "Подробности"
+  },
+  "UpgradeIrreversibleMigrations": {
+    "One": "Необратимые миграции"
+  },
+  "UpgradeMigrationEntry": {
+    "One": "Схема {version}: {summary}"
+  },
+  "UpgradeIrreversibleHelp": {
+    "One": "Эти миграции нельзя отменить. Сделайте резервную копию базы данных перед запуском нового образа."
+  },
+  "UpgradeUnavailableTitle": {
+    "One": "Проверка обновлений недоступна"
+  },
+  "UpgradeUnknownFallback": {
+    "One": "Проверка не вернула читаемый статус."
+  },
+  "UpgradeUnavailableFallback": {
+    "One": "Не удалось прочитать опубликованный манифест релиза. Сервер остаётся на текущем релизе."
+  },
+  "UpgradeEnvironmentTitle": {
+    "One": "Окружение"
+  },
+  "UpgradeEnvironmentHelp": {
+    "One": "Задана ли каждая отслеживаемая настройка оператора. Значения никогда не читаются и не показываются."
+  },
+  "UpgradeEnvironmentName": {
+    "One": "Настройка"
+  },
+  "UpgradeEnvironmentPurpose": {
+    "One": "Назначение"
+  },
+  "UpgradeEnvironmentState": {
+    "One": "Состояние"
+  },
+  "UpgradeEnvironmentEmpty": {
+    "One": "В отчёте нет настроек окружения."
+  },
+  "UpgradeEnvironmentSet": {
+    "One": "Задана"
+  },
+  "UpgradeEnvironmentNotSet": {
+    "One": "Не задана"
+  },
+  "UpgradeFindingsTitle": {
+    "One": "Замечания"
+  },
+  "UpgradeFindingsHelp": {
+    "One": "Что это развёртывание сообщает о дополнительных возможностях и пути обновления."
+  },
+  "UpgradeSeverityError": {
+    "One": "Ошибка"
+  },
+  "UpgradeSeverityWarning": {
+    "One": "Предупреждение"
+  },
+  "UpgradeSeverityInfo": {
+    "One": "Информация"
+  },
+  "UpgradeNoFindings": {
+    "One": "Замечаний нет."
+  },
+  "UpgradeFeaturesGroup": {
+    "One": "Возможности"
+  },
+  "UpgradeDeploymentGroup": {
+    "One": "Развёртывание"
   }
 }
