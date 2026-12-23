@@ -1,11 +1,13 @@
 package model
 
+const UserTokenTokenUniqueIndex = "idx_user_tokens_token"
+
 type UserToken struct {
 	IdModel
 	UserId     uint   `json:"user_id" gorm:"default:0;not null;index"`
 	DeviceUuid string `json:"device_uuid" gorm:"default:'';omitempty;"`
 	DeviceId   string `json:"device_id" gorm:"default:'';omitempty;"`
-	Token      string `json:"-" gorm:"default:'';not null;index"`
+	Token      string `json:"-" gorm:"default:'';not null;uniqueIndex:idx_user_tokens_token"`
 	ExpiredAt  int64  `json:"expired_at" gorm:"default:0;not null;index:idx_user_tokens_expired_at"`
 	// Absolute full login instant; refreshes must not change it.
 	AuthenticatedAt int64 `json:"-" gorm:"default:0;not null"`
