@@ -249,9 +249,9 @@ bash tests/protocol-credential-upgrade.sh
 
 This runs in the Go CI job and exercises the affected schema-292 tables,
 the current schema and startup data migration, rollback, key rejection, exact
-credential round-trip, share expiry, restart and the schema-311/312 migration
-suites. It does not replace the full runtime matrix or general CRUD tests on
-external engines.
+credential round-trip, share expiry, restart and the schema-310 software-release,
+schema-311 hot-path index and schema-312 uniqueness migration suites. It does
+not replace the full runtime matrix or general CRUD tests on external engines.
 
 ## Untested cells / limitations
 
