@@ -1330,6 +1330,7 @@
       "model.AddressBookCollection": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -1339,6 +1340,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -1376,6 +1378,7 @@
             "type": "integer"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -1397,6 +1400,7 @@
             "type": "integer"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -1443,6 +1447,7 @@
             "type": "integer"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "forceAlwaysRelay": {
@@ -1482,6 +1487,7 @@
             "type": "array"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -1529,6 +1535,7 @@
             "type": "integer"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "from_name": {
@@ -1565,6 +1572,7 @@
             "type": "integer"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "uuid": {
@@ -1609,6 +1617,7 @@
             "type": "integer"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "created_at_unix": {
@@ -1648,6 +1657,7 @@
             "type": "integer"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "uuid": {
@@ -1667,6 +1677,7 @@
             "type": "integer"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "from_name": {
@@ -1713,6 +1724,7 @@
             "type": "integer"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "uuid": {
@@ -1779,6 +1791,7 @@
             "type": "string"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "custom_json": {
@@ -1839,6 +1852,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -1876,6 +1890,7 @@
             "type": "string"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "custom_json": {
@@ -1894,6 +1909,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -1939,6 +1955,7 @@
       "model.DeviceApiTokenSafe": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "created_by_user_id": {
@@ -1963,6 +1980,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -1991,6 +2009,7 @@
       "model.DeviceGroup": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -2000,6 +2019,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -2008,6 +2028,7 @@
       "model.DeviceGroupGrant": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "device_group_id": {
@@ -2023,6 +2044,7 @@
             "type": "integer"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -2051,6 +2073,7 @@
       "model.GithubBuildConfigSafe": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "has_payload_key": {
@@ -2066,6 +2089,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "workflow_ref": {
@@ -2097,6 +2121,7 @@
       "model.Group": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -2109,6 +2134,7 @@
             "type": "integer"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -2141,6 +2167,7 @@
             "type": "string"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "device_id": {
@@ -2164,6 +2191,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -2208,6 +2236,7 @@
             "type": "string"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -2232,6 +2261,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -2271,6 +2301,7 @@
             "type": "string"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "group_id": {
@@ -2341,6 +2372,7 @@
             "type": "integer"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user": {
@@ -2414,6 +2446,7 @@
           },
           "created_at": {
             "description": "CreatedAt and UpdatedAt are declared here instead of embedding\nTimeModel so created_at carries an index: the default list order and\nthe time-range filters use it.",
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -2440,6 +2473,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -2474,6 +2508,7 @@
             "type": "string"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "explain": {
@@ -2489,6 +2524,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -2497,6 +2533,7 @@
       "model.ServerCmdAudit": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -2518,6 +2555,7 @@
             "type": "integer"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -2572,6 +2610,7 @@
       "model.ShareRecordSafe": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "expire": {
@@ -2588,6 +2627,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -2657,6 +2697,7 @@
             "type": "string"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -2690,6 +2731,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "version": {
@@ -2742,6 +2784,7 @@
             "type": "integer"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -2751,6 +2794,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -2785,6 +2829,7 @@
             "type": "string"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "email": {
@@ -2809,6 +2854,7 @@
             "$ref": "#/components/schemas/model.StatusCode"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "username": {
@@ -2820,6 +2866,7 @@
       "model.UserGroupRule": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "from_group_id": {
@@ -2832,6 +2879,7 @@
             "type": "integer"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -2880,6 +2928,7 @@
       "model.UserToken": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "device_id": {
@@ -2895,6 +2944,7 @@
             "type": "integer"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -2906,6 +2956,7 @@
       "model.UserTokenSafe": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "device_id": {
@@ -2924,6 +2975,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -5404,6 +5456,7 @@
             "in": "query",
             "name": "created_from",
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },
@@ -5412,6 +5465,7 @@
             "in": "query",
             "name": "created_to",
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },
@@ -5627,6 +5681,7 @@
             "in": "query",
             "name": "created_from",
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },
@@ -5635,6 +5690,7 @@
             "in": "query",
             "name": "created_to",
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },
@@ -9498,6 +9554,7 @@
             "in": "query",
             "name": "created_from",
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },
@@ -9506,6 +9563,7 @@
             "in": "query",
             "name": "created_to",
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },
@@ -13206,6 +13264,7 @@
             "in": "query",
             "name": "created_from",
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },
@@ -13214,6 +13273,7 @@
             "in": "query",
             "name": "created_to",
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },
@@ -13398,6 +13458,7 @@
             "in": "query",
             "name": "created_from",
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },
@@ -13406,6 +13467,7 @@
             "in": "query",
             "name": "created_to",
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },

@@ -72,5 +72,5 @@ type Postgresql struct {
 	Password string `mapstructure:"password"`
 	Dbname   string `mapstructure:"dbname"`
 	Sslmode  string `mapstructure:"sslmode"`   // "disable", "require", "verify-ca", "verify-full"
-	TimeZone string `mapstructure:"time-zone"` // IANA time zone; empty selects UTC
+	TimeZone string `mapstructure:"time-zone"` // only UTC is accepted; empty selects UTC
 }

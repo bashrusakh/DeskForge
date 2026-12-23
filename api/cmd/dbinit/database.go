@@ -20,7 +20,10 @@ import (
 )
 
 // BuildPostgresDSN builds the PostgreSQL libpq keyword/value connection string.
-// An empty TimeZone selects config.DefaultPostgresqlTimeZone (UTC).
+// The session and timestamp-scan zone is always UTC: PostgreSQL timestamp
+// columns carry no zone, so scanning them in another zone re-anchors the
+// stored UTC wall clock into a different instant. An empty TimeZone selects
+// config.DefaultPostgresqlTimeZone (UTC); any other value is rejected.
 func BuildPostgresDSN(cfg config.Postgresql, connectTimeout time.Duration) (string, error) {
 	if connectTimeout < time.Second {
 		return "", fmt.Errorf("connect timeout must be at least 1s, got %s", connectTimeout)
@@ -31,6 +34,10 @@ func BuildPostgresDSN(cfg config.Postgresql, connectTimeout time.Duration) (stri
 	}
 	if !validPostgresTimeZone(zone) {
 		return "", fmt.Errorf("postgresql.time-zone %q contains unsupported characters", zone)
+	}
+	if zone != config.DefaultPostgresqlTimeZone {
+		return "", fmt.Errorf("postgresql.time-zone must be %q, got %q: PostgreSQL timestamps are stored and read in UTC",
+			config.DefaultPostgresqlTimeZone, zone)
 	}
 	fields := make([]string, 0, 8)
 	// GORM's PostgreSQL driver scans the keyword/value DSN for TimeZone to

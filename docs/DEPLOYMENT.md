@@ -1711,16 +1711,22 @@ legitimate large uploads and long-running build/download responses.
 
 The API stores, queries and serializes model timestamps in UTC (RFC3339 with a
 `Z` suffix in API responses) on SQLite, MySQL and PostgreSQL; this is an
-API/database storage concern with no client protocol impact. PostgreSQL
-`timestamp` columns store wall-clock components, and the default container image
-runs with `TZ=UTC`, so rows written by default installations already stored UTC
-wall-clock values and read the same after the switch to UTC defaults. Only
-installations that ran the API under a non-UTC OS timezone (or MySQL rows
-written with a mismatched old session/local time zone) may need manual
-normalization; no automatic conversion is applied because the prior effective
-zone is not recorded. Back up first and see
-[Database support](DATABASE-SUPPORT.md#time-zones) before changing it on an
-existing installation.
+API/database storage concern with no client protocol impact. The backend's UTC
+storage is the single source of truth for stored time: the container's `TZ`
+affects the API's log output only, `postgresql.time-zone` must be `UTC` on a
+PostgreSQL deployment (any other value is rejected at startup there; a MySQL or
+SQLite deployment never reads the key), and the Admin UI's display-time
+preference is presentation only.
+
+Rows written before the UTC standardization may carry the host's local wall
+clock instead of the UTC instant. The default container image runs with
+`TZ=UTC`, so default installations are unaffected; only installations that ran
+the API under a non-UTC OS timezone (or MySQL rows written with a mismatched
+old session/local time zone) may need manual normalization, and no automatic
+conversion is applied because the prior effective zone is not recorded. Back up
+first and follow the legacy timestamp procedure in
+[Database support](DATABASE-SUPPORT.md#legacy-timestamps-written-before-the-utc-standardization)
+before changing an existing installation.
 
 ### Credential migration
 
