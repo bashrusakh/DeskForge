@@ -5,8 +5,8 @@ The Rust ID/relay server keeps its own SQLite database (`db_v2.sqlite3`, sqlx,
 `server/src/peer.rs`) and is not part of this matrix.
 
 Verification date: 2026-12-23 · branch `fix/680-utc-cross-engine-coverage`
-(HEAD `c262f724`) for the timestamp suites below; the runtime matrix was
-verified on 2026-12-15 on branch `chore/arch-optimization` (HEAD `1592400`;
+(timestamp suites verified at `b59c2d0b`, base `c262f724`); the runtime matrix
+was verified on 2026-12-15 on branch `chore/arch-optimization` (HEAD `1592400`;
 verified at `42facae`).
 Environment: Linux amd64, Go 1.27.5 (`GOTOOLCHAIN=go1.27.5`), Docker 29.10.1.
 Drivers: `api/go.mod` at `42facae`. The runtime matrix below was exercised at
@@ -142,13 +142,20 @@ For PostgreSQL, the DSN is built as libpq keyword/value pairs with
 single-quoted, escaped values (quotes, backslashes and `=` are escaped).
 Optional empty fields such as an empty password are represented safely.
 `postgresql.time-zone` defaults to `UTC`, and an empty value also selects `UTC`
-in `BuildPostgresDSN`; every other value is rejected at startup with an error
-naming the key and the required value, because a non-UTC zone re-anchors the
-stored UTC wall clock into another instant on every read. The zone is
-emitted first as a bare `TimeZone=<zone>` keyword because the GORM PostgreSQL
-driver scans the DSN for that form to configure timestamp scan locations and the
-session time zone; unsupported characters in the zone are rejected at startup.
-`connect-timeout` is rounded up to whole seconds in `connect_timeout`.
+in `BuildPostgresDSN`; every other value is rejected at startup **on a
+PostgreSQL deployment**, with an error naming the key and the required value,
+because a non-UTC zone re-anchors the stored UTC wall clock into another
+instant on every read. The zone is emitted first as a bare `TimeZone=<zone>`
+keyword because the GORM PostgreSQL driver scans the DSN for that form to
+configure timestamp scan locations and the session time zone; unsupported
+characters in the zone are rejected at startup on a PostgreSQL deployment as
+well. `connect-timeout` is rounded up to whole seconds in `connect_timeout`.
+
+The `postgresql.time-zone` check lives where the PostgreSQL DSN is built
+(`BuildPostgresDSN`), which only a PostgreSQL deployment
+(`gorm.type: postgresql`) reaches. The value is read into the configuration on
+every deployment, but a MySQL or SQLite deployment never uses it: a stale
+non-UTC value there does not affect startup and is not an error.
 
 The backup and restore clients treat `mysql.tls: "true"` as full certificate
 verification against the system CA bundle: a server with a private CA needs
@@ -168,9 +175,10 @@ what is stored:
 
 - The container image sets `TZ=UTC` (`docker/Dockerfile`). `TZ` selects the
   **log output** of the API — the offset in every log line — and nothing else.
-- `postgresql.time-zone` must be `UTC` (see
+- `postgresql.time-zone` must be `UTC` on a PostgreSQL deployment (see
   [Configuration keys](#configuration-keys)); any other value is rejected at
-  startup.
+  startup there. A MySQL or SQLite deployment never reads the key, so a stale
+  value does not affect its startup.
 - The Admin UI's display-time preference is **presentation only**: it renders
   the instants the API returns in the browser's or the chosen time zone.
 
@@ -186,7 +194,8 @@ The storage rules themselves:
 - MySQL uses `Loc = time.UTC` and the session `time_zone='+00:00'` described
   above; PostgreSQL pins its session `TimeZone` and its timestamp scan location
   to `UTC` as described above. A non-UTC `postgresql.time-zone` is rejected at
-  startup instead of being honored.
+  startup on a PostgreSQL deployment instead of being honored; the other
+  engines never read the key.
 
 #### Legacy timestamps written before the UTC standardization
 
@@ -265,16 +274,37 @@ Reading the result:
 
 - `stored_wall_clock` is the value as stored. Compare it with the API log line
   for the same event; the log line shows the host's **local** wall clock and
-  its offset (`2026-12-23 12:15:30.000000 +02:00`).
+  its offset (`2026-12-23 12:15:30.000000 +02:00`). On MySQL the shift also
+  depends on the server's session zone, so read that too:
+  `SELECT @@global.time_zone, @@session.time_zone;` on the MySQL server.
   - The stored value equals the log's local wall clock → the row holds a local
-    wall clock: **affected**, shifted by the log's offset.
-  - The stored value equals the log's local wall clock **minus** the offset
-    (`10:15:30`) → the row already holds the UTC instant: **not affected**.
+    wall clock: **affected**, shifted by the log's offset. This is the
+    PostgreSQL case, and the MySQL case when the server's session zone was UTC.
+  - The stored value equals the log's local wall clock **minus the MySQL
+    server's session offset** (for example `07:15:30` for a server whose
+    session zone was `+05:00`) → **affected**, shifted by the host's offset
+    minus the server's session offset. Convert it with that server zone as the
+    second conversion zone of step 4.
+  - The stored value equals the log's local wall clock **minus the log's
+    offset** (`10:15:30`) → the row already holds the UTC instant: **not
+    affected**.
 - `difference_seconds` is the stored value minus the database's current UTC
-  wall clock: about `−n` for a row written *n* seconds ago, plus the host's
-  offset on an affected installation.
+  wall clock: about `−n` for a row written *n* seconds ago, plus the shift on
+  an affected installation.
 
-If no row carries the offset, stop here: nothing needs to change.
+The query samples the newest rows (`LIMIT 50`), so it establishes the shift of
+the rows it shows and nothing more. A history whose host zone changed over
+time, or in which only some tables were written under a differently zoned host,
+is not covered by the sample: the newest rows can carry no shift while older
+rows do, and converting everything below the id boundary would then rewrite
+correct rows with the wrong zone. Establish the shift for the rows you intend
+to convert before you convert them — run the query over the whole id range of
+the table (drop the `LIMIT`) and look for the row where the shift changes, or
+check the tables and the eras separately — and convert only the rows the check
+identified.
+
+If no row of the range you checked carries a shift, stop here: nothing needs to
+change.
 
 **3. Back up before changing anything**
 
@@ -369,17 +399,19 @@ WHERE id <= 42;
   pre-upgrade API wrote in this table; read it from the pre-upgrade backup
   (`SELECT MAX(id) FROM login_logs;` against the restored backup copy). If the
   upgraded API has not written a row of this table yet, drop the `WHERE` clause
-  and convert the whole table.
+  and convert the whole table. When step 2 found more than one shift in the
+  history, convert one id range at a time (`WHERE id BETWEEN <first> AND
+  <last>`) and use the zone that was in effect for that range.
 - SQLite needs no conversion: the driver stored the value together with its
   offset, so pre-standardization rows already hold the correct instant.
 
 **5. Verify**
 
-Re-run the check query of step 2 on the same rows:
+Re-run the check query of step 2 on the rows you converted:
 
 - `stored_wall_clock` now equals the API log's local wall clock **minus** the
   offset, so the rows read as the intended UTC instants.
-- `difference_seconds` no longer carries the host's offset.
+- `difference_seconds` no longer carries the shift.
 
 Start the API and confirm that the Admin UI and the API responses show the
 expected times. If the conversion was wrong, restore the backup from step 3.
@@ -443,7 +475,7 @@ token, so it proves read and write access on each engine.
 ```bash
 cd api
 GOTOOLCHAIN=go1.27.5 GOWORK=off go test ./... -count=1
-# 18 packages ok, 0 failed
+# 28 packages ok, 0 failed (as of the verification above)
 ```
 
 Most Go tests use isolated SQLite databases. The protocol credential upgrade

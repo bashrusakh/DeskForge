@@ -1713,9 +1713,10 @@ The API stores, queries and serializes model timestamps in UTC (RFC3339 with a
 `Z` suffix in API responses) on SQLite, MySQL and PostgreSQL; this is an
 API/database storage concern with no client protocol impact. The backend's UTC
 storage is the single source of truth for stored time: the container's `TZ`
-affects the API's log output only, `postgresql.time-zone` must be `UTC` (any
-other value is rejected at startup), and the Admin UI's display-time preference
-is presentation only.
+affects the API's log output only, `postgresql.time-zone` must be `UTC` on a
+PostgreSQL deployment (any other value is rejected at startup there; a MySQL or
+SQLite deployment never reads the key), and the Admin UI's display-time
+preference is presentation only.
 
 Rows written before the UTC standardization may carry the host's local wall
 clock instead of the UTC instant. The default container image runs with
