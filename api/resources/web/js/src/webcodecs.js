@@ -602,6 +602,7 @@ export class WebCodecsPipeline {
     this._onMainCoalesced = callbacks.onMainCoalesced;
     this._onPresentationWait = callbacks.onPresentationWait;
     this._onPresentationPath = callbacks.onPresentationPath;
+    this._onFramePresented = callbacks.onFramePresented;
     this._onError = callbacks.onError;
     this._now = typeof callbacks.now === 'function' ? callbacks.now : defaultNow;
     this._lastWorkerCoalesced = 0;
@@ -737,6 +738,12 @@ export class WebCodecsPipeline {
     if (path) this._notify(this._onPresentationPath, path);
   }
 
+  // Only a result actually handed to the sink counts: stale, superseded,
+  // cancelled and failed results never reach here.
+  _reportPresented() {
+    this._notify(this._onFramePresented, this._now());
+  }
+
   // Runs on the animation frame for the retained newest result.
   _present(entry) {
     const m = entry.message;
@@ -751,10 +758,12 @@ export class WebCodecsPipeline {
           this._onNeedKey(m.codec);
         } else {
           this._reportPath(m.t);
+          this._reportPresented();
         }
       } else {
         this._onYuvFrame(yuvFrameFromPlanes(m), m.codec);
         this._reportPath(m.t);
+        this._reportPresented();
       }
     } catch (err) {
       if (image) {

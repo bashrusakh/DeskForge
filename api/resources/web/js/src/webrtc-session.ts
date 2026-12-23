@@ -77,6 +77,10 @@ export class WebRtcSession {
     }
   }
 
+  bufferedAmount(): number | null {
+    return this.stream.bufferedAmount();
+  }
+
   async getTransportStats(): Promise<TransportStats | null> {
     if (this.statsUnavailable()) return null;
     try {

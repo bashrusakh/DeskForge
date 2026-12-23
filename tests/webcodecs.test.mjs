@@ -452,12 +452,22 @@ function loadConnection() {
   const pending = [];
   const advertisements = [];
   const pipelines = [];
+  const inputs = [];
+  const presentedAt = [];
+  const buffered = [];
+  let now = 1000;
   class FakePipeline {
     constructor(callbacks) { this.callbacks = callbacks; pipelines.push(this); }
     start(configs) { this.configs = configs; }
     setConfigs(configs) { this.configs = configs; }
     selectCodec(codec) { this.selected = codec; }
     close() { this.closed = true; }
+  }
+  class FakeQualityMonitor {
+    resetPresentation() {}
+    input(at, discrete) { inputs.push([at, discrete]); }
+    framePresented(at) { presentedAt.push(at); }
+    sendBuffered(bytes) { buffered.push(bytes); }
   }
   const formatTransportRoute = route => {
     if (route.transport === 'direct') return `direct (local ${route.local}, remote ${route.remote})`;
@@ -470,13 +480,16 @@ function loadConnection() {
     buildSupportedDecoding: mod.buildSupportedDecoding,
     probeDecoding: display => new Promise(resolve => pending.push({ display, resolve })),
     WebCodecsPipeline: FakePipeline,
-    QualityMonitor: class { resetPresentation() {} },
+    QualityMonitor: FakeQualityMonitor,
     loadVp9: callback => callback({ close() {} }),
     toDecodePath: path => path,
     setPeer() {},
     failureText: error => String(error?.message || error),
     console: { info() {}, log() {}, warn() {} },
-    performance: { now: () => 1000 },
+    performance: { now: () => now },
+    message,
+    mapKey: name => ({ key: name }),
+    isDesktop: () => true,
     // The Connection class body reads these route helpers when a transport is
     // selected. This harness never drives a real transport, but keep the same
     // shape it would see.
@@ -496,7 +509,8 @@ function loadConnection() {
     pending[index].resolve({ configs, preference });
     await Promise.resolve();
   };
-  return { conn, pending, advertisements, pipelines, resolve, resets: () => resets };
+  return { conn, pending, advertisements, pipelines, resolve, resets: () => resets,
+    inputs, presentedAt, buffered, setNow: value => { now = value; } };
 }
 
 test('connection rejects stale probes, retains fatal failures across displays and avoids redundant negotiation', async () => {
@@ -952,12 +966,14 @@ test('results present at most once per animation frame and every result is answe
   const raf = fakeAnimationFrames();
   try {
     const presented = [], converted = [], keys = [];
+    let presentedCallbacks = 0;
     let drawFails = false;
     const pipeline = new mod.WebCodecsPipeline({
       onNativeFrame: frame => { presented.push(frame); return !drawFails; },
       onYuvFrame: frame => converted.push(frame),
       onDecoded: () => {},
       onNeedKey: () => keys.push(1),
+      onFramePresented: () => { presentedCallbacks++; },
       onError: () => assert.fail('unexpected error'),
     });
     const consumed = () => worker.sent.filter(m => m.t === 'consumed');
@@ -1050,6 +1066,8 @@ test('results present at most once per animation frame and every result is answe
     const late = fakeFrame();
     worker.onmessage({ data: { t: 'native', codec: 'av1', revision: 1, generation: 2, decoded: 1, frame: late } });
     assert.equal(late.closed, true);
+    // Only the three results actually handed to the sink reported a presentation.
+    assert.equal(presentedCallbacks, 3);
   } finally {
     if (priorWorker === undefined) delete globalThis.Worker;
     else globalThis.Worker = priorWorker;
@@ -1141,7 +1159,7 @@ test('pipeline reports worker coalescing, animation-frame wait, path and main-th
   const raf = fakeAnimationFrames();
   try {
     let now = 100;
-    const telemetry = [], waits = [], paths = [], coalesced = [], presented = [];
+    const telemetry = [], waits = [], paths = [], coalesced = [], presented = [], presentedAt = [];
     const frame = tag => ({ tag, closed: false, close() { this.closed = true; } });
     const pipeline = new mod.WebCodecsPipeline({
       onNativeFrame: value => { presented.push(value); return true; },
@@ -1154,6 +1172,7 @@ test('pipeline reports worker coalescing, animation-frame wait, path and main-th
       onMainCoalesced: count => coalesced.push(count),
       onPresentationWait: ms => waits.push(ms),
       onPresentationPath: path => paths.push(path),
+      onFramePresented: at => presentedAt.push(at),
       now: () => now,
     });
     pipeline.start(CODECS);
@@ -1213,6 +1232,8 @@ test('pipeline reports worker coalescing, animation-frame wait, path and main-th
     assert.deepEqual(coalesced, [1]);
     assert.equal(waits.length, 3);
     assert.equal(presented.length, 3);
+    // Only the results presented on an animation frame reported their time.
+    assert.deepEqual(presentedAt, [116, 218, 305]);
     assert.equal(worker.sent.filter(m => m.t === 'consumed').length, 5);
   } finally {
     if (priorWorker === undefined) delete globalThis.Worker;
@@ -1787,6 +1808,7 @@ test('connection forwards presentation attribution and samples sink metrics on T
     mainCoalesced(count) { calls.push(['main', count]); },
     rafWait(ms) { calls.push(['raf', ms]); },
     presentationPath(path) { calls.push(['path', path]); },
+    sendBuffered(bytes) { calls.push(['buffered', bytes]); },
     resetPresentation() { calls.push(['reset']); },
     sample(now, delay, target, presented, presentation) {
       calls.push(['sample', delay, target, presented, presentation]);
@@ -1825,14 +1847,59 @@ test('connection forwards presentation attribution and samples sink metrics on T
       throw new Error('done');
     },
     sendMessage(msg) { ws.sent.push(msg); }, close() {},
+    bufferedAmount() { return 4096; },
   };
   conn._ws = ws;
   await conn.msgLoop(ws, conn._attempt).catch(() => {});
   assert.equal(emitted.length, 1);
   assert.equal(emitted[0].name, 'quality_status');
   assert.deepEqual(emitted[0].payload, { codec: 'vp9' });
+  assert.deepEqual(calls.at(-2), ['buffered', 4096]);
   assert.deepEqual(calls.at(-1), ['sample', 20, 5000, 7, metrics]);
   conn.close();
+});
+
+test('connection forwards presented frames to the quality monitor for the current generation only', () => {
+  const { conn, pipelines, presentedAt } = loadConnection();
+  conn._installWebCodecs(0, { vp9: CODECS.vp9 });
+  const callbacks = pipelines[0].callbacks;
+  callbacks.onFramePresented(1234);
+  assert.deepEqual(presentedAt, [1234]);
+  conn._decoderGeneration = 1;
+  callbacks.onFramePresented(2345);
+  assert.deepEqual(presentedAt, [1234]);
+});
+
+test('connection timestamps only sent discrete input for latency attribution', () => {
+  const { conn, inputs, buffered, setNow } = loadConnection();
+  // No transport: nothing is sent and nothing is attributed.
+  conn.inputKey('A', true, false, false, false, false, false);
+  conn.inputString('x');
+  conn.inputMouse(0, 1, 2);
+  assert.deepEqual(inputs, []);
+  assert.deepEqual(buffered, []);
+  const sent = [];
+  let queued = 0;
+  conn._ws = {
+    sendMessage: msg => sent.push(msg),
+    bufferedAmount: () => queued,
+    next: async () => { throw new Error('done'); },
+    close() {},
+  };
+  setNow(111); queued = 10;
+  conn.inputKey('A', true, false, false, false, false, false);
+  setNow(222); queued = 20;
+  conn.inputString('x');
+  setNow(333); queued = 30;
+  conn.inputMouse(0, 1, 2); // plain move: sent, but not discrete
+  setNow(444); queued = 40;
+  conn.inputMouse(1, 1, 2); // button
+  setNow(555); queued = 50;
+  conn.inputMouse(1 | (1 << 3), 1, 2); // wheel
+  assert.equal(sent.length, 5);
+  assert.deepEqual(inputs, [[111, true], [222, true], [333, false], [444, true], [555, true]]);
+  // The outbound queue is read after each send.
+  assert.deepEqual(buffered, [10, 20, 30, 40, 50]);
 });
 
 test('worker decodes shared-buffer batch descriptors in exact frame order', () => {

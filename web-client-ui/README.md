@@ -192,6 +192,30 @@ was observed. A decoded-versus-presented FPS gap can therefore come from worker
 or main-thread coalescing, animation-frame scheduling, or canvas draw cost, not
 only from `droppedFrames` (which counts only worker key-frame/queue-cap drops).
 
+Input and delivery timing is attributed per interval as well:
+`inputToPresentAvgMs`, `inputToPresentMaxMs` and `inputToPresentSamples`
+measure discrete input sends (key events and mouse events with a nonzero
+button/wheel mask; plain pointer moves are excluded) to the next successfully
+presented WebCodecs result. The oldest unserved input is measured once by that
+presentation; deltas over 1000 ms are discarded as stale (for example after a
+static screen) and still clear the pending input. `frameGapAvgMs` and
+`frameGapMaxMs` measure the interval between consecutive successful
+presentations of current decode results, keeping the previous presentation time
+across sample boundaries until a stream, source or connection reset.
+Average/maximum fields are null when the interval measured nothing, and
+`inputToPresentSamples` is then 0. `inputMessagesSent` counts the remote-input
+messages actually sent in the interval (key events from `inputKey` and
+`inputString`, and every `inputMouse` event including plain pointer moves;
+`ctrlAltDel`, `lockScreen` and OS-password input are not counted), and
+`sendBufferedMaxBytes` is the maximum outbound queue depth observed on the
+session transport (`WebSocket.bufferedAmount` on the relay,
+`RTCDataChannel.bufferedAmount` on direct WebRTC), read at each input send and
+once per sample. Both are local observations, not network RTT. The latency and
+gap fields cover WebCodecs presentation only: they exclude OGV VP9 fallback
+draws, worker/main-thread coalescing, compositor refreshes and network or
+encoder time, so they bound local input-to-canvas latency rather than full
+end-to-end latency.
+
 ## Session diagnostics
 
 The Settings drawer has a Diagnostics section that downloads one JSON report
@@ -235,12 +259,17 @@ focus/msgbox state, and an events timeline (start/stop, profile changes
 including observed manual quality changes, profile restore, route/decode-path/
 visibility/msgbox changes) whose timestamps remain monotonic even when
 transport stats resolve slowly. Quality status fields include `decodedFps`,
-`presentedFps`, `maxDecodeQueueSize`, `droppedFrames`, and the presentation
+`presentedFps`, `maxDecodeQueueSize`, `droppedFrames`, the presentation
 attribution fields `workerCoalescedFrames`, `mainCoalescedFrames`, `drawAvgMs`,
 `drawMaxMs`, `rafWaitAvgMs`, `rafWaitMaxMs`, `presentationPath` (bounded to
 `webcodecs:raster`, `webcodecs:native`, `webcodecs:bitmap` or `webcodecs:yuv`),
-`presentationSurface` (`2d` or `webgl`), `canvasWidth` and `canvasHeight`;
-unobserved fields are `null`. These additive nullable fields keep schema
+`presentationSurface` (`2d` or `webgl`), `canvasWidth` and `canvasHeight`, the
+input/delivery timing fields `inputToPresentAvgMs`, `inputToPresentMaxMs`,
+`inputToPresentSamples`, `frameGapAvgMs` and `frameGapMaxMs`, and the outbound
+queue fields `inputMessagesSent` and `sendBufferedMaxBytes`; unobserved fields
+are `null`. `requestedFps` is the FPS target of the live effective quality
+profile at capture time (a request, not a measurement, and not part of
+`QualityStatus`). These additive nullable fields keep schema
 version 1 compatible with existing v1 consumers; field names and meanings are
 described in the quality monitor section above. The msgbox field is only a
 bounded notice classification (`error`, `input-password`,
