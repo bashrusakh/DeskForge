@@ -189,6 +189,72 @@ func TestNormalizeBinaryErrorResponses(t *testing.T) {
 	}
 }
 
+// TestNormalizeTimestampFormats proves that the generator publishes the
+// timestamp contract on the model timestamp properties.
+func TestNormalizeTimestampFormats(t *testing.T) {
+	stamp := openapi3.NewStringSchema()
+	other := openapi3.NewStringSchema()
+	number := openapi3.NewIntegerSchema()
+	model := openapi3.NewObjectSchema()
+	model.Properties = map[string]*openapi3.SchemaRef{
+		"created_at": {Value: stamp},
+		"updated_at": {Value: other},
+		"expires_at": {Value: number},
+	}
+	document := &openapi3.T{
+		OpenAPI: "3.0.3",
+		Paths:   openapi3.NewPaths(),
+		Components: &openapi3.Components{Schemas: openapi3.Schemas{
+			"model.LoginLog": {Value: model},
+		}},
+	}
+
+	normalizeTimestampFormats(document)
+
+	for _, name := range []string{"created_at", "updated_at"} {
+		property := model.Properties[name].Value
+		if property.Format != "date-time" {
+			t.Errorf("%s format = %q, want date-time", name, property.Format)
+		}
+	}
+	if format := model.Properties["expires_at"].Value.Format; format != "" {
+		t.Errorf("expires_at format = %q, want it left alone", format)
+	}
+}
+
+// TestCheckedInDocumentsDeclareTimestampFormat guards the generated documents
+// that the TypeScript client is built from: the model timestamps are
+// RFC3339 date-time strings.
+func TestCheckedInDocumentsDeclareTimestampFormat(t *testing.T) {
+	for _, name := range []string{"api", "admin"} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join("..", "..", "docs", name, name+"_openapi.json")
+			document, err := openapi3.NewLoader().LoadFromFile(path)
+			if err != nil {
+				t.Fatalf("load %s: %v", path, err)
+			}
+			timestamps := 0
+			for schemaName, schema := range document.Components.Schemas {
+				for property, value := range schema.Value.Properties {
+					if property != "created_at" && property != "updated_at" {
+						continue
+					}
+					if !value.Value.Type.Is("string") {
+						continue
+					}
+					timestamps++
+					if value.Value.Format != "date-time" {
+						t.Errorf("%s.%s format = %q, want date-time", schemaName, property, value.Value.Format)
+					}
+				}
+			}
+			if timestamps == 0 {
+				t.Fatalf("%s declares no timestamp properties", path)
+			}
+		})
+	}
+}
+
 // TestCheckedInDocumentsHaveOperationIDs guards the generated documents that
 // the TypeScript client is built from.
 func TestCheckedInDocumentsHaveOperationIDs(t *testing.T) {

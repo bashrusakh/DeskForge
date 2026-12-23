@@ -121,3 +121,66 @@ export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres p
 export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_uniqueness?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
 go test -p 1 -count=1 -v ./cmd -run '^(TestUniquenessConstraintsMigration|TestHotPathIndexesMigrateOnFreshAndExistingInstalls)$'
 go test -p 1 -count=1 -v ./cmd -run '^TestSoftwareReleaseTableMigratesThroughStartupGate$'
+
+# The UTC timestamp matrix drops and recreates every table it uses, so it gets
+# its own disposable database.
+docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_utc'
+docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_utc; GRANT ALL PRIVILEGES ON deskforge_utc.* TO 'fixture'@'%';"
+# The DSNs carry the session pinning the API builds: PostgreSQL scans and
+# writes timestamps in UTC, MySQL pins the session zone and the driver
+# location to UTC.
+export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_utc sslmode=disable TimeZone=UTC"
+export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_utc?charset=utf8mb4&parseTime=True&loc=UTC&tls=false&time_zone=%27%2B00%3A00%27"
+run_utc_matrix() {
+  local output status=0
+  output=$(go test -p 1 -count=1 -v ./http/controller/admin -run '^TestUTCTimestampMatrix' 2>&1) || status=$?
+  printf '%s\n' "$output"
+  if ((status != 0)); then
+    return "$status"
+  fi
+  # The disposable databases are provisioned here, so a skipped suite is a
+  # broken phase, not a missing engine.
+  if grep -q -- '--- SKIP' <<<"$output"; then
+    echo "UTC timestamp matrix skipped although its disposable databases are provisioned" >&2
+    return 1
+  fi
+}
+run_utc_matrix
+
+# The database servers now default to a non-UTC time zone: the session-level
+# pinning has to win over the server default on every engine.
+docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c "ALTER DATABASE deskforge_utc SET timezone TO 'Europe/Berlin'"
+docker exec "$my" mysql -u root -pfixture -e "SET GLOBAL time_zone = '+05:00'"
+if [[ "$(docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge_utc -tAc 'SHOW timezone')" != "Europe/Berlin" ]]; then
+  echo "PostgreSQL database default time zone was not applied" >&2
+  exit 1
+fi
+if [[ "$(docker exec "$my" mysql -u root -pfixture -N -e 'SELECT @@global.time_zone')" != "+05:00" ]]; then
+  echo "MySQL global time zone was not applied" >&2
+  exit 1
+fi
+run_utc_matrix
+
+# The legacy timestamp procedure test drops and recreates the example table it
+# uses, so it gets its own disposable database. It runs after the server
+# defaults were changed: the session pinning has to win over the server
+# default for the documented procedure as well.
+docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_legacy'
+docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_legacy; GRANT ALL PRIVILEGES ON deskforge_legacy.* TO 'fixture'@'%';"
+export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_legacy sslmode=disable TimeZone=UTC"
+export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_legacy?charset=utf8mb4&parseTime=True&loc=UTC&tls=false&time_zone=%27%2B00%3A00%27"
+run_legacy_procedure() {
+  local output status=0
+  output=$(go test -p 1 -count=1 -v ./lib/orm -run '^TestLegacyTimestamp' 2>&1) || status=$?
+  printf '%s\n' "$output"
+  if ((status != 0)); then
+    return "$status"
+  fi
+  # The disposable databases are provisioned here, so a skipped suite is a
+  # broken phase, not a missing engine.
+  if grep -q -- '--- SKIP' <<<"$output"; then
+    echo "Legacy timestamp procedure skipped although its disposable databases are provisioned" >&2
+    return 1
+  fi
+}
+run_legacy_procedure

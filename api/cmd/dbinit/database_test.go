@@ -30,7 +30,7 @@ func TestBuildPostgresDSN(t *testing.T) {
 			Password: "p a's\\s:w@/?%&= TimeZone=bad",
 			Dbname:   "desk/db",
 			Sslmode:  "require",
-			TimeZone: "Asia/Shanghai",
+			TimeZone: config.DefaultPostgresqlTimeZone,
 		}
 		dsn, err := BuildPostgresDSN(cfg, 1500*time.Millisecond)
 		if err != nil {
@@ -51,7 +51,7 @@ func TestBuildPostgresDSN(t *testing.T) {
 		if parsed.TLSConfig == nil {
 			t.Fatal("sslmode=require did not configure TLS")
 		}
-		if !strings.HasPrefix(dsn, "TimeZone=Asia/Shanghai ") || strings.Count(dsn, "TimeZone=") != 1 {
+		if !strings.HasPrefix(dsn, "TimeZone="+config.DefaultPostgresqlTimeZone+" ") || strings.Count(dsn, "TimeZone=") != 1 {
 			t.Fatalf("DSN TimeZone form = %q", dsn)
 		}
 		if parsed.RuntimeParams["TimeZone"] != cfg.TimeZone {
@@ -89,6 +89,24 @@ func TestBuildPostgresDSN(t *testing.T) {
 		_, err := BuildPostgresDSN(cfg, time.Second)
 		if err == nil || strings.Contains(err.Error(), cfg.Password) {
 			t.Fatalf("error = %v, want sanitized time-zone rejection", err)
+		}
+	})
+
+	// A non-UTC zone would re-anchor stored UTC wall-clock values into another
+	// instant on every read, so it is rejected instead of honored.
+	t.Run("non-UTC time zone", func(t *testing.T) {
+		cfg := config.Postgresql{Password: "do-not-leak", TimeZone: "Europe/Berlin"}
+		_, err := BuildPostgresDSN(cfg, time.Second)
+		if err == nil {
+			t.Fatal("non-UTC time zone accepted")
+		}
+		message := err.Error()
+		if !strings.Contains(message, "postgresql.time-zone") ||
+			!strings.Contains(message, config.DefaultPostgresqlTimeZone) {
+			t.Fatalf("error = %v, want the configuration key and the required value", err)
+		}
+		if strings.Contains(message, cfg.Password) {
+			t.Fatalf("error leaked the password: %v", err)
 		}
 	})
 

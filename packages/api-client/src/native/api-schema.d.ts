@@ -798,9 +798,11 @@ export interface components {
             status?: number;
         };
         "model.AddressBookCollection": {
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             name: string;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
         };
@@ -812,9 +814,11 @@ export interface components {
             collection_id?: number;
             /** @description color flutter,0x00000000  0xFFFFFFFF; ，6, rgba */
             color?: number;
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             name?: string;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
         };

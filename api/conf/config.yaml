@@ -143,10 +143,12 @@ postgresql:
   password: ""
   dbname: "postgres"
   sslmode: "disable" # disable, require, verify-ca, verify-full
-  # Session time zone (IANA); default UTC. Explicit non-UTC values are honored.
-  # PostgreSQL timestamp columns store wall-clock components; default container
-  # installs already stored UTC wall-clock values (TZ=UTC), so only non-UTC
-  # OS-timezone installations may need manual normalization (DATABASE-SUPPORT.md).
+  # Session time zone; default UTC. Only UTC is accepted (an empty value also
+  # selects UTC): a non-UTC zone is rejected at startup because it would shift
+  # the stored UTC wall clock on every read. PostgreSQL timestamp columns store
+  # wall-clock components; default container installs already stored UTC
+  # wall-clock values (TZ=UTC), so only non-UTC OS-timezone installations may
+  # need manual normalization (DATABASE-SUPPORT.md).
   time-zone: "UTC"
 
 rustdesk:

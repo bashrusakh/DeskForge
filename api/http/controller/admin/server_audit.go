@@ -30,8 +30,8 @@ type ServerAudit struct {
 // @Param object_guid query string false "Exact object registration GUID"
 // @Param object_id query string false "Object id substring"
 // @Param result query string false "Exact result: success, failure, unknown, partial"
-// @Param created_from query string false "Inclusive creation time (RFC3339)"
-// @Param created_to query string false "Exclusive creation time (RFC3339)"
+// @Param created_from query string false "Inclusive creation time (RFC3339)" format(date-time)
+// @Param created_to query string false "Exclusive creation time (RFC3339)" format(date-time)
 // @Param sort_order query string false "created_at sort direction: asc, desc (default desc)"
 // @Success 200 {object} response.Response{data=model.ServerAuditList}
 // @Failure 500 {object} response.Response

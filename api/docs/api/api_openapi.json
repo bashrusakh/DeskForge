@@ -295,6 +295,7 @@
       "model.AddressBookCollection": {
         "properties": {
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -304,6 +305,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {
@@ -336,6 +338,7 @@
             "type": "integer"
           },
           "created_at": {
+            "format": "date-time",
             "type": "string"
           },
           "id": {
@@ -345,6 +348,7 @@
             "type": "string"
           },
           "updated_at": {
+            "format": "date-time",
             "type": "string"
           },
           "user_id": {

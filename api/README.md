@@ -84,7 +84,12 @@ Timestamps serialized from the API models (`created_at` and `updated_at`) use
 strict RFC3339 UTC with a `Z` suffix, for example `2026-12-23T10:15:30Z`.
 Unix-second fields (such as `expires_at`, `close_time`, `created_at_unix` and
 token expiry values) remain numbers. Storage and query conventions are UTC on
-every database engine; see [Database support](../docs/DATABASE-SUPPORT.md#time-zones).
+every database engine, and the checked-in OpenAPI documents declare the
+contract as `type: string, format: date-time`. The backend's UTC storage is the
+single source of truth for stored time; see
+[Database support](../docs/DATABASE-SUPPORT.md#time-zones) for the storage
+rules and for the legacy timestamp procedure that normalizes rows written
+before the UTC standardization.
 
 ### Software update API
 

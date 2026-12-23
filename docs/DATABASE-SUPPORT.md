@@ -4,7 +4,10 @@ Supported datastores of the Go API (`api/`, GORM) and how they were verified.
 The Rust ID/relay server keeps its own SQLite database (`db_v2.sqlite3`, sqlx,
 `server/src/peer.rs`) and is not part of this matrix.
 
-Verification date: 2026-12-15 · branch `chore/arch-optimization` (HEAD `1592400`; verified at `42facae`)
+Verification date: 2026-12-23 · branch `fix/680-utc-cross-engine-coverage`
+(HEAD `c262f724`) for the timestamp suites below; the runtime matrix was
+verified on 2026-12-15 on branch `chore/arch-optimization` (HEAD `1592400`;
+verified at `42facae`).
 Environment: Linux amd64, Go 1.27.5 (`GOTOOLCHAIN=go1.27.5`), Docker 29.10.1.
 Drivers: `api/go.mod` at `42facae`. The runtime matrix below was exercised at
 `d51ae2c` with the previous driver set; PG/MySQL migration + login smoke was
@@ -103,7 +106,7 @@ postgresql:
   password: ""
   dbname: "postgres"
   sslmode: "disable"
-  time-zone: "UTC"             # IANA time zone; default UTC
+  time-zone: "UTC"             # only UTC is accepted; default UTC
 ```
 
 Environment overrides use the `RUSTDESK_API_` prefix and are bound explicitly
@@ -139,7 +142,9 @@ For PostgreSQL, the DSN is built as libpq keyword/value pairs with
 single-quoted, escaped values (quotes, backslashes and `=` are escaped).
 Optional empty fields such as an empty password are represented safely.
 `postgresql.time-zone` defaults to `UTC`, and an empty value also selects `UTC`
-in `BuildPostgresDSN`; an explicit IANA zone is still honored. The zone is
+in `BuildPostgresDSN`; every other value is rejected at startup with an error
+naming the key and the required value, because a non-UTC zone re-anchors the
+stored UTC wall clock into another instant on every read. The zone is
 emitted first as a bare `TimeZone=<zone>` keyword because the GORM PostgreSQL
 driver scans the DSN for that form to configure timestamp scan locations and the
 session time zone; unsupported characters in the zone are rejected at startup.
@@ -157,6 +162,20 @@ Timestamp storage and query conventions are UTC on SQLite, MySQL and
 PostgreSQL. This is an API database-storage convention only; it has no client
 protocol impact.
 
+**The backend's UTC storage is the single source of truth for stored time.**
+Neither the container's `TZ` nor the Admin UI's display-time preference changes
+what is stored:
+
+- The container image sets `TZ=UTC` (`docker/Dockerfile`). `TZ` selects the
+  **log output** of the API — the offset in every log line — and nothing else.
+- `postgresql.time-zone` must be `UTC` (see
+  [Configuration keys](#configuration-keys)); any other value is rejected at
+  startup.
+- The Admin UI's display-time preference is **presentation only**: it renders
+  the instants the API returns in the browser's or the chosen time zone.
+
+The storage rules themselves:
+
 - The shared GORM pool config sets `NowFunc` to `time.Now().UTC()`, so generated
   `created_at`/`updated_at` values are UTC on every engine.
 - `custom_types.AutoTime` normalizes values to UTC when writing and serializing.
@@ -165,17 +184,205 @@ protocol impact.
 - History ranges (`created_from`/`created_to`), dashboard windows and the
   maintenance default clock use UTC boundaries.
 - MySQL uses `Loc = time.UTC` and the session `time_zone='+00:00'` described
-  above; PostgreSQL defaults its session `TimeZone` to `UTC` as described above.
-  An explicit non-UTC `postgresql.time-zone` is still honored.
+  above; PostgreSQL pins its session `TimeZone` and its timestamp scan location
+  to `UTC` as described above. A non-UTC `postgresql.time-zone` is rejected at
+  startup instead of being honored.
 
-Legacy data: PostgreSQL `timestamp` columns store wall-clock components without
-a zone. The default container image runs with `TZ=UTC`, so rows written by
-default installations already stored UTC wall-clock values and read the same
-after the switch to UTC defaults. Only installations that ran the API under a
-non-UTC OS timezone (or MySQL rows written with a mismatched old session/local
-time zone) may need manual normalization; automatic conversion is not applied
-because the prior effective zone is not recorded. Back up first and verify or
-migrate stored timestamps before switching.
+#### Legacy timestamps written before the UTC standardization
+
+Commit `6b18086c` (PR #686) standardized the API's timestamp handling on UTC.
+Before it, `custom_types.AutoTime` wrote the host's local wall clock and
+GORM's `NowFunc` was local, so an API running under a non-UTC OS time zone
+stored that wall clock instead of the UTC instant:
+
+| Engine | Column | What a pre-standardization row holds |
+| --- | --- | --- |
+| PostgreSQL | `timestamp` (no zone) | the host's local wall clock, verbatim |
+| MySQL | `TIMESTAMP` | an instant shifted by (host offset − server session offset) |
+| SQLite | `timestamp` | the local wall clock **with its offset**, so the instant was already correct |
+
+Automatic conversion is **not** applied: the zone that was in effect when a
+row was written is not recorded anywhere, so a shifted value cannot be told
+apart from a correct one. Normalizing is an operator decision, made by hand,
+after a backup.
+
+The procedure below is per database. Repeat it for every table that stores
+`created_at`/`updated_at` columns.
+
+**1. Is this installation affected?**
+
+The default installation is **not** affected: the shipped container image sets
+`TZ=UTC` (`docker/Dockerfile`), so the API already stored UTC wall clocks and
+the standardization changed nothing for those rows.
+
+An installation **is** affected when the API ran under a non-UTC OS time zone
+(for example a bare-metal deployment, or a container started with
+`TZ=Europe/Berlin`). For MySQL the shift is the host's offset **minus the
+MySQL server's session offset** at write time; a MySQL server whose session
+zone was UTC — the usual default — stores the shift equal to the host's
+offset. When the two offsets were equal, the stored instants were correct and
+nothing needs to change.
+
+**2. Check the stored rows (non-destructive)**
+
+Read the host's UTC offset from an API log line: the API logs
+`[2006-01-02 15:04:05.000000 -07:00]`, and the suffix is the host's offset at
+that moment. Note the IANA zone name of the host as well (`timedatectl`, or
+`date +%Z`): step 4 needs the zone, not a fixed offset, because the offset
+changes across a daylight-saving transition.
+
+PostgreSQL — in `psql`, connected to the API database:
+
+```sql
+SELECT id,
+       created_at AS stored_wall_clock,
+       (now() AT TIME ZONE 'UTC') AS database_utc_wall_clock,
+       EXTRACT(EPOCH FROM (created_at - (now() AT TIME ZONE 'UTC')))::bigint AS difference_seconds
+FROM login_logs
+ORDER BY id DESC
+LIMIT 50;
+```
+
+MySQL — in `mysql`, connected to the API database:
+
+```sql
+SET time_zone = '+00:00';
+
+SELECT id,
+       created_at AS stored_wall_clock,
+       UTC_TIMESTAMP() AS database_utc_wall_clock,
+       TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), created_at) AS difference_seconds
+FROM login_logs
+ORDER BY id DESC
+LIMIT 50;
+```
+
+The `SET time_zone` pins the session to UTC exactly as the API's own
+connection does; without it MySQL renders the stored instant in the server's
+default zone.
+
+Reading the result:
+
+- `stored_wall_clock` is the value as stored. Compare it with the API log line
+  for the same event; the log line shows the host's **local** wall clock and
+  its offset (`2026-12-23 12:15:30.000000 +02:00`).
+  - The stored value equals the log's local wall clock → the row holds a local
+    wall clock: **affected**, shifted by the log's offset.
+  - The stored value equals the log's local wall clock **minus** the offset
+    (`10:15:30`) → the row already holds the UTC instant: **not affected**.
+- `difference_seconds` is the stored value minus the database's current UTC
+  wall clock: about `−n` for a row written *n* seconds ago, plus the host's
+  offset on an affected installation.
+
+If no row carries the offset, stop here: nothing needs to change.
+
+**3. Back up before changing anything**
+
+> [!IMPORTANT]
+> Take the backup before the upgrade: it is the rollback path and the source of
+> the id boundary used in step 4.
+
+- The admin backup export (`RUSTDESK_API_BACKUP_ENABLED=true`, then
+  `GET /api/admin/backup`) archives the API database, the configuration, the
+  keys and the volumes in one file; for MySQL and PostgreSQL the archive holds
+  a logical dump. See [Server backup and restore](DEPLOYMENT.md#server-backup-and-restore)
+  for what the archive contains, how to download it and how to restore it.
+- The same logical dumps are produced by the engine-native clients the API
+  uses: `mysqldump --single-transaction --no-tablespaces --routines --triggers`
+  for MySQL and `pg_dump --format=plain` for PostgreSQL. The restore path for
+  both dumps is documented in [Server backup and restore](DEPLOYMENT.md#restore).
+- SQLite: stop the API before copying `data/api/rustdeskapi.db` **and** its
+  `-wal`/`-shm` sidecars, or use a SQLite-aware online backup that includes
+  the WAL contents. A copy taken while the API runs can miss committed
+  transactions. See [Updates and backups](DEPLOYMENT.md#updates-and-backups).
+
+**4. Normalize the affected rows (optional)**
+
+> [!WARNING]
+> The conversion is never applied automatically and it rewrites stored data.
+> The backup from step 3 must exist first, and the API must be stopped: a
+> running API writes new rows while the conversion runs, and those rows already
+> hold UTC and must not be converted.
+
+Stop the API, then convert every table that stores `created_at`/`updated_at`.
+The API schema has no other timestamp columns; the tables are the ones this
+query returns:
+
+PostgreSQL:
+
+```sql
+SELECT table_name, column_name
+FROM information_schema.columns
+WHERE table_schema = 'public' AND data_type = 'timestamp without time zone'
+ORDER BY table_name, column_name;
+```
+
+MySQL:
+
+```sql
+SELECT table_name, column_name
+FROM information_schema.columns
+WHERE table_schema = DATABASE() AND data_type = 'timestamp'
+ORDER BY table_name, column_name;
+```
+
+Then run the conversion for each of those tables. PostgreSQL:
+
+```sql
+UPDATE login_logs
+SET created_at = (created_at AT TIME ZONE 'Europe/Berlin') AT TIME ZONE 'UTC',
+    updated_at = (updated_at AT TIME ZONE 'Europe/Berlin') AT TIME ZONE 'UTC'
+WHERE id <= 42;
+```
+
+MySQL:
+
+```sql
+SET time_zone = '+00:00';
+
+UPDATE login_logs
+SET created_at = CONVERT_TZ(created_at, 'Europe/Berlin', '+00:00'),
+    updated_at = CONVERT_TZ(updated_at, 'Europe/Berlin', '+00:00')
+WHERE id <= 42;
+```
+
+- `Europe/Berlin` is the host's IANA time zone from step 2, `login_logs` is the
+  table, and `42` is the largest id the pre-upgrade API wrote in it.
+- PostgreSQL: `AT TIME ZONE 'Europe/Berlin'` reads the stored wall clock as a
+  Berlin wall clock and yields the instant; `AT TIME ZONE 'UTC'` renders that
+  instant as the UTC wall clock. The named zone applies the offset **in effect
+  on that date**, so rows written before and after a daylight-saving
+  transition are both corrected.
+- MySQL: `CONVERT_TZ(value, 'Europe/Berlin', '+00:00')` does the same for the
+  stored instant. The second zone is the MySQL server's **old session zone** —
+  `'+00:00'` when the server ran in UTC. If the server's session zone was not
+  UTC, name that zone instead (for example `'+05:00'`): the correction is the
+  host's offset minus the server's session offset.
+- `CONVERT_TZ` with a named zone needs the server's time zone tables. Check
+  that first with
+  `SELECT CONVERT_TZ('2026-01-15 11:15:30', 'Europe/Berlin', '+00:00');` — a
+  `NULL` result means the server does not know the zone, and the conversion
+  would write `NULL` instead of the corrected instant. Load the tables (see the
+  MySQL manual) or use a fixed offset, which is not daylight-saving correct.
+- `WHERE id <= 42` keeps the rows written **after** the upgrade out of the
+  conversion, because they already hold UTC. `42` is the largest id the
+  pre-upgrade API wrote in this table; read it from the pre-upgrade backup
+  (`SELECT MAX(id) FROM login_logs;` against the restored backup copy). If the
+  upgraded API has not written a row of this table yet, drop the `WHERE` clause
+  and convert the whole table.
+- SQLite needs no conversion: the driver stored the value together with its
+  offset, so pre-standardization rows already hold the correct instant.
+
+**5. Verify**
+
+Re-run the check query of step 2 on the same rows:
+
+- `stored_wall_clock` now equals the API log's local wall clock **minus** the
+  offset, so the rows read as the intended UTC instants.
+- `difference_seconds` no longer carries the host's offset.
+
+Start the API and confirm that the Admin UI and the API responses show the
+expected times. If the conversion was wrong, restore the backup from step 3.
 
 ## How it was verified
 
@@ -247,11 +454,39 @@ repository root run:
 bash tests/protocol-credential-upgrade.sh
 ```
 
-This runs in the Go CI job and exercises the affected schema-292 tables,
+The script provisions its disposable databases in `postgres:16-alpine`
+(PostgreSQL 16.16) and `mysql:8.4` (MySQL 8.4.13) containers and runs there
+in the Go CI job. It exercises the affected schema-292 tables,
 the current schema and startup data migration, rollback, key rejection, exact
 credential round-trip, share expiry, restart and the schema-310 software-release,
 schema-311 hot-path index and schema-312 uniqueness migration suites. It does
 not replace the full runtime matrix or general CRUD tests on external engines.
+
+The same script runs the UTC timestamp matrix (`TestUTCTimestampMatrix*`) on
+SQLite, MySQL and PostgreSQL: a stored instant is the same instant on the way
+back, the history range, the dashboard window, the retention cutoff and the
+share-record expiry order select exactly the intended rows, and a row without a
+creation instant breaks none of them. The matrix runs twice: once with the
+database servers' default time zone and once with a non-UTC server default
+(`ALTER DATABASE ... SET timezone` on PostgreSQL, `SET GLOBAL time_zone` on
+MySQL), so the session-level pinning is proven to win over the server default.
+
+The script also runs the legacy timestamp procedure
+(`TestLegacyTimestampProcedure*`) against MySQL and PostgreSQL. It writes rows
+that hold the host's local wall clock, as the pre-standardization API wrote
+them, and then runs **the statements published in
+[Legacy timestamps written before the UTC standardization](#legacy-timestamps-written-before-the-utc-standardization)**:
+the check query must report the host's UTC offset as the shift, the conversion
+statement must turn the stored wall clock into the intended UTC instant, the
+rows outside the documented id boundary must stay untouched, and the API must
+read the converted row back as that instant. A winter-time and a summer-time
+reference instant prove that the conversion uses the zone's offset at the
+row's date instead of a fixed offset. `TestLegacyTimestampProcedureIsDocumented`
+runs without a database and fails when the published procedure no longer
+contains the statements the procedure test executes.
+
+The procedure test covers MySQL and PostgreSQL only: SQLite needs no
+conversion, because the driver stored the value together with its offset.
 
 ## Untested cells / limitations
 
@@ -264,7 +499,18 @@ not replace the full runtime matrix or general CRUD tests on external engines.
   quoting, DSN construction, error classification and create/retry flow; the
   live matrix above used a pre-created database).
 - PostgreSQL database/role provisioning (manual by design; not automated).
-- General automated tests on MySQL/PostgreSQL beyond the targeted credential upgrade.
+- General automated CRUD tests on MySQL/PostgreSQL beyond the targeted
+  credential upgrade, the timestamp matrix and the timestamp procedure. The
+  timestamp coverage on the external engines is deliberately narrow: the
+  procedure test proves the published statements, not every table of the
+  schema.
+- The legacy procedure's id boundary is not exercised against a real
+  pre-upgrade database: the test writes its own rows with known ids, and the
+  boundary an operator takes from the pre-upgrade backup is a manual step.
+- Rows written in the hour that a daylight-saving transition repeats (the
+  local wall clock occurs twice) cannot be resolved to a single instant from
+  the stored value alone; PostgreSQL and MySQL resolve that wall clock
+  differently. The published conversion is correct for every other row.
 - Other server versions (only PostgreSQL 16.16 and MySQL 8.4.13 were used),
   other architectures/OSes, runtime TLS (`sslmode=require/verify-*`,
   `mysql.tls=true`; DSN construction is unit-tested), replication, failover,
