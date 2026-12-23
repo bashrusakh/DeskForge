@@ -30,6 +30,11 @@ func (ps *PeerService) ResolveClaim(id, uuid string) (*PeerClaim, error) {
 	return ResolvePeerClaim(DB, ps.claimLookup(), id, uuid)
 }
 
+// ResolveClaimGuid ensures the claimed device's projection row exists and returns its registration GUID.
+func (ps *PeerService) ResolveClaimGuid(id, uuid string) (string, error) {
+	return ResolvePeerClaimGuid(DB, ps.claimLookup(), id, uuid)
+}
+
 // FindClaim correlates a client-claimed device identity without creating a
 // missing projection row.
 func (ps *PeerService) FindClaim(id, uuid string) (*PeerClaim, error) {
