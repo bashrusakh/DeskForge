@@ -132,8 +132,15 @@ docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_utc; GRA
 export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_utc sslmode=disable TimeZone=UTC"
 export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_utc?charset=utf8mb4&parseTime=True&loc=UTC&tls=false&time_zone=%27%2B00%3A00%27"
 run_utc_matrix() {
-  local output status=0
-  output=$(go test -p 1 -count=1 -v ./http/controller/admin -run '^TestUTCTimestampMatrix' 2>&1) || status=$?
+  # An optional argument pins the time zone of the test process itself; the
+  # database servers keep their own defaults. Without it the matrix inherits
+  # the time zone of the script.
+  local zone="${1-}" output status=0
+  if [[ -n "$zone" ]]; then
+    output=$(TZ="$zone" DESKFORGE_TEST_HOST_TIME_ZONE="$zone" go test -p 1 -count=1 -v ./http/controller/admin -run '^TestUTCTimestampMatrix' 2>&1) || status=$?
+  else
+    output=$(go test -p 1 -count=1 -v ./http/controller/admin -run '^TestUTCTimestampMatrix' 2>&1) || status=$?
+  fi
   printf '%s\n' "$output"
   if ((status != 0)); then
     return "$status"
@@ -160,6 +167,12 @@ if [[ "$(docker exec "$my" mysql -u root -pfixture -N -e 'SELECT @@global.time_z
   exit 1
 fi
 run_utc_matrix
+
+# The test process itself now runs in a non-UTC time zone: the host time zone
+# selects the API's log output and nothing else, so the stored instants must
+# not depend on it. The zone applies to the test process only; the database
+# servers keep the non-UTC defaults of the phase above.
+run_utc_matrix "Europe/Berlin"
 
 # The legacy timestamp procedure test drops and recreates the example table it
 # uses, so it gets its own disposable database. It runs after the server

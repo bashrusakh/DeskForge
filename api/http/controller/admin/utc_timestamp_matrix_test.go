@@ -234,6 +234,54 @@ func utcMatrixDashboardStats(t *testing.T) map[string]int64 {
 	return envelope.Data
 }
 
+// TestUTCTimestampMatrixHostTimeZoneDoesNotChangeStorage proves the
+// host-process side of the storage convention: an instant the ORM generates
+// from the process clock is stored and read back as the same UTC instant,
+// whatever time zone the process itself runs in. The matrix opens GORM
+// directly, so the generated instant carries the process's local zone and the
+// storage layer is what has to normalize it.
+func TestUTCTimestampMatrixHostTimeZoneDoesNotChangeStorage(t *testing.T) {
+	t.Logf("matrix host time zone: %s", time.Local)
+	// The script pins the host time zone for this phase. When it does, the
+	// test process must really run in it: a host without the time zone data
+	// would keep the process in its own zone and the phase would prove
+	// nothing.
+	if want := os.Getenv("DESKFORGE_TEST_HOST_TIME_ZONE"); want != "" {
+		if got := time.Local.String(); got != want {
+			t.Fatalf("host time zone = %q, want %q", got, want)
+		}
+	}
+	for _, engine := range utcMatrixEngines(t) {
+		t.Run(engine.name, func(t *testing.T) {
+			db := openUTCMatrixDB(t, engine)
+			before := time.Now().UTC()
+			row := &model.LoginLog{UserId: 1, Client: model.LoginLogClientWebAdmin, DeviceId: "host-zone"}
+			if err := db.Create(row).Error; err != nil {
+				t.Fatalf("create login log: %v", err)
+			}
+			after := time.Now().UTC()
+
+			var got model.LoginLog
+			if err := db.First(&got, row.Id).Error; err != nil {
+				t.Fatalf("load login log: %v", err)
+			}
+			stamp := time.Time(got.CreatedAt)
+			if stamp.Before(before.Add(-time.Second)) || stamp.After(after.Add(time.Second)) {
+				t.Fatalf("created_at = %v, want the instant the ORM generated (%v..%v)", stamp, before, after)
+			}
+			encoded, err := json.Marshal(got)
+			if err != nil {
+				t.Fatalf("marshal login log: %v", err)
+			}
+			// The API serializes the read-back instant in UTC, so the response
+			// has to carry that instant as an RFC3339 UTC string.
+			if want := `"created_at":"` + stamp.UTC().Format(time.RFC3339) + `"`; !strings.Contains(string(encoded), want) {
+				t.Fatalf("serialized login log = %s, want %s", encoded, want)
+			}
+		})
+	}
+}
+
 // TestUTCTimestampMatrixRoundTrip proves that a written instant is the same
 // instant on the way back and that it is serialized as RFC3339 UTC.
 func TestUTCTimestampMatrixRoundTrip(t *testing.T) {
