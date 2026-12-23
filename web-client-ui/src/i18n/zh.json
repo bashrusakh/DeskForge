@@ -6,6 +6,7 @@
   "LanguageRussian": { "One": "Русский" },
   "LanguageChinese": { "One": "中文" },
   "Connect": { "One": "连接" },
+  "ConnectingTo": { "One": "正在连接到 {id}…" },
   "RemoteId": { "One": "远程 ID" },
   "RemoteIdHint": { "One": "输入远程桌面 ID 以开始会话。" },
   "Recent": { "One": "最近" },

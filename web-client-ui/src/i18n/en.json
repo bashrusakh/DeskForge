@@ -6,6 +6,7 @@
   "LanguageRussian": { "One": "Русский" },
   "LanguageChinese": { "One": "中文" },
   "Connect": { "One": "Connect" },
+  "ConnectingTo": { "One": "Connecting to {id}…" },
   "RemoteId": { "One": "Remote ID" },
   "RemoteIdHint": { "One": "Enter a remote desktop ID to start a session." },
   "Recent": { "One": "Recent" },

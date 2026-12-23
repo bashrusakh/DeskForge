@@ -6,6 +6,7 @@
   "LanguageRussian": { "One": "Русский" },
   "LanguageChinese": { "One": "中文" },
   "Connect": { "One": "Подключиться" },
+  "ConnectingTo": { "One": "Подключение к {id}…" },
   "RemoteId": { "One": "Удалённый ID" },
   "RemoteIdHint": { "One": "Введите ID удалённого рабочего стола, чтобы начать сеанс." },
   "Recent": { "One": "Недавние" },
