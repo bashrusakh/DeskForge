@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -135,9 +136,9 @@ var doctorEnvSettings = []doctorEnvSetting{
 	{Name: "RUSTDESK_API_APP_REQUIRE_ADMIN_MFA", Purpose: "requires two-factor authentication for administrators"},
 }
 
-// nativeListenerPorts are the documented native listener ports of the
-// bundled deployment. A metrics exporter must not reuse them.
-var nativeListenerPorts = []int{21114, 21115, 21116, 21117, 21118, 21119}
+// hbbsPortEnv is the launcher setting that owns HBBS's base port. HBBS derives
+// its NAT-test/command listener and WebSocket endpoint from it.
+const hbbsPortEnv = "HBBS_PORT"
 
 // DoctorOptions are the inputs of one doctor report and update check. Every
 // dependency is explicit so the same service serves the API process and the
@@ -592,9 +593,91 @@ type doctorMetricsPort struct {
 	valid bool
 }
 
-// portCollisionChecks reports metrics ports that reuse a reserved port.
+// doctorListenerPort is one TCP port a bundled service listens on. The owner
+// names that service in a finding.
+type doctorListenerPort struct {
+	owner string
+	port  int
+}
+
+// effectiveListenerPorts reports every TCP port the bundled services listen
+// on for the effective configuration; it owns the port derivation. HBBS serves
+// HBBS_PORT (default 21116), the NAT-test/command port one below it and
+// WebSocket two above it (server/src/main.rs, rendezvous_server.rs). HBBR
+// serves the local relay port (HBBR_PORT over admin.relay-server-port, default
+// 21117) and WebSocket two above it (server/src/relay_server.rs). The API
+// serves HTTP on gin.api-addr (or :80/:443 under standalone HTTPS) and the
+// loopback policy channel on the internal port. WS_SOCKET and WS_ONLY are
+// alternate native modes.
+func (d *Doctor) effectiveListenerPorts(internalPort int, internalValid bool) []doctorListenerPort {
+	listeners := make([]doctorListenerPort, 0, 8)
+	if internalValid {
+		listeners = append(listeners, doctorListenerPort{owner: "the loopback policy listener", port: internalPort})
+	}
+	listeners = append(listeners, d.apiListenerPorts()...)
+	if base := d.hbbsBasePort(); base > 0 {
+		listeners = append(listeners,
+			doctorListenerPort{owner: "the HBBS ID server", port: base},
+			doctorListenerPort{owner: "the HBBS NAT-test/command listener", port: base - 1},
+			doctorListenerPort{owner: "the HBBS WebSocket endpoint", port: base + 2},
+		)
+	}
+	if relay, err := d.relay(d.cfg.Admin.RelayServerPort); err == nil && relay > 0 {
+		listeners = append(listeners, doctorListenerPort{owner: "the HBBR relay server", port: relay})
+		if relay <= 65533 {
+			listeners = append(listeners, doctorListenerPort{owner: "the HBBR WebSocket endpoint", port: relay + 2})
+		}
+	}
+	return listeners
+}
+
+// apiListenerPorts reports the TCP ports of the API HTTP server. Standalone
+// HTTPS serves :80 and :443 instead of gin.api-addr (api/http/http.go,
+// api/http/acme.go).
+func (d *Doctor) apiListenerPorts() []doctorListenerPort {
+	if strings.TrimSpace(d.getenv("DESKFORGE_DOMAIN")) != "" {
+		return []doctorListenerPort{
+			{owner: "the standalone HTTP listener", port: 80},
+			{owner: "the standalone HTTPS listener", port: 443},
+		}
+	}
+	addr := strings.TrimSpace(d.cfg.Gin.ApiAddr)
+	if addr == "" {
+		// net/http serves ":http" (port 80) for an empty address.
+		return []doctorListenerPort{{owner: "the API HTTP server", port: 80}}
+	}
+	_, rawPort, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil
+	}
+	port, err := strconv.Atoi(rawPort)
+	if err != nil || port < 1 || port > 65535 {
+		return nil
+	}
+	return []doctorListenerPort{{owner: "the API HTTP server", port: port}}
+}
+
+// hbbsBasePort resolves HBBS's base port from HBBS_PORT (docker/scripts/
+// hbbs-run.sh passes it to hbbs -p). hbbs rejects a base below 3 and cannot
+// bind its WebSocket port above 65533, so such a value contributes no
+// listener.
+func (d *Doctor) hbbsBasePort() int {
+	raw := strings.TrimSpace(d.getenv(hbbsPortEnv))
+	if raw == "" {
+		return config.DefaultIdServerPort
+	}
+	port, err := strconv.Atoi(raw)
+	if err != nil || port < 3 || port > 65533 {
+		return 0
+	}
+	return port
+}
+
+// portCollisionChecks reports metrics ports that reuse a listener port or
+// each other's port.
 func (d *Doctor) portCollisionChecks(internalPort int, internalValid bool) []DoctorCheck {
 	checks := make([]DoctorCheck, 0, 3)
+	listeners := d.effectiveListenerPorts(internalPort, internalValid)
 	metrics := make([]doctorMetricsPort, 0, 2)
 	for _, setting := range []string{"HBBS_METRICS_PORT", "HBBR_METRICS_PORT"} {
 		port, set, valid := d.portSetting(setting)
@@ -614,32 +697,22 @@ func (d *Doctor) portCollisionChecks(internalPort int, internalValid bool) []Doc
 			})
 			continue
 		}
-		if internalValid && entry.port == internalPort {
+		for _, listener := range listeners {
+			if entry.port != listener.port {
+				continue
+			}
 			checks = append(checks, DoctorCheck{
 				ID:       "deployment.metrics_port_collision",
 				Severity: DoctorSeverityWarning,
-				Title:    "A metrics port reuses the internal policy port",
+				Title:    "A metrics port reuses a listener port",
 				Detail: entry.name + " uses " + strconv.Itoa(entry.port) +
-					", the port the loopback policy channel needs.",
+					", already bound by " + listener.owner + ".",
 				Hint: "Choose a free port for " + entry.name + ".",
 			})
-			continue
-		}
-		for _, reserved := range nativeListenerPorts {
-			if entry.port == reserved {
-				checks = append(checks, DoctorCheck{
-					ID:       "deployment.metrics_port_collision",
-					Severity: DoctorSeverityWarning,
-					Title:    "A metrics port reuses a native listener port",
-					Detail: entry.name + " uses " + strconv.Itoa(entry.port) +
-						", which a native server already listens on.",
-					Hint: "Choose a free port for " + entry.name + ".",
-				})
-				break
-			}
+			break
 		}
 	}
-	if len(metrics) == 2 && metrics[0].set && metrics[1].set && metrics[0].port == metrics[1].port {
+	if metrics[0].set && metrics[0].valid && metrics[1].set && metrics[1].valid && metrics[0].port == metrics[1].port {
 		checks = append(checks, DoctorCheck{
 			ID:       "deployment.metrics_port_collision",
 			Severity: DoctorSeverityWarning,

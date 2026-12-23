@@ -946,6 +946,9 @@ changes the configuration and never contacts the network on its own.
 | `GET /api/admin/config/doctor` | The doctor report. Admin-only, `no-store`. Returns `build`, `schema`, `environment`, `features`, `deployment` and `summary`. |
 | `POST /api/admin/config/update_check` | The explicit update check. Admin-only, sensitive rate class, `no-store`. Reads the published release manifest and compares it with the running version and commit. |
 
+The Admin UI exposes the same report and explicit update check at **Server >
+Upgrade** (`/admin/server/upgrade`); the page never checks for updates on load.
+
 ### The doctor report
 
 The report is derived from the running configuration, the build resources, the
@@ -957,15 +960,16 @@ them.
 | `build` | `version`, `commit`, `beta` and the uptime of the running process. |
 | `schema` | `expected` (the schema version this build migrates to) and `current` with `current_known` (the version the database records). |
 | `environment` | One entry per tracked operator setting: `name`, `purpose` and `set`. **A value is never reported**, not for a secret and not for any other setting. |
-| `features` | The optional features that are disabled, with the exact environment hint that enables them. |
-| `deployment` | The deployment checks that affect an upgrade: the deployment mount, the reserved ports, the artifact storage backup coverage and the pending schema migration. |
+| `features` | The optional features that are disabled and the settings that need an operator decision. |
+| `deployment` | The deployment checks that affect an upgrade: the deployment mount, metrics ports that reuse a listener port, the artifact storage backup coverage and the pending schema migration. |
 | `summary` | The finding counts by severity. |
 
-Every finding has a stable `id`, a `severity` (`info`, `warning` or `error`), a
-`title` and, where an operator action exists, a `hint` naming the exact
-setting. A finding that describes one effective setting also carries its
-`source` (`deployment`, `env`, `override` or `default`), so a saved product
-override is never reported as a deployment value.
+Every finding has a stable `id`, a `severity` (`info`, `warning` or `error`) and a
+`title`. It carries a `hint` naming the setting to change only where an operator
+action exists; a purely informational finding may have none. A finding that
+describes one effective setting also carries its `source` (`deployment`, `env`,
+`override` or `default`), so a saved product override is never reported as a
+deployment value.
 
 The environment section lists presence only. A secret setting such as
 `SECRET_ENCRYPTION_KEY` is listed like any other setting, because an operator

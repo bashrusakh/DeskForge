@@ -342,7 +342,7 @@ func doctorService() *service.Doctor {
 // server.
 // @Tags ADMIN
 // @Summary Read the upgrade and configuration doctor report
-// @Description Administrator-only, read-only report of the running deployment. It lists the build identity, whether each tracked operator environment setting is set (never its value), the optional features that are disabled with the exact environment hint, and the deployment checks that affect an upgrade: the deployment mount, the reserved ports and the artifact storage backup coverage. The report never changes the configuration and never contacts the network.
+// @Description Administrator-only, read-only report of the running deployment. It lists the build identity, whether each tracked operator environment setting is set (never its value), the disabled optional features with a hint naming the environment setting to change only when an operator action exists, and the deployment checks that affect an upgrade: the deployment mount, metrics ports that reuse a listener port and the artifact storage backup coverage. The report never changes the configuration and never contacts the network.
 // @Produce json
 // @Success 200 {object} response.Response{data=service.DoctorReport}
 // @Failure 500 {object} response.Response

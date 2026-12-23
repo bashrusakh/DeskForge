@@ -307,12 +307,14 @@ apimain config-doctor            # human-readable report
 apimain config-doctor --json     # machine-readable report
 ```
 
+The same report and explicit update check are available in the Admin UI at **Server > Upgrade** (`/admin/server/upgrade`). The page never checks for updates on load; it shows the build and schema identity, environment presence (never values) and the findings.
+
 The report covers:
 
 - **Build identity** - the version, commit and channel marker of the running image, and the schema version this build expects next to the version the database records.
 - **Environment presence** - whether each tracked operator setting is set. Only presence is reported: a value is never returned, and no secret value appears in the response, the logs or the command output.
-- **Disabled optional features** - the backup export, the artifact storage mode, the commercial licensing state, the native metrics and STUN endpoints, the browser client, the WebSocket gateway and the administrator two-factor policy, each with the exact environment setting that changes it. A finding that describes one effective setting names where that value came from (`deployment`, `env`, `override` or `default`), so a saved product override is never reported as a deployment value.
-- **Deployment checks** - the read-only deployment mount (without it the backup archive contains neither `.env` nor the Compose files), the reserved ports (a metrics exporter must not reuse the internal policy port `21120` or a native listener port `21114`-`21119`), the artifact storage backup coverage (the archive covers the local `/rdgen-data` volume only, so an S3 bucket, a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT` and the client update payloads stored there must be backed up separately) and a pending schema migration.
+- **Disabled optional features** - the backup export, the artifact storage mode, the commercial licensing state, the native metrics and STUN endpoints, the browser client, the WebSocket gateway and the administrator two-factor policy. A finding carries a `hint` naming the environment setting to change only when an operator action exists; a purely informational finding may have none. A finding that describes one effective setting names where that value came from (`deployment`, `env`, `override` or `default`), so a saved product override is never reported as a deployment value.
+- **Deployment checks** - the read-only deployment mount (without it the backup archive contains neither `.env` nor the Compose files), metrics ports that reuse a listener port (the API HTTP port, HBBS and HBBR with their derived NAT-test and WebSocket ports, or the internal policy port `21120` by default), the artifact storage backup coverage (the archive covers the local `/rdgen-data` volume only, so an S3 bucket, a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT` and the client update payloads stored there must be backed up separately) and a pending schema migration.
 
 `apimain config-doctor` exits 0 when the report was produced without an error-level finding and 1 when it contains one or the configuration could not be read. A warning never fails the command.
 
@@ -1431,7 +1433,7 @@ Set either or both free ports (1..65535); unset/empty disables the respective ex
 | `HBBR_METRICS_PORT` | 21131 |
 
 > [!WARNING]
-> Use free ports. Do not reuse native listener ports (21114-21119) or the internal HBBS-to-API policy port (`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default 21120).
+> Use free ports. Do not reuse a listener port: the API address port, HBBS and HBBR with the NAT-test and WebSocket ports they derive, or the internal HBBS-to-API policy port (`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default 21120).
 
 The bundled Compose files do not publish metrics ports. Add mappings to the service for exporters that must be reached outside the container, e.g. append these mappings alongside existing ports for local host monitoring:
 

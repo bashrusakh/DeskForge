@@ -49,8 +49,9 @@ func NewCommand() *cobra.Command {
 The report is read-only: it never writes a file, never changes the
 configuration and never opens the database. It lists the build identity,
 whether each tracked operator environment setting is set (never its value),
-the optional features that are disabled with the exact environment hint, and
-the deployment checks that affect an upgrade.
+the disabled optional features with a hint naming the environment setting to
+change when an operator action exists, and the deployment checks that affect
+an upgrade.
 
 The command works offline. The update check runs only with --check-update,
 which reads the published release manifest; without it no outbound request is

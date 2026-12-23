@@ -126,36 +126,114 @@ func TestDoctorReportFlagsAnEmptyJWTSigningKey(t *testing.T) {
 	}
 }
 
-// A metrics exporter must not reuse the loopback policy port or a native
-// listener port.
-func TestDoctorReportDetectsReservedPortCollisions(t *testing.T) {
-	for _, port := range []string{"21120", "21116", "21114"} {
-		t.Run(port, func(t *testing.T) {
-			env := map[string]string{"HBBS_METRICS_PORT": port}
-			cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
-			doctor := NewDoctor(doctorTestOptions(t, env, cfg))
-			report := doctor.Report()
-
-			if _, ok := doctorFinding(report, "deployment.metrics_port_collision"); !ok {
-				t.Fatalf("no collision finding for metrics port %s: %+v", port, report.Deployment)
-			}
-		})
+// doctorFindings returns every finding with the given identifier.
+func doctorFindings(report *DoctorReport, id string) []DoctorCheck {
+	var found []DoctorCheck
+	for _, check := range append(append([]DoctorCheck{}, report.Features...), report.Deployment...) {
+		if check.ID == id {
+			found = append(found, check)
+		}
 	}
+	return found
 }
 
-// Two metrics exporters cannot share one port.
-func TestDoctorReportDetectsSharedMetricsPort(t *testing.T) {
-	env := map[string]string{"HBBS_METRICS_PORT": "21130", "HBBR_METRICS_PORT": "21130"}
-	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
-	doctor := NewDoctor(doctorTestOptions(t, env, cfg))
-	report := doctor.Report()
-
-	check, ok := doctorFinding(report, "deployment.metrics_port_collision")
-	if !ok {
-		t.Fatalf("no collision finding: %+v", report.Deployment)
+// A metrics exporter must not reuse a listener port of the deployment or the
+// other exporter's port. The listener set is resolved from the effective
+// configuration, so moving a default port frees it and moving a listener
+// reserves its new port.
+func TestDoctorReportPortCollisions(t *testing.T) {
+	cases := []struct {
+		name         string
+		hbbsMetrics  string
+		hbbrMetrics  string
+		hbbsPort     string
+		hbbrPort     string
+		domain       string
+		apiAddr      string
+		internalPort int
+		want         bool
+		wantTitle    string
+	}{
+		// Default listener ports.
+		{name: "default HBBS ID port", hbbsMetrics: "21116", want: true, wantTitle: "listener"},
+		{name: "default HBBS NAT-test port", hbbsMetrics: "21115", want: true, wantTitle: "listener"},
+		{name: "default HBBS WebSocket port", hbbsMetrics: "21118", want: true, wantTitle: "listener"},
+		{name: "default HBBR relay port", hbbrMetrics: "21117", want: true, wantTitle: "listener"},
+		{name: "default HBBR WebSocket port", hbbrMetrics: "21119", want: true, wantTitle: "listener"},
+		{name: "default API HTTP port", hbbsMetrics: "21114", want: true, wantTitle: "listener"},
+		{name: "default internal policy port", hbbsMetrics: "21120", want: true, wantTitle: "listener"},
+		{name: "unused port", hbbsMetrics: "21130", want: false},
+		// Moved listener ports.
+		{name: "moved HBBS port collides", hbbsPort: "21130", hbbsMetrics: "21130", want: true, wantTitle: "listener"},
+		{name: "moved HBBS port frees the default", hbbsPort: "21130", hbbsMetrics: "21116", want: false},
+		{name: "moved HBBS NAT-test port", hbbsPort: "21130", hbbsMetrics: "21129", want: true, wantTitle: "listener"},
+		{name: "moved HBBS WebSocket port", hbbsPort: "21130", hbbsMetrics: "21132", want: true, wantTitle: "listener"},
+		{name: "moved HBBR port collides", hbbrPort: "21131", hbbrMetrics: "21131", want: true, wantTitle: "listener"},
+		{name: "moved HBBR port frees the default", hbbrPort: "21131", hbbrMetrics: "21117", want: false},
+		{name: "moved HBBR WebSocket port", hbbrPort: "21131", hbbrMetrics: "21133", want: true, wantTitle: "listener"},
+		{name: "moved API HTTP port collides", apiAddr: "127.0.0.1:21140", hbbsMetrics: "21140", want: true, wantTitle: "listener"},
+		{name: "moved API HTTP port frees the default", apiAddr: "127.0.0.1:21140", hbbsMetrics: "21114", want: false},
+		{name: "moved internal policy port collides", internalPort: 21141, hbbsMetrics: "21141", want: true, wantTitle: "listener"},
+		{name: "moved internal policy port frees the default", internalPort: 21141, hbbsMetrics: "21120", want: false},
+		{name: "invalid HBBS port contributes no listener", hbbsPort: "not-a-port", hbbsMetrics: "21116", want: false},
+		{name: "invalid HBBR port contributes no listener", hbbrPort: "not-a-port", hbbrMetrics: "21117", want: false},
+		{name: "standalone HTTPS listens on 443", domain: "desk.example.org", hbbsMetrics: "443", want: true, wantTitle: "listener"},
+		{name: "standalone HTTPS frees gin.api-addr", domain: "desk.example.org", hbbsMetrics: "21114", want: false},
+		// Metrics exporters against each other.
+		{name: "both exporters share a port", hbbsMetrics: "21130", hbbrMetrics: "21130", want: true, wantTitle: "same port"},
+		{name: "invalid equal metrics ports do not collide", hbbsMetrics: "not-a-port", hbbrMetrics: "not-a-port", want: false},
 	}
-	if !strings.Contains(check.Title, "same port") {
-		t.Fatalf("title = %q, want the shared-port explanation", check.Title)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HBBR_PORT", tc.hbbrPort)
+			env := map[string]string{}
+			if tc.hbbsMetrics != "" {
+				env["HBBS_METRICS_PORT"] = tc.hbbsMetrics
+			}
+			if tc.hbbrMetrics != "" {
+				env["HBBR_METRICS_PORT"] = tc.hbbrMetrics
+			}
+			if tc.hbbsPort != "" {
+				env["HBBS_PORT"] = tc.hbbsPort
+			}
+			if tc.domain != "" {
+				env["DESKFORGE_DOMAIN"] = tc.domain
+			}
+			cfg := config.Config{
+				App:   config.App{WebClient: 1, RequireAdminMFA: true},
+				Admin: config.Admin{IdServerPort: 21116, RelayServerPort: 21117},
+				Gin:   config.Gin{ApiAddr: "0.0.0.0:21114"},
+				Jwt:   config.Jwt{Key: "k"},
+			}
+			if tc.apiAddr != "" {
+				cfg.Gin.ApiAddr = tc.apiAddr
+			}
+			options := doctorTestOptions(t, env, cfg)
+			options.RelayPort = config.LocalRelayPort
+			if tc.internalPort != 0 {
+				port := tc.internalPort
+				options.InternalPort = func() (int, error) { return port, nil }
+			}
+			collisions := doctorFindings(NewDoctor(options).Report(), "deployment.metrics_port_collision")
+			if !tc.want {
+				if len(collisions) != 0 {
+					t.Fatalf("unexpected collision findings: %+v", collisions)
+				}
+				return
+			}
+			if len(collisions) == 0 {
+				t.Fatal("no collision finding")
+			}
+			if tc.wantTitle == "" {
+				return
+			}
+			for _, check := range collisions {
+				if strings.Contains(check.Title, tc.wantTitle) {
+					return
+				}
+			}
+			t.Fatalf("no collision title contains %q: %+v", tc.wantTitle, collisions)
+		})
 	}
 }
 
@@ -230,7 +308,7 @@ func TestDoctorReportFlagsAPendingSchemaMigration(t *testing.T) {
 	}
 }
 
-// The disabled optional features report the exact environment hint.
+// The disabled optional features report the environment hint.
 func TestDoctorReportDescribesDisabledFeatures(t *testing.T) {
 	cfg := config.Config{
 		App: config.App{WebClient: 0, RequireAdminMFA: false},
