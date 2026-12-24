@@ -110,27 +110,55 @@ func TestRevokeUserDeviceSessionsBatch(t *testing.T) {
 	}
 }
 
-// ListByUserIds is a legacy catalog surface: only matched registrations are
-// devices, never quarantined or unreconciled rows that retained a legacy
-// user_id.
-func TestListByUserIdsReturnsOnlyCatalogDevices(t *testing.T) {
+// ListByUserIds is a legacy catalog surface: only matched registrations with
+// verified assignments are devices. Quarantined, unreconciled and legacy
+// unverified rows that retained a user_id are not end-user catalog devices.
+func TestListByUserIdsReturnsOnlyVerifiedCatalogDevices(t *testing.T) {
 	db := newPeerSessionTestDB(t)
 	matched := &model.Peer{
 		Id: "matched", UserId: 1,
 		Guid: auditGuidPtr(projectionGuid(0x81)), MatchState: model.PeerMatchStateMatched,
+		AssignmentState: model.PeerAssignmentStateVerified,
 	}
-	quarantined := &model.Peer{Id: "quarantined", UserId: 1, MatchState: model.PeerMatchStateQuarantined}
-	unreconciled := &model.Peer{Id: "unreconciled", UserId: 1}
+	unverified := &model.Peer{
+		Id: "unverified", UserId: 1,
+		Guid: auditGuidPtr(projectionGuid(0x83)), MatchState: model.PeerMatchStateMatched,
+		AssignmentState: model.PeerAssignmentStateUnverified,
+	}
+	quarantined := &model.Peer{
+		Id: "quarantined", UserId: 1, MatchState: model.PeerMatchStateQuarantined,
+		AssignmentState: model.PeerAssignmentStateVerified,
+	}
+	unreconciled := &model.Peer{
+		Id: "unreconciled", UserId: 1, AssignmentState: model.PeerAssignmentStateVerified,
+	}
 	otherOwner := &model.Peer{
 		Id: "other-owner", UserId: 2,
 		Guid: auditGuidPtr(projectionGuid(0x82)), MatchState: model.PeerMatchStateMatched,
+		AssignmentState: model.PeerAssignmentStateVerified,
 	}
-	for _, peer := range []*model.Peer{matched, quarantined, unreconciled, otherOwner} {
+	otherUnverified := &model.Peer{
+		Id: "other-unverified", UserId: 2,
+		Guid: auditGuidPtr(projectionGuid(0x84)), MatchState: model.PeerMatchStateMatched,
+		AssignmentState: model.PeerAssignmentStateUnverified,
+	}
+	for _, peer := range []*model.Peer{matched, unverified, quarantined, unreconciled, otherOwner, otherUnverified} {
 		mustCreatePeer(t, db, peer)
 	}
 	res := AllService.PeerService.ListByUserIds([]uint{1}, 1, 10)
 	if res.Total != 1 || len(res.Peers) != 1 || res.Peers[0].Id != matched.Id {
-		t.Fatalf("ListByUserIds = total %d peers %+v, want only %q", res.Total, res.Peers, matched.Id)
+		t.Fatalf("ListByUserIds(user 1) = total %d peers %+v, want only %q", res.Total, res.Peers, matched.Id)
+	}
+	// A shared/group listing covers every requested user and still excludes
+	// legacy unverified assignments.
+	res = AllService.PeerService.ListByUserIds([]uint{1, 2}, 1, 10)
+	got := make(map[string]bool, len(res.Peers))
+	for _, peer := range res.Peers {
+		got[peer.Id] = true
+	}
+	if res.Total != 2 || len(res.Peers) != 2 || !got[matched.Id] || !got[otherOwner.Id] {
+		t.Fatalf("ListByUserIds(users 1, 2) = total %d peers %+v, want %q and %q",
+			res.Total, res.Peers, matched.Id, otherOwner.Id)
 	}
 }
 
