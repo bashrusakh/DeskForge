@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -69,9 +70,11 @@ type BackupPaths struct {
 }
 
 // artifactStorage returns the effective artifact backend for archive coverage.
+// Directly constructed paths without a resolved type keep the historical local
+// contract.
 func (p BackupPaths) artifactStorage() string {
-	if p.ArtifactStorageType == config.StorageTypeS3 {
-		return config.StorageTypeS3
+	if p.ArtifactStorageType != "" {
+		return p.ArtifactStorageType
 	}
 	return config.StorageTypeLocal
 }
@@ -100,8 +103,12 @@ func resolveBackupPaths(cfg *config.Config, configFile string, getenv func(strin
 		getenv = os.Getenv
 	}
 	artifactRoot := cfg.Storage.EffectiveLocalRoot()
-	if err := config.ValidateLocalArtifactRoot(artifactRoot); err != nil {
-		return BackupPaths{}, fmt.Errorf("backup: %w", err)
+	if requireKeyFile {
+		normalized, err := config.NormalizeLocalArtifactRoot(artifactRoot)
+		if err != nil {
+			return BackupPaths{}, fmt.Errorf("backup: %w", err)
+		}
+		artifactRoot = normalized
 	}
 	artifactStorage := cfg.Storage.EffectiveType()
 	if requireKeyFile && artifactStorage != config.StorageTypeLocal && artifactStorage != config.StorageTypeS3 {
@@ -256,12 +263,6 @@ type restoreDestinationPath struct {
 	path  string
 }
 
-// restoreDestinations lists every path a restore may write.
-func restoreDestinations(paths BackupPaths) []restoreDestinationPath {
-	return append(fixedRestoreDestinations(paths),
-		restoreDestinationPath{"artifacts directory", paths.ArtifactsDir})
-}
-
 // fixedRestoreDestinations lists the destinations constrained to the fixed
 // mounted roots. The local artifact root is configurable and validated on its
 // own instead.
@@ -277,14 +278,20 @@ func fixedRestoreDestinations(paths BackupPaths) []restoreDestinationPath {
 	}
 }
 
-// ValidateRestoreArtifactRoot validates the configurable local artifact root:
-// its path shape and that no existing component is a symlink. Entries are
-// still resolved and checked inside this root per file during the write.
-func ValidateRestoreArtifactRoot(root string) error {
-	if err := config.ValidateLocalArtifactRoot(root); err != nil {
-		return fmt.Errorf("%w: %v", ErrBackupRestoreInvalid, err)
+// restoreArtifactProtectedDestinations lists every non-artifact path the
+// restore can write, including staging under the API data directory and the
+// deployment mount.
+func restoreArtifactProtectedDestinations(paths BackupPaths) []restoreDestinationPath {
+	destinations := fixedRestoreDestinations(paths)
+	if paths.DeploymentDir != "" {
+		destinations = append(destinations, restoreDestinationPath{"deployment directory", paths.DeploymentDir})
 	}
-	return validateRestorePath(root)
+	if paths.APIDataDir != "" {
+		destinations = append(destinations, restoreDestinationPath{
+			"restore staging directory", filepath.Join(paths.APIDataDir, BackupRestoreDirName),
+		})
+	}
+	return destinations
 }
 
 // ValidateRequiredRestoreDestinations fails before the first write when a
@@ -312,21 +319,16 @@ func ValidateRequiredRestoreDestinations(paths BackupPaths, engine string) error
 	return nil
 }
 
-// ValidateRestoreDestinations refuses a restore destination outside the
-// deployment's fixed mounted roots and validates the configurable local
-// artifact root. The deployment environment archived in a backup is untrusted:
-// other destinations must resolve inside a mounted root before anything is
-// written, while the artifact root (from current config or the archived .env
-// only when the current environment leaves it unset) is checked for a safe
-// absolute clean non-root path and symlink-free existing components. The
-// archive itself already holds the server keys and secrets; these checks keep
-// an archived path from redirecting writes outside their owning roots.
+// ValidateRestoreDestinations validates every restore destination in one
+// preflight: required destinations, fixed destinations inside the mounted
+// roots, and the configurable local artifact root. The artifact root comes
+// only from operator-trusted input and must be a clean absolute non-root path
+// without symlink or non-directory components, and must not overlap any other
+// restore destination. The archive already contains the server keys and
+// secrets; these checks keep an archived path from redirecting writes outside
+// its owning root.
 func ValidateRestoreDestinations(paths BackupPaths, roots []string) error {
-	engine := paths.DatabaseEngine
-	if engine == "" {
-		engine = config.TypeSqlite
-	}
-	if err := ValidateRequiredRestoreDestinations(paths, engine); err != nil {
+	if err := validateRestorePreflight(paths); err != nil {
 		return err
 	}
 	cleaned := make([]string, 0, len(roots))
@@ -347,13 +349,90 @@ func ValidateRestoreDestinations(paths BackupPaths, roots []string) error {
 				destination.label, destination.path, strings.Join(cleaned, ", "))
 		}
 	}
-	return ValidateRestoreArtifactRoot(paths.ArtifactsDir)
+	return nil
+}
+
+// validateRestorePreflight checks the required destinations and the artifact
+// root without requiring the caller's mounted-root allowlist.
+func validateRestorePreflight(paths BackupPaths) error {
+	engine := paths.DatabaseEngine
+	if engine == "" {
+		engine = config.TypeSqlite
+	}
+	if err := ValidateRequiredRestoreDestinations(paths, engine); err != nil {
+		return err
+	}
+	return validateRestoreArtifactRoot(paths)
+}
+
+// validateRestoreArtifactRoot validates the configurable local artifact root:
+// path normalization, symlink-free existing components, directory-only
+// existing components, and no overlap with any other restore destination.
+func validateRestoreArtifactRoot(paths BackupPaths) error {
+	root, err := config.NormalizeLocalArtifactRoot(paths.ArtifactsDir)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrBackupRestoreInvalid, err)
+	}
+	if err := validateRestoreArtifactFilesystem(root); err != nil {
+		return err
+	}
+	for _, destination := range restoreArtifactProtectedDestinations(paths) {
+		if destination.path == "" {
+			continue
+		}
+		other := absoluteClean(destination.path)
+		if pathsOverlap(root, other) {
+			return fmt.Errorf("%w: artifacts directory %q overlaps %s %q",
+				ErrBackupRestoreInvalid, root, destination.label, destination.path)
+		}
+	}
+	return nil
+}
+
+// validateRestoreArtifactFilesystem rejects existing symlink or
+// non-directory components of the artifact root path.
+func validateRestoreArtifactFilesystem(root string) error {
+	abs := absoluteClean(root)
+	volume := filepath.VolumeName(abs)
+	current := volume + string(filepath.Separator)
+	for _, part := range strings.Split(strings.TrimPrefix(abs, current), string(filepath.Separator)) {
+		if part == "" {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%w: artifacts directory %q has invalid component %q: %v",
+				ErrBackupRestoreInvalid, root, current, err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%w: destination %q traverses symlink %q", ErrBackupRestoreInvalid, root, current)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%w: artifacts directory %q has non-directory component %q",
+				ErrBackupRestoreInvalid, root, current)
+		}
+	}
+	return nil
+}
+
+// pathWithin reports whether candidate equals or is below root.
+func pathWithin(candidate, root string) bool {
+	return candidate == root || strings.HasPrefix(candidate, root+string(filepath.Separator))
+}
+
+// pathsOverlap reports whether one path contains the other.
+func pathsOverlap(a, b string) bool {
+	return pathWithin(a, b) || pathWithin(b, a)
 }
 
 // pathWithinAny reports whether candidate equals or is below one of roots.
 func pathWithinAny(candidate string, roots []string) bool {
 	for _, root := range roots {
-		if candidate == root || strings.HasPrefix(candidate, root+string(filepath.Separator)) {
+		if pathWithin(candidate, root) {
 			return true
 		}
 	}

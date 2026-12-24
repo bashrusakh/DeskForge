@@ -51,8 +51,9 @@ configuration and databases. Configuration is read, but the API database is
 not opened before the restore writes it. Existing files are copied to a
 safety directory under the API data directory, and deployment files are
 staged there because /deployment is read-only. Archived build artifacts
-restore to the configured local artifact root; an S3 bucket is not part of an
-archive.
+restore to the configured local artifact root; the artifact root comes only
+from the current environment or configuration file (never from the archived
+.env), and an S3 bucket is not part of an archive.
 
 The password is never accepted as an argument: use --password-file or
 --password-stdin. One trailing newline in the password input is ignored.`,
@@ -122,10 +123,12 @@ func Run(opts options) error {
 		// The archive's deployment/.env decides where the restarted server
 		// will look for its keys and databases, so destinations are resolved
 		// only after it is read. The current environment wins; the archived
-		// file fills absence.
+		// file fills absence for those settings. The artifact root is a write
+		// destination and is resolved only from trusted operator input.
 		ResolvePaths: func(archivedEnv map[string]string) (service.BackupPaths, error) {
-			return resolveRestorePaths(&global.Config, opts.configPath, opts.getenv, archivedEnv, roots)
+			return resolveRestorePaths(&global.Config, opts.configPath, opts.getenv, archivedEnv)
 		},
+		RestoreRoots: roots,
 	})
 	if err != nil {
 		return restoreError(err)
@@ -149,7 +152,7 @@ func Run(opts options) error {
 
 // defaultRestoreRoots are the fixed mounted roots a restore may write the
 // non-artifact components to in the deployment image. The configurable local
-// artifact root is validated separately by ValidateRestoreArtifactRoot.
+// artifact root is validated separately by the restore preflight.
 func defaultRestoreRoots() []string {
 	return []string{"/data", "/app/data", "/app/resources/public/upload", "/rdgen-data"}
 }
@@ -157,9 +160,10 @@ func defaultRestoreRoots() []string {
 // resolveRestorePaths resolves destinations and database connection settings
 // from the current environment over the archived deployment .env (which fills
 // absence). The merged view is applied to the configuration fields a restore
-// reads, because environment values outrank the YAML file, and every
-// destination is validated against the fixed mounted roots.
-func resolveRestorePaths(cfg *config.Config, configFile string, getenv func(string) string, archived map[string]string, roots []string) (service.BackupPaths, error) {
+// reads, because environment values outrank the YAML file. The local artifact
+// root is a write destination and may come only from the current environment
+// or current configuration file, never from the archived .env.
+func resolveRestorePaths(cfg *config.Config, configFile string, getenv func(string) string, archived map[string]string) (service.BackupPaths, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
@@ -190,22 +194,17 @@ func resolveRestorePaths(cfg *config.Config, configFile string, getenv func(stri
 	set("RUSTDESK_API_POSTGRESQL_PASSWORD", &cfg.Postgresql.Password)
 	set("RUSTDESK_API_POSTGRESQL_DBNAME", &cfg.Postgresql.Dbname)
 	set("RUSTDESK_API_POSTGRESQL_SSLMODE", &cfg.Postgresql.Sslmode)
-	// Storage settings follow the same precedence as the deployment
-	// environment: the current environment wins and the archived .env fills
-	// variables it does not set, including a custom local artifact root on a
-	// fresh host. The resulting root is shape- and symlink-validated by the
-	// restore path validation before writing.
-	set("RUSTDESK_API_STORAGE_LOCAL_ROOT", &cfg.Storage.Local.Root)
+	// Storage type and bucket may come from the archived .env for
+	// classification; neither is a restore write destination.
 	set("RUSTDESK_API_STORAGE_TYPE", &cfg.Storage.Type)
 	set("RUSTDESK_API_STORAGE_S3_BUCKET", &cfg.Storage.S3.Bucket)
-	paths, err := service.ResolveRestorePaths(cfg, configFile, merged)
-	if err != nil {
-		return service.BackupPaths{}, err
+	// The local artifact root is operator-trusted input only: current
+	// environment or current configuration file. The archived .env is never
+	// applied to it.
+	if value := getenv("RUSTDESK_API_STORAGE_LOCAL_ROOT"); value != "" {
+		cfg.Storage.Local.Root = value
 	}
-	if err := service.ValidateRestoreDestinations(paths, roots); err != nil {
-		return service.BackupPaths{}, err
-	}
-	return paths, nil
+	return service.ResolveRestorePaths(cfg, configFile, merged)
 }
 
 // readPassword reads the optional password from exactly one source. The value

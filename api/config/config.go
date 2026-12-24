@@ -162,36 +162,52 @@ func (s Storage) EffectiveType() string {
 	return StorageTypeLocal
 }
 
-// EffectiveLocalRoot returns the configured local artifact root, or the
-// packaged default when unset.
+// EffectiveLocalRoot returns the configured local artifact root, normalized
+// when valid, or the packaged default when unset.
 func (s Storage) EffectiveLocalRoot() string {
-	if root := strings.TrimSpace(s.Local.Root); root != "" {
-		return root
+	root := strings.TrimSpace(s.Local.Root)
+	if root == "" {
+		return DefaultStorageLocalRoot
 	}
-	return DefaultStorageLocalRoot
+	if clean, err := NormalizeLocalArtifactRoot(root); err == nil {
+		return clean
+	}
+	return root
+}
+
+// NormalizeLocalArtifactRoot validates a local artifact root and returns its
+// clean canonical path. Equivalent forms such as a trailing separator or "."
+// segments normalize to the same path; non-absolute paths, NUL, empty values,
+// parent traversal segments and the filesystem root are rejected.
+func NormalizeLocalArtifactRoot(root string) (string, error) {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return "", errors.New("storage.local.root must not be empty")
+	}
+	if strings.ContainsRune(root, 0) {
+		return "", errors.New("storage.local.root must not contain NUL")
+	}
+	if !filepath.IsAbs(root) {
+		return "", fmt.Errorf("storage.local.root must be an absolute path, got %q", root)
+	}
+	for _, segment := range strings.Split(filepath.ToSlash(root), "/") {
+		if segment == ".." {
+			return "", fmt.Errorf("storage.local.root must not contain parent traversal, got %q", root)
+		}
+	}
+	clean := filepath.Clean(root)
+	if clean == filepath.VolumeName(clean)+string(filepath.Separator) {
+		return "", fmt.Errorf("storage.local.root must not be the filesystem root %q", clean)
+	}
+	return clean, nil
 }
 
 // ValidateLocalArtifactRoot checks the shape of a local artifact root before
-// it is walked or written: an absolute, clean directory path other than the
-// filesystem root. Filesystem symlink checks belong to the walk and restore
-// write paths.
+// it is walked or written. Filesystem symlink checks belong to the walk and
+// restore write paths.
 func ValidateLocalArtifactRoot(root string) error {
-	if root == "" {
-		return errors.New("storage.local.root must not be empty")
-	}
-	if strings.ContainsRune(root, 0) {
-		return errors.New("storage.local.root must not contain NUL")
-	}
-	if !filepath.IsAbs(root) {
-		return fmt.Errorf("storage.local.root must be an absolute path, got %q", root)
-	}
-	if filepath.Clean(root) != root {
-		return fmt.Errorf("storage.local.root must be a clean path without parent references, got %q", root)
-	}
-	if root == filepath.VolumeName(root)+string(filepath.Separator) {
-		return fmt.Errorf("storage.local.root must not be the filesystem root %q", root)
-	}
-	return nil
+	_, err := NormalizeLocalArtifactRoot(root)
+	return err
 }
 
 // ResolveLocal reads only the storage fields that locate the local artifact
@@ -206,6 +222,9 @@ func (s *Storage) ResolveLocal(v *viper.Viper) {
 	}
 	s.Type = strings.ToLower(strings.TrimSpace(v.GetString("storage.type")))
 	s.Local.Root = strings.TrimSpace(v.GetString("storage.local.root"))
+	if clean, err := NormalizeLocalArtifactRoot(s.Local.Root); err == nil {
+		s.Local.Root = clean
+	}
 	s.S3.Bucket = strings.TrimSpace(v.GetString("storage.s3.bucket"))
 }
 
@@ -235,10 +254,11 @@ func (s *Storage) Resolve(v *viper.Viper) error {
 	if v.IsSet("storage.s3.secure") {
 		s.S3.Secure = v.GetBool("storage.s3.secure")
 	}
-	s.Local.Root = s.EffectiveLocalRoot()
-	if err := ValidateLocalArtifactRoot(s.Local.Root); err != nil {
+	root, err := NormalizeLocalArtifactRoot(s.EffectiveLocalRoot())
+	if err != nil {
 		return err
 	}
+	s.Local.Root = root
 
 	typ := s.EffectiveType()
 	switch typ {

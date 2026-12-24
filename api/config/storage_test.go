@@ -134,6 +134,14 @@ func TestStorageResolve(t *testing.T) {
 			wantSecure: true,
 		},
 		{
+			name:       "equivalent local root forms normalize",
+			settings:   map[string]any{"storage.local.root": "/srv//./artifacts/"},
+			wantType:   StorageTypeLocal,
+			wantTTL:    time.Hour,
+			wantRoot:   "/srv/artifacts",
+			wantSecure: true,
+		},
+		{
 			name:     "rejects relative local root",
 			settings: map[string]any{"storage.local.root": "artifacts"},
 			wantErr:  true,
@@ -257,34 +265,44 @@ func TestStorageResolve(t *testing.T) {
 	}
 }
 
-func TestValidateLocalArtifactRoot(t *testing.T) {
+func TestNormalizeLocalArtifactRoot(t *testing.T) {
 	cases := []struct {
 		name      string
 		root      string
+		want      string
 		wantError string
 	}{
-		{"default", DefaultStorageLocalRoot, ""},
-		{"custom", "/srv/artifacts", ""},
-		{"empty", "", "empty"},
-		{"relative", "artifacts", "absolute"},
-		{"filesystem root", "/", "filesystem root"},
-		{"trailing slash", "/srv/artifacts/", "clean"},
-		{"double slash", "/srv//artifacts", "clean"},
-		{"parent reference", "/srv/../artifacts", "clean"},
-		{"dot segment", "/srv/./artifacts", "clean"},
-		{"nul", "/srv/artifacts\x00", "NUL"},
+		{"default", DefaultStorageLocalRoot, DefaultStorageLocalRoot, ""},
+		{"custom", "/srv/artifacts", "/srv/artifacts", ""},
+		{"trailing slash", "/srv/artifacts/", "/srv/artifacts", ""},
+		{"double slash", "/srv//artifacts", "/srv/artifacts", ""},
+		{"dot segment", "/srv/./artifacts", "/srv/artifacts", ""},
+		{"empty", "", "", "empty"},
+		{"relative", "artifacts", "", "absolute"},
+		{"filesystem root", "/", "", "filesystem root"},
+		{"parent reference", "/srv/../artifacts", "", "parent traversal"},
+		{"nul", "/srv/artifacts\x00", "", "NUL"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateLocalArtifactRoot(tc.root)
+			got, err := NormalizeLocalArtifactRoot(tc.root)
 			if tc.wantError == "" {
 				if err != nil {
+					t.Fatalf("NormalizeLocalArtifactRoot(%q) = %v", tc.root, err)
+				}
+				if got != tc.want {
+					t.Fatalf("NormalizeLocalArtifactRoot(%q) = %q, want %q", tc.root, got, tc.want)
+				}
+				if err := ValidateLocalArtifactRoot(tc.root); err != nil {
 					t.Fatalf("ValidateLocalArtifactRoot(%q) = %v", tc.root, err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
-				t.Fatalf("ValidateLocalArtifactRoot(%q) = %v, want error containing %q", tc.root, err, tc.wantError)
+				t.Fatalf("NormalizeLocalArtifactRoot(%q) = %q, %v; want error containing %q", tc.root, got, err, tc.wantError)
+			}
+			if err := ValidateLocalArtifactRoot(tc.root); err == nil {
+				t.Fatalf("ValidateLocalArtifactRoot(%q) accepted an invalid root", tc.root)
 			}
 		})
 	}

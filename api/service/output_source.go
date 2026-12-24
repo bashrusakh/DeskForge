@@ -62,7 +62,7 @@ var ArtifactStoreFor = func() (artifactstore.Store, error) {
 // Callers use it to decide whether canonical output must be promoted into the
 // store; a local store already shares the output directory.
 var ArtifactStoreIsRemote = func() bool {
-	return global.Config.Storage.Type == config.StorageTypeS3
+	return global.Config.Storage.EffectiveType() == config.StorageTypeS3
 }
 
 // ErrPublishedOutputUnavailable marks a build whose output is neither
@@ -85,11 +85,10 @@ func publishedOutputMarkerKey(buildID uint) string {
 	return artifactStatePrefix(buildID) + "/published.json"
 }
 
-// artifactStore builds the backend selected by cfg. An unresolved
-// configuration has no authoritative root, so it keeps the store beside the
-// effective output root already owned by BuildOutputDir.
+// artifactStore builds the backend selected by cfg.
 func artifactStore(ctx context.Context, cfg config.Storage) (artifactstore.Store, error) {
-	if cfg.Type == config.StorageTypeS3 {
+	switch storageType := cfg.EffectiveType(); storageType {
+	case config.StorageTypeS3:
 		return s3ArtifactStore(ctx, artifactstore.S3Config{
 			Endpoint:       cfg.S3.Endpoint,
 			Region:         cfg.S3.Region,
@@ -101,19 +100,22 @@ func artifactStore(ctx context.Context, cfg config.Storage) (artifactstore.Store
 			PathStyle:      cfg.S3.PathStyle,
 			PublicEndpoint: cfg.S3.PublicEndpoint,
 		})
-	}
-	if cfg.Type != "" && cfg.Type != config.StorageTypeLocal {
-		return nil, fmt.Errorf("artifact storage type %q is not supported", cfg.Type)
-	}
-	root := strings.TrimSpace(cfg.Local.Root)
-	switch {
-	case root != "":
-	case cfg.Type == config.StorageTypeLocal:
-		root = config.DefaultStorageLocalRoot
+	case config.StorageTypeLocal:
+		return localArtifactStore(artifactStoreLocalRoot(cfg))
 	default:
-		root = unresolvedArtifactStoreRoot()
+		return nil, fmt.Errorf("artifact storage type %q is not supported", storageType)
 	}
-	return localArtifactStore(root)
+}
+
+// artifactStoreLocalRoot returns the configured local artifact root. An
+// entirely unresolved storage configuration (no type, bucket or local root)
+// keeps the store beside the effective BuildOutputDir owner, preserving the
+// package seam used when only the build output path is substituted.
+func artifactStoreLocalRoot(cfg config.Storage) string {
+	if strings.TrimSpace(cfg.Local.Root) == "" && strings.TrimSpace(cfg.Type) == "" && strings.TrimSpace(cfg.S3.Bucket) == "" {
+		return buildOutputRoot()
+	}
+	return cfg.EffectiveLocalRoot()
 }
 
 // localArtifactStoreCache keeps the resolved local backend. Configuration is
@@ -141,10 +143,10 @@ func localArtifactStore(root string) (artifactstore.Store, error) {
 	return store, nil
 }
 
-// unresolvedArtifactStoreRoot inverts the effective BuildOutputDir to the root
-// that contains output/<id>. BuildOutputDir is the single path owner, so the
-// fallback follows whatever effective output root it reports.
-func unresolvedArtifactStoreRoot() string {
+// buildOutputRoot inverts the effective BuildOutputDir to the root that
+// contains output/<id>. BuildOutputDir is the single path owner, so the
+// comparison follows whatever effective output root it reports.
+func buildOutputRoot() string {
 	dir := filepath.Dir(BuildOutputDir(0))
 	if filepath.Base(dir) == "output" {
 		return filepath.Dir(dir)
@@ -156,21 +158,11 @@ func unresolvedArtifactStoreRoot() string {
 // is the directory that owns BuildOutputDir. Promotion into the store is
 // skippable only then; any other local root still needs the canonical copy.
 func artifactStoreSharesOutputRoot() bool {
-	root := strings.TrimSpace(global.Config.Storage.Local.Root)
-	if root == "" {
-		if global.Config.Storage.Type == config.StorageTypeLocal {
-			root = config.DefaultStorageLocalRoot
-		} else {
-			root = unresolvedArtifactStoreRoot()
-		}
-	}
-	rootAbs, err := filepath.Abs(root)
+	rootAbs, err := filepath.Abs(artifactStoreLocalRoot(global.Config.Storage))
 	if err != nil {
 		return false
 	}
-	// unresolvedArtifactStoreRoot inverts the same BuildOutputDir owner to
-	// the storage root, rather than its output/<id> directory.
-	outputRoot, err := filepath.Abs(unresolvedArtifactStoreRoot())
+	outputRoot, err := filepath.Abs(buildOutputRoot())
 	if err != nil {
 		return false
 	}

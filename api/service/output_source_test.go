@@ -725,6 +725,45 @@ func TestArtifactStoreSharesOutputRoot(t *testing.T) {
 	}
 }
 
+func TestBucketOnlyStorageIsS3AcrossStorageOwners(t *testing.T) {
+	previousConfig := global.Config
+	t.Cleanup(func() { global.Config = previousConfig })
+	global.Config.Storage = config.Storage{S3: config.StorageS3{Bucket: "artifacts"}}
+
+	if !ArtifactStoreIsRemote() {
+		t.Fatal("bucket-only storage was not reported as remote")
+	}
+	if got, want := BuildOutputDir(3), filepath.Join(config.DefaultStorageLocalRoot, "output", "3"); got != want {
+		t.Fatalf("BuildOutputDir(3) = %q, want %q", got, want)
+	}
+	if !artifactStoreSharesOutputRoot() {
+		t.Fatal("bucket-only scratch root did not match the build output root")
+	}
+
+	previousConstructor := newS3ArtifactStore
+	t.Cleanup(func() { newS3ArtifactStore = previousConstructor })
+	resetS3ArtifactStoreCache := func() {
+		s3ArtifactStoreCache.Lock()
+		s3ArtifactStoreCache.config = artifactstore.S3Config{}
+		s3ArtifactStoreCache.store = nil
+		s3ArtifactStoreCache.set = false
+		s3ArtifactStoreCache.Unlock()
+	}
+	resetS3ArtifactStoreCache()
+	t.Cleanup(resetS3ArtifactStoreCache)
+	called := false
+	newS3ArtifactStore = func(context.Context, artifactstore.S3Config) (artifactstore.Store, error) {
+		called = true
+		return nil, nil
+	}
+	if _, err := artifactStore(context.Background(), global.Config.Storage); err != nil {
+		t.Fatalf("artifactStore: %v", err)
+	}
+	if !called {
+		t.Fatal("bucket-only storage did not select the S3 artifact store")
+	}
+}
+
 func TestS3ArtifactStoreDoesNotSerializeConstruction(t *testing.T) {
 	previousConstructor := newS3ArtifactStore
 	t.Cleanup(func() { newS3ArtifactStore = previousConstructor })

@@ -63,7 +63,7 @@ func TestLoadForRestoreEnvironmentOnlyDatabaseSettings(t *testing.T) {
 // The offline restore and backup loaders must derive the local artifact
 // location from the current configuration without failing on malformed
 // unrelated S3 settings, and must keep an unset root distinguishable from the
-// default so an archived .env can supply it.
+// default until the effective path is resolved.
 func TestOfflineStorageLoadersDeriveLocalRootWithoutS3Validation(t *testing.T) {
 	loaders := []struct {
 		name string
@@ -74,7 +74,7 @@ func TestOfflineStorageLoadersDeriveLocalRootWithoutS3Validation(t *testing.T) {
 	}
 	for _, loader := range loaders {
 		t.Run(loader.name, func(t *testing.T) {
-			t.Setenv("RUSTDESK_API_STORAGE_LOCAL_ROOT", "/srv/custom-artifacts")
+			t.Setenv("RUSTDESK_API_STORAGE_LOCAL_ROOT", "/srv/custom-artifacts/")
 			t.Setenv("RUSTDESK_API_STORAGE_TYPE", "s3")
 			t.Setenv("RUSTDESK_API_STORAGE_S3_BUCKET", "artifacts")
 			// Invalid endpoint and prefix would fail full Resolve.
@@ -83,6 +83,9 @@ func TestOfflineStorageLoadersDeriveLocalRootWithoutS3Validation(t *testing.T) {
 			var cfg Config
 			if _, err := loader.load(&cfg, filepath.Join(t.TempDir(), "missing.yaml")); err != nil {
 				t.Fatalf("loader failed on an unrelated malformed S3 setting: %v", err)
+			}
+			if cfg.Storage.Local.Root != "/srv/custom-artifacts" {
+				t.Fatalf("stored local root = %q, want normalized path", cfg.Storage.Local.Root)
 			}
 			if cfg.Storage.EffectiveLocalRoot() != "/srv/custom-artifacts" {
 				t.Fatalf("local root = %q", cfg.Storage.EffectiveLocalRoot())

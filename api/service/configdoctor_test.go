@@ -298,7 +298,7 @@ func TestDoctorReportArtifactStorageBackupCoverage(t *testing.T) {
 	cfg := config.Config{
 		App:     config.App{WebClient: 1, RequireAdminMFA: true},
 		Jwt:     config.Jwt{Key: "k"},
-		Storage: config.Storage{Type: config.StorageTypeS3},
+		Storage: config.Storage{S3: config.StorageS3{Bucket: "artifacts"}},
 	}
 	s3Report := NewDoctor(doctorTestOptions(t, nil, cfg)).Report()
 	s3, ok := doctorFinding(s3Report, "storage.s3")

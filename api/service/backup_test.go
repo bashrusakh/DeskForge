@@ -496,6 +496,7 @@ func TestResolveBackupAndRestorePathsStorage(t *testing.T) {
 	}{
 		{"default local root", config.Storage{}, false, config.DefaultStorageLocalRoot, config.StorageTypeLocal, ""},
 		{"custom local root", config.Storage{Type: config.StorageTypeLocal, Local: config.StorageLocal{Root: "/srv/artifacts"}}, false, "/srv/artifacts", config.StorageTypeLocal, ""},
+		{"equivalent local root normalizes", config.Storage{Type: config.StorageTypeLocal, Local: config.StorageLocal{Root: "/srv//./artifacts/"}}, false, "/srv/artifacts", config.StorageTypeLocal, ""},
 		{"bucket selects s3", config.Storage{S3: config.StorageS3{Bucket: "artifacts"}}, false, config.DefaultStorageLocalRoot, config.StorageTypeS3, ""},
 		{"relative root rejected", config.Storage{Type: config.StorageTypeLocal, Local: config.StorageLocal{Root: "artifacts"}}, false, "", "", "absolute"},
 		{"unknown backup type rejected", config.Storage{Type: "ftp"}, false, "", "", "storage.type"},
@@ -531,8 +532,9 @@ func TestResolveBackupAndRestorePathsStorage(t *testing.T) {
 }
 
 // TestValidateRestoreDestinationsArtifactRootSafety covers the configurable
-// local artifact root: a custom path is allowed on its own, while relative,
-// root, parent-traversal and symlink roots are refused before any write.
+// local artifact root: normalized custom paths are allowed on their own, while
+// unsafe paths, symlinks, non-directories and overlaps with any other
+// destination are refused before any write.
 func TestValidateRestoreDestinationsArtifactRootSafety(t *testing.T) {
 	base := t.TempDir()
 	newPaths := func(artifacts string) BackupPaths {
@@ -545,6 +547,7 @@ func TestValidateRestoreDestinationsArtifactRootSafety(t *testing.T) {
 			PrivateKeyFile: filepath.Join(base, "native-data", "id_ed25519"),
 			UploadsDir:     filepath.Join(base, "uploads"),
 			ArtifactsDir:   artifacts,
+			DeploymentDir:  filepath.Join(base, "deployment"),
 			DatabaseEngine: config.TypeSqlite,
 		}
 	}
@@ -552,9 +555,25 @@ func TestValidateRestoreDestinationsArtifactRootSafety(t *testing.T) {
 	if err := ValidateRestoreDestinations(newPaths(customOutside), []string{base}); err != nil {
 		t.Fatalf("custom artifact root outside fixed roots: %v", err)
 	}
+	for _, equivalent := range []string{
+		customOutside + "/",
+		filepath.Dir(customOutside) + "//./" + filepath.Base(customOutside),
+	} {
+		if err := ValidateRestoreDestinations(newPaths(equivalent), []string{base}); err != nil {
+			t.Fatalf("equivalent artifact root %q: %v", equivalent, err)
+		}
+	}
 
 	linkRoot := filepath.Join(base, "linked-artifacts")
 	if err := os.Symlink(t.TempDir(), linkRoot); err != nil {
+		t.Fatal(err)
+	}
+	rootFile := filepath.Join(base, "artifact-file")
+	if err := os.WriteFile(rootFile, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blockerFile := filepath.Join(base, "blocker")
+	if err := os.WriteFile(blockerFile, []byte("blocker"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	parentTraversal := base + "/../outside-artifacts"
@@ -565,8 +584,18 @@ func TestValidateRestoreDestinationsArtifactRootSafety(t *testing.T) {
 	}{
 		{"relative root", "relative/artifacts", "absolute"},
 		{"filesystem root", "/", "filesystem root"},
-		{"parent traversal root", parentTraversal, "clean path"},
+		{"parent traversal root", parentTraversal, "parent traversal"},
 		{"symlink root", linkRoot, "symlink"},
+		{"regular file root", rootFile, "non-directory"},
+		{"non-directory ancestor", filepath.Join(blockerFile, "artifacts"), "non-directory"},
+		{"equal API data directory", filepath.Join(base, "api-data"), "overlaps"},
+		{"inside API data directory", filepath.Join(base, "api-data", "artifacts"), "overlaps"},
+		{"equal native data directory", filepath.Join(base, "native-data"), "overlaps"},
+		{"inside native data directory", filepath.Join(base, "native-data", "artifacts"), "overlaps"},
+		{"inside uploads directory", filepath.Join(base, "uploads", "artifacts"), "overlaps"},
+		{"inside restore staging directory", filepath.Join(base, "api-data", BackupRestoreDirName, "artifacts"), "overlaps"},
+		{"inside deployment directory", filepath.Join(base, "deployment", "artifacts"), "overlaps"},
+		{"ancestor of all data directories", base, "overlaps"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -575,6 +604,21 @@ func TestValidateRestoreDestinationsArtifactRootSafety(t *testing.T) {
 				t.Fatalf("error = %v, want containing %q", err, tc.wantError)
 			}
 		})
+	}
+
+	appPaths := newPaths("/app/data/artifacts")
+	appPaths.APIDataDir = "/app/data"
+	appPaths.APIDBPath = "/app/data/rustdeskapi.db"
+	if err := ValidateRestoreDestinations(appPaths, []string{base}); err == nil || !strings.Contains(err.Error(), "overlaps") {
+		t.Fatalf("artifact root inside /app/data error = %v", err)
+	}
+	dataPaths := newPaths("/data/artifacts")
+	dataPaths.NativeDataDir = "/data"
+	dataPaths.NativeDBPath = "/data/db_v2.sqlite3"
+	dataPaths.PublicKeyFile = "/data/id_ed25519.pub"
+	dataPaths.PrivateKeyFile = "/data/id_ed25519"
+	if err := ValidateRestoreDestinations(dataPaths, []string{base}); err == nil || !strings.Contains(err.Error(), "overlaps") {
+		t.Fatalf("artifact root inside /data error = %v", err)
 	}
 	if _, err := restoreDestination(base, "../escape.txt"); !errors.Is(err, ErrBackupRestoreInvalid) {
 		t.Fatalf("restoreDestination escape error = %v", err)

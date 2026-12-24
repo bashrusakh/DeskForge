@@ -942,10 +942,13 @@ existing path, never prints secret values, and uses the same coverage limits
 is the offline restore command. Run it while the services are stopped; the
 password is accepted only from a file or stdin. It validates the archive,
 keeps safety copies under `data/api/restore/safety-<stamp>/` and overlays
-files. Archived build artifacts restore to the configured local artifact root
-(resolved from the current environment or the archived deployment `.env` when
-the current environment leaves it unset, and validated as an absolute, clean,
-non-root directory without symlink components). See
+files. Archived build artifacts restore to the operator-configured local
+artifact root (`RUSTDESK_API_STORAGE_LOCAL_ROOT` / `storage.local.root`), which
+must come from the current environment or configuration file, never from the
+archived `.env`; equivalent root forms are normalized and the root is validated
+as an absolute non-root path without parent traversal, symlink or
+non-directory components and without overlap with any other restore
+destination. See
 [Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore)
 for the full procedure, compatibility rules and external-database semantics.
 

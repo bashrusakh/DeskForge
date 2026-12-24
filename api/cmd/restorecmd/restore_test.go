@@ -24,6 +24,13 @@ import (
 
 const restoreTestPassword = "correct horse battery staple"
 
+func clearStorageEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("RUSTDESK_API_STORAGE_LOCAL_ROOT", "")
+	t.Setenv("RUSTDESK_API_STORAGE_TYPE", "")
+	t.Setenv("RUSTDESK_API_STORAGE_S3_BUCKET", "")
+}
+
 // backupTestPublicKey is canonical base64 for a 32-byte Ed25519 public key.
 const backupTestPublicKey = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM="
 
@@ -851,13 +858,38 @@ func TestRestoreRejectsArchivePathOutsideMountedRoots(t *testing.T) {
 	}
 }
 
-// TestRestoreCustomLocalArtifactRootFromArchivedEnv covers the fresh-host
-// flow: the archived deployment .env supplies a custom local artifact root and
-// the archived build artifacts restore to that configured path.
-func TestRestoreCustomLocalArtifactRootFromArchivedEnv(t *testing.T) {
-	t.Setenv("RUSTDESK_API_STORAGE_LOCAL_ROOT", "")
-	t.Setenv("RUSTDESK_API_STORAGE_TYPE", "")
-	t.Setenv("RUSTDESK_API_STORAGE_S3_BUCKET", "")
+// TestRestoreRejectsArchivedArtifactRootWithoutOperatorInput covers the trust
+// boundary: the archived deployment .env cannot choose the local artifact
+// write destination. The restore fails before any write and tells the operator
+// how to pass the root explicitly.
+func TestRestoreRejectsArchivedArtifactRootWithoutOperatorInput(t *testing.T) {
+	clearStorageEnv(t)
+	archivedRoot := filepath.Join(t.TempDir(), "archived-artifacts")
+	env := newRestoreTestEnvVariant(t, restoreTestVariant{
+		artifactsRoot:       archivedRoot,
+		artifacts:           map[string]string{"output/9/client.zip": "custom-bytes"},
+		artifactStorageType: config.StorageTypeLocal,
+		deploymentEnv: func(root string, paths service.BackupPaths) string {
+			return "RUSTDESK_API_STORAGE_LOCAL_ROOT=" + archivedRoot + "\n"
+		},
+	})
+	_, err := env.run(options{})
+	if err == nil || !strings.Contains(err.Error(), archivedRoot) || !strings.Contains(err.Error(), "RUSTDESK_API_STORAGE_LOCAL_ROOT") {
+		t.Fatalf("error = %v, want the archived root and the explicit operator-root hint", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(archivedRoot, "output", "9", "client.zip")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("restore wrote to the archived-only artifact root: %v", statErr)
+	}
+	if _, statErr := os.Stat(env.paths.PrivateKeyFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("restore wrote files despite rejecting the archived artifact root: %v", statErr)
+	}
+}
+
+// TestRestoreCustomLocalArtifactRootFromOperatorEnv covers a fresh host where
+// the operator supplies the archived custom root explicitly in the current
+// environment; equivalent root forms normalize to the same destination.
+func TestRestoreCustomLocalArtifactRootFromOperatorEnv(t *testing.T) {
+	clearStorageEnv(t)
 	customRoot := filepath.Join(t.TempDir(), "archived-artifacts")
 	env := newRestoreTestEnvVariant(t, restoreTestVariant{
 		artifactsRoot:       customRoot,
@@ -867,21 +899,23 @@ func TestRestoreCustomLocalArtifactRootFromArchivedEnv(t *testing.T) {
 			return "RUSTDESK_API_STORAGE_LOCAL_ROOT=" + customRoot + "\n"
 		},
 	})
-	if _, err := env.run(options{}); err != nil {
-		t.Fatalf("restore: %v", err)
+	if _, err := env.run(options{getenv: func(key string) string {
+		if key == "RUSTDESK_API_STORAGE_LOCAL_ROOT" {
+			return customRoot + "/"
+		}
+		return ""
+	}}); err != nil {
+		t.Fatalf("restore with explicit operator root: %v", err)
 	}
-	got, err := os.ReadFile(filepath.Join(customRoot, "output", "9", "client.zip"))
-	if err != nil || string(got) != "custom-bytes" {
-		t.Fatalf("restored artifact at archived root = %q (%v)", got, err)
+	if got, err := os.ReadFile(filepath.Join(customRoot, "output", "9", "client.zip")); err != nil || string(got) != "custom-bytes" {
+		t.Fatalf("restored artifact at explicit root = %q (%v)", got, err)
 	}
 }
 
 // TestRestoreCustomLocalArtifactRootFromConfig covers a custom artifact root
-// configured in the API YAML file rather than the environment or archived .env.
+// configured in the API YAML file rather than the environment.
 func TestRestoreCustomLocalArtifactRootFromConfig(t *testing.T) {
-	t.Setenv("RUSTDESK_API_STORAGE_LOCAL_ROOT", "")
-	t.Setenv("RUSTDESK_API_STORAGE_TYPE", "")
-	t.Setenv("RUSTDESK_API_STORAGE_S3_BUCKET", "")
+	clearStorageEnv(t)
 	customRoot := filepath.Join(t.TempDir(), "configured-artifacts")
 	env := newRestoreTestEnvVariant(t, restoreTestVariant{
 		artifactsRoot:       customRoot,
@@ -904,13 +938,11 @@ func TestRestoreCustomLocalArtifactRootFromConfig(t *testing.T) {
 	}
 }
 
-// TestRestoreCurrentEnvironmentWinsOverArchivedArtifactRoot pins the storage
-// root precedence: the current environment wins over the archived deployment
-// .env, which only fills variables the current environment leaves unset.
-func TestRestoreCurrentEnvironmentWinsOverArchivedArtifactRoot(t *testing.T) {
-	t.Setenv("RUSTDESK_API_STORAGE_LOCAL_ROOT", "")
-	t.Setenv("RUSTDESK_API_STORAGE_TYPE", "")
-	t.Setenv("RUSTDESK_API_STORAGE_S3_BUCKET", "")
+// TestRestoreRejectsArchivedArtifactRootConflict pins the precedence when the
+// operator supplies a root that differs from the archived .env root: the
+// restore refuses before writing instead of silently redirecting the archive.
+func TestRestoreRejectsArchivedArtifactRootConflict(t *testing.T) {
+	clearStorageEnv(t)
 	archivedRoot := filepath.Join(t.TempDir(), "archived-artifacts")
 	currentRoot := filepath.Join(t.TempDir(), "current-artifacts")
 	env := newRestoreTestEnvVariant(t, restoreTestVariant{
@@ -920,29 +952,31 @@ func TestRestoreCurrentEnvironmentWinsOverArchivedArtifactRoot(t *testing.T) {
 			return "RUSTDESK_API_STORAGE_LOCAL_ROOT=" + archivedRoot + "\n"
 		},
 	})
-	if _, err := env.run(options{getenv: func(key string) string {
+	_, err := env.run(options{getenv: func(key string) string {
 		if key == "RUSTDESK_API_STORAGE_LOCAL_ROOT" {
 			return currentRoot
 		}
 		return ""
-	}}); err != nil {
-		t.Fatalf("restore: %v", err)
+	}})
+	if err == nil || !strings.Contains(err.Error(), archivedRoot) || !strings.Contains(err.Error(), currentRoot) {
+		t.Fatalf("error = %v, want archived and effective root", err)
 	}
-	if got, err := os.ReadFile(filepath.Join(currentRoot, "output", "9", "client.zip")); err != nil || string(got) != "custom-bytes" {
-		t.Fatalf("restored artifact at current root = %q (%v)", got, err)
+	for _, root := range []string{archivedRoot, currentRoot} {
+		if _, statErr := os.Stat(filepath.Join(root, "output", "9", "client.zip")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("conflicting artifact roots wrote %q: %v", root, statErr)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(archivedRoot, "output", "9", "client.zip")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("archived artifact root was used despite the current environment: %v", err)
+	if _, statErr := os.Stat(env.paths.PrivateKeyFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("restore wrote files despite the root conflict: %v", statErr)
 	}
 }
 
 // TestRestoreRejectsUnsafeArtifactRoot verifies root validation before any
 // write: relative paths, the filesystem root, parent references and symlink
-// roots are refused, and no archive destination is written.
+// roots are refused when explicitly supplied by the operator, and no archive
+// destination is written.
 func TestRestoreRejectsUnsafeArtifactRoot(t *testing.T) {
-	t.Setenv("RUSTDESK_API_STORAGE_LOCAL_ROOT", "")
-	t.Setenv("RUSTDESK_API_STORAGE_TYPE", "")
-	t.Setenv("RUSTDESK_API_STORAGE_S3_BUCKET", "")
+	clearStorageEnv(t)
 	cases := []struct {
 		name      string
 		root      func(root string) string
@@ -950,19 +984,20 @@ func TestRestoreRejectsUnsafeArtifactRoot(t *testing.T) {
 	}{
 		{"relative", func(string) string { return "relative/artifacts" }, "absolute"},
 		{"filesystem root", func(string) string { return "/" }, "filesystem root"},
-		{"parent traversal", func(root string) string { return root + "/../escape-artifacts" }, "clean path"},
+		{"parent traversal", func(root string) string { return root + "/../escape-artifacts" }, "parent traversal"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var badRoot string
 			env := newRestoreTestEnvVariant(t, restoreTestVariant{
 				artifacts: map[string]string{"output/1/client.zip": "artifact"},
-				deploymentEnv: func(root string, paths service.BackupPaths) string {
-					badRoot = tc.root(root)
-					return "RUSTDESK_API_STORAGE_LOCAL_ROOT=" + badRoot + "\n"
-				},
 			})
-			_, err := env.run(options{})
+			badRoot := tc.root(env.root)
+			_, err := env.run(options{getenv: func(key string) string {
+				if key == "RUSTDESK_API_STORAGE_LOCAL_ROOT" {
+					return badRoot
+				}
+				return ""
+			}})
 			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 				t.Fatalf("error = %v, want containing %q", err, tc.wantError)
 			}
@@ -979,18 +1014,19 @@ func TestRestoreRejectsUnsafeArtifactRoot(t *testing.T) {
 
 	t.Run("symlink root", func(t *testing.T) {
 		target := t.TempDir()
-		var linkRoot string
 		env := newRestoreTestEnvVariant(t, restoreTestVariant{
 			artifacts: map[string]string{"output/1/client.zip": "artifact"},
-			deploymentEnv: func(root string, paths service.BackupPaths) string {
-				linkRoot = filepath.Join(root, "linked-artifacts")
-				if err := os.Symlink(target, linkRoot); err != nil {
-					t.Fatal(err)
-				}
-				return "RUSTDESK_API_STORAGE_LOCAL_ROOT=" + linkRoot + "\n"
-			},
 		})
-		_, err := env.run(options{})
+		linkRoot := filepath.Join(env.root, "linked-artifacts")
+		if err := os.Symlink(target, linkRoot); err != nil {
+			t.Fatal(err)
+		}
+		_, err := env.run(options{getenv: func(key string) string {
+			if key == "RUSTDESK_API_STORAGE_LOCAL_ROOT" {
+				return linkRoot
+			}
+			return ""
+		}})
 		if err == nil || !strings.Contains(err.Error(), "symlink") {
 			t.Fatalf("error = %v, want a symlink rejection", err)
 		}
@@ -1000,18 +1036,115 @@ func TestRestoreRejectsUnsafeArtifactRoot(t *testing.T) {
 	})
 }
 
+// TestRestoreRejectsArtifactRootOverlapAndNonDirectory verifies the restore
+// command rejects an operator-supplied artifact root that overlaps another
+// restore destination or is not a directory before writing anything.
+func TestRestoreRejectsArtifactRootOverlapAndNonDirectory(t *testing.T) {
+	clearStorageEnv(t)
+	cases := []struct {
+		name      string
+		prepare   func(t *testing.T, env *restoreTestEnv) string
+		wantError string
+	}{
+		{
+			name: "equal API data directory",
+			prepare: func(_ *testing.T, env *restoreTestEnv) string {
+				return env.paths.APIDataDir
+			},
+			wantError: "overlaps",
+		},
+		{
+			name: "inside API data directory",
+			prepare: func(_ *testing.T, env *restoreTestEnv) string {
+				return filepath.Join(env.paths.APIDataDir, "artifacts")
+			},
+			wantError: "overlaps",
+		},
+		{
+			name: "equal native data directory",
+			prepare: func(_ *testing.T, env *restoreTestEnv) string {
+				return env.paths.NativeDataDir
+			},
+			wantError: "overlaps",
+		},
+		{
+			name: "inside restore staging directory",
+			prepare: func(_ *testing.T, env *restoreTestEnv) string {
+				return filepath.Join(env.paths.APIDataDir, service.BackupRestoreDirName, "artifacts")
+			},
+			wantError: "overlaps",
+		},
+		{
+			name: "ancestor of data directories",
+			prepare: func(_ *testing.T, env *restoreTestEnv) string {
+				return env.root
+			},
+			wantError: "overlaps",
+		},
+		{
+			name: "regular file root",
+			prepare: func(t *testing.T, env *restoreTestEnv) string {
+				blocker := filepath.Join(env.root, "blocker")
+				if err := os.WriteFile(blocker, []byte("blocker"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return blocker
+			},
+			wantError: "non-directory",
+		},
+		{
+			name: "non-directory ancestor",
+			prepare: func(t *testing.T, env *restoreTestEnv) string {
+				blocker := filepath.Join(env.root, "blocker")
+				if err := os.WriteFile(blocker, []byte("blocker"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return filepath.Join(blocker, "artifacts")
+			},
+			wantError: "non-directory",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newRestoreTestEnvVariant(t, restoreTestVariant{
+				artifacts: map[string]string{"output/1/client.zip": "artifact"},
+			})
+			badRoot := tc.prepare(t, env)
+			_, err := env.run(options{getenv: func(key string) string {
+				if key == "RUSTDESK_API_STORAGE_LOCAL_ROOT" {
+					return badRoot
+				}
+				return ""
+			}})
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("error = %v, want containing %q", err, tc.wantError)
+			}
+			if _, statErr := os.Stat(env.paths.PrivateKeyFile); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("restore wrote a key despite an invalid artifact root: %v", statErr)
+			}
+			if _, statErr := os.Stat(filepath.Join(badRoot, "output", "1", "client.zip")); statErr == nil {
+				t.Fatalf("restore wrote into the invalid artifact root: %v", statErr)
+			}
+		})
+	}
+}
+
 // TestRestoreLegacyArchiveWithoutArtifactStorageFields keeps archives made
 // before artifact storage became explicit restorable and rejects an unknown
 // artifact storage token.
 func TestRestoreLegacyArchiveWithoutArtifactStorageFields(t *testing.T) {
-	t.Setenv("RUSTDESK_API_STORAGE_LOCAL_ROOT", "")
+	clearStorageEnv(t)
 	env := newRestoreTestEnvVariant(t, restoreTestVariant{
 		artifacts:           map[string]string{"output/4/app.exe": "artifact-bytes"},
 		artifactStorageType: config.StorageTypeLocal,
-		deploymentEnv: func(root string, paths service.BackupPaths) string {
-			return "RUSTDESK_API_STORAGE_LOCAL_ROOT=" + filepath.Join(root, "rdgen-data") + "\n"
-		},
 	})
+	operatorRoot := filepath.Join(env.root, "rdgen-data")
+	opts := options{getenv: func(key string) string {
+		if key == "RUSTDESK_API_STORAGE_LOCAL_ROOT" {
+			return operatorRoot
+		}
+		return ""
+	}}
 	legacy := rewriteRestoreManifest(t, env.archiveRaw, func(manifest map[string]any) {
 		delete(manifest, "artifact_storage")
 		delete(manifest, "artifact_root")
@@ -1019,10 +1152,12 @@ func TestRestoreLegacyArchiveWithoutArtifactStorageFields(t *testing.T) {
 	if err := os.WriteFile(env.archive, legacy, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.run(options{dryRun: true}); err != nil {
+	dryRun := opts
+	dryRun.dryRun = true
+	if _, err := env.run(dryRun); err != nil {
 		t.Fatalf("dry run of a legacy archive: %v", err)
 	}
-	if _, err := env.run(options{}); err != nil {
+	if _, err := env.run(opts); err != nil {
 		t.Fatalf("restore of a legacy archive: %v", err)
 	}
 	if got, err := os.ReadFile(filepath.Join(env.paths.ArtifactsDir, "output", "4", "app.exe")); err != nil || string(got) != "artifact-bytes" {
@@ -1035,7 +1170,9 @@ func TestRestoreLegacyArchiveWithoutArtifactStorageFields(t *testing.T) {
 	if err := os.WriteFile(env.archive, invalid, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := env.run(options{dryRun: true})
+	invalidRun := opts
+	invalidRun.dryRun = true
+	_, err := env.run(invalidRun)
 	if !errors.Is(err, service.ErrBackupRestoreInvalid) || !strings.Contains(err.Error(), "unsupported artifact storage") {
 		t.Fatalf("invalid artifact storage error = %v", err)
 	}
