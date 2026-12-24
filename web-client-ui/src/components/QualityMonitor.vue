@@ -1,9 +1,22 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useSessionStore } from '../store/session'
 import { useI18n } from '../i18n'
 
 const store = useSessionStore()
 const { t } = useI18n()
+
+const routeLabel = computed(() => {
+  const ready = store.connectionReady
+  if (!ready) return '—'
+  const transport = ready.route?.transport
+  if (transport === 'direct') return t('RouteDirect')
+  if (transport === 'relay') return t('RouteRelay')
+  if (ready.route) return '—'
+  if (ready.direct === true) return t('RouteDirect')
+  if (ready.direct === false) return t('RouteRelay')
+  return '—'
+})
 
 function metric(value: number | null | undefined, unit = ''): string {
   return value == null ? '—' : unit ? `${value} ${unit}` : `${value}`
@@ -14,6 +27,8 @@ function metric(value: number | null | undefined, unit = ''): string {
   <aside class="quality-monitor" :aria-label="t('QualityMonitor')">
     <strong>{{ t('QualityMonitor') }}</strong>
     <dl>
+      <dt>{{ t('ConnectionRoute') }}</dt>
+      <dd>{{ routeLabel }}</dd>
       <dt>{{ t('IncomingCodec') }}</dt>
       <dd>{{ store.qualityStatus?.codec.toUpperCase() || '—' }}</dd>
       <dt>{{ t('DecodedFps') }}</dt>
