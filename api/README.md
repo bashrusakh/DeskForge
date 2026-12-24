@@ -927,6 +927,13 @@ S3 bucket contents or a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT`, so back up
 S3/custom artifact storage and client update payloads separately; restore writes
 archived build artifacts to `/rdgen-data` only.
 
+`apimain backup --out PATH [--password-file PATH|--password-stdin]` (or
+`--out -` to stream to standard output) is the local backup command. It creates
+the same validated complete archive without an administrator session or
+enabling the HTTP export, writes a new mode-0600 file without replacing an
+existing path, never prints secret values, and uses the same coverage limits
+(including the local `/rdgen-data`-only artifact coverage).
+
 `apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] [--force] [--work-dir DIR]`
 is the offline restore command. Run it while the services are stopped; the
 password is accepted only from a file or stdin. It validates the archive and
@@ -999,7 +1006,15 @@ that tag's GitHub Release:
 
 ```text
 https://github.com/bashrusakh/DeskForge/releases/download/vMAJOR.MINOR.PATCH/release-manifest.json
+https://github.com/bashrusakh/DeskForge/releases/download/vMAJOR.MINOR.PATCH/release-manifest.meta
 ```
+
+`release-manifest.meta` is the shell-readable companion generated from the same
+manifest object for `install.sh --upgrade` (the host needs no `jq` or JSON
+reader). It uses a strict `key=value` format with `format=deskforge-release-metadata`
+and `format_version=1`, carries the identity, image, schema/irreversible
+migration, Compose baseline and advisory fields, and contains no environment
+values. Readers refuse an unknown format or version.
 
 The tag-pinned copy is the authoritative record of that release. The update
 check reads the newest stable copy from a fixed location,
@@ -1034,6 +1049,7 @@ version: the beta already contains it.
 ./apimain reset-admin-pwd <password>   # reset the admin password
 ./apimain unlock-2fa <username>         # clear 2FA attempt counter and lockout only
 ./apimain reset-2fa <username>          # disable 2FA, clear lockout and revoke API sessions
+./apimain backup --out <path|-> [--password-file PATH] [--password-stdin]
 ./apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] [--force] [--work-dir DIR]
 ./apimain config-doctor [--json] [--check-update]
 ./apimain -h                            # help
@@ -1043,6 +1059,7 @@ version: the beta already contains it.
 | --- | --- |
 | `unlock-2fa` | Clears failed-factor counter and lockout only; preserves enrollment, recovery codes, replay protection, pending challenges and API sessions. 2FA remains required at login. |
 | `reset-2fa` | Removes factor and recovery codes, clears replay and lockout state, revokes API sessions. Works for any account; password and role stay unchanged. Re-enroll after recovery. |
+| `backup` | Creates the complete validated backup archive locally without an admin session or enabling the HTTP export. `--out PATH` writes a new mode-0600 file and refuses an existing path; `--out -` streams the archive to stdout for a caller to capture. The optional password is read only from `--password-file` or `--password-stdin`; secret values are never printed. See [Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore). |
 | `restore` | Offline backup restore; stop the services first. Validates the archive and destination roots, keeps safety copies and overlays restored files. See [Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore). |
 | `config-doctor` | Prints the doctor report of this deployment. Read-only: it never writes a file, never changes the configuration and never opens the database. It respects the root `--config` flag, reports environment presence only and prints no secret value. It runs in the bundled container and on a host checkout: it inspects `/deployment` when present, otherwise the current directory (or `--deployment-dir`), and reads presence from the deployment `.env` file with the process environment taking precedence. Outside the API process it cannot read the database schema or the commercial licensing state: the schema is reported as not read and no licensing finding is emitted. `--json` prints the machine-readable report; `--check-update` prints only the release check instead of the report, reading the published release manifest. Without `--check-update` the command makes no outbound request. |
 

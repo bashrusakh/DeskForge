@@ -9,14 +9,19 @@ import {
   COMPOSE_FILES,
   IRREVERSIBLE_MIGRATIONS,
   RELEASE_MANIFEST_VERSION,
+  RELEASE_METADATA_FILENAME,
+  RELEASE_METADATA_FORMAT,
+  RELEASE_METADATA_FORMAT_VERSION,
   buildManifest,
   composeBaselines,
+  formatReleaseMetadata,
   isSecretEnvName,
   parseEnvTemplate,
   parseMigrationComments,
   parseMigrationVersions,
   repoRoot,
   validateManifest,
+  validateReleaseMetadata,
 } from './release-manifest.mjs';
 
 const root = repoRoot();
@@ -208,6 +213,67 @@ test('the manifest validation detects drift', () => {
     validateManifest(leakedSecret, context).some((error) => error.includes('publishes a value for a secret')),
     'a secret example was accepted',
   );
+});
+
+test('formats the shell-readable metadata companion from the same manifest object', () => {
+  const manifest = buildManifest({
+    root,
+    tag: 'v1.2.3',
+    commit: '0123456789abcdef0123456789abcdef01234567',
+    channel: 'stable',
+    imageTag: '1.2.3',
+    imageDigest: `sha256:${'a'.repeat(64)}`,
+  });
+  manifest.advisories = [
+    { id: 'adv-1', severity: 'warning', summary: 'check "this" value', url: 'https://example.invalid/a' },
+  ];
+  const text = formatReleaseMetadata(manifest);
+  assert.match(text, new RegExp(`^# DeskForge release metadata`, 'm'));
+  assert.match(text, /^format=deskforge-release-metadata$/m);
+  assert.match(text, new RegExp(`^format_version=${RELEASE_METADATA_FORMAT_VERSION}$`, 'm'));
+  assert.match(text, /^release\.tag=v1\.2\.3$/m);
+  assert.match(text, /^image\.digest=sha256:a{64}$/m);
+  assert.match(text, /^database\.schema_version=\d+$/m);
+  assert.match(text, /^database\.irreversible_migrations\.1\.version=309$/m);
+  assert.match(text, /^compose\.\d+\.name=compose\.yaml$/m);
+  assert.match(text, /^advisories\.1\.summary=check "this" value$/m);
+  // Environment schema and secrets are not duplicated into the companion.
+  assert.ok(!text.includes('env_schema'));
+  assert.ok(!text.includes('SECRET_ENCRYPTION_KEY'));
+  assert.equal(text.includes('\r'), false);
+  assert.equal(validateReleaseMetadata(manifest, text).length, 0);
+  assert.equal(RELEASE_METADATA_FILENAME, 'release-manifest.meta');
+  assert.equal(RELEASE_METADATA_FORMAT, 'deskforge-release-metadata');
+});
+
+test('validates metadata drift and one-line escaping', () => {
+  const manifest = buildManifest({
+    root,
+    tag: 'v1.2.3',
+    commit: '0123456789abcdef0123456789abcdef01234567',
+    channel: 'stable',
+    imageTag: '1.2.3',
+    imageDigest: `sha256:${'a'.repeat(64)}`,
+  });
+  manifest.advisories = [{ id: 'adv-1', severity: 'warning', summary: 'line1\nline2' }];
+  const text = formatReleaseMetadata(manifest);
+  assert.match(text, /line1\\nline2/);
+  assert.equal(validateReleaseMetadata(manifest, text).length, 0);
+  const wrongFormat = text.replace('format_version=1', 'format_version=2');
+  assert.ok(validateReleaseMetadata(manifest, wrongFormat).some((error) => error.includes('format_version')));
+  const missingCompose = text.replace(/^compose\.1\.sha256=.*\n/m, '');
+  assert.ok(validateReleaseMetadata(manifest, missingCompose).some((error) => error.includes('compose.1.sha256')));
+  const multiLine = text.replace('release.channel=stable', 'release.channel=stable\ninjected=1');
+  assert.ok(validateReleaseMetadata(manifest, multiLine).some((error) => error.includes('unknown key')));
+});
+
+test('the publish job ships both manifest assets from the same generated manifest', () => {
+  const workflow = readFileSync(join(root, '.github/workflows/build.yml'), 'utf8');
+  const publish = workflow.split('\n  publish-release-manifest:\n')[1]?.split('\n  publish-verdict:')[0];
+  assert.ok(publish);
+  assert.ok(publish.includes('--out release-manifest.json'));
+  assert.ok(publish.includes('--metadata-out release-manifest.meta'));
+  assert.ok(publish.includes('gh release upload "$GITHUB_REF_NAME" release-manifest.json release-manifest.meta'));
 });
 
 // The Go reader must cover every published field. The paths are resolved in

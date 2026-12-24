@@ -10,11 +10,11 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
+	"rustdesk-server/api/cmd/cliutil"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/service"
@@ -202,48 +202,7 @@ func resolveRestorePaths(cfg *config.Config, configFile string, getenv func(stri
 // is bounded and never echoed; only one trailing newline is stripped so a
 // password may contain any other byte sequence.
 func readPassword(opts options) (string, error) {
-	if opts.passwordFile != "" && opts.passwordStdin {
-		return "", errors.New("restore: use only one of --password-file and --password-stdin")
-	}
-	var source io.Reader
-	switch {
-	case opts.passwordFile != "":
-		file, err := os.Open(opts.passwordFile)
-		if err != nil {
-			return "", fmt.Errorf("restore: open password file: %w", err)
-		}
-		defer func() { _ = file.Close() }()
-		source = file
-	case opts.passwordStdin:
-		if opts.stdin == nil {
-			return "", errors.New("restore: --password-stdin requires standard input")
-		}
-		source = opts.stdin
-	default:
-		return "", nil
-	}
-	// One password plus CRLF plus one probe byte: anything longer is invalid
-	// and must not be buffered.
-	limit := int64(service.BackupPasswordMaxBytes) + 3
-	data, err := io.ReadAll(io.LimitReader(source, limit))
-	if err != nil {
-		return "", fmt.Errorf("restore: read password: %w", err)
-	}
-	if int64(len(data)) >= limit {
-		return "", errors.New("restore: password input is too long")
-	}
-	password := string(data)
-	if strings.HasSuffix(password, "\n") {
-		password = strings.TrimSuffix(password, "\n")
-		password = strings.TrimSuffix(password, "\r")
-	}
-	if password == "" {
-		return "", errors.New("restore: the password source is empty")
-	}
-	if err := service.ValidateBackupPassword(password); err != nil {
-		return "", err
-	}
-	return password, nil
+	return cliutil.ReadBackupPassword("restore", opts.passwordFile, opts.passwordStdin, opts.stdin)
 }
 
 // restoreError adds the operator hint for an archive that needs a password.
