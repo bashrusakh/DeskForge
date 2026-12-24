@@ -272,7 +272,9 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   enabled/re-enabled). Disabling sets status `0` and revokes every non-global
   member's sessions/tokens in the same audited transaction; re-enabling uses
   update with status `1`. Every mutation writes a bounded server-observed audit
-  entry with no names or credentials.
+  entry with no organization or request names and no credentials; like other
+  server-observed audit rows, it includes the acting account's operator name
+  snapshot.
 - **Disabled organizations:** member sessions/tokens are revoked, new sign-in
   is rejected while disabled, and an existing or freshly issued token cannot
   access authenticated surfaces until the organization is re-enabled. Old

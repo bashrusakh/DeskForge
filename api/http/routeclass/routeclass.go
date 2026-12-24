@@ -67,6 +67,8 @@ func buildRouteRules() map[string]Class {
 		"GET /webclient",
 		"GET /webclient-config/index.js",
 		"GET /webclient/*filepath",
+		"GET /ws/id",
+		"GET /ws/relay",
 		"HEAD /admin/*filepath",
 		"HEAD /upload/*filepath",
 		"HEAD /webclient/*filepath",
