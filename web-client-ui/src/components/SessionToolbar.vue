@@ -23,6 +23,7 @@ import { useSessionStore } from '../store/session'
 import { remoteSession } from '../session/remote-session'
 import { createChromeActions } from '../session/session-actions'
 import { readLocalStorage, writeLocalStorage } from '../session/storage'
+import { OVERLAY_SELECTOR } from '../session/overlay'
 import { useI18n } from '../i18n'
 import PermissionBadges from './PermissionBadges.vue'
 import ChatDrawer from './ChatDrawer.vue'
@@ -31,7 +32,6 @@ import SettingsDrawer from './SettingsDrawer.vue'
 const PIN_STORAGE_KEY = 'web-client-toolbar-pinned'
 const AUTO_HIDE_MS = 2400
 const POPPER_SELECTOR = '.el-popper, .el-select__popper'
-const OVERLAY_SELECTOR = '.el-overlay, .el-dialog, .el-drawer, [role="dialog"]'
 const EMPTY_TRIGGER_KEYS: string[] = []
 
 const props = defineProps<{ container?: HTMLElement; panMode?: boolean }>()
@@ -63,7 +63,7 @@ const fullscreenLabel = computed(() => (fullscreen.value ? t('ExitFullscreen') :
 const muteLabel = computed(() => (store.audioMuted ? t('UnmuteAudio') : t('MuteAudio')))
 
 let hideTimer: ReturnType<typeof setTimeout> | undefined
-let visibilityRetryTimer: ReturnType<typeof setTimeout> | undefined
+let visibilityObserver: MutationObserver | undefined
 let pointerOverToolbar = false
 let pointerPosition: { x: number; y: number } | null = null
 let focusInsideToolbar = false
@@ -195,15 +195,41 @@ function autoHideBlocked(): boolean {
   return persistentAutoHideBlocker() || hasOpenPopper() || hasOpenOverlay()
 }
 
+function stopVisibilityObserver(): void {
+  visibilityObserver?.disconnect()
+  visibilityObserver = undefined
+}
+
+function checkVisibilityBlocker(): void {
+  if (!visibilityObserver) return
+  if (persistentAutoHideBlocker()) {
+    stopVisibilityObserver()
+    return
+  }
+  if (hasOpenPopper() || hasOpenOverlay()) return
+  stopVisibilityObserver()
+  scheduleAutoHide()
+}
+
+// Overlay/popper visibility is DOM-driven; wait for the close transition
+// without polling while a dialog or overlay stays open.
+function watchVisibilityBlocker(): void {
+  if (visibilityObserver) return
+  visibilityObserver = new MutationObserver(checkVisibilityBlocker)
+  visibilityObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['style', 'class', 'hidden'],
+  })
+}
+
 function clearHideTimer(): void {
   if (hideTimer !== undefined) {
     clearTimeout(hideTimer)
     hideTimer = undefined
   }
-  if (visibilityRetryTimer !== undefined) {
-    clearTimeout(visibilityRetryTimer)
-    visibilityRetryTimer = undefined
-  }
+  stopVisibilityObserver()
 }
 
 function scheduleAutoHide(): void {
@@ -211,13 +237,7 @@ function scheduleAutoHide(): void {
   syncPointerOverToolbarState()
   if (persistentAutoHideBlocker()) return
   if (hasOpenPopper() || hasOpenOverlay()) {
-    // Wait for a closing popper/overlay transition without starting the
-    // auto-hide countdown while it is still visible.
-    visibilityRetryTimer = setTimeout(() => {
-      visibilityRetryTimer = undefined
-      syncPointerOverToolbarState()
-      if (!persistentAutoHideBlocker()) scheduleAutoHide()
-    }, 50)
+    watchVisibilityBlocker()
     return
   }
   hideTimer = setTimeout(() => {
@@ -377,6 +397,8 @@ onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
   document.addEventListener('pointermove', onDocumentPointerMove, { passive: true })
   document.addEventListener('keydown', onDocumentKeyDown, true)
+  document.addEventListener('transitionend', checkVisibilityBlocker, true)
+  document.addEventListener('animationend', checkVisibilityBlocker, true)
   document.documentElement.addEventListener('pointerleave', onDocumentPointerLeave)
   narrowQuery = window.matchMedia('(max-width: 767px)')
   narrowQuery.addEventListener('change', onNarrowQueryChange)
@@ -389,6 +411,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
   document.removeEventListener('pointermove', onDocumentPointerMove)
   document.removeEventListener('keydown', onDocumentKeyDown, true)
+  document.removeEventListener('transitionend', checkVisibilityBlocker, true)
+  document.removeEventListener('animationend', checkVisibilityBlocker, true)
   document.documentElement.removeEventListener('pointerleave', onDocumentPointerLeave)
   narrowQuery?.removeEventListener('change', onNarrowQueryChange)
   narrowQuery = undefined

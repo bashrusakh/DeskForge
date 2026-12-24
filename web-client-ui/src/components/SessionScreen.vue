@@ -8,6 +8,7 @@ import { remoteSession } from '../session/remote-session'
 import { diagnostics } from '../session/diagnostics-controller'
 import { diagnosticsAnnouncement, type DiagnosticsAnnouncementState } from '../session/diagnostics-announcements'
 import { useI18n } from '../i18n'
+import { OVERLAY_SELECTOR } from '../session/overlay'
 import {
   ForwardedPointer,
   mapPointer,
@@ -88,10 +89,7 @@ function editableTarget(target: EventTarget | null): boolean {
 // this guard Escape would close the overlay and also reach the peer, and
 // Enter/Space on an overlay button would be forwarded as remote input.
 function inOverlay(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    !!target.closest('.el-overlay, .el-dialog, .el-drawer, [role="dialog"]')
-  )
+  return target instanceof HTMLElement && !!target.closest(OVERLAY_SELECTOR)
 }
 
 function canCapture(e: KeyboardEvent | CompositionEvent): boolean {
