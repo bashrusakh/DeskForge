@@ -265,8 +265,9 @@ To migrate from direct endpoints to the gateway, configure the proxy first, sele
 
 - `.env` and Compose files, including original JWT and encryption keys.
 - `data/server`, `data/api` (including ACME certificates), `data/uploads`.
-- Actual Compose project's `rdgen-data` named volume.
+- Actual Compose project's `rdgen-data` named volume, when artifact storage uses the local default.
 - Any external database.
+- When artifact storage uses an S3-compatible bucket or a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT`, back up that artifact store and its client update payloads separately. The local `rdgen-data` volume and the [server backup archive](#server-backup-and-restore) cover local `/rdgen-data` only; see [Artifact storage](#artifact-storage).
 
 The default API SQLite database `data/api/rustdeskapi.db` uses WAL mode, so
 `data/api/rustdeskapi.db-wal` and `data/api/rustdeskapi.db-shm` are part of
@@ -305,7 +306,7 @@ Use the same Compose file selection for every command. Check health, admin acces
 
 ### Server backup and restore
 
-The admin backup export is the consistent, complete alternative to copying the directories above: one archive with the environment, configuration, databases, keys and data volumes.
+The admin backup export is the consistent, complete alternative to copying the directories above: one archive with the environment, configuration, databases, keys and local data volumes. The archive covers local `/rdgen-data` only: it does **not** include S3 bucket contents or a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT`. Back up S3/custom artifact store contents and client update payloads separately (see [Artifact storage](#artifact-storage)).
 
 #### Enable and download the export
 
@@ -313,7 +314,7 @@ The admin backup export is the consistent, complete alternative to copying the d
 RUSTDESK_API_BACKUP_ENABLED=true
 ```
 
-The export is disabled by default. An administrator then downloads it from `GET /api/admin/backup` (plain ZIP) or `POST /api/admin/backup` with an optional password (age-encrypted, file suffix `.zip.age`). Both routes are admin-only and require a recent full login (not a 2FA challenge step). An attempt that passes those guards is audited, including one that fails or is aborted; a disabled export, a rejected password, a stale login or a rate-limited request is answered without reaching the export and writes no audit row.
+The export is disabled by default. An administrator can download it from the Admin UI **Server > Backup** page, or from `GET /api/admin/backup` (plain ZIP) or `POST /api/admin/backup` with an optional password (age-encrypted, file suffix `.zip.age`). Both routes are admin-only and require a recent full login (not a 2FA challenge step). An attempt that passes those guards is audited, including one that fails or is aborted; a disabled export, a rejected password, a stale login or a rate-limited request is answered without reaching the export and writes no audit row.
 
 The optional password must be valid UTF-8, at least 12 characters (Unicode code points) and at most 1024 bytes, and encrypts the whole archive with age scrypt; an empty password returns a plain ZIP. The password is never stored in the archive, logged or echoed, and cannot be recovered: keep it separately from the archive.
 
@@ -323,7 +324,7 @@ The archive contains **all** server secrets:
 - the API configuration file and the API database: a consistent SQLite snapshot, or a logical dump for MySQL/PostgreSQL,
 - the native hbbs/hbbr database (always SQLite),
 - the server key pair, **including the private key** (`keys/id_ed25519`),
-- `files/data`, `files/app-data`, `files/uploads` and `files/rdgen-data`,
+- `files/data`, `files/app-data`, `files/uploads` and `files/rdgen-data` (the local `/rdgen-data` volume; S3 bucket contents, a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT` and client update payloads stored there are not included and must be backed up separately),
 - `.env` and the Compose files from `/deployment`, when the deployment directory is mounted,
 - `manifest.json` with entry sizes, SHA-256 digests and exclusions.
 
@@ -336,7 +337,7 @@ The `/deployment` mount is what puts `.env` and the Compose files into the archi
 
 #### Restore
 
-A restore replaces the key pair and databases (and stages the configuration), so stop the services first. The command validates the whole archive (entry names, sizes, SHA-256 digests and the trailing manifest) before writing anything, and the resolved destinations are checked against the mounted roots (`/data`, `/app/data`, `/app/resources/public/upload`, `/rdgen-data`) before the first write. Existing files are copied to `data/api/restore/safety-<stamp>/` first; deployment files and `config/config.yaml` are staged there too because `/deployment` is read-only and the running configuration path is baked into the image. Symlinked path components are checked per entry during the write phase and refused; a restore is not transactional, so a refusal part-way can leave some files already restored, with the safety directory holding the originals.
+A restore replaces the key pair and databases (and stages the configuration), so stop the services first. The command validates the whole archive (entry names, sizes, SHA-256 digests and the trailing manifest) before writing anything, and the resolved destinations are checked against the mounted roots (`/data`, `/app/data`, `/app/resources/public/upload`, `/rdgen-data`) before the first write. Archived build artifacts restore to `/rdgen-data` only; an S3 bucket or custom `RUSTDESK_API_STORAGE_LOCAL_ROOT` is not restored from the archive (see [Artifact storage](#artifact-storage)). Existing files are copied to `data/api/restore/safety-<stamp>/` first; deployment files and `config/config.yaml` are staged there too because `/deployment` is read-only and the running configuration path is baked into the image. Symlinked path components are checked per entry during the write phase and refused; a restore is not transactional, so a refusal part-way can leave some files already restored, with the safety directory holding the originals.
 
 A restore **overlays**: it writes the archived files and merges them into the destinations, but it never deletes files that are absent from the archive. Empty directories and file ownership are not restored either (files get the archived permission bits, stripped of setuid/setgid). To return to a clean state, restore into empty volumes or clean them first.
 
@@ -758,7 +759,7 @@ The Docker healthcheck probes API and native listening TCP ports inside the cont
 
 The API uses slog text with microseconds, UTC offset, level, `component=api` and structured attributes; caller location is optional. Native logs keep their own format with corresponding timestamp precision; 2FA warnings are single-line records.
 
-`RUSTDESK_API_LOGGER_PATH` selects file logging (without a configured path, stdout only). `RUSTDESK_API_LOGGER_LEVEL` defaults to info; accepts trace, debug, info, warn/warning, error (fatal/panic map to error), case-insensitively. Unknown values warn and fall back to debug. Recreate to apply environment changes. Local maintenance subcommands log only to stdout to avoid concurrent rotation.
+`RUSTDESK_API_LOGGER_PATH` selects file logging (without a configured path, stdout only); the bundled Compose files set it to `/app/data/log/api.log` when unset or empty. `RUSTDESK_API_LOGGER_LEVEL` accepts trace, debug, info, warn/warning, error (fatal/panic map to error), case-insensitively; the shipped `api/conf/config.yaml` sets `info`. An empty or unknown programmatic value warns and falls back to debug. `RUSTDESK_API_LOGGER_REPORT_CALLER` adds caller location. Recreate to apply environment changes. Local maintenance subcommands log only to stdout to avoid concurrent rotation.
 
 </details>
 
@@ -1109,11 +1110,12 @@ The full reference is [`.env.example`](../.env.example). Use the admin panel for
 | Setting | Purpose / caveat |
 | --- | --- |
 | `RELAY` | Comma-separated reachable relays; nonempty value becomes the bundled HBBS CLI argument. |
-| `RENDEZVOUS_SERVERS`, `SOFTWARE_URL` | Portable aliases; explicit CLI/INI and hyphenated names win. |
+| `RELAY_SERVERS`, `RENDEZVOUS_SERVERS`, `SOFTWARE_URL` | Portable aliases; explicit CLI/INI and hyphenated names win. |
 | `RUSTDESK_API_RUSTDESK_KEY_FILE` | Validated native public-key file (default `/data/id_ed25519.pub`); older `RUSTDESK_API_KEY_FILE` was not read. |
-| `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder workflow payload key. |
-| `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
-| `RUSTDESK_API_BACKUP_ENABLED` | Enables the admin-only backup export (`/api/admin/backup`); off by default. The archive contains every secret and the server private key; see [Server backup and restore](#server-backup-and-restore). |
+| `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder's GitHub Actions secret `WORKFLOW_PAYLOAD_KEY`. |
+| `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
+| `RUSTDESK_API_BACKUP_ENABLED` | Enables the admin-only backup export (`/api/admin/backup`); off by default. The archive contains every secret and the server private key, and covers local `/rdgen-data` only; see [Server backup and restore](#server-backup-and-restore). |
+| `RUSTDESK_API_GORM_TYPE`, `RUSTDESK_API_GORM_MAX_IDLE_CONNS`, `RUSTDESK_API_GORM_MAX_OPEN_CONNS`, `RUSTDESK_API_GORM_CONN_MAX_LIFETIME`, `RUSTDESK_API_GORM_CONN_MAX_IDLE_TIME`, `RUSTDESK_API_GORM_CONNECT_TIMEOUT`; `RUSTDESK_API_MYSQL_*`; `RUSTDESK_API_POSTGRESQL_*` | Database engine, pool bounds and connection fields (including `RUSTDESK_API_MYSQL_TLS` and `RUSTDESK_API_POSTGRESQL_TIME_ZONE`). Defaults and field meanings are in [`.env.example`](../.env.example) and [Database support](DATABASE-SUPPORT.md#configuration-keys). |
 
 Bundled native launchers require the server key (`-k _`); raw `KEY` and `ENCRYPTED_ONLY` do not control them. Configure OAuth/OIDC in the admin panel, not historical `RUSTDESK_API_OAUTH_*` variables. Remove ignored legacy `oss`, `cache`, `redis`, and `rustdesk.personal` YAML sections or `RUSTDESK_API_RUSTDESK_PERSONAL`; uploads and existing address books, entries and tags are retained.
 
@@ -1397,15 +1399,18 @@ Set either or both free ports (1..65535); unset/empty disables the respective ex
 
 | Variable | Example |
 | --- | --- |
-| `HBBS_METRICS_PORT` | 21120 |
-| `HBBR_METRICS_PORT` | 21121 |
+| `HBBS_METRICS_PORT` | 21130 |
+| `HBBR_METRICS_PORT` | 21131 |
+
+> [!WARNING]
+> Use free ports. Do not reuse native listener ports (21114-21119) or the internal HBBS-to-API policy port (`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default 21120).
 
 The bundled Compose files do not publish metrics ports. Add mappings to the service for exporters that must be reached outside the container, e.g. append these mappings alongside existing ports for local host monitoring:
 
 ```yaml
 ports:
-  - 127.0.0.1:21120:21120
-  - 127.0.0.1:21121:21121
+  - 127.0.0.1:21130:21130
+  - 127.0.0.1:21131:21131
 ```
 
 Keep these unauthenticated endpoints private or restrict access at the firewall/proxy.

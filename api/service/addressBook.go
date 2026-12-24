@@ -390,11 +390,13 @@ func (s *AddressBookService) PlatformFromOs(os string) string {
 	}
 	return ""
 }
-func (s *AddressBookService) ListByUserIdAndCollectionId(userId, cid, page, pageSize uint) (res *model.AddressBookList) {
-	res, _ = s.ListChecked(page, pageSize, func(tx *gorm.DB) {
+
+// ListByUserIdAndCollectionId pages one user's collection and reports query
+// errors so callers do not present a failed load as an empty book.
+func (s *AddressBookService) ListByUserIdAndCollectionId(userId, cid, page, pageSize uint) (*model.AddressBookList, error) {
+	return s.ListChecked(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ? and collection_id = ?", userId, cid)
 	})
-	return
 }
 func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookCollectionList {
 	res, _ := s.ListCollectionChecked(page, pageSize, where)

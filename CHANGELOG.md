@@ -2,6 +2,48 @@
 
 Notable project changes, not release notes. The complete earlier history remains in Git.
 
+## 2026-12-22
+
+- Replaced the single `users.is_admin` flag with explicit account roles
+  (`admin`, `operator`, `auditor`, `self-service`; schema 309). Former admins
+  keep full access and all other accounts become self-service.
+- Added administrator server backup export and offline `apimain restore`:
+  one archive with environment, configuration, consistent database snapshots
+  or logical dumps, keys and local data volumes, optionally age-encrypted. The
+  archive covers local `/rdgen-data` only; S3 and custom artifact roots are
+  excluded. See [Server backup and restore](docs/DEPLOYMENT.md#server-backup-and-restore).
+- Added S3-compatible artifact storage for client builds and update payloads,
+  plus administrator-approved software releases and public update
+  probe/metadata/download endpoints with opaque channel capability keys. See
+  [Software update API](api/README.md#software-update-api) and
+  [Administrator release lifecycle](api/README.md#administrator-release-lifecycle).
+- Added generated TypeScript API clients for the OpenAPI 3.0.3 contract and
+  migrated the Admin UI to the shared typed client and TypeScript sources; CI
+  checks schema and client drift. See [API client](packages/api-client/README.md).
+
+## 2026-12-21
+
+- Added unified device management and access control: device catalog and
+  presence projection, administrator assignment/import, device API tokens and
+  deployment records, access policies/rules/grants, and switch grants. See
+  [Access control administration](api/README.md#access-control-administration).
+- Added opt-in commercial licensing and resource governance: offline Ed25519
+  license verification, activation profiles, feature gates, Free/Pro quotas,
+  and relay commercial context and fair share. See
+  [Commercial licensing](docs/DEPLOYMENT.md#commercial-licensing) and
+  [Licensing acceptance](docs/LICENSING-ACCEPTANCE.md).
+- Added native server observability and hardening controls: Prometheus
+  metrics/health endpoints, STUN responder, Unix-socket WebSocket listener and
+  WS-only mode, trusted-proxy WebSocket address handling, IP-blocker limits,
+  bounded connection and registration limits, and `REQUIRE_KX_V1` key-exchange
+  v1. See [Native runtime policies](docs/DEPLOYMENT.md#native-runtime-policies).
+- Documented and bounded the browser WebRTC direct transport rollout, route
+  reporting, reconnect limits and acceptance matrix; see
+  [WebRTC acceptance](docs/WEBRTC-ACCEPTANCE.md).
+- Restructured deployment documentation and documented manual TLS/ACME setup
+  in an existing `compose.yaml`; see
+  [Enable TLS/ACME](docs/DEPLOYMENT.md#enable-tlsacme-in-an-existing-composeyaml).
+
 ## 2026-12-20
 
 - Checked in the native and administration API documentation as OpenAPI 3.0.3
