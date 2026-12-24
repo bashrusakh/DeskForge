@@ -24,6 +24,35 @@ async function rendezvousPending(t) {
   return { c, events, done, raw, peer }
 }
 
+test('gateway mode passes the injected STUN opt-in and public origin host to the offer peer', async t => {
+  const previousWindow = globalThis.window
+  const previousLocation = globalThis.location
+  t.after(() => {
+    globalThis.window = previousWindow
+    globalThis.location = previousLocation
+  })
+  globalThis.location = { ...previousLocation, hostname: 'rd.example.test', host: 'rd.example.test' }
+  const scenarios = [
+    { stun: undefined, port: 23456, expected: [] },
+    { stun: false, port: 23456, expected: [] },
+    { stun: true, port: undefined, expected: [{ urls: 'stun:rd.example.test:21116' }] },
+    { stun: true, port: 23456, expected: [{ urls: 'stun:rd.example.test:23456' }] },
+  ]
+  for (const scenario of scenarios) {
+    globalThis.window = {
+      ...previousWindow,
+      deskforgeWsProxy: true,
+      deskforgeStun: scenario.stun,
+      deskforgeStunPort: scenario.port,
+    }
+    const { c, done, peer } = await rendezvousPending(t)
+    assert.deepEqual(peer.configuration.iceServers, scenario.expected,
+      JSON.stringify({ stun: scenario.stun, port: scenario.port }))
+    c.close()
+    await done
+  }
+})
+
 // How often one encoded candidate appears on the rendezvous socket.
 const sentCandidates = (raw, json) => raw.sent
   .map(bytes => rendezvous.RendezvousMessage.decode(bytes).ice_candidate)

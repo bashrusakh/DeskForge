@@ -633,9 +633,17 @@ export default class Connection {
       return undefined;
     }
     if (protocol !== "wss:") return undefined;
+    const proxied = typeof window !== "undefined" && !!window.deskforgeWsProxy;
+    let gatewayStun: { host: string; port: number } | null = null;
+    if (proxied && window.deskforgeStun && typeof location !== "undefined") {
+      gatewayStun = {
+        host: location.hostname,
+        port: window.deskforgeStunPort ?? 21116,
+      };
+    }
     try {
       return await createWebRtcOffer(
-        { iceServers: iceServersFor(uri, !!window.deskforgeWsProxy) },
+        { iceServers: iceServersFor(uri, proxied, gatewayStun) },
         onCandidate,
       );
     } catch (error) {

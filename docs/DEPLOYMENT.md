@@ -228,12 +228,17 @@ Open `/webclient/` on the public API origin. Enabled by default; change under **
 When the peer offers a WebRTC answer, the browser first tries a verified direct
 path with a bounded deadline and falls back to the WSS relay when the ID server
 offers one. HBBS answers STUN on its UDP port when `STUN=Y`, which the browser
-uses for ICE (it never contacts public STUN servers). The same-origin WS gateway
-deployment has no UDP path, so no STUN server is configured there and relay
-remains the fallback. When the web client is reached through a TLS reverse proxy
-without the same-origin WS gateway marker, the derived STUN port may not answer;
-ICE then has no server-reflexive candidates and the WSS relay remains the
-fallback.
+uses for ICE (it never contacts public STUN servers). In the same-origin WS
+gateway deployment, `STUN=Y` also configures `stun:<public-origin-host>:<HBBS
+UDP port>`; the public origin host must serve and forward the ID server UDP
+port (the standalone Compose file publishes `21116/udp`). With `STUN=N` or
+unset, gateway mode configures no STUN server, so ICE gathers no
+server-reflexive candidates and relay remains the fallback. When the web client
+is reached through a TLS reverse proxy without the same-origin WS gateway
+marker, the derived STUN port may not answer; ICE then has no server-reflexive
+candidates and the WSS relay remains the fallback. Only the browser's ICE uses
+this HBBS STUN endpoint in gateway mode; a native RustDesk host keeps its own
+ICE/STUN configuration.
 
 Acceptance evidence, the live-peer matrix and the rollout/rollback steps are
 in [WebRTC acceptance](WEBRTC-ACCEPTANCE.md).
@@ -1410,6 +1415,8 @@ WS clients omitting key exchange (the browser client uses TLS), NAT-test and UDP
 ### STUN responder
 
 `STUN=Y` enables RFC 8489 Binding on the existing HBBS UDP port (21116 by default); no additional port is needed. Point clients/ICE agents at that host and port.
+
+In same-origin WS gateway deployments, `STUN=Y` also enables the web client's `stun:<public-origin-host>:<HBBS UDP port>` ICE server. The port follows the API's `admin.id-server-port` (set it equal to `HBBS_PORT` when changing the ID port), and the public origin host must forward that UDP port to HBBS; the standalone Compose file publishes `21116/udp`. UDP reachability is required for server-reflexive candidates. With `STUN=N` or unset, gateway mode configures no STUN server and the WSS relay remains the fallback. Only the browser's ICE uses this HBBS STUN endpoint; native hosts apply their own ICE/STUN configuration.
 
 `N`, unset or empty means off. Y/N values are trimmed, case-insensitive; invalid values abort startup. Explicit `--stun`/INI wins over environment. The effective value is logged.
 

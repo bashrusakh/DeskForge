@@ -197,6 +197,30 @@ test('STUN derives the hbbs UDP port from the signaling URI and never leaves the
   assert.deepEqual(iceServersFor('wss://rd.example.test:1/', false), [])
 })
 
+test('gateway STUN uses only the injected origin host and port', () => {
+  assert.deepEqual(iceServersFor('wss://rd.example.test/ws/id', true, { host: 'rd.example.test', port: 21116 }),
+    [{ urls: 'stun:rd.example.test:21116' }])
+  assert.deepEqual(iceServersFor('wss://rd.example.test/ws/id', true, { host: 'origin.example.test', port: 23456 }),
+    [{ urls: 'stun:origin.example.test:23456' }])
+  assert.deepEqual(iceServersFor('wss://rd.example.test/ws/id', true, { host: '[2001:db8::1]', port: 21116 }),
+    [{ urls: 'stun:[2001:db8::1]:21116' }])
+  assert.deepEqual(iceServersFor('wss://rd.example.test/ws/id', true, { host: '2001:db8::1', port: 21116 }),
+    [{ urls: 'stun:[2001:db8::1]:21116' }])
+  for (const gatewayStun of [
+    null, undefined,
+    { host: '', port: 21116 },
+    { host: 'bad host', port: 21116 },
+    { host: 'rd.example.test', port: 0 },
+    { host: 'rd.example.test', port: 65536 },
+    { host: 'rd.example.test', port: 21116.5 },
+    { host: 'rd.example.test', port: Number.NaN },
+    { host: 'rd.example.test' },
+  ]) {
+    assert.deepEqual(iceServersFor('wss://rd.example.test/ws/id', true, gatewayStun), [],
+      JSON.stringify(gatewayStun))
+  }
+})
+
 test('SDP fingerprint mirrors hbbs: session level first, then the application m-line', () => {
   const session = 'v=0\r\na=fingerprint:sha-256 SESSION\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 MEDIA\r\n'
   assert.equal(sdpFingerprint(session), 'sha-256 SESSION')

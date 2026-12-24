@@ -35,13 +35,40 @@ export class WebRtcConnectError extends Error {
   }
 }
 
+// Accept a hostname or IPv6 literal; the STUN URI always keeps IPv6 in
+// brackets, matching URL.hostname in direct mode.
+function stunHost(host: string): string | null {
+  if (typeof host !== "string") return null;
+  const value = host.trim();
+  if (!value || /[\s/?#@]/.test(value)) return null;
+  const authority = value.includes(":") && !(value.startsWith("[") && value.endsWith("]"))
+    ? `[${value}]`
+    : value;
+  try {
+    const url = new URL(`http://${authority}/`);
+    if (url.username || url.password || url.port || url.pathname !== "/" || url.search || url.hash) return null;
+    return url.hostname || null;
+  } catch {
+    return null;
+  }
+}
+
 // hbbs answers STUN on its UDP port when STUN=Y. No public STUN: a
-// self-hosted client must not leak addresses to third parties, and a WS
-// proxy deployment exposes no UDP endpoint at all. Behind a reverse proxy
-// without the `deskforgeWsProxy` marker the derived STUN port may not answer;
-// that is harmless, ICE simply gathers no srflx candidates.
-export function iceServersFor(rendezvousUri: string, proxied: boolean): RTCIceServer[] {
-  if (proxied) return [];
+// self-hosted client must not leak addresses to third parties. Direct mode
+// derives the port from the rendezvous URI; gateway mode uses the injected
+// public origin host and HBBS UDP port only when enabled.
+export function iceServersFor(
+  rendezvousUri: string,
+  proxied: boolean,
+  gatewayStun?: { host: string; port: number } | null,
+): RTCIceServer[] {
+  if (proxied) {
+    if (!gatewayStun) return [];
+    const host = stunHost(gatewayStun.host);
+    const port = gatewayStun.port;
+    if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return [];
+    return [{ urls: `stun:${host}:${port}` }];
+  }
   let url: URL;
   try {
     url = new URL(rendezvousUri);

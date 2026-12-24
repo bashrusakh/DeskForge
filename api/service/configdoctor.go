@@ -451,7 +451,7 @@ func (d *Doctor) observabilityChecks() []DoctorCheck {
 			Hint:     "Set HBBS_METRICS_PORT and/or HBBR_METRICS_PORT to a free port and recreate the container.",
 		})
 	}
-	enabled, invalid := d.stunState()
+	enabled, invalid := config.STUNState(d.getenv("STUN"))
 	switch {
 	case invalid:
 		checks = append(checks, DoctorCheck{
@@ -788,20 +788,6 @@ func (d *Doctor) portSetting(name string) (int, bool, bool) {
 		return 0, true, false
 	}
 	return port, true, true
-}
-
-// stunState classifies the STUN setting exactly like the native parser
-// (server/src/stun.rs): empty or N disables it, Y enables it and any other
-// value stops the native server.
-func (d *Doctor) stunState() (enabled, invalid bool) {
-	switch strings.ToUpper(strings.TrimSpace(d.getenv("STUN"))) {
-	case "", "N":
-		return false, false
-	case "Y":
-		return true, false
-	default:
-		return false, true
-	}
 }
 
 // summarizeChecks counts the findings by severity.

@@ -419,12 +419,25 @@ MATRIX = """async (scenario) => {
       'without a port the STUN port is the rendezvous default');
     assert(same(iceServersFor('wss://desk.example.test:21119', false),
       [{urls: 'stun:desk.example.test:21117'}]), 'an explicit port derives the STUN port');
-    assert(iceServersFor('wss://desk.example.test', true).length === 0,
-      'the same-origin WS gateway configures no STUN');
+    assert(same(iceServersFor('wss://desk.example.test', true), []),
+      'the same-origin WS gateway without STUN opt-in configures no STUN');
+    assert(same(iceServersFor('wss://desk.example.test', true, null), []),
+      'a missing gateway STUN target configures no STUN');
+    assert(same(iceServersFor('wss://desk.example.test:21119', true,
+      {host: 'origin.example.test', port: 21116}),
+      [{urls: 'stun:origin.example.test:21116'}]),
+      'an enabled gateway STUN target uses the configured origin host and HBBS port');
+    assert(same(iceServersFor('wss://desk.example.test', true,
+      {host: '[2001:db8::1]', port: 21116}),
+      [{urls: 'stun:[2001:db8::1]:21116'}]), 'gateway IPv6 hosts are bracketed');
+    assert(same(iceServersFor('wss://desk.example.test', true,
+      {host: '', port: 21116}), []), 'a missing gateway STUN host configures no STUN');
+    assert(same(iceServersFor('wss://desk.example.test', true,
+      {host: 'origin.example.test', port: 70000}), []), 'an invalid gateway STUN port configures no STUN');
     assert(iceServersFor('not a url', false).length === 0, 'an invalid endpoint yields no ICE servers');
     assert(iceServersFor('http://desk.example.test', false).length === 0,
       'a non-WebSocket endpoint yields no ICE servers');
-    return 'PASS: STUN derives from the rendezvous endpoint, never from public servers';
+    return 'PASS: STUN derives from the rendezvous endpoint or enabled gateway config, never from public servers';
   }
   if (scenario === 'malformed-framing') {
     const {WebRtcStream} = await import('/webrtc-stream.js');
@@ -485,7 +498,8 @@ MATRIX_ROWS = [
      "Malformed fragments and oversized messages fail closed",
      lambda page: page.evaluate(MATRIX, "malformed-framing")),
     ("AUTO-11", "D",
-     "STUN servers derive from the rendezvous endpoint only",
+     "STUN servers derive from the rendezvous endpoint or enabled gateway config only, "
+     "never from public defaults",
      lambda page: page.evaluate(MATRIX, "stun-derivation")),
 ]
 
