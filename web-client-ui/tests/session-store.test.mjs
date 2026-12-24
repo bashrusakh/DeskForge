@@ -310,6 +310,24 @@ test('quality statistics and codec capabilities reset with the session', () => {
   assert.equal(store.qualityStatus, null)
 })
 
+test('supported_encoding events update peer encoding immutably and ignore missing peerInfo', () => {
+  const { store, sink } = setup()
+  sink.emit({ name: 'supported_encoding', payload: { h264: false, h265: false, vp8: true, av1: true } })
+  assert.equal(store.peerInfo, null)
+
+  store.beginConnect('1')
+  const info = { ...peerInfo(), encoding: { h264: true, h265: false, vp8: true, av1: true } }
+  sink.emit({ name: 'peer_info', payload: info })
+  const previous = store.peerInfo
+  const encoding = { h264: false, h265: false, vp8: true, av1: true }
+  sink.emit({ name: 'supported_encoding', payload: encoding })
+  assert.notEqual(store.peerInfo, previous)
+  assert.equal(previous.encoding.h264, true)
+  assert.deepEqual(store.peerInfo.encoding, encoding)
+  assert.equal(store.peerInfo.platform, previous.platform)
+  assert.equal(store.peerInfo.displays, previous.displays)
+})
+
 test('resolution changes follow peer confirmation, permission and monitor lifecycle', () => {
   const { store } = setup()
   const target = { width: 1280, height: 720 }

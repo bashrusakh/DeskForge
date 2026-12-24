@@ -117,7 +117,8 @@ optional `route` (`direct` with both candidate types, or `relay`) and a
 `[DeskForge]` console line names it. A missing or unknown candidate type is not
 evidence: it is retried until the direct deadline and never reported as direct.
 A relayed ICE pair is rejected with its actual route; the WSS relay leg reports
-`relay`. There is no new UI for the route.
+`relay`. The quality monitor shows this route as Direct or Relay without
+candidate addresses.
 
 The direct attempt races the legacy relay transport only when hbbs offers a
 relay leg (`RelayResponse`); a relayed result is then held briefly (2.5 s) so a
@@ -194,14 +195,22 @@ remains the default. These are requested targets, not guaranteed frame rates.
 Older peers may ignore the FPS field; RustDesk remains responsible for native
 adaptation. No browser-side QoS controller is introduced.
 
-Settings offer Auto or a preferred codec among the browser's advertised
-capabilities. Auto advertises the browser's supported codec configurations
-and the OGV VP9 baseline, and sends the RustDesk Auto preference so the host
-chooses the encoder with its hardware-aware policy. Explicit choices send
-the selected codec as the preference while it is supported and alive; when
-it is unavailable or becomes dead, browser probe ranking chooses among the
-remaining supported codecs. Capabilities are rechecked on connection and
-remote display changes. MediaCapabilities is advisory (container playback,
+Settings offer Auto or a preferred codec that both this browser can decode and
+the remote host can encode. Auto advertises the browser's supported codec
+configurations and the OGV VP9 baseline, and sends the RustDesk Auto preference
+so the host chooses the encoder with its hardware-aware policy. Explicit choices
+are selectable only when the browser's advertised capabilities include the codec
+and the peer's `PeerInfo.encoding` reports host support; VP9 is the implicit
+baseline and older peers without an encoding payload are not restricted. A
+stored preference the peer cannot encode is shown and reported as effective
+Auto, and explicit selection is ignored. Explicit choices send the selected
+codec as the preference while it is supported, alive, and encodable by the
+peer; when it is unavailable or becomes dead, browser probe ranking chooses
+among the remaining supported codecs. A mid-session RustDesk
+`Misc.supported_encoding` update replaces the cached peer encoding, refreshes
+the available choices, and re-advertises the preference and abilities when they
+changed. Capabilities are rechecked on connection and remote display changes.
+MediaCapabilities is advisory (container playback,
 using a representative 30 FPS workload when the stream rate is unknown) and
 only ranks that fallback order. The codec level is chosen for the requested
 picture size and frame rate using the existing profiles; this is a capability
@@ -235,11 +244,15 @@ Decoder FPS reflects output counts reported by the worker, which may arrive
 later under load; canvas draw FPS does not measure compositor refresh or
 end-to-end latency.
 The optional local quality monitor uses peer TestDelay messages as its sample
-clock and reports the incoming codec, decoded FPS, local canvas draw FPS,
-encoded video payload bitrate, peer-reported delay and target bitrate. It also
-shows the peak WebCodecs decode queue size and the number of frames the decode
-worker dropped while awaiting a key frame or over the queue cap since the
-previous sample; these worker diagnostics are separate from decoded and
+clock and reports the active transport route, incoming codec, decoded FPS,
+local canvas draw FPS, encoded video payload bitrate, peer-reported delay and
+target bitrate. The Route row shows Direct or Relay from
+`connection_ready.route.transport` when present, falls back to
+`connection_ready.direct` for a transport that reports only its kind, and shows
+— when no route is known; candidate types and addresses are not displayed. It
+also shows the peak WebCodecs decode queue size and the number of frames the
+decode worker dropped while awaiting a key frame or over the queue cap since
+the previous sample; these worker diagnostics are separate from decoded and
 presented FPS. Missing measurements show —.
 Each sample also carries presentation attribution for the same interval:
 worker-side decoded-result coalescing (replaced pending results, excluding

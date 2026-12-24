@@ -316,6 +316,11 @@ export const useSessionStore = defineStore('session', {
         case 'peer_info':
           this.setPeerInfo(event.payload)
           break
+        case 'supported_encoding':
+          if (this.peerInfo) {
+            this.peerInfo = { ...this.peerInfo, encoding: event.payload }
+          }
+          break
         case 'displays_changed': {
           const previous = this.activeDisplay
           this.displays = event.payload

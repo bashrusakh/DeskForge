@@ -3,6 +3,7 @@
 import { reactive } from 'vue'
 import type { PeerInfo } from '@core/message'
 import { qualityProfile } from '@core/quality-profile'
+import { CODEC_PREFERENCE, peerSupportsCodec } from '@core/webcodecs'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from './remote-session'
 import {
@@ -89,9 +90,11 @@ export function currentImageQuality(store: SessionStore): string {
   return typeof value === 'string' && value ? value : 'balanced'
 }
 
-function currentCodecPreference(store: SessionStore): string {
+export function currentCodecPreference(store: SessionStore): string {
   const value = store.settings['codec-preference']
-  return typeof value === 'string' && value ? value : 'auto'
+  if (typeof value !== 'string' || !value) return 'auto'
+  if (CODEC_PREFERENCE.includes(value) && !peerSupportsCodec(store.peerInfo?.encoding, value)) return 'auto'
+  return value
 }
 
 function captureSession(store: SessionStore): DiagnosticsSessionSummary {

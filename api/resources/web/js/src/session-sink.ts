@@ -31,6 +31,7 @@ export interface CursorIdPayload {
 export type SessionEvent =
   | { name: "connection_ready"; payload: ConnectionReadyPayload }
   | { name: "peer_info"; payload: message.PeerInfo }
+  | { name: "supported_encoding"; payload: message.SupportedEncoding }
   | { name: "displays_changed"; payload: message.DisplayInfo[] }
   | { name: "switch_display"; payload: message.SwitchDisplay }
   | { name: "permission"; payload: PermissionPayload }

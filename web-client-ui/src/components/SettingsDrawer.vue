@@ -12,7 +12,7 @@ import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from '../session/options'
 import { parseDecodePath } from '../session/decode-path'
 import { matchViewerResolution, resolutionKey } from '../session/display-resolution'
 import type { DisplayMode } from '../session/pointer'
-import { CODEC_PREFERENCE } from '@core/webcodecs'
+import { CODEC_PREFERENCE, peerSupportsCodec } from '@core/webcodecs'
 import { useI18n } from '../i18n'
 import SettingsHint from './SettingsHint.vue'
 
@@ -73,8 +73,14 @@ const qualityLabel = computed(() => {
     default: return t('QualityBalanced')
   }
 })
-const codecPreference = computed(() => CODEC_PREFERENCE.includes(store.settings['codec-preference'])
-  ? store.settings['codec-preference'] : 'auto')
+const codecPreference = computed(() => {
+  const value = store.settings['codec-preference']
+  return CODEC_PREFERENCE.includes(value) && peerSupportsCodec(store.peerInfo?.encoding, value)
+    ? value : 'auto'
+})
+function codecEnabled(codec: string): boolean {
+  return store.availableCodecs.includes(codec) && peerSupportsCodec(store.peerInfo?.encoding, codec)
+}
 const webCodecsRequiresHttps = !globalThis.isSecureContext
 
 
@@ -200,7 +206,7 @@ function rendezvousHost(): string {
           >
             <el-option :label="t('CodecAuto')" value="auto" />
             <el-option v-for="codec in CODEC_PREFERENCE" :key="codec"
-              :label="codec.toUpperCase()" :value="codec" :disabled="!store.availableCodecs.includes(codec)" />
+              :label="codec.toUpperCase()" :value="codec" :disabled="!codecEnabled(codec)" />
           </el-select>
         </div>
         <p v-if="webCodecsRequiresHttps" class="settings__help">{{ t('CodecSecureContext') }}</p>

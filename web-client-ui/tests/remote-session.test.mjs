@@ -98,6 +98,25 @@ test('diagnostics capture prefers the live effective image quality over the stor
   }
 })
 
+test('diagnostics capture the effective codec preference when the peer cannot encode it', async () => {
+  const { currentCodecPreference } = await import('../src/session/diagnostics-controller.ts')
+  const state = (settings, encoding) => ({
+    settings,
+    peerInfo: encoding === undefined ? null : { encoding },
+  })
+  assert.equal(currentCodecPreference(state({}, undefined)), 'auto')
+  assert.equal(currentCodecPreference(state({ 'codec-preference': '' }, undefined)), 'auto')
+  assert.equal(currentCodecPreference(state({ 'codec-preference': 'auto' }, { h264: false })), 'auto')
+  assert.equal(currentCodecPreference(state({ 'codec-preference': 'h264' }, undefined)), 'h264')
+  assert.equal(currentCodecPreference(state({ 'codec-preference': 'h264' }, { h264: true })), 'h264')
+  assert.equal(currentCodecPreference(state({ 'codec-preference': 'h264' }, { h264: false })), 'auto')
+  assert.equal(currentCodecPreference(state({ 'codec-preference': 'vp8' }, { vp8: false })), 'auto')
+  assert.equal(currentCodecPreference(state({ 'codec-preference': 'vp9' },
+    { h264: false, h265: false, vp8: false, av1: false })), 'vp9')
+  assert.equal(currentCodecPreference(state({ 'codec-preference': 'future-codec' }, { h264: true })),
+    'future-codec')
+})
+
 test('setImageQuality defaults to persistence and passes live-only mode through', () => {
   setActivePinia(createPinia())
   const store = useSessionStore()

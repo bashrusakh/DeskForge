@@ -2208,6 +2208,104 @@ def exercise_keyboard_layout(browser, url, root):
         context.close()
 
 
+def quality_monitor_value(page, label):
+    row = page.locator(".quality-monitor dt").filter(has_text=label)
+    expect(row).to_have_count(1)
+    return row.locator("xpath=following-sibling::dd[1]")
+
+
+def exercise_quality_monitor_route(browser, url, root, output):
+    context, page, errors = fresh_session(browser, url, root, {"width": 1280, "height": 800})
+    try:
+        monitor = page.locator(".quality-monitor")
+        expect(monitor).to_be_visible()
+        assert page.evaluate(
+            "() => getComputedStyle(document.querySelector('.quality-monitor')).pointerEvents") == "none"
+        route = quality_monitor_value(page, "Route")
+        expect(route).to_have_text("—")
+
+        def emit_connection(payload):
+            page.evaluate("payload => videoFixture.store.handleEvent({ name: 'connection_ready', payload })", payload)
+
+        emit_connection({"secure": True, "direct": True,
+                         "route": {"transport": "direct", "local": "host", "remote": "srflx"}})
+        expect(route).to_have_text("Direct")
+        monitor_text = monitor.inner_text()
+        assert "host" not in monitor_text and "srflx" not in monitor_text, monitor_text
+        page.screenshot(path=str(output / "ui-1280x800-en-light-quality-route.png"))
+
+        page.evaluate("() => videoFixture.store.setLang('ru')")
+        expect(quality_monitor_value(page, "Маршрут")).to_have_text("Прямой")
+        page.evaluate("() => videoFixture.store.setLang('zh')")
+        expect(quality_monitor_value(page, "路由")).to_have_text("直连")
+        page.evaluate("() => videoFixture.store.setLang('en')")
+        expect(route).to_have_text("Direct")
+
+        emit_connection({"secure": True, "direct": False, "route": {"transport": "relay"}})
+        expect(route).to_have_text("Relay")
+        page.evaluate("() => videoFixture.store.setLang('ru')")
+        expect(quality_monitor_value(page, "Маршрут")).to_have_text("Ретрансляция")
+        page.evaluate("() => videoFixture.store.setLang('zh')")
+        expect(quality_monitor_value(page, "路由")).to_have_text("中继")
+        page.evaluate("() => videoFixture.store.setLang('en')")
+        expect(route).to_have_text("Relay")
+
+        emit_connection({"secure": True, "direct": True})
+        expect(route).to_have_text("Direct")
+        emit_connection({"secure": False, "direct": False})
+        expect(route).to_have_text("Relay")
+        emit_connection({"secure": True})
+        expect(route).to_have_text("—")
+        page.evaluate("() => { videoFixture.store.connectionReady = null }")
+        expect(route).to_have_text("—")
+
+        page.evaluate("""() => {
+          const store = videoFixture.store;
+          store.handleEvent({ name: 'supported_encoding', payload: { h264: false, h265: false, vp8: true, av1: true } });
+          store.handleEvent({ name: 'available_codecs', payload: ['av1', 'vp9', 'h264', 'vp8'] });
+          store.setSetting('codec-preference', 'h264');
+        }""")
+        drawer = open_settings(page)
+        codec_row = drawer.locator(".settings__row").filter(has_text="Video codec preference")
+        expect(codec_row).to_have_count(1)
+        expect(codec_row.locator(".el-select__placeholder")).to_have_text("Auto")
+        codec_row.locator(".el-select__wrapper").click()
+        expect(page.locator(".el-select__popper:visible")).to_be_visible(timeout=3000)
+        options = page.evaluate("""() => [...document.querySelectorAll('.el-select__popper .el-select-dropdown__item')]
+          .filter(el => el.getClientRects().length)
+          .map(el => ({ label: el.textContent.trim(),
+            disabled: el.classList.contains('is-disabled') || el.getAttribute('aria-disabled') === 'true' }))""")
+        assert options == [
+            {"label": "Auto", "disabled": False},
+            {"label": "AV1", "disabled": False},
+            {"label": "VP9", "disabled": False},
+            {"label": "H264", "disabled": True},
+            {"label": "H265", "disabled": True},
+            {"label": "VP8", "disabled": False},
+        ], options
+        page.screenshot(path=str(output / "ui-1280x800-en-light-codec-settings.png"))
+        page.evaluate("""async () => {
+          const { remoteSession } = await import('/webclient/ui/src/session/remote-session.ts');
+          let preference;
+          window.codecCalls = [];
+          remoteSession.cycle = {
+            connection: {
+              setCodecPreference(value) { window.codecCalls.push(value); preference = value; },
+              getOption(name) { return name === 'codec-preference' ? preference : undefined; },
+            },
+          };
+        }""")
+        page.locator(".el-select__popper:visible .el-select-dropdown__item").filter(has_text="VP8").click()
+        assert page.evaluate("() => window.codecCalls") == ["vp8"]
+        assert page.evaluate("() => videoFixture.store.settings['codec-preference']") == "vp8"
+        expect(codec_row.locator(".el-select__placeholder")).to_have_text("VP8")
+        close_settings(page)
+        assert not errors, errors
+        print("PASS quality monitor route and peer-aware codec settings", flush=True)
+    finally:
+        context.close()
+
+
 def exercise_toolbar_overlay(browser, url, root, output):
     exercise_toolbar_auto_hide(browser, url, root, output)
     exercise_toolbar_blockers(browser, url, root)
@@ -2230,5 +2328,6 @@ if __name__ == "__main__":
                 exercise_pointer_coalescing(browser,url,root)
                 exercise_toolbar_overlay(browser,url,root,output)
                 exercise_keyboard_layout(browser,url,root)
+                exercise_quality_monitor_route(browser,url,root,output)
         finally:
             browser.close()
