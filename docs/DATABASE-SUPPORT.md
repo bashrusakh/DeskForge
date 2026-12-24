@@ -15,6 +15,10 @@ re-verified by final review with these drivers.
 
 ## Matrix
 
+The table below records the 2026-12-15 manual runtime verification at schema
+287. Later automated engine coverage is described under
+[Current CI coverage](#current-ci-coverage).
+
 | Engine | Driver (`api/go.mod`) | Selected by | Version verified | Startup migration | Auth/CRUD smoke | Automated `go test ./...` |
 | --- | --- | --- | --- | --- | --- | --- |
 | SQLite (default) | `gorm.io/driver/sqlite` v1.6.0 (`mattn/go-sqlite3` v1.14.55, CGO) | `gorm.type: sqlite` (default) | embedded SQLite from `mattn/go-sqlite3` v1.14.23 (runtime matrix) | OK, schema version 287 | OK (login + writes) | OK (general suite; targeted upgrade included) |
@@ -22,6 +26,35 @@ re-verified by final review with these drivers.
 | MySQL | `gorm.io/driver/mysql` v1.6.0 | `gorm.type: mysql` | MySQL 8.4.13 (`mysql:8`) | OK, schema version 287 | OK (login + writes) | Targeted schema-293 upgrade in CI; general suite uses SQLite |
 
 All three GORM backends are supported and were exercised at runtime.
+
+## Current CI coverage
+
+As of schema version 312 (2026-12-23), the Go CI job runs
+[`tests/protocol-credential-upgrade.sh`](../tests/protocol-credential-upgrade.sh)
+against disposable MySQL 8.4 (`mysql:8.4`) and PostgreSQL 16
+(`postgres:16-alpine`) containers. It covers:
+
+- protocol credential upgrade from frozen schema-292 fixtures to the current
+  schema (upgrade, rollback, key rejection, exact credential round-trip, share
+  expiry and restart);
+- the schema-310 software-release, schema-311 hot-path index and schema-312
+  uniqueness migration suites;
+- the UTC timestamp matrix across SQLite, MySQL and PostgreSQL and the legacy
+  timestamp procedure on MySQL and PostgreSQL (see
+  [Automated tests](#automated-tests));
+- account MFA login routes (`TestAccountMFALoginRoutes` on both engines);
+- address-book peer identity dedupe and upsert
+  (`TestAddressBookAddPeerKeepsOneRowPerIdentity`,
+  `TestDatabaseAutoUpdateCollapsesDuplicateAddressBookPeers`);
+- account-role migration from `users.is_admin`
+  (`TestUserRoleMigrationReplacesIsAdmin`);
+- external database logical dump/restore with the real client binaries
+  (`TestMySQLDumpRestoreIntegration`,
+  `TestPostgresDumpRestoreIntegration`).
+
+SQLite runs the general Go suite, and the protocol credential upgrade test also
+includes a SQLite subtest. This targeted CI coverage does not replace the full
+runtime matrix or general CRUD tests on external engines.
 
 ## Migration mechanism
 
@@ -497,6 +530,8 @@ the current schema and startup data migration, rollback, key rejection, exact
 credential round-trip, share expiry, restart and the schema-310 software-release,
 schema-311 hot-path index and schema-312 uniqueness migration suites. It does
 not replace the full runtime matrix or general CRUD tests on external engines.
+The targeted suites are summarized under
+[Current CI coverage](#current-ci-coverage).
 
 The same script runs the UTC timestamp matrix (`TestUTCTimestampMatrix*`) on
 SQLite, MySQL and PostgreSQL: a stored instant is the same instant on the way
@@ -540,20 +575,22 @@ conversion, because the driver stored the value together with its offset.
 
 ## Untested cells / limitations
 
-- The runtime matrix above records schema 287, not validation of subsequent
-  migrations. Live MySQL/PostgreSQL upgrades past schema 287 remain unverified;
-  schema 292's Builder column drop has SQLite regression tests. Schema 293's
-  targeted upgrade test is configured for SQLite, MySQL and PostgreSQL;
-  consult CI results for the tested revision.
+- The historical runtime matrix above records schema 287; later MySQL/PostgreSQL
+  coverage is limited to the targeted suites in
+  [`tests/protocol-credential-upgrade.sh`](../tests/protocol-credential-upgrade.sh)
+  (see [Current CI coverage](#current-ci-coverage)). Full runtime and general
+  CRUD coverage on external engines beyond those suites remains unverified.
 - MySQL missing-database auto-creation flow (unit tests cover identifier
   quoting, DSN construction, error classification and create/retry flow; the
   live matrix above used a pre-created database).
 - PostgreSQL database/role provisioning (manual by design; not automated).
-- General automated CRUD tests on MySQL/PostgreSQL beyond the targeted
-  credential upgrade, the timestamp matrix and the timestamp procedure. The
-  timestamp coverage on the external engines is deliberately narrow: the
-  procedure test proves the published statements, not every table of the
-  schema.
+- General automated CRUD tests on MySQL/PostgreSQL beyond the targeted suites
+  in
+  [`tests/protocol-credential-upgrade.sh`](../tests/protocol-credential-upgrade.sh)
+  (including the credential upgrade, timestamp matrix and timestamp
+  procedure). The timestamp coverage on the external engines is deliberately
+  narrow: the procedure test proves the published statements, not every table
+  of the schema.
 - The legacy procedure's id boundary is not exercised against a real
   pre-upgrade database: the test writes its own rows with known ids, and the
   boundary an operator takes from the pre-upgrade backup is a manual step.
@@ -561,10 +598,13 @@ conversion, because the driver stored the value together with its offset.
   local wall clock occurs twice) cannot be resolved to a single instant from
   the stored value alone; PostgreSQL and MySQL resolve that wall clock
   differently. The published conversion is correct for every other row.
-- Other server versions (only PostgreSQL 16.16 and MySQL 8.4.13 were used),
-  other architectures/OSes, runtime TLS (`sslmode=require/verify-*`,
-  `mysql.tls=true`; DSN construction is unit-tested), replication, failover,
-  backups/restores, concurrency and load/performance.
+- Other server versions (the historical runtime matrix used PostgreSQL 16.16
+  and MySQL 8.4.13), other architectures/OSes, runtime TLS
+  (`sslmode=require/verify-*`, `mysql.tls=true`; DSN construction is
+  unit-tested), replication, failover, concurrency and load/performance. CI
+  covers external database logical dump/restore on MySQL 8.4 and PostgreSQL 16;
+  full server archive export, offline `apimain restore` on external engines, S3
+  artifact storage and custom local artifact roots remain untested.
 - SQLite with multiple API processes or a network filesystem.
 - The Rust hbbs SQLite database (`db_v2.sqlite3`) was not exercised here.
 

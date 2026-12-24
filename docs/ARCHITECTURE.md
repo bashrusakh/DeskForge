@@ -15,7 +15,7 @@ is marked **unverified** rather than inferred.
 | `apimain` (Go API) | Go 1.27 (`api` module, Gin) | [`api/cmd/apimain.go`](../api/cmd/apimain.go) (`rootCmd`); HTTP wiring in [`api/http/http.go`](../api/http/http.go) | Serves the native-client API (`/api/`), the admin API (`/api/admin/`), the admin UI (`/admin/`), the optional web client (`/webclient/`), and the WebSocket reverse proxy (`/ws/id`, `/ws/relay`). Also owns account/session/audit storage and the Client Builder. |
 | Admin UI | Vue 3 / Element Plus (built with Vite) | [`admin-ui/`](../admin-ui/) | Browser admin panel. Built in the image (`admin-ui-builder` stage in [`docker/Dockerfile`](../docker/Dockerfile)) and served by `apimain` as static files, not by a separate server. |
 | Client Builder | Go API + external GitHub Actions | Controller [`api/http/controller/admin/custom_build.go`](../api/http/controller/admin/custom_build.go); services in [`api/service/custom_build.go`](../api/service/custom_build.go) and [`api/service/github_build_config.go`](../api/service/github_build_config.go) | Not a binary in this repo: the API validates a build request, dispatches a workflow in the operator's RustDesk client fork, polls it, and downloads the artifact. See [Client Builder flow](#client-builder-flow). |
-| s6-overlay (supervisor) | s6-rc services defined in [`docker/Dockerfile`](../docker/Dockerfile) | `key-secret` oneshot, then `hbbs`, `hbbr`, `api` longruns; run scripts in [`docker/scripts/`](../docker/scripts/) | Single production image: `key-secret` generates the keypair on first boot, `hbbs`/`hbbr` start the Rust servers, `api` depends on `hbbs` and starts `apimain`. |
+| s6-overlay (supervisor) | s6-rc services defined in [`docker/Dockerfile`](../docker/Dockerfile) | `key-secret` and `config-init` oneshots, then `hbbs`, `hbbr`, `api` longruns; run scripts in [`docker/scripts/`](../docker/scripts/) | Single production image: `key-secret` generates the keypair on first boot, `config-init` prepares the shared policy database and validates the key, `hbbs`/`hbbr` export native policy snapshots and start the Rust servers, `api` starts after `hbbs`. See [s6 startup and native policy export](#s6-startup-and-native-policy-export). |
 
 Shared Rust code lives in the tracked library copy
 [`libs/hbb_common/`](../libs/hbb_common/) (pin/patch record:
@@ -132,10 +132,16 @@ Both sides sign and verify HS256 tokens:
   `LoadKeyFile` in [`api/config/rustdesk.go`](../api/config/rustdesk.go)
   (strips only trailing CR/LF and validates canonical base64 for 32 bytes
   before exposing the key). A legacy raw input is checked for continuity but
-  cannot replace the file; see [retired configuration](DEPLOYMENT.md#retired-configuration). The API `key-secret` dependency ordering in s6 (`api`
-  depends on `hbbs`, whose run script also depends on `key-secret`) exists
-  because of this file. The loaded key is what the API hands to clients and
-  embeds in custom-client builds as the server identity key.
+  cannot replace the file; see [retired configuration](DEPLOYMENT.md#retired-configuration). The API needs this file, which is why `api` depends on `hbbs` (and through `hbbs`/`config-init` on `key-secret`) in s6; see [s6 startup and native policy export](#s6-startup-and-native-policy-export). The loaded key is what the API hands to clients and embeds in custom-client builds as the server identity key.
+
+### s6 startup and native policy export
+
+The production image defines five s6-rc services in [`docker/Dockerfile`](../docker/Dockerfile):
+
+1. `key-secret` (oneshot, [`docker/scripts/key-secret.sh`](../docker/scripts/key-secret.sh)) runs `rustdesk-utils genkeypair` on first boot when both `/data/id_ed25519` and `/data/id_ed25519.pub` are missing. A partial pair or a legacy configured key that prevents fresh generation stops the container instead of rotating the identity.
+2. `config-init` (oneshot, depends on `key-secret`, [`docker/scripts/config-init.sh`](../docker/scripts/config-init.sh)) runs `apimain prepare-native` with the container environment. The command initializes/migrates the API database and validates the configured public-key file, so schema setup and key validation complete before any native listener opens; failure halts the container (`S6_BEHAVIOUR_IF_STAGE2_FAILS=2`).
+3. `hbbs` and `hbbr` (longruns, both depend on `config-init`, [`hbbs-run.sh`](../docker/scripts/hbbs-run.sh), [`hbbr-run.sh`](../docker/scripts/hbbr-run.sh)) first run `apimain export-native-state <target> <path>` to write the saved native policy snapshot (`/run/deskforge-hbbs-state.json` for target `21115`, `/run/deskforge-hbbr-state.json` for target `21117`), then start the Rust binary with `DESKFORGE_NATIVE_STATE_FILE` pointing at that snapshot. An unreadable or malformed snapshot stops the affected service before listeners open.
+4. `api` (longrun, depends on `key-secret` and `hbbs`, [`docker/scripts/api-run.sh`](../docker/scripts/api-run.sh)) starts `apimain` with `DESKFORGE_NATIVE_STARTUP=1` and `DESKFORGE_MANAGED_API=1`: the bundled native services restore their own policies, so legacy server-command replay is disabled, and product-setting apply uses the supervised API-only restart path.
 
 ### Local control path: API → hbbs/hbbr
 
@@ -161,6 +167,24 @@ There is no HTTP/RPC channel; the API talks to the Rust servers over a
   `handle_connection` ([`server/src/relay_server.rs`](../server/src/relay_server.rs),
   `check_cmd`). Loopback restriction is enforced server-side by source IP,
   so the command channel is only reachable from inside the container/host.
+
+### HBBS → API loopback policy channel
+
+HBBS also opens short-lived loopback TCP connections to the API policy listener
+on `127.0.0.1:21120` (`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default `21120`;
+[`api/internalcmd`](../api/internalcmd/)). One request per connection uses
+`peer-policy` (registration continuity for a device GUID/UUID), `admission`
+(per-connection ACL decision for punch/relay/local/switch, optional session
+token and switch code, and optional commercial relay context on an allowed
+relay) or `deploy-policy` (consume-once registration gate). The listener binds
+loopback only, is deployment-env-only for both processes with no config-file
+setting, and must never be published, port-mapped or proxied. A malformed or
+out-of-range port stops the API at startup; HBBS treats the same value as
+unavailable and fails closed. If binding fails, the API keeps running and
+HBBS policy queries fail closed. Unknown commands get an empty response;
+malformed recognized requests, handler failures and deadlines answer `ERROR`.
+See [Environment notes](DEPLOYMENT.md#environment-notes) and the
+[API README](../api/README.md#internal-policy-channel).
 
 ### WSS reverse proxy (`/ws/id`, `/ws/relay`)
 
@@ -188,14 +212,17 @@ to 30 seconds; this is a handshake deadline, not a session lifetime.
 | --- | ---: | ---: |
 | Read buffer | 8 KiB | 64 KiB |
 | Write buffer target | 8 KiB | 64 KiB |
-| Maximum frame size | 16 MiB | 16 MiB |
-| Maximum message size | 64 MiB | 64 MiB |
+| Maximum frame size | `min(MAX_MESSAGE_KB, 16 MiB)`; default 64 KiB | 16 MiB |
+| Maximum message size | `MAX_MESSAGE_KB`; default 64 KiB, range 1..65536 KiB | 64 MiB |
 
 The buffer sizes are internal constants at the accept call sites, not
 operator settings. The write target is a buffering threshold, not a memory
-reservation or a hard limit on queued output. The frame and message caps
-are fixed for the connection; the server does not use a fork-specific
-dynamic configuration API. Native TCP/UDP framing is independent.
+reservation or a hard limit on queued output. HBBR's frame and message caps
+are fixed for the connection. HBBS applies its configured `MAX_MESSAGE_KB`
+(see [Message and relay limits](DEPLOYMENT.md#message-and-relay-limits)) to
+TCP, WebSocket and NAT-helper control payloads; the WebSocket frame cap is
+`min(MAX_MESSAGE_KB, 16 MiB)`. The server does not use a fork-specific dynamic
+configuration API. Native TCP/UDP framing is independent.
 
 ## Two databases (no duplication)
 
@@ -203,7 +230,7 @@ dynamic configuration API. Native TCP/UDP framing is independent.
 | --- | --- | --- |
 | File / engine | SQLite `db_v2.sqlite3` (`DB_URL` env override), sqlx pool | GORM; SQLite `./data/rustdeskapi.db` by default, MySQL/PostgreSQL selectable ([`api/config/gorm.go`](../api/config/gorm.go), [`api/lib/orm/`](../api/lib/orm/)) |
 | Owner | `hbbs` only ([`server/src/peer.rs`](../server/src/peer.rs) `PeerMap::new`, [`server/src/database.rs`](../server/src/database.rs)) | `apimain` only (schema/migrations in [`api/cmd/apimain.go`](../api/cmd/apimain.go), `DatabaseVersion`/`AutoMigrate`) |
-| Content | Single `peer` table: guid, id, uuid, pk, user blob, status, info — the rendezvous peer registry | Accounts, tokens, MFA, groups, tags, address books/collections/rules, peers-as-directory-entries, login logs, audit conn/file, share records, server commands/state/audit, device groups, custom builds/presets, GitHub build config |
+| Content | Single `peer` table: guid, id, uuid, pk, user blob, status, info — the rendezvous peer registry | Accounts and roles, sessions/tokens, MFA state/challenges, user groups, tags, address books/collections/rules, peers-as-directory entries, presence snapshots (`presence_snapshots`), login logs, client audit conn/file (`audit_conns`, `audit_files`), server-observed audit (`server_audits`), share records, server commands/state/audit, access policies (`access_policies`, `user_group_rules`, `device_group_grants`), device groups, device API tokens (`device_api_tokens`), device deployments (`device_deployments`), licenses and activation profile (`licenses`, `license_activations`), product settings, data migrations, custom builds/presets, approved software releases (`software_releases`), GitHub build config |
 
 The two stores hold overlapping *concepts* (a peer/device appears in both)
 but are not replicas: they have different owners, schemas, and lifetimes
@@ -234,13 +261,23 @@ by reading `db_v2.sqlite3`. Treat cross-database consistency questions as
    itself. The [Client workflow lifecycle](CLIENT-WORKFLOWS.md) owns the
    operator-facing ref and release roles.
 4. The controller polls the GitHub run (`pollAndDownloadWithClock`, 30 s
-   interval, 90 min deadline), downloads the artifact, and publishes it
-   under `/rdgen-data/output/<buildID>/` (`service.BuildOutputDir` in
-   [`api/service/custom_build.go`](../api/service/custom_build.go)).
-   `/rdgen-data` is the Compose named volume `rdgen-data` (historical name;
-   it holds active build output, [`compose.yaml`](../compose.yaml)), and
-   downloads are served back through the admin routes or the public
-   download-key capability URLs.
+   interval, 90 min deadline), downloads the artifact, validates it and
+   publishes the output into the configured artifact store
+   ([`api/lib/artifactstore`](../api/lib/artifactstore/), selected by
+   `service.ArtifactStoreFor` in
+   [`api/service/output_source.go`](../api/service/output_source.go)).
+   `service.BuildOutputDir` in
+   [`api/service/custom_build.go`](../api/service/custom_build.go) derives
+   the local build path from `storage.local.root` (default `/rdgen-data`,
+   the Compose named volume `rdgen-data`), producing
+   `<local-root>/output/<buildID>/`. With the S3 backend, canonical output
+   and its publication marker are written to the bucket (under the optional
+   S3 prefix) and the local output directory is scratch/staging removed
+   after a successful publication; see
+   [Artifact storage](DEPLOYMENT.md#artifact-storage). Downloads are served
+   back through the admin routes and public download-key capability URLs,
+   and update payloads are served by the administrator-approved release
+   update endpoints (`custom_.txt` is derived from the published output).
 5. On restart, `ResumePendingPolls` (from
    [`api/cmd/apimain.go`](../api/cmd/apimain.go)) resumes polling in-flight
    builds from their persisted `github_run_id`.

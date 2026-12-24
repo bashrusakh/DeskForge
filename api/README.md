@@ -629,7 +629,7 @@ resolved at write time and never rewrites existing rows.
 
 ### Server-observed audit
 
-`server_audits` (schema 291) is the trusted counterpart: what a server process
+`server_audits` (schema 298) is the trusted counterpart: what a server process
 actually did, not what a client claimed. Each row snapshots the operator
 (`operator_user_id`, 0 for system, and the username at event time), the action,
 the object as it was at event time (`object_guid` is the device registration
@@ -905,8 +905,6 @@ The policy covers the `admin` role only: operator and auditor accounts are not
 subject to it, and extending it is a separate product decision. Status returns
 `required`, disabling required MFA is rejected, and local reset requires fresh
 enrollment.
-Status returns `required`, disabling required MFA is rejected, and local reset
-requires fresh enrollment.
 
 Authenticated setup endpoints: `/api/admin/user/2fa`; recovery-code regeneration:
 `POST /api/admin/user/2fa/recovery`.
@@ -929,19 +927,58 @@ Authenticated setup endpoints: `/api/admin/user/2fa`; recovery-code regeneration
 
 Operational steps: [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication).
 
+## Backup export and restore
+
+Administrator backup export and offline restore are documented operationally in
+[Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore).
+The export is off by default; set `RUSTDESK_API_BACKUP_ENABLED=true`
+(`backup.enabled`) to enable it.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/admin/backup` | Streams a plain ZIP archive as an attachment. Admin-only, sensitive rate class, and requires a recent full login (not a 2FA challenge step). A disabled export returns `404`; another export in progress returns `409`. |
+| `POST /api/admin/backup` | Body `{"password":"..."}`; an empty password returns the same plain ZIP, while a non-empty password (valid UTF-8, at least 12 Unicode code points and at most 1024 bytes, age scrypt) encrypts the whole archive as `.zip.age` (`application/octet-stream`, `X-DeskForge-Backup-Encrypted: true`). An invalid password returns `400` before an export starts. |
+
+The complete archive is generated into a private temporary file before any HTTP
+header or body byte is sent, then streamed with `Content-Length`,
+`Cache-Control: no-store` and no range or conditional-response support; failures
+return the JSON envelope with a non-2xx status instead of a partial archive. It
+contains the process environment, configuration, consistent database snapshots
+or logical dumps, the server key pair including its private key, local data
+volumes, deployment `.env`/Compose files when `/deployment` is mounted,
+`RESTORE.md`, and a trailing `manifest.json` with entry sizes, SHA-256 digests
+and exclusions. Every export attempt that passes the guards is audited; guards
+that reject before export (disabled, stale login, invalid password, rate limit)
+write no audit row. The password is never stored, logged or echoed.
+
+The archive covers the local `/rdgen-data` volume only. It does **not** include
+S3 bucket contents or a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT`, so back up
+S3/custom artifact storage and client update payloads separately; restore writes
+archived build artifacts to `/rdgen-data` only.
+
+`apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] [--force] [--work-dir DIR]`
+is the offline restore command. Run it while the services are stopped; the
+password is accepted only from a file or stdin. It validates the archive and
+restore roots, keeps safety copies under `data/api/restore/safety-<stamp>/` and
+overlays files; see
+[Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore)
+for the full procedure, compatibility rules and external-database semantics.
+
 ## CLI
 
 ```bash
 ./apimain reset-admin-pwd <password>   # reset the admin password
 ./apimain unlock-2fa <username>         # clear 2FA attempt counter and lockout only
 ./apimain reset-2fa <username>          # disable 2FA, clear lockout and revoke API sessions
+./apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] [--force] [--work-dir DIR]
 ./apimain -h                            # help
 ```
 
-| Local recovery command | Effect |
+| Local command | Effect |
 | --- | --- |
 | `unlock-2fa` | Clears failed-factor counter and lockout only; preserves enrollment, recovery codes, replay protection, pending challenges and API sessions. 2FA remains required at login. |
 | `reset-2fa` | Removes factor and recovery codes, clears replay and lockout state, revokes API sessions. Works for any account; password and role stay unchanged. Re-enroll after recovery. |
+| `restore` | Offline backup restore; stop the services first. Validates the archive and destination roots, keeps safety copies and overlays restored files. See [Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore). |
 
 ## Custom-build API
 
@@ -984,6 +1021,27 @@ by ID and see their history. Intentional unlimited remote-session share links ar
   (`application/zip`, with `Content-Length`, attachment `Content-Disposition` and the
   `X-DeskForge-Archive-SHA256` header plus `-Scope`). Errors: `408` cancelled or timed out,
   `409` output unavailable, `410` expired, `500` packaging or validation failure.
+
+### Administrator release lifecycle
+
+Release management is an API-only operator workflow; there is no Admin UI page
+yet. The routes live under the authenticated `/api/admin/custom_build` group,
+require an administrator session (`api-token`) and are gated by the
+`custom_client_builder` license feature when commercial mode is on. Requests
+and responses use the standard envelope.
+
+| Method and path | Request / response contract |
+| --- | --- |
+| `GET /api/admin/custom_build/releases?page=&page_size=` | Paginated `SoftwareReleaseSafeList` (`list`, `page`, `page_size`, `total`), ordered by channel, platform and id. Each safe release carries `id`, `channel`, relative `update_url`, `platform`, `app_name`, `preset_id`, `settings_fingerprint`, `build_id`, `version`, `published_digest`, `assets`, `state` (`active` or `revoked`) and approval/revocation metadata. Private asset entries keep `name` and `size` but omit `sha256`. The view never contains `custom_json`, secrets, download keys or store paths. |
+| `POST /api/admin/custom_build/release/approve` | Body `{"build_id":<uint>,"channel":"<optional>","replace":<bool>}` (sensitive rate class). Approves one completed build and returns `{"release": <SoftwareReleaseSafe>, "settings_diff": [{"field","old","new","not_delivered"}]}`. The build must be `done`, have canonical published output and a committed publication marker matching its published digest; a missing build is `404`, a non-releasable build is `409` and an unavailable artifact store is `503`. An empty or omitted `channel` allocates a fresh 32-character lowercase opaque capability key; a supplied key is trimmed, lowercased and must be 16-64 characters of `[A-Za-z0-9_-]`. One release exists per `(channel, platform)` (the platform comes from the build). Re-approving an active row requires the same client template (app name, preset, settings fingerprint and private asset digests) and `replace: true`; a different template or omitted `replace` is `409`. A revoked channel can be re-approved, including with a different template. Approval supersedes the row's snapshot and clears revocation metadata. `settings_diff` compares redacted settings with the previous release (empty for a first approval) and marks undeliverable fields such as `password` as `not_delivered: true`. |
+| `POST /api/admin/custom_build/release/revoke` | Body `{"channel":"<required>","platform":"<required>","reason":"<optional>"}`. Revokes the release for one `(channel, platform)`, recording the operator, revocation time and trimmed reason (at most 255 bytes) while preserving the approval snapshot; a missing release is `404`. Repeating a revoke of an already revoked release returns its stored safe view without mutating it. The version stops being advertised immediately and the public update routes revalidate it on each request. |
+
+The channel value is an opaque capability key shown only to administrators;
+treat it like a password. Service-level invalid input returns HTTP `400`,
+unknown records `404`, conflicts `409`, artifact-store unavailability `503` and
+unexpected failures `500`; malformed JSON or binding-field validation keeps the
+legacy HTTP 200 error envelope (`code: 101`). See
+[Software update API](#software-update-api) for the public update contract.
 
 ### Workflow approval
 
@@ -1058,7 +1116,11 @@ Schema 310 adds the `software_releases` table: the administrator-approved client
 
 Schema 309 replaces `users.is_admin` with `users.role` (`admin`, `operator`, `auditor` or `self-service`). Existing admins keep `admin`, every other account becomes `self-service`, and the legacy column is dropped; see [Roles and console access](#roles-and-console-access). The 308 migration below is not rerun by it.
 
-Schema 308 makes an address-book peer row unique per `(user_id, collection_id, peer id)` with the `idx_address_books_user_id_collection_id_id` unique index; before the index is created, existing duplicates are collapsed to the highest `row_id` of each group. `POST /api/ab/peer/add` upserts that row instead of appending a shadow copy. The 305 migration below is not rerun by it.
+Schema 308 makes an address-book peer row unique per `(user_id, collection_id, peer id)` with the `idx_address_books_user_id_collection_id_id` unique index; before the index is created, existing duplicates are collapsed to the highest `row_id` of each group. `POST /api/ab/peer/add` upserts that row instead of appending a shadow copy. The 307 migration below is not rerun by it.
+
+Schema 307 widens the stored audit file columns (`audit_files.path`, `audit_files.info`) to `text` so MySQL holds the bounded request-side values (path up to 1024 bytes, info up to 4096 bytes) that strict mode rejects on `varchar(256)`. It is a column-type widening only with no data transform; existing rows are kept. The 306 migration below is not rerun by it.
+
+Schema 306 adds the offline license and activation-profile tables: `licenses` (the single applied license row with its evaluated state snapshot and clock watermark) and `license_activations` (the explicit activation profile). It is a new-table addition only with no data transform; the default profile is `off`, so an existing installation keeps its behavior. The 305 migration below is not rerun by it.
 
 Schema 305 adds `device_deployments` (one pending identity deployment per peer id: UUID and public key as hex, the requesting token id, a bounded expiry and a consumption instant) and `access_policies.require_deployment` (false by default; it gates only new registrations and enabling it does not cancel existing ones). The 304 migration below is not rerun by it.
 
@@ -1068,9 +1130,11 @@ Schema 303 adds `peers.note`, the administrator-owned free-form device note; it 
 
 Schema 302 adds `access_policies.switch_bypass` (false by default; the admin API keeps it read-only); the 301 migration below is not rerun by it.
 
-Schema 301 adds the access-policy tables `access_policies` (singleton row id 1; `unassigned` is `any`, `logged_in` or `admin_only`), `user_group_rules` (directional `from_group_id` -> `to_group_id` grant, unique per pair; the row's existence grants and there is no allow/deny flag) and `device_group_grants` (a `user` or `group` grantee of one device group, unique per group/type/id). It is a table addition only with no data transform, and it does not create the singleton row: an absent or empty `unassigned` value means uninitialized and fails closed (unassigned devices are denied) until a later package initializes it from the actual MUST_LOGIN value. Deleting a user group, device group or user does not cascade to its rules or grants; grant cleanup is owned by the later grant-management package. The 300 and 299 migrations below are not rerun by it.
+Schema 301 adds the access-policy tables `access_policies` (singleton row id 1; `unassigned` is `any`, `logged_in` or `admin_only`), `user_group_rules` (directional `from_group_id` -> `to_group_id` grant, unique per pair; the row's existence grants and there is no allow/deny flag) and `device_group_grants` (a `user` or `group` grantee of one device group, unique per group/type/id). It is a table addition only with no data transform, and it does not create the singleton row: an absent or empty `unassigned` value means uninitialized and fails closed (unassigned devices are denied) until the API initializes it from the actual HBBS `MUST_LOGIN` value (see [Access control administration](#access-control-administration)). Deleting a user group, device group or user removes its affected rules and grants in the deletion transaction. The 300 and 299 migrations below are not rerun by it.
 
-Schema 299 adds the HBBS registration status projection `peers.hbbs_status` (NULL unknown, 0 enabled, 1 disabled) and `peers.hbbs_status_at` (the unix second it was confirmed), plus the derived HBBS presence fields and the presence snapshot singleton table; it is an addition only with no data transform, and old rows stay unknown until the next projection sync. The 298 migration below is not rerun by it.
+Schema 300 adds the HBBS registration status projection `peers.hbbs_status` (NULL unknown, 0 enabled, 1 disabled) and `peers.hbbs_status_at` (the unix second it was confirmed); it is a column addition only with no data transform, and old rows stay unknown until the next projection sync. The 299 migration below is not rerun by it.
+
+Schema 299 adds the derived HBBS presence fields `peers.hbbs_online` and `peers.last_hbbs_seen` plus the singleton `presence_snapshots` table (`synced_at`). They are written only by the projection sync from one registration snapshot instant; 0 means unknown. It is a column and table addition only with no data transform, and old rows stay unknown until the next projection sync. The 298 migration below is not rerun by it.
 
 Schema 298 adds the `server_audits` table for server-observed audit; it is a new table only with no data transform (see [Server-observed audit](#server-observed-audit)). The 297, 296 and 295 migrations below are not rerun by it.
 
@@ -1078,14 +1142,7 @@ Schema 297 adds audit correlation and deduplication columns to `audit_conns` and
 
 Schema 296 adds `peers.last_sysinfo_at`, the unix seconds of the last accepted `/api/sysinfo` inventory report; it is a column addition only with no data transform, and the 295 projection below is not rerun by it.
 
-Schema 295 derives the peer GUID projection from HBBS registrations and records each row's match/assignment state. It runs once: the schema migration records a pending marker in `data_migrations` whenever an install crosses 295, without contacting HBBS (so `config-init`/`prepare-native` succeeds before HBBS starts). The API startup gate then waits for HBBS with a bounded timeout, applies the projection when peer rows exist, and records completion in the same transaction before serving; an empty peer table completes trivially. A projection that cannot complete stops API startup and keeps the pending marker, so the next start retries it; an install that crossed 295 under the old versioned preflight is never rerun (its completion is recorded without contacting HBBS), while a pending projection left by a failed startup gate is retried on the next start. It never automatically merges or deletes ambiguous rows. HBBS paging is not a snapshot: the reported total is compared across pages and a change aborts the migration retryably, but a concurrent delete+insert with an unchanged total can still shift a window; affected rows are only quarantined, never falsely matched. `assignment_state` is 0 = none (no assigned user), 1 = unverified legacy assignment (not a permission), 2 = verified (only an explicit authoritative action sets it). Unverified assignments are not permissions: ACL must also require a matched registration (`guid` non-NULL, `match_state` matched) before considering any assignment state, so a quarantined row is denied regardless. The admin peer list accepts `match_state` and `assignment_state` filters for reviewing affected rows; the pre-ACL activation review is a later gated stage. After startup the projection is synchronized from HBBS every 10 seconds, so the
-Migration 292 adds the derived HBBS presence fields `peers.hbbs_online` and
-`peers.last_hbbs_seen` plus the singleton `presence_snapshots` table
-(`synced_at`); it is an addition only with no data transform, and old rows stay
-unknown until the next projection sync. Migration
-291 adds the `server_audits` table for server-observed audit; it is a new table
-only with no data transform (see [Server-observed audit](#server-observed-audit)).
-catalog projection may lag HBBS by up to one interval. The sync stores `uuid` in
+Schema 295 derives the peer GUID projection from HBBS registrations and records each row's match/assignment state. It runs once: the schema migration records a pending marker in `data_migrations` whenever an install crosses 295, without contacting HBBS (so `config-init`/`prepare-native` succeeds before HBBS starts). The API startup gate then waits for HBBS with a bounded timeout, applies the projection when peer rows exist, and records completion in the same transaction before serving; an empty peer table completes trivially. A projection that cannot complete stops API startup and keeps the pending marker, so the next start retries it; an install that crossed 295 under the old versioned preflight is never rerun (its completion is recorded without contacting HBBS), while a pending projection left by a failed startup gate is retried on the next start. It never automatically merges or deletes ambiguous rows. HBBS paging is not a snapshot: the reported total is compared across pages and a change aborts the migration retryably, but a concurrent delete+insert with an unchanged total can still shift a window; affected rows are only quarantined, never falsely matched. `assignment_state` is 0 = none (no assigned user), 1 = unverified legacy assignment (not a permission), 2 = verified (only an explicit authoritative action sets it). Unverified assignments are not permissions: ACL must also require a matched registration (`guid` non-NULL, `match_state` matched) before considering any assignment state, so a quarantined row is denied regardless. The admin peer list accepts `match_state` and `assignment_state` filters for reviewing affected rows; the pre-ACL activation review uses the admin access report (see [Access control administration](#access-control-administration)). After startup the projection is synchronized from HBBS every 10 seconds, so the catalog projection may lag HBBS by up to one interval. The sync stores `uuid` in
 the client JSON representation (standard padded base64 of the UUID bytes, the
 same form `/api/sysinfo` and login store in `device_uuid`): HBBS hex is normalized
 only for comparison, an existing value whose bytes already agree is left
@@ -1136,8 +1193,9 @@ YAML setting is ignored; branding asset URLs use the public API origin.
 The canonical schema version and migration logic are in [cmd/apimain.go](cmd/apimain.go).
 Schema 291 adds the durable completion marker for the one-time credential migration.
 Resolve duplicate preset owner/name rows and OAuth identities before migration;
-stored branding fields must pass validation. SQLite migration tests exist;
-equivalent MySQL/PostgreSQL migration and read/write coverage is not established.
+stored branding fields must pass validation. SQLite migration tests exist; CI
+also runs targeted MySQL/PostgreSQL migration and login suites described in
+[Database support](../docs/DATABASE-SUPPORT.md).
 
 The unauthenticated `/api/sysinfo` and `/api/heartbeat` bodies are limited to
 64 KiB. `/api/sysinfo` inventory is rejected, never truncated, when `hostname`,
