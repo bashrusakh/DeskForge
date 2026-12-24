@@ -33,6 +33,9 @@
   "Ok": { "One": "ОК" },
   "Send": { "One": "Отправить" },
   "SessionControls": { "One": "Управление сеансом" },
+  "PinControls": { "One": "Закрепить панель управления" },
+  "UnpinControls": { "One": "Открепить панель управления" },
+  "ShowControls": { "One": "Показать панель управления" },
   "Disconnect": { "One": "Отключиться" },
   "Chat": { "One": "Чат" },
   "ChatUnread": {

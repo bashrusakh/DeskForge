@@ -308,6 +308,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="shellEl" class="session-shell">
+    <SessionToolbar :container="shellEl" :pan-mode="panMode" @toggle-pan="togglePan" />
     <div
       ref="rootEl"
       class="session-screen"
@@ -351,7 +352,6 @@ onBeforeUnmount(() => {
       </p>
     </div>
     <p class="session-shell__sr" role="status" aria-live="polite" aria-atomic="true">{{ diagnosticsAnnouncementText }}</p>
-    <SessionToolbar :container="shellEl" :pan-mode="panMode" @toggle-pan="togglePan" />
   </div>
 </template>
 

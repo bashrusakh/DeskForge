@@ -33,6 +33,9 @@
   "Ok": { "One": "确定" },
   "Send": { "One": "发送" },
   "SessionControls": { "One": "会话控制" },
+  "PinControls": { "One": "固定控制面板" },
+  "UnpinControls": { "One": "取消固定控制面板" },
+  "ShowControls": { "One": "显示控制面板" },
   "Disconnect": { "One": "断开连接" },
   "Chat": { "One": "聊天" },
   "ChatUnread": {

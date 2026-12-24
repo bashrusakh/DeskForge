@@ -33,6 +33,9 @@
   "Ok": { "One": "OK" },
   "Send": { "One": "Send" },
   "SessionControls": { "One": "Session controls" },
+  "PinControls": { "One": "Pin controls" },
+  "UnpinControls": { "One": "Unpin controls" },
+  "ShowControls": { "One": "Show controls" },
   "Disconnect": { "One": "Disconnect" },
   "Chat": { "One": "Chat" },
   "ChatUnread": {

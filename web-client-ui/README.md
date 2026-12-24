@@ -39,6 +39,56 @@ remote sessions, but the connect screen renders without one.
 | `src/api/` | Account login, MFA and logout; challenge secrets stay in memory. |
 | `src/i18n/` | Shared catalog shape with the admin UI; no vue-i18n dependency. |
 
+## Session layout
+
+The remote session fills the viewport: `.session-screen` is an absolute
+`inset: 0` surface containing the full-size canvas, the bottom status stack
+passes pointer input through, and the session controls are a centered overlay
+rather than a layout row. The overlay sits at the top of the session viewport
+(`top: max(12px, env(safe-area-inset-top))`, width `max-content`, capped at
+`calc(100% - 16px)`) above the bottom stack, so the canvas and Match viewer
+geometry are not reduced. The panel container passes pointer events through, so
+clicks on its padding reach the remote canvas; the control groups and open
+poppers/drawers remain interactive.
+
+The overlay uses a dark translucent glass pill with light ink and restyled
+Element Plus controls in light and dark application themes. Desktop controls
+are compact (24 px). On coarse pointers and viewports up to 720 px, toolbar
+buttons use 40 × 40 px touch targets with compact spacing and keep icon-only
+labels hidden. At 767 px and below, a More button toggles the secondary
+controls inside the panel at full width; between 768 px and 1100 px the
+controls wrap as needed; at 1101 px and wider they stay in one row. The reveal
+button at top center has a hit target of at least 24 px on fine pointers and
+40 px on touch/compact viewports, and its visual bar stays clear of the top
+edge.
+
+The panel starts expanded; pinning is off by default. A pin toggle
+(`.toolbar__pin`, `aria-pressed`) keeps the panel open and hides the reveal
+button; pin state is stored in `localStorage` under
+`web-client-toolbar-pinned` as `'1'` (pinned) or `'0'` (unpinned). When
+unpinned, the panel auto-hides after 2400 ms once capture is ready, focus and
+pointer are outside the panel, no drawer or overflow menu is open, and no
+Element Plus popper, overlay or dialog is visible. Interaction with the panel,
+drawers or dropdowns pauses/resets the timer; leaving or closing them starts it
+again. Stage pointer presses outside panel controls, Escape from the panel, or
+the auto-hide timer collapse the panel.
+
+Collapsed state adds `toolbar--collapsed` to the labeled `<nav id="toolbar">`,
+sets `inert` and `aria-hidden="true"`, removes pointer events from the whole
+panel subtree, and fades to `opacity: 0; visibility: hidden` while leaving the
+remote canvas clickable at the top edge. Only the reveal button remains. A
+pointer click on the reveal button expands the panel and restores focus to the
+remote session screen; keyboard activation expands it and focuses the first
+control in the panel. The panel controls precede the session screen in the DOM
+so Tab moves from the last panel control to the session screen. While the
+session screen has keyboard capture, Tab and Shift+Tab are forwarded to the
+remote peer (`preventDefault` is called) rather than moving local focus;
+Escape forwards to the peer and releases capture, removing the screen from tab
+order until clicked again. When capture is released, an uncaptured focused
+screen returns via Shift+Tab to the last toolbar control when expanded or the
+reveal button when collapsed. Drawers and overlay surfaces keep pointer
+interaction while the canvas remains full-viewport.
+
 ## Transport selection
 
 A session prefers a direct WebRTC path only when one is verified: the client
@@ -301,15 +351,45 @@ original language.
 
 ## Accessibility notes
 
-- Toolbar toggle buttons expose `aria-pressed`; the overflow button exposes
-  `aria-expanded`/`aria-controls`. The toolbar is a labeled `group` with
-  individual tab stops rather than a composite `toolbar` keyboard model.
+- The session toolbar is a labeled `<nav id="toolbar" aria-label="Session controls">`
+  landmark with individual tab stops rather than a composite `toolbar` keyboard
+  model. Toggle buttons (including the pin) expose `aria-pressed`, the More
+  button exposes `aria-expanded`/`aria-controls="toolbar-secondary"` and returns
+  focus when closed, and the reveal button is labeled with
+  `aria-controls="toolbar"` and `aria-expanded="false"` while the panel is
+  collapsed.
+- The collapsed panel is `inert` and `aria-hidden="true"` with all pointer
+  interaction disabled; focus moves to `.session-screen` if it was inside the
+  panel when the panel hides. A pointer click on the reveal button restores
+  focus to `.session-screen`, while keyboard activation moves focus to the first
+  panel control after rendering. When expanded, toolbar controls precede the
+  session screen in DOM order; when collapsed, the reveal button is the only
+  tab stop before the session screen. While the screen has keyboard capture,
+  Tab and Shift+Tab are forwarded to the remote peer instead of moving local
+  focus. After Escape releases capture, an uncaptured focused screen returns
+  via Shift+Tab to the last toolbar control when expanded or the reveal button
+  when collapsed, and Tab from the reveal button does not enter the inert
+  collapsed toolbar.
+- Auto-hide pauses while focus or the pointer is inside the panel, a drawer or
+  overflow menu is open, or a popper/overlay/dialog is visible; it resumes when
+  those blockers clear. Pin state persists via
+  `localStorage['web-client-toolbar-pinned']` (`'1'`/`'0'`).
 - Dialogs/drawers trap focus; overlay keystrokes never reach the remote. Escape
-  priority: browser fullscreen, topmost overlay, then remote input.
+  priority: leave browser fullscreen to the browser; let the topmost
+  drawer/dialog/overlay handle Escape; let an open select/Element Plus popper
+  close first; close an open overflow menu and return focus to More; from the
+  expanded toolbar, move focus to the remote screen (collapsing the panel when
+  unpinned; pinned keeps it open) without forwarding that Escape to the peer;
+  then remote input when `.session-screen` is focused (forwards Escape and
+  releases capture). Escape collapse calls `preventDefault`/`stopPropagation`
+  before focus moves so it is not forwarded.
 - The session container has `role="application"`, a translated label and a
-  keyboard-capture hint. When captured, Tab goes to the remote; Esc goes to the
-  remote and then releases capture, removing the canvas from tab order until
-  clicked again. Local controls remain keyboard-accessible.
+  keyboard-capture hint. While captured, Tab and Shift+Tab go to the remote
+  peer rather than moving local focus; Escape goes to the remote and releases
+  capture, removing the screen from tab order until clicked again. When
+  capture is released, an uncaptured focused screen returns via Shift+Tab to
+  the last toolbar control (expanded) or the reveal button (collapsed), and
+  Tab from the reveal button does not enter the inert collapsed toolbar.
 - IME composition is not forwarded key-by-key; the composed text is sent once
   on `compositionend` through the core string-input path (empty compositions
   are ignored).

@@ -82,13 +82,13 @@ watch(
   width: 24px;
   height: 24px;
   border-radius: 6px;
-  color: var(--color-text);
+  color: inherit;
   background: rgb(255 255 255 / 12%);
 }
 
 .permissions__badge--off {
-  color: var(--el-color-danger, #f56c6c);
-  opacity: 0.55;
+  color: #fca5a5;
+  opacity: 0.85;
 }
 
 .permissions__icon {
