@@ -146,12 +146,17 @@ error dialog is shown once when the budget is exhausted; an initial connect
 that never established a session keeps its existing error behavior.
 
 A direct path benefits from the deployment's STUN responder: hbbs answers STUN
-on its UDP port when `STUN=Y`. Behind the same-origin WS proxy no STUN is
-configured (the gateway exposes no UDP path), so the browser gathers no
-server-reflexive candidates there. Behind a TLS reverse proxy without the
-same-origin WS gateway marker, the derived STUN port may not answer: ICE then
-has no server-reflexive candidates either and the WSS relay remains the
-fallback. The client never contacts public STUN servers.
+on its UDP port when `STUN=Y`. In the same-origin WS gateway mode, the browser
+uses `stun:<public-origin-host>:<HBBS UDP port>` only when the deployment
+enables that opt-in; the public origin host must serve (forward) the ID server
+UDP port, and the standalone Compose deployment already publishes `21116/udp`.
+With `STUN=N` or unset, gateway mode configures no STUN server, so ICE gathers
+no server-reflexive candidates and the WSS relay remains the fallback. Behind a
+TLS reverse proxy without the same-origin WS gateway marker, the derived STUN
+port may not answer: ICE then has no server-reflexive candidates either and the
+WSS relay remains the fallback. The client never contacts public STUN servers.
+Only the browser uses this HBBS STUN endpoint in gateway mode; a native host
+keeps its own ICE/STUN configuration.
 
 ## Session video and quality monitor
 

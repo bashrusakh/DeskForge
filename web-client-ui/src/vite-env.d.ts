@@ -6,9 +6,11 @@
 // components into DefineComponent<{}, {}, unknown> and hiding prop/emit
 // mismatches. Plain tsc is no longer used for typechecking this package.
 
-// Core connection.ts reads this opt-in single-node gateway flag; the core
-// project declares it in its own vite-env.d.ts, which is outside this
+// Core connection.ts reads these opt-in single-node gateway flags; the core
+// project declares them in its own vite-env.d.ts, which is outside this
 // package's program.
 interface Window {
   deskforgeWsProxy?: boolean
+  deskforgeStun?: boolean
+  deskforgeStunPort?: number
 }
