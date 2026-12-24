@@ -29,7 +29,7 @@ All three GORM backends are supported and were exercised at runtime.
 
 ## Current CI coverage
 
-As of schema version 312 (2026-12-23), the Go CI job runs
+As of schema version 313 (2026-12-25), the Go CI job runs
 [`tests/protocol-credential-upgrade.sh`](../tests/protocol-credential-upgrade.sh)
 against disposable MySQL 8.4 (`mysql:8.4`) and PostgreSQL 16
 (`postgres:16-alpine`) containers. It covers:
@@ -37,8 +37,8 @@ against disposable MySQL 8.4 (`mysql:8.4`) and PostgreSQL 16
 - protocol credential upgrade from frozen schema-292 fixtures to the current
   schema (upgrade, rollback, key rejection, exact credential round-trip, share
   expiry and restart);
-- the schema-310 software-release, schema-311 hot-path index and schema-312
-  uniqueness migration suites;
+- the schema-310 software-release, schema-311 hot-path index, schema-312
+  uniqueness and schema-313 organization migration suites;
 - the UTC timestamp matrix across SQLite, MySQL and PostgreSQL and the legacy
   timestamp procedure on MySQL and PostgreSQL (see
   [Automated tests](#automated-tests));
@@ -81,6 +81,26 @@ runtime matrix or general CRUD tests on external engines.
   Schema 293 widens protocol credential columns before the separate startup
   data migration; schema 292 drops the retired Builder configuration column if present; see
   [API secrets and schema](../api/README.md#secrets-and-schema).
+- Schema 313 adds the `organizations` root table and additive `organization_id`
+  columns/indexes on `groups`, `device_groups`, `users` (plus `org_role`),
+  `login_logs`, `audit_conns`, `audit_files`, `server_audits`,
+  `device_api_tokens` and `device_deployments`. `peers.organization_id` is not
+  added in v1: a peer's organization is derived from its verified owner or
+  device group, so there is no peer DDL. DDL runs
+  outside the transaction (MySQL implicitly commits DDL); a
+  `organization_backfill_v313` marker-gated backfill runs in one transaction
+  with the marker and version rows. It inserts the default organization without
+  an explicit id, attributes legacy groups/device_groups, self-service users
+  (`org_role = 'org_member'`), login logs by user, and client audit rows whose
+  `registration_guid` unambiguously maps to one matched peer with one verified
+  organization; global staff stay `organization_id = 0, org_role = ''` and
+  `server_audits` stays at 0. Any failure inside the gate rolls back the data
+  and marker. Fresh installs create the default organization, its
+  default/share groups and the global admin (`organization_id = 0`,
+  `org_role = ''`); `DefaultGroupIdFor` never falls back to org 1. Downgrade is
+  additive; an older binary ignores the new schema, and rows it creates stay
+  `organization_id = 0` on re-upgrade because the marker exists, until a global
+  admin assigns them explicitly (or a backup is restored).
 - Schema 312 enforces the existing uniqueness invariants in the database.
   `AddressBookCollectionRule` is unique on `(type, collection_id, to_id)` via
   `idx_ab_rules_type_coll_to`; `UserToken.Token` and
@@ -528,7 +548,8 @@ The script provisions its disposable databases in `postgres:16-alpine`
 in the Go CI job. It exercises the affected schema-292 tables,
 the current schema and startup data migration, rollback, key rejection, exact
 credential round-trip, share expiry, restart and the schema-310 software-release,
-schema-311 hot-path index and schema-312 uniqueness migration suites. It does
+schema-311 hot-path index, schema-312 uniqueness and schema-313 organization
+migration suites. It does
 not replace the full runtime matrix or general CRUD tests on external engines.
 The targeted suites are summarized under
 [Current CI coverage](#current-ci-coverage).

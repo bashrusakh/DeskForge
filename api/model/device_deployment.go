@@ -18,13 +18,14 @@ package model
 // deployment is unconsumed while ConsumedAt is 0 and ExpiresAt is in the
 // future.
 type DeviceDeployment struct {
-	RowId      uint   `json:"row_id" gorm:"primaryKey"`
-	Id         string `json:"id" gorm:"size:128;uniqueIndex;not null"`
-	UuidHex    string `json:"uuid_hex" gorm:"size:128;default:'';not null"`
-	PkHex      string `json:"pk_hex" gorm:"size:64;default:'';not null"`
-	TokenId    uint   `json:"token_id" gorm:"default:0;not null;index"`
-	ExpiresAt  int64  `json:"expires_at" gorm:"default:0;not null"`
-	ConsumedAt int64  `json:"consumed_at" gorm:"default:0;not null"`
+	RowId          uint   `json:"row_id" gorm:"primaryKey"`
+	OrganizationId uint   `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_device_deployments_org"`
+	Id             string `json:"id" gorm:"size:128;uniqueIndex;not null"`
+	UuidHex        string `json:"uuid_hex" gorm:"size:128;default:'';not null"`
+	PkHex          string `json:"pk_hex" gorm:"size:64;default:'';not null"`
+	TokenId        uint   `json:"token_id" gorm:"default:0;not null;index"`
+	ExpiresAt      int64  `json:"expires_at" gorm:"default:0;not null"`
+	ConsumedAt     int64  `json:"consumed_at" gorm:"default:0;not null"`
 	TimeModel
 }
 

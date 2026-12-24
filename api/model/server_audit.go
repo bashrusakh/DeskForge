@@ -77,6 +77,9 @@ const (
 // rows older than the configured window. Neither is an immutability guarantee.
 type ServerAudit struct {
 	IdModel
+	// OrganizationId is the organization context of the audited object, 0 for
+	// global actions and cross-organization connections.
+	OrganizationId uint `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_server_audits_org;index:idx_server_audits_org_created,priority:1"`
 	// OperatorUserId is the acting account id, 0 for a system action.
 	OperatorUserId uint `json:"operator_user_id" gorm:"default:0;not null;index"`
 	// OperatorName is the acting account's username snapshot at event time.
@@ -97,7 +100,7 @@ type ServerAudit struct {
 	// CreatedAt and UpdatedAt are declared here instead of embedding
 	// TimeModel so created_at carries an index: the default list order and
 	// the time-range filters use it.
-	CreatedAt custom_types.AutoTime `json:"created_at" gorm:"type:timestamp;index"`
+	CreatedAt custom_types.AutoTime `json:"created_at" gorm:"type:timestamp;index;index:idx_server_audits_org_created,priority:2"`
 	UpdatedAt custom_types.AutoTime `json:"updated_at" gorm:"type:timestamp;"`
 }
 

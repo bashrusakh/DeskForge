@@ -3873,6 +3873,7 @@ export interface components {
             ip?: string;
             /** @description Nonce is the client idempotency value, empty when the client sent none. */
             nonce?: string;
+            organization_id?: number;
             peer_id?: string;
             session_id?: string;
             /**
@@ -3917,6 +3918,7 @@ export interface components {
             ip?: string;
             /** @description Nonce is the client idempotency value, empty when the client sent none. */
             nonce?: string;
+            organization_id?: number;
             peer_id?: string;
             session_id?: string;
             /**
@@ -3967,6 +3969,7 @@ export interface components {
             /** @description Nonce is the client idempotency value, empty when the client sent none. */
             nonce?: string;
             num?: number;
+            organization_id?: number;
             path?: string;
             peer_id?: string;
             /**
@@ -4078,6 +4081,7 @@ export interface components {
             created_at?: string;
             id?: number;
             name?: string;
+            organization_id?: number;
             /** Format: date-time */
             updated_at?: string;
         };
@@ -4118,6 +4122,7 @@ export interface components {
             created_at?: string;
             id?: number;
             name?: string;
+            organization_id?: number;
             type?: number;
             /** Format: date-time */
             updated_at?: string;
@@ -4137,6 +4142,7 @@ export interface components {
             id?: number;
             ip?: string;
             is_deleted?: number;
+            organization_id?: number;
             /** @description windows,linux,mac,android,ios */
             platform?: string;
             /** @description account,oauth */
@@ -4312,6 +4318,11 @@ export interface components {
             operator_name?: string;
             /** @description OperatorUserId is the acting account id, 0 for a system action. */
             operator_user_id?: number;
+            /**
+             * @description OrganizationId is the organization context of the audited object, 0 for
+             *     global actions and cross-organization connections.
+             */
+            organization_id?: number;
             /** @description Result is one of the ServerAuditResult values. */
             result?: string;
             /** Format: date-time */
@@ -4443,6 +4454,8 @@ export interface components {
             group_id?: number;
             id?: number;
             nickname?: string;
+            org_role?: string;
+            organization_id?: number;
             remark?: string;
             role?: components["schemas"]["model.Role"];
             status?: components["schemas"]["model.StatusCode"];
