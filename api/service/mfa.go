@@ -80,6 +80,13 @@ func lockedAccount(tx *gorm.DB, id uint) (*model.User, error) {
 	if u.Status != model.COMMON_STATUS_ENABLE {
 		return nil, ErrMFA
 	}
+	disabled, err := organizationDisabledForUser(tx, &u)
+	if err != nil {
+		return nil, err
+	}
+	if disabled {
+		return nil, ErrOrganizationDisabled
+	}
 	return &u, nil
 }
 

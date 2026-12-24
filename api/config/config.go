@@ -21,17 +21,22 @@ const (
 )
 
 type App struct {
-	WebClient        int           `mapstructure:"web-client"`
-	Register         bool          `mapstructure:"register"`
-	RegisterStatus   int           `mapstructure:"register-status"`
-	ShowSwagger      int           `mapstructure:"show-swagger"`
-	TokenExpire      time.Duration `mapstructure:"token-expire"`
-	WebSso           bool          `mapstructure:"web-sso"`
-	DisablePwdLogin  bool          `mapstructure:"disable-pwd-login"`
-	RequireAdminMFA  bool          `mapstructure:"require-admin-mfa"`
-	CaptchaThreshold int           `mapstructure:"captcha-threshold"`
-	BanThreshold     int           `mapstructure:"ban-threshold"`
-	ApiBase          string        `mapstructure:"api-base"`
+	WebClient int `mapstructure:"web-client"`
+	// OrganizationsEnabled exposes the stage-2 organization portal and global
+	// organization administration. Off by default: existing single-tenant
+	// behavior and routes remain unchanged, and authenticated requests record
+	// aggregate shadow classifications only.
+	OrganizationsEnabled bool          `mapstructure:"organizations-enabled"`
+	Register             bool          `mapstructure:"register"`
+	RegisterStatus       int           `mapstructure:"register-status"`
+	ShowSwagger          int           `mapstructure:"show-swagger"`
+	TokenExpire          time.Duration `mapstructure:"token-expire"`
+	WebSso               bool          `mapstructure:"web-sso"`
+	DisablePwdLogin      bool          `mapstructure:"disable-pwd-login"`
+	RequireAdminMFA      bool          `mapstructure:"require-admin-mfa"`
+	CaptchaThreshold     int           `mapstructure:"captcha-threshold"`
+	BanThreshold         int           `mapstructure:"ban-threshold"`
+	ApiBase              string        `mapstructure:"api-base"`
 	// Pre-login report budgets per client IP, in requests per minute. Each
 	// class has its own token bucket. An absent value selects the documented
 	// defaults in utils (sysinfo/audit 300, switch-grant 60); an explicit
@@ -592,6 +597,7 @@ func readConfigFile(v *viper.Viper, path string, allowMissing bool) error {
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.SetEnvPrefix("RUSTDESK_API")
 	v.SetDefault("app.require-admin-mfa", false)
+	v.SetDefault("app.organizations-enabled", false)
 	v.SetDefault("app.show-swagger", 1)
 	v.SetDefault("gorm.type", TypeSqlite)
 	v.SetDefault("gorm.max-idle-conns", DefaultMaxIdleConns)
@@ -633,6 +639,7 @@ func readConfigFile(v *viper.Viper, path string, allowMissing bool) error {
 	// Bind the request-protection keys explicitly so RUSTDESK_API_APP_*
 	// overrides work even with an older config file that predates them.
 	for _, key := range []string{
+		"app.organizations-enabled",
 		"app.request-body-limit",
 		"app.request-body-limit-upload",
 		"app.rate-limit.disable",

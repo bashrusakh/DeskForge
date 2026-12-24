@@ -2528,6 +2528,186 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/org/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current organization metadata
+         * @description Read-only metadata of the selected organization. Organization admins always address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.
+         */
+        get: operations["AdminOrgCurrent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Organization dashboard counts
+         * @description Organization-only user/status/group/device-group/device counts. Devices are attributed by verified owner organization, else device group organization, else server-level.
+         */
+        get: operations["AdminOrgDashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/license": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Organization license projection
+         * @description Read-only license state, expiry, granted and denied license features, quotas and only this organization's usage. Excludes artifact, hash, license id, scope, public key material and other organizations' usage.
+         */
+        get: operations["AdminOrgLicense"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization users
+         * @description Read-only paginated directory of the selected organization. Global staff accounts are excluded even if attributed to the organization.
+         */
+        get: operations["AdminOrgUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/organization/create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create an organization
+         * @description Global administrator only. Validates trimmed name (1-128 characters) and non-negative seat_limit; provisions default/share groups transactionally.
+         */
+        post: operations["AdminOrganizationCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/organization/detail/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Organization detail
+         * @description Global administrator only. Returns one organization or the indistinguishable not-found result.
+         */
+        get: operations["AdminOrganizationDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/organization/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disable an organization
+         * @description Global administrator only. Sets status to disabled and revokes organization member sessions/tokens in the same audited transaction. Re-enable through update with status 1.
+         */
+        post: operations["AdminOrganizationDisable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/organization/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organizations
+         * @description Global administrator only. Paginated organizations without secrets.
+         */
+        get: operations["AdminOrganizationList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/organization/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update an organization
+         * @description Global administrator only. Updates name, seat_limit and/or status (0 disabled, 1 enabled/re-enabled). Disabling revokes organization member sessions transactionally.
+         */
+        post: operations["AdminOrganizationUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/peer/assign": {
         parameters: {
             query?: never;
@@ -3582,6 +3762,19 @@ export interface components {
             pkce_method?: "S256" | "plain";
             scopes?: string;
         };
+        "admin.OrganizationCreateForm": {
+            name?: string;
+            seat_limit?: number;
+        };
+        "admin.OrganizationDisableForm": {
+            id?: number;
+        };
+        "admin.OrganizationUpdateForm": {
+            id?: number;
+            name?: string;
+            seat_limit?: number;
+            status?: number;
+        };
         "admin.PeerAssignForm": {
             group_id?: number;
             row_id?: number;
@@ -4177,6 +4370,22 @@ export interface components {
         };
         "model.OauthList": {
             list?: components["schemas"]["model.Oauth"][];
+            page?: number;
+            page_size?: number;
+            total?: number;
+        };
+        "model.Organization": {
+            /** Format: date-time */
+            created_at?: string;
+            id?: number;
+            name?: string;
+            seat_limit?: number;
+            status?: number;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        "model.OrganizationList": {
+            list?: components["schemas"]["model.Organization"][];
             page?: number;
             page_size?: number;
             total?: number;
@@ -4782,6 +4991,38 @@ export interface components {
             id_server?: components["schemas"]["service.ServerMetrics"];
             relay_server?: components["schemas"]["service.ServerMetrics"];
             timestamp?: string;
+        };
+        "service.OrgDashboardStats": {
+            disabled_users?: number;
+            enabled_users?: number;
+            organization_id?: number;
+            total_device_groups?: number;
+            total_devices?: number;
+            total_groups?: number;
+            total_users?: number;
+        };
+        "service.OrgLicenseStatus": {
+            denied_features?: string[];
+            enforced?: boolean;
+            expires_at?: number;
+            features?: string[];
+            grace_period_seconds?: number;
+            grace_until?: number;
+            now?: number;
+            over_quota?: string[];
+            pro?: boolean;
+            profile?: string;
+            quotas?: {
+                [key: string]: number;
+            };
+            seat_limit?: number;
+            seats_used?: number;
+            state?: string;
+            state_reason?: string;
+            usage?: {
+                [key: string]: number;
+            };
+            warnings?: components["schemas"]["service.LicenseWarning"][];
         };
         "service.PeerAssignResult": {
             assignment_state?: number;
@@ -10174,6 +10415,431 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["response.ErrorResponse"];
+                };
+            };
+        };
+    };
+    AdminOrgCurrent: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.Organization"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgDashboard: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.OrgDashboardStats"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgLicense: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.OrgLicenseStatus"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgUsers: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number */
+                page?: number;
+                /** @description Rows per page */
+                page_size?: number;
+                /** @description Username filter */
+                username?: string;
+                /** @description Email filter */
+                email?: string;
+                /** @description Sort field: username, nickname, created_at */
+                sort_by?: string;
+                /** @description Sort direction: asc (default), desc */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.UserList"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrganizationCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Organization create payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.OrganizationCreateForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.Organization"];
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrganizationDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.Organization"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrganizationDisable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Organization disable payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.OrganizationDisableForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.Organization"];
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrganizationList: {
+        parameters: {
+            query?: {
+                /** @description Page number */
+                page?: number;
+                /** @description Rows per page */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.OrganizationList"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrganizationUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Organization update payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.OrganizationUpdateForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.Organization"];
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
                 };
             };
         };

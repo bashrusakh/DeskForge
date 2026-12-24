@@ -243,6 +243,62 @@ ICE/STUN configuration.
 Acceptance evidence, the live-peer matrix and the rollout/rollback steps are
 in [WebRTC acceptance](WEBRTC-ACCEPTANCE.md).
 
+## Organization portal
+
+Stage 2 organization administration is **disabled by default**
+(`app.organizations-enabled`; environment fallback
+`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=false`). The schema stays at version
+313; enabling the flag adds no migration. With the flag off, the stage-2
+organization routes are not registered, existing routes and single-tenant
+behavior are unchanged, and authenticated requests, including device-token
+routes observed by route class, record only throttled, bounded shadow counters
+(route class, scope kind, rows that would be filtered, routes without scope and
+unexpected divergences) using fixed route templates. Non-user device-token
+credentials are classified with scope kind `none`; `rows_would_filter` remains
+`0` in stage 2 because legacy data-plane reads are not scope-converted until
+stage 4. Shadow logs never include usernames, organization names, email,
+tokens, IPs, request bodies, query strings or raw URLs; the default
+single-tenant baseline has zero unexpected divergences.
+
+When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
+
+- **Global organization CRUD (global administrator only):**
+  `GET /api/admin/organization/list`, `POST /api/admin/organization/create`,
+  `GET /api/admin/organization/detail/{id}`, `POST /api/admin/organization/update`
+  and `POST /api/admin/organization/disable`. Names are trimmed and must be
+  1–128 characters; `seat_limit` must be non-negative. Creation provisions the
+  organization's default and share groups transactionally and starts empty.
+  Updates change name, `seat_limit` and/or status (`0` disabled, `1`
+  enabled/re-enabled). Disabling sets status `0` and revokes every non-global
+  member's sessions/tokens in the same audited transaction; re-enabling uses
+  update with status `1`. Every mutation writes a bounded server-observed audit
+  entry with no organization or request names and no credentials; like other
+  server-observed audit rows, it includes the acting account's operator name
+  snapshot.
+- **Disabled organizations:** member sessions/tokens are revoked, new sign-in
+  is rejected while disabled, and an existing or freshly issued token cannot
+  access authenticated surfaces until the organization is re-enabled. Old
+  tokens stay revoked after re-enable; users must sign in again. Global staff
+  accounts are never treated as organization members and are not revoked by an
+  organization disable.
+- **Read-only organization portal:** `GET /api/admin/org/current`,
+  `/api/admin/org/license`, `/api/admin/org/users` and
+  `/api/admin/org/dashboard`. An `org_admin` addresses only the organization
+  stored on its own account; injected query/header/body/path values never
+  change that scope. Global administrators must select an existing enabled
+  organization through the validated `org_id` query parameter (missing,
+  invalid or disabled selections are denied; there is no all-organizations
+  mode). Global operators/auditors, `org_member` accounts and anonymous
+  requests are denied. `/org/license` shows state, expiry, complete known
+  granted and denied license features, quotas and only that organization's own
+  usage; artifact, hash, scope, license id, public-key configuration and other
+  organizations' usage are never exposed. `/org/users` excludes global staff accounts.
+  `/org/dashboard` counts only the organization's members, statuses, groups,
+  device groups and devices attributed by verified owner, else device group,
+  else server-level.
+- Stages 3–5 (organization user CRUD/seat enforcement, data-plane isolation
+  and organization UI) remain separate and are not enabled by this flag.
+
 ## WebSocket gateway
 
 The same-origin gateway proxies `/ws/id` and `/ws/relay` to local HBBS/HBBR. HTTP uses WS, HTTPS uses WSS. Native client ports are unchanged.
@@ -1234,6 +1290,7 @@ The full reference is [`.env.example`](../.env.example). Use the admin panel for
 | `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder's GitHub Actions secret `WORKFLOW_PAYLOAD_KEY`. |
 | `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
 | `RUSTDESK_API_BACKUP_ENABLED` | Enables the admin-only backup export (`/api/admin/backup`); off by default. The archive contains every secret and the server private key and includes the configured local artifact root (default `/rdgen-data`); S3 artifact storage is excluded explicitly and backed up separately; see [Server backup and restore](#server-backup-and-restore). |
+| `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED` | Enables stage-2 organization administration and the read-only organization portal (`app.organizations-enabled`); off by default. Off keeps existing routes and behavior unchanged and logs only aggregate shadow classifications; on exposes global administrator organization CRUD and `org_admin` own-organization reads. See [Organization portal](#organization-portal). |
 | `RUSTDESK_API_GORM_TYPE`, `RUSTDESK_API_GORM_MAX_IDLE_CONNS`, `RUSTDESK_API_GORM_MAX_OPEN_CONNS`, `RUSTDESK_API_GORM_CONN_MAX_LIFETIME`, `RUSTDESK_API_GORM_CONN_MAX_IDLE_TIME`, `RUSTDESK_API_GORM_CONNECT_TIMEOUT`; `RUSTDESK_API_MYSQL_*`; `RUSTDESK_API_POSTGRESQL_*` | Database engine, pool bounds and connection fields (including `RUSTDESK_API_MYSQL_TLS` and `RUSTDESK_API_POSTGRESQL_TIME_ZONE`). Defaults and field meanings are in [`.env.example`](../.env.example) and [Database support](DATABASE-SUPPORT.md#configuration-keys). |
 
 Bundled native launchers require the server key (`-k _`); raw `KEY` and `ENCRYPTED_ONLY` do not control them. Configure OAuth/OIDC in the admin panel, not historical `RUSTDESK_API_OAUTH_*` variables. Remove ignored legacy `oss`, `cache`, `redis`, and `rustdesk.personal` YAML sections or `RUSTDESK_API_RUSTDESK_PERSONAL`; uploads and existing address books, entries and tags are retained.

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"testing"
 
 	"gorm.io/driver/sqlite"
@@ -81,6 +82,48 @@ func TestDefaultGroupIdForNeverFallsBackToOrg1(t *testing.T) {
 	}
 	if count != 2 {
 		t.Fatalf("org 2 group count = %d, want 2 after idempotent retry", count)
+	}
+}
+
+func TestOrganizationByIdInScope(t *testing.T) {
+	db := openOrganizationTestDB(t)
+	org1, err := CreateOrganization(db, &model.Organization{Name: "Org One"})
+	if err != nil {
+		t.Fatalf("create org one: %v", err)
+	}
+	org2, err := CreateOrganization(db, &model.Organization{Name: "Org Two"})
+	if err != nil {
+		t.Fatalf("create org two: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		scope   Scope
+		id      uint
+		want    uint
+		wantErr error
+	}{
+		{"global finds first org", GlobalScope(), org1.Id, org1.Id, nil},
+		{"global finds second org", GlobalScope(), org2.Id, org2.Id, nil},
+		{"org scope finds own org", Scope{OrgId: org1.Id}, org1.Id, org1.Id, nil},
+		{"org scope rejects foreign org", Scope{OrgId: org1.Id}, org2.Id, 0, gorm.ErrRecordNotFound},
+		{"global absent org", GlobalScope(), 9999, 0, gorm.ErrRecordNotFound},
+		{"org scope absent org", Scope{OrgId: org1.Id}, 9999, 0, gorm.ErrRecordNotFound},
+		{"zero id", GlobalScope(), 0, 0, gorm.ErrRecordNotFound},
+		{"invalid scope", Scope{}, org1.Id, 0, ErrOrgScopeRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := OrganizationByIdInScope(db, tc.scope, tc.id)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) || got != nil {
+					t.Fatalf("OrganizationByIdInScope = %+v, %v; want nil, %v", got, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || got == nil || got.Id != tc.want {
+				t.Fatalf("OrganizationByIdInScope = %+v, %v; want org id %d", got, err, tc.want)
+			}
+		})
 	}
 }
 

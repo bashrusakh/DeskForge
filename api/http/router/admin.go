@@ -2,6 +2,7 @@ package router
 
 import (
 	"github.com/gin-gonic/gin"
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/controller/admin"
 	"rustdesk-server/api/http/controller/admin/my"
 	"rustdesk-server/api/http/middleware"
@@ -23,6 +24,7 @@ func Init(g *gin.Engine) {
 	// через c.Abort() и заголовки не дойдут до клиента.
 	adg.Use(middleware.NoCache(), middleware.BackendUserAuth())
 	adg.Use(middleware.RateLimit(utils.RateClassUser))
+	adg.Use(middleware.OrgShadow())
 	FileBind(adg)
 	DashboardBind(adg)
 	MetricsBind(adg)
@@ -51,6 +53,10 @@ func Init(g *gin.Engine) {
 	CustomBuildBind(adg)
 	CustomPresetBind(adg)
 	GithubBuildConfigBind(adg)
+	if global.Config.App.OrganizationsEnabled {
+		OrganizationBind(adg)
+		OrgPortalBind(adg)
+	}
 
 	// Public (no-auth) эндпоинты custom_build — вынесены из adg, чтобы не наследовать
 	// BackendUserAuth. Доступ по download_key (capability URL).
@@ -98,7 +104,7 @@ func LoginBind(rg *gin.RouterGroup) {
 	// the authenticated admin group middleware. This keeps login public while
 	// ensuring the supplied api-token is placed in the request context for
 	// revocation.
-	rg.POST("/logout", middleware.BackendUserAuth(), cont.Logout)
+	rg.POST("/logout", middleware.BackendUserAuth(), middleware.OrgShadow(), cont.Logout)
 	rg.GET("/login-options", cont.LoginOptions)
 	rg.POST("/oidc/auth", cont.OidcAuth)
 	rg.GET("/oidc/auth-query", cont.OidcAuthQuery)
@@ -355,6 +361,7 @@ func ConfigBind(rg *gin.RouterGroup) {
 	// супермножество (включая register, ws_host, show_swagger) и нужен
 	// только админ-панели — потому дополнительно защищён adminGuard().
 	aR.Use(middleware.BackendUserAuth())
+	aR.Use(middleware.OrgShadow())
 	aR.Use(middleware.RateLimit(utils.RateClassUser))
 	aR.GET("/server", rs.ServerConfig)
 	aR.GET("/app", rs.AppConfig)
@@ -519,6 +526,31 @@ func BackupBind(rg *gin.RouterGroup) {
 	aR := rg.Group("/backup").Use(adminGuard()...).Use(middleware.RateLimit(utils.RateClassSensitive))
 	aR.GET("", cont.Download)
 	aR.POST("", cont.DownloadEncrypted)
+}
+
+// OrganizationBind exposes global organization administration. Every route
+// requires the persisted global administrator role; organization roles never
+// pass RequireRoles.
+func OrganizationBind(rg *gin.RouterGroup) {
+	cont := &admin.Organization{}
+	aR := rg.Group("/organization").Use(adminGuard()...)
+	aR.GET("/list", cont.List)
+	aR.POST("/create", cont.Create)
+	aR.GET("/detail/:id", cont.Detail)
+	aR.POST("/update", cont.Update)
+	aR.POST("/disable", cont.Disable)
+}
+
+// OrgPortalBind exposes the read-only organization portal. OrgGuard resolves
+// the persisted organization context (or a global administrator's validated
+// org_id query selection) and denies every other role.
+func OrgPortalBind(rg *gin.RouterGroup) {
+	cont := &admin.OrgPortal{}
+	org := rg.Group("/org").Use(middleware.OrgGuard()).Use(middleware.RateLimit(utils.RateClassAdmin))
+	org.GET("/current", cont.Current)
+	org.GET("/license", cont.License)
+	org.GET("/users", cont.Users)
+	org.GET("/dashboard", cont.Dashboard)
 }
 
 // adminGuard enforces administrator privilege and then the privileged-admin
