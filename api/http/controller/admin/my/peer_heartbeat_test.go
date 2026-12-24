@@ -19,8 +19,9 @@ func TestMyPeerListOverlaysHeartbeatWithoutWriting(t *testing.T) {
 	db, caller := newMyPeerTest(t)
 	peer := &model.Peer{
 		Id: "device", Uuid: deviceUuidBase64(1), UserId: caller.Id,
-		MatchState:     model.PeerMatchStateMatched,
-		LastOnlineTime: 100, LastOnlineIp: "198.51.100.1",
+		MatchState:      model.PeerMatchStateMatched,
+		AssignmentState: model.PeerAssignmentStateVerified,
+		LastOnlineTime:  100, LastOnlineIp: "198.51.100.1",
 	}
 	if err := db.Create(peer).Error; err != nil {
 		t.Fatalf("create peer: %v", err)

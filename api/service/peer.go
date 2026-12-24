@@ -68,14 +68,15 @@ func (ps *PeerService) InfoByRowId(id uint) *model.Peer {
 	return p
 }
 
-// ListByUserIds returns the catalog devices owned by the given users. It
-// applies the same matched-registration scope as every other catalog list:
-// quarantined/unreconciled rows with a retained legacy user_id are operator
-// resolution rows, not devices.
+// ListByUserIds returns catalog devices with verified assignments owned by the
+// given users. It applies the same matched-registration scope as every other
+// catalog list: quarantined/unreconciled rows with a retained legacy user_id
+// are operator resolution rows, not devices.
 func (ps *PeerService) ListByUserIds(userIds []uint, page, pageSize uint) (res *model.PeerList) {
 	res = &model.PeerList{}
 	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.Peer{}).Scopes(model.PeerCatalogScope())
+	tx.Where("assignment_state = ?", model.PeerAssignmentStateVerified)
 	tx.Where("user_id in (?)", userIds)
 	tx.Count(&res.Total)
 	tx.Scopes(Paginate(page, pageSize))
