@@ -329,7 +329,11 @@ func ReplayServerCmds() <-chan struct{} {
 				global.Logger.Error(fmt.Sprintf("ReplayServerCmds panic: %v", r))
 			}
 		}()
-		states := service.AllService.ServerCmdService.AllCmdStates()
+		states, err := service.AllService.ServerCmdService.AllCmdStates()
+		if err != nil {
+			global.Logger.Error(fmt.Sprintf("ReplayServerCmds: failed to load server commands: %v", err))
+			return
+		}
 		if len(states) == 0 {
 			return
 		}

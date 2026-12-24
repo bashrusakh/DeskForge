@@ -8506,7 +8506,7 @@ export interface operations {
                 };
             };
             /** @description Login options could not be read */
-            400: {
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

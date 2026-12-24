@@ -109,6 +109,18 @@ func TestNativeListHandlersReportStoreFailures(t *testing.T) {
 			t.Fatalf("seed device group: %v", err)
 		}
 	}
+	seedUser := func(t *testing.T, db *gorm.DB) {
+		t.Helper()
+		if err := db.Create(nativeListUser(8, model.RoleSelfService)).Error; err != nil {
+			t.Fatalf("seed user: %v", err)
+		}
+	}
+	shareGroup := func(t *testing.T, db *gorm.DB) {
+		t.Helper()
+		if err := db.Model(&model.Group{}).Where("id = ?", 1).Update("type", model.GroupTypeShare).Error; err != nil {
+			t.Fatalf("make group share: %v", err)
+		}
+	}
 	seedTag := func(t *testing.T, db *gorm.DB) {
 		t.Helper()
 		if err := db.Create(&model.Tag{Name: "alpha", UserId: personal.Id}).Error; err != nil {
@@ -135,6 +147,18 @@ func TestNativeListHandlersReportStoreFailures(t *testing.T) {
 		{"peers device-group find", (&Group{}).Peers, http.MethodGet, "/api/peers?page=1&pageSize=10", "", personal, withSeed(seedDeviceGroup, (*[]*model.DeviceGroup)(nil)), "failed to load device groups"},
 		{"peers count", (&Group{}).Peers, http.MethodGet, "/api/peers?page=1&pageSize=10", "", personal, drop(&model.Peer{}), "failed to load peers"},
 		{"peers find", (&Group{}).Peers, http.MethodGet, "/api/peers?page=1&pageSize=10", "", personal, withSeed(seedPeer, (*[]*model.Peer)(nil)), "failed to load peers"},
+		{"users share count", (&Group{}).Users, http.MethodGet, "/api/users?page=1&pageSize=10", "", personal, func(t *testing.T, db *gorm.DB) {
+			shareGroup(t, db)
+			if err := db.Migrator().DropTable(&model.User{}); err != nil {
+				t.Fatalf("drop users: %v", err)
+			}
+		}, "failed to load users"},
+		{"users share find", (&Group{}).Users, http.MethodGet, "/api/users?page=1&pageSize=10", "", personal, func(t *testing.T, db *gorm.DB) {
+			shareGroup(t, db)
+			seedUser(t, db)
+			failNativeListFind(t, db, (*[]*model.User)(nil))
+		}, "failed to load users"},
+		{"peers admin user lookup", (&Group{}).Peers, http.MethodGet, "/api/peers?page=1&pageSize=10", "", admin, drop(&model.User{}), "failed to load users"},
 		{"device count", (&Group{}).Device, http.MethodGet, "/api/device-group/accessible", "", admin, drop(&model.DeviceGroup{}), "failed to load device groups"},
 		{"device find", (&Group{}).Device, http.MethodGet, "/api/device-group/accessible", "", admin, withSeed(seedDeviceGroup, (*[]*model.DeviceGroup)(nil)), "failed to load device groups"},
 		{"tags count", (&Ab{}).PTags, http.MethodPost, "/api/ab/tags/1-7-0", "1-7-0", personal, drop(&model.Tag{}), "failed to load tags"},
@@ -181,6 +205,82 @@ func TestNativeListHandlersPreserveSuccessShapes(t *testing.T) {
 		if payload.Total != 1 || len(payload.Data) != 1 || payload.Data[0].Id != "peer-1" ||
 			payload.Data[0].UserName != "user-7" || payload.Data[0].DeviceGroupName != "lab" {
 			t.Fatalf("peers response = %+v, want the owned peer with group name", payload)
+		}
+	})
+
+	t.Run("users share group", func(t *testing.T) {
+		db := setupNativeListTestDB(t)
+		if err := db.Model(&model.Group{}).Where("id = ?", 1).Update("type", model.GroupTypeShare).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, user := range []*model.User{nativeListUser(7, model.RoleSelfService), nativeListUser(8, model.RoleSelfService)} {
+			if err := db.Create(user).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		status, body := callNativeListHandler(t, (&Group{}).Users, http.MethodGet,
+			"/api/users?page=1&pageSize=10", "", nativeListUser(7, model.RoleSelfService))
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", status, body)
+		}
+		var payload struct {
+			Total uint `json:"total"`
+			Data  []struct {
+				Name    string         `json:"name"`
+				IsAdmin *bool          `json:"is_admin"`
+				Info    map[string]any `json:"info"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(body), &payload); err != nil {
+			t.Fatalf("decode users response %q: %v", body, err)
+		}
+		names := make(map[string]bool, len(payload.Data))
+		for _, item := range payload.Data {
+			names[item.Name] = true
+			if item.IsAdmin == nil || item.Info == nil {
+				t.Fatalf("users response item = %+v, want is_admin and info fields", item)
+			}
+		}
+		if payload.Total != 2 || len(payload.Data) != 2 || !names["user-7"] || !names["user-8"] {
+			t.Fatalf("users response = %+v, want total 2 with user-7 and user-8", payload)
+		}
+	})
+
+	t.Run("peers admin group", func(t *testing.T) {
+		db := setupNativeListTestDB(t)
+		if err := db.Create(&model.DeviceGroup{IdModel: model.IdModel{Id: 3}, Name: "lab"}).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, user := range []*model.User{nativeListUser(7, model.RoleSelfService), nativeListUser(9, model.RoleAdmin)} {
+			if err := db.Create(user).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.Create(&model.Peer{
+			Id: "peer-1", UserId: 7, GroupId: 3, Hostname: "host-1",
+			MatchState: model.PeerMatchStateMatched, AssignmentState: model.PeerAssignmentStateVerified,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		status, body := callNativeListHandler(t, (&Group{}).Peers, http.MethodGet,
+			"/api/peers?page=1&pageSize=10", "", nativeListUser(9, model.RoleAdmin))
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", status, body)
+		}
+		var payload struct {
+			Total uint `json:"total"`
+			Data  []struct {
+				Id              string `json:"id"`
+				UserName        string `json:"user_name"`
+				DeviceGroupName string `json:"device_group_name"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(body), &payload); err != nil {
+			t.Fatalf("decode admin peers response %q: %v", body, err)
+		}
+		if payload.Total != 1 || len(payload.Data) != 1 || payload.Data[0].Id != "peer-1" ||
+			payload.Data[0].UserName != "user-7" || payload.Data[0].DeviceGroupName != "lab" {
+			t.Fatalf("admin peers response = %+v, want the owned peer with group name", payload)
 		}
 	})
 

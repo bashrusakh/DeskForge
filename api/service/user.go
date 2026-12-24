@@ -156,11 +156,6 @@ func (us *UserService) CurUser(c *gin.Context) *model.User {
 	return u
 }
 
-func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.UserList {
-	res, _ := us.ListChecked(page, pageSize, where)
-	return res
-}
-
 // ListChecked distinguishes database errors from an empty directory.
 func (us *UserService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.UserList, error) {
 	res := &model.UserList{Users: []*model.User{}}
@@ -178,23 +173,31 @@ func (us *UserService) ListChecked(page, pageSize uint, where func(tx *gorm.DB))
 	return res, nil
 }
 
-func (us *UserService) ListByIds(ids []uint) (res []*model.User) {
-	DB.Where("id in ?", ids).Find(&res)
-	return res
+// ListByIdsChecked distinguishes database errors from an empty user list.
+func (us *UserService) ListByIdsChecked(ids []uint) ([]*model.User, error) {
+	var res []*model.User
+	if err := DB.Where("id in ?", ids).Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
-// ListByGroupId id
-func (us *UserService) ListByGroupId(groupId, page, pageSize uint) (res *model.UserList) {
-	res = us.List(page, pageSize, func(tx *gorm.DB) {
+// ListByGroupIdChecked pages a group's users and reports database failures.
+func (us *UserService) ListByGroupIdChecked(groupId, page, pageSize uint) (*model.UserList, error) {
+	return us.ListChecked(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("group_id = ?", groupId)
 	})
-	return
 }
 
-// ListIdAndNameByGroupId idid
-func (us *UserService) ListIdAndNameByGroupId(groupId uint) (res []*model.User) {
-	DB.Model(&model.User{}).Where("group_id = ?", groupId).Select("id, username").Find(&res)
-	return res
+// ListIdAndNameByGroupIdChecked resolves group member identities for peer
+// catalogs and reports database failures.
+func (us *UserService) ListIdAndNameByGroupIdChecked(groupId uint) ([]*model.User, error) {
+	var res []*model.User
+	if err := DB.Model(&model.User{}).Where("group_id = ?", groupId).
+		Select("id, username").Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // CheckUserEnable
@@ -514,13 +517,6 @@ func (us *UserService) HasRole(u *model.User, roles ...model.Role) bool {
 // RouteNames
 func (us *UserService) RouteNames(u *model.User) []string {
 	return model.RouteNamesForRole(us.Role(u))
-}
-
-// GroupUsersForShare returns the minimum directory data needed by the
-// address-book share-rule picker without exposing the full admin directory.
-func (us *UserService) GroupUsersForShare(currentUser *model.User) ([]*model.Group, []*model.User) {
-	groups, users, _ := us.GroupUsersForShareChecked(currentUser)
-	return groups, users
 }
 
 // GroupUsersChecked preserves the existing picker scope and reports database

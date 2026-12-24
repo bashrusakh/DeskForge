@@ -302,7 +302,11 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 	var res []*api.SharedProfilesPayload
 
 	user := service.AllService.UserService.CurUser(c)
-	myAbCollectionList := service.AllService.AddressBookService.ListCollectionByUserId(user.Id)
+	myAbCollectionList, err := service.AllService.AddressBookService.ListCollectionByUserIdChecked(user.Id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
 	for _, ab := range myAbCollectionList.AddressBookCollection {
 		res = append(res, &api.SharedProfilesPayload{
 			Guid:  a.ComposeGuid(user.GroupId, user.Id, ab.Id),
@@ -314,7 +318,11 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 
 	allAbIds := make(map[uint]int) //mapпјЊRule
 	allUserIds := make(map[uint]*model.User)
-	rules := service.AllService.AddressBookService.CollectionReadRules(user)
+	rules, err := service.AllService.AddressBookService.CollectionReadRulesChecked(user)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
 	for _, rule := range rules {
 
 		r, ok := allAbIds[rule.CollectionId]
@@ -330,10 +338,18 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 
 	}
 	abids := utils.Keys(allAbIds)
-	collections := service.AllService.AddressBookService.ListCollectionByIds(abids)
+	collections, err := service.AllService.AddressBookService.ListCollectionByIdsChecked(abids)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
 
 	ids := utils.Keys(allUserIds)
-	allUsers := service.AllService.UserService.ListByIds(ids)
+	allUsers, err := service.AllService.UserService.ListByIdsChecked(ids)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
 	for _, u := range allUsers {
 		allUserIds[u.Id] = u
 	}

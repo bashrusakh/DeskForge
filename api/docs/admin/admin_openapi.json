@@ -9673,7 +9673,7 @@
             },
             "description": "Public admin login capabilities"
           },
-          "400": {
+          "500": {
             "content": {
               "application/json": {
                 "schema": {

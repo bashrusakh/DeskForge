@@ -293,11 +293,14 @@ func persistRelayList(target, list string, add bool, option string) error {
 	})
 }
 
-// AllCmdStates — все сохранённые состояния в порядке применения (для реаплея).
-func (is *ServerCmdService) AllCmdStates() []*model.ServerCmdState {
+// AllCmdStates returns all persisted states in application order for replay
+// and reports database failures.
+func (is *ServerCmdService) AllCmdStates() ([]*model.ServerCmdState, error) {
 	var states []*model.ServerCmdState
-	DB.Order("id asc").Find(&states)
-	return states
+	if err := DB.Order("id asc").Find(&states).Error; err != nil {
+		return nil, err
+	}
+	return states, nil
 }
 
 const (

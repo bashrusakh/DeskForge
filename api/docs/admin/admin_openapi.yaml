@@ -6118,7 +6118,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/response.Response'
           description: Public admin login capabilities
-        "400":
+        "500":
           content:
             application/json:
               schema:

@@ -1,8 +1,8 @@
-﻿package service
+package service
 
 import (
-	"rustdesk-server/api/model"
 	"gorm.io/gorm"
+	"rustdesk-server/api/model"
 )
 
 type TagService struct {
@@ -19,13 +19,6 @@ func (s *TagService) InfoByUserIdAndNameAndCollectionId(userid uint, name string
 	return p
 }
 
-func (s *TagService) ListByUserId(userId uint) (res *model.TagList) {
-	res = s.List(1, 1000, func(tx *gorm.DB) {
-		tx.Where("user_id = ?", userId)
-	})
-	return
-}
-
 // ListByUserIdAndCollectionIdChecked lists a collection's tags in name order
 // and distinguishes database errors from an empty result.
 func (s *TagService) ListByUserIdAndCollectionIdChecked(userId, cid uint) (*model.TagList, error) {
@@ -40,11 +33,6 @@ func (s *TagService) InfoById(id uint) *model.Tag {
 	u := &model.Tag{}
 	DB.Where("id = ?", id).First(u)
 	return u
-}
-
-func (s *TagService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.TagList {
-	res, _ := s.ListChecked(page, pageSize, where)
-	return res
 }
 
 // ListChecked distinguishes database errors from an empty directory.
@@ -65,7 +53,7 @@ func (s *TagService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (
 	return res, nil
 }
 
-// Create 
+// Create
 func (s *TagService) Create(u *model.Tag) error {
 	res := DB.Create(u).Error
 	return res
@@ -74,7 +62,7 @@ func (s *TagService) Delete(u *model.Tag) error {
 	return DB.Delete(u).Error
 }
 
-// Update 
+// Update
 func (s *TagService) Update(u *model.Tag) error {
 	return DB.Model(u).Select("*").Omit("created_at").Updates(u).Error
 }

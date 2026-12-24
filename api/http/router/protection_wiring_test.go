@@ -61,7 +61,7 @@ func protectionEngine(t *testing.T) *gin.Engine {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.CustomBuild{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.Oauth{}, &model.CustomBuild{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 
