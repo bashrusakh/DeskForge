@@ -723,7 +723,7 @@ onBeforeUnmount(() => {
   -webkit-backdrop-filter: blur(12px) saturate(140%);
   backdrop-filter: blur(12px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 999px;
+  border-radius: 18px;
   box-shadow:
     0 8px 32px rgba(0, 0, 0, 0.36),
     inset 0 1px 0 rgba(255, 255, 255, 0.14);
@@ -1100,6 +1100,7 @@ onBeforeUnmount(() => {
   .toolbar {
     gap: 2px;
     padding: 4px;
+    border-radius: 16px;
   }
 
   .toolbar__group {

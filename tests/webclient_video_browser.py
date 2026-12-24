@@ -7,6 +7,7 @@ import contextlib
 import functools
 import http.server
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -307,7 +308,15 @@ def toolbar_metrics(page):
         if (!el) return null;
         const s = getComputedStyle(el);
         return {pointerEvents: s.pointerEvents, opacity: Number(s.opacity),
-          visibility: s.visibility, transform: s.transform, flexWrap: s.flexWrap};
+          visibility: s.visibility, transform: s.transform, flexWrap: s.flexWrap,
+          borderRadius: {
+            topLeft: parseFloat(s.borderTopLeftRadius),
+            topRight: parseFloat(s.borderTopRightRadius),
+            bottomRight: parseFloat(s.borderBottomRightRadius),
+            bottomLeft: parseFloat(s.borderBottomLeftRadius)
+          },
+          backgroundColor: s.backgroundColor,
+          backdropFilter: s.backdropFilter || s.webkitBackdropFilter || ''};
       };
       const visible = el => !!el && el.getClientRects().length > 0 &&
         getComputedStyle(el).visibility !== 'hidden';
@@ -341,6 +350,13 @@ def toolbar_metrics(page):
           const b = el.getBoundingClientRect();
           return {tag: el.tagName, label: el.getAttribute('aria-label') || (el.textContent || '').trim(),
             circle: el.classList.contains('is-circle'),
+            box: {x: b.x, y: b.y, width: b.width, height: b.height, right: b.right, bottom: b.bottom}};
+        }) : [];
+      const groups = toolbar ? [...toolbar.querySelectorAll('.toolbar__group')]
+        .filter(el => visible(el) && !el.closest('[inert]'))
+        .map(el => {
+          const b = el.getBoundingClientRect();
+          return {id: el.id || null, className: String(el.className || ''),
             box: {x: b.x, y: b.y, width: b.width, height: b.height, right: b.right, bottom: b.bottom}};
         }) : [];
       return {
@@ -384,6 +400,7 @@ def toolbar_metrics(page):
           toolbarBeforeReveal: !!(reveal && (toolbar.compareDocumentPosition(reveal) & Node.DOCUMENT_POSITION_FOLLOWING)),
         } : null,
         controls,
+        groups,
         actions,
       };
     }""")
@@ -471,12 +488,41 @@ def keys_since(page, start):
     return page.evaluate("count => (window.uiKeyCalls || []).slice(count)", start)
 
 
+def css_color_alpha(value):
+    assert isinstance(value, str) and "(" in value and value.endswith(")"), value
+    fn, body = value.split("(", 1)
+    assert fn in ("rgb", "rgba"), value
+    parts = [part.strip() for part in body[:-1].split(",")]
+    assert len(parts) in (3, 4), value
+    return float(parts[3]) if len(parts) == 4 else 1.0
+
+
+def inside_rounded_rect(box, panel, radius, tolerance=0.2):
+    left, right = panel["x"] + radius, panel["right"] - radius
+    top, bottom = panel["y"] + radius, panel["bottom"] - radius
+    for x in (box["x"], box["right"]):
+        for y in (box["y"], box["bottom"]):
+            dx = max(left - x, 0.0, x - right)
+            dy = max(top - y, 0.0, y - bottom)
+            if math.hypot(dx, dy) > radius + tolerance:
+                return False
+    return True
+
+
 def assert_panel_layout(m, compact):
     vp = m["viewport"]
     panel = m["toolbar"]
     assert panel and panel["x"] >= -0.5 and panel["y"] >= -0.5 \
         and panel["right"] <= vp["width"] + 0.5 and panel["bottom"] <= vp["height"] + 0.5, (panel, vp)
     assert abs(panel["cx"] - vp["width"] / 2) <= 1, (panel, vp)
+    style = m["toolbarStyle"]
+    radii = [style["borderRadius"][corner] for corner in
+             ("topLeft", "topRight", "bottomRight", "bottomLeft")]
+    assert all(abs(radius - radii[0]) <= 0.01 for radius in radii), style
+    assert radii[0] > 0, style
+    assert css_color_alpha(style["backgroundColor"]) > 0, style
+    assert "blur" in (style["backdropFilter"] or "").lower(), style
+    radius = min(radii[0], panel["width"] / 2, panel["height"] / 2)
     for control in m["controls"]:
         b = control["box"]
         assert b["x"] >= -0.5 and b["y"] >= -0.5 and b["right"] <= vp["width"] + 0.5 \
@@ -492,6 +538,8 @@ def assert_panel_layout(m, compact):
                 assert abs(b["height"] - 24) <= 0.6, control
         else:
             assert 23.5 <= b["height"] <= 26, control
+    for item in m["controls"] + m["groups"]:
+        assert inside_rounded_rect(item["box"], panel, radius), (item, panel, radius)
 
 
 def assert_action_labels(m, labels, visible):
@@ -736,6 +784,7 @@ def exercise_ui(browser, url, root, output, revision):
             require(check, m["pinLabel"] == "Закрепить панель управления" and m["pinPressed"] == "false", m)
             require(check, m["revealLabel"] == "Показать панель управления"
                     and m["revealTitle"] == "Показать панель управления", m)
+            assert_panel_layout(m, compact=True)
             assert_action_labels(m, ["Отключить звук", "Полный экран"], False)
         narrow = bottom_geometry(page)
         require(check, narrow["hint"] and narrow["monitor"] and narrow["inside"] and not narrow["overlap"], narrow)
@@ -751,8 +800,9 @@ def exercise_ui(browser, url, root, output, revision):
         page.locator(".toolbar__more").click()
         expect(page.locator("#toolbar-secondary")).to_be_visible()
         if check:
-            assert_compact_action_controls(
-                toolbar_metrics(page), ["Отключить звук", "Полный экран"])
+            m = toolbar_metrics(page)
+            assert_panel_layout(m, compact=True)
+            assert_compact_action_controls(m, ["Отключить звук", "Полный экран"])
         page.screenshot(path=str(output / "ui-360x740-ru-light-more.png"))
         page.locator('#toolbar-secondary button[aria-label="Настройки"]').click()
         drawer = page.locator(".el-drawer").filter(has_text="Настройки сеанса")
@@ -815,6 +865,7 @@ def exercise_ui(browser, url, root, output, revision):
             require(check, m["toolbarLabel"] == "会话控制", m)
             require(check, m["pinLabel"] == "固定控制面板" and m["pinPressed"] == "false", m)
             require(check, m["revealLabel"] == "显示控制面板", m)
+            assert_panel_layout(m, compact=False)
             assert_visible_action_labels(m, ["静音播放", "全屏"])
         page.locator('.toolbar button[aria-label="设置"]').click()
         drawer = page.locator(".el-drawer").filter(has_text="会话设置")

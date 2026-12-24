@@ -51,19 +51,24 @@ geometry are not reduced. The panel container passes pointer events through, so
 clicks on its padding reach the remote canvas; the control groups and open
 poppers/drawers remain interactive.
 
-The overlay uses a dark translucent glass pill with light ink and restyled
-Element Plus controls in light and dark application themes. Desktop controls
-are compact (24 px). Mute audio and Fullscreen/Exit fullscreen display
-localized inline labels on fine-pointer viewports above 720 px; other controls
-remain icon-only with tooltips and `aria-label`s. On coarse pointers and
-viewports up to 720 px, toolbar buttons use 40 × 40 px touch targets with
-compact spacing and hide those labels, leaving icon-only buttons. At 767 px and
-below, a More button toggles the secondary controls inside the panel at full
-width; leaving that narrow layout closes an open overflow menu and resumes
-auto-hide. Between 768 px and 1100 px the controls wrap as needed; at 1101 px
-and wider they stay in one row. The reveal button at top center has a hit
-target of at least 24 px on fine pointers and 40 px on touch/compact viewports,
-and its visual bar stays clear of the top edge.
+The overlay uses a dark translucent glass surface with light ink and restyled
+Element Plus controls in light and dark application themes. Its corner radius
+is capped at 18 px on desktop and 16 px on coarse pointers and viewports up to
+720 px, so single-row desktop panels keep a pill shape while wrapped rows and
+their controls stay inside the rounded glass. Desktop controls are compact
+(24 px). Mute audio and Fullscreen/Exit fullscreen display localized inline
+labels on fine-pointer viewports above 720 px; other buttons remain icon-only
+with tooltips and `aria-label`s, while the Ctrl+Alt+Del text button and select
+value labels keep their text. On coarse pointers and viewports up to 720 px,
+toolbar buttons use 40 × 40 px touch targets with compact spacing and hide
+those labels; the other icon buttons stay icon-only, and Ctrl+Alt+Del and
+select values keep their text. At 767 px and below, a More button toggles the
+secondary controls inside the panel at full width; leaving that narrow layout
+closes an open overflow menu and resumes auto-hide. Between 768 px and 1100 px
+the controls wrap as needed; at 1101 px and wider they stay in one row. The
+reveal button at top center has a hit target of at least 24 px on fine pointers
+and 40 px on touch/compact viewports, and its visual bar stays clear of the
+top edge.
 
 The panel starts expanded; pinning is off by default. A pin toggle
 (`.toolbar__pin`, `aria-pressed`) keeps the panel open and hides the reveal
@@ -77,7 +82,7 @@ visible. The pointer blocker covers the panel's full visual bounds, including
 its pass-through padding and gaps. Interaction with the panel, drawers or
 dropdowns pauses/resets the timer; leaving or closing them starts it again.
 Stage pointer presses outside panel controls, Escape from the panel, or the
-auto-hide timer collapse the panel.
+auto-hide timer collapse an unpinned panel; a pinned panel stays open.
 
 Collapsed state adds `toolbar--collapsed` to the labeled `<nav id="toolbar">`,
 sets `inert` and `aria-hidden="true"`, removes pointer events from the whole
@@ -85,10 +90,10 @@ panel subtree, and fades to `opacity: 0; visibility: hidden` while leaving the
 remote canvas clickable at the top edge. Only the reveal button remains. A
 pointer click on the reveal button expands the panel and restores focus to the
 remote session screen; keyboard activation expands it and focuses the first
-control in the panel. Escape from the expanded panel collapses it and moves
-focus to the stage without forwarding the key; while pinned, Escape returns
-focus to the stage and keeps the panel open. The panel controls precede the
-session screen in the DOM so Tab moves from the last panel control to the
+control in the panel. Escape from the expanded panel collapses it when unpinned
+and moves focus to the stage without forwarding the key; while pinned, Escape
+returns focus to the stage and keeps the panel open. The panel controls precede
+the session screen in the DOM so Tab moves from the last panel control to the
 session screen. While the session screen has keyboard capture, Tab and
 Shift+Tab are forwarded to the remote peer (`preventDefault` is called) rather
 than moving local focus; Escape forwards to the peer and releases capture,
