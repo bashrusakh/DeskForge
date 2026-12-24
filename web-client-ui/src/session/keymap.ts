@@ -1,16 +1,19 @@
-// KeyboardEvent.code -> virtual-key names understood by the core KEY_MAP
-// (api/resources/web/js/src/gen_js_from_hbb.ts). KEY_MAP values are VK_*
-// names, modifier names (RShift, RAlt, Meta, ...) or literal characters;
-// common.ts mapKey() falls back to the name itself, so single-character
-// entries such as "." still reach KeyEvent.chr.
+// KeyboardEvent -> virtual-key names understood by the core KEY_MAP
+// (api/resources/web/js/src/gen_js_from_hbb.ts). Printable keys use the
+// layout-dependent KeyboardEvent.key; physical codes map shortcuts,
+// modifiers and named keys. KEY_MAP values are VK_* names, modifier names
+// (RShift, RAlt, Meta, ...) or literal characters; common.ts mapKey() falls
+// back to the name itself, so a single-character name reaches KeyEvent.chr/unicode.
 
 export interface KeyChord {
   code: string
+  key?: string
   altKey?: boolean
   ctrlKey?: boolean
   shiftKey?: boolean
   metaKey?: boolean
   repeat?: boolean
+  isComposing?: boolean
 }
 
 export interface MappedKey {
@@ -135,16 +138,75 @@ export function isBrowserReserved(e: KeyChord): boolean {
   return false
 }
 
-export function mapKeyEvent(e: KeyChord): MappedKey | null {
-  if (isBrowserReserved(e)) return null
-  const name = CODE_MAP[e.code]
-  if (!name) return null
+const IGNORED_KEY_VALUES = new Set(['Dead', 'Process', 'Unidentified'])
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/
+
+function isIgnoredKeyValue(key: string | undefined): boolean {
+  if (key === undefined) return false
+  return IGNORED_KEY_VALUES.has(key) || (key.length === 1 && CONTROL_CHARACTER.test(key))
+}
+
+// Shortcuts keep physical code mapping; Space and numpad keys keep their
+// named control mapping. Only plain/Shift printable text follows the layout.
+function layoutKeyName(e: KeyChord): string | undefined {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.code === 'Space' || e.code.startsWith('Numpad')) {
+    return undefined
+  }
+  const key = e.key
+  if (typeof key !== 'string' || key.length !== 1 || key === ' ' || CONTROL_CHARACTER.test(key)) {
+    return undefined
+  }
+  return key
+}
+
+function mappedKey(name: string, e: KeyChord): MappedKey {
   return {
     name,
     alt: !!e.altKey,
     ctrl: !!e.ctrlKey,
     shift: !!e.shiftKey,
     command: !!e.metaKey,
+  }
+}
+
+function resolveKeyEvent(e: KeyChord, storedName?: string): MappedKey | null {
+  if (e.isComposing || isBrowserReserved(e)) return null
+  if (storedName !== undefined) return mappedKey(storedName, e)
+  if (isIgnoredKeyValue(e.key)) return null
+  const name = layoutKeyName(e) ?? keyNameForCode(e.code)
+  return name ? mappedKey(name, e) : null
+}
+
+export function mapKeyEvent(e: KeyChord): MappedKey | null {
+  return resolveKeyEvent(e)
+}
+
+// Tracks the exact mapped name sent on key-down per physical code so repeat,
+// key-up and capture release agree even if the layout changes while held.
+export class ForwardedKeys {
+  private readonly names = new Map<string, string>()
+
+  press(e: KeyChord): MappedKey | null {
+    if (e.repeat) {
+      const name = this.names.get(e.code)
+      return name === undefined ? null : resolveKeyEvent(e, name)
+    }
+    const key = mapKeyEvent(e)
+    if (key) this.names.set(e.code, key.name)
+    return key
+  }
+
+  release(e: KeyChord): MappedKey | null {
+    const name = this.names.get(e.code)
+    if (name === undefined) return null
+    this.names.delete(e.code)
+    return mappedKey(name, e)
+  }
+
+  releaseAll(): string[] {
+    const names = [...this.names.values()]
+    this.names.clear()
+    return names
   }
 }
 

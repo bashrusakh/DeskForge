@@ -371,6 +371,19 @@ The selector is available before login or a session. Apply the same language
 to the session chrome and Element Plus locale; core/API messages retain their
 original language.
 
+## Keyboard input
+
+While the session screen has keyboard capture, printable keys follow the active
+browser keyboard layout (`KeyboardEvent.key`), including Cyrillic and shifted
+symbols. Ctrl/Alt/Meta chords, modifiers, navigation, function, numpad and
+Space keys keep physical `KeyboardEvent.code` mapping; browser-reserved chords
+remain unforwarded. A forwarded key reuses the name sent on key-down for
+auto-repeat, key-up and capture release even if the layout changes while it is
+held; `Dead`, `Process`, `Unidentified` and control key values are ignored. IME
+composition is not forwarded key-by-key; the composed text is sent once on
+`compositionend` through the core string-input path (empty compositions are
+ignored).
+
 ## Accessibility notes
 
 - The session toolbar is a labeled `<nav id="toolbar" aria-label="Session controls">`
@@ -422,9 +435,6 @@ original language.
   capture is released, an uncaptured focused screen returns via Shift+Tab to
   the last toolbar control (expanded) or the reveal button (collapsed), and
   Tab from the reveal button does not enter the inert collapsed toolbar.
-- IME composition is not forwarded key-by-key; the composed text is sent once
-  on `compositionend` through the core string-input path (empty compositions
-  are ignored).
 - The chat log is a live region only while the drawer is open.
 - Diagnostics recording start/stop and profile-sweep changes announce through a
   polite status region; the per-second visual countdown is hidden from

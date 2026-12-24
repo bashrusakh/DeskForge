@@ -2167,6 +2167,47 @@ def exercise_pointer_coalescing(browser, url, root):
         context.close()
 
 
+def exercise_keyboard_layout(browser, url, root):
+    context, page, errors = fresh_session(browser, url, root, {"width": 1280, "height": 800})
+    try:
+        ensure_toolbar(page)
+        page.evaluate(SPY_KEYS)
+        focus_screen(page)
+        calls = page.evaluate("""() => {
+          const start = window.uiKeyCalls.length;
+          const fire = (type, init) => window.dispatchEvent(new KeyboardEvent(type, {
+            bubbles: true, cancelable: true, ...init,
+          }));
+          fire('keydown', {code: 'KeyQ', key: 'й'});
+          fire('keyup', {code: 'KeyQ', key: 'й'});
+          fire('keydown', {code: 'KeyQ', key: 'Й', shiftKey: true});
+          fire('keyup', {code: 'KeyQ', key: 'Й', shiftKey: true});
+          fire('keydown', {code: 'Digit6', key: ':', shiftKey: true});
+          fire('keyup', {code: 'Digit6', key: ':', shiftKey: true});
+          fire('keydown', {code: 'KeyQ', key: 'й'});
+          fire('keydown', {code: 'KeyQ', key: 'Й', shiftKey: true, repeat: true});
+          fire('keyup', {code: 'KeyQ', key: 'й'});
+          fire('keydown', {code: 'KeyC', key: 'с', ctrlKey: true});
+          fire('keyup', {code: 'KeyC', key: 'с', ctrlKey: true});
+          for (const key of ['Dead', 'Process', 'Unidentified']) {
+            fire('keydown', {code: 'KeyQ', key});
+          }
+          return window.uiKeyCalls.slice(start);
+        }""")
+        expected = [
+            ["й", True], ["й", False],
+            ["Й", True], ["Й", False],
+            [":", True], [":", False],
+            ["й", True], ["й", False], ["й", False],
+            ["VK_C", True], ["VK_C", False],
+        ]
+        assert calls == expected, calls
+        assert not errors, errors
+        print("PASS keyboard layout and shortcut forwarding", flush=True)
+    finally:
+        context.close()
+
+
 def exercise_toolbar_overlay(browser, url, root, output):
     exercise_toolbar_auto_hide(browser, url, root, output)
     exercise_toolbar_blockers(browser, url, root)
@@ -2188,5 +2229,6 @@ if __name__ == "__main__":
                 exercise_diagnostics(browser,url,root,output)
                 exercise_pointer_coalescing(browser,url,root)
                 exercise_toolbar_overlay(browser,url,root,output)
+                exercise_keyboard_layout(browser,url,root)
         finally:
             browser.close()
