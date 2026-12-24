@@ -807,8 +807,9 @@ func migrateUserRoles(db *gorm.DB, version uint) error {
 }
 
 // organizationBackfillFault is a test seam called inside the marker-gated
-// backfill transaction after the group and user updates and before the marker
-// row is written. Production runs leave it nil.
+// backfill transaction after all data updates (groups, users, login_logs,
+// audit_conns, audit_files) and before the marker row is written. Production
+// runs leave it nil.
 var organizationBackfillFault func(*gorm.DB) error
 
 // organizationIndexes are the composite organization indexes whose created_at
@@ -909,11 +910,6 @@ func migrateOrganizationBackfill(tx *gorm.DB, version uint) error {
 	// below. Address books, collections, rules, tags, share records, user tokens
 	// and user thirds have no org column either: their organization is derived
 	// from their user, already attributed above.
-	if organizationBackfillFault != nil {
-		if err := organizationBackfillFault(tx); err != nil {
-			return err
-		}
-	}
 	if err := update(&model.LoginLog{}, "login_logs",
 		"organization_id = 0 AND user_id IN (SELECT id FROM users WHERE organization_id = ?)",
 		defaultOrgID,
@@ -960,6 +956,11 @@ END) = ?`
 		}
 	}
 	// server_audits stays at 0 for global actions and cross-org connections.
+	if organizationBackfillFault != nil {
+		if err := organizationBackfillFault(tx); err != nil {
+			return err
+		}
+	}
 	if err := tx.Create(&model.DataMigration{Name: organizationBackfillMarker}).Error; err != nil {
 		return fmt.Errorf("record organization backfill marker: %w", err)
 	}

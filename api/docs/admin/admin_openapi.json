@@ -1561,6 +1561,9 @@
             "description": "Nonce is the client idempotency value, empty when the client sent none.",
             "type": "string"
           },
+          "organization_id": {
+            "type": "integer"
+          },
           "peer_id": {
             "type": "string"
           },
@@ -1646,6 +1649,9 @@
             "description": "Nonce is the client idempotency value, empty when the client sent none.",
             "type": "string"
           },
+          "organization_id": {
+            "type": "integer"
+          },
           "peer_id": {
             "type": "string"
           },
@@ -1711,6 +1717,9 @@
             "type": "string"
           },
           "num": {
+            "type": "integer"
+          },
+          "organization_id": {
             "type": "integer"
           },
           "path": {
@@ -2021,6 +2030,9 @@
           "name": {
             "type": "string"
           },
+          "organization_id": {
+            "type": "integer"
+          },
           "updated_at": {
             "format": "date-time",
             "type": "string"
@@ -2133,6 +2145,9 @@
           "name": {
             "type": "string"
           },
+          "organization_id": {
+            "type": "integer"
+          },
           "type": {
             "type": "integer"
           },
@@ -2183,6 +2198,9 @@
             "type": "string"
           },
           "is_deleted": {
+            "type": "integer"
+          },
+          "organization_id": {
             "type": "integer"
           },
           "platform": {
@@ -2469,6 +2487,10 @@
           },
           "operator_user_id": {
             "description": "OperatorUserId is the acting account id, 0 for a system action.",
+            "type": "integer"
+          },
+          "organization_id": {
+            "description": "OrganizationId is the organization context of the audited object, 0 for\nglobal actions and cross-organization connections.",
             "type": "integer"
           },
           "result": {
@@ -2846,6 +2868,12 @@
           },
           "nickname": {
             "type": "string"
+          },
+          "org_role": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "integer"
           },
           "remark": {
             "type": "string"

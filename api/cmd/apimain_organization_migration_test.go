@@ -449,21 +449,36 @@ func TestOrganizationMigrationFailureRollsBackDataAndMarker(t *testing.T) {
 			setOrganizationMigrationGlobals(t, db, tc.name)
 			fx := seedOrganization312(t, db)
 
+			injectedFailure := errors.New("injected backfill failure")
 			organizationBackfillFault = func(tx *gorm.DB) error {
-				// Prove earlier statements ran inside this transaction before failing.
-				var attributed int64
-				if err := tx.Model(&model.User{}).Where("organization_id <> 0").Count(&attributed).Error; err != nil {
-					return err
+				// Prove every backfill update ran inside this transaction before
+				// failing, so the rollback assertions below are not vacuous.
+				for _, table := range []struct {
+					model any
+					label string
+					want  int64
+				}{
+					{&model.User{}, "users", 2},
+					{&model.LoginLog{}, "login_logs", 2},
+					{&model.AuditConn{}, "audit_conns", 2},
+					{&model.AuditFile{}, "audit_files", 2},
+				} {
+					var attributed int64
+					if err := tx.Model(table.model).Where("organization_id <> 0").Count(&attributed).Error; err != nil {
+						return err
+					}
+					if attributed != table.want {
+						// Not the injected sentinel: the test treats a precondition
+						// miss as a hard failure instead of a successful rollback.
+						return fmt.Errorf("expected %d attributed %s inside the transaction, got %d", table.want, table.label, attributed)
+					}
 				}
-				if attributed != 2 {
-					return errors.New("expected two attributed users inside the transaction")
-				}
-				return errors.New("injected backfill failure")
+				return injectedFailure
 			}
 			t.Cleanup(func() { organizationBackfillFault = nil })
 			err := migrateSchemaAndRecordVersion(db, DatabaseVersion, autoMigrateModels)
-			if err == nil {
-				t.Fatal("expected migration failure from injected backfill fault")
+			if !errors.Is(err, injectedFailure) {
+				t.Fatalf("migration error = %v, want injected backfill failure after all data updates", err)
 			}
 			if got := organizationRowCount(t, db, &model.DataMigration{}, "name = ?", organizationBackfillMarker); got != 0 {
 				t.Fatalf("marker survived rolled-back backfill: %d", got)
