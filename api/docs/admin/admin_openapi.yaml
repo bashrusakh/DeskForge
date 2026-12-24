@@ -902,12 +902,14 @@ components:
     model.AddressBookCollection:
       properties:
         created_at:
+          format: date-time
           type: string
         id:
           type: integer
         name:
           type: string
         updated_at:
+          format: date-time
           type: string
         user_id:
           type: integer
@@ -932,6 +934,7 @@ components:
         collection_id:
           type: integer
         created_at:
+          format: date-time
           type: string
         id:
           type: integer
@@ -948,6 +951,7 @@ components:
           minimum: 1
           type: integer
         updated_at:
+          format: date-time
           type: string
         user_id:
           type: integer
@@ -979,6 +983,7 @@ components:
         collection_id:
           type: integer
         created_at:
+          format: date-time
           type: string
         forceAlwaysRelay:
           type: boolean
@@ -1005,6 +1010,7 @@ components:
             type: string
           type: array
         updated_at:
+          format: date-time
           type: string
         user_id:
           type: integer
@@ -1038,6 +1044,7 @@ components:
         conn_id:
           type: integer
         created_at:
+          format: date-time
           type: string
         from_name:
           type: string
@@ -1070,6 +1077,7 @@ components:
         type:
           type: integer
         updated_at:
+          format: date-time
           type: string
         uuid:
           type: string
@@ -1101,6 +1109,7 @@ components:
         conn_id:
           type: integer
         created_at:
+          format: date-time
           type: string
         created_at_unix:
           type: integer
@@ -1135,6 +1144,7 @@ components:
         type:
           type: integer
         updated_at:
+          format: date-time
           type: string
         uuid:
           type: string
@@ -1153,6 +1163,7 @@ components:
             dedup key; it is not a foreign key to an audit_conns row.
           type: integer
         created_at:
+          format: date-time
           type: string
         from_name:
           type: string
@@ -1197,6 +1208,7 @@ components:
         type:
           type: integer
         updated_at:
+          format: date-time
           type: string
         uuid:
           type: string
@@ -1240,6 +1252,7 @@ components:
         build_log:
           type: string
         created_at:
+          format: date-time
           type: string
         custom_json:
           type: string
@@ -1280,6 +1293,7 @@ components:
         status:
           type: string
         updated_at:
+          format: date-time
           type: string
         user_id:
           type: integer
@@ -1304,6 +1318,7 @@ components:
         app_name:
           type: string
         created_at:
+          format: date-time
           type: string
         custom_json:
           type: string
@@ -1316,6 +1331,7 @@ components:
         platform:
           type: string
         updated_at:
+          format: date-time
           type: string
         user_id:
           type: integer
@@ -1345,6 +1361,7 @@ components:
     model.DeviceApiTokenSafe:
       properties:
         created_at:
+          format: date-time
           type: string
         created_by_user_id:
           type: integer
@@ -1361,6 +1378,7 @@ components:
         scopes:
           type: string
         updated_at:
+          format: date-time
           type: string
       type: object
     model.DeviceApiTokenSafeList:
@@ -1379,17 +1397,20 @@ components:
     model.DeviceGroup:
       properties:
         created_at:
+          format: date-time
           type: string
         id:
           type: integer
         name:
           type: string
         updated_at:
+          format: date-time
           type: string
       type: object
     model.DeviceGroupGrant:
       properties:
         created_at:
+          format: date-time
           type: string
         device_group_id:
           type: integer
@@ -1400,6 +1421,7 @@ components:
         id:
           type: integer
         updated_at:
+          format: date-time
           type: string
       type: object
     model.DeviceGroupGrantList:
@@ -1418,6 +1440,7 @@ components:
     model.GithubBuildConfigSafe:
       properties:
         created_at:
+          format: date-time
           type: string
         has_payload_key:
           type: boolean
@@ -1428,6 +1451,7 @@ components:
         repo:
           type: string
         updated_at:
+          format: date-time
           type: string
         workflow_ref:
           type: string
@@ -1449,6 +1473,7 @@ components:
     model.Group:
       properties:
         created_at:
+          format: date-time
           type: string
         id:
           type: integer
@@ -1457,6 +1482,7 @@ components:
         type:
           type: integer
         updated_at:
+          format: date-time
           type: string
       type: object
     model.GroupList:
@@ -1478,6 +1504,7 @@ components:
           description: webadmin,webclient,app,
           type: string
         created_at:
+          format: date-time
           type: string
         device_id:
           type: string
@@ -1494,6 +1521,7 @@ components:
           description: account,oauth
           type: string
         updated_at:
+          format: date-time
           type: string
         user_id:
           type: integer
@@ -1523,6 +1551,7 @@ components:
         client_id:
           type: string
         created_at:
+          format: date-time
           type: string
         id:
           type: integer
@@ -1539,6 +1568,7 @@ components:
         scopes:
           type: string
         updated_at:
+          format: date-time
           type: string
       type: object
     model.OauthList:
@@ -1572,6 +1602,7 @@ components:
         cpu:
           type: string
         created_at:
+          format: date-time
           type: string
         group_id:
           type: integer
@@ -1657,6 +1688,7 @@ components:
         row_id:
           type: integer
         updated_at:
+          format: date-time
           type: string
         user:
           $ref: '#/components/schemas/model.User'
@@ -1711,6 +1743,7 @@ components:
             CreatedAt and UpdatedAt are declared here instead of embedding
             TimeModel so created_at carries an index: the default list order and
             the time-range filters use it.
+          format: date-time
           type: string
         id:
           type: integer
@@ -1735,6 +1768,7 @@ components:
           description: Result is one of the ServerAuditResult values.
           type: string
         updated_at:
+          format: date-time
           type: string
       type: object
     model.ServerAuditList:
@@ -1757,6 +1791,7 @@ components:
         cmd:
           type: string
         created_at:
+          format: date-time
           type: string
         explain:
           type: string
@@ -1767,11 +1802,13 @@ components:
         target:
           type: string
         updated_at:
+          format: date-time
           type: string
       type: object
     model.ServerCmdAudit:
       properties:
         created_at:
+          format: date-time
           type: string
         id:
           type: integer
@@ -1786,6 +1823,7 @@ components:
         status:
           type: integer
         updated_at:
+          format: date-time
           type: string
         user_id:
           type: integer
@@ -1821,6 +1859,7 @@ components:
     model.ShareRecordSafe:
       properties:
         created_at:
+          format: date-time
           type: string
         expire:
           type: integer
@@ -1832,6 +1871,7 @@ components:
         peer_id:
           type: string
         updated_at:
+          format: date-time
           type: string
         user_id:
           type: integer
@@ -1877,6 +1917,7 @@ components:
         channel:
           type: string
         created_at:
+          format: date-time
           type: string
         id:
           type: integer
@@ -1899,6 +1940,7 @@ components:
         update_url:
           type: string
         updated_at:
+          format: date-time
           type: string
         version:
           type: string
@@ -1934,12 +1976,14 @@ components:
           description: color flutter,0x00000000  0xFFFFFFFF; ，6, rgba
           type: integer
         created_at:
+          format: date-time
           type: string
         id:
           type: integer
         name:
           type: string
         updated_at:
+          format: date-time
           type: string
         user_id:
           type: integer
@@ -1962,6 +2006,7 @@ components:
         avatar:
           type: string
         created_at:
+          format: date-time
           type: string
         email:
           type: string
@@ -1978,6 +2023,7 @@ components:
         status:
           $ref: '#/components/schemas/model.StatusCode'
         updated_at:
+          format: date-time
           type: string
         username:
           type: string
@@ -1985,6 +2031,7 @@ components:
     model.UserGroupRule:
       properties:
         created_at:
+          format: date-time
           type: string
         from_group_id:
           type: integer
@@ -1993,6 +2040,7 @@ components:
         to_group_id:
           type: integer
         updated_at:
+          format: date-time
           type: string
       type: object
     model.UserGroupRuleList:
@@ -2024,6 +2072,7 @@ components:
     model.UserToken:
       properties:
         created_at:
+          format: date-time
           type: string
         device_id:
           type: string
@@ -2034,6 +2083,7 @@ components:
         id:
           type: integer
         updated_at:
+          format: date-time
           type: string
         user_id:
           type: integer
@@ -2041,6 +2091,7 @@ components:
     model.UserTokenSafe:
       properties:
         created_at:
+          format: date-time
           type: string
         device_id:
           type: string
@@ -2053,6 +2104,7 @@ components:
         token:
           type: string
         updated_at:
+          format: date-time
           type: string
         user_id:
           type: integer
@@ -3582,11 +3634,13 @@ paths:
           in: query
           name: created_from
           schema:
+            format: date-time
             type: string
         - description: Exclusive creation time (RFC3339)
           in: query
           name: created_to
           schema:
+            format: date-time
             type: string
         - description: 'Sort field: created_at, close_time'
           in: query
@@ -3714,11 +3768,13 @@ paths:
           in: query
           name: created_from
           schema:
+            format: date-time
             type: string
         - description: Exclusive creation time (RFC3339)
           in: query
           name: created_to
           schema:
+            format: date-time
             type: string
         - description: 'Sort field: created_at'
           in: query
@@ -5980,11 +6036,13 @@ paths:
           in: query
           name: created_from
           schema:
+            format: date-time
             type: string
         - description: Exclusive creation time (RFC3339)
           in: query
           name: created_to
           schema:
+            format: date-time
             type: string
         - description: 'Sort field: created_at'
           in: query
@@ -8053,7 +8111,7 @@ paths:
         - Rustdesk
   /admin/server_audit/batchDelete:
     post:
-      description: Permanently removes the given audit rows; unknown ids are ignored. Deletion is the retention mechanism. The deletion itself is not audited.
+      description: Permanently removes the given audit rows; unknown ids are ignored. Audit history is also bounded by the retention pass. The deletion itself is not audited.
       operationId: AdminServerAuditBatchDelete
       requestBody:
         content:
@@ -8083,7 +8141,7 @@ paths:
         - ServerAudit
   /admin/server_audit/delete:
     post:
-      description: 'Permanently removes one audit row. Deletion is the retention mechanism: audit history is kept until an administrator deletes it. The deletion itself is not audited.'
+      description: Permanently removes one audit row. Audit history is also bounded by the retention pass; the deletion itself is not audited.
       operationId: AdminServerAuditDelete
       requestBody:
         content:
@@ -8113,7 +8171,7 @@ paths:
         - ServerAudit
   /admin/server_audit/list:
     get:
-      description: History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only and is the only retention mechanism; there is no personal list or export.
+      description: History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only, and the bounded retention pass also removes rows older than the configured retention window; there is no personal list or export.
       operationId: AdminServerAuditList
       parameters:
         - description: Page number
@@ -8155,11 +8213,13 @@ paths:
           in: query
           name: created_from
           schema:
+            format: date-time
             type: string
         - description: Exclusive creation time (RFC3339)
           in: query
           name: created_to
           schema:
+            format: date-time
             type: string
         - description: 'created_at sort direction: asc, desc (default desc)'
           in: query
@@ -8268,11 +8328,13 @@ paths:
           in: query
           name: created_from
           schema:
+            format: date-time
             type: string
         - description: Exclusive creation time (RFC3339)
           in: query
           name: created_to
           schema:
+            format: date-time
             type: string
         - description: 'Sort field: created_at, expires_at'
           in: query

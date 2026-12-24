@@ -42,16 +42,29 @@
                   ]">
         <template #status="{ row }">
           <el-tag :type="row.status === 1 ? 'success' : 'info'">
-            {{ T(row.status === 1 ? 'ProfileProviderConnected' : 'ProfileProviderDisconnected') }}
+            <cell-text :text="T(row.status === 1 ? 'ProfileProviderConnected' : 'ProfileProviderDisconnected')" />
           </el-tag>
         </template>
         <template #actions="{ row }">
-          <el-button v-if="row.status === 1" type="danger" link :disabled="busyProvider !== null" :loading="busyProvider === row.op" @click="toUnBind(row)">
-            {{ T('ProfileDisconnectProvider') }}
-          </el-button>
-          <el-button v-else type="primary" link :disabled="busyProvider !== null" :loading="busyProvider === row.op" @click="toBind(row)">
-            {{ T('ProfileConnectProvider') }}
-          </el-button>
+          <row-actions :actions="[
+            {
+              id: 'connect',
+              label: T('ProfileConnectProvider'),
+              run: () => toBind(row),
+              visible: row.status !== 1,
+              disabled: busyProvider !== null,
+              loading: busyProvider === row.op
+            },
+            {
+              id: 'disconnect',
+              label: T('ProfileDisconnectProvider'),
+              run: () => toUnBind(row),
+              visible: row.status === 1,
+              danger: true,
+              disabled: busyProvider !== null,
+              loading: busyProvider === row.op
+            }
+          ]" />
         </template>
       </data-table>
     </page-section>
@@ -71,6 +84,8 @@ import { T } from '@/utils/i18n'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import DataTable from '@/components/ui/DataTable.vue'
+import CellText from '@/components/ui/CellText.vue'
+import RowActions from '@/components/ui/RowActions.vue'
 
 interface OauthProvider {
   op: string

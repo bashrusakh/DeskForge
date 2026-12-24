@@ -39,6 +39,7 @@
           row-key="row_id"
           :columns="[
             { prop: 'id', label: 'ID', type: 'text', slot: 'id', minWidth: 170 },
+            { label: T('Status'), type: 'status', slot: 'status' },
             { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'username', label: T('Username'), type: 'text' },
             { prop: 'hostname', label: T('Hostname'), type: 'text' },
@@ -49,14 +50,16 @@
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #id="{ row }">
-          <div class="device-id-cell">
+          <div class="data-table__cell-inline">
             <PlatformIcons :name="platformIcon(row.platform)" style="width: 20px;height: 20px;display: inline-block" color="var(--basicBlack)"/>
             <copyable-text :text="row.id" />
           </div>
         </template>
+        <template #status="{ row }">
+          <peer-presence :status="presence(row)"/>
+        </template>
         <template #collection="{ row }">
-          <span v-if="row.collection_id === 0">{{ T('MyAddressBook') }}</span>
-          <span v-else>{{ collectionListRes.list.find(c => c.id === row.collection_id)?.name }}</span>
+          <cell-text :text="row.collection_id === 0 ? T('MyAddressBook') : (collectionListRes.list.find(c => c.id === row.collection_id)?.name || '—')" />
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
@@ -187,6 +190,8 @@
   import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import CopyableText from '@/components/ui/CopyableText.vue'
+  import CellText from '@/components/ui/CellText.vue'
+  import PeerPresence from '@/components/ui/PeerPresence.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
@@ -199,6 +204,7 @@
     listRes,
     listQuery,
     getList,
+    presence,
     handlerQuery,
     collectionListRes,
     getCollectionList,
@@ -311,35 +317,3 @@
   })
 
 </script>
-
-<style scoped lang="scss">
-.device-id-cell {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-}
-
-.colors {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
-
-  .colorbox {
-    width: 50px;
-    height: 30px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-
-    .dot {
-      width: 10px;
-      height: 10px;
-      display: block;
-      border-radius: 50%;
-    }
-  }
-
-}
-
-</style>

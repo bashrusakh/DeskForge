@@ -10,7 +10,9 @@ export interface ClockTicker {
 }
 
 export function createClockTicker (publish: (now: number) => void, interval = 1000, clock: Clock = {
-  now: Date.now, schedule: setInterval, cancel: clearInterval,
+  now: Date.now,
+  schedule: (fn, delay) => globalThis.setInterval(fn, delay),
+  cancel: id => globalThis.clearInterval(id),
 }): ClockTicker {
   let timer: ReturnType<typeof setInterval> | null = null
   const tick = () => publish(clock.now())

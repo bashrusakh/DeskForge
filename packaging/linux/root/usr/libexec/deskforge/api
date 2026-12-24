@@ -1,0 +1,9 @@
+#!/bin/sh
+# DeskForge API launcher.
+#
+# Mirrors docker/scripts/api-run.sh. The packaged unit supplies
+# DESKFORGE_NATIVE_STARTUP=1 and DESKFORGE_MANAGED_API=1; the working directory
+# is the product's /app root so ./conf and ./data resolve as in the container.
+set -eu
+cd /app
+exec ./apimain

@@ -21,8 +21,8 @@ type ShareRecord struct {
 // @Param user_id query int false "ID"
 // @Param page query int false "Page number for share records"
 // @Param page_size query int false "Number of share records per page"
-// @Param created_from query string false "Inclusive creation time (RFC3339)"
-// @Param created_to query string false "Exclusive creation time (RFC3339)"
+// @Param created_from query string false "Inclusive creation time (RFC3339)" format(date-time)
+// @Param created_to query string false "Exclusive creation time (RFC3339)" format(date-time)
 // @Param sort_by query string false "Sort field: created_at, expires_at"
 // @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.ShareRecordSafeList} "Redacted share-record list envelope"

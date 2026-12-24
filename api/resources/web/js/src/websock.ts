@@ -56,6 +56,15 @@ export default class Websock {
     this._websocket.send(data);
   }
 
+  // Outbound queue depth for diagnostics; null when the socket is unavailable.
+  bufferedAmount(): number | null {
+    try {
+      return typeof this._websocket?.bufferedAmount === "number" ? this._websocket.bufferedAmount : null;
+    } catch {
+      return null;
+    }
+  }
+
   sendRendezvous(data: rendezvous.DeepPartial<rendezvous.RendezvousMessage>) {
     this._websocket.send(
       rendezvous.RendezvousMessage.encode(

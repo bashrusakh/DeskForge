@@ -476,6 +476,18 @@ func (a *Ab) Peers(c *gin.Context) {
 		}
 		peers = append(peers, peer)
 	}
+	ids := make([]string, 0, len(al.AddressBooks))
+	for _, ab := range al.AddressBooks {
+		ids = append(ids, ab.Id)
+	}
+	onlineById, err := service.AllService.PeerService.UniqueMatchedOnlineById(ids)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
+	for _, peer := range peers {
+		peer.Online = onlineById[peer.Id]
+	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{
 		"total":            al.Total,

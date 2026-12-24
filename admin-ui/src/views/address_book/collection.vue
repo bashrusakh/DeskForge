@@ -39,7 +39,12 @@
           @selection-change="selectedRows = $event"
       >
         <template #owner="{ row }">
-          <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
+          <div class="data-table__cell-inline">
+            <el-tag v-if="row.user_id">
+              <cell-text :text="allUsers?.find(u => u.id === row.user_id)?.username || '—'" />
+            </el-tag>
+            <span v-else class="data-table__cell-meta">—</span>
+          </div>
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
@@ -109,6 +114,7 @@
   import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import AppDialog from '@/components/ui/AppDialog.vue'

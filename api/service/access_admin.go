@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -610,12 +611,12 @@ const (
 // state); GroupAssigned is a device group; Unassigned is no owner, no group
 // and no assignment state; HbbsDisabled is a confirmed disabled HBBS status.
 type AccessReportCounts struct {
-	Total              int64 `json:"total"`
-	AssignedVerified   int64 `json:"assigned_verified"`
-	AssignedUnverified int64 `json:"assigned_unverified"`
-	GroupAssigned      int64 `json:"group_assigned"`
-	Unassigned         int64 `json:"unassigned"`
-	HbbsDisabled       int64 `json:"hbbs_disabled"`
+	Total              int64 `json:"total" gorm:"column:total"`
+	AssignedVerified   int64 `json:"assigned_verified" gorm:"column:assigned_verified"`
+	AssignedUnverified int64 `json:"assigned_unverified" gorm:"column:assigned_unverified"`
+	GroupAssigned      int64 `json:"group_assigned" gorm:"column:group_assigned"`
+	Unassigned         int64 `json:"unassigned" gorm:"column:unassigned"`
+	HbbsDisabled       int64 `json:"hbbs_disabled" gorm:"column:hbbs_disabled"`
 }
 
 // AccessUnverifiedDevice is one matched device whose stored owner is not a
@@ -678,32 +679,24 @@ func (as *AccessService) Report(page, pageSize uint) (*AccessReport, error) {
 		report.Unassigned = MustLoginUnassignedMode(mustLogin)
 	}
 
-	matched := func() *gorm.DB {
-		return DB.Model(&model.Peer{}).Where("match_state = ?", model.PeerMatchStateMatched)
+	columns := []string{
+		"COUNT(*) AS total",
+		"COALESCE(SUM(CASE WHEN user_id > 0 AND assignment_state = ? THEN 1 ELSE 0 END), 0) AS assigned_verified",
+		"COALESCE(SUM(CASE WHEN user_id > 0 AND assignment_state <> ? THEN 1 ELSE 0 END), 0) AS assigned_unverified",
+		"COALESCE(SUM(CASE WHEN group_id > 0 THEN 1 ELSE 0 END), 0) AS group_assigned",
+		"COALESCE(SUM(CASE WHEN user_id = 0 AND group_id = 0 AND assignment_state = ? THEN 1 ELSE 0 END), 0) AS unassigned",
+		"COALESCE(SUM(CASE WHEN hbbs_status = 1 AND hbbs_status_at > 0 THEN 1 ELSE 0 END), 0) AS hbbs_disabled",
 	}
-	count := func(query *gorm.DB) (int64, error) {
-		var n int64
-		err := query.Count(&n).Error
-		return n, err
+	args := []any{
+		model.PeerAssignmentStateVerified,
+		model.PeerAssignmentStateVerified,
+		model.PeerAssignmentStateNone,
 	}
-	counts := []struct {
-		field string
-		query *gorm.DB
-		value *int64
-	}{
-		{"total", matched(), &report.Counts.Total},
-		{"assigned_verified", matched().Where("user_id > 0 AND assignment_state = ?", model.PeerAssignmentStateVerified), &report.Counts.AssignedVerified},
-		{"assigned_unverified", matched().Where("user_id > 0 AND assignment_state <> ?", model.PeerAssignmentStateVerified), &report.Counts.AssignedUnverified},
-		{"group_assigned", matched().Where("group_id > 0"), &report.Counts.GroupAssigned},
-		{"unassigned", matched().Where("user_id = 0 AND group_id = 0 AND assignment_state = ?", model.PeerAssignmentStateNone), &report.Counts.Unassigned},
-		{"hbbs_disabled", matched().Where("hbbs_status = 1 AND hbbs_status_at > 0"), &report.Counts.HbbsDisabled},
-	}
-	for _, item := range counts {
-		value, err := count(item.query)
-		if err != nil {
-			return nil, fmt.Errorf("access report: count %s: %w", item.field, err)
-		}
-		*item.value = value
+	if err := DB.Model(&model.Peer{}).
+		Where("match_state = ?", model.PeerMatchStateMatched).
+		Select(strings.Join(columns, ", "), args...).
+		Scan(&report.Counts).Error; err != nil {
+		return nil, fmt.Errorf("access report: count total: %w", err)
 	}
 
 	page, pageSize = normalizeAccessPage(page, pageSize, AccessReportDefaultPageSize)
@@ -711,12 +704,10 @@ func (as *AccessService) Report(page, pageSize uint) (*AccessReport, error) {
 	list.Devices = []AccessUnverifiedDevice{}
 	list.Page = int64(page)
 	list.PageSize = int64(pageSize)
+	list.Total = report.Counts.AssignedUnverified
 	tx := DB.Model(&model.Peer{}).
 		Where("match_state = ? AND user_id > 0 AND assignment_state <> ?",
 			model.PeerMatchStateMatched, model.PeerAssignmentStateVerified)
-	if err := tx.Count(&list.Total).Error; err != nil {
-		return nil, fmt.Errorf("access report: count unverified assignments: %w", err)
-	}
 	var peers []model.Peer
 	if err := tx.Select("row_id", "id", "guid", "user_id").Order("row_id asc").
 		Scopes(Paginate(page, pageSize)).Find(&peers).Error; err != nil {

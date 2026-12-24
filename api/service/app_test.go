@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -146,6 +147,16 @@ func TestIsBetaFalseForNonMarkerContent(t *testing.T) {
 		if (&AppService{}).IsBeta() {
 			t.Fatalf("IsBeta() = true for marker content %q, want false", content)
 		}
+	}
+}
+
+func TestGetStartTimeUsesRFC3339UTC(t *testing.T) {
+	got := (&AppService{}).GetStartTime()
+	if !strings.HasSuffix(got, "Z") {
+		t.Fatalf("GetStartTime() = %q, want RFC3339 UTC", got)
+	}
+	if _, err := time.Parse(time.RFC3339, got); err != nil {
+		t.Fatalf("GetStartTime() = %q: %v", got, err)
 	}
 }
 

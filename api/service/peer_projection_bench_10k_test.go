@@ -77,7 +77,7 @@ func setupBench10k(b *testing.B) (*gorm.DB, RegistrationSource, *atomic.Int64) {
 		count:     &count,
 	}
 	db, err := gorm.Open(
-		sqlite.Open(filepath.Join(b.TempDir(), "projection.db")+"?_txlock=immediate&_busy_timeout=5000"),
+		sqlite.Open(filepath.Join(b.TempDir(), "projection.db")+"?_txlock=immediate&_busy_timeout=5000&_journal_mode=WAL&_synchronous=FULL"),
 		&gorm.Config{Logger: counting},
 	)
 	if err != nil {

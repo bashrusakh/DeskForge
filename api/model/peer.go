@@ -10,9 +10,9 @@ type Peer struct {
 	Username       string `json:"username"  gorm:"default:'';not null;"`
 	Uuid           string `json:"uuid"  gorm:"default:'';not null;index"`
 	Version        string `json:"version"  gorm:"default:'';not null;"`
-	UserId         uint   `json:"user_id"  gorm:"default:0;not null;index"`
+	UserId         uint   `json:"user_id"  gorm:"default:0;not null;index;index:idx_peers_user_assignment,priority:1"`
 	User           *User  `json:"user,omitempty"`
-	LastOnlineTime int64  `json:"last_online_time"  gorm:"default:0;not null;"`
+	LastOnlineTime int64  `json:"last_online_time"  gorm:"default:0;not null;index:idx_peers_last_online_time"`
 	LastOnlineIp   string `json:"last_online_ip"  gorm:"default:'';not null;"`
 	LastSysinfoAt  int64  `json:"last_sysinfo_at" gorm:"default:0;not null"`
 	// HbbsOnline is the registration's online state in the last complete
@@ -70,7 +70,7 @@ type Peer struct {
 	// user), unverified (legacy login-derived owner, not a permission), or
 	// verified (administrable; set only by an explicit authoritative
 	// action). See the PeerAssignmentState values.
-	AssignmentState int `json:"assignment_state" gorm:"default:0;not null"`
+	AssignmentState int `json:"assignment_state" gorm:"default:0;not null;index:idx_peers_user_assignment,priority:2"`
 
 	TimeModel
 }

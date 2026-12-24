@@ -1,45 +1,40 @@
 package orm
 
 import (
-	"fmt"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-	"time"
 )
 
 type PostgresqlConfig struct {
-	Dsn          string
-	MaxIdleConns int
-	MaxOpenConns int
+	Dsn             string
+	MaxIdleConns    int
+	MaxOpenConns    int
+	ConnMaxLifetime time.Duration
+	ConnMaxIdleTime time.Duration
 }
 
-func NewPostgresql(conf *PostgresqlConfig, logwriter logger.Writer) *gorm.DB {
-	db, err := gorm.Open(postgres.Open(conf.Dsn), &gorm.Config{
-		DisableForeignKeyConstraintWhenMigrating: true,
-		Logger: logger.New(
-			logwriter, // io writer
-			logger.Config{
-				SlowThreshold: time.Second, // Slow SQL threshold
-				LogLevel:      logger.Warn, // Log level
-				//IgnoreRecordNotFoundError: true,        // Ignore ErrRecordNotFound error for logger
-				ParameterizedQueries: true, // Don't include params in the SQL log
-				Colorful:             true,
-			},
-		),
-	})
+func NewPostgresql(conf *PostgresqlConfig, logwriter logger.Writer) (*gorm.DB, error) {
+	if conf == nil {
+		return nil, errNilConfig
+	}
+	db, err := openWithPool(postgres.Open(conf.Dsn), logwriter, poolConfig{
+		maxIdle:         conf.MaxIdleConns,
+		maxOpen:         conf.MaxOpenConns,
+		connMaxLifetime: conf.ConnMaxLifetime,
+		connMaxIdleTime: conf.ConnMaxIdleTime,
+	}, "postgresql")
 	if err != nil {
-		fmt.Println(err)
+		var parseErr *pgconn.ParseConfigError
+		if errors.As(err, &parseErr) {
+			// pgx redaction is best effort; never echo a DSN parse failure.
+			return nil, errors.New("open postgresql database: invalid connection settings")
+		}
+		return nil, err
 	}
-	sqlDB, err2 := db.DB()
-	if err2 != nil {
-		fmt.Println(err2)
-	}
-	// SetMaxIdleConns 
-	sqlDB.SetMaxIdleConns(conf.MaxIdleConns)
-
-	// SetMaxOpenConns 。
-	sqlDB.SetMaxOpenConns(conf.MaxOpenConns)
-
-	return db
+	return db, nil
 }

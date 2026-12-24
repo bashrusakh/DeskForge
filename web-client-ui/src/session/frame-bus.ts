@@ -1,7 +1,7 @@
 // The frame sink owns decoded pixels and reports only presented format and
 // capture generation. Queued conversions from a previous target are ignored.
 import { CanvasFrameSink } from '@core/frame-sink'
-import type { CanvasSurface, FrameSink, NativeFrame, Presentation, YuvFrame } from '@core/frame-sink'
+import type { CanvasSurface, FrameSink, NativeFrame, Presentation, PresentationMetrics, YuvFrame } from '@core/frame-sink'
 
 type FormatListener = (format: Presentation) => void
 
@@ -40,6 +40,7 @@ export class SessionFrameSink implements FrameSink {
   drawNativeFrame(frame: NativeFrame): boolean { return this.sink.drawNativeFrame(frame) }
   reset(): void { this.sink.reset() }
   takePresentedFrames(): number { return this.sink.takePresentedFrames() }
+  takePresentationMetrics(): PresentationMetrics { return this.sink.takePresentationMetrics() }
 
   detach(): void {
     this.sink.detach()

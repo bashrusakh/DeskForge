@@ -30,6 +30,7 @@ import {
   type WebRtcOffer,
 } from "./webrtc-connect";
 import { formatTransportRoute, type TransportRoute } from "./transport-route";
+import type { TransportStats } from "./transport-stats";
 
 // What one racing transport hands to the session once selected.
 type SelectedLeg =
@@ -60,7 +61,9 @@ const SCHEMA=location.protocol=="https:"?"wss://":"ws://";
 //const cursorCanvas = document.createElement("canvas");
 
 // Signaling and WSS-specific key installation stay outside the session loop.
-type SessionTransport = Pick<Websock, "next" | "sendMessage" | "close">;
+type SessionTransport = Pick<Websock, "next" | "sendMessage" | "close"> & {
+  bufferedAmount?(): number | null;
+};
 const RS_PK = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
 
 // Session-scoped state shared by every transport attempt of one connection
@@ -77,6 +80,8 @@ export interface ConnectionContext {
   guest?: Omit<SharedPeer, "credential">;
   // Share credential consumed by the first hash challenge of the cycle.
   pendingShareCredential?: ShareCredential;
+  // Live-only image-quality override shared by retry attempts, never persisted.
+  imageQualityOverride?: string;
   // Authentication floor: set once a leg authenticated, never lowered.
   secure: boolean;
   // A PeerInfo was delivered in this cycle, so the session was established.
@@ -796,9 +801,12 @@ export default class Connection {
         const test_delay = msg?.test_delay;
         if (!test_delay.from_client) {
           ws.sendMessage({ test_delay });
+          const presented = this.context.sink.takePresentedFrames?.();
+          const presentation = this.context.sink.takePresentationMetrics?.();
+          this.observeSendBuffered();
           this.context.sink.emit({ name: "quality_status", payload: this._quality.sample(
             performance.now(), test_delay.last_delay, test_delay.target_bitrate,
-            this.context.sink.takePresentedFrames?.()
+            presented, presentation
           ) });
         }
       } else if (msg?.login_response) {
@@ -898,6 +906,7 @@ export default class Connection {
       this._presentationSource = source;
       this._presentationRevision++;
       this.context.sink.resetFrames?.();
+      this._quality.resetPresentation?.();
     }
     return this._presentationRevision;
   }
@@ -927,6 +936,7 @@ export default class Connection {
     this._presentationRevision++;
     this.context.sink.resetFrames?.();
     this.context.sink.takePresentedFrames?.();
+    this.context.sink.takePresentationMetrics?.();
     this._attempt++;
     this._ws?.close();
     this._ws = undefined;
@@ -944,6 +954,19 @@ export default class Connection {
   refresh() {
     const misc = message.Misc.fromPartial({ refresh_video: true });
     this._ws?.sendMessage({ misc });
+  }
+
+  async getTransportStats(): Promise<TransportStats | null> {
+    if (this._closed) return null;
+    const ws = this._ws as
+      | (SessionTransport & { getTransportStats?: () => Promise<TransportStats | null> })
+      | undefined;
+    if (!ws || typeof ws.getTransportStats !== "function") return null;
+    try {
+      return await ws.getTransportStats();
+    } catch {
+      return null;
+    }
   }
 
   login(password: string | undefined = undefined) {
@@ -1123,7 +1146,8 @@ export default class Connection {
         // blocks msgLoop.
         this.selectPresentationSource("webcodecs:" + codec);
         this._usedCodecs.add(codec);
-        this._webcodecs.pushFrames(codec, framed.frames);
+        // The decoded message is consumed here; transfer its shared frame buffer once.
+        this._webcodecs.pushFrames(codec, framed.frames, true);
       } else {
         // Frame arrived in a codec the probe rejected, not yet probed,
         // or dead this session (VP9 never reaches here: OGV above).
@@ -1246,6 +1270,7 @@ export default class Connection {
   }
 
   setOption(name: string, value: any) {
+    if (name === "image-quality") this.context.imageQualityOverride = undefined;
     if (value == undefined) {
       delete this.context.options[name];
     } else {
@@ -1281,7 +1306,12 @@ export default class Connection {
     key_event.down = down;
     key_event.press = press;
     key_event.modifiers = this.getMod(alt, ctrl, shift, command);
-    this._ws?.sendMessage({ key_event });
+    const ws = this._ws;
+    if (ws) {
+      ws.sendMessage({ key_event });
+      this._quality.input(performance.now(), true);
+      this.observeSendBuffered();
+    }
   }
 
   ctrlAltDel() {
@@ -1297,7 +1327,12 @@ export default class Connection {
 
   inputString(seq: string) {
     const key_event = message.KeyEvent.fromPartial({ seq });
-    this._ws?.sendMessage({ key_event });
+    const ws = this._ws;
+    if (ws) {
+      ws.sendMessage({ key_event });
+      this._quality.input(performance.now(), true);
+      this.observeSendBuffered();
+    }
   }
 
   switchDisplay(display: number) {
@@ -1370,7 +1405,21 @@ export default class Connection {
       y,
       modifiers: this.getMod(alt, ctrl, shift, command),
     });
-    this._ws?.sendMessage({ mouse_event });
+    const ws = this._ws;
+    if (ws) {
+      ws.sendMessage({ mouse_event });
+      // A move-only event (mask 0) is continuous motion, not discrete input.
+      this._quality.input(performance.now(), mask !== 0);
+      this.observeSendBuffered();
+    }
+  }
+
+  private observeSendBuffered() {
+    try {
+      this._quality.sendBuffered(this._ws?.bufferedAmount?.());
+    } catch {
+      // A missing or throwing bufferedAmount must not affect input or sampling.
+    }
   }
 
   toggleOption(name: string) {
@@ -1413,7 +1462,7 @@ export default class Connection {
   }
 
   getImageQuality() {
-    return this.getOption("image-quality");
+    return this.context.imageQualityOverride ?? this.getOption("image-quality");
   }
 
   getImageQualityEnum(
@@ -1432,12 +1481,17 @@ export default class Connection {
     }
   }
 
-  setImageQuality(value: string) {
+  setImageQuality(value: string, persist = true) {
     const profile = qualityProfile(value);
     if (!profile) return;
     const image_quality = this.getImageQualityEnum(profile.quality, false);
     if (image_quality == undefined) return;
-    this.setOption("image-quality", value);
+    if (persist) {
+      this.setOption("image-quality", value);
+    } else {
+      // Live-only override: never mutates context.options or localStorage.
+      this.context.imageQualityOverride = value;
+    }
     const option = message.OptionMessage.fromPartial({
       image_quality,
       custom_fps: profile.fps,
@@ -1479,6 +1533,7 @@ export default class Connection {
     this._presentationSource = "";
     this._presentationRevision++;
     this.context.sink.resetFrames?.();
+    this._quality.resetPresentation?.();
     this._videoDecoder?.close();
     this._videoDecoder = undefined;
     this._stopWebCodecs();
@@ -1564,10 +1619,23 @@ export default class Connection {
         onDecoded: (count: number) => {
           if (generation === this._decoderGeneration) this._quality.decoded(count);
         },
-        onDecodeTelemetry: (queueSize?: number, dropped?: number) => {
+        onDecodeTelemetry: (queueSize?: number, dropped?: number, coalesced?: number) => {
           if (generation !== this._decoderGeneration) return;
           if (typeof queueSize === "number") this._quality.decodeQueueSize(queueSize);
           if (typeof dropped === "number" && dropped > 0) this._quality.dropped(dropped);
+          if (typeof coalesced === "number") this._quality.workerCoalesced(coalesced);
+        },
+        onMainCoalesced: (count: number) => {
+          if (generation === this._decoderGeneration) this._quality.mainCoalesced(count);
+        },
+        onPresentationWait: (ms: number) => {
+          if (generation === this._decoderGeneration) this._quality.rafWait(ms);
+        },
+        onPresentationPath: (path: string) => {
+          if (generation === this._decoderGeneration) this._quality.presentationPath(path);
+        },
+        onFramePresented: (at: number) => {
+          if (generation === this._decoderGeneration) this._quality.framePresented(at);
         },
         onNeedKey: (_codec: string) => {
           if (generation === this._decoderGeneration) this._requestRefresh();

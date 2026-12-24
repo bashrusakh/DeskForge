@@ -4,7 +4,6 @@ export type ColumnType = typeof COLUMN_TYPES[number]
 const BUILTIN_TYPES = new Set(['selection', 'index', 'expand'])
 const DATE_KEYS = new Set(['created_at', 'updated_at', 'last_online_time', 'expires_at', 'expired_at', 'close_time'])
 const ID_KEYS = new Set(['id', 'peer_id', 'from_peer'])
-const TOOLTIP_TYPES = new Set<string>(['text', 'status', 'tag', 'date', 'size'])
 
 export interface TableColumn {
   type?: string
@@ -19,6 +18,7 @@ export interface TableColumn {
   showOverflowTooltip?: boolean
   wrap?: boolean
   className?: string
+  preserveWidth?: boolean
   [key: string]: unknown
 }
 
@@ -69,7 +69,7 @@ function contentConstraint (column: TableColumn, type: ColumnType): ColumnConstr
   const key = leafKey(column)
   if (type === 'actions') return { width: 156 }
   if (type === 'date') return { width: 156 }
-  if (type === 'status') return { width: 104 }
+  if (type === 'status') return { width: 110 }
   if (type === 'number' || type === 'size') return { minWidth: 120 }
   if (ID_KEYS.has(key)) return { width: 100 }
   if (key === 'email') return { minWidth: 220 }
@@ -79,7 +79,7 @@ function contentConstraint (column: TableColumn, type: ColumnType): ColumnConstr
   if (key === 'cpu') return { minWidth: 180 }
   if (key === 'alias') return { minWidth: 160 }
   if (key === 'version') return { minWidth: 140 }
-  if (key === 'os') return { minWidth: 76 }
+  if (key === 'os') return { minWidth: 70 }
   return { minWidth: 150 }
 }
 
@@ -87,6 +87,14 @@ const numeric = (value: unknown): number | null => {
   if (value === undefined || value === null || value === '') return null
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : null
+}
+
+// CellText expects a scalar string/number. Legacy cells such as tags arrays are
+// shown exactly as before (String conversion), without a Vue prop-type warning.
+export function formatCellValue (value: unknown): string | number {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'string' || typeof value === 'number') return value
+  return String(value)
 }
 
 function applyConstraint (props: ColumnProps, constraint: ColumnConstraint): void {
@@ -122,9 +130,21 @@ function applyConstraint (props: ColumnProps, constraint: ColumnConstraint): voi
   }
 }
 
+export function isBuiltinColumn (column: TableColumn | null | undefined): boolean {
+  return typeof column?.type === 'string' && BUILTIN_TYPES.has(column.type)
+}
+
 export function getColumnProps (column: TableColumn, { fixedActions = true }: { fixedActions?: boolean } = {}): ColumnProps {
-  const { slot: _slot, wrap, align: _align, headerAlign: _headerAlign, ...rest } = column
-  if (rest.type !== undefined && BUILTIN_TYPES.has(rest.type)) {
+  const {
+    slot: _slot,
+    wrap,
+    align: _align,
+    headerAlign: _headerAlign,
+    showOverflowTooltip: _showOverflowTooltip,
+    preserveWidth,
+    ...rest
+  } = column
+  if (typeof rest.type === 'string' && BUILTIN_TYPES.has(rest.type)) {
     const props: ColumnProps = { ...rest }
     if (props.type === 'index' || props.type === 'selection') {
       props.align = 'center'
@@ -140,12 +160,16 @@ export function getColumnProps (column: TableColumn, { fixedActions = true }: { 
   const align = alignForType(type)
   const props: ColumnProps = { ...rest, align, headerAlign: align }
   if (type === 'actions' && props.fixed === undefined && fixedActions) props.fixed = 'right'
-  if (wrap) {
-    props.className = [props.className, 'data-table__cell--wrap'].filter(Boolean).join(' ')
+  props.className = [
+    props.className,
+    `data-table__cell--${type}`,
+    wrap ? 'data-table__cell--wrap' : null,
+  ].filter(Boolean).join(' ')
+  const explicitWidth = numeric(props.width)
+  if (preserveWidth === true && explicitWidth !== null && explicitWidth > 0) {
+    // Opt-in for compact service columns in dialogs with a known short value.
+  } else {
+    applyConstraint(props, contentConstraint(column, type))
   }
-  if (TOOLTIP_TYPES.has(type) && column.showOverflowTooltip === undefined) {
-    props.showOverflowTooltip = true
-  }
-  applyConstraint(props, contentConstraint(column, type))
   return props
 }

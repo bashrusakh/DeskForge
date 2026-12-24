@@ -17,24 +17,26 @@
           @retry="getList"
       >
         <template #scopes="{ row }">
-          <span class="scope-tags">
-            <el-tag v-for="scope in scopesOf(row.scopes)" :key="scope" size="small" effect="plain">
-              {{ T(scopeLabelKey(scope), { scope }) }}
+          <div class="data-table__cell-tags">
+            <el-tag v-for="scope in scopesOf(row.scopes)" :key="scope" effect="plain">
+              <cell-text :text="T(scopeLabelKey(scope), { scope })" />
             </el-tag>
-            <span v-if="!scopesOf(row.scopes).length">—</span>
-          </span>
+            <span v-if="!scopesOf(row.scopes).length" class="data-table__cell-meta">—</span>
+          </div>
         </template>
-        <template #createdBy="{ row }">{{ userName(row.created_by_user_id) }}</template>
+        <template #createdBy="{ row }">
+          <cell-text :text="userName(row.created_by_user_id)" />
+        </template>
         <template #expiresAt="{ row }">
-          <span v-if="row.expires_at > 0">{{ formatUnix(row.expires_at) }}</span>
-          <span v-else>{{ T('DeviceTokenNever') }}</span>
+          <cell-text v-if="row.expires_at > 0" :text="formatUnix(row.expires_at)" />
+          <cell-text v-else :text="T('DeviceTokenNever')" />
         </template>
         <template #state="{ row }">
           <el-tag :type="tokenStateTagType(stateOf(row))">{{ T(tokenStateKey(stateOf(row))) }}</el-tag>
         </template>
         <template #lastUsed="{ row }">
-          <span v-if="row.last_used_at > 0">{{ formatUnix(row.last_used_at) }}</span>
-          <span v-else>{{ T('DeviceTokenNever') }}</span>
+          <cell-text v-if="row.last_used_at > 0" :text="formatUnix(row.last_used_at)" />
+          <cell-text v-else :text="T('DeviceTokenNever')" />
         </template>
         <template #actions="{ row }">
           <row-actions :actions="[
@@ -116,9 +118,10 @@ import DataTable from '@/components/ui/DataTable.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import RowActions from '@/components/ui/RowActions.vue'
 import CopyableText from '@/components/ui/CopyableText.vue'
+import CellText from '@/components/ui/CellText.vue'
 import { createLatestListLoader, type ListState } from '@/utils/serverSort.ts'
-import { formatTime } from '@/utils/time'
 import { useReactiveNow } from '@/composables/useReactiveNow'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { loadAllUsers } from '@/global'
 import { deviceTokenCreate as createToken, deviceTokenList as tokenList, deviceTokenRevoke as revokeToken } from '@/api/client'
 import type { Schema } from '@/types/api'
@@ -149,8 +152,9 @@ const userName = (id: unknown): string =>
 
 // Expiry is a live local clock: a row turns expired without a reload.
 const now = useReactiveNow(30000)
+const display = useDisplayTime()
 const stateOf = (row: TokenRow) => tokenState(row, now.value)
-const formatUnix = (value: number): string => formatTime(Number(value) * 1000)
+const formatUnix = (value: number): string => display.formatDateTime(value, { fallback: '—' })
 
 const listRes = reactive<ListState<TokenRow>>({ list: [], total: 0, loading: false, error: false })
 const listQuery = reactive({ page: 1, page_size: 10 })
@@ -158,12 +162,12 @@ const getList = createLatestListLoader(listQuery, listRes, tokenList)
 
 const columns = computed(() => [
   { prop: 'name', label: T('Name'), minWidth: 160 },
-  { label: T('DeviceTokenScopes'), slot: 'scopes', minWidth: 180 },
+  { label: T('DeviceTokenScopes'), slot: 'scopes', wrap: true, minWidth: 180 },
   { label: T('DeviceTokenCreatedBy'), slot: 'createdBy', minWidth: 140 },
-  { label: T('DeviceTokenExpiresAt'), slot: 'expiresAt', minWidth: 170 },
-  { label: T('Status'), slot: 'state', width: 120 },
-  { label: T('DeviceTokenLastUsed'), slot: 'lastUsed', minWidth: 170 },
-  { label: T('Actions'), slot: 'actions', width: 150 },
+  { label: T('DeviceTokenExpiresAt'), type: 'date', slot: 'expiresAt', minWidth: 170 },
+  { label: T('Status'), type: 'status', slot: 'state', width: 120 },
+  { label: T('DeviceTokenLastUsed'), type: 'date', slot: 'lastUsed', minWidth: 170 },
+  { label: T('Actions'), type: 'actions', slot: 'actions', width: 150 },
 ])
 
 const createDialog = reactive<CreateDialog>({
@@ -251,12 +255,6 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: var(--space-3);
-}
-
-.scope-tags {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
 }
 
 .field-hint {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -37,6 +38,10 @@ type PeerSyncReport struct {
 // peerSyncWriteBatchSize bounds one write transaction. The sync never holds a
 // transaction over the whole snapshot plus a full-table scan.
 const peerSyncWriteBatchSize = 100
+
+// peerSyncConfirmWorkers bounds the concurrent HBBS point reads for one page:
+// each read is a loopback connection that HBBS serves as its own task.
+const peerSyncConfirmWorkers = 8
 
 // preparedPeerRegistration is one validated registration ready to apply.
 // UuidHex is the canonical lower-case hex HBBS uses on the wire; UuidStored is
@@ -188,7 +193,24 @@ func syncPeerProjectionAt(db *gorm.DB, source RegistrationSource, snapshot int64
 
 	report := PeerSyncReport{Registrations: len(prepared)}
 	err = forEachPeerProjectionBatch(db, peerSyncProjectionColumns, func(rows []model.Peer) error {
+		confirmGuids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			if row.Guid == nil {
+				continue
+			}
+			guid := *row.Guid
+			if _, present := byGuid[guid]; present {
+				continue
+			}
+			if row.MatchState == model.PeerMatchStateRegistrationGone {
+				continue
+			}
+			confirmGuids = append(confirmGuids, guid)
+		}
+		confirmations := confirmPeerRegistrations(lookup, confirmGuids)
+
 		matches := make([]peerRegistrationMatch, 0, len(rows))
+		confirmIndex := 0
 		for _, row := range rows {
 			if row.Guid == nil {
 				continue
@@ -203,14 +225,19 @@ func syncPeerProjectionAt(db *gorm.DB, source RegistrationSource, snapshot int64
 				report.Unchanged++
 				continue
 			}
-			registration, err := lookup.GetRegistration(guid)
-			if err != nil {
-				if !errors.Is(err, ErrPeerNotFound) {
-					return fmt.Errorf("confirm registration by point read: %w", err)
+			confirmation := confirmations[confirmIndex]
+			confirmIndex++
+			if confirmation.skipped {
+				continue
+			}
+			if confirmation.err != nil {
+				if !errors.Is(confirmation.err, ErrPeerNotFound) {
+					return fmt.Errorf("confirm registration by point read: %w", confirmation.err)
 				}
 				absent = append(absent, peerAbsence{RowId: row.RowId, Guid: guid})
 				continue
 			}
+			registration := confirmation.registration
 			if registration == nil || registration.Guid != guid {
 				return fmt.Errorf("%w: point read answered a different registration", ErrPeerResponseMalformed)
 			}
@@ -236,6 +263,81 @@ func syncPeerProjectionAt(db *gorm.DB, source RegistrationSource, snapshot int64
 	}
 	report.buildLog()
 	return report, nil
+}
+
+// peerConfirmationResult is one candidate GUID's point-read answer; skipped
+// marks a read not started because another read in the page failed fatally.
+type peerConfirmationResult struct {
+	registration *PeerRegistration
+	err          error
+	skipped      bool
+}
+
+// peerConfirmationFailed reports whether one point-read answer must abort the page.
+func peerConfirmationFailed(guid string, registration *PeerRegistration, err error) bool {
+	if err != nil {
+		return !errors.Is(err, ErrPeerNotFound)
+	}
+	return registration == nil || registration.Guid != guid
+}
+
+// confirmPeerRegistrations resolves one page's point reads with a bounded
+// worker pool. A fatal answer stops scheduling; results stay indexed by
+// candidate order so the caller applies rows deterministically.
+func confirmPeerRegistrations(lookup RegistrationLookup, guids []string) []peerConfirmationResult {
+	results := make([]peerConfirmationResult, len(guids))
+	for i := range results {
+		results[i].skipped = true
+	}
+	if len(guids) == 0 {
+		return results
+	}
+	workers := peerSyncConfirmWorkers
+	if workers > len(guids) {
+		workers = len(guids)
+	}
+	jobs := make(chan int)
+	stop := make(chan struct{})
+	var stopOnce sync.Once
+	stopScheduling := func() { stopOnce.Do(func() { close(stop) }) }
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				case index, ok := <-jobs:
+					if !ok {
+						return
+					}
+					select {
+					case <-stop:
+						continue
+					default:
+					}
+					registration, err := lookup.GetRegistration(guids[index])
+					results[index] = peerConfirmationResult{registration: registration, err: err}
+					if peerConfirmationFailed(guids[index], registration, err) {
+						stopScheduling()
+					}
+				}
+			}
+		}()
+	}
+schedule:
+	for index := range guids {
+		select {
+		case <-stop:
+			break schedule
+		case jobs <- index:
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	return results
 }
 
 // peerRegistrationMatch is one API row paired with the snapshot registration
@@ -496,12 +598,7 @@ func insertUnseenPeerRegistrations(db *gorm.DB, prepared []preparedPeerRegistrat
 		}
 		batch := missing[start:end]
 		err := db.Transaction(func(tx *gorm.DB) error {
-			for _, registration := range batch {
-				if err := insertPeerRegistration(tx, registration, report); err != nil {
-					return err
-				}
-			}
-			return nil
+			return insertPeerRegistrationBatch(tx, batch, report)
 		})
 		if err != nil {
 			return err
@@ -510,15 +607,11 @@ func insertUnseenPeerRegistrations(db *gorm.DB, prepared []preparedPeerRegistrat
 	return nil
 }
 
-// insertPeerRegistration creates one projection row from its registration.
-// The insert runs in a savepoint: when a concurrent writer inserted the same
-// unique GUID first, rolling back to the savepoint keeps the outer transaction
-// usable (PostgreSQL aborts a transaction after a failed statement) and the
-// update can be retried.
-func insertPeerRegistration(tx *gorm.DB, registration preparedPeerRegistration, report *PeerSyncReport) error {
+// newPeerRegistrationRow builds the projection row for one unseen registration.
+func newPeerRegistrationRow(registration preparedPeerRegistration) model.Peer {
 	guid := registration.Guid
 	status := registration.Status
-	created := model.Peer{
+	return model.Peer{
 		Id:              registration.Id,
 		Uuid:            registration.UuidStored,
 		Guid:            &guid,
@@ -529,6 +622,39 @@ func insertPeerRegistration(tx *gorm.DB, registration preparedPeerRegistration, 
 		HbbsStatus:      &status,
 		HbbsStatusAt:    registration.StatusAt,
 	}
+}
+
+// insertPeerRegistrationBatch creates one bounded chunk with one INSERT. A
+// unique conflict rolls back to its savepoint (PostgreSQL aborts the transaction
+// on a failed statement) and falls back to the per-row path, which retries as
+// updates.
+func insertPeerRegistrationBatch(tx *gorm.DB, batch []preparedPeerRegistration, report *PeerSyncReport) error {
+	if len(batch) == 0 {
+		return nil
+	}
+	rows := make([]model.Peer, 0, len(batch))
+	for _, registration := range batch {
+		rows = append(rows, newPeerRegistrationRow(registration))
+	}
+	createErr := tx.Transaction(func(savepoint *gorm.DB) error {
+		return savepoint.Create(&rows).Error
+	})
+	if createErr == nil {
+		report.Created += len(batch)
+		return nil
+	}
+	for _, registration := range batch {
+		if err := insertPeerRegistration(tx, registration, report); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// insertPeerRegistration retries one conflicting row insert as an update
+// through the same savepoint path as the batch.
+func insertPeerRegistration(tx *gorm.DB, registration preparedPeerRegistration, report *PeerSyncReport) error {
+	created := newPeerRegistrationRow(registration)
 	createErr := tx.Transaction(func(savepoint *gorm.DB) error {
 		return savepoint.Create(&created).Error
 	})
@@ -561,12 +687,13 @@ type peerAbsence struct {
 }
 
 // markAbsentPeerRegistrations marks rows confirmed absent from HBBS as
-// registration_gone in short bounded transactions. The update is guarded by
-// the GUID seen during confirmation; a row that changed meanwhile is left to
-// the next run. Only projection columns are written, so metadata, owner and
-// assignment survive. The status projection is cleared to unknown: a gone
-// registration has no status. The transition is reversible: the next complete
-// snapshot containing the GUID sets the row back to matched.
+// registration_gone in short bounded transactions, one UPDATE per chunk. The
+// update is guarded per row by the (row_id, guid) pair seen during
+// confirmation; a row that changed meanwhile is left to the next run. Only
+// projection columns are written, so metadata, owner and assignment survive.
+// The status projection is cleared to unknown: a gone registration has no
+// status. The transition is reversible: the next complete snapshot containing
+// the GUID sets the row back to matched.
 func markAbsentPeerRegistrations(db *gorm.DB, absent []peerAbsence, report *PeerSyncReport) error {
 	for start := 0; start < len(absent); start += peerSyncWriteBatchSize {
 		end := start + peerSyncWriteBatchSize
@@ -574,32 +701,53 @@ func markAbsentPeerRegistrations(db *gorm.DB, absent []peerAbsence, report *Peer
 			end = len(absent)
 		}
 		batch := absent[start:end]
+		var gone int64
 		err := db.Transaction(func(tx *gorm.DB) error {
-			for _, candidate := range batch {
-				result := tx.Model(&model.Peer{}).
-					Where("row_id = ? AND guid = ?", candidate.RowId, candidate.Guid).
-					UpdateColumns(map[string]any{
-						"match_state":    model.PeerMatchStateRegistrationGone,
-						"hbbs_online":    false,
-						"last_hbbs_seen": 0,
-						"hbbs_status":    nil,
-						"hbbs_status_at": 0,
-					})
-				if result.Error != nil {
-					return result.Error
-				}
-				if result.RowsAffected == 0 {
-					continue
-				}
-				report.Gone++
+			affected, err := markPeerAbsentChunk(tx, batch)
+			if err != nil {
+				return err
 			}
+			gone = affected
 			return nil
 		})
 		if err != nil {
 			return err
 		}
+		report.Gone += int(gone)
 	}
 	return nil
+}
+
+// markPeerAbsentChunk marks one bounded chunk with one portable UPDATE. Each row
+// keeps its (row_id, guid) guard; RowsAffected reports only rows actually marked.
+func markPeerAbsentChunk(tx *gorm.DB, absent []peerAbsence) (int64, error) {
+	if len(absent) == 0 {
+		return 0, nil
+	}
+	var guard strings.Builder
+	guard.WriteString("(")
+	args := make([]any, 0, len(absent)*2)
+	for i, candidate := range absent {
+		if i > 0 {
+			guard.WriteString(" OR ")
+		}
+		guard.WriteString("(row_id = ? AND guid = ?)")
+		args = append(args, candidate.RowId, candidate.Guid)
+	}
+	guard.WriteString(")")
+	result := tx.Model(&model.Peer{}).
+		Where(guard.String(), args...).
+		UpdateColumns(map[string]any{
+			"match_state":    model.PeerMatchStateRegistrationGone,
+			"hbbs_online":    false,
+			"last_hbbs_seen": 0,
+			"hbbs_status":    nil,
+			"hbbs_status_at": 0,
+		})
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	return result.RowsAffected, nil
 }
 
 // buildLog renders the compact, value-free report line.

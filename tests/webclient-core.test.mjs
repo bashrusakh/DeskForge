@@ -8,6 +8,7 @@ import { qualityProfile } from '../api/resources/web/js/src/quality-profile.ts';
 import { acceptsDisplayFrame } from '../api/resources/web/js/src/display-protocol.ts';
 import { savePeers } from '../api/resources/web/js/src/peers-store.ts';
 import { fetchServerConf } from '../api/resources/web/js/src/server-conf.ts';
+import { extractTransportStats } from '../api/resources/web/js/src/transport-stats.ts';
 
 // The class method body, brace-matched from its declaration: source-level
 // checks stay local instead of matching across unrelated methods.
@@ -147,8 +148,10 @@ test('native quality profiles use the same validated mapping for login and live 
   const connection = readFileSync(new URL('../api/resources/web/js/src/connection.ts', import.meta.url), 'utf8');
   assert.match(methodBody(connection, 'getOptionMessage()'), /msg\.custom_fps = profile\.fps/);
   const live = methodBody(connection, 'setImageQuality(');
-  assert.match(live, /if \(!profile\) return;[\s\S]*this\.setOption\("image-quality", value\)/);
+  assert.match(live, /setImageQuality\(value: string, persist = true\)/);
+  assert.match(live, /if \(persist\) \{\s*this\.setOption\("image-quality", value\);\s*\} else \{[\s\S]*?this\.context\.imageQualityOverride = value;/);
   assert.match(live, /custom_fps: profile\.fps/);
+  assert.match(methodBody(connection, 'getImageQuality()'), /context\.imageQualityOverride \?\? this\.getOption\("image-quality"\)/);
 });
 
 test('topology updates use a separate event rather than repeating login', () => {
@@ -168,6 +171,51 @@ test('modern peer frames from a previous monitor are acknowledged and dropped be
     /if \(!acceptsDisplayFrame\([^)]*\)\) \{\s*this\.sendVideoReceived\(\);\s*return;/);
   assert.match(methodBody(connection, 'handleMisc('),
     /this\._setDecoderDisplay\(display, width, height\);[\s\S]*this\.loadVideoDecoder\(\)/);
+});
+
+test('WebRTC transport stats extract selected pair counters without candidate addresses', () => {
+  const report = new Map([
+    ['transport', { type: 'transport', selectedCandidatePairId: 'pair', bytesSent: 12345, bytesReceived: 67890, packetsSent: 100, packetsReceived: 200 }],
+    ['pair', { type: 'candidate-pair', currentRoundTripTime: 0.015, availableOutgoingBitrate: 2500000, localCandidateId: 'local', remoteCandidateId: 'remote' }],
+    ['local', { type: 'local-candidate', candidateType: 'host', address: '192.0.2.10', ip: '192.0.2.10', port: 50000 }],
+    ['remote', { type: 'remote-candidate', candidateType: 'srflx', address: '198.51.100.7', port: 40000 }],
+    ['dc', { type: 'data-channel', messagesSent: 12, messagesReceived: 34, bytesSent: 500, bytesReceived: 700 }],
+  ]);
+  const stats = extractTransportStats(report);
+  assert.deepEqual(stats, {
+    candidatePair: { rttMs: 15, availableOutgoingBitrateBps: 2500000, localCandidateType: 'host', remoteCandidateType: 'srflx' },
+    transport: { bytesSent: 12345, bytesReceived: 67890, packetsSent: 100, packetsReceived: 200 },
+    dataChannel: { messagesSent: 12, messagesReceived: 34, bytesSent: 500, bytesReceived: 700 },
+  });
+  const serialized = JSON.stringify(stats);
+  assert.equal(serialized.includes('192.0.2.10'), false);
+  assert.equal(serialized.includes('198.51.100.7'), false);
+});
+
+test('WebRTC transport stats fall back to the selected candidate pair and null missing fields', () => {
+  const fallback = extractTransportStats(new Map([
+    ['pair', { type: 'candidate-pair', selected: true, localCandidateId: 'local', remoteCandidateId: 'remote', currentRoundTripTime: 0.002 }],
+    ['local', { type: 'local-candidate', candidateType: 'prflx' }],
+    ['remote', { type: 'remote-candidate', candidateType: 'relay' }],
+    ['transport', { type: 'transport', bytesSent: 10, bytesReceived: 20 }],
+  ]));
+  assert.deepEqual(fallback, {
+    candidatePair: { rttMs: 2, availableOutgoingBitrateBps: null, localCandidateType: 'prflx', remoteCandidateType: 'relay' },
+    transport: { bytesSent: 10, bytesReceived: 20, packetsSent: null, packetsReceived: null },
+    dataChannel: null,
+  });
+  const partial = extractTransportStats(new Map([
+    ['pair', { type: 'candidate-pair', selected: true, localCandidateId: 'missing', remoteCandidateId: 'remote' }],
+    ['remote', { type: 'remote-candidate', candidateType: 'unexpected' }],
+  ]));
+  assert.deepEqual(partial, {
+    candidatePair: { rttMs: null, availableOutgoingBitrateBps: null, localCandidateType: null, remoteCandidateType: 'unknown' },
+    transport: null,
+    dataChannel: null,
+  });
+  for (const report of [null, undefined, new Map(), {}, { forEach() {} }]) {
+    assert.equal(extractTransportStats(report), null);
+  }
 });
 
 test('server config uses the native client transport and merges peers', async () => {

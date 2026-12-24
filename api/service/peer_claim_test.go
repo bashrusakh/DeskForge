@@ -227,6 +227,10 @@ func TestResolvePeerClaimErrorClasses(t *testing.T) {
 			if !errors.Is(err, test.want) {
 				t.Fatalf("error = %v, want %v", err, test.want)
 			}
+			guid, leanErr := ResolvePeerClaimGuid(db, test.lookup, test.id, test.uuid)
+			if guid != "" || !errors.Is(leanErr, test.want) {
+				t.Fatalf("ResolvePeerClaimGuid() = %q, %v; want empty guid and %v", guid, leanErr, test.want)
+			}
 			if errors.Is(test.want, ErrPeerClaimInvalid) && test.lookup.calls != 0 {
 				t.Fatalf("invalid claim reached the HBBS lookup %d times", test.lookup.calls)
 			}
@@ -263,12 +267,11 @@ func TestFindPeerClaimNeverCreatesRow(t *testing.T) {
 	}
 }
 
-// The insert loses a unique-GUID race to a concurrently committed row. MySQL
-// REPEATABLE READ would keep the failed transaction's original snapshot for any
-// later read inside it, so the resolver must re-read in a fresh session. The
-// callback emulates that engine behavior: in-transaction reads of the GUID are
-// blanked (a stale snapshot), while the concurrent row is committed right after
-// the resolver's first read.
+// The insert loses a unique-GUID race to a concurrently committed row.
+// The callback emulates a stale snapshot for any in-transaction GUID read and
+// commits the concurrent row right after the resolver's first read, so a retry
+// that re-read inside a transaction would fail while a fresh-session re-read
+// sees the winner.
 func TestResolvePeerClaimRetriesConcurrentInsert(t *testing.T) {
 	db := newPeerProjectionDB(t)
 	registration := PeerRegistration{Guid: projectionGuid(0x16), Id: "100", Uuid: projectionHexUuid(16)}
@@ -330,6 +333,10 @@ func TestResolvePeerClaimReportsInsertFailureWithoutConcurrentRow(t *testing.T) 
 	if claim != nil || !errors.Is(err, ErrPeerClaimStore) {
 		t.Fatalf("resolve claim = %+v, %v; want nil, ErrPeerClaimStore", claim, err)
 	}
+	guid, leanErr := ResolvePeerClaimGuid(db, lookup, "100", projectionBase64Uuid(19))
+	if guid != "" || !errors.Is(leanErr, ErrPeerClaimStore) {
+		t.Fatalf("resolve claim guid = %q, %v; want empty, ErrPeerClaimStore", guid, leanErr)
+	}
 	if count := countPeers(t, db); count != 0 {
 		t.Fatalf("peer count = %d, want no row", count)
 	}
@@ -375,6 +382,101 @@ func TestResolvePeerClaimWrapsDatabaseError(t *testing.T) {
 	_, err := ResolvePeerClaim(db, lookup, "100", projectionBase64Uuid(18))
 	if !errors.Is(err, ErrPeerClaimStore) {
 		t.Fatalf("error = %v, want ErrPeerClaimStore", err)
+	}
+}
+
+func TestResolveClaimGuidExistingRowReadsOnlyRowId(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	guid := projectionGuid(0x32)
+	peer := model.Peer{Id: "100", Uuid: projectionBase64Uuid(0x32), Guid: &guid, Hostname: "kept", Alias: "office"}
+	mustCreatePeer(t, db, &peer)
+	lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{"100": {Guid: guid, Id: "100", Uuid: projectionHexUuid(0x32)}}}
+	query := ""
+	if err := db.Callback().Query().After("gorm:query").Register("test:claim_guid_select", func(tx *gorm.DB) {
+		if sql := tx.Statement.SQL.String(); strings.Contains(sql, "peers") {
+			query = sql
+		}
+	}); err != nil {
+		t.Fatalf("register query observer: %v", err)
+	}
+	got, err := ResolvePeerClaimGuid(db, lookup, "100", projectionBase64Uuid(0x32))
+	if err != nil || got != guid || !strings.Contains(query, "row_id") || strings.Contains(query, "*") || strings.Contains(query, "hostname") || strings.Contains(query, "alias") {
+		t.Fatalf("ResolvePeerClaimGuid() = %q, %v, query %q; want %q and a row_id-only projection read", got, err, query, guid)
+	}
+	if saved := loadPeer(t, db, peer.RowId); saved.Hostname != "kept" || saved.Alias != "office" || countPeers(t, db) != 1 {
+		t.Fatalf("existing row changed: %+v", saved)
+	}
+}
+
+func TestResolveClaimGuidCreatesMissingProjectionRowAndPreservesQuarantined(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	usePeerClaimDB(t, db)
+	quarantined := model.Peer{Id: "100", Uuid: projectionBase64Uuid(0x31), MatchState: model.PeerMatchStateQuarantined, QuarantineReason: PeerQuarantineReasonDuplicateApiId}
+	mustCreatePeer(t, db, &quarantined)
+	registration := PeerRegistration{Guid: projectionGuid(0x31), Id: "100", Uuid: projectionHexUuid(0x31), Status: 1, Online: true, LastSeen: 1712345678}
+	lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{"100": registration}}
+	insertInTx := false
+	if err := db.Callback().Create().Before("gorm:create").Register("test:claim_guid_insert_mode", func(tx *gorm.DB) {
+		_, isPeer := tx.Statement.Dest.(*model.Peer)
+		_, inTx := tx.Statement.ConnPool.(*sql.Tx)
+		insertInTx = insertInTx || (isPeer && inTx)
+	}); err != nil {
+		t.Fatalf("register create observer: %v", err)
+	}
+	guid, err := (&PeerService{ClaimLookup: lookup}).ResolveClaimGuid("100", projectionBase64Uuid(0x31))
+	if err != nil || guid != registration.Guid || insertInTx {
+		t.Fatalf("ResolveClaimGuid() = %q, %v, insertInTx=%v; want %q, nil, false", guid, err, insertInTx, registration.Guid)
+	}
+	if countPeers(t, db) != 2 {
+		t.Fatalf("peer count = %d, want quarantined row plus projection row", countPeers(t, db))
+	}
+	saved := loadPeer(t, db, quarantined.RowId)
+	if saved.Guid != nil || saved.MatchState != model.PeerMatchStateQuarantined || saved.QuarantineReason != PeerQuarantineReasonDuplicateApiId || saved.Uuid != projectionBase64Uuid(0x31) {
+		t.Fatalf("quarantined row changed: %+v", saved)
+	}
+	var row model.Peer
+	if err := db.Where("guid = ?", registration.Guid).First(&row).Error; err != nil {
+		t.Fatalf("load projection: %v", err)
+	}
+	if row.Id != registration.Id || row.Uuid != projectionBase64Uuid(0x31) || row.Guid == nil || *row.Guid != registration.Guid || row.MatchState != model.PeerMatchStateMatched || row.AssignmentState != model.PeerAssignmentStateNone || !row.HbbsOnline || row.LastHbbsSeen != registration.LastSeen || row.HbbsStatus == nil || *row.HbbsStatus != registration.Status || row.HbbsStatusAt == 0 {
+		t.Fatalf("projection row = %+v", row)
+	}
+	if row.UserId != 0 || row.GroupId != 0 || row.Alias != "" || row.Hostname != "" || row.Cpu != "" || row.Memory != "" || row.Os != "" || row.Username != "" || row.Version != "" || row.LastOnlineTime != 0 || row.LastSysinfoAt != 0 {
+		t.Fatalf("projection row carries owner or inventory: %+v", row)
+	}
+}
+
+func TestResolveClaimGuidRetriesConcurrentInsert(t *testing.T) {
+	db := newPeerProjectionDB(t)
+	registration := PeerRegistration{Guid: projectionGuid(0x36), Id: "100", Uuid: projectionHexUuid(0x36)}
+	lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{"100": registration}}
+	reads := 0
+	if err := db.Callback().Query().After("gorm:query").Register("test:claim_guid_concurrent_insert", func(tx *gorm.DB) {
+		if !strings.Contains(tx.Statement.SQL.String(), "WHERE guid = ") {
+			return
+		}
+		if _, inside := tx.Statement.ConnPool.(*sql.Tx); inside {
+			if rows, ok := tx.Statement.Dest.(*[]model.Peer); ok {
+				*rows = nil
+			}
+			return
+		}
+		reads++
+		if reads != 1 {
+			return
+		}
+		if err := db.Exec("INSERT INTO peers (id, uuid, guid, match_state, assignment_state) VALUES (?, ?, ?, ?, ?)", "concurrent", projectionHexUuid(0x36), registration.Guid, model.PeerMatchStateMatched, model.PeerAssignmentStateNone).Error; err != nil {
+			t.Errorf("simulate concurrent insert: %v", err)
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	guid, err := ResolvePeerClaimGuid(db, lookup, "100", projectionBase64Uuid(0x36))
+	if err != nil || guid != registration.Guid {
+		t.Fatalf("ResolvePeerClaimGuid() = %q, %v; want %q, nil", guid, err, registration.Guid)
+	}
+	if count := countPeers(t, db); count != 1 {
+		t.Fatalf("peer count = %d, want the single concurrent row", count)
 	}
 }
 

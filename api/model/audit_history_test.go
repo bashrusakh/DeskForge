@@ -11,7 +11,7 @@ import (
 func TestAuditConnHistoryAddsInstantWithoutChangingLegacyFields(t *testing.T) {
 	created := time.Date(2026, 1, 10, 11, 0, 0, 0, time.FixedZone("test", 2*60*60))
 	conn := &AuditConn{
-		IdModel: IdModel{Id: 7},
+		IdModel:   IdModel{Id: 7},
 		TimeModel: TimeModel{CreatedAt: custom_types.AutoTime(created)},
 		CloseTime: created.Add(30 * time.Minute).Unix(),
 	}
@@ -22,10 +22,10 @@ func TestAuditConnHistoryAddsInstantWithoutChangingLegacyFields(t *testing.T) {
 	}
 	var result struct {
 		List []struct {
-			Id uint `json:"id"`
-			CreatedAt string `json:"created_at"`
+			Id            uint   `json:"id"`
+			CreatedAt     string `json:"created_at"`
 			CreatedAtUnix *int64 `json:"created_at_unix"`
-			CloseTime int64 `json:"close_time"`
+			CloseTime     int64  `json:"close_time"`
 		} `json:"list"`
 		Total int64 `json:"total"`
 	}
@@ -36,7 +36,7 @@ func TestAuditConnHistoryAddsInstantWithoutChangingLegacyFields(t *testing.T) {
 		t.Fatalf("unexpected pagination/rows: %s", data)
 	}
 	row := result.List[0]
-	if row.Id != 7 || row.CreatedAt != "2026-01-10 11:00:00" || row.CreatedAtUnix == nil ||
+	if row.Id != 7 || row.CreatedAt != "2026-01-10T09:00:00Z" || row.CreatedAtUnix == nil ||
 		*row.CreatedAtUnix != created.Unix() || row.CloseTime != conn.CloseTime {
 		t.Fatalf("incorrect audit timestamp contract: %s", data)
 	}

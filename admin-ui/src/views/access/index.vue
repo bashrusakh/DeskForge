@@ -70,8 +70,12 @@
           :columns="ruleColumns"
           @retry="getRuleList"
       >
-        <template #from="{ row }">{{ groupName(row.from_group_id) }}</template>
-        <template #to="{ row }">{{ groupName(row.to_group_id) }}</template>
+        <template #from="{ row }">
+          <cell-text :text="groupName(row.from_group_id)" />
+        </template>
+        <template #to="{ row }">
+          <cell-text :text="groupName(row.to_group_id)" />
+        </template>
         <template #actions="{ row }">
           <row-actions :actions="[
             { id: 'delete', label: T('Delete'), danger: true, run: () => deleteRule(row) }
@@ -108,12 +112,16 @@
           :columns="grantColumns"
           @retry="getGrantList"
       >
-        <template #deviceGroup="{ row }">{{ deviceGroupName(row.device_group_id) }}</template>
+        <template #deviceGroup="{ row }">
+          <cell-text :text="deviceGroupName(row.device_group_id)" />
+        </template>
         <template #granteeType="{ row }">
-          <el-tag effect="plain">{{ T(granteeLabelKey(row.grantee_type)) }}</el-tag>
+          <el-tag effect="plain">
+            <cell-text :text="T(granteeLabelKey(row.grantee_type))" />
+          </el-tag>
         </template>
         <template #grantee="{ row }">
-          {{ row.grantee_type === 'group' ? groupName(row.grantee_id) : userName(row.grantee_id) }}
+          <cell-text :text="row.grantee_type === 'group' ? groupName(row.grantee_id) : userName(row.grantee_id)" />
         </template>
         <template #actions="{ row }">
           <row-actions :actions="[
@@ -171,12 +179,16 @@
               :empty-title="T('AccessNoUnverified')"
               :columns="unverifiedColumns"
           >
-            <template #guid="{ row }">{{ row.guid || '—' }}</template>
+            <template #guid="{ row }">
+              <cell-text :text="row.guid || '—'" />
+            </template>
             <template #before="{ row }">
-              <span class="consequence consequence--before">{{ row.before }}</span>
+              <span v-if="row.before" class="consequence consequence--before">{{ row.before }}</span>
+              <span v-else class="data-table__cell-meta">—</span>
             </template>
             <template #after="{ row }">
-              <span class="consequence consequence--after">{{ row.after }}</span>
+              <span v-if="row.after" class="consequence consequence--after">{{ row.after }}</span>
+              <span v-else class="data-table__cell-meta">—</span>
             </template>
           </data-table>
           <div class="table-pagination">
@@ -276,6 +288,7 @@ import { T } from '@/utils/i18n'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import DataTable from '@/components/ui/DataTable.vue'
+import CellText from '@/components/ui/CellText.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import RowActions from '@/components/ui/RowActions.vue'
 import { createLatestListLoader, type ListState } from '@/utils/serverSort.ts'
@@ -444,7 +457,7 @@ const getRuleList = createLatestListLoader(ruleQuery, ruleListRes, userGroupRule
 const ruleColumns = computed(() => [
   { label: T('FromGroup'), slot: 'from', minWidth: 160 },
   { label: T('ToGroup'), slot: 'to', minWidth: 160 },
-  { prop: 'created_at', label: T('CreatedAt'), width: 190 },
+  { prop: 'created_at', label: T('CreatedAt'), type: 'date', width: 190 },
   { label: T('Actions'), slot: 'actions', width: 120 },
 ])
 const ruleDialog = reactive({
@@ -498,7 +511,7 @@ const grantColumns = computed(() => [
   { label: T('DeviceGroup'), slot: 'deviceGroup', minWidth: 160 },
   { label: T('GranteeType'), slot: 'granteeType', width: 140 },
   { label: T('Grantee'), slot: 'grantee', minWidth: 160 },
-  { prop: 'created_at', label: T('CreatedAt'), width: 190 },
+  { prop: 'created_at', label: T('CreatedAt'), type: 'date', width: 190 },
   { label: T('Actions'), slot: 'actions', width: 120 },
 ])
 const grantDialog = reactive({
@@ -582,8 +595,8 @@ const unverifiedColumns = computed(() => [
   { prop: 'id', label: T('DeviceId'), minWidth: 150 },
   { prop: 'user_id', label: T('UserId'), width: 100 },
   { label: T('Guid'), slot: 'guid', minWidth: 150 },
-  { label: T('AccessUnverifiedBefore'), slot: 'before', minWidth: 220 },
-  { label: T('AccessUnverifiedAfter'), slot: 'after', minWidth: 260 },
+  { label: T('AccessUnverifiedBefore'), slot: 'before', wrap: true, minWidth: 220 },
+  { label: T('AccessUnverifiedAfter'), slot: 'after', wrap: true, minWidth: 260 },
 ])
 let reportGeneration = 0
 
@@ -766,6 +779,7 @@ onMounted(() => {
 
 .consequence {
   display: inline-block;
+  max-width: 100%;
   font-size: var(--font-size-secondary);
   line-height: var(--line-height-body);
 }

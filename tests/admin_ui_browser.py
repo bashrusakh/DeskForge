@@ -546,7 +546,7 @@ def verify_refresh_stability(browser):
         stats = dict.fromkeys(("online_peers", "offline_peers", "unknown_peers", "total_peers",
                                "total_users", "total_groups", "recent_logins", "total_logins"), 0)
         stats.update(online_peers=2, offline_peers=1, total_peers=3)
-        verify_delayed_refresh(page, "dashboard/stats", page.locator(".kpi-panel__meta button"),
+        verify_delayed_refresh(page, "dashboard/stats", page.locator(".kpi-panel__meta > button"),
                                kpi, stats,
                                lambda: expect(kpi.locator(".kpi-value").first).to_have_text("0 / 0"))
         expect(kpi.locator(".kpi-value").first).to_have_text("2 / 3")
@@ -555,14 +555,16 @@ def verify_refresh_stability(browser):
         login = page.locator(".login-card")
         empty = login.locator(".el-empty")
         expect(empty).to_be_visible()
-        verify_delayed_refresh(page, "login_log/list", login.locator(".dashboard-snapshot-controls button"),
+        verify_delayed_refresh(page, "login_log/list", login.locator(".dashboard-snapshot-controls > button"),
                                empty, {"list": [], "total": 0})
 
         page.evaluate("location.hash = '#/admin/devices'")
         devices = page.locator(".devices-page")
         rows = devices.locator(".el-table__body-wrapper tbody tr")
         expect(rows).to_have_count(3)
-        expect(devices.locator(".peer-snapshot")).to_contain_text("1970-01-01")
+        snapshot = devices.locator(".peer-snapshot")
+        expect(snapshot).to_contain_text("01/01/1970")
+        expect(snapshot).not_to_contain_text("(UTC)")
         rows.first.locator(".el-checkbox").click()
         actions = devices.locator(".actions-toolbar .el-button")
         expect(actions.first).to_be_enabled()
@@ -1434,11 +1436,11 @@ def verify_usage_states(browser):
         expect(usage.locator(".usage-record-view")).to_have_count(0)
         reads = state["reads"]
         try:
-            usage.evaluate("el => el.style.width = '785px'")
+            usage.evaluate("el => el.style.width = '779px'")
             expect(usage.locator(".usage-record-view")).to_be_visible()
             expect(usage.locator(".usage-table-view")).to_have_count(0)
             expect(usage.locator(".usage-record dd").first).to_have_text("192.0.2.10:")
-            usage.evaluate("el => el.style.width = '786px'")
+            usage.evaluate("el => el.style.width = '780px'")
             expect(usage.locator(".usage-table-view .data-table")).to_contain_text("192.0.2.10")
             expect(usage.locator(".usage-record-view")).to_have_count(0)
         finally:
@@ -4073,7 +4075,7 @@ def verify_message_box_localization(browser):
         title_input = editor.locator('input[id="product-admin.title"]')
         expect(title_input).to_be_visible()
 
-        page.locator(".setting .menu-item .el-icon").first.click()
+        page.locator(".setting .el-dropdown .title .el-icon.el-tooltip__trigger").click()
         language_items = page.locator(".el-dropdown-menu:visible .el-dropdown-menu__item")
         expect(language_items.filter(has_text="Русский")).to_be_visible()
         language_items.filter(has_text="Русский").click()
@@ -4091,7 +4093,7 @@ def verify_message_box_localization(browser):
         box.get_by_role("button", name=translate(catalog_ru, "Cancel"), exact=True).click()
         expect(box).not_to_be_visible()
 
-        page.locator(".setting .menu-item .el-icon").first.click()
+        page.locator(".setting .el-dropdown .title .el-icon.el-tooltip__trigger").click()
         language_items = page.locator(".el-dropdown-menu:visible .el-dropdown-menu__item")
         expect(language_items.filter(has_text="中文")).to_be_visible()
         language_items.filter(has_text="中文").click()

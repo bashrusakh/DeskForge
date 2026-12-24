@@ -46,9 +46,10 @@ app:
 
 audit:
   # Days to keep audit/login history (audit_conn, audit_file, login_log,
-  # server_cmd_audit). 0 = keep forever (default). Enabling retention is an
-  # operator decision; see docs/DEPLOYMENT.md.
-  retention-days: 0
+  # server_cmd_audit and server_audits). Default 90; 0 = keep forever.
+  # Runs at startup then daily; history older than this window is purged on
+  # the next pass (back up before upgrading). See docs/DEPLOYMENT.md.
+  retention-days: 90
 
 # Administrator backup export (GET/POST /api/admin/backup). Off by default:
 # the archive contains the process environment and the server key pair.
@@ -93,9 +94,12 @@ gin:
   resources-path: 'resources'  # embedded/static resource directory
   trust-proxy: ""
 gorm:
-  type: "sqlite"
+  type: "sqlite" # sqlite / mysql / postgresql; unknown values abort startup
   max-idle-conns: 10
   max-open-conns: 100
+  conn-max-lifetime: 30m # 0 disables connection recycling
+  conn-max-idle-time: 10m # 0 disables idle connection eviction
+  connect-timeout: 10s # >=1s for every engine; MySQL/PostgreSQL dial timeout; no query timeout
 
 storage:
   # Artifact backend for client builds and update payloads.
@@ -139,7 +143,13 @@ postgresql:
   password: ""
   dbname: "postgres"
   sslmode: "disable" # disable, require, verify-ca, verify-full
-  time-zone: "Asia/Shanghai" # Time zone for PostgreSQL connection
+  # Session time zone; default UTC. Only UTC is accepted (an empty value also
+  # selects UTC): a non-UTC zone is rejected at startup because it would shift
+  # the stored UTC wall clock on every read. PostgreSQL timestamp columns store
+  # wall-clock components; default container installs already stored UTC
+  # wall-clock values (TZ=UTC), so only non-UTC OS-timezone installations may
+  # need manual normalization (DATABASE-SUPPORT.md).
+  time-zone: "UTC"
 
 rustdesk:
   id-server: "192.168.1.66"

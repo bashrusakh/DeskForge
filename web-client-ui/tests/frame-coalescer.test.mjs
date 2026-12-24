@@ -91,3 +91,22 @@ test('a synchronous scheduler still delivers a later push', () => {
   assert.equal(requests, 2)
   assert.deepEqual(events, [['deliver', 1], ['deliver', 2]])
 })
+
+test('discard reports superseded and cancelled reasons distinctly', () => {
+  const scheduler = fakeScheduler()
+  const events = []
+  const frame = new FrameCoalescer(
+    scheduler,
+    item => events.push(['deliver', item]),
+    (item, reason) => events.push(['discard', item, reason]))
+  frame.push('a')
+  frame.push('b')
+  frame.cancel()
+  frame.push('c')
+  scheduler.flush()
+  assert.deepEqual(events, [
+    ['discard', 'a', 'superseded'],
+    ['discard', 'b', 'cancelled'],
+    ['deliver', 'c'],
+  ])
+})

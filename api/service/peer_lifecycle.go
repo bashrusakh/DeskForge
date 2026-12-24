@@ -130,7 +130,16 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
-			return gorm.ErrRecordNotFound
+			// MySQL reports changed rows, not matched rows: an idempotent
+			// re-disable within the same second writes the stored values and
+			// affects zero rows. Distinguish that no-op from a vanished row.
+			var count int64
+			if err := tx.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).Count(&count).Error; err != nil {
+				return err
+			}
+			if count == 0 {
+				return gorm.ErrRecordNotFound
+			}
 		}
 		entry := peerAuditEntry(operator, model.ServerAuditActionPeerStatus, &peer)
 		entry.Context.Count("status", int64(registration.Status))

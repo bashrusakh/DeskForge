@@ -15,9 +15,23 @@
         </template>
       </filter-bar>
       <div v-if="!listRes.error" class="peer-snapshot">
-        <template v-if="snapshotLabel">
-          {{ T('DeviceSnapshotAt', { time: listRes.loading && !listRes.refreshing ? '—' : snapshotLabel }) }}
-          <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)"> · {{ T('DeviceSnapshotStale') }}</span>
+        <template v-if="snapshotAt">
+          <template v-if="listRes.loading && !listRes.refreshing">
+            <span>{{ T('DeviceSnapshotAt', { time: '—' }) }}</span>
+          </template>
+          <template v-else-if="snapshotShort && snapshotFull">
+            <span class="peer-snapshot__time">
+              <cell-text
+                  :text="T('DeviceSnapshotAt', { time: snapshotShort })"
+                  :detail="T('DeviceSnapshotAt', { time: snapshotFull })"
+                  always-hint
+              />
+            </span>
+          </template>
+          <template v-else>
+            <span>{{ T('DeviceSnapshotAt', { time: snapshotShort || '—' }) }}</span>
+          </template>
+          <span v-if="snapshotStale && (!listRes.loading || listRes.refreshing)" class="peer-snapshot__stale"> · {{ T('DeviceSnapshotStale') }}</span>
         </template>
         <template v-else>{{ T('DashboardPresenceSnapshotUnavailable') }}</template>
       </div>
@@ -43,7 +57,6 @@
           @sort-change="changeSort"
           :data="listRes.list"
           :loading="listRes.loading"
-          size="small"
           selectable
           @selection-change="handleSelectionChange"
           row-key="id"
@@ -72,9 +85,7 @@
           <copyable-text :text="row.id" />
         </template>
         <template #lastOnlineTime="{ row }">
-          <div class="last_oline_time">
-            <span>{{ lastSeenAbsolute(row) || '—' }}</span>
-          </div>
+          <cell-text :text="lastSeenAbsolute(row) || '—'" />
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
@@ -228,7 +239,9 @@
   import { T } from '@/utils/i18n'
   import { deviceColumnWidth } from '@/views/peer/deviceColumnWidth.ts'
   import { usePeerSnapshot } from '@/composables/usePeerSnapshot'
+  import { useDisplayTime } from '@/composables/useDisplayTime.ts'
   import PeerPresence from '@/components/ui/PeerPresence.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
   import { useBatchRemove } from '@/composables/useBatchRemove'
   import { useRepositories as useABRepositories } from '@/views/address_book/index'
@@ -249,6 +262,7 @@
   import { collectionId, directoryIssue } from '@/views/address_book/contactDirectoryScope.ts'
 
   const appStore = useAppStore()
+  const display = useDisplayTime()
   const listRes = reactive<ListState<Record<string, unknown>>>({
     list: [], total: 0, loading: false, error: false,
   })
@@ -263,7 +277,13 @@
   })
 
   const sortFields = ["id","hostname","last_online_time","created_at"]
-  const { getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
+  const { getList, presence, snapshotAt, snapshotAgeLabel, snapshotStale, lastSeenAbsolute } = usePeerSnapshot(listQuery, listRes, list)
+  const snapshotShort = computed(() => snapshotAt.value
+    ? display.formatDateTime(snapshotAt.value, { fallback: '—' })
+    : null)
+  const snapshotFull = computed(() => snapshotAt.value
+    ? display.formatDateTime(snapshotAt.value, { withTimeZone: true, fallback: '—' })
+    : null)
   const changeSort = (event: SortEvent | null | undefined) => applyServerSort(listQuery, event, sortFields, handlerQuery, "")
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
@@ -389,7 +409,9 @@
     if (rows !== null) {
       const data = rows.map(item => {
         const row: Record<string, unknown> = { ...item }
-        row.last_online_time = item.last_online_time ? new Date(Number(item.last_online_time) * 1000).toLocaleString() : '-'
+        row.last_online_time = item.last_online_time
+          ? display.formatDateTime(item.last_online_time, { withTimeZone: true, fallback: '-' })
+          : '-'
         delete row.user_id
         delete row.user
         return row
@@ -515,12 +537,14 @@
 </script>
 
 <style scoped lang="scss">
-.peer-snapshot { color: var(--color-muted); font-size: var(--font-size-secondary); margin-bottom: var(--space-3); overflow-wrap: anywhere; }
-
-.last_oline_time {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
+.peer-snapshot {
+  min-width: 0;
+  margin-bottom: var(--space-3);
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+  overflow-wrap: anywhere;
 }
+.peer-snapshot__time { display: inline-block; min-width: 0; max-width: 100%; vertical-align: bottom; }
+.peer-snapshot__stale { margin-left: var(--space-1); }
 
 </style>

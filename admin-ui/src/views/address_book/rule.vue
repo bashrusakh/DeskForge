@@ -29,18 +29,17 @@
           @selection-change="selectedRows = $event"
       >
         <template #rule="{ row }">
-          {{ rules.find(r => r.value === row.rule)?.label }}
+          <cell-text :text="rules.find(r => r.value === row.rule)?.label || '—'" />
         </template>
         <template #type="{ row }">
-          {{ types.find(t => t.value === row.type)?.label }}
+          <el-tag effect="plain">
+            <cell-text :text="types.find(t => t.value === row.type)?.label || '—'" />
+          </el-tag>
         </template>
         <template #shareTo="{ row }">
-          <div v-if="row.type===TYPE_U">
-            {{ users.find(u => u.id === row.to_id)?.username || '#' + row.to_id }}
-          </div>
-          <div v-else-if="row.type===TYPE_G">
-            {{ groups.find(g => g.id === row.to_id)?.name || '#' + row.to_id }}
-          </div>
+          <cell-text v-if="row.type === TYPE_U" :text="users.find(u => u.id === row.to_id)?.username || '#' + row.to_id" />
+          <cell-text v-else-if="row.type === TYPE_G" :text="groups.find(g => g.id === row.to_id)?.name || '#' + row.to_id" />
+          <span v-else class="data-table__cell-meta">—</span>
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
@@ -110,6 +109,7 @@
   import PageSection from '@/components/ui/PageSection.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
 

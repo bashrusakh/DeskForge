@@ -1212,7 +1212,7 @@
     "One": "正在保存。"
   },
   "DashboardReceivedAt": {
-    "One": "上次接收（浏览器时间，UTC）：{time}"
+    "One": "上次接收：{time}"
   },
   "DashboardRefreshFailedPrevious": {
     "One": "刷新失败。显示的是上次快照，而非当前数据。"
@@ -1716,7 +1716,7 @@
     "One": "设备状态、所有者和连接操作."
   },
   "DeviceSnapshotAt": {
-    "One": "在线状态快照（UTC）：{time}"
+    "One": "在线状态快照：{time}"
   },
   "DeviceSnapshotStale": {
     "One": "快照早于服务器在线状态窗口，设备状态可能已过期。"
@@ -1912,6 +1912,27 @@
   },
   "Theme": {
     "One": "主题"
+  },
+  "Timezone": {
+    "One": "时区"
+  },
+  "TimezoneHelp": {
+    "One": "使用浏览器本地时区或选择特定的 IANA 时区显示时间。"
+  },
+  "TimezoneBrowserLocal": {
+    "One": "浏览器本地时间"
+  },
+  "TimezoneEffective": {
+    "One": "当前时区：{zone}"
+  },
+  "TimezoneFilterNote": {
+    "One": "历史记录日期范围筛选始终使用浏览器本地时间。"
+  },
+  "TimezoneNoMatch": {
+    "One": "没有匹配的时区"
+  },
+  "TimezoneTriggerLabel": {
+    "One": "时区：{zone}。更改时区。"
   },
   "ThemeAuto": {
     "One": "自动"
@@ -2262,7 +2283,7 @@
     "One": "请允许此站点打开弹出窗口，然后重试连接。"
   },
   "HistoryCreatedRange": {
-    "One": "创建时间（本地时间）"
+    "One": "创建时间（浏览器本地时间）"
   },
   "HistoryRangeFrom": {
     "One": "开始（含）"
@@ -2922,7 +2943,7 @@
     "One": "设备总数"
   },
   "DashboardPresenceSnapshotAt": {
-    "One": "在线状态快照（UTC）：{time}"
+    "One": "在线状态快照：{time}"
   },
   "DashboardPresenceSnapshotUnavailable": {
     "One": "在线状态快照不可用"
@@ -2974,6 +2995,9 @@
   },
   "PeerStatusConfirmedAt": {
     "One": "确认时间：{time}"
+  },
+  "PeerStatusConfirmedUnavailable": {
+    "One": "确认时间不可用：{reason}"
   },
   "EnableDevice": {
     "One": "启用设备"
