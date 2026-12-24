@@ -637,7 +637,7 @@
     },
     "/ab/peers": {
       "post": {
-        "description": "Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.",
+        "description": "Returns total, data and licensed_devices after the requested book read ACL. Entries whose device registration is deleted set the deleted marker (deleted=true) and omit password and hash. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.",
         "operationId": "AbPeers",
         "parameters": [
           {
