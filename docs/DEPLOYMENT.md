@@ -325,10 +325,12 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   Seat and global quota violations return bounded `409 quota_exceeded`
   envelopes without usage counts; context denial is `403`, missing/foreign/
   target or validation errors are bounded `101` responses, and database
-  failures are generic `500`. With an effective license state of `expired`
-  after grace, all five mutations are rejected atomically with a bounded
-  `license_expired` `402` response without revoking sessions; `grace` remains
-  allowed.
+  failures are generic `500`. With commercial enforcement active and an
+  effective license state of `expired` after grace, all five mutations are
+  rejected atomically before the feature check with a bounded `license_expired`
+  `402` response without revoking sessions; a non-expired feature denial
+  remains the bounded `feature_not_included` `402` response, `grace` remains
+  allowed, and the activation profile `off` ignores a stored expired license.
 - **Provisioning and registration while enabled:** public registration
   (`POST /api/admin/user/register`) is closed with the existing
   `RegisterClosed` response and creates no user. New LDAP and OAuth accounts
@@ -337,8 +339,10 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   provisioning helper, subject to license expiry, seats and the global user
   quota; OAuth writes its `UserThird` row in the same transaction, LDAP admin
   group membership does not create a global or organization administrator, and
-  LDAP sync preserves an existing account's stored role. Flag-off registration,
-  LDAP and OAuth keep legacy single-tenant behavior.
+  LDAP sync of an existing account refreshes directory profile fields only
+  while preserving its stored role, status and organization membership, so it
+  cannot lift a local block or bypass seat limits. Flag-off registration, LDAP
+  and OAuth keep legacy single-tenant behavior.
 - **Residual stage 4 scope:** data-plane isolation (native, peer/simple-data,
   device-token/deployment, ACL, remaining default-group assignment paths and
   audit/login-log scoping), OAuth existing-account/email matching across

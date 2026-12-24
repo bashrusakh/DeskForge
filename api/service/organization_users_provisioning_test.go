@@ -141,7 +141,8 @@ func TestOrgUserProvisioningHelperAndProvisioningPaths(t *testing.T) {
 			t.Fatalf("LDAP existing sync at seat limit: %v", err)
 		}
 		if updated.Role != model.RoleSelfService || updated.OrgRole != model.OrgRoleAdmin ||
-			updated.OrganizationId != defaultOrg.Id || updated.Email != "changed@example.com" {
+			updated.OrganizationId != defaultOrg.Id || updated.Email != "changed@example.com" ||
+			updated.Status != model.COMMON_STATUS_ENABLE {
 			t.Fatalf("LDAP existing sync changed role/org or failed update: %+v", updated)
 		}
 		env.cfg.Ldap.User.AdminGroup = "cn=admins,dc=example"
@@ -177,6 +178,72 @@ func TestOrgUserProvisioningHelperAndProvisioningPaths(t *testing.T) {
 		}
 	})
 
+	t.Run("LDAP flag on existing sync preserves local block at seat limit", func(t *testing.T) {
+		env, defaultOrg := newOrgUsersProvisioningEnv(t, true)
+		env.cfg.Ldap.User.Sync = true
+		actor := env.createUser("global-admin", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+		env.createUser("seat-one", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		env.createUser("seat-two", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		blocked := env.createUser("ldap-blocked", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		env.addToken(blocked, "blocked-token")
+		if _, err := UpdateOrgUserStatusAudited(env.db, actor.Id, env.scope(defaultOrg.Id), OrgUserStatusInput{
+			Id: blocked.Id, Status: model.COMMON_STATUS_DISABLED,
+		}); err != nil {
+			t.Fatalf("disable blocked LDAP member: %v", err)
+		}
+		if err := env.db.Model(&model.Organization{}).Where("id = ?", defaultOrg.Id).
+			Update("seat_limit", 2).Error; err != nil {
+			t.Fatal(err)
+		}
+		usersBefore := countAllOrgUsers(t, env.db)
+		tokensBefore := orgUsersCountRows(t, env.db, &model.UserToken{}, "")
+		auditsBefore := len(env.auditRows(0, ""))
+
+		updated, err := (&LdapService{}).mapToLocalUser(&env.cfg.Ldap, &LdapUser{
+			Username: blocked.Username, Email: "ldap-blocked@example.com",
+			FirstName: "Directory", LastName: "Blocked", Enabled: true,
+		})
+		if err != nil || updated == nil {
+			t.Fatalf("LDAP sync of blocked member err=%v user=%+v", err, updated)
+		}
+		if updated.Status != model.COMMON_STATUS_DISABLED ||
+			updated.Role != model.RoleSelfService || updated.OrgRole != model.OrgRoleMember ||
+			updated.OrganizationId != defaultOrg.Id || updated.Email != "ldap-blocked@example.com" ||
+			updated.Nickname != "Directory Blocked" {
+			t.Fatalf("LDAP sync lifted block or changed membership: %+v", updated)
+		}
+		var stored model.User
+		if err := env.db.First(&stored, blocked.Id).Error; err != nil ||
+			stored.Status != model.COMMON_STATUS_DISABLED ||
+			stored.Role != model.RoleSelfService || stored.OrgRole != model.OrgRoleMember ||
+			stored.OrganizationId != defaultOrg.Id || stored.Email != "ldap-blocked@example.com" ||
+			stored.Nickname != "Directory Blocked" {
+			t.Fatalf("stored after LDAP sync = %+v err=%v", stored, err)
+		}
+		if seats := countOrgSeatsMust(t, env.db, defaultOrg.Id); seats != 2 {
+			t.Fatalf("LDAP sync seats = %d, want 2", seats)
+		}
+		if countAllOrgUsers(t, env.db) != usersBefore ||
+			orgUsersCountRows(t, env.db, &model.UserToken{}, "") != tokensBefore ||
+			len(env.auditRows(0, "")) != auditsBefore {
+			t.Fatal("LDAP sync of blocked member changed users, tokens or audit")
+		}
+
+		// Directory disable must not locally disable an enabled account either.
+		enabled := env.createUser("ldap-enabled-profile", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+		env.addToken(enabled, "enabled-token")
+		updated, err = (&LdapService{}).mapToLocalUser(&env.cfg.Ldap, &LdapUser{
+			Username: enabled.Username, Email: "ldap-enabled@example.com", Enabled: false,
+		})
+		if err != nil || updated == nil || updated.Status != model.COMMON_STATUS_ENABLE ||
+			updated.Email != "ldap-enabled@example.com" {
+			t.Fatalf("LDAP sync disabled local account: %+v err=%v", updated, err)
+		}
+		if orgUsersCountRows(t, env.db, &model.UserToken{}, "user_id = ?", enabled.Id) != 1 {
+			t.Fatal("LDAP sync revoked enabled account token")
+		}
+	})
+
 	t.Run("LDAP flag off preserves legacy provisioning and sync", func(t *testing.T) {
 		env, _ := newOrgUsersProvisioningEnv(t, false)
 		env.cfg.Ldap.User.AdminGroup = "cn=admins,dc=example"
@@ -196,6 +263,13 @@ func TestOrgUserProvisioningHelperAndProvisioningPaths(t *testing.T) {
 		})
 		if err != nil || updated.Role != model.RoleAdmin || updated.OrganizationId != 0 {
 			t.Fatalf("legacy LDAP sync = %+v err=%v", updated, err)
+		}
+		legacyDisabled := env.createUser("legacy-ldap-disabled", model.RoleSelfService, 0, "", model.COMMON_STATUS_DISABLED)
+		enabledAgain, err := (&LdapService{}).mapToLocalUser(&env.cfg.Ldap, &LdapUser{
+			Username: legacyDisabled.Username, Enabled: true,
+		})
+		if err != nil || enabledAgain.Status != model.COMMON_STATUS_ENABLE {
+			t.Fatalf("legacy LDAP sync status = %+v err=%v, want enabled", enabledAgain, err)
 		}
 	})
 

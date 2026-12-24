@@ -269,28 +269,37 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 
 	// If the user already exists and sync is enabled, update local info
 	if cfg.User.Sync {
-		originalEmail := localUser.Email
-		originalNickname := localUser.Nickname
-		originalRole := localUser.Role
-		originalStatus := localUser.Status
-		lu.ToUser(localUser) // merges LDAP data into the existing user
-		// Directory membership owns the admin role, but it never overwrites
-		// a locally assigned operator/auditor role: leaving the admin group
-		// demotes an admin to self-service only. In organization mode LDAP
-		// sync preserves the existing role instead of promoting to global admin.
-		if !organizationsFeatureEnabled() {
+		if organizationsFeatureEnabled() {
+			// Organization-mode sync refreshes profile fields only; local
+			// status, role and organization membership stay with the locked
+			// account/organization workflows (block, seat, audit).
+			nickname := lu.Name()
+			if err := userService.UpdateLdapProfile(localUser.Id, lu.Username, lu.Email, nickname); err == nil {
+				localUser.Username = lu.Username
+				localUser.Email = lu.Email
+				localUser.Nickname = nickname
+			}
+		} else {
+			originalEmail := localUser.Email
+			originalNickname := localUser.Nickname
+			originalRole := localUser.Role
+			originalStatus := localUser.Status
+			lu.ToUser(localUser) // merges LDAP data into the existing user
+			// Directory membership owns the admin role, but it never overwrites
+			// a locally assigned operator/auditor role: leaving the admin group
+			// demotes an admin to self-service only.
 			if isAdmin {
 				localUser.Role = model.RoleAdmin
 			} else if localUser.Role.IsAdmin() {
 				localUser.Role = model.RoleSelfService
 			}
-		}
-		if err := userService.Update(localUser); err != nil {
-			// If the update fails, revert to original data
-			localUser.Email = originalEmail
-			localUser.Nickname = originalNickname
-			localUser.Role = originalRole
-			localUser.Status = originalStatus
+			if err := userService.Update(localUser); err != nil {
+				// If the update fails, revert to original data
+				localUser.Email = originalEmail
+				localUser.Nickname = originalNickname
+				localUser.Role = originalRole
+				localUser.Status = originalStatus
+			}
 		}
 	}
 

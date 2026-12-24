@@ -299,13 +299,22 @@ func effectiveEntitlementsForTx(tx *gorm.DB) (Entitlements, error) {
 	return evaluateLicenseEntitlements(snap, svc.now(), skew), nil
 }
 
+// OrgMutationError rejects an organization user mutation only when commercial
+// enforcement is active (profile on) and the effective license is expired.
+func (e Entitlements) OrgMutationError() error {
+	if e.Enforced && e.State == model.LicenseStateExpired {
+		return ErrOrgLicenseExpired
+	}
+	return nil
+}
+
 func orgMutationEntitlements(tx *gorm.DB) (Entitlements, error) {
 	ent, err := effectiveEntitlementsForTx(tx)
 	if err != nil {
 		return Entitlements{}, err
 	}
-	if ent.State == model.LicenseStateExpired {
-		return Entitlements{}, ErrOrgLicenseExpired
+	if err := ent.OrgMutationError(); err != nil {
+		return Entitlements{}, err
 	}
 	return ent, nil
 }

@@ -207,7 +207,7 @@ guards:
 | `GET /api/admin/org/license` | Read-only license projection: state, expiry, complete known granted and denied license features, quotas and only this organization's usage/seats; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
 | `GET /api/admin/org/users` | Read-only paginated organization members; excludes global staff accounts and organization 0; not gated by the `multi_user` feature |
 | `GET /api/admin/org/dashboard` | Organization-only counters: users/statuses, groups, device groups and devices attributed by verified owner, else device group, else server-level |
-| `POST /api/admin/org/users/create` | `org_admin` own organization or global administrator validated `org_id`; creates a self-service member with org role `org_admin`/`org_member`, an organization-owned group or the organization default group, optional bcrypt password, optional status `1`/`2`; requires `multi_user`, rejects expired licenses, enforces seat and global user quotas, audited |
+| `POST /api/admin/org/users/create` | `org_admin` own organization or global administrator validated `org_id`; creates a self-service member with org role `org_admin`/`org_member`, an organization-owned group or the organization default group, optional bcrypt password, optional status `1`/`2`; requires `multi_user` unless the activation profile is `off`, rejects enforced expired licenses, enforces seat and global user quotas, audited |
 | `POST /api/admin/org/users/update` | Optional `username`, `email`, `nickname`, `remark`, `group_id` and `org_role` pointers; status, global role and `organization_id` are not writable; self organization-role changes and last-active-`org_admin` demotion are refused; organization-role changes revoke target tokens in the same transaction; audited |
 | `POST /api/admin/org/users/status` | Sets status `1` enabled or `2` disabled/blocked; self status changes and disabling the last active `org_admin` are refused; disabling revokes all target sessions/tokens in the same transaction; audited |
 | `POST /api/admin/org/users/delete` | Default disables the member and revokes target sessions/tokens while keeping the row and owned data; `permanent: true` refuses verified device assignments, rechecks under locking, otherwise deletes tokens, MFA challenges, third-party bindings, address books, collections, collection rules, user grants and the account and clears non-verified peer owners preserving `assignment_state`; audited |
@@ -244,11 +244,15 @@ disabled accounts and global staff, and remains the authoritative ceiling even
 when `seat_limit` allows. New users and enabled transitions are checked inside
 the locked transaction with a transaction-aware count; lowering `seat_limit`
 blocks only new seats/enables and never prevents disabling/deleting a member.
-Mutation routes require the `multi_user` feature; reads stay available. When the
-effective license state is `expired` after grace, all five organization user
-mutations and new-user provisioning are rejected atomically with the bounded
-`license_expired` entitlement code (`402`), without revoking existing sessions;
-the `grace` state remains allowed. Failed validation, quota, expiry, actor or
+Mutation routes require the `multi_user` feature unless the activation profile
+is `off`; reads stay available. With commercial enforcement active, an
+`expired` license state after grace rejects all five organization user
+mutations before the feature check and new-user provisioning atomically with
+the bounded `license_expired` entitlement code (`402`) and message, without
+revoking existing sessions; a non-expired license missing `multi_user` remains
+the bounded `feature_not_included` `402` rejection, and the `grace` state
+remains allowed. With the profile `off`, a stored expired license does not
+restrict mutations or provisioning. Failed validation, quota, expiry, actor or
 target checks write no mutation or audit, and a failed audit write rolls back
 the mutation and token changes. Errors use the admin envelope: context/actor
 denial `403`, missing/foreign/global-staff target and bounded validation fixed
@@ -269,9 +273,11 @@ accounts with that organization's `DefaultGroupIdFor` group through one shared
 locked provisioning helper covering expiry, seats and the global user quota;
 OAuth creates its `UserThird` row in the same transaction, and LDAP admin-group
 membership never creates a global administrator or organization administrator
-while the flag is on. LDAP synchronization of existing accounts preserves their
-stored role. With the flag off, registration, LDAP and OAuth provisioning keep
-their legacy single-tenant behavior.
+while the flag is on. LDAP synchronization of an existing account refreshes
+only directory profile fields and preserves the stored role, status and
+organization membership; it cannot lift a local block or bypass seat limits.
+With the flag off, registration, LDAP and OAuth provisioning keep their legacy
+single-tenant behavior.
 
 No batch mutation endpoint or organization user detail endpoint is added. The
 existing `AllByIDsInScope` mixed-organization batch helper test remains the

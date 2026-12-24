@@ -374,6 +374,19 @@ func (us *UserService) Update(u *model.User) error {
 	})
 }
 
+// UpdateLdapProfile refreshes only directory-owned profile fields; local
+// status, role and organization membership stay with the locked workflows.
+func (us *UserService) UpdateLdapProfile(id uint, username, email, nickname string) error {
+	if id == 0 {
+		return errors.New("invalid account")
+	}
+	return DB.Model(&model.User{}).Where("id = ?", id).Updates(&model.User{
+		Username: username,
+		Email:    email,
+		Nickname: nickname,
+	}).Error
+}
+
 // UpdateAdmin only writes fields accepted by the admin update form.
 // Non-nil pointers allow clearing optional metadata without modifying omitted
 // fields or the existing generic account/LDAP update contract.

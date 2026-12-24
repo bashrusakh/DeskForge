@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
@@ -23,6 +24,11 @@ import (
 var lastServiceLogBuf *strings.Builder
 
 func featureTestEngine(t *testing.T, guard gin.HandlerFunc, handlerCalled *bool) *gin.Engine {
+	t.Helper()
+	return featureTestEngineWithGuards(t, handlerCalled, guard)
+}
+
+func featureTestEngineWithGuards(t *testing.T, handlerCalled *bool, guards ...gin.HandlerFunc) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -58,10 +64,11 @@ func featureTestEngine(t *testing.T, guard gin.HandlerFunc, handlerCalled *bool)
 	service.AllService = &service.Service{LicenseService: &service.LicenseService{}}
 
 	g := gin.New()
-	g.GET("/gated", guard, func(c *gin.Context) {
+	handlers := append(append([]gin.HandlerFunc{}, guards...), func(c *gin.Context) {
 		*handlerCalled = true
 		c.Status(http.StatusOK)
 	})
+	g.GET("/gated", handlers...)
 	return g
 }
 
@@ -145,6 +152,81 @@ func TestRequireFeatureNativeKeepsNativeErrorShape(t *testing.T) {
 	}
 	if called {
 		t.Fatal("handler ran for a rejected feature")
+	}
+}
+
+// Organization mutation routes check an enforced expired license before the
+// multi_user feature guard so expiry keeps its bounded license_expired
+// rejection while profile off still ignores a stored expired license.
+func TestRequireOrgMutationEntitlementOrdersExpiryBeforeFeature(t *testing.T) {
+	now := time.Now()
+	seedLicense := func(t *testing.T, profile string, expired bool) {
+		t.Helper()
+		if err := service.DB.Create(&model.LicenseActivation{Profile: profile}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !expired {
+			return
+		}
+		if err := service.DB.Create(&model.License{
+			LicenseId:       "middleware-expired-license",
+			ScopeType:       model.LicenseScopeSelfHosted,
+			ScopeIdentifier: "middleware-install",
+			Features:        "[]",
+			Quotas:          "{}",
+			State:           model.LicenseStateExpired,
+			IssuedAt:        now.Add(-60 * 24 * time.Hour).Unix(),
+			NotBefore:       now.Add(-60 * 24 * time.Hour).Unix(),
+			ExpiresAt:       now.Add(-20 * 24 * time.Hour).Unix(),
+			PolicyVersion:   "2026.1",
+			Source:          model.LicenseSourceOfflineFile,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name        string
+		profile     string
+		expired     bool
+		wantCode    int
+		wantMessage string
+		wantCalled  bool
+	}{
+		{"profile off ignores expired stored license", model.LicenseProfileOff, true, 0, "", true},
+		{"enforced expired license returns license_expired", model.LicenseProfileSelfHosted, true, 402, "license expired", false},
+		{"enforced non-expired feature denial stays feature_not_included", model.LicenseProfileSelfHosted, false, 402, "feature not included in the current license", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			g := featureTestEngineWithGuards(t, &called,
+				RequireOrgMutationEntitlement(), RequireFeature(model.LicenseFeatureMultiUser))
+			seedLicense(t, tc.profile, tc.expired)
+			ent := service.AllService.LicenseService.Entitlements()
+			if tc.expired && tc.profile == model.LicenseProfileOff && (ent.Enforced || ent.State != model.LicenseStateExpired) {
+				t.Fatalf("profile off precondition entitlements = %+v", ent)
+			}
+			w := httptest.NewRecorder()
+			g.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gated", nil))
+			if called != tc.wantCalled {
+				t.Fatalf("handler called = %v, want %v (%s)", called, tc.wantCalled, w.Body.String())
+			}
+			if tc.wantCode == 0 {
+				if w.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200", w.Code)
+				}
+				return
+			}
+			var envelope struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil {
+				t.Fatalf("invalid envelope %q: %v", w.Body.String(), err)
+			}
+			if envelope.Code != tc.wantCode || envelope.Message != tc.wantMessage {
+				t.Fatalf("envelope = %+v, want code %d message %q", envelope, tc.wantCode, tc.wantMessage)
+			}
+		})
 	}
 }
 

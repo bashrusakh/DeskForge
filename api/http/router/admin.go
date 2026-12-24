@@ -544,8 +544,8 @@ func OrganizationBind(rg *gin.RouterGroup) {
 // OrgPortalBind exposes the organization portal. OrgGuard resolves the
 // persisted organization context (or a global administrator's validated
 // org_id query selection) and denies every other role. The five user mutation
-// routes additionally require the multi_user feature; the read directory stays
-// available without it.
+// routes reject an enforced expired license before requiring the multi_user
+// feature; the read directory stays available without either.
 func OrgPortalBind(rg *gin.RouterGroup) {
 	cont := &admin.OrgPortal{}
 	org := rg.Group("/org")
@@ -554,7 +554,9 @@ func OrgPortalBind(rg *gin.RouterGroup) {
 	org.GET("/license", cont.License)
 	org.GET("/users", cont.Users)
 	org.GET("/dashboard", cont.Dashboard)
-	mutations := org.Group("/users").Use(featureGuard(model.LicenseFeatureMultiUser))
+	mutations := org.Group("/users").
+		Use(middleware.RequireOrgMutationEntitlement()).
+		Use(featureGuard(model.LicenseFeatureMultiUser))
 	mutations.POST("/create", cont.CreateUser)
 	mutations.POST("/update", cont.UpdateUser)
 	mutations.POST("/status", cont.StatusUser)

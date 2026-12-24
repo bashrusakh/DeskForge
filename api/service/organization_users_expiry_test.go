@@ -162,3 +162,68 @@ func TestOrgUserLicenseExpiryGraceAndTransactionCheck(t *testing.T) {
 		t.Fatalf("transaction expiry check calls=%d users=%d audits=%d", calls, env2.userCount("race-expiry"), len(env2.auditRows(org2.Id, model.ServerAuditActionOrganizationUserCreate)))
 	}
 }
+
+// With the activation profile off commercial enforcement is disabled: an
+// expired stored license must not reject organization user mutations or
+// default-organization provisioning.
+func TestOrgUserProfileOffAllowsMutationsWithExpiredLicense(t *testing.T) {
+	env := newOrgUsersMemoryEnv(t)
+	base := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	env.now = base
+	org := env.createOrg("Profile Off Org", 10)
+	actor := env.createUser("global-admin", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+	expires := base.Add(24 * time.Hour)
+	env.configureLicense(model.LicenseFeatureIDs(), nil, base.Add(-48*time.Hour), expires)
+	env.now = expires.Add(LicenseGracePeriod + time.Hour)
+	if err := env.svc.SetProfile(model.LicenseProfileOff, true); err != nil {
+		t.Fatal(err)
+	}
+	ent := env.svc.Entitlements()
+	if ent.Enforced || ent.State != model.LicenseStateExpired {
+		t.Fatalf("profile off expired entitlements = %+v, want unenforced expired", ent)
+	}
+
+	created, err := CreateOrgUserAudited(env.db, actor.Id, env.scope(org.Id), OrgUserCreateInput{
+		Username: "off-created", Email: "created@example.com",
+	})
+	if err != nil || created.OrganizationId != org.Id || created.Status != model.COMMON_STATUS_ENABLE {
+		t.Fatalf("profile off create = %+v err=%v", created, err)
+	}
+	updated, err := UpdateOrgUserAudited(env.db, actor.Id, env.scope(org.Id), OrgUserUpdateInput{
+		Id: created.Id, Email: strPtr("updated@example.com"),
+	})
+	if err != nil || updated.Email != "updated@example.com" {
+		t.Fatalf("profile off update = %+v err=%v", updated, err)
+	}
+	env.addToken(created, "profile-off-token")
+	revoked, err := ResetOrgUserPasswordAudited(env.db, actor.Id, env.scope(org.Id), OrgUserPasswordInput{
+		Id: created.Id, Password: "profile-off-pass",
+	})
+	if err != nil || revoked != 1 {
+		t.Fatalf("profile off password reset revoked=%d err=%v", revoked, err)
+	}
+
+	statusTarget, err := CreateOrgUserAudited(env.db, actor.Id, env.scope(org.Id), OrgUserCreateInput{Username: "off-status"})
+	if err != nil {
+		t.Fatalf("profile off status target create: %v", err)
+	}
+	disabled, err := UpdateOrgUserStatusAudited(env.db, actor.Id, env.scope(org.Id), OrgUserStatusInput{
+		Id: statusTarget.Id, Status: model.COMMON_STATUS_DISABLED,
+	})
+	if err != nil || disabled.Status != model.COMMON_STATUS_DISABLED {
+		t.Fatalf("profile off status = %+v err=%v", disabled, err)
+	}
+
+	deleteTarget, err := CreateOrgUserAudited(env.db, actor.Id, env.scope(org.Id), OrgUserCreateInput{Username: "off-delete"})
+	if err != nil {
+		t.Fatalf("profile off delete target create: %v", err)
+	}
+	if err := DeleteOrgUserAudited(env.db, actor.Id, env.scope(org.Id), OrgUserDeleteInput{Id: deleteTarget.Id}); err != nil {
+		t.Fatalf("profile off delete: %v", err)
+	}
+
+	provisioned, err := ProvisionDefaultOrgUser(env.db, DefaultOrgUserProvisionInput{Username: "off-provisioned"})
+	if err != nil || provisioned.OrganizationId != org.Id || provisioned.OrgRole != model.OrgRoleMember {
+		t.Fatalf("profile off provision = %+v err=%v", provisioned, err)
+	}
+}

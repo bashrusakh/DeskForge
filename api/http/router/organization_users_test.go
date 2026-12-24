@@ -552,8 +552,8 @@ func TestOrgUserRoutesSeatQuotaFeatureAndExpiry(t *testing.T) {
 		}
 		for name, body := range expiredBodies {
 			status, env, raw := h.request("org-admin-token", http.MethodPost, orgUserMutationPaths[name], body, nil)
-			if status != http.StatusOK || env.Code != 402 {
-				t.Fatalf("expired %s status=%d code=%d raw=%s, want 402", name, status, env.Code, raw)
+			if status != http.StatusOK || env.Code != 402 || env.Message != "license expired" {
+				t.Fatalf("expired %s status=%d code=%d msg=%q raw=%s, want 402 license expired", name, status, env.Code, env.Message, raw)
 			}
 		}
 		var usersAfter, tokensAfter, auditsAfter int64
@@ -573,6 +573,56 @@ func TestOrgUserRoutesSeatQuotaFeatureAndExpiry(t *testing.T) {
 		var projected service.OrgLicenseStatus
 		if err := json.Unmarshal(licenseStatus.Data, &projected); err != nil || projected.State != model.LicenseStateExpired {
 			t.Fatalf("expired license projection = %+v err=%v", projected, err)
+		}
+	})
+
+	t.Run("profile off allows mutations with expired stored license", func(t *testing.T) {
+		h := newOrgUsersRouterHarness(t, true)
+		org := h.createOrg("Profile Off Org", 0)
+		orgAdmin := h.createUser("org-admin", model.RoleSelfService, org.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
+		h.grantToken(orgAdmin, "org-admin-token")
+		now := time.Now()
+		applyTestLicense(t, service.AllService.LicenseService, model.LicensePayload{
+			Version:       service.LicenseArtifactVersion,
+			LicenseId:     "profile-off-expired-license",
+			Scope:         model.LicenseScope{Type: model.LicenseScopeSelfHosted, Identifier: "profile-off-install"},
+			Features:      model.LicenseFeatureIDs(),
+			Quotas:        map[string]uint64{},
+			IssuedAt:      now.Add(-60 * 24 * time.Hour).Unix(),
+			NotBefore:     now.Add(-60 * 24 * time.Hour).Unix(),
+			ExpiresAt:     now.Add(-20 * 24 * time.Hour).Unix(),
+			PolicyVersion: "2026.1",
+		})
+		if err := service.AllService.LicenseService.SetProfile(model.LicenseProfileOff, true); err != nil {
+			t.Fatal(err)
+		}
+		ent := service.AllService.LicenseService.Entitlements()
+		if ent.Enforced || ent.State != model.LicenseStateExpired {
+			t.Fatalf("profile off entitlements = %+v, want unenforced expired", ent)
+		}
+		created := orgUserJSONUser(t, h.mustOK("org-admin-token", http.MethodPost,
+			orgUserMutationPaths["create"], `{"username":"profile-off-http"}`, nil))
+		h.mustOK("org-admin-token", http.MethodPost, orgUserMutationPaths["update"],
+			fmt.Sprintf(`{"id":%d,"email":"profile-off@example.com"}`, created.Id), nil)
+		h.mustOK("org-admin-token", http.MethodPost, orgUserMutationPaths["changePwd"],
+			fmt.Sprintf(`{"id":%d,"password":"profile-off-pass"}`, created.Id), nil)
+		h.mustOK("org-admin-token", http.MethodPost, orgUserMutationPaths["status"],
+			fmt.Sprintf(`{"id":%d,"status":2}`, created.Id), nil)
+		h.mustOK("org-admin-token", http.MethodPost, orgUserMutationPaths["delete"],
+			fmt.Sprintf(`{"id":%d}`, created.Id), nil)
+		var stored model.User
+		if err := h.db.First(&stored, created.Id).Error; err != nil ||
+			stored.Status != model.COMMON_STATUS_DISABLED || stored.Email != "profile-off@example.com" {
+			t.Fatalf("profile off stored user = %+v err=%v", stored, err)
+		}
+		if ok, _, err := utils.VerifyPassword(stored.Password, "profile-off-pass"); err != nil || !ok {
+			t.Fatalf("profile off password not stored: ok=%v err=%v", ok, err)
+		}
+		licenseStatus := h.mustOK("org-admin-token", http.MethodGet, "/api/admin/org/license", "", nil)
+		var projected service.OrgLicenseStatus
+		if err := json.Unmarshal(licenseStatus.Data, &projected); err != nil ||
+			projected.State != model.LicenseStateExpired || projected.Enforced {
+			t.Fatalf("profile off license projection = %+v err=%v", projected, err)
 		}
 	})
 

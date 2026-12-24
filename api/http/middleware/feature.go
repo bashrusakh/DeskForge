@@ -55,6 +55,26 @@ func requireFeature(feature string, native bool) gin.HandlerFunc {
 	}
 }
 
+// RequireOrgMutationEntitlement rejects organization user mutations for an
+// enforced expired license before the feature guard; profile off passes.
+func RequireOrgMutationEntitlement() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		license := activeLicenseService()
+		if license == nil {
+			c.Next()
+			return
+		}
+		if err := license.Entitlements().OrgMutationError(); err != nil {
+			logThrottled("license-expired|org-mutation|"+requestPath(c),
+				"organization mutation denied by license state: path=%s", requestPath(c))
+			response.FailEntitlement(c, err)
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
 // activeLicenseService returns the process license service, or nil when a
 // synthetic/test wiring never initialized one.
 func activeLicenseService() *service.LicenseService {
