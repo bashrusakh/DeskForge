@@ -114,8 +114,17 @@ func (us *UserService) InfoByAccessTokenChecked(ctx context.Context, token strin
 		return &model.User{}, &model.UserToken{}, err
 	}
 	// Block pre-policy sessions and sessions of newly promoted, unenrolled
-	// administrators across both web and native API authentication.
+	// administrators across both web and native API authentication. A disabled
+	// organization invalidates its member sessions only when the organization
+	// feature is enabled, preserving default-tenant behavior when it is off.
 	if us.AdminMFAEnrollmentRequired(u) {
+		return &model.User{}, &model.UserToken{}, nil
+	}
+	disabled, err := organizationDisabledForUser(DB.WithContext(ctx), u)
+	if err != nil {
+		return &model.User{}, &model.UserToken{}, err
+	}
+	if disabled {
 		return &model.User{}, &model.UserToken{}, nil
 	}
 	return u, ut, nil

@@ -13,6 +13,11 @@ type Organization struct {
 
 func (Organization) TableName() string { return "organizations" }
 
+type OrganizationList struct {
+	Organizations []*Organization `json:"list"`
+	Pagination
+}
+
 const (
 	OrganizationStatusDisabled = 0
 	OrganizationStatusEnabled  = 1

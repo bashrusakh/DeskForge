@@ -57,6 +57,12 @@ const (
 	// counts and, on failure, a bounded reason class; the password, archived
 	// paths and DSN are never part of an audit row.
 	ServerAuditActionBackupExport = "backup_export"
+	// Organization administration actions. Context carries only typed server
+	// values (seat counts, state tokens, field-change markers), never names.
+	ServerAuditActionOrganizationCreate  = "organization_create"
+	ServerAuditActionOrganizationUpdate  = "organization_update"
+	ServerAuditActionOrganizationDisable = "organization_disable"
+	ServerAuditActionOrganizationSelect  = "organization_select"
 )
 
 // ServerAudit records what a trusted server process actually did: the real

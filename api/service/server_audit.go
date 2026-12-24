@@ -63,6 +63,9 @@ var errServerAuditWrite = errors.New("server audit: write failed")
 // assembled from typed values only (counts, state names, reason classes);
 // there is deliberately no raw-payload field.
 type ServerAuditEntry struct {
+	// OrganizationId is the organization context of the audited object, 0 for
+	// server-level actions.
+	OrganizationId uint
 	// Operator is the acting account; nil records a system action.
 	Operator   *model.User
 	Action     string
@@ -270,11 +273,12 @@ func (e ServerAuditEntry) row() (*model.ServerAudit, error) {
 		return nil, fmt.Errorf("server audit: unsupported action %q", e.Action)
 	}
 	row := &model.ServerAudit{
-		Action:     e.Action,
-		ObjectGuid: canonicalServerAuditGuid(e.ObjectGuid),
-		ObjectId:   serverAuditText(e.ObjectId, serverAuditObjectIdMaxBytes),
-		Result:     e.Result,
-		Context:    e.Context.String(),
+		OrganizationId: e.OrganizationId,
+		Action:         e.Action,
+		ObjectGuid:     canonicalServerAuditGuid(e.ObjectGuid),
+		ObjectId:       serverAuditText(e.ObjectId, serverAuditObjectIdMaxBytes),
+		Result:         e.Result,
+		Context:        e.Context.String(),
 	}
 	if e.Operator != nil {
 		row.OperatorUserId = e.Operator.Id

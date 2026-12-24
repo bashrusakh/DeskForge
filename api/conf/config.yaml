@@ -1,6 +1,10 @@
 lang: "en"
 app:
   web-client: 1  # 1: enabled; 0: disabled
+  # Organization administration and read-only portal (stage 2). Off by default:
+  # existing single-tenant routes and behavior are unchanged and authenticated
+  # requests record aggregate shadow classifications only. See docs/DEPLOYMENT.md.
+  organizations-enabled: false
   register: false # allow self-registration when true
   register-status: 1 # 1: enabled user; 2: disabled pending admin approval
   captcha-threshold: 3 #   <0:disabled, 0 always, >0:enabled
