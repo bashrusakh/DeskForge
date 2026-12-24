@@ -35,6 +35,7 @@ export interface AddressBookRow {
   user_id?: number
   collection_id?: number
   username?: string
+  deleted?: boolean
   peer?: AddressBookPeer
   [key: string]: unknown
 }
@@ -82,12 +83,14 @@ export function useRepositories (api_type: AddressBookScope = 'my') {
   })
 
   const getList = createLatestListLoader(listQuery, listRes, params => apis[api_type].list(params as never), async rows => {
-    const ids = rows.map(item => item.id) as string[]
-    if (!ids.length) return rows
+    const items = rows as AddressBookRow[]
+    const ids = items.filter(item => !item.deleted).map(item => item.id) as string[]
+    if (!ids.length) return items
     const peers = await simpleData({ ids }).catch(() => null)
     const peerRows = peers?.data?.list
-    if (!Array.isArray(peerRows)) return rows
-    return rows.map(item => {
+    if (!Array.isArray(peerRows)) return items
+    return items.map(item => {
+      if (item.deleted) return item
       const matches = peerRows.filter(peer => peer.id === item.id)
       // Presence is resolved across every matching row (see the helper);
       // the other peer fields keep the existing first-match view.

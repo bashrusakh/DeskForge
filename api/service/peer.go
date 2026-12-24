@@ -216,6 +216,47 @@ func (ps *PeerService) UniqueMatchedOnlineById(ids []string) (map[string]bool, e
 	return online, nil
 }
 
+// DeletedPeerIds reports the device Ids whose peer registration is deleted: a
+// registration_gone row exists and no matched row does. The complete peer set
+// for the requested Ids is read in one grouped query; Ids without a peer row,
+// or with only quarantined/unreconciled rows, are absent from the result.
+func (ps *PeerService) DeletedPeerIds(ids []string) (map[string]bool, error) {
+	deleted := make(map[string]bool)
+	if len(ids) == 0 {
+		return deleted, nil
+	}
+	var rows []struct {
+		Id         string `gorm:"column:id"`
+		MatchState int    `gorm:"column:match_state"`
+	}
+	if err := DB.Model(&model.Peer{}).
+		Select("id, match_state").
+		Where("id IN (?) AND match_state IN (?)", ids, []int{
+			model.PeerMatchStateMatched,
+			model.PeerMatchStateRegistrationGone,
+		}).
+		Group("id, match_state").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	matched := make(map[string]bool, len(rows))
+	gone := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		switch row.MatchState {
+		case model.PeerMatchStateMatched:
+			matched[row.Id] = true
+		case model.PeerMatchStateRegistrationGone:
+			gone[row.Id] = true
+		}
+	}
+	for id := range gone {
+		if !matched[id] {
+			deleted[id] = true
+		}
+	}
+	return deleted, nil
+}
+
 // Create inserts a peer row, enforcing the quotas the row consumes (see
 // PeerQuotaNames). An unmanaged row consumes none.
 func (ps *PeerService) Create(u *model.Peer) error {

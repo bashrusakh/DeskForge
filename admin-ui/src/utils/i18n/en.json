@@ -4278,5 +4278,8 @@
   },
   "BackupRestoreDocs": {
     "One": "Deployment guide: updates and backups"
+  },
+  "AddressBookDeviceDeleted": {
+    "One": "Deleted"
   }
 }

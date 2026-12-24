@@ -3785,6 +3785,7 @@ export interface components {
             collection_id?: number;
             /** Format: date-time */
             created_at?: string;
+            deleted?: boolean;
             forceAlwaysRelay?: boolean;
             hostname?: string;
             id?: string;

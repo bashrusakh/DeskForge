@@ -69,6 +69,10 @@ func (ct *AddressBook) List(c *gin.Context) {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
+	if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(res.AddressBooks); err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 
 	abCIds := make([]uint, 0)
 	for _, ab := range res.AddressBooks {
