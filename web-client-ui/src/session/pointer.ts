@@ -2,6 +2,7 @@
 // bridge's "send_mouse" handler (retired globals.js, the Dart page's window
 // API): type bits down=1, up=2, wheel=3 and button bits left=1<<3, right=2<<3,
 // wheel/middle=4<<3.
+import { animationFrameScheduler, FrameCoalescer, type FrameScheduler } from '@core/frame-coalescer'
 
 export interface Rect {
   left: number
@@ -122,16 +123,29 @@ type Point = { x: number; y: number }
 type SendMouse = (mask: number, x: number, y: number, mods: MouseModifiers) => void
 const noModifiers = { alt: false, ctrl: false, shift: false, command: false }
 
+interface HoverMove {
+  position: Point
+  mods: MouseModifiers
+}
+
 export class ForwardedPointer {
   private held = new Map<number, { buttons: number; position: Point }>()
+  private readonly hover: FrameCoalescer<HoverMove>
 
   private readonly send: SendMouse
 
-  constructor(send: SendMouse) {
+  constructor(send: SendMouse, scheduler: FrameScheduler = animationFrameScheduler) {
     this.send = send
+    this.hover = new FrameCoalescer(
+      scheduler,
+      move => this.send(pointerMask('move', 0), move.position.x, move.position.y, move.mods),
+      () => {},
+    )
   }
 
   down(id: number, button: number, position: Point, mods: MouseModifiers): void {
+    // The down and its held-button move carry the exact new position.
+    this.hover.cancel()
     const bit = buttonToButtons(button)
     const previous = this.held.get(id)?.buttons ?? 0
     if (!bit || (previous & bit)) return
@@ -145,7 +159,15 @@ export class ForwardedPointer {
     const held = this.held.get(id)
     // Never resume a cancelled drag merely because a physical button is
     // still held when the new target becomes ready.
-    if (buttons && !held) return false
+    if (buttons && !held) {
+      this.hover.cancel()
+      return false
+    }
+    if (!held && buttons === 0 && this.held.size === 0) {
+      this.hover.push({ position: { x: position.x, y: position.y }, mods: { ...mods } })
+      return true
+    }
+    this.hover.cancel()
     if (held) held.position = position
     this.send(pointerMask('move', buttons & (held?.buttons ?? 0)), position.x, position.y, mods)
     if (held) this.releaseBits(id, held.buttons & ~buttons, mods)
@@ -154,11 +176,31 @@ export class ForwardedPointer {
 
   up(id: number, button: number, buttons: number, mods: MouseModifiers): void {
     const held = this.held.get(id)
-    if (!held) return
+    if (!held) {
+      this.hover.flush()
+      return
+    }
+    this.hover.cancel()
     this.releaseBits(id, buttonToButtons(button) | (held.buttons & ~buttons), mods)
   }
 
+  wheel(position: Point, delta: Point, mods: MouseModifiers): void {
+    // The prepended move positions the host exactly before the wheel event.
+    this.hover.cancel()
+    this.send(pointerMask('move', 0), position.x, position.y, mods)
+    this.send(pointerMask('wheel', 0), delta.x, delta.y, mods)
+  }
+
+  flushHover(): void {
+    this.hover.flush()
+  }
+
+  cancelHover(): void {
+    this.hover.cancel()
+  }
+
   cancel(id?: number): void {
+    this.hover.cancel()
     for (const [pointer, held] of this.held) {
       if (id === undefined || pointer === id) this.releaseBits(pointer, held.buttons, noModifiers)
     }

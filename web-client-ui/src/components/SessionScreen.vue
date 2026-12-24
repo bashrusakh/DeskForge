@@ -13,7 +13,6 @@ import {
   ForwardedPointer,
   mapPointer,
   modifiersFrom,
-  pointerMask,
   wheelDelta,
 } from '../session/pointer'
 import { keyDownFlags, keyNameForCode, mapKeyEvent } from '../session/keymap'
@@ -120,6 +119,7 @@ function onKeyDown(e: KeyboardEvent): void {
   // First key-down is a state change, auto-repeat is a click (press); the
   // key-up is a plain release. Mirrors the desktop client's legacy mode.
   const flags = keyDownFlags(e)
+  pointer.flushHover()
   remoteSession.inputKey(key.name, flags.down, flags.press, key.alt, key.ctrl, key.shift, key.command)
   if (releasesCapture(e.code, !!document.fullscreenElement)) releaseKeyboard()
 }
@@ -132,6 +132,7 @@ function onKeyUp(e: KeyboardEvent): void {
   const name = keyNameForCode(e.code)
   if (!name) return
   e.preventDefault()
+  pointer.flushHover()
   remoteSession.inputKey(name, false, false, e.altKey, e.ctrlKey, e.shiftKey, e.metaKey)
 }
 
@@ -175,7 +176,8 @@ async function togglePan(): Promise<void> {
 
 watch(() => store.displayMode, (mode) => {
   if (mode === 'fit') panMode.value = false
-})
+  pointer.cancelHover()
+}, { flush: 'sync' })
 
 function onCompositionStart(e: CompositionEvent): void {
   composing.value = canCapture(e)
@@ -185,7 +187,10 @@ function onCompositionEnd(e: CompositionEvent): void {
   const started = composing.value
   composing.value = false
   const text = compositionInput(e.data, started && canCapture(e))
-  if (text) remoteSession.inputString(text)
+  if (text) {
+    pointer.flushHover()
+    remoteSession.inputString(text)
+  }
 }
 
 function releaseForwarded(): void {
@@ -201,6 +206,7 @@ function releaseForwarded(): void {
 }
 
 function releaseInput(): void {
+  pointer.cancelHover()
   releaseForwarded()
   pointer.cancel()
   composing.value = false
@@ -226,10 +232,19 @@ function isVideoTarget(e: Event): boolean {
 }
 
 function onPointerDown(e: PointerEvent): void {
-  if (!isVideoTarget(e)) return
-  if (e.button < 0 || e.button > 2 || !store.canSendDesktopInput) return
+  if (!store.canSendDesktopInput) {
+    pointer.cancelHover()
+    return
+  }
+  if (!isVideoTarget(e) || e.button < 0 || e.button > 2) {
+    pointer.flushHover()
+    return
+  }
   const pos = remoteCoords(e)
-  if (!pos) return
+  if (!pos) {
+    pointer.cancelHover()
+    return
+  }
   // A click always recaptures, including after the Escape release.
   released.value = false
   rootEl.value?.focus({ preventScroll: true })
@@ -265,15 +280,23 @@ function onPointerMove(e: PointerEvent): void {
 }
 
 function onWheel(e: WheelEvent): void {
-  if (!isVideoTarget(e)) return
+  if (!isVideoTarget(e)) {
+    pointer.flushHover()
+    return
+  }
   e.preventDefault()
-  if (!store.permissions.keyboard) return
+  if (!store.permissions.keyboard) {
+    pointer.cancelHover()
+    return
+  }
   const pos = remoteCoords(e)
-  if (!pos) return
+  if (!pos) {
+    pointer.cancelHover()
+    return
+  }
   store.recordLocalCursorPosition(pos)
-  remoteSession.inputMouse(pointerMask('move', 0), pos.x, pos.y, modifiersFrom(e))
   const delta = wheelDelta(e.deltaX, e.deltaY)
-  remoteSession.inputMouse(pointerMask('wheel', 0), delta.x, delta.y, modifiersFrom(e))
+  pointer.wheel(pos, delta, modifiersFrom(e))
 }
 
 onMounted(() => {
