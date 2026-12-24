@@ -15,7 +15,7 @@ import {
   modifiersFrom,
   wheelDelta,
 } from '../session/pointer'
-import { keyDownFlags, keyNameForCode, mapKeyEvent } from '../session/keymap'
+import { ForwardedKeys, keyDownFlags } from '../session/keymap'
 import { canCaptureKey, compositionInput, releasesCapture } from '../session/capture'
 
 const store = useSessionStore()
@@ -74,7 +74,7 @@ const panMode = ref(false)
 // reach the toolbar, until a click captures the keyboard again.
 const released = ref(false)
 const composing = ref(false)
-const forwarded = new Set<string>()
+const forwarded = new ForwardedKeys()
 const pointer = new ForwardedPointer((mask, x, y, mods) => remoteSession.inputMouse(mask, x, y, mods))
 
 function editableTarget(target: EventTarget | null): boolean {
@@ -111,11 +111,9 @@ function onKeyDown(e: KeyboardEvent): void {
   if (!canCapture(e)) return
   // A key held through a capture change must be pressed again; its repeat
   // must not implicitly start a new key-down on the replacement target.
-  if (e.repeat && !forwarded.has(e.code)) return
-  const key = mapKeyEvent(e)
+  const key = forwarded.press(e)
   if (!key) return
   e.preventDefault()
-  forwarded.add(e.code)
   // First key-down is a state change, auto-repeat is a click (press); the
   // key-up is a plain release. Mirrors the desktop client's legacy mode.
   const flags = keyDownFlags(e)
@@ -127,13 +125,11 @@ function onKeyDown(e: KeyboardEvent): void {
 function onKeyUp(e: KeyboardEvent): void {
   // Only release keys whose keydown was forwarded; otherwise the peer would
   // receive a spurious key-up (e.g. after a browser-reserved chord).
-  if (!forwarded.has(e.code)) return
-  forwarded.delete(e.code)
-  const name = keyNameForCode(e.code)
-  if (!name) return
+  const key = forwarded.release(e)
+  if (!key) return
   e.preventDefault()
   pointer.flushHover()
-  remoteSession.inputKey(name, false, false, e.altKey, e.ctrlKey, e.shiftKey, e.metaKey)
+  remoteSession.inputKey(key.name, false, false, key.alt, key.ctrl, key.shift, key.command)
 }
 
 function onFocus(): void {
@@ -194,15 +190,13 @@ function onCompositionEnd(e: CompositionEvent): void {
 }
 
 function releaseForwarded(): void {
-  for (const code of forwarded) {
-    const name = keyNameForCode(code)
+  for (const name of forwarded.releaseAll()) {
     try {
-      if (name) remoteSession.inputKey(name, false, false, false, false, false, false)
+      remoteSession.inputKey(name, false, false, false, false, false, false)
     } catch {
       // The transport can close before the UI observes the phase change.
     }
   }
-  forwarded.clear()
 }
 
 function releaseInput(): void {
