@@ -27,7 +27,7 @@ var (
 	version   = ""
 	commit    = ""
 	startTime = ""
-	startedAt = time.Now()
+	startedAt = time.Now().UTC()
 	versionMu sync.Mutex
 )
 
@@ -92,7 +92,7 @@ func (a *AppService) IsBeta() bool {
 
 func init() {
 	// Initialize the AppService if needed
-	startTime = startedAt.Format("2006-01-02 15:04:05")
+	startTime = startedAt.UTC().Format(time.RFC3339)
 }
 
 // GetStartTime

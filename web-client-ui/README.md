@@ -39,6 +39,70 @@ remote sessions, but the connect screen renders without one.
 | `src/api/` | Account login, MFA and logout; challenge secrets stay in memory. |
 | `src/i18n/` | Shared catalog shape with the admin UI; no vue-i18n dependency. |
 
+## Session layout
+
+The remote session fills the viewport: `.session-screen` is an absolute
+`inset: 0` surface containing the full-size canvas, the bottom status stack
+passes pointer input through, and the session controls are a centered overlay
+rather than a layout row. The overlay sits at the top of the session viewport
+(`top: max(12px, env(safe-area-inset-top))`, width `max-content`, capped at
+`calc(100% - 16px)`) above the bottom stack, so the canvas and Match viewer
+geometry are not reduced. The panel container passes pointer events through, so
+clicks on its padding reach the remote canvas; the control groups and open
+poppers/drawers remain interactive.
+
+The overlay uses a dark translucent glass surface with light ink and restyled
+Element Plus controls in light and dark application themes. Its corner radius
+is capped at 18 px on desktop and 16 px on coarse pointers and viewports up to
+720 px, so single-row desktop panels keep a pill shape while wrapped rows and
+their controls stay inside the rounded glass. Desktop controls are compact
+(24 px). Mute audio and Fullscreen/Exit fullscreen display localized inline
+labels on fine-pointer viewports above 720 px; other buttons remain icon-only
+with tooltips and `aria-label`s, while the Ctrl+Alt+Del text button and select
+value labels keep their text. On coarse pointers and viewports up to 720 px,
+toolbar buttons use 40 × 40 px touch targets with compact spacing and hide
+those labels; the other icon buttons stay icon-only, and Ctrl+Alt+Del and
+select values keep their text. At 767 px and below, a More button toggles the
+secondary controls inside the panel at full width; leaving that narrow layout
+closes an open overflow menu and resumes auto-hide. Between 768 px and 1100 px
+the controls wrap as needed; at 1101 px and wider they stay in one row. The
+reveal button at top center has a hit target of at least 24 px on fine pointers
+and 40 px on touch/compact viewports, and its visual bar stays clear of the
+top edge.
+
+The panel starts expanded; pinning is off by default. A pin toggle
+(`.toolbar__pin`, `aria-pressed`) keeps the panel open and hides the reveal
+button; pin state is stored in `localStorage` under
+`web-client-toolbar-pinned` as `'1'` (pinned) or `'0'` (unpinned). Toggling the
+pin keeps focus on the pin control and does not focus the remote stage or arm
+keyboard capture. When unpinned, the panel auto-hides after 2400 ms once
+capture is ready, focus and pointer are outside the panel, no drawer or
+overflow menu is open, and no Element Plus popper, overlay or dialog is
+visible. The pointer blocker covers the panel's full visual bounds, including
+its pass-through padding and gaps. Interaction with the panel, drawers or
+dropdowns pauses/resets the timer; leaving or closing them starts it again.
+Stage pointer presses outside panel controls, Escape from the panel, or the
+auto-hide timer collapse an unpinned panel; a pinned panel stays open.
+
+Collapsed state adds `toolbar--collapsed` to the labeled `<nav id="toolbar">`,
+sets `inert` and `aria-hidden="true"`, removes pointer events from the whole
+panel subtree, and fades to `opacity: 0; visibility: hidden` while leaving the
+remote canvas clickable at the top edge. Only the reveal button remains. A
+pointer click on the reveal button expands the panel and restores focus to the
+remote session screen; keyboard activation expands it and focuses the first
+control in the panel. Escape from the expanded panel collapses it when unpinned
+and moves focus to the stage without forwarding the key; while pinned, Escape
+returns focus to the stage and keeps the panel open. The panel controls precede
+the session screen in the DOM so Tab moves from the last panel control to the
+session screen. While the session screen has keyboard capture, Tab and
+Shift+Tab are forwarded to the remote peer (`preventDefault` is called) rather
+than moving local focus; Escape forwards to the peer and releases capture,
+removing the screen from tab order until clicked again. When capture is
+released, an uncaptured focused screen returns via Shift+Tab to the last
+toolbar control when expanded or the reveal button when collapsed. Drawers and
+overlay surfaces keep pointer interaction while the canvas remains
+full-viewport.
+
 ## Transport selection
 
 A session prefers a direct WebRTC path only when one is verified: the client
@@ -177,6 +241,116 @@ shows the peak WebCodecs decode queue size and the number of frames the decode
 worker dropped while awaiting a key frame or over the queue cap since the
 previous sample; these worker diagnostics are separate from decoded and
 presented FPS. Missing measurements show —.
+Each sample also carries presentation attribution for the same interval:
+worker-side decoded-result coalescing (replaced pending results, excluding
+stream resets and teardown) and main-thread `FrameCoalescer` supersession
+(excluding intentional cancellation), successful canvas draw timing
+(average/maximum ms around the actual draw call), decoded-result arrival to
+presentation-callback animation-frame wait timing (average/maximum ms), the
+observed WebCodecs result path (`webcodecs:raster`, `webcodecs:native`,
+`webcodecs:bitmap` or `webcodecs:yuv`), the canvas surface that received the
+latest draw (`2d` or `webgl`), and that canvas's backing-store dimensions.
+Timing, path, surface and dimension fields are null when nothing was observed
+in the interval; coalescing counters are null when no corresponding telemetry
+was observed. A decoded-versus-presented FPS gap can therefore come from worker
+or main-thread coalescing, animation-frame scheduling, or canvas draw cost, not
+only from `droppedFrames` (which counts only worker key-frame/queue-cap drops).
+
+Input and delivery timing is attributed per interval as well:
+`inputToPresentAvgMs`, `inputToPresentMaxMs` and `inputToPresentSamples`
+measure discrete input sends (key events and mouse events with a nonzero
+button/wheel mask; plain pointer moves are excluded) to the next successfully
+presented WebCodecs result. The oldest unserved input is measured once by that
+presentation; deltas over 1000 ms are discarded as stale (for example after a
+static screen) and still clear the pending input. `frameGapAvgMs` and
+`frameGapMaxMs` measure the interval between consecutive successful
+presentations of current decode results, keeping the previous presentation time
+across sample boundaries until a stream, source or connection reset.
+Average/maximum fields are null when the interval measured nothing, and
+`inputToPresentSamples` is then 0. `inputMessagesSent` counts the remote-input
+messages actually sent in the interval (key events from `inputKey` and
+`inputString`, and every `inputMouse` event including plain pointer moves;
+`ctrlAltDel`, `lockScreen` and OS-password input are not counted), and
+`sendBufferedMaxBytes` is the maximum outbound queue depth observed on the
+session transport (`WebSocket.bufferedAmount` on the relay,
+`RTCDataChannel.bufferedAmount` on direct WebRTC), read at each input send and
+once per sample. Both are local observations, not network RTT. The latency and
+gap fields cover WebCodecs presentation only: they exclude OGV VP9 fallback
+draws, worker/main-thread coalescing, compositor refreshes and network or
+encoder time, so they bound local input-to-canvas latency rather than full
+end-to-end latency.
+
+## Session diagnostics
+
+The Settings drawer has a Diagnostics section that downloads one JSON report
+locally; nothing is uploaded. **Record 60 s** captures a live session, and
+**Test quality profiles (4 × 20 s)** cycles the existing profiles
+`low → balanced → smooth → best` every 20 s through a live-only
+`remoteSession.setImageQuality(profile, false)` path. The live-only override is
+session-scoped, so retry attempts resolve and send it without modifying
+persisted peer options or browser storage, even when another option is toggled
+during the sweep. The sweep sends the same RustDesk `OptionMessage` profile
+changes. It records the active profile, restores the user's original live
+profile on completion, early stop or session leave where the session is still
+available, and restores the effective default `balanced` live-only when no
+profile was stored. Normal UI profile selection remains persistent. While
+either mode runs, **Stop & download** ends it early; completion, early stop and
+real session end each auto-download the report, while a transient phase change
+such as manual reconnect keeps the active recording and sweep profile alive;
+**Download last** re-downloads the cached in-memory report. Download failures are non-fatal (the cached report
+remains downloadable) and session-end listener failures are isolated from
+session teardown. The section states that the report is generated locally and
+contains no passwords or tokens.
+
+While recording, a compact non-interactive countdown sits in the existing
+bottom status stack so Settings can be closed and the remote session used
+without changing pointer pass-through or the hint/quality-monitor layout. The
+bottom status-stack countdown is `aria-hidden`; start, stop and profile-sweep
+transitions are announced through a polite status region without announcing
+every second.
+
+Reports use schema `deskforge.webclient.diagnostics` version 1 and contain:
+`mode` (`session` or `profile-sweep`), `startedAt`, `endedAt`, `durationMs`,
+`stopReason` (`completed`, `stopped` or `session-ended`), a sanitized
+environment summary (browser UA/platform/language/timezone, viewport, screen,
+DPR, secure context, hardware concurrency/device memory when available and
+WebCodecs availability), a sanitized session summary (peer version/platform/
+encoding flags, connection secure/direct/route candidate types, decode path,
+image quality, codec preference, display mode, remote/viewer geometry and
+available codecs), one sample per second on a monotonic `tMs` with ISO `at`
+timestamps plus the current quality status fields and connection/visibility/
+focus/msgbox state, and an events timeline (start/stop, profile changes
+including observed manual quality changes, profile restore, route/decode-path/
+visibility/msgbox changes) whose timestamps remain monotonic even when
+transport stats resolve slowly. Quality status fields include `decodedFps`,
+`presentedFps`, `maxDecodeQueueSize`, `droppedFrames`, the presentation
+attribution fields `workerCoalescedFrames`, `mainCoalescedFrames`, `drawAvgMs`,
+`drawMaxMs`, `rafWaitAvgMs`, `rafWaitMaxMs`, `presentationPath` (bounded to
+`webcodecs:raster`, `webcodecs:native`, `webcodecs:bitmap` or `webcodecs:yuv`),
+`presentationSurface` (`2d` or `webgl`), `canvasWidth` and `canvasHeight`, the
+input/delivery timing fields `inputToPresentAvgMs`, `inputToPresentMaxMs`,
+`inputToPresentSamples`, `frameGapAvgMs` and `frameGapMaxMs`, and the outbound
+queue fields `inputMessagesSent` and `sendBufferedMaxBytes`; unobserved fields
+are `null`. `requestedFps` is the FPS target of the live effective quality
+profile at capture time (a request, not a measurement, and not part of
+`QualityStatus`). These additive nullable fields keep schema
+version 1 compatible with existing v1 consumers; field names and meanings are
+described in the quality monitor section above. The msgbox field is only a
+bounded notice classification (`error`, `input-password`,
+`re-input-password`, `connecting`, `success` or `other` for unknown types);
+free-form notice title and text are never exported. Direct WebRTC samples
+include selected candidate-pair RTT (ms), available outgoing bitrate, candidate
+types, transport byte/packet counters and data-channel message/byte counters
+when the browser exposes them; unsupported, missing or closed stats and WSS
+relay sessions record `null`.
+Per-second samples and profile slots are captured synchronously: a slow or
+non-settling stats query never delays samples or profile transitions. At most
+one stats request is in flight per run, and its result is attached only to the
+requesting sample while that run is active; late results after stop or a new
+run are discarded. A non-settling stats query never blocks scheduled completion
+and download. Candidate IP addresses, passwords, access tokens, share
+credentials, OS passwords, peer IDs, usernames, hostnames and raw `localStorage`
+data are never exported.
 
 ## Internationalization
 
@@ -191,18 +365,60 @@ original language.
 
 ## Accessibility notes
 
-- Toolbar toggle buttons expose `aria-pressed`; the overflow button exposes
-  `aria-expanded`/`aria-controls`.
+- The session toolbar is a labeled `<nav id="toolbar" aria-label="Session controls">`
+  landmark with individual tab stops rather than a composite `toolbar` keyboard
+  model. Enter and Space activate the focused control directly; tooltip trigger
+  keys are disabled so tooltips do not intercept activation. Toggle buttons
+  (including the pin) expose `aria-pressed`, the More button exposes
+  `aria-expanded`/`aria-controls="toolbar-secondary"` and returns focus when
+  closed, and the reveal button is labeled with `aria-controls="toolbar"` and
+  `aria-expanded="false"` while the panel is collapsed. The Mute audio and
+  Fullscreen/Exit fullscreen buttons show a visible label matching their
+  `aria-label` on fine-pointer viewports above 720 px; coarse pointers and
+  viewports up to 720 px hide the label and keep the `aria-label` and tooltip.
+  Toggling the pin leaves focus on the pin control, so keys are not forwarded
+  to the peer until the stage is focused again.
+- The collapsed panel is `inert` and `aria-hidden="true"` with all pointer
+  interaction disabled; focus moves to `.session-screen` if it was inside the
+  panel when the panel hides. A pointer click on the reveal button restores
+  focus to `.session-screen`, while keyboard activation moves focus to the first
+  panel control after rendering. When expanded, toolbar controls precede the
+  session screen in DOM order; when collapsed, the reveal button is the only
+  tab stop before the session screen. While the screen has keyboard capture,
+  Tab and Shift+Tab are forwarded to the remote peer instead of moving local
+  focus. After Escape releases capture, an uncaptured focused screen returns
+  via Shift+Tab to the last toolbar control when expanded or the reveal button
+  when collapsed, and Tab from the reveal button does not enter the inert
+  collapsed toolbar.
+- Auto-hide pauses while focus or the pointer is inside the panel, a drawer or
+  overflow menu is open, or a popper/overlay/dialog is visible; it resumes when
+  those blockers clear. The pointer blocker covers the panel's full visual
+  bounds, including pass-through padding and gaps, and leaving the ≤767 px
+  layout clears an open overflow menu and resumes auto-hide. Pin state persists
+  via `localStorage['web-client-toolbar-pinned']` (`'1'`/`'0'`).
 - Dialogs/drawers trap focus; overlay keystrokes never reach the remote. Escape
-  priority: browser fullscreen, topmost overlay, then remote input.
+  priority: leave browser fullscreen to the browser; let the topmost
+  drawer/dialog/overlay handle Escape; let an open select/Element Plus popper
+  close first; close an open overflow menu and return focus to More; from the
+  expanded toolbar, move focus to the remote screen (collapsing the panel when
+  unpinned; pinned keeps it open) without forwarding that Escape to the peer;
+  then remote input when `.session-screen` is focused (forwards Escape and
+  releases capture). Escape collapse calls `preventDefault`/`stopPropagation`
+  before focus moves so it is not forwarded.
 - The session container has `role="application"`, a translated label and a
-  keyboard-capture hint. When captured, Tab goes to the remote; Esc goes to the
-  remote and then releases capture, removing the canvas from tab order until
-  clicked again. Local controls remain keyboard-accessible.
+  keyboard-capture hint. While captured, Tab and Shift+Tab go to the remote
+  peer rather than moving local focus; Escape goes to the remote and releases
+  capture, removing the screen from tab order until clicked again. When
+  capture is released, an uncaptured focused screen returns via Shift+Tab to
+  the last toolbar control (expanded) or the reveal button (collapsed), and
+  Tab from the reveal button does not enter the inert collapsed toolbar.
 - IME composition is not forwarded key-by-key; the composed text is sent once
   on `compositionend` through the core string-input path (empty compositions
   are ignored).
 - The chat log is a live region only while the drawer is open.
+- Diagnostics recording start/stop and profile-sweep changes announce through a
+  polite status region; the per-second visual countdown is hidden from
+  assistive technology.
 - `prefers-reduced-motion` disables CSS animations/transitions globally.
 
 ## Tests

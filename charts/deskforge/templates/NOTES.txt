@@ -1,0 +1,62 @@
+{{- $fullname := include "deskforge.fullname" . }}
+{{- $httpHost := "" }}
+{{- if and .Values.ingress.enabled .Values.ingress.hosts }}
+{{- $httpHost = (first .Values.ingress.hosts).host | default "" }}
+{{- end }}
+DeskForge {{ .Chart.AppVersion }} is deployed as {{ $fullname }} in namespace {{ .Release.Namespace }}.
+
+Admin UI:
+{{- if eq .Values.tls.mode "builtin" }}
+  https://{{ .Values.tls.domain }}/admin/
+{{- else if $httpHost }}
+  {{ if .Values.ingress.tls }}https{{ else }}http{{ end }}://{{ $httpHost }}/admin/
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $fullname }}-api 21114:21114
+  then open http://127.0.0.1:21114/admin/
+{{- end }}
+
+Native clients (ID/relay) use the L4 Service, not the Ingress:
+  ID server:    {{ include "deskforge.idServer" . | default "<unresolved>" }}
+  Relay server: {{ include "deskforge.relayServer" . | default "<unresolved>" }}
+  API server:   {{ include "deskforge.apiServer" . | default "<unresolved>" }}
+  Server key:   kubectl -n {{ .Release.Namespace }} exec deploy/{{ $fullname }} -- cat /data/id_ed25519.pub
+
+{{- if eq .Values.native.service.type "ClusterIP" }}
+Native Service is ClusterIP (local-only): the ID/relay names above are
+in-cluster DNS names and do not resolve for clients outside the cluster.
+For remote clients set native.service.type=LoadBalancer/NodePort and
+endpoints.* (or native.service.externalAddress).
+{{- end }}
+{{- if eq .Values.tls.mode "ingress" }}
+Ingress mode: HTTP/WS only. Native RustDesk traffic is TCP/UDP and needs
+native.service.type LoadBalancer/NodePort (currently {{ .Values.native.service.type }})
+or your own L4 forwarding.
+{{- else }}
+Built-in TLS mode: the API serves 80/443 on {{ $fullname }}-api and terminates
+ACME certificates itself. Point {{ .Values.tls.domain }} at that Service only.
+Native clients use {{ $fullname }}-native, normally a different address.
+{{- end }}
+
+Secrets:
+{{- if .Values.secrets.existingSecret }}
+  Using existing Secret "{{ .Values.secrets.existingSecret }}" (keys
+  "{{ .Values.secrets.jwtKeyKey }}" and "{{ .Values.secrets.encryptionKeyKey }}").
+  It must exist before the Pod can start; see docs/HELM.md.
+{{- else }}
+  Using the chart-generated Secret "{{ include "deskforge.secretName" . }}". Values are reused
+  across upgrades via lookup; do not use this mode with helm template/GitOps.
+{{- end }}
+
+Administrator 2FA: {{ if .Values.api.requireAdminMfa }}required (api.requireAdminMfa=true){{ else }}optional (api.requireAdminMfa=false){{ end }}.
+
+Database: {{ .Values.database.type }}
+{{- if eq .Values.database.type "sqlite" }}
+  (stored on the /app/data volume)
+{{- else }}
+  (credentials from an existing Secret; PostgreSQL needs a pre-created
+  database/role, MySQL may auto-create the database when permitted)
+{{- end }}
+
+Single replica with strategy Recreate: expect a short outage during upgrades.
+Retrieve the initial admin password from the container logs on first start:
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ $fullname }} -c deskforge | grep "Admin Password"

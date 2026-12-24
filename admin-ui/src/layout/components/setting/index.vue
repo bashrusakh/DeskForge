@@ -3,6 +3,9 @@
     <div class="menu-item">
       <theme-switch />
     </div>
+    <div class="menu-item">
+      <timezone-control />
+    </div>
     <el-dropdown class="menu-item">
       <div class="title">
         <i class="el-icon el-tooltip__trigger" style="font-size: 24px;">
@@ -59,6 +62,7 @@
   import { T } from '@/utils/i18n'
   import { canAccessRoute } from '../menu/sidebarRoutes.ts'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
+  import TimezoneControl from '@/components/ui/TimezoneControl.vue'
   import { useRouter } from 'vue-router'
   import { ElMessage } from 'element-plus'
 

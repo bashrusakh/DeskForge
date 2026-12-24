@@ -1,4 +1,4 @@
-﻿package service
+package service
 
 import (
 	"errors"
@@ -13,6 +13,16 @@ import (
 
 type ShareRecordService struct {
 }
+
+// shareRecordCreateError keeps driver errors discoverable for duplicate
+// classification without exposing database text or credentials to responses.
+type shareRecordCreateError struct {
+	cause error
+}
+
+func (e *shareRecordCreateError) Error() string { return "failed to create share record" }
+
+func (e *shareRecordCreateError) Unwrap() error { return e.cause }
 
 // InfoById id
 func (srs *ShareRecordService) InfoById(id uint) *model.ShareRecord {
@@ -99,14 +109,14 @@ func (srs *ShareRecordService) ListSafeChecked(page, pageSize uint, order clause
 	return res, nil
 }
 
-// Create 
+// Create
 func (srs *ShareRecordService) Create(u *model.ShareRecord) error {
 	stored, err := encryptedShareRecord(u)
 	if err != nil {
 		return err
 	}
 	if err := DB.Create(stored).Error; err != nil {
-		return errors.New("failed to create share record")
+		return &shareRecordCreateError{cause: err}
 	}
 	u.Id = stored.Id
 	u.TimeModel = stored.TimeModel

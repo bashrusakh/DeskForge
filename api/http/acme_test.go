@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -202,6 +203,56 @@ func TestACMEDomain(t *testing.T) {
 		if _, err := acmeDomain(raw); err == nil {
 			t.Errorf("accepted invalid hostname %q", raw)
 		}
+	}
+}
+
+func TestHTTPSNextProtos(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		configured []string
+		http2      bool
+		want       []string
+	}{
+		{"autocert defaults", []string{"h2", "http/1.1", "acme-tls/1"}, true, []string{"h2", "http/1.1", "acme-tls/1"}},
+		{"adds http protocols after acme", []string{"acme-tls/1"}, true, []string{"acme-tls/1", "h2", "http/1.1"}},
+		{"drops h2 when disabled", []string{"h2", "acme-tls/1"}, false, []string{"acme-tls/1", "http/1.1"}},
+		{"keeps existing order", []string{"http/1.1", "acme-tls/1"}, true, []string{"http/1.1", "acme-tls/1", "h2"}},
+		{"empty", nil, true, []string{"h2", "http/1.1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := httpsNextProtos(tc.configured, tc.http2)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("httpsNextProtos(%v, %v) = %v, want %v", tc.configured, tc.http2, got, tc.want)
+			}
+			if !slices.Contains(got, "http/1.1") {
+				t.Fatalf("HTTP/1.1 missing from %v", got)
+			}
+			if tc.http2 != slices.Contains(got, "h2") {
+				t.Fatalf("h2 presence does not match http2=%v in %v", tc.http2, got)
+			}
+			if slices.Contains(tc.configured, "acme-tls/1") && !slices.Contains(got, "acme-tls/1") {
+				t.Fatalf("ACME challenge protocol dropped from %v", got)
+			}
+		})
+	}
+}
+
+func TestTLSHandshakeTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		server *http.Server
+		want   time.Duration
+	}{
+		{"none", &http.Server{}, 0},
+		{"read header only", &http.Server{ReadHeaderTimeout: 5 * time.Second}, 5 * time.Second},
+		{"smallest positive", &http.Server{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 4 * time.Second}, 3 * time.Second},
+		{"negative ignored", &http.Server{ReadHeaderTimeout: -1, ReadTimeout: 2 * time.Second}, 2 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tlsHandshakeTimeout(tc.server); got != tc.want {
+				t.Fatalf("tlsHandshakeTimeout = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

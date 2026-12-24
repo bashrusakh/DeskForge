@@ -11,35 +11,41 @@ import (
 // (feature gates, quota checks and their HTTP policy) is a separate package.
 
 // ManagedDeviceCount counts centrally managed devices under the current peer
-// model: a peer row assigned to an account or to a device group. It is the
-// single counting seam for the managed_devices quota.
+// model: a peer row assigned to an account or to a device group whose
+// registration is not confirmed gone. It is the single counting seam for the
+// managed_devices quota.
 //
 // Device Management v1.4 is already reflected here: match_state and
 // assignment_state describe how a row was matched to HBBS and how its owner
 // was established, while an actually assigned row (user_id or group_id set)
-// is what the quota counts. Anonymous HBBS registrations are never rows of
-// this table, so they never count as managed licensed devices.
+// is what the quota counts, except registration_gone rows: they keep their
+// metadata and history but do not consume quota. Anonymous HBBS registrations
+// are never rows of this table, so they never count as managed licensed
+// devices.
 func ManagedDeviceCount(db *gorm.DB) (int64, error) {
 	if db == nil {
 		return 0, nil
 	}
 	var count int64
 	err := db.Model(&model.Peer{}).
-		Where("user_id > 0 OR group_id > 0").
+		Where("(user_id > 0 OR group_id > 0) AND match_state <> ?", model.PeerMatchStateRegistrationGone).
 		Count(&count).Error
 	return count, err
 }
 
-// AssignedDeviceCount counts devices assigned to an account. It is the
-// conservative meaning of the assignments quota: any stored owner counts,
-// while the Device Management assignment_state remains the permission model
-// (an unverified legacy owner is not a permission but still occupies a slot).
+// AssignedDeviceCount counts devices assigned to an account, excluding rows
+// whose registration is confirmed gone. It is the conservative meaning of the
+// assignments quota: any stored owner counts, while the Device Management
+// assignment_state remains the permission model (an unverified legacy owner
+// is not a permission but still occupies a slot).
 func AssignedDeviceCount(db *gorm.DB) (int64, error) {
 	if db == nil {
 		return 0, nil
 	}
 	var count int64
-	err := db.Model(&model.Peer{}).Where("user_id > 0").Count(&count).Error
+	err := db.Model(&model.Peer{}).
+		Where("user_id > 0 AND match_state <> ?", model.PeerMatchStateRegistrationGone).
+		Count(&count).Error
 	return count, err
 }
 

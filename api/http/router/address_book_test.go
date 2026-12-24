@@ -52,7 +52,7 @@ func TestModernAddressBooksWithObsoleteConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.AddressBook{}, &model.Tag{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.AddressBook{}, &model.Tag{}, &model.Peer{}, &model.PresenceSnapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	create := func(value any) {
@@ -107,6 +107,7 @@ func TestModernAddressBooksWithObsoleteConfiguration(t *testing.T) {
 		UserService:        &service.UserService{},
 		AddressBookService: &service.AddressBookService{},
 		TagService:         &service.TagService{},
+		PeerService:        &service.PeerService{},
 	}
 	token := func(user *model.User) string {
 		t.Helper()

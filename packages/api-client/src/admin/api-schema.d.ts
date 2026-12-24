@@ -2815,7 +2815,7 @@ export interface paths {
         put?: never;
         /**
          * Delete server-observed audit events
-         * @description Permanently removes the given audit rows; unknown ids are ignored. Deletion is the retention mechanism. The deletion itself is not audited.
+         * @description Permanently removes the given audit rows; unknown ids are ignored. Audit history is also bounded by the retention pass. The deletion itself is not audited.
          */
         post: operations["AdminServerAuditBatchDelete"];
         delete?: never;
@@ -2835,7 +2835,7 @@ export interface paths {
         put?: never;
         /**
          * Delete one server-observed audit event
-         * @description Permanently removes one audit row. Deletion is the retention mechanism: audit history is kept until an administrator deletes it. The deletion itself is not audited.
+         * @description Permanently removes one audit row. Audit history is also bounded by the retention pass; the deletion itself is not audited.
          */
         post: operations["AdminServerAuditDelete"];
         delete?: never;
@@ -2853,7 +2853,7 @@ export interface paths {
         };
         /**
          * List server-observed audit events
-         * @description History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only and is the only retention mechanism; there is no personal list or export.
+         * @description History of actions a trusted server process performed, readable by administrators and auditors, with the operator snapshot, object identity at event time, observed result and bounded context. Deleting rows is administrator-only, and the bounded retention pass also removes rows older than the configured retention window; there is no personal list or export.
          */
         get: operations["AdminServerAuditList"];
         put?: never;
@@ -3785,9 +3785,11 @@ export interface components {
             uuid?: string;
         };
         "model.AddressBookCollection": {
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             name: string;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
         };
@@ -3799,6 +3801,7 @@ export interface components {
         };
         "model.AddressBookCollectionRule": {
             collection_id: number;
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             /** @description 0:  1:  2:   3: */
@@ -3806,6 +3809,7 @@ export interface components {
             to_id: number;
             /** @description 1:  2: */
             type: number;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
         };
@@ -3819,7 +3823,9 @@ export interface components {
             alias?: string;
             collection?: components["schemas"]["model.AddressBookCollection"];
             collection_id?: number;
+            /** Format: date-time */
             created_at?: string;
+            deleted?: boolean;
             forceAlwaysRelay?: boolean;
             hostname?: string;
             id?: string;
@@ -3831,6 +3837,7 @@ export interface components {
             row_id?: number;
             sameServer?: boolean;
             tags?: string[];
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
             username?: string;
@@ -3850,6 +3857,7 @@ export interface components {
              */
             conn_audit_ref?: string;
             conn_id?: number;
+            /** Format: date-time */
             created_at?: string;
             from_name?: string;
             from_peer?: string;
@@ -3873,6 +3881,7 @@ export interface components {
              */
             source?: string;
             type?: number;
+            /** Format: date-time */
             updated_at?: string;
             uuid?: string;
         };
@@ -3891,6 +3900,7 @@ export interface components {
              */
             conn_audit_ref?: string;
             conn_id?: number;
+            /** Format: date-time */
             created_at?: string;
             created_at_unix?: number;
             from_name?: string;
@@ -3915,6 +3925,7 @@ export interface components {
              */
             source?: string;
             type?: number;
+            /** Format: date-time */
             updated_at?: string;
             uuid?: string;
         };
@@ -3930,6 +3941,7 @@ export interface components {
              *     dedup key; it is not a foreign key to an audit_conns row.
              */
             conn_id?: number;
+            /** Format: date-time */
             created_at?: string;
             from_name?: string;
             from_peer?: string;
@@ -3963,6 +3975,7 @@ export interface components {
              */
             source?: string;
             type?: number;
+            /** Format: date-time */
             updated_at?: string;
             uuid?: string;
         };
@@ -3985,6 +3998,7 @@ export interface components {
         "model.CustomBuildSafe": {
             app_name?: string;
             build_log?: string;
+            /** Format: date-time */
             created_at?: string;
             custom_json?: string;
             download_key_expires_at?: number;
@@ -4005,6 +4019,7 @@ export interface components {
             preset_id?: number;
             preset_name?: string;
             status?: string;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
             version?: string;
@@ -4017,12 +4032,14 @@ export interface components {
         };
         "model.CustomPresetSafe": {
             app_name?: string;
+            /** Format: date-time */
             created_at?: string;
             custom_json?: string;
             has_permanent_password?: boolean;
             id?: number;
             name?: string;
             platform?: string;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
             version?: string;
@@ -4038,6 +4055,7 @@ export interface components {
             token?: components["schemas"]["model.DeviceApiTokenSafe"];
         };
         "model.DeviceApiTokenSafe": {
+            /** Format: date-time */
             created_at?: string;
             created_by_user_id?: number;
             expires_at?: number;
@@ -4046,6 +4064,7 @@ export interface components {
             name?: string;
             revoked_at?: number;
             scopes?: string;
+            /** Format: date-time */
             updated_at?: string;
         };
         "model.DeviceApiTokenSafeList": {
@@ -4055,17 +4074,21 @@ export interface components {
             total?: number;
         };
         "model.DeviceGroup": {
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             name?: string;
+            /** Format: date-time */
             updated_at?: string;
         };
         "model.DeviceGroupGrant": {
+            /** Format: date-time */
             created_at?: string;
             device_group_id?: number;
             grantee_id?: number;
             grantee_type?: components["schemas"]["model.GranteeType"];
             id?: number;
+            /** Format: date-time */
             updated_at?: string;
         };
         "model.DeviceGroupGrantList": {
@@ -4075,11 +4098,13 @@ export interface components {
             total?: number;
         };
         "model.GithubBuildConfigSafe": {
+            /** Format: date-time */
             created_at?: string;
             has_payload_key?: boolean;
             has_token?: boolean;
             id?: number;
             repo?: string;
+            /** Format: date-time */
             updated_at?: string;
             workflow_ref?: string;
             workflow_ref_approved?: boolean;
@@ -4089,10 +4114,12 @@ export interface components {
         /** @enum {string} */
         "model.GranteeType": "user" | "group";
         "model.Group": {
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             name?: string;
             type?: number;
+            /** Format: date-time */
             updated_at?: string;
         };
         "model.GroupList": {
@@ -4104,6 +4131,7 @@ export interface components {
         "model.LoginLog": {
             /** @description webadmin,webclient,app, */
             client?: string;
+            /** Format: date-time */
             created_at?: string;
             device_id?: string;
             id?: number;
@@ -4113,6 +4141,7 @@ export interface components {
             platform?: string;
             /** @description account,oauth */
             type?: string;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
             user_token_id?: number;
@@ -4128,6 +4157,7 @@ export interface components {
             /** @description RedirectUrl  string `json:"redirect_url"` */
             auto_register?: boolean;
             client_id?: string;
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             issuer?: string;
@@ -4136,6 +4166,7 @@ export interface components {
             pkce_enable?: boolean;
             pkce_method?: string;
             scopes?: string;
+            /** Format: date-time */
             updated_at?: string;
         };
         "model.OauthList": {
@@ -4159,6 +4190,7 @@ export interface components {
              */
             assignment_state?: number;
             cpu?: string;
+            /** Format: date-time */
             created_at?: string;
             group_id?: number;
             /**
@@ -4234,6 +4266,7 @@ export interface components {
              */
             quarantine_reason?: string;
             row_id?: number;
+            /** Format: date-time */
             updated_at?: string;
             user?: components["schemas"]["model.User"];
             user_id?: number;
@@ -4257,6 +4290,7 @@ export interface components {
             /** @description Context is a bounded key=value summary built only from typed values. */
             context?: string;
             /**
+             * Format: date-time
              * @description CreatedAt and UpdatedAt are declared here instead of embedding
              *     TimeModel so created_at carries an index: the default list order and
              *     the time-range filters use it.
@@ -4280,6 +4314,7 @@ export interface components {
             operator_user_id?: number;
             /** @description Result is one of the ServerAuditResult values. */
             result?: string;
+            /** Format: date-time */
             updated_at?: string;
         };
         "model.ServerAuditList": {
@@ -4291,14 +4326,17 @@ export interface components {
         "model.ServerCmd": {
             alias?: string;
             cmd?: string;
+            /** Format: date-time */
             created_at?: string;
             explain?: string;
             id?: number;
             option?: string;
             target?: string;
+            /** Format: date-time */
             updated_at?: string;
         };
         "model.ServerCmdAudit": {
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             ip?: string;
@@ -4306,6 +4344,7 @@ export interface components {
             params?: string;
             path?: string;
             status?: number;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
             username?: string;
@@ -4323,12 +4362,14 @@ export interface components {
             total?: number;
         };
         "model.ShareRecordSafe": {
+            /** Format: date-time */
             created_at?: string;
             expire?: number;
             /** @description Unix seconds; null for unlimited or unavailable expiry. */
             expires_at?: number;
             id?: number;
             peer_id?: string;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
         };
@@ -4351,6 +4392,7 @@ export interface components {
             assets?: components["schemas"]["model.SoftwareReleaseAsset"][];
             build_id?: number;
             channel?: string;
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             platform?: string;
@@ -4362,6 +4404,7 @@ export interface components {
             settings_fingerprint?: string;
             state?: string;
             update_url?: string;
+            /** Format: date-time */
             updated_at?: string;
             version?: string;
         };
@@ -4378,9 +4421,11 @@ export interface components {
             collection_id?: number;
             /** @description color flutter,0x00000000  0xFFFFFFFF; ，6, rgba */
             color?: number;
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             name?: string;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
         };
@@ -4392,6 +4437,7 @@ export interface components {
         };
         "model.User": {
             avatar?: string;
+            /** Format: date-time */
             created_at?: string;
             email?: string;
             group_id?: number;
@@ -4400,14 +4446,17 @@ export interface components {
             remark?: string;
             role?: components["schemas"]["model.Role"];
             status?: components["schemas"]["model.StatusCode"];
+            /** Format: date-time */
             updated_at?: string;
             username?: string;
         };
         "model.UserGroupRule": {
+            /** Format: date-time */
             created_at?: string;
             from_group_id?: number;
             id?: number;
             to_group_id?: number;
+            /** Format: date-time */
             updated_at?: string;
         };
         "model.UserGroupRuleList": {
@@ -4423,21 +4472,25 @@ export interface components {
             total?: number;
         };
         "model.UserToken": {
+            /** Format: date-time */
             created_at?: string;
             device_id?: string;
             device_uuid?: string;
             expired_at?: number;
             id?: number;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
         };
         "model.UserTokenSafe": {
+            /** Format: date-time */
             created_at?: string;
             device_id?: string;
             device_uuid?: string;
             expired_at?: number;
             id?: number;
             token?: string;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
         };

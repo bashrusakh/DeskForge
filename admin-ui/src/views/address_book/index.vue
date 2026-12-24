@@ -35,6 +35,7 @@
           row-key="row_id"
           :columns="[
             { prop: 'id', label: 'ID', type: 'text', slot: 'id', minWidth: 170 },
+            { label: T('Status'), type: 'status', slot: 'status' },
             { label: T('Owner'), type: 'tag', slot: 'owner' },
             { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'username', label: T('Username'), type: 'text' },
@@ -47,22 +48,30 @@
           @selection-change="selectedRows = $event"
       >
         <template #id="{ row }">
-          <div class="device-id-cell">
+          <div class="data-table__cell-inline">
             <PlatformIcons :name="platformIcon(row.platform)" style="width: 20px;height: 20px;display: inline-block" color="var(--basicBlack)"/>
             <copyable-text :text="row.id" />
           </div>
         </template>
+        <template #status="{ row }">
+          <el-tag v-if="row.deleted" type="warning">{{ T('AddressBookDeviceDeleted') }}</el-tag>
+          <peer-presence v-else :status="presence(row)"/>
+        </template>
         <template #owner="{ row }">
-          <span v-if="row.user_id"> <el-tag>{{ allUsers?.find(u => u.id === row.user_id)?.username }}</el-tag> </span>
+          <div class="data-table__cell-inline">
+            <el-tag v-if="row.user_id">
+              <cell-text :text="allUsers?.find(u => u.id === row.user_id)?.username || '—'" />
+            </el-tag>
+            <span v-else class="data-table__cell-meta">—</span>
+          </div>
         </template>
         <template #collection="{ row }">
-          <span v-if="row.collection_id === 0">{{ T('MyAddressBook') }}</span>
-          <span v-else>{{ row.collection?.name }}</span>
+          <cell-text :text="row.collection_id === 0 ? T('MyAddressBook') : (row.collection?.name || '—')" />
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
-            { id: 'connectByClient', label: T('RowConnect'), run: () => connectByClient(row.id) },
-            { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
+            { id: 'connectByClient', label: T('RowConnect'), disabled: row.deleted, run: () => connectByClient(row.id) },
+            { id: 'toWebClientLink', label: T('RowWebClient'), disabled: row.deleted, run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
             { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
           ]" />
         </template>
@@ -168,6 +177,8 @@
   import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import CopyableText from '@/components/ui/CopyableText.vue'
+  import CellText from '@/components/ui/CellText.vue'
+  import PeerPresence from '@/components/ui/PeerPresence.vue'
   import DataTable from '@/components/ui/DataTable.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
@@ -183,6 +194,7 @@
     listRes,
     listQuery,
     getList,
+    presence,
     handlerQuery,
     collectionListRes,
     getCollectionList,
@@ -285,35 +297,3 @@
 
 
 </script>
-
-<style scoped lang="scss">
-.device-id-cell {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-}
-
-.colors {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
-
-  .colorbox {
-    width: 50px;
-    height: 30px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-
-    .dot {
-      width: 10px;
-      height: 10px;
-      display: block;
-      border-radius: 50%;
-    }
-  }
-
-}
-
-</style>

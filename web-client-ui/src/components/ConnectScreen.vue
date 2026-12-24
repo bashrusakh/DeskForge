@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { TabPaneName } from 'element-plus'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from '../session/remote-session'
@@ -13,6 +13,11 @@ const store = useSessionStore()
 const { t } = useI18n()
 // Guarded: a blocked-storage context must still mount the connect screen.
 const remoteId = ref(readLocalStorage('remote-id') || '')
+const remoteInput = ref<any>(null)
+const connecting = computed(() => store.connecting)
+// A dialog already reports the connecting state (spinner, text, Cancel);
+// the inline notice would only duplicate it behind the modal.
+const showConnecting = computed(() => connecting.value && !store.msgbox)
 const username = ref('')
 const password = ref('')
 const loginBusy = ref(false)
@@ -65,11 +70,19 @@ watch(
 )
 
 function connect(id = remoteId.value): void {
+  if (connecting.value) return
   const target = id.trim()
   if (!target) return
   remoteId.value = target
   writeLocalStorage('remote-id', target)
   remoteSession.connect(target)
+}
+
+function cancelConnect(): void {
+  remoteSession.close()
+  // The cancel control disappears with the connecting phase; return focus
+  // to the ID input instead of dropping it to the document body.
+  void nextTick(() => remoteInput.value?.focus())
 }
 
 // Element Plus types the keydown emit but not keyup (a native event it lets
@@ -126,15 +139,53 @@ async function submitLogout(): Promise<void> {
       />
       <el-tabs v-model="activeTab">
         <el-tab-pane :label="t('RemoteId')" name="remote">
-          <p class="connect__hint">{{ t('RemoteIdHint') }}</p>
+          <div class="connect__notice">
+            <p class="connect__hint" :class="{ 'connect__hint--hidden': connecting }">
+              {{ t('RemoteIdHint') }}
+            </p>
+            <div class="connect__status">
+              <span class="connect__status-live" role="status" aria-live="polite" aria-atomic="true">
+                <template v-if="showConnecting">
+                  <span class="connect__spinner" aria-hidden="true"></span>
+                  <span class="connect__status-text">{{ t('ConnectingTo', { id: store.remoteId }) }}</span>
+                </template>
+              </span>
+              <el-button
+                v-if="showConnecting"
+                class="connect__cancel"
+                link
+                size="small"
+                @click="cancelConnect"
+              >
+                {{ t('Cancel') }}
+              </el-button>
+            </div>
+          </div>
           <div class="connect__row" @keyup.enter="onRemoteEnter">
-            <el-input v-model="remoteId" :placeholder="t('RemoteId')" :aria-label="t('RemoteId')" />
-            <el-button type="primary" @click="connect()">{{ t('Connect') }}</el-button>
+            <el-input
+              ref="remoteInput"
+              v-model="remoteId"
+              :placeholder="t('RemoteId')"
+              :aria-label="t('RemoteId')"
+            />
+            <el-button
+              class="connect__submit"
+              type="primary"
+              :aria-disabled="connecting"
+              @click="connect()"
+            >
+              {{ t('Connect') }}
+            </el-button>
           </div>
           <div v-if="recent.length" class="connect__recent">
             <h2>{{ t('Recent') }}</h2>
             <div v-for="peer in recent" :key="peer.id" class="connect__peer">
-              <el-button class="connect__peer-open" text @click="connect(peer.id)">
+              <el-button
+                class="connect__peer-open"
+                text
+                :aria-disabled="connecting"
+                @click="connect(peer.id)"
+              >
                 {{ peer.label }} · {{ peer.id }}
               </el-button>
               <el-button class="connect__peer-remove" text type="danger" @click="remove(peer.id)">
@@ -218,6 +269,73 @@ async function submitLogout(): Promise<void> {
 .connect__hint {
   margin: 0 0 16px;
   color: var(--color-muted);
+}
+
+/* The hint keeps its box while connecting and the status is drawn over it,
+   so a short status does not move the card; a taller one still grows the row. */
+.connect__notice {
+  display: grid;
+}
+
+.connect__notice > * {
+  grid-area: 1 / 1;
+}
+
+.connect__hint--hidden {
+  visibility: hidden;
+}
+
+.connect__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: start;
+  min-width: 0;
+  color: var(--color-text);
+}
+
+.connect__status-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* A long ID or a long locale string wraps inside the card instead of
+   running under the Cancel control or past the card edge. */
+.connect__status-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.connect__cancel {
+  flex: none;
+}
+
+.connect__spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--color-muted);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: connect-spin 0.8s linear infinite;
+}
+
+/* Busy controls stay focusable: native disabled drops keyboard focus to the
+   body, leaving the next dialog no meaningful element to return to. The
+   connect guard prevents repeat submissions instead. */
+.connect__submit[aria-disabled='true'],
+.connect__peer-open[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@keyframes connect-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .connect__row {

@@ -292,7 +292,8 @@ func AuditBind(rg *gin.RouterGroup) {
 
 // ServerAuditBind exposes the server-observed audit history to administrators
 // and to the read-only auditor role. Deleting rows is administrator-only:
-// there is no personal route, and deleting is the retention mechanism.
+// there is no personal route; explicit deletion and the bounded retention pass
+// are the retention mechanisms.
 func ServerAuditBind(rg *gin.RouterGroup) {
 	cont := &admin.ServerAudit{}
 	read := rg.Group("/server_audit").Use(auditorGuard()...)

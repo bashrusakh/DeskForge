@@ -33,9 +33,9 @@ type abPeersPageResponse struct {
 	LicensedDevices int64 `json:"licensed_devices"`
 }
 
-// setupAbPeersPagination seeds the user's personal book and returns the
-// seeded row ids in page order.
-func setupAbPeersPagination(t *testing.T) []uint {
+// setupAbPeersDB installs one in-memory SQLite database as the address book
+// and peer service database for the duration of the test.
+func setupAbPeersDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -44,12 +44,12 @@ func setupAbPeersPagination(t *testing.T) []uint {
 	}
 	sqlDB, err := db.DB()
 	if err != nil {
-		t.Fatalf("sqlite handle: %v", err)
+		t.Fatalf("get sqlite handle: %v", err)
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.AddressBook{}); err != nil {
-		t.Fatalf("migrate address book: %v", err)
+	if err := db.AutoMigrate(&model.AddressBook{}, &model.Peer{}, &model.PresenceSnapshot{}); err != nil {
+		t.Fatalf("migrate: %v", err)
 	}
 	previousDB, previousServices := service.DB, service.AllService
 	t.Cleanup(func() { service.DB, service.AllService = previousDB, previousServices })
@@ -57,7 +57,16 @@ func setupAbPeersPagination(t *testing.T) []uint {
 	service.AllService = &service.Service{
 		UserService:        &service.UserService{},
 		AddressBookService: &service.AddressBookService{},
+		PeerService:        &service.PeerService{},
 	}
+	return db
+}
+
+// setupAbPeersPagination seeds the user's personal book and returns the
+// seeded row ids in page order.
+func setupAbPeersPagination(t *testing.T) []uint {
+	t.Helper()
+	db := setupAbPeersDB(t)
 
 	rows := make([]model.AddressBook, abPeersTestRows)
 	for i := range rows {

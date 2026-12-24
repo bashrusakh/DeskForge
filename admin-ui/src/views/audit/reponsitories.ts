@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { computed, reactive } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.ts'
 import { auditConnList as list, auditConnRemove as remove, auditFileList as fileList, auditFileRemove as fileRemove, auditConnBatchDelete as batchDelete, auditFileBatchDelete as fileBatchDelete } from '@/api/client'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -6,6 +6,7 @@ import { formatAuditConnRow } from './auditTime.ts'
 import { T } from '@/utils/i18n'
 import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { useBatchRemove } from '@/composables/useBatchRemove'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { normalizeFileAuditRow, type FileAuditInfo } from './fileAuditInfo.ts'
 
 interface AuditQuery {
@@ -28,13 +29,18 @@ const createQuery = (): AuditQuery => ({
 })
 
 export function useRepositories () {
+  const display = useDisplayTime()
   const listRes = reactive({
     list: [] as Record<string, unknown>[], total: 0, loading: false, error: false,
   })
   const listQuery = reactive<AuditQuery>(createQuery())
 
-  const displayRow = (row: Record<string, unknown>) => formatAuditConnRow(row, T('AuditUnknownTimezone'))
-  const getList = createLatestListLoader(listQuery, listRes, params => list(params as never), rows => rows.map(displayRow))
+  const displayRow = (row: Record<string, unknown>) => formatAuditConnRow(row, T('AuditUnknownTimezone'), {
+    locale: display.locale.value,
+    timeZone: display.timeZone.value,
+  })
+  const getList = createLatestListLoader(listQuery, listRes, params => list(params as never), rows => rows)
+  const displayList = computed(() => listRes.list.map(displayRow))
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -77,6 +83,7 @@ export function useRepositories () {
   }
   return {
     listRes,
+    displayList,
     listQuery,
     getList,
     handlerQuery,
@@ -87,12 +94,18 @@ export function useRepositories () {
 }
 
 export function useFileRepositories () {
+  const display = useDisplayTime()
   const listRes = reactive({
     list: [] as FileRow[], total: 0, loading: false, error: false,
   })
   const listQuery = reactive<AuditQuery>(createQuery())
 
+  const displayFileRow = <T extends Record<string, unknown>>(row: T): T & { created_at: string } => ({
+    ...row,
+    created_at: display.formatDateTime(row.created_at, { withTimeZone: true, fallback: '-' }),
+  })
   const getList = createLatestListLoader(listQuery, listRes, params => fileList(params as never), rows => rows.map(row => normalizeFileAuditRow(row)))
+  const displayList = computed(() => listRes.list.map(displayFileRow))
   const handlerQuery = () => {
     if (listQuery.page === 1) {
       getList()
@@ -129,11 +142,12 @@ export function useFileRepositories () {
     q.page = 1
     const res = await fileList(q as never).catch(() => null)
     const rows = csvResponseRows(res)
-    if (rows !== null) downloadCsvRows(rows, 'fileTransformLog.csv', res!.data!.total)
+    if (rows !== null) downloadCsvRows(rows.map(displayFileRow), 'fileTransformLog.csv', res!.data!.total)
   }
 
   return {
     listRes,
+    displayList,
     listQuery,
     getList,
     handlerQuery,

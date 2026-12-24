@@ -35,6 +35,39 @@ test('one ticker transitions both expiry kinds and stops when inactive', () => {
   ticker.stop()
 })
 
+test('default clock invokes browser timers with the global receiver', () => {
+  const originalSetInterval = globalThis.setInterval
+  const originalClearInterval = globalThis.clearInterval
+  const calls = []
+  let timerCallback
+  try {
+    globalThis.setInterval = function (callback, ms) {
+      if (this !== globalThis) throw new TypeError('Illegal invocation')
+      timerCallback = callback
+      calls.push(['schedule', ms])
+      return 17
+    }
+    globalThis.clearInterval = function (id) {
+      if (this !== globalThis) throw new TypeError('Illegal invocation')
+      calls.push(['cancel', id])
+    }
+    const published = []
+    const before = Date.now()
+    const ticker = createClockTicker(value => published.push(value))
+    ticker.start()
+    assert.equal(published.length, 1)
+    assert.ok(published[0] >= before && published[0] <= Date.now())
+    assert.deepEqual(calls, [['schedule', 1000]])
+    timerCallback()
+    assert.equal(published.length, 2)
+    ticker.stop()
+    assert.deepEqual(calls, [['schedule', 1000], ['cancel', 17]])
+  } finally {
+    globalThis.setInterval = originalSetInterval
+    globalThis.clearInterval = originalClearInterval
+  }
+})
+
 test('duration formatting preserves all nonzero units and rejects invalid values', () => {
   assert.deepEqual(shareDurationParts(90061), [
     { unit: 'day', value: 1 }, { unit: 'hour', value: 1 },
@@ -52,7 +85,8 @@ test('expiry views depend on the reactive clock and lifecycle stops hidden timer
   const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
   assert.match(src('views/user/token.vue'), /sessionExpiry\(row.expired_at, now.value\)/)
   assert.match(src('views/user/token.vue'), /prop: 'expired_at'[^\n]*minWidth: 200/)
-  assert.match(src('views/share_record/index.ts'), /shareExpiry\(row, now.value\)/)
+  assert.match(src('views/share_record/index.ts'), /useDisplayTime\(\)/)
+  assert.match(src('views/share_record/index.ts'), /shareExpiry\(row, now\.value, \{[\s\S]*?timeZone: display\.timeZone\.value/)
   for (const path of ['views/share_record/index.vue', 'views/my/share_record/index.vue']) {
     assert.match(src(path), /T\(expiryStatusKey\(row\)\)/)
     assert.match(src(path), /durationLabel\(row\)/)

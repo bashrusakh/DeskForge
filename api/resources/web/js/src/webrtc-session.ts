@@ -2,6 +2,7 @@ import { Message, type DeepPartial } from "./message";
 import { PacketInbox, MAX_QUEUED_BYTES } from "./packet-inbox";
 import { WebRtcStream, WebRtcRemoteClose } from "./webrtc-stream";
 import { createWebRtcKeyReply } from "./webrtc-handshake";
+import { extractTransportStats, type TransportStats } from "./transport-stats";
 
 const HANDSHAKE_TIMEOUT_MS = 12_000;
 
@@ -74,6 +75,26 @@ export class WebRtcSession {
     } catch (reason) {
       this.fail(reason);
     }
+  }
+
+  bufferedAmount(): number | null {
+    return this.stream.bufferedAmount();
+  }
+
+  async getTransportStats(): Promise<TransportStats | null> {
+    if (this.statsUnavailable()) return null;
+    try {
+      if (typeof this.peer.getStats !== "function") return null;
+      const report = await this.peer.getStats();
+      if (this.statsUnavailable()) return null;
+      return extractTransportStats(report);
+    } catch {
+      return null;
+    }
+  }
+
+  private statsUnavailable(): boolean {
+    return this.state === "closed" || this.peer.connectionState === "closed";
   }
 
   private isClosed(): boolean {

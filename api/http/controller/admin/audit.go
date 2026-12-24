@@ -27,8 +27,8 @@ type Audit struct {
 // @Param from_peer query string false "Source peer ID substring filter for audit connections"
 // @Param guid query string false "Exact registration GUID filter for audit connections"
 // @Param source query string false "Exact reporter source filter (client) for audit connections"
-// @Param created_from query string false "Inclusive creation time (RFC3339)"
-// @Param created_to query string false "Exclusive creation time (RFC3339)"
+// @Param created_from query string false "Inclusive creation time (RFC3339)" format(date-time)
+// @Param created_to query string false "Exclusive creation time (RFC3339)" format(date-time)
 // @Param sort_by query string false "Sort field: created_at, close_time"
 // @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.AuditConnHistoryList}
@@ -159,8 +159,8 @@ func (a *Audit) BatchConnDelete(c *gin.Context) {
 // @Param from_peer query string false "Source peer ID substring filter for audit file records"
 // @Param guid query string false "Exact registration GUID filter for audit file records"
 // @Param source query string false "Exact reporter source filter (client) for audit file records"
-// @Param created_from query string false "Inclusive creation time (RFC3339)"
-// @Param created_to query string false "Exclusive creation time (RFC3339)"
+// @Param created_from query string false "Inclusive creation time (RFC3339)" format(date-time)
+// @Param created_to query string false "Exclusive creation time (RFC3339)" format(date-time)
 // @Param sort_by query string false "Sort field: created_at"
 // @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.AuditFileList}
