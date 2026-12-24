@@ -30,6 +30,27 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 313 adds the organizations root table and additive
+// organization_id columns with short indexes on groups, device_groups, users
+// (+ org_role), login_logs, audit_conns, audit_files, server_audits,
+// device_api_tokens and device_deployments. In v1 a peer's organization is
+// derived from its verified owner or device group, so the peer table has no org
+// DDL. Schema DDL runs outside the transaction because MySQL implicitly commits
+// DDL. A marker-gated
+// (organization_backfill_v313) backfill runs in ONE transaction together with
+// the marker row and the version: it inserts the default organization without
+// an explicit id (LastInsertId), attributes legacy rows to it, and sets
+// users.org_role = 'org_member' for backfilled self-service accounts; global
+// staff (admin/operator/auditor) stay `organization_id = 0, org_role = ''` and
+// are excluded from org lists. A failure inside the gate rolls back all data
+// and the marker. Fresh installs get the default organization, its
+// default/share groups and the global admin with `organization_id = 0` and
+// `org_role = ''`. Downgrade is additive: an older binary ignores the new
+// columns and tables; rows created after a downgrade stay organization_id = 0
+// and are NOT auto-attributed on re-upgrade because the marker exists - they
+// remain org 0 until explicitly assigned by a global admin (or a backup is
+// restored).
+//
 // DatabaseVersion 312 enforces database uniqueness constraints and
 // conflict-safe server-command state writes. AddressBookCollectionRule is
 // unique on (type, collection_id, to_id) via idx_ab_rules_type_coll_to;
@@ -225,7 +246,9 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 312
+	DatabaseVersion                         = 313
+	organizationMigrationVersion            = 313
+	organizationBackfillMarker              = "organization_backfill_v313"
 	uniquenessConstraintsMigrationVersion   = 312
 	hotPathIndexesMigrationVersion          = 311
 	roleMigrationVersion                    = 309
@@ -717,6 +740,9 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 	if err := migrate(db); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}
+	if err := ensureOrganizationIndexes(db, version); err != nil {
+		return err
+	}
 	if version >= builderWorkflowFilenameRemovalVersion &&
 		db.Migrator().HasTable(&model.GithubBuildConfig{}) &&
 		db.Migrator().HasColumn(&model.GithubBuildConfig{}, "workflow_filename") {
@@ -733,6 +759,9 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 	// outside the transaction because MySQL may implicitly commit DDL.
 	hasBuildTable := version >= buildCapabilityMigrationVersion && db.Migrator().HasTable(&model.CustomBuild{})
 	return db.Transaction(func(tx *gorm.DB) error {
+		if err := migrateOrganizationBackfill(tx, version); err != nil {
+			return err
+		}
 		if hasBuildTable {
 			// A fixed past timestamp cannot extend a capability on retry or
 			// revive it on downgrade. Do not touch build history or updated_at.
@@ -773,6 +802,166 @@ func migrateUserRoles(db *gorm.DB, version uint) error {
 	// workflow filename column above.
 	if err := db.Exec("ALTER TABLE users DROP COLUMN is_admin").Error; err != nil {
 		return fmt.Errorf("drop legacy user admin flag: %w", err)
+	}
+	return nil
+}
+
+// organizationBackfillFault is a test seam called inside the marker-gated
+// backfill transaction after the group and user updates and before the marker
+// row is written. Production runs leave it nil.
+var organizationBackfillFault func(*gorm.DB) error
+
+// organizationIndexes are the composite organization indexes whose created_at
+// column lives on embedded TimeModel and cannot be declared in a model tag.
+var organizationIndexes = []migrationIndex{
+	{"idx_login_logs_org_created", &model.LoginLog{}, "CREATE INDEX idx_login_logs_org_created ON login_logs (organization_id, created_at)"},
+	{"idx_login_logs_org_user_created", &model.LoginLog{}, "CREATE INDEX idx_login_logs_org_user_created ON login_logs (organization_id, user_id, created_at)"},
+	{"idx_audit_conns_org_created", &model.AuditConn{}, "CREATE INDEX idx_audit_conns_org_created ON audit_conns (organization_id, created_at)"},
+	{"idx_audit_files_org_created", &model.AuditFile{}, "CREATE INDEX idx_audit_files_org_created ON audit_files (organization_id, created_at)"},
+}
+
+// ensureOrganizationIndexes adds the schema-313 composite indexes after
+// AutoMigrate. Each index is guarded by HasIndex so retries and fresh installs
+// stay idempotent.
+func ensureOrganizationIndexes(db *gorm.DB, version uint) error {
+	if version < organizationMigrationVersion {
+		return nil
+	}
+	for _, index := range organizationIndexes {
+		if !db.Migrator().HasTable(index.model) ||
+			!db.Migrator().HasColumn(index.model, "organization_id") ||
+			db.Migrator().HasIndex(index.model, index.name) {
+			continue
+		}
+		if err := db.Exec(index.statement).Error; err != nil {
+			return fmt.Errorf("create index %s: %w", index.name, err)
+		}
+	}
+	return nil
+}
+
+// migrateOrganizationBackfill attributes existing rows to the default
+// organization once, gated by the organization_backfill_v313 marker in
+// data_migrations. It must run inside a transaction together with the marker
+// and version writes so any failure rolls back both the data and the marker.
+// All UPDATE statements below are inside this marker gate: on a downgrade or a
+// retry, rows left at organization_id = 0 are never silently attributed.
+func migrateOrganizationBackfill(tx *gorm.DB, version uint) error {
+	if version < organizationMigrationVersion {
+		return nil
+	}
+	// Partial-schema migrations (for example legacy-role tests that only
+	// AutoMigrate users) do not carry the organization tables; skip the backfill
+	// rather than failing on tables whose data cannot exist here.
+	if !tx.Migrator().HasTable(&model.Organization{}) ||
+		!tx.Migrator().HasTable(&model.DataMigration{}) {
+		return nil
+	}
+	var marker model.DataMigration
+	err := tx.Where("name = ?", organizationBackfillMarker).First(&marker).Error
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("check organization backfill marker: %w", err)
+	}
+	defaultOrgID, err := service.EnsureDefaultOrganization(tx)
+	if err != nil {
+		return err
+	}
+	canBackfill := func(value any) bool {
+		return tx.Migrator().HasTable(value) && tx.Migrator().HasColumn(value, "organization_id")
+	}
+	update := func(value any, table, where string, args ...any) error {
+		if !canBackfill(value) {
+			return nil
+		}
+		// Table names are dialect-quoted by GORM: groups is reserved in MySQL.
+		if err := tx.Table(table).Where(where, args...).
+			Update("organization_id", defaultOrgID).Error; err != nil {
+			return fmt.Errorf("backfill %s organization: %w", table, err)
+		}
+		return nil
+	}
+	// Groups first, so users and device-to-group derivation see their org.
+	for _, tc := range []struct {
+		value any
+		table string
+	}{
+		{&model.Group{}, "groups"},
+		{&model.DeviceGroup{}, "device_groups"},
+	} {
+		if err := update(tc.value, tc.table, "organization_id = 0"); err != nil {
+			return err
+		}
+	}
+	// Global staff (admin/operator/auditor) keep organization_id = 0 and
+	// org_role = '' so they never appear as organization members.
+	if canBackfill(&model.User{}) && tx.Migrator().HasColumn(&model.User{}, "org_role") {
+		if err := tx.Model(&model.User{}).
+			Where("organization_id = 0 AND role = ?", model.RoleSelfService).
+			Updates(map[string]any{"organization_id": defaultOrgID, "org_role": model.OrgRoleMember}).Error; err != nil {
+			return fmt.Errorf("backfill users organization: %w", err)
+		}
+	}
+	// peers has no organization_id column in v1: its organization is derived
+	// from the verified owner or device group for audit attribution
+	// below. Address books, collections, rules, tags, share records, user tokens
+	// and user thirds have no org column either: their organization is derived
+	// from their user, already attributed above.
+	if organizationBackfillFault != nil {
+		if err := organizationBackfillFault(tx); err != nil {
+			return err
+		}
+	}
+	if err := update(&model.LoginLog{}, "login_logs",
+		"organization_id = 0 AND user_id IN (SELECT id FROM users WHERE organization_id = ?)",
+		defaultOrgID,
+	); err != nil {
+		return err
+	}
+	// Client audit rows carry no user_id: attribute them only when their
+	// registration GUID unambiguously names one matched peer whose verified
+	// owner or device group maps to exactly the default organization.
+	peerOrgSubquery := `SELECT p.guid FROM peers p
+LEFT JOIN users u ON u.id = p.user_id
+LEFT JOIN device_groups dg ON dg.id = p.group_id
+WHERE p.guid IS NOT NULL AND p.match_state = ?
+GROUP BY p.guid
+HAVING COUNT(*) = 1 AND MAX(CASE
+    WHEN p.assignment_state = ? AND p.user_id > 0 THEN
+        CASE WHEN u.organization_id = ? AND (p.group_id = 0 OR dg.organization_id = ?) THEN ? ELSE 0 END
+    WHEN p.group_id > 0 AND dg.organization_id = ? THEN ?
+    ELSE 0
+END) = ?`
+	peerOrgArgs := []any{
+		model.PeerMatchStateMatched,
+		model.PeerAssignmentStateVerified,
+		defaultOrgID, defaultOrgID, defaultOrgID,
+		defaultOrgID, defaultOrgID,
+		defaultOrgID,
+	}
+	if tx.Migrator().HasTable(&model.Peer{}) &&
+		tx.Migrator().HasColumn(&model.AuditConn{}, "registration_guid") {
+		if err := update(&model.AuditConn{}, "audit_conns",
+			"organization_id = 0 AND registration_guid IN ("+peerOrgSubquery+")",
+			peerOrgArgs...,
+		); err != nil {
+			return err
+		}
+	}
+	if tx.Migrator().HasTable(&model.Peer{}) &&
+		tx.Migrator().HasColumn(&model.AuditFile{}, "registration_guid") {
+		if err := update(&model.AuditFile{}, "audit_files",
+			"organization_id = 0 AND registration_guid IN ("+peerOrgSubquery+")",
+			peerOrgArgs...,
+		); err != nil {
+			return err
+		}
+	}
+	// server_audits stays at 0 for global actions and cross-org connections.
+	if err := tx.Create(&model.DataMigration{Name: organizationBackfillMarker}).Error; err != nil {
+		return fmt.Errorf("record organization backfill marker: %w", err)
 	}
 	return nil
 }
@@ -1310,46 +1499,53 @@ func ensureHotPathIndexes(db *gorm.DB, version uint) error {
 	return nil
 }
 
+// autoMigrateModels applies the canonical schema through GORM so the serving
+// migration and upgrade tests share one model list.
+func autoMigrateModels(db *gorm.DB) error {
+	return db.AutoMigrate(
+		&model.Organization{},
+		&model.Version{},
+		&model.DataMigration{},
+		&model.User{},
+		&model.UserToken{},
+		&model.DeviceApiToken{},
+		&model.DeviceDeployment{},
+		&model.MFAChallenge{},
+		&model.Tag{},
+		&model.AddressBook{},
+		&model.Peer{},
+		&model.Group{},
+		&model.UserThird{},
+		&model.Oauth{},
+		&model.LoginLog{},
+		&model.ShareRecord{},
+		&model.AuditConn{},
+		&model.AuditFile{},
+		&model.ServerAudit{},
+		&model.AddressBookCollection{},
+		&model.AddressBookCollectionRule{},
+		&model.ServerCmd{},
+		&model.DeviceGroup{},
+		&model.AccessPolicy{},
+		&model.UserGroupRule{},
+		&model.DeviceGroupGrant{},
+		&model.CustomBuild{},
+		&model.CustomPreset{},
+		&model.SoftwareRelease{},
+		&model.GithubBuildConfig{},
+		&model.ServerCmdAudit{},
+		&model.ServerCmdState{},
+		&model.PresenceSnapshot{},
+		&model.ProductSetting{},
+		&model.License{},
+		&model.LicenseActivation{},
+	)
+}
+
 func Migrate(version uint) error {
 	global.Logger.Info(fmt.Sprint("Migrating....", version))
 	err := migrateSchemaAndRecordVersion(global.DB, version, func(db *gorm.DB) error {
-		if err := db.AutoMigrate(
-			&model.Version{},
-			&model.DataMigration{},
-			&model.User{},
-			&model.UserToken{},
-			&model.DeviceApiToken{},
-			&model.DeviceDeployment{},
-			&model.MFAChallenge{},
-			&model.Tag{},
-			&model.AddressBook{},
-			&model.Peer{},
-			&model.Group{},
-			&model.UserThird{},
-			&model.Oauth{},
-			&model.LoginLog{},
-			&model.ShareRecord{},
-			&model.AuditConn{},
-			&model.AuditFile{},
-			&model.ServerAudit{},
-			&model.AddressBookCollection{},
-			&model.AddressBookCollectionRule{},
-			&model.ServerCmd{},
-			&model.DeviceGroup{},
-			&model.AccessPolicy{},
-			&model.UserGroupRule{},
-			&model.DeviceGroupGrant{},
-			&model.CustomBuild{},
-			&model.CustomPreset{},
-			&model.SoftwareRelease{},
-			&model.GithubBuildConfig{},
-			&model.ServerCmdAudit{},
-			&model.ServerCmdState{},
-			&model.PresenceSnapshot{},
-			&model.ProductSetting{},
-			&model.License{},
-			&model.LicenseActivation{},
-		); err != nil {
+		if err := autoMigrateModels(db); err != nil {
 			return err
 		}
 		if err := ensureHotPathIndexes(db, version); err != nil {
@@ -1365,34 +1561,40 @@ func Migrate(version uint) error {
 	var vc int64
 	global.DB.Model(&model.Version{}).Count(&vc)
 	if vc == 1 {
-		group := &model.Group{
-			Name: "Default Group",
-			Type: model.GroupTypeDefault,
+		// Fresh install: the default organization was created inside the
+		// marker-gated backfill transaction. Its groups and the global admin
+		// get explicit org attribution; global staff never belong to an org.
+		defaultOrgID, err := service.EnsureDefaultOrganization(global.DB)
+		if err != nil {
+			return err
 		}
-		service.AllService.GroupService.Create(group)
-
-		groupShare := &model.Group{
-			Name: "Share Group",
-			Type: model.GroupTypeShare,
+		if err := service.EnsureOrganizationGroups(global.DB, defaultOrgID); err != nil {
+			return err
 		}
-		service.AllService.GroupService.Create(groupShare)
+		defaultGroupID, err := service.DefaultGroupIdFor(global.DB, defaultOrgID)
+		if err != nil {
+			return err
+		}
 		admin := &model.User{
-			Username: "admin",
-			Nickname: "Admin",
-			Status:   model.COMMON_STATUS_ENABLE,
-			Role:     model.RoleAdmin,
-			GroupId:  1,
+			Username:       "admin",
+			Nickname:       "Admin",
+			Status:         model.COMMON_STATUS_ENABLE,
+			Role:           model.RoleAdmin,
+			GroupId:        defaultGroupID,
+			OrganizationId: 0,
+			OrgRole:        "",
 		}
 
 		pwd := utils.RandomString(8)
 		global.Logger.Info(fmt.Sprint("Admin Password Is: ", pwd))
-		var err error
 		admin.Password, err = utils.EncryptPassword(pwd)
 		if err != nil {
 			global.Logger.Error(fmt.Sprintf("failed to generate admin password: %v", err))
-			os.Exit(1)
+			return fmt.Errorf("generate admin password: %w", err)
 		}
-		global.DB.Create(admin)
+		if err := global.DB.Create(admin).Error; err != nil {
+			return fmt.Errorf("create bootstrap admin: %w", err)
+		}
 	}
 	return nil
 }
