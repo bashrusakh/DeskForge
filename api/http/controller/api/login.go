@@ -153,7 +153,11 @@ func (l *Login) Login(c *gin.Context) {
 // @Failure 500 {object} response.ErrorResponse
 // @Router /login-options [get]
 func (l *Login) LoginOptions(c *gin.Context) {
-	ops := service.AllService.OauthService.GetOauthProviders()
+	ops, err := service.AllService.OauthService.GetOauthProviders()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load providers"})
+		return
+	}
 	if global.Config.App.WebSso {
 		ops = append(ops, model.OauthTypeWebauth)
 	}

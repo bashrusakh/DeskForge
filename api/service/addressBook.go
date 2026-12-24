@@ -14,12 +14,6 @@ import (
 type AddressBookService struct {
 }
 
-func (s *AddressBookService) Info(id string) *model.AddressBook {
-	p := &model.AddressBook{}
-	DB.Where("id = ?", id).First(p)
-	return p
-}
-
 func (s *AddressBookService) InfoByUserIdAndId(userid uint, id string) *model.AddressBook {
 	p := &model.AddressBook{}
 	DB.Where("user_id = ? and id = ?", userid, id).First(p)
@@ -35,18 +29,6 @@ func (s *AddressBookService) InfoByRowId(id uint) *model.AddressBook {
 	p := &model.AddressBook{}
 	DB.Where("row_id = ?", id).First(p)
 	return p
-}
-func (s *AddressBookService) ListByUserId(userId, page, pageSize uint) (res *model.AddressBookList) {
-	res, _ = s.ListChecked(page, pageSize, func(tx *gorm.DB) {
-		tx.Where("user_id = ?", userId)
-	})
-	return
-}
-func (s *AddressBookService) ListByUserIds(userIds []uint, page, pageSize uint) (res *model.AddressBookList) {
-	res, _ = s.ListChecked(page, pageSize, func(tx *gorm.DB) {
-		tx.Where("user_id in (?)", userIds)
-	})
-	return
 }
 
 // AddAddressBook stores a peer entry under its (user_id, collection_id, id)
@@ -432,10 +414,6 @@ func (s *AddressBookService) ListByUserIdAndCollectionId(userId, cid, page, page
 		tx.Where("user_id = ? and collection_id = ?", userId, cid)
 	})
 }
-func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookCollectionList {
-	res, _ := s.ListCollectionChecked(page, pageSize, where)
-	return res
-}
 
 // ListCollectionChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListCollectionChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookCollectionList, error) {
@@ -453,16 +431,23 @@ func (s *AddressBookService) ListCollectionChecked(page, pageSize uint, where fu
 	}
 	return res, nil
 }
-func (s *AddressBookService) ListCollectionByIds(ids []uint) (res []*model.AddressBookCollection) {
-	DB.Where("id in ?", ids).Find(&res)
-	return res
+
+// ListCollectionByIdsChecked loads collections by primary key and reports
+// database failures.
+func (s *AddressBookService) ListCollectionByIdsChecked(ids []uint) ([]*model.AddressBookCollection, error) {
+	var res []*model.AddressBookCollection
+	if err := DB.Where("id in ?", ids).Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
-func (s *AddressBookService) ListCollectionByUserId(userId uint) (res *model.AddressBookCollectionList) {
-	res = s.ListCollection(1, 100, func(tx *gorm.DB) {
+// ListCollectionByUserIdChecked pages one user's collections and reports
+// database failures.
+func (s *AddressBookService) ListCollectionByUserIdChecked(userId uint) (*model.AddressBookCollectionList, error) {
+	return s.ListCollectionChecked(1, 100, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", userId)
 	})
-	return
 }
 func (s *AddressBookService) CollectionInfoById(id uint) *model.AddressBookCollection {
 	p := &model.AddressBookCollection{}
@@ -470,19 +455,28 @@ func (s *AddressBookService) CollectionInfoById(id uint) *model.AddressBookColle
 	return p
 }
 
-func (s *AddressBookService) CollectionReadRules(user *model.User) (res []*model.AddressBookCollectionRule) {
+// CollectionReadRulesChecked returns the personal and group read rules that
+// apply to a user and reports database failures.
+func (s *AddressBookService) CollectionReadRulesChecked(user *model.User) ([]*model.AddressBookCollectionRule, error) {
 	// personalRules
 	var personalRules []*model.AddressBookCollectionRule
-	tx2 := DB.Model(&model.AddressBookCollectionRule{})
-	tx2.Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypePersonal, user.Id).Find(&personalRules)
+	if err := DB.Model(&model.AddressBookCollectionRule{}).
+		Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypePersonal, user.Id).
+		Find(&personalRules).Error; err != nil {
+		return nil, err
+	}
+	var res []*model.AddressBookCollectionRule
 	res = append(res, personalRules...)
 
 	//group
 	var groupRules []*model.AddressBookCollectionRule
-	tx3 := DB.Model(&model.AddressBookCollectionRule{})
-	tx3.Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypeGroup, user.GroupId).Find(&groupRules)
+	if err := DB.Model(&model.AddressBookCollectionRule{}).
+		Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypeGroup, user.GroupId).
+		Find(&groupRules).Error; err != nil {
+		return nil, err
+	}
 	res = append(res, groupRules...)
-	return
+	return res, nil
 }
 
 func (s *AddressBookService) UserMaxRule(user *model.User, uid, cid uint) int {

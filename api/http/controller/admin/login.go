@@ -181,7 +181,7 @@ func (ct *Login) Logout(c *gin.Context) {
 // @Description Public pre-authentication route returning registration, password-login, CAPTCHA, and OIDC-provider capabilities.
 // @Produce  json
 // @Success 200 {object} response.Response "Public admin login capabilities"
-// @Failure 400 {object} response.Response "Login options could not be read"
+// @Failure 500 {object} response.Response "Login options could not be read"
 // @Router /admin/login-options [get]
 func (ct *Login) LoginOptions(c *gin.Context) {
 	loginLimiter := global.LoginLimiter
@@ -191,7 +191,11 @@ func (ct *Login) LoginOptions(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "LoginBanned"))
 		return
 	}
-	ops := service.AllService.OauthService.GetOauthProviders()
+	ops, err := service.AllService.OauthService.GetOauthProviders()
+	if err != nil {
+		response.FailStatus(c, http.StatusInternalServerError, 500, "failed to load providers")
+		return
+	}
 	response.Success(c, gin.H{
 		"ops":          ops,
 		"register":     global.Config.App.Register,
