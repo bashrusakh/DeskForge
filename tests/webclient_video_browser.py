@@ -320,6 +320,21 @@ def toolbar_metrics(page):
       const secondary = document.querySelector('#toolbar-secondary');
       const pin = document.querySelector('.toolbar__pin');
       const active = document.activeElement;
+      const actions = toolbar ? [...toolbar.querySelectorAll('.toolbar__action')].map(el => {
+        const b = el.getBoundingClientRect();
+        const label = el.querySelector('.toolbar__label');
+        const lb = label ? label.getBoundingClientRect() : null;
+        const ls = label ? getComputedStyle(label) : null;
+        return {ariaLabel: el.getAttribute('aria-label') ?? null,
+          pressed: el.getAttribute('aria-pressed') ?? null,
+          visible: visible(el),
+          box: {x: b.x, y: b.y, width: b.width, height: b.height, right: b.right, bottom: b.bottom},
+          labelText: label ? (label.textContent || '').trim() : null,
+          labelDisplay: ls ? ls.display : null,
+          labelVisible: visible(label),
+          labelBox: lb ? {x: lb.x, y: lb.y, width: lb.width, height: lb.height,
+            right: lb.right, bottom: lb.bottom} : null};
+      }) : [];
       const controls = toolbar ? [...toolbar.querySelectorAll('button, .el-select__wrapper')]
         .filter(el => visible(el) && !el.closest('[inert]'))
         .map(el => {
@@ -369,6 +384,7 @@ def toolbar_metrics(page):
           toolbarBeforeReveal: !!(reveal && (toolbar.compareDocumentPosition(reveal) & Node.DOCUMENT_POSITION_FOLLOWING)),
         } : null,
         controls,
+        actions,
       };
     }""")
 
@@ -405,13 +421,17 @@ def wait_toolbar_state(page, collapsed, timeout=1500):
 
 def reset_auto_hide(page):
     ensure_toolbar(page)
+    wait_toolbar_state(page, False)
     viewport = page.viewport_size
     page.mouse.move(4, viewport["height"] // 2)
     page.evaluate("""() => {
+      const b = document.querySelector('#toolbar')?.getBoundingClientRect();
+      if (!b) return;
+      document.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, clientX: b.x + 2, clientY: b.y + b.height / 2 }));
+      document.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, clientX: 4, clientY: innerHeight / 2 }));
       document.querySelector('.session-screen')?.focus({preventScroll: true});
-      const toolbar = document.querySelector('#toolbar');
-      toolbar?.dispatchEvent(new PointerEvent('pointerenter'));
-      toolbar?.dispatchEvent(new PointerEvent('pointerleave'));
     }""")
 
 
@@ -472,6 +492,42 @@ def assert_panel_layout(m, compact):
                 assert abs(b["height"] - 24) <= 0.6, control
         else:
             assert 23.5 <= b["height"] <= 26, control
+
+
+def assert_action_labels(m, labels, visible):
+    actions = m["actions"]
+    assert len(actions) == 2, actions
+    by_label = {action["ariaLabel"]: action for action in actions}
+    assert set(by_label) == set(labels), actions
+    for label in labels:
+        action = by_label[label]
+        assert action["labelText"] == label, action
+        assert action["labelVisible"] is visible, action
+        if visible:
+            assert action["visible"] and action["labelDisplay"] != "none", action
+            label_box, box = action["labelBox"], action["box"]
+            assert label_box and label_box["width"] > 0 and label_box["height"] > 0, action
+            assert label_box["x"] >= box["x"] - 0.5 and label_box["right"] <= box["right"] + 0.5 \
+                and label_box["y"] >= box["y"] - 0.5 and label_box["bottom"] <= box["bottom"] + 0.5, action
+        else:
+            assert action["labelDisplay"] == "none", action
+            label_box = action["labelBox"]
+            assert not label_box or label_box["width"] == 0 or label_box["height"] == 0, action
+
+
+def assert_visible_action_labels(m, labels):
+    assert_action_labels(m, labels, True)
+    for action in m["actions"]:
+        box = action["box"]
+        assert abs(box["height"] - 24) <= 0.6 and box["width"] > 24.5, action
+
+
+def assert_compact_action_controls(m, labels):
+    assert_action_labels(m, labels, False)
+    for action in m["actions"]:
+        assert action["visible"], action
+        box = action["box"]
+        assert abs(box["width"] - 40) <= 0.6 and abs(box["height"] - 40) <= 0.6, action
 
 
 def assert_full_viewport_geometry(m):
@@ -588,6 +644,7 @@ def exercise_ui(browser, url, root, output, revision):
             m = toolbar_metrics(page)
             require(check, m["toolbarTag"] == "NAV" and m["toolbarId"] == "toolbar"
                     and m["toolbarRole"] is None and m["toolbarLabel"] == "Session controls", m)
+            assert_visible_action_labels(m, ["Mute audio playback", "Fullscreen"])
         require(check, page.locator('[role="toolbar"]').count() == 0)
         page.screenshot(path=str(output / "ui-1280x800-en-light-session.png"))
         ensure_toolbar(page)
@@ -597,8 +654,12 @@ def exercise_ui(browser, url, root, output, revision):
         mute.click()
         mute_off = page.locator('.toolbar button[aria-label="Unmute audio playback"]')
         expect(mute_off).to_have_attribute("aria-pressed", "true")
+        if check:
+            assert_visible_action_labels(toolbar_metrics(page), ["Unmute audio playback", "Fullscreen"])
         mute_off.click()
         expect(page.locator('.toolbar button[aria-label="Mute audio playback"]')).to_have_attribute("aria-pressed", "false")
+        if check:
+            assert_visible_action_labels(toolbar_metrics(page), ["Mute audio playback", "Fullscreen"])
         page.locator('.toolbar .toolbar__select:not(.toolbar__select--display)').click()
         expect(page.locator(".el-select__popper:visible")).to_be_visible(timeout=3000)
         page.keyboard.press("Escape")
@@ -622,11 +683,15 @@ def exercise_ui(browser, url, root, output, revision):
         exit_fullscreen = page.locator('.toolbar button[aria-label="Exit fullscreen"]')
         expect(exit_fullscreen).to_be_visible(timeout=3000)
         expect(exit_fullscreen).to_have_attribute("aria-pressed", "true")
+        if check:
+            assert_visible_action_labels(toolbar_metrics(page), ["Mute audio playback", "Exit fullscreen"])
         require(check, icon_markup(exit_fullscreen) != fullscreen_icon and
                 "el-button--primary" in (exit_fullscreen.get_attribute("class") or ""))
         page.screenshot(path=str(output / "ui-1280x800-en-light-toolbar-active.png"))
         exit_fullscreen.click()
         expect(page.locator('.toolbar button[aria-label="Fullscreen"]')).to_be_visible(timeout=3000)
+        if check:
+            assert_visible_action_labels(toolbar_metrics(page), ["Mute audio playback", "Fullscreen"])
         page.locator('.toolbar button[aria-label="Navigate locally"]').click()
         expect(page.locator('.toolbar button[aria-label="Navigate locally"]')).to_have_attribute("aria-pressed", "false")
         page.locator('.toolbar button[aria-label="Unblock remote input"]').click()
@@ -671,6 +736,7 @@ def exercise_ui(browser, url, root, output, revision):
             require(check, m["pinLabel"] == "Закрепить панель управления" and m["pinPressed"] == "false", m)
             require(check, m["revealLabel"] == "Показать панель управления"
                     and m["revealTitle"] == "Показать панель управления", m)
+            assert_action_labels(m, ["Отключить звук", "Полный экран"], False)
         narrow = bottom_geometry(page)
         require(check, narrow["hint"] and narrow["monitor"] and narrow["inside"] and not narrow["overlap"], narrow)
         page.screenshot(path=str(output / "ui-360x740-ru-light-session.png"))
@@ -684,6 +750,9 @@ def exercise_ui(browser, url, root, output, revision):
         ensure_toolbar(page)
         page.locator(".toolbar__more").click()
         expect(page.locator("#toolbar-secondary")).to_be_visible()
+        if check:
+            assert_compact_action_controls(
+                toolbar_metrics(page), ["Отключить звук", "Полный экран"])
         page.screenshot(path=str(output / "ui-360x740-ru-light-more.png"))
         page.locator('#toolbar-secondary button[aria-label="Настройки"]').click()
         drawer = page.locator(".el-drawer").filter(has_text="Настройки сеанса")
@@ -746,6 +815,7 @@ def exercise_ui(browser, url, root, output, revision):
             require(check, m["toolbarLabel"] == "会话控制", m)
             require(check, m["pinLabel"] == "固定控制面板" and m["pinPressed"] == "false", m)
             require(check, m["revealLabel"] == "显示控制面板", m)
+            assert_visible_action_labels(m, ["静音播放", "全屏"])
         page.locator('.toolbar button[aria-label="设置"]').click()
         drawer = page.locator(".el-drawer").filter(has_text="会话设置")
         expect(drawer).to_be_visible(timeout=3000)
@@ -1444,7 +1514,11 @@ def exercise_toolbar_auto_hide(browser, url, root, output):
         expect(pin).to_have_attribute("aria-pressed", "true")
         expect(pin).to_have_attribute("aria-label", "Unpin controls")
         assert page.evaluate("() => localStorage.getItem('web-client-toolbar-pinned')") == "1"
-        expect(page.locator(".session-screen")).to_be_focused()
+        expect(pin).to_be_focused()
+        start = page.evaluate("() => window.uiKeyCalls.length")
+        page.keyboard.press("KeyB")
+        expect(pin).to_be_focused()
+        assert not any(name == "VK_B" for name, _ in keys_since(page, start)), keys_since(page, start)
         page.mouse.move(4, 400)
         page.wait_for_timeout(2800)
         assert not is_collapsed(page)
@@ -1483,13 +1557,52 @@ def exercise_toolbar_auto_hide(browser, url, root, output):
         expect(pin).to_have_attribute("aria-pressed", "false")
         expect(pin).to_have_attribute("aria-label", "Pin controls")
         assert page.evaluate("() => localStorage.getItem('web-client-toolbar-pinned')") == "0"
-        expect(page.locator(".session-screen")).to_be_focused()
+        expect(pin).to_be_focused()
         page.mouse.move(4, 400)
+        focus_screen(page)
         page.wait_for_timeout(1700)
         assert not is_collapsed(page)
         page.wait_for_function(
             "() => document.querySelector('#toolbar').classList.contains('toolbar--collapsed')", timeout=1500)
         wait_toolbar_state(page, True)
+
+        # Keyboard activation: Space and Enter toggle the pin without moving
+        # focus or forwarding keys to the peer.
+        ensure_toolbar(page)
+        wait_toolbar_state(page, False)
+        page.evaluate(SPY_KEYS)
+        assert focus_element(page, ".toolbar__pin")
+        pin = page.locator(".toolbar__pin")
+        start = page.evaluate("() => window.uiKeyCalls.length")
+        page.keyboard.press("Space")
+        expect(pin).to_have_attribute("aria-pressed", "true")
+        expect(pin).to_have_attribute("aria-label", "Unpin controls")
+        assert page.evaluate("() => localStorage.getItem('web-client-toolbar-pinned')") == "1"
+        expect(pin).to_be_focused()
+        page.keyboard.press("KeyB")
+        expect(pin).to_be_focused()
+        assert not any(name == "VK_B" for name, _ in keys_since(page, start)), keys_since(page, start)
+        page.keyboard.press("Enter")
+        expect(pin).to_have_attribute("aria-pressed", "false")
+        expect(pin).to_have_attribute("aria-label", "Pin controls")
+        assert page.evaluate("() => localStorage.getItem('web-client-toolbar-pinned')") == "0"
+        expect(pin).to_be_focused()
+        assert keys_since(page, start) == [], keys_since(page, start)
+
+        # Keyboard activation of a visible-label action updates ARIA and label.
+        mute_selector = '.toolbar button[aria-label="Mute audio playback"]'
+        assert focus_element(page, mute_selector)
+        start = page.evaluate("() => window.uiKeyCalls.length")
+        page.keyboard.press("Enter")
+        unmute = page.locator('.toolbar button[aria-label="Unmute audio playback"]')
+        expect(unmute).to_have_attribute("aria-pressed", "true")
+        expect(unmute).to_be_focused()
+        assert_visible_action_labels(toolbar_metrics(page), ["Unmute audio playback", "Fullscreen"])
+        page.keyboard.press("Space")
+        expect(page.locator(mute_selector)).to_have_attribute("aria-pressed", "false")
+        expect(page.locator(mute_selector)).to_be_focused()
+        assert_visible_action_labels(toolbar_metrics(page), ["Mute audio playback", "Fullscreen"])
+        assert keys_since(page, start) == [], keys_since(page, start)
         assert not errors, errors
         print("PASS toolbar overlay structure, auto-hide, reveal, tab order, pin", flush=True)
     finally:
@@ -1516,6 +1629,23 @@ def exercise_toolbar_blockers(browser, url, root):
         ensure_toolbar(page)
         page.locator(".toolbar .toolbar__select:not(.toolbar__select--display) .el-select__wrapper").hover()
         assert page.evaluate("() => document.querySelector('#toolbar').matches(':hover')")
+        page.wait_for_timeout(2700)
+        assert not is_collapsed(page)
+        page.mouse.move(4, 400)
+        page.wait_for_function(
+            "() => document.querySelector('#toolbar').classList.contains('toolbar--collapsed')", timeout=3500)
+        wait_toolbar_state(page, True)
+
+        # The pass-through padding still belongs to the visual panel for
+        # auto-hide, even though the hit target is the stage underneath.
+        ensure_toolbar(page)
+        panel = toolbar_metrics(page)["toolbar"]
+        padding_x, padding_y = panel["x"] + 2, panel["y"] + panel["height"] / 2
+        hit = page.evaluate("""([x, y]) => { const el = document.elementFromPoint(x, y);
+          return {inScreen: !!el?.closest('.session-screen'), inToolbar: !!el?.closest('.toolbar'),
+            tag: el?.tagName || null}; }""", [padding_x, padding_y])
+        assert hit["inScreen"] and not hit["inToolbar"], hit
+        page.mouse.move(padding_x, padding_y)
         page.wait_for_timeout(2700)
         assert not is_collapsed(page)
         page.mouse.move(4, 400)
@@ -1612,7 +1742,7 @@ def exercise_toolbar_widths(browser, url, root, output):
     try:
         page.evaluate(SPY_KEYS)
         for width, height in [(360, 740), (640, 400), (720, 700), (721, 700), (768, 700),
-                              (900, 700), (1280, 800), (1920, 1080), (3440, 1440)]:
+                              (900, 700), (1101, 800), (1280, 800), (1920, 1080), (3440, 1440)]:
             page.set_viewport_size({"width": width, "height": height})
             page.wait_for_timeout(180)
             ensure_toolbar(page)
@@ -1627,6 +1757,12 @@ def exercise_toolbar_widths(browser, url, root, output):
                 (width, m["toolbarStyle"]["flexWrap"])
             assert_panel_layout(m, compact=compact)
             assert_full_viewport_geometry(m)
+            if width >= 1101:
+                assert m["toolbar"]["height"] <= 40.5, (width, m["toolbar"])
+            if compact:
+                assert_action_labels(m, ["Mute audio playback", "Fullscreen"], False)
+            elif not more_layout:
+                assert_visible_action_labels(m, ["Mute audio playback", "Fullscreen"])
             if more_layout:
                 assert m["moreExpanded"] == "false" and m["moreControls"] == "toolbar-secondary", m
                 page.locator(".toolbar__more").click()
@@ -1635,6 +1771,10 @@ def exercise_toolbar_widths(browser, url, root, output):
                 assert m_open["moreExpanded"] == "true" and m_open["secondaryVisible"], m_open
                 assert_panel_layout(m_open, compact=compact)
                 assert_full_viewport_geometry(m_open)
+                if compact:
+                    assert_compact_action_controls(m_open, ["Mute audio playback", "Fullscreen"])
+                else:
+                    assert_visible_action_labels(m_open, ["Mute audio playback", "Fullscreen"])
                 labels = {c["label"] for c in m_open["controls"]}
                 assert {"Pin controls", "More actions", "Reconnect", "Fullscreen",
                         "Settings", "Mute audio playback"} <= labels, labels
@@ -1689,6 +1829,47 @@ def exercise_toolbar_widths(browser, url, root, output):
                     wait_toolbar_state(page, False)
                     page.mouse.move(4, height // 2)
                     page.screenshot(path=str(output / "ui-360x740-en-light-toolbar-expanded.png"))
+                    # Keyboard operation opens the overflow, reaches Settings,
+                    # and follows drawer/menu/panel Escape priority.
+                    assert focus_element(page, ".toolbar__more")
+                    page.keyboard.press("Enter")
+                    expect(page.locator("#toolbar-secondary")).to_be_visible(timeout=2000)
+                    expect(page.locator(".toolbar__more")).to_have_attribute("aria-expanded", "true")
+                    page.keyboard.press("Tab")
+                    focused = active_focus(page)
+                    assert focused["inToolbar"] and focused["label"] == "Reconnect", focused
+                    for _ in range(8):
+                        focused = active_focus(page)
+                        if focused["inToolbar"] and focused["label"] == "Settings":
+                            break
+                        page.keyboard.press("Tab")
+                    else:
+                        raise AssertionError(f"Settings not reachable by Tab: {active_focus(page)}")
+                    start = page.evaluate("() => window.uiKeyCalls.length")
+                    page.keyboard.press("Enter")
+                    drawer = page.locator(".el-drawer").filter(has_text="Session settings")
+                    expect(drawer).to_be_visible(timeout=3000)
+                    page.wait_for_timeout(350)
+                    assert not is_collapsed(page)
+                    page.keyboard.press("Escape")
+                    expect(drawer).to_be_hidden(timeout=3000)
+                    assert not is_collapsed(page) and page.locator("#toolbar-secondary").is_visible()
+                    assert page.locator(".toolbar__more").get_attribute("aria-expanded") == "true"
+                    assert not escape_forwarded_since(page, start)
+                    page.keyboard.press("Escape")
+                    expect(page.locator("#toolbar-secondary")).to_be_hidden(timeout=2000)
+                    assert page.locator(".toolbar__more").get_attribute("aria-expanded") == "false"
+                    expect(page.locator(".toolbar__more")).to_be_focused()
+                    assert not is_collapsed(page)
+                    assert not escape_forwarded_since(page, start)
+                    page.keyboard.press("Escape")
+                    page.wait_for_function(
+                        "() => document.querySelector('#toolbar').classList.contains('toolbar--collapsed')",
+                        timeout=1500)
+                    wait_toolbar_state(page, True)
+                    expect(page.locator(".session-screen")).to_be_focused()
+                    assert not escape_forwarded_since(page, start)
+                    assert keys_since(page, start) == [], keys_since(page, start)
                     assert not errors, errors
                     continue
                 page.locator(".toolbar__more").click()
@@ -1703,6 +1884,29 @@ def exercise_toolbar_widths(browser, url, root, output):
                     assert not is_collapsed(page), width
                 if width == 768:
                     page.screenshot(path=str(output / "ui-768x700-en-light-toolbar.png"))
+
+        # Leaving the narrow layout closes the overflow menu and resumes auto-hide.
+        page.set_viewport_size({"width": 360, "height": 740})
+        page.wait_for_timeout(180)
+        ensure_toolbar(page)
+        wait_toolbar_state(page, False)
+        reset_auto_hide(page)
+        page.locator(".toolbar__more").click()
+        expect(page.locator("#toolbar-secondary")).to_be_visible(timeout=2000)
+        m_open = toolbar_metrics(page)
+        assert m_open["moreExpanded"] == "true" and m_open["secondaryVisible"], m_open
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.wait_for_function(
+            "() => document.querySelector('.toolbar__more')?.getAttribute('aria-expanded') === 'false'",
+            timeout=1500)
+        m_resized = toolbar_metrics(page)
+        assert not m_resized["moreVisible"] and m_resized["secondaryVisible"], m_resized
+        assert not m_resized["collapsed"], m_resized
+        page.mouse.move(4, 400)
+        focus_screen(page)
+        page.wait_for_function(
+            "() => document.querySelector('#toolbar').classList.contains('toolbar--collapsed')", timeout=3500)
+        wait_toolbar_state(page, True)
         assert not errors, errors
         print("PASS toolbar width/geometry matrix", flush=True)
     finally:
@@ -1726,6 +1930,7 @@ def exercise_toolbar_coarse_pointer(browser, url, root):
             labels = {c["label"] for c in m["controls"]}
             assert {"Pin controls", "Reconnect", "Fullscreen", "Settings",
                     "Mute audio playback"} <= labels, labels
+            assert_compact_action_controls(m, ["Mute audio playback", "Fullscreen"])
         assert not errors, errors
         if coarse:
             print("PASS toolbar coarse pointer targets", flush=True)

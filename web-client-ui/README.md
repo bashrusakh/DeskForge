@@ -53,25 +53,31 @@ poppers/drawers remain interactive.
 
 The overlay uses a dark translucent glass pill with light ink and restyled
 Element Plus controls in light and dark application themes. Desktop controls
-are compact (24 px). On coarse pointers and viewports up to 720 px, toolbar
-buttons use 40 × 40 px touch targets with compact spacing and keep icon-only
-labels hidden. At 767 px and below, a More button toggles the secondary
-controls inside the panel at full width; between 768 px and 1100 px the
-controls wrap as needed; at 1101 px and wider they stay in one row. The reveal
-button at top center has a hit target of at least 24 px on fine pointers and
-40 px on touch/compact viewports, and its visual bar stays clear of the top
-edge.
+are compact (24 px). Mute audio and Fullscreen/Exit fullscreen display
+localized inline labels on fine-pointer viewports above 720 px; other controls
+remain icon-only with tooltips and `aria-label`s. On coarse pointers and
+viewports up to 720 px, toolbar buttons use 40 × 40 px touch targets with
+compact spacing and hide those labels, leaving icon-only buttons. At 767 px and
+below, a More button toggles the secondary controls inside the panel at full
+width; leaving that narrow layout closes an open overflow menu and resumes
+auto-hide. Between 768 px and 1100 px the controls wrap as needed; at 1101 px
+and wider they stay in one row. The reveal button at top center has a hit
+target of at least 24 px on fine pointers and 40 px on touch/compact viewports,
+and its visual bar stays clear of the top edge.
 
 The panel starts expanded; pinning is off by default. A pin toggle
 (`.toolbar__pin`, `aria-pressed`) keeps the panel open and hides the reveal
 button; pin state is stored in `localStorage` under
-`web-client-toolbar-pinned` as `'1'` (pinned) or `'0'` (unpinned). When
-unpinned, the panel auto-hides after 2400 ms once capture is ready, focus and
-pointer are outside the panel, no drawer or overflow menu is open, and no
-Element Plus popper, overlay or dialog is visible. Interaction with the panel,
-drawers or dropdowns pauses/resets the timer; leaving or closing them starts it
-again. Stage pointer presses outside panel controls, Escape from the panel, or
-the auto-hide timer collapse the panel.
+`web-client-toolbar-pinned` as `'1'` (pinned) or `'0'` (unpinned). Toggling the
+pin keeps focus on the pin control and does not focus the remote stage or arm
+keyboard capture. When unpinned, the panel auto-hides after 2400 ms once
+capture is ready, focus and pointer are outside the panel, no drawer or
+overflow menu is open, and no Element Plus popper, overlay or dialog is
+visible. The pointer blocker covers the panel's full visual bounds, including
+its pass-through padding and gaps. Interaction with the panel, drawers or
+dropdowns pauses/resets the timer; leaving or closing them starts it again.
+Stage pointer presses outside panel controls, Escape from the panel, or the
+auto-hide timer collapse the panel.
 
 Collapsed state adds `toolbar--collapsed` to the labeled `<nav id="toolbar">`,
 sets `inert` and `aria-hidden="true"`, removes pointer events from the whole
@@ -79,15 +85,18 @@ panel subtree, and fades to `opacity: 0; visibility: hidden` while leaving the
 remote canvas clickable at the top edge. Only the reveal button remains. A
 pointer click on the reveal button expands the panel and restores focus to the
 remote session screen; keyboard activation expands it and focuses the first
-control in the panel. The panel controls precede the session screen in the DOM
-so Tab moves from the last panel control to the session screen. While the
-session screen has keyboard capture, Tab and Shift+Tab are forwarded to the
-remote peer (`preventDefault` is called) rather than moving local focus;
-Escape forwards to the peer and releases capture, removing the screen from tab
-order until clicked again. When capture is released, an uncaptured focused
-screen returns via Shift+Tab to the last toolbar control when expanded or the
-reveal button when collapsed. Drawers and overlay surfaces keep pointer
-interaction while the canvas remains full-viewport.
+control in the panel. Escape from the expanded panel collapses it and moves
+focus to the stage without forwarding the key; while pinned, Escape returns
+focus to the stage and keeps the panel open. The panel controls precede the
+session screen in the DOM so Tab moves from the last panel control to the
+session screen. While the session screen has keyboard capture, Tab and
+Shift+Tab are forwarded to the remote peer (`preventDefault` is called) rather
+than moving local focus; Escape forwards to the peer and releases capture,
+removing the screen from tab order until clicked again. When capture is
+released, an uncaptured focused screen returns via Shift+Tab to the last
+toolbar control when expanded or the reveal button when collapsed. Drawers and
+overlay surfaces keep pointer interaction while the canvas remains
+full-viewport.
 
 ## Transport selection
 
@@ -353,11 +362,17 @@ original language.
 
 - The session toolbar is a labeled `<nav id="toolbar" aria-label="Session controls">`
   landmark with individual tab stops rather than a composite `toolbar` keyboard
-  model. Toggle buttons (including the pin) expose `aria-pressed`, the More
-  button exposes `aria-expanded`/`aria-controls="toolbar-secondary"` and returns
-  focus when closed, and the reveal button is labeled with
-  `aria-controls="toolbar"` and `aria-expanded="false"` while the panel is
-  collapsed.
+  model. Enter and Space activate the focused control directly; tooltip trigger
+  keys are disabled so tooltips do not intercept activation. Toggle buttons
+  (including the pin) expose `aria-pressed`, the More button exposes
+  `aria-expanded`/`aria-controls="toolbar-secondary"` and returns focus when
+  closed, and the reveal button is labeled with `aria-controls="toolbar"` and
+  `aria-expanded="false"` while the panel is collapsed. The Mute audio and
+  Fullscreen/Exit fullscreen buttons show a visible label matching their
+  `aria-label` on fine-pointer viewports above 720 px; coarse pointers and
+  viewports up to 720 px hide the label and keep the `aria-label` and tooltip.
+  Toggling the pin leaves focus on the pin control, so keys are not forwarded
+  to the peer until the stage is focused again.
 - The collapsed panel is `inert` and `aria-hidden="true"` with all pointer
   interaction disabled; focus moves to `.session-screen` if it was inside the
   panel when the panel hides. A pointer click on the reveal button restores
@@ -372,8 +387,10 @@ original language.
   collapsed toolbar.
 - Auto-hide pauses while focus or the pointer is inside the panel, a drawer or
   overflow menu is open, or a popper/overlay/dialog is visible; it resumes when
-  those blockers clear. Pin state persists via
-  `localStorage['web-client-toolbar-pinned']` (`'1'`/`'0'`).
+  those blockers clear. The pointer blocker covers the panel's full visual
+  bounds, including pass-through padding and gaps, and leaving the ≤767 px
+  layout clears an open overflow menu and resumes auto-hide. Pin state persists
+  via `localStorage['web-client-toolbar-pinned']` (`'1'`/`'0'`).
 - Dialogs/drawers trap focus; overlay keystrokes never reach the remote. Escape
   priority: leave browser fullscreen to the browser; let the topmost
   drawer/dialog/overlay handle Escape; let an open select/Element Plus popper

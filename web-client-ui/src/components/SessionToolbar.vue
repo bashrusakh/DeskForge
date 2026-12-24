@@ -32,6 +32,7 @@ const PIN_STORAGE_KEY = 'web-client-toolbar-pinned'
 const AUTO_HIDE_MS = 2400
 const POPPER_SELECTOR = '.el-popper, .el-select__popper'
 const OVERLAY_SELECTOR = '.el-overlay, .el-dialog, .el-drawer, [role="dialog"]'
+const EMPTY_TRIGGER_KEYS: string[] = []
 
 const props = defineProps<{ container?: HTMLElement; panMode?: boolean }>()
 const emit = defineEmits<{ 'toggle-pan': [] }>()
@@ -58,11 +59,15 @@ const chatAriaLabel = computed(() =>
     : t('Chat')
 )
 const pinLabel = computed(() => (pinned.value ? t('UnpinControls') : t('PinControls')))
+const fullscreenLabel = computed(() => (fullscreen.value ? t('ExitFullscreen') : t('Fullscreen')))
+const muteLabel = computed(() => (store.audioMuted ? t('UnmuteAudio') : t('MuteAudio')))
 
 let hideTimer: ReturnType<typeof setTimeout> | undefined
 let visibilityRetryTimer: ReturnType<typeof setTimeout> | undefined
 let pointerOverToolbar = false
+let pointerPosition: { x: number; y: number } | null = null
 let focusInsideToolbar = false
+let narrowQuery: MediaQueryList | undefined
 
 function displayLabel(display: { name?: string; width: number; height: number }, index: number): string {
   return `${display.name || t('DisplayNumber', { index: index + 1 })} · ${display.width}×${display.height}`
@@ -103,18 +108,6 @@ function focusFirstControl(): void {
   toolbarEl.value?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
 }
 
-function restoreStageFocus(expected?: Element | null): void {
-  const active = document.activeElement
-  if (
-    !active ||
-    active === document.body ||
-    active === document.documentElement ||
-    (expected instanceof HTMLElement && (active === expected || expected.contains(active)))
-  ) {
-    focusScreen()
-  }
-}
-
 function isVisibleElement(el: Element): boolean {
   if (!(el instanceof HTMLElement) || !el.isConnected) return false
   const style = getComputedStyle(el)
@@ -147,6 +140,38 @@ function hasOpenEscapePopper(): boolean {
 function focusIsInToolbar(): boolean {
   const active = document.activeElement
   return focusInsideToolbar || (active instanceof Node && !!toolbarEl.value?.contains(active))
+}
+
+function pointInsideToolbar(x: number, y: number): boolean {
+  const rect = toolbarEl.value?.getBoundingClientRect()
+  if (!rect || rect.width === 0 || rect.height === 0) return false
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+}
+
+function pointerInsideToolbarRect(): boolean {
+  return (
+    !!pointerPosition &&
+    !collapsed.value &&
+    pointInsideToolbar(pointerPosition.x, pointerPosition.y)
+  )
+}
+
+function syncPointerOverToolbarState(): boolean {
+  const over = pointerInsideToolbarRect()
+  if (over === pointerOverToolbar) return false
+  pointerOverToolbar = over
+  return true
+}
+
+function refreshPointerOverToolbar(): void {
+  if (!syncPointerOverToolbarState()) return
+  if (pointerOverToolbar) clearHideTimer()
+  else scheduleAutoHide()
+}
+
+function trackPointer(event: PointerEvent): void {
+  pointerPosition = { x: event.clientX, y: event.clientY }
+  refreshPointerOverToolbar()
 }
 
 function pointerIsOverToolbar(): boolean {
@@ -183,18 +208,21 @@ function clearHideTimer(): void {
 
 function scheduleAutoHide(): void {
   clearHideTimer()
+  syncPointerOverToolbarState()
   if (persistentAutoHideBlocker()) return
   if (hasOpenPopper() || hasOpenOverlay()) {
     // Wait for a closing popper/overlay transition without starting the
     // auto-hide countdown while it is still visible.
     visibilityRetryTimer = setTimeout(() => {
       visibilityRetryTimer = undefined
+      syncPointerOverToolbarState()
       if (!persistentAutoHideBlocker()) scheduleAutoHide()
     }, 50)
     return
   }
   hideTimer = setTimeout(() => {
     hideTimer = undefined
+    syncPointerOverToolbarState()
     if (autoHideBlocked()) {
       if (!persistentAutoHideBlocker()) scheduleAutoHide()
       return
@@ -203,14 +231,21 @@ function scheduleAutoHide(): void {
   }, AUTO_HIDE_MS)
 }
 
-function onToolbarPointerEnter(): void {
-  pointerOverToolbar = true
-  clearHideTimer()
+function onToolbarPointerEnter(event: PointerEvent): void {
+  trackPointer(event)
 }
 
-function onToolbarPointerLeave(): void {
-  pointerOverToolbar = false
-  scheduleAutoHide()
+function onToolbarPointerLeave(event: PointerEvent): void {
+  trackPointer(event)
+}
+
+function onDocumentPointerMove(event: PointerEvent): void {
+  trackPointer(event)
+}
+
+function onDocumentPointerLeave(): void {
+  pointerPosition = null
+  refreshPointerOverToolbar()
 }
 
 function onToolbarFocusIn(): void {
@@ -231,6 +266,7 @@ function collapsePanel(): void {
   const active = document.activeElement
   const hadFocusInside = active instanceof Node && !!toolbarEl.value?.contains(active)
   collapsed.value = true
+  syncPointerOverToolbarState()
   overflowOpen.value = false
   if (hadFocusInside) focusScreen()
 }
@@ -246,10 +282,9 @@ async function onRevealClick(event: MouseEvent): Promise<void> {
   scheduleAutoHide()
 }
 
-function togglePin(event: MouseEvent): void {
+function togglePin(): void {
   pinned.value = !pinned.value
   writeLocalStorage(PIN_STORAGE_KEY, pinned.value ? '1' : '0')
-  restoreStageFocus(event.currentTarget as Element | null)
 }
 
 function toggleOverflow(): void {
@@ -261,6 +296,7 @@ function toggleOverflow(): void {
 }
 
 function onDocumentPointerDown(event: PointerEvent): void {
+  trackPointer(event)
   const target = event.target
   const inToolbar = target instanceof Node && !!toolbarEl.value?.contains(target)
   if (overflowOpen.value && !inToolbar) {
@@ -332,10 +368,18 @@ watch([pinned, chatOpen, settingsOpen, overflowOpen], ([isPinned, chat, settings
   else scheduleAutoHide()
 })
 
+function onNarrowQueryChange(event: MediaQueryListEvent): void {
+  if (!event.matches) overflowOpen.value = false
+}
+
 onMounted(() => {
   document.addEventListener('fullscreenchange', onFullscreenChange)
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  document.addEventListener('pointermove', onDocumentPointerMove, { passive: true })
   document.addEventListener('keydown', onDocumentKeyDown, true)
+  document.documentElement.addEventListener('pointerleave', onDocumentPointerLeave)
+  narrowQuery = window.matchMedia('(max-width: 767px)')
+  narrowQuery.addEventListener('change', onNarrowQueryChange)
   if (store.captureReady) scheduleAutoHide()
 })
 
@@ -343,7 +387,11 @@ onBeforeUnmount(() => {
   clearHideTimer()
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  document.removeEventListener('pointermove', onDocumentPointerMove)
   document.removeEventListener('keydown', onDocumentKeyDown, true)
+  document.documentElement.removeEventListener('pointerleave', onDocumentPointerLeave)
+  narrowQuery?.removeEventListener('change', onNarrowQueryChange)
+  narrowQuery = undefined
 })
 </script>
 
@@ -365,7 +413,12 @@ onBeforeUnmount(() => {
       @focusout="onToolbarFocusOut"
     >
       <div class="toolbar__group toolbar__group--primary">
-        <el-tooltip :teleported="false" :content="pinLabel" placement="bottom">
+        <el-tooltip
+          :teleported="false"
+          :trigger-keys="EMPTY_TRIGGER_KEYS"
+          :content="pinLabel"
+          placement="bottom"
+        >
           <el-button
             class="toolbar__pin"
             size="small"
@@ -389,7 +442,12 @@ onBeforeUnmount(() => {
             </svg>
           </el-button>
         </el-tooltip>
-        <el-tooltip :teleported="false" :content="t('Disconnect')" placement="bottom">
+        <el-tooltip
+          :teleported="false"
+          :trigger-keys="EMPTY_TRIGGER_KEYS"
+          :content="t('Disconnect')"
+          placement="bottom"
+        >
           <el-button
             size="small"
             type="danger"
@@ -401,7 +459,12 @@ onBeforeUnmount(() => {
         </el-tooltip>
         <PermissionBadges />
         <span class="toolbar__chat-wrap">
-          <el-tooltip :teleported="false" :content="t('Chat')" placement="bottom">
+          <el-tooltip
+            :teleported="false"
+            :trigger-keys="EMPTY_TRIGGER_KEYS"
+            :content="t('Chat')"
+            placement="bottom"
+          >
             <el-button
               size="small"
               circle
@@ -412,7 +475,13 @@ onBeforeUnmount(() => {
           </el-tooltip>
           <span v-if="store.chatUnread" class="toolbar__badge" aria-hidden="true">{{ unreadLabel }}</span>
         </span>
-        <el-tooltip v-if="store.displayMode === 'actual'" :teleported="false" :content="t('PanViewport')" placement="bottom">
+        <el-tooltip
+          v-if="store.displayMode === 'actual'"
+          :teleported="false"
+          :trigger-keys="EMPTY_TRIGGER_KEYS"
+          :content="t('PanViewport')"
+          placement="bottom"
+        >
           <el-button size="small" circle :icon="panMode ? Rank : Position"
             :type="panMode ? 'primary' : undefined" :aria-pressed="!!panMode"
             :aria-label="t('PanViewport')" @click="emit('toggle-pan')" />
@@ -423,7 +492,12 @@ onBeforeUnmount(() => {
 
       <!-- ElTooltip manages aria-expanded/aria-controls on its direct trigger,
            so wrap the More button to keep the button's own ARIA attributes. -->
-      <el-tooltip :teleported="false" :content="t('MoreActions')" placement="bottom">
+      <el-tooltip
+        :teleported="false"
+        :trigger-keys="EMPTY_TRIGGER_KEYS"
+        :content="t('MoreActions')"
+        placement="bottom"
+      >
         <span class="toolbar__more-wrap">
           <el-button
             ref="moreButton"
@@ -446,7 +520,12 @@ onBeforeUnmount(() => {
         role="group"
         :aria-label="t('MoreActions')"
       >
-        <el-tooltip :teleported="false" :content="t('Reconnect')" placement="bottom">
+        <el-tooltip
+          :teleported="false"
+          :trigger-keys="EMPTY_TRIGGER_KEYS"
+          :content="t('Reconnect')"
+          placement="bottom"
+        >
           <el-button
             size="small"
             circle
@@ -455,7 +534,12 @@ onBeforeUnmount(() => {
             @click="actions.reconnect()"
           />
         </el-tooltip>
-        <el-tooltip :teleported="false" :content="t('RefreshScreen')" placement="bottom">
+        <el-tooltip
+          :teleported="false"
+          :trigger-keys="EMPTY_TRIGGER_KEYS"
+          :content="t('RefreshScreen')"
+          placement="bottom"
+        >
           <el-button
             size="small"
             circle
@@ -466,18 +550,21 @@ onBeforeUnmount(() => {
         </el-tooltip>
         <el-tooltip
           :teleported="false"
-          :content="fullscreen ? t('ExitFullscreen') : t('Fullscreen')"
+          :trigger-keys="EMPTY_TRIGGER_KEYS"
+          :content="fullscreenLabel"
           placement="bottom"
         >
           <el-button
+            class="toolbar__action"
             size="small"
-            circle
             :type="fullscreen ? 'primary' : undefined"
             :icon="fullscreen ? FullScreen : Monitor"
-            :aria-label="fullscreen ? t('ExitFullscreen') : t('Fullscreen')"
+            :aria-label="fullscreenLabel"
             :aria-pressed="fullscreen"
             @click="toggleFullscreen"
-          />
+          >
+            <span class="toolbar__label">{{ fullscreenLabel }}</span>
+          </el-button>
         </el-tooltip>
         <el-select
           v-if="displays.length"
@@ -509,7 +596,12 @@ onBeforeUnmount(() => {
           <el-option :label="t('QualitySmooth')" value="smooth" />
           <el-option :label="t('QualityBest')" value="best" />
         </el-select>
-        <el-tooltip :teleported="false" :content="t('Settings')" placement="bottom">
+        <el-tooltip
+          :teleported="false"
+          :trigger-keys="EMPTY_TRIGGER_KEYS"
+          :content="t('Settings')"
+          placement="bottom"
+        >
           <el-button
             size="small"
             circle
@@ -518,7 +610,12 @@ onBeforeUnmount(() => {
             @click="settingsOpen = true"
           />
         </el-tooltip>
-        <el-tooltip :teleported="false" :content="t('LockRemoteScreen')" placement="bottom">
+        <el-tooltip
+          :teleported="false"
+          :trigger-keys="EMPTY_TRIGGER_KEYS"
+          :content="t('LockRemoteScreen')"
+          placement="bottom"
+        >
           <el-button
             size="small"
             circle
@@ -527,13 +624,19 @@ onBeforeUnmount(() => {
             @click="actions.lockScreen()"
           />
         </el-tooltip>
-        <el-tooltip :teleported="false" :content="t('CtrlAltDelHint')" placement="bottom">
+        <el-tooltip
+          :teleported="false"
+          :trigger-keys="EMPTY_TRIGGER_KEYS"
+          :content="t('CtrlAltDelHint')"
+          placement="bottom"
+        >
           <el-button size="small" :aria-label="t('CtrlAltDel')" @click="actions.ctrlAltDel()">
             Ctrl+Alt+Del
           </el-button>
         </el-tooltip>
         <el-tooltip
           :teleported="false"
+          :trigger-keys="EMPTY_TRIGGER_KEYS"
           :content="store.inputBlocked ? t('UnblockRemoteInput') : t('BlockRemoteInput')"
           placement="bottom"
         >
@@ -549,18 +652,21 @@ onBeforeUnmount(() => {
         </el-tooltip>
         <el-tooltip
           :teleported="false"
-          :content="store.audioMuted ? t('UnmuteAudio') : t('MuteAudio')"
+          :trigger-keys="EMPTY_TRIGGER_KEYS"
+          :content="muteLabel"
           placement="bottom"
         >
           <el-button
+            class="toolbar__action"
             size="small"
-            circle
             :type="store.audioMuted ? 'warning' : undefined"
             :icon="store.audioMuted ? Mute : Headset"
-            :aria-label="store.audioMuted ? t('UnmuteAudio') : t('MuteAudio')"
+            :aria-label="muteLabel"
             :aria-pressed="store.audioMuted"
             @click="actions.toggleMute()"
-          />
+          >
+            <span class="toolbar__label">{{ muteLabel }}</span>
+          </el-button>
         </el-tooltip>
       </div>
     </nav>
@@ -689,6 +795,18 @@ onBeforeUnmount(() => {
 .toolbar :deep(.el-button.is-circle) {
   width: 24px;
   padding: 0;
+}
+
+.toolbar :deep(.el-button.toolbar__action) {
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.toolbar__label {
+  display: inline-block;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .toolbar :deep(.el-button:focus-visible) {
@@ -998,6 +1116,15 @@ onBeforeUnmount(() => {
   .toolbar :deep(.el-button.is-circle) {
     width: 40px;
     padding: 0;
+  }
+
+  .toolbar :deep(.el-button.toolbar__action) {
+    width: 40px;
+    padding: 0;
+  }
+
+  .toolbar__label {
+    display: none;
   }
 
   .toolbar :deep(.el-select__wrapper) {
