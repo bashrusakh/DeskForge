@@ -467,6 +467,10 @@ func (a *Ab) Peers(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
 		return
 	}
+	if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(al.AddressBooks); err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
 	peers := make([]*api.AddressBookPeerPayload, 0, len(al.AddressBooks))
 	for _, ab := range al.AddressBooks {
 		peer, err := api.NewAddressBookPeerPayload(ab, cid == 0)

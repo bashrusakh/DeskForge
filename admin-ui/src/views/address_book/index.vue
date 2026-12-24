@@ -54,7 +54,8 @@
           </div>
         </template>
         <template #status="{ row }">
-          <peer-presence :status="presence(row)"/>
+          <el-tag v-if="row.deleted" type="warning">{{ T('AddressBookDeviceDeleted') }}</el-tag>
+          <peer-presence v-else :status="presence(row)"/>
         </template>
         <template #owner="{ row }">
           <div class="data-table__cell-inline">
@@ -69,8 +70,8 @@
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
-            { id: 'connectByClient', label: T('RowConnect'), run: () => connectByClient(row.id) },
-            { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
+            { id: 'connectByClient', label: T('RowConnect'), disabled: row.deleted, run: () => connectByClient(row.id) },
+            { id: 'toWebClientLink', label: T('RowWebClient'), disabled: row.deleted, run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
             { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
           ]" />
         </template>

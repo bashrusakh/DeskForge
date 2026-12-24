@@ -43,6 +43,9 @@ type AddressBook struct {
 	SameServer       bool                   `json:"sameServer" gorm:"default:0;not null;"`
 	CollectionId     uint                   `json:"collection_id" gorm:"default:0;not null;index;uniqueIndex:idx_address_books_user_id_collection_id_id,priority:2"`
 	Collection       *AddressBookCollection `json:"collection,omitempty"`
+	// Deleted is computed per response from the peer projection: true when the
+	// device's registration is gone and no matched row exists. Never persisted.
+	Deleted bool `json:"deleted,omitempty" gorm:"-"`
 	TimeModel
 }
 
@@ -67,6 +70,7 @@ type AddressBookSafe struct {
 	RdpPort          string                 `json:"rdpPort"`
 	RdpUsername      string                 `json:"rdpUsername"`
 	Online           bool                   `json:"online"`
+	Deleted          bool                   `json:"deleted,omitempty"`
 	LoginName        string                 `json:"loginName"`
 	SameServer       bool                   `json:"sameServer"`
 	CollectionId     uint                   `json:"collection_id"`
@@ -97,6 +101,7 @@ func (a *AddressBook) Safe() *AddressBookSafe {
 		RdpPort:          a.RdpPort,
 		RdpUsername:      a.RdpUsername,
 		Online:           a.Online,
+		Deleted:          a.Deleted,
 		LoginName:        a.LoginName,
 		SameServer:       a.SameServer,
 		CollectionId:     a.CollectionId,

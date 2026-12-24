@@ -4264,5 +4264,8 @@
   },
   "BackupRestoreDocs": {
     "One": "部署指南：更新与备份"
+  },
+  "AddressBookDeviceDeleted": {
+    "One": "已删除"
   }
 }

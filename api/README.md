@@ -212,6 +212,12 @@ when the peer id has exactly one matched registration and that registration is
 online at the current snapshot. The field is a boolean, so unknown and offline
 are both `false`; the stored address-book value is not used.
 
+Admin and My address-book lists and `POST /api/ab/peers` rows carry
+`deleted: true` only when the device id has a registration-gone peer record
+and no matched registration; entries without a peer record stay live and the
+field is omitted when false. `POST /api/ab/peers` omits `hash` and `password`
+for deleted rows.
+
 ## Web-share credential contract
 
 New links from the admin UI submit `credential_format: "password"` to

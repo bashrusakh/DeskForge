@@ -4304,5 +4304,8 @@
   },
   "BackupRestoreDocs": {
     "One": "Руководство по развёртыванию: обновления и резервные копии"
+  },
+  "AddressBookDeviceDeleted": {
+    "One": "Удалено"
   }
 }

@@ -38,6 +38,11 @@ func NewAddressBookPeerPayload(ab *model.AddressBook, personal bool) (*AddressBo
 		SameServerWire:       ab.SameServer,
 		ForceAlwaysRelayWire: strconv.FormatBool(ab.ForceAlwaysRelay),
 	}
+	// Deleted entries keep only the marker; never decrypt or expose their
+	// stored credentials, even when the stored ciphertext is unusable.
+	if ab.Deleted {
+		return p, nil
+	}
 	var err error
 	if personal {
 		p.Hash, err = utils.DecryptSecret(ab.Hash)

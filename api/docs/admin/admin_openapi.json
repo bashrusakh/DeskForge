@@ -1450,6 +1450,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "deleted": {
+            "type": "boolean"
+          },
           "forceAlwaysRelay": {
             "type": "boolean"
           },
