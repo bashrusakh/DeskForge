@@ -264,6 +264,8 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 	}
 	pl := int64(len(f.PeerIds))
 	peers, err := service.AllService.PeerService.ListChecked(1, uint(pl), func(tx *gorm.DB) {
+		tx.Scopes(model.PeerCatalogScope())
+		tx.Where("assignment_state = ?", model.PeerAssignmentStateVerified)
 		tx.Where("row_id in ?", f.PeerIds)
 		tx.Where("user_id = ?", u.Id)
 	})
