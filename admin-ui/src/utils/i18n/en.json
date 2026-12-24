@@ -4130,7 +4130,7 @@
     "One": "Uploads and server data volumes"
   },
   "BackupContentsArtifacts": {
-    "One": "Custom client build artifacts"
+    "One": "Custom client build artifacts from the configured local artifact root (an S3 bucket is not included)"
   },
   "BackupContentsDeployment": {
     "One": "Deployment files: .env and Compose files, when mounted"

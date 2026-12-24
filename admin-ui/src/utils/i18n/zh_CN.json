@@ -4116,7 +4116,7 @@
     "One": "上传文件和服务器数据卷"
   },
   "BackupContentsArtifacts": {
-    "One": "自定义客户端构建产物"
+    "One": "来自已配置本地构建产物根目录的自定义客户端构建产物（不包含 S3 存储桶）"
   },
   "BackupContentsDeployment": {
     "One": "部署文件：.env 和 Compose 文件（如果已挂载）"

@@ -207,8 +207,8 @@ replace the full runtime matrix or general CRUD tests on external engines.
   (`sslmode=require/verify-*`, `mysql.tls=true`), replication, failover,
   concurrency and load/performance. CI covers external database logical
   dump/restore on MySQL 8.4 and PostgreSQL 16; full server archive export,
-  offline `apimain restore` on external engines, S3 artifact storage and custom
-  local artifact roots remain untested.
+  offline `apimain restore` on external engines and S3 artifact storage remain
+  untested; custom local artifact roots are covered by the Go service tests.
 - SQLite with multiple API processes or a network filesystem.
 - The Rust hbbs SQLite database (`db_v2.sqlite3`) was not exercised here.
 

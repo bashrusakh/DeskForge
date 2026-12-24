@@ -103,6 +103,8 @@ storage:
   # An explicit value always wins; invalid values stop API startup.
   type: ""
   local:
+    # The server backup archive covers this path (including a custom value).
+    # With S3 it is scratch/staging only and is excluded from the archive.
     root: "/rdgen-data"
   s3:
     # S3-compatible endpoint (MinIO, Ceph, AWS). The scheme is optional:

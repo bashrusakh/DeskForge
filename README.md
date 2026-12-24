@@ -128,7 +128,7 @@ To update either deployment on a standard Compose setup, use the explicit upgrad
 ## 🔄 Updating an existing installation
 
 > [!IMPORTANT]
-> Before updating, back up your Compose configuration, `.env`, native server keypair, application data, uploads, build artifacts and any external database. Keep your original JWT and secret-encryption keys. The server backup archive covers local `/rdgen-data` only; if artifact storage uses S3 or a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT`, back up that store and its client update payloads separately (see [artifact storage](docs/DEPLOYMENT.md#artifact-storage)).
+> Before updating, back up your Compose configuration, `.env`, native server keypair, application data, uploads, build artifacts and any external database. Keep your original JWT and secret-encryption keys. The server backup archive includes the configured local artifact root (`RUSTDESK_API_STORAGE_LOCAL_ROOT`, default `/rdgen-data`); if artifact storage uses S3, back up the bucket and its client update payloads separately (its local scratch root is excluded, see [artifact storage](docs/DEPLOYMENT.md#artifact-storage)).
 
 ### Explicit host upgrade (standard Compose deployments)
 

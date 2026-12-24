@@ -4,6 +4,17 @@ Notable project changes, not release notes. The complete earlier history remains
 
 ## 2026-12-24
 
+- The server backup and restore now cover the configured local artifact root
+  (`storage.local.root` / `RUSTDESK_API_STORAGE_LOCAL_ROOT`, default
+  `/rdgen-data`), including a custom path, while keeping the historical
+  `files/rdgen-data` entry prefix. S3 is explicit external storage: the bucket
+  contents and local scratch root are excluded, recorded in `manifest.json`
+  (`artifact_storage`, `artifact_root`, `external_storage` exclusion) and
+  `RESTORE.md`, and reported by the doctor. Restore validates the artifact root
+  as an absolute clean non-root path without symlink components, resolves the
+  archived root from `.env` only when the current environment leaves it unset,
+  and accepts older archives without the new manifest fields. See
+  [Server backup and restore](docs/DEPLOYMENT.md#server-backup-and-restore).
 - Added the explicit host upgrade flow for standard Compose deployments:
   `install.sh --upgrade [--version vX.Y.Z] [--dry-run] [--apply] [--skip-backup]`.
   The default plan is read-only and prints current/target identity, the Compose
