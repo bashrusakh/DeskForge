@@ -8,8 +8,9 @@ Notable project changes, not release notes. The complete earlier history remains
   `install.sh --upgrade [--version vX.Y.Z] [--dry-run] [--apply] [--skip-backup]`.
   The default plan is read-only and prints current/target identity, the Compose
   decision and unified diff, inactive `.env` additions (key names only),
-  migration risk and the required backup destination. Apply requires a verified
-  pre-upgrade backup under `data/backups/`, never silently overwrites a
+  migration risk and the required backup destination. Apply requires a
+  pre-upgrade backup archive under `data/backups/` (checked for a non-empty ZIP
+  header before changes), never silently overwrites a
   customized Compose file, appends only inactive `.env` comments, pulls the
   exact target image digest, verifies health/version/commit and prints manual
   rollback steps (no automatic rollback). See

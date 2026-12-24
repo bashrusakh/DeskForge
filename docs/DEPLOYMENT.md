@@ -331,7 +331,7 @@ A symlinked, hard-linked, missing or ambiguous managed Compose file, or a non-st
 
 **Environment additions.** Keys present in the target tag `.env.example` but absent from local `.env` are listed in the plan. Apply appends them as inactive `#` comments only, with the same private `.env.bak.*` backup and unchanged active values as the installer. Values, secrets and feature toggles are never activated. A hard-linked `.env` is not modified (the plan and apply report it as skipped); a symlinked `.env` is refused before planning.
 
-**Backup is required before changes.** Apply runs the deployed image's `apimain backup --out -` through the existing server backup service, before stopping, recreating or pulling anything, and verifies the result is a non-empty ZIP archive. The archive is written to:
+**Backup is required before changes.** Apply runs the deployed image's `apimain backup --out -` through the existing server backup service, before stopping, recreating or pulling anything. The backup service produces the complete archive; the host checks that the command succeeded, the captured file is non-empty and it starts with a ZIP local-file header, failing closed otherwise. The archive is written to:
 
 ```text
 <install dir>/data/backups/upgrade-<target-tag>-<UTC timestamp>/server-backup.zip   (mode 0600)
@@ -343,7 +343,7 @@ alongside private mode-0600 copies of `.env` and the Compose files in `files/` a
 
 Apply prints concrete manual rollback instructions: the previous image reference/ID/digest, the backup archive path and restore commands, the `.env`/Compose copies, and the target schema. If a schema migration ran, restore the pre-upgrade backup before starting the previous image; re-pinning the previous tag alone is not sufficient because older binaries may not read the newer schema.
 
-**Limits.** Standard Compose deployments only; custom Compose files are never rewritten. A host SHA-256 utility (`sha256sum`, `shasum` or `openssl`) is required to verify tag-pinned templates against the release manifest; if none is available the command fails closed. External databases are included in the backup archive as logical dumps using the clients in the image, and the target must keep its connection settings. S3 buckets, custom `RUSTDESK_API_STORAGE_LOCAL_ROOT` stores and client update payloads stored there need separate backup. No automatic rollback is performed. A customized Compose file that lacks an upstream template change can be kept unchanged, but its image reference must still be compatible.
+**Limits.** Standard Compose deployments only (service `rustdesk`); custom Compose files are never rewritten. Verification assumes the standard published ports for the service: `21114` for HTTP mode and `443` for built-in HTTPS, discovered with `docker compose port`; a custom service name or unpublished/renamed port makes verification fail closed with diagnostics. A host SHA-256 utility (`sha256sum`, `shasum` or `openssl`) is required to verify tag-pinned templates against the release manifest; if none is available the command fails closed. External databases are included in the backup archive as logical dumps using the clients in the image, and the target must keep its connection settings. S3 buckets, custom `RUSTDESK_API_STORAGE_LOCAL_ROOT` stores and client update payloads stored there need separate backup. No automatic rollback is performed. A customized Compose file that lacks an upstream template change can be kept unchanged, but its image reference must still be compatible.
 
 ### Upgrade discovery
 

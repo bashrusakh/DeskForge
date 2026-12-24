@@ -310,6 +310,28 @@ if [ "$need_compose" = 1 ] || [ ! -e .env ]; then
     )
 fi
 
+# Print the shell command prefix used to invoke Compose for this deployment.
+# It mirrors the runtime compose() wrapper, including the environment resets,
+# so copy-pasted operational commands behave the same as the script.
+compose_command_prefix() {
+    prefix=
+    if [ -n "$sudo_prefix" ]; then prefix=$sudo_prefix; fi
+    prefix="${prefix}env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN"
+    if [ -n "$files" ]; then
+        prefix="$prefix COMPOSE_FILE=$(quote_sh "$files") COMPOSE_PATH_SEPARATOR=,"
+    elif [ -n "${COMPOSE_FILE:-}" ]; then
+        prefix="$prefix COMPOSE_FILE=$(quote_sh "$COMPOSE_FILE")"
+        if [ -n "${COMPOSE_PATH_SEPARATOR:-}" ]; then
+            prefix="$prefix COMPOSE_PATH_SEPARATOR=$(quote_sh "$COMPOSE_PATH_SEPARATOR")"
+        fi
+    fi
+    prefix="$prefix docker compose --env-file .env"
+    if [ -n "$project" ]; then
+        prefix="$prefix --project-directory $(quote_sh "$working_dir") -p $(quote_sh "$project")"
+    fi
+    printf '%s' "$prefix"
+}
+
 # Check the .env value using Compose's own dotenv parser; custom service
 # overrides are the administrator's responsibility, not an installer policy.
 compose() {
@@ -435,6 +457,68 @@ sync_env() (
 )
 
 # --- Explicit upgrade -------------------------------------------------------
+upgrade_template_for_file() {
+    case "$1" in
+        compose.yaml|compose.yml|docker-compose.yaml|docker-compose.yml) printf 'compose.yaml' ;;
+        compose.standalone.yaml) printf 'compose.standalone.yaml' ;;
+        *) return 1 ;;
+    esac
+}
+
+upgrade_override_for_base() {
+    case "$1" in
+        compose.yaml) printf 'compose.override.yaml' ;;
+        compose.yml) printf 'compose.override.yml' ;;
+        docker-compose.yaml) printf 'docker-compose.override.yaml' ;;
+        docker-compose.yml) printf 'docker-compose.override.yml' ;;
+        *) return 1 ;;
+    esac
+}
+
+upgrade_parse_image_ref() {
+    ref=$1
+    up_ref_digest=
+    rest=$ref
+    case "$rest" in
+        *@*) up_ref_digest=${rest#*@}; rest=${rest%@*} ;;
+    esac
+    up_ref_tag=
+    up_ref_repo=$rest
+    last=${rest##*/}
+    case "$last" in
+        *:*)
+            up_ref_tag=${last##*:}
+            up_ref_repo=${rest%:*}
+            ;;
+    esac
+}
+
+upgrade_meta_get_decoded() {
+    value=$(upgrade_meta_get "$1" "$2") || return 1
+    printf '%s\n' "$value" | LC_ALL=C awk '
+        BEGIN {
+            nl=sprintf("%c", 10)
+            cr=sprintf("%c", 13)
+            bs=sprintf("%c", 92)
+        }
+        {
+            s=$0
+            out=""
+            for (i=1; i<=length(s); i++) {
+                c=substr(s, i, 1)
+                if (c == bs && i < length(s)) {
+                    n=substr(s, i+1, 1)
+                    if (n == "n") { out=out nl; i++; continue }
+                    if (n == "r") { out=out cr; i++; continue }
+                    if (n == bs) { out=out bs; i++; continue }
+                }
+                out=out c
+            }
+            printf "%s", out
+        }
+    '
+}
+
 upgrade_sha256() {
     if command -v sha256sum >/dev/null 2>&1; then
         sum=$(sha256sum "$1" 2>/dev/null | awk '{print $1}')
@@ -656,22 +740,20 @@ upgrade_image_from_file() {
 upgrade_resolve_files() {
     up_ordered_files_nl=
     up_managed_file=
+    up_managed_destination=
     up_template_name=
     up_diff_file=
     up_managed_issue=
     up_additional_files_nl=
     up_files_display=
-    up_explicit_selection=0
     up_managed_count=0
     up_diff_template=
     raw_list=
     if [ -n "$files" ]; then
         up_ordered_files_nl=$(upgrade_parse_file_list "$files")
     elif [ -n "${COMPOSE_FILE:-}" ]; then
-        up_explicit_selection=1
         up_ordered_files_nl=$(upgrade_parse_file_list "$COMPOSE_FILE")
     elif dotenv_has COMPOSE_FILE; then
-        up_explicit_selection=1
         raw_list=$(upgrade_dotenv_value COMPOSE_FILE 2>/dev/null || true)
         [ -z "$raw_list" ] || up_ordered_files_nl=$(upgrade_parse_file_list "$raw_list")
     else
@@ -681,13 +763,7 @@ upgrade_resolve_files() {
         done
         [ -n "$primary" ] || fail "upgrade requires an existing standard Compose file (compose.yaml or compose.standalone.yaml)"
         up_ordered_files_nl=$primary
-        override=
-        case "$primary" in
-            compose.yaml) override=compose.override.yaml ;;
-            compose.yml) override=compose.override.yml ;;
-            docker-compose.yaml) override=docker-compose.override.yaml ;;
-            docker-compose.yml) override=docker-compose.override.yml ;;
-        esac
+        override=$(upgrade_override_for_base "$primary" 2>/dev/null || true)
         if [ -n "$override" ] && [ -f "$override" ]; then
             up_ordered_files_nl="$up_ordered_files_nl
 $override"
@@ -699,11 +775,7 @@ $override"
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         base=${f##*/}
-        case "$base" in
-            compose.yaml|compose.yml|docker-compose.yaml|docker-compose.yml) tmpl=compose.yaml ;;
-            compose.standalone.yaml) tmpl=compose.standalone.yaml ;;
-            *) tmpl= ;;
-        esac
+        tmpl=$(upgrade_template_for_file "$base" 2>/dev/null || true)
         if [ -n "$tmpl" ] && upgrade_file_in_deployment "$f"; then
             up_managed_count=$((up_managed_count+1))
             if [ "$up_managed_count" -gt 1 ]; then
@@ -737,10 +809,9 @@ $f"
             fi
             if [ -f "$f" ] && [ ! -L "$f" ] && [ -z "$up_diff_file" ]; then
                 up_diff_file=$f
-                case "$base" in
-                    compose.standalone.yaml) up_diff_template=compose.standalone.yaml ;;
-                    *) up_diff_template=compose.yaml ;;
-                esac
+                if ! up_diff_template=$(upgrade_template_for_file "$base"); then
+                    up_diff_template=compose.yaml
+                fi
             fi
         fi
     done <<EOF
@@ -752,22 +823,21 @@ EOF
             first_file=$(printf '%s\n' "$up_ordered_files_nl" | awk 'NF{print; exit}')
             if [ -n "$first_file" ] && [ -r "$first_file" ]; then
                 up_diff_file=$first_file
-                case "${first_file##*/}" in
-                    compose.standalone.yaml) up_diff_template=compose.standalone.yaml ;;
-                    *) up_diff_template=compose.yaml ;;
-                esac
+                if ! up_diff_template=$(upgrade_template_for_file "${first_file##*/}"); then
+                    up_diff_template=compose.yaml
+                fi
             fi
         fi
-        if [ -n "$up_template_name" ]; then
-            :
-        else
-            up_template_name=${up_diff_template:-compose.yaml}
-        fi
+        [ -n "$up_template_name" ] || up_template_name=${up_diff_template:-compose.yaml}
     fi
     if [ -z "$up_managed_issue" ] && [ -n "$up_managed_file" ]; then
         # A managed file is safe to compare and (when it matches the previous
         # release template) replace.
         [ -r "$up_managed_file" ] || fail "cannot read $up_managed_file"
+        case "$up_managed_file" in
+            /*) up_managed_destination=$up_managed_file ;;
+            *) up_managed_destination="$INSTALL_DIR/$up_managed_file" ;;
+        esac
     fi
     [ -n "$up_template_name" ] || up_template_name=compose.yaml
     up_files_display=$(printf '%s\n' "$up_ordered_files_nl" | awk 'NF{ if (out != "") out=out ", "; out=out $0 } END{ print out }')
@@ -778,7 +848,7 @@ upgrade_have_sha256() {
     command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || command -v openssl >/dev/null 2>&1
 }
 
-upgrade_prepare() {
+upgrade_load_release_metadata() {
     upgrade_have_sha256 || fail "upgrade requires sha256sum, shasum or openssl to verify the release templates"
     up_meta="$up_tmp/target.meta"
     if [ -n "$upgrade_version" ]; then
@@ -806,8 +876,9 @@ upgrade_prepare() {
     up_schema=$(upgrade_meta_get "$up_meta" database.schema_version) || fail "release metadata has no database.schema_version"
     up_migr_count=$(upgrade_meta_get "$up_meta" database.irreversible_migrations.count) || fail "release metadata has no irreversible migration count"
     up_adv_count=$(upgrade_meta_get "$up_meta" advisories.count) || fail "release metadata has no advisory count"
+}
 
-    upgrade_resolve_files
+upgrade_fetch_release_templates() {
     up_target_template="$up_tmp/target-compose"
     curl -fsSL "$RAW_RELEASE_BASE/$up_target_tag/$up_template_name" -o "$up_target_template" ||
         fail "cannot download the $up_target_tag $up_template_name template"
@@ -822,7 +893,9 @@ upgrade_prepare() {
     curl -fsSL "$RAW_RELEASE_BASE/$up_target_tag/.env.example" -o "$up_env_template" ||
         fail "cannot download the $up_target_tag .env.example template"
     [ -s "$up_env_template" ] || fail "the downloaded .env.example template is empty"
+}
 
+upgrade_detect_deployment() {
     up_container_id=$(compose ps -a -q rustdesk 2>/dev/null | awk 'NF{print; exit}' || true)
     up_container_running=
     up_current_version=
@@ -873,31 +946,13 @@ upgrade_prepare() {
         up_current_local_image_id=
     fi
 
-    # Parse the local Compose image reference and use a pinned tag as the
-    # current release when the running container version is unavailable.
-    up_local_repo=
-    up_local_tag=
-    up_local_digest=
-    if [ -n "$up_local_image_ref" ]; then
-        ref_without_digest=$up_local_image_ref
-        case "$ref_without_digest" in
-            *@*) up_local_digest=${ref_without_digest#*@}; ref_without_digest=${ref_without_digest%@*} ;;
-        esac
-        last_segment=${ref_without_digest##*/}
-        case "$last_segment" in
-            *:*)
-                up_local_tag=${last_segment##*:}
-                up_local_repo=${ref_without_digest%:*}
-                ;;
-            *)
-                up_local_repo=$ref_without_digest
-                ;;
-        esac
-    fi
+    # Use a pinned tag as the current release when the running container
+    # version is unavailable.
+    upgrade_parse_image_ref "$up_local_image_ref"
     current_version_from_image=
-    case "$up_local_tag" in
-        v[0-9]*) current_version_from_image=$up_local_tag ;;
-        [0-9]*) current_version_from_image="v$up_local_tag" ;;
+    case "$up_ref_tag" in
+        v[0-9]*) current_version_from_image=$up_ref_tag ;;
+        [0-9]*) current_version_from_image="v$up_ref_tag" ;;
     esac
     if [ -n "$current_version_from_image" ] && ! validate_stable_tag "$current_version_from_image"; then
         current_version_from_image=
@@ -908,7 +963,12 @@ upgrade_prepare() {
     elif [ -z "$up_current_version" ] && [ -n "$current_version_from_image" ]; then
         up_prev_version_candidate=$current_version_from_image
     fi
+    up_previous_image_ref=${up_local_image_ref:-$up_current_image_ref}
+    up_previous_image_id=${up_current_local_image_id:-$up_current_image_id}
+    up_previous_digests=$up_current_digests
+}
 
+upgrade_resolve_previous_metadata() {
     up_prev_known=0
     up_prev_meta=
     up_prev_compose_sha=
@@ -935,7 +995,9 @@ upgrade_prepare() {
             up_prev_compose_sha=$(upgrade_meta_compose_sha "$up_prev_meta" "$up_template_name" 2>/dev/null || true)
         fi
     fi
+}
 
+upgrade_classify_compose() {
     up_upstream_unchanged=0
     if [ -n "$up_prev_compose_sha" ] && [ "$up_target_compose_sha" = "$up_prev_compose_sha" ]; then
         up_upstream_unchanged=1
@@ -967,7 +1029,9 @@ upgrade_prepare() {
         [ "$diff_status" -le 1 ] || fail "cannot produce the Compose difference"
         up_compose_diff="$up_tmp/compose.diff"
     fi
+}
 
+upgrade_classify_image() {
     if [ -n "$up_image_digest" ]; then
         up_pull_ref="$up_image_repo@$up_image_digest"
     else
@@ -993,25 +1057,7 @@ upgrade_prepare() {
         up_apply_image_ref=$up_local_image_ref
         up_additional_image_mismatch=0
     fi
-    up_apply_repo=
-    up_apply_tag=
-    up_apply_digest=
-    if [ -n "$up_apply_image_ref" ]; then
-        apply_without_digest=$up_apply_image_ref
-        case "$apply_without_digest" in
-            *@*) up_apply_digest=${apply_without_digest#*@}; apply_without_digest=${apply_without_digest%@*} ;;
-        esac
-        apply_last=${apply_without_digest##*/}
-        case "$apply_last" in
-            *:*)
-                up_apply_tag=${apply_last##*:}
-                up_apply_repo=${apply_without_digest%:*}
-                ;;
-            *)
-                up_apply_repo=$apply_without_digest
-                ;;
-        esac
-    fi
+    upgrade_parse_image_ref "$up_apply_image_ref"
     up_image_compatible=0
     up_image_retag=0
     up_image_issue=
@@ -1019,17 +1065,19 @@ upgrade_prepare() {
         up_image_issue="cannot determine the image reference Compose will run"
     elif [ "$up_additional_image_mismatch" = 1 ]; then
         up_image_issue="a Compose override changes the image reference; merge the template manually"
-    elif [ "$up_apply_repo" != "$up_image_repo" ]; then
-        up_image_issue="local Compose image repository $up_apply_repo differs from target $up_image_repo"
-    elif [ -n "$up_apply_digest" ]; then
-        if [ -n "$up_image_digest" ] && [ "$up_apply_digest" = "$up_image_digest" ]; then
+    elif [ "$up_ref_repo" != "$up_image_repo" ]; then
+        up_image_issue="local Compose image repository $up_ref_repo differs from target $up_image_repo"
+    elif [ -n "$up_ref_digest" ]; then
+        if [ -n "$up_image_digest" ] && [ "$up_ref_digest" = "$up_image_digest" ]; then
             up_image_compatible=1
             up_image_retag=0
+        elif [ -n "$up_image_digest" ]; then
+            up_image_issue="local Compose pins image digest $up_ref_digest, not target $up_image_digest"
         else
-            up_image_issue="local Compose pins image digest $up_apply_digest, not target $up_image_digest"
+            up_image_issue="local Compose pins image digest $up_ref_digest, but the target release manifest has no digest (expected $up_image_repo:${up_image_tag:-$up_target_version})"
         fi
     else
-        effective_tag=${up_apply_tag:-latest}
+        effective_tag=${up_ref_tag:-latest}
         case "$effective_tag" in
             latest|stable)
                 up_image_compatible=1
@@ -1074,7 +1122,9 @@ upgrade_prepare() {
             fi
         fi
     fi
+}
 
+upgrade_compute_environment() {
     up_env_linked=0
     if [ -L .env ] || [ "$(stat -c %h .env 2>/dev/null || echo 1)" != 1 ]; then
         up_env_linked=1
@@ -1087,10 +1137,17 @@ upgrade_prepare() {
         up_env_additions=$(awk 'END{print NR+0}' "$up_tmp/env-additions")
         up_env_keys=$(awk -F '\t' 'NF{print $1}' "$up_tmp/env-additions")
     fi
+}
 
-    up_previous_image_ref=${up_local_image_ref:-$up_current_image_ref}
-    up_previous_image_id=${up_current_local_image_id:-$up_current_image_id}
-    up_previous_digests=$up_current_digests
+upgrade_prepare() {
+    upgrade_load_release_metadata
+    upgrade_resolve_files
+    upgrade_fetch_release_templates
+    upgrade_detect_deployment
+    upgrade_resolve_previous_metadata
+    upgrade_classify_compose
+    upgrade_classify_image
+    upgrade_compute_environment
 }
 
 upgrade_print_plan() {
@@ -1174,7 +1231,8 @@ upgrade_print_plan() {
         i=1
         while [ "$i" -le "$up_migr_count" ]; do
             mv=$(upgrade_meta_get "$up_meta" "database.irreversible_migrations.$i.version")
-            ms=$(upgrade_meta_get "$up_meta" "database.irreversible_migrations.$i.summary")
+            ms=$(upgrade_meta_get_decoded "$up_meta" "database.irreversible_migrations.$i.summary") ||
+                fail "cannot read irreversible migration summary $i"
             printf '    - %s: %s\n' "$mv" "$ms"
             i=$((i+1))
         done
@@ -1196,10 +1254,13 @@ upgrade_print_plan() {
     else
         i=1
         while [ "$i" -le "$up_adv_count" ]; do
-            aid=$(upgrade_meta_get "$up_meta" "advisories.$i.id")
-            asev=$(upgrade_meta_get "$up_meta" "advisories.$i.severity")
-            asum=$(upgrade_meta_get "$up_meta" "advisories.$i.summary")
-            aurl=$(upgrade_meta_get "$up_meta" "advisories.$i.url" 2>/dev/null || true)
+            aid=$(upgrade_meta_get_decoded "$up_meta" "advisories.$i.id") ||
+                fail "cannot read advisory $i id"
+            asev=$(upgrade_meta_get_decoded "$up_meta" "advisories.$i.severity") ||
+                fail "cannot read advisory $i severity"
+            asum=$(upgrade_meta_get_decoded "$up_meta" "advisories.$i.summary") ||
+                fail "cannot read advisory $i summary"
+            aurl=$(upgrade_meta_get_decoded "$up_meta" "advisories.$i.url" 2>/dev/null || true)
             printf '  - [%s] %s: %s' "$asev" "$aid" "$asum"
             if [ -n "$aurl" ]; then printf ' (%s)' "$aurl"; fi
             printf '\n'
@@ -1215,7 +1276,7 @@ upgrade_print_plan() {
         printf '  1. Create and verify a pre-upgrade server backup archive (unless --skip-backup)\n'
         printf '  2. Copy the current .env and Compose files privately for rollback\n'
         case "$up_compose_decision" in
-            previous) printf '  3. Replace %s with the target template\n' "$up_managed_file" ;;
+            previous) printf '  3. Replace %s with the target template\n' "$up_managed_destination" ;;
             customized) printf '  3. Keep the customized Compose file %s unchanged\n' "${up_managed_file:-$up_diff_file}" ;;
             *) printf '  3. Leave the Compose file unchanged\n' ;;
         esac
@@ -1232,29 +1293,6 @@ upgrade_print_plan() {
     printf 'deployment file was changed.\n'
     if [ "$upgrade_apply" = 0 ]; then
         printf '\nRun again with --apply to perform this upgrade.\n'
-    fi
-}
-
-upgrade_compose_cmd_prefix() {
-    c_env=
-    if [ -n "$files" ]; then
-        c_env="COMPOSE_FILE=$(quote_sh "$files") COMPOSE_PATH_SEPARATOR=,"
-    elif [ -n "${COMPOSE_FILE:-}" ]; then
-        c_env="COMPOSE_FILE=$(quote_sh "$COMPOSE_FILE")"
-        if [ -n "${COMPOSE_PATH_SEPARATOR:-}" ]; then
-            c_env="$c_env COMPOSE_PATH_SEPARATOR=$(quote_sh "$COMPOSE_PATH_SEPARATOR")"
-        fi
-    fi
-    c_args="--env-file .env"
-    if [ -n "$project" ]; then
-        c_args="$c_args --project-directory $(quote_sh "$working_dir") -p $(quote_sh "$project")"
-    fi
-    if [ -n "$c_env" ] && [ -n "$sudo_prefix" ]; then
-        printf '%s' "${sudo_prefix}env $c_env docker compose $c_args"
-    elif [ -n "$c_env" ]; then
-        printf '%s' "$c_env docker compose $c_args"
-    else
-        printf '%s' "${sudo_prefix}docker compose $c_args"
     fi
 }
 
@@ -1275,13 +1313,13 @@ upgrade_print_rollback() {
         printf '  Previous image digest: unknown\n'
     fi
     printf '  Target schema:         %s (migrations run at API startup)\n' "$up_schema"
-    cmd=$(upgrade_compose_cmd_prefix)
+    cmd=$(compose_command_prefix)
     printf '\n  1. Stop the deployment:\n'
     printf '     cd %s && %s down\n' "$(quote_sh "$INSTALL_DIR")" "$cmd"
     printf '  2. Restore the previous .env / Compose file copies (if they changed):\n'
     printf '     cp -p %s %s\n' "$(quote_sh "$up_rollback_dir/files/.env")" "$(quote_sh "$INSTALL_DIR/.env")"
-    if [ -n "$up_managed_file" ] && [ "$up_compose_changed" = 1 ]; then
-        printf '     cp -p %s %s\n' "$(quote_sh "$up_rollback_dir/files/$up_managed_basename")" "$(quote_sh "$up_managed_file")"
+    if [ -n "$up_managed_destination" ] && [ "$up_compose_changed" = 1 ]; then
+        printf '     cp -p %s %s\n' "$(quote_sh "$up_rollback_dir/files/$up_managed_basename")" "$(quote_sh "$up_managed_destination")"
     fi
     printf '  3. Restore the previous image at the Compose image reference:\n'
     if [ -n "$up_previous_image_id" ]; then
@@ -1437,6 +1475,18 @@ upgrade_apply_changes() {
     if [ "$upgrade_skip_backup" != 1 ] && [ -z "$up_current_local_image_id" ]; then
         fail "the current image ${up_previous_image_ref:-unknown} is not present locally; the pre-upgrade backup cannot run (pull the current image or use --skip-backup)"
     fi
+    upgrade_create_rollback_dir
+    upgrade_create_backup
+    upgrade_copy_rollback_files
+    upgrade_replace_compose
+    upgrade_sync_env_template
+    upgrade_pull_and_tag_image
+    compose up --no-build -d || upgrade_fail_after_change "failed to start the upgraded deployment"
+    upgrade_verify
+    upgrade_print_summary
+}
+
+upgrade_create_rollback_dir() {
     umask 077
     up_backup_base="$INSTALL_DIR/data/backups"
     up_stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -1457,7 +1507,6 @@ upgrade_apply_changes() {
     up_backup_path="$up_rollback_dir/server-backup.zip"
     up_backup_created=0
     up_compose_changed=0
-    up_env_changed=0
     up_managed_basename=
     if [ -n "$up_managed_file" ]; then up_managed_basename=${up_managed_file##*/}; fi
 
@@ -1477,70 +1526,85 @@ upgrade_apply_changes() {
     }
     chmod 600 "$up_rollback_dir/rollback.txt" || fail "cannot secure rollback metadata"
     own_new "$up_rollback_dir/rollback.txt"
+}
 
+upgrade_create_backup() {
     if [ "$upgrade_skip_backup" = 1 ]; then
         printf 'DeskForge upgrade: WARNING: --skip-backup: no pre-upgrade server backup archive was created.\n' >&2
-    else
-        up_backup_tmp="$up_rollback_dir/.server-backup.tmp"
-        up_backup_log="$up_tmp/backup.log"
-        if compose run --rm --no-deps -T --pull never --entrypoint /app/apimain rustdesk backup --out - \
-            >"$up_backup_tmp" 2>"$up_backup_log"; then
-            :
-        else
-            backup_status=$?
-            rm -f "$up_backup_tmp" || :
-            rm -rf "$up_rollback_dir" || :
-            printf 'DeskForge upgrade: pre-upgrade backup failed (exit %s); no changes were made.\n' "$backup_status" >&2
-            if [ -s "$up_backup_log" ]; then sed 's/^/  /' "$up_backup_log" >&2; fi
-            printf '  If the running release has no local backup command, create a backup with the documented procedure or rerun with --skip-backup after your own backup.\n' >&2
-            exit 1
-        fi
-        if [ ! -s "$up_backup_tmp" ]; then
-            rm -f "$up_backup_tmp" || :
-            rm -rf "$up_rollback_dir" || :
-            fail "the pre-upgrade backup archive is empty; no changes were made"
-        fi
-        backup_magic=$(od -An -tx1 -N4 "$up_backup_tmp" | tr -d ' \n') || backup_magic=
-        if [ "$backup_magic" != "504b0304" ]; then
-            rm -f "$up_backup_tmp" || :
-            rm -rf "$up_rollback_dir" || :
-            fail "the pre-upgrade backup is not a complete ZIP archive; no changes were made"
-        fi
-        mv "$up_backup_tmp" "$up_backup_path" || {
-            rm -rf "$up_rollback_dir" || :
-            fail "cannot store the pre-upgrade backup archive; no changes were made"
-        }
-        chmod 600 "$up_backup_path" || fail "cannot secure the pre-upgrade backup archive"
-        own_new "$up_backup_path"
-        up_backup_created=1
+        return 0
     fi
+    up_backup_tmp="$up_rollback_dir/.server-backup.tmp"
+    up_backup_log="$up_tmp/backup.log"
+    if compose run --rm --no-deps -T --pull never --entrypoint /app/apimain rustdesk backup --out - \
+        >"$up_backup_tmp" 2>"$up_backup_log"; then
+        :
+    else
+        backup_status=$?
+        rm -f "$up_backup_tmp" || :
+        rm -rf "$up_rollback_dir" || :
+        printf 'DeskForge upgrade: pre-upgrade backup failed (exit %s); no changes were made.\n' "$backup_status" >&2
+        if [ -s "$up_backup_log" ]; then sed 's/^/  /' "$up_backup_log" >&2; fi
+        printf '  If the running release has no local backup command, create a backup with the documented procedure or rerun with --skip-backup after your own backup.\n' >&2
+        exit 1
+    fi
+    if [ ! -s "$up_backup_tmp" ]; then
+        rm -f "$up_backup_tmp" || :
+        rm -rf "$up_rollback_dir" || :
+        fail "the pre-upgrade backup archive is empty; no changes were made"
+    fi
+    backup_magic=$(od -An -tx1 -N4 "$up_backup_tmp" | tr -d ' \n') || backup_magic=
+    if [ "$backup_magic" != "504b0304" ]; then
+        rm -f "$up_backup_tmp" || :
+        rm -rf "$up_rollback_dir" || :
+        fail "the pre-upgrade backup is not a complete ZIP archive; no changes were made"
+    fi
+    mv "$up_backup_tmp" "$up_backup_path" || {
+        rm -rf "$up_rollback_dir" || :
+        fail "cannot store the pre-upgrade backup archive; no changes were made"
+    }
+    chmod 600 "$up_backup_path" || fail "cannot secure the pre-upgrade backup archive"
+    own_new "$up_backup_path"
+    up_backup_created=1
+}
 
+upgrade_copy_rollback_file() {
+    src=$1
+    dest="$up_rollback_dir/files/$2"
+    cp -p "$src" "$dest" || fail "cannot copy $src for rollback"
+    chmod 600 "$dest" || fail "cannot secure rollback copy $dest"
+}
+
+upgrade_copy_rollback_files() {
     mkdir "$up_rollback_dir/files" || fail "cannot create rollback file directory"
     chmod 700 "$up_rollback_dir/files" || fail "cannot secure rollback file directory"
     own_new "$up_rollback_dir/files"
-    copy_rollback_file() {
-        src=$1
-        dest="$up_rollback_dir/files/$2"
-        cp -p "$src" "$dest" || fail "cannot copy $src for rollback"
-        chmod 600 "$dest" || fail "cannot secure rollback copy $dest"
-    }
-    copy_rollback_file .env .env
+    upgrade_copy_rollback_file .env .env
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         [ -f "$f" ] && [ ! -L "$f" ] || continue
         dest_name=${f##*/}
         [ -e "$up_rollback_dir/files/$dest_name" ] && continue
-        copy_rollback_file "$f" "$dest_name"
+        upgrade_copy_rollback_file "$f" "$dest_name"
     done <<EOF
 $up_ordered_files_nl
 EOF
     if [ -n "$up_managed_file" ] && [ ! -e "$up_rollback_dir/files/$up_managed_basename" ]; then
-        copy_rollback_file "$up_managed_file" "$up_managed_basename"
+        upgrade_copy_rollback_file "$up_managed_file" "$up_managed_basename"
     fi
+}
 
+upgrade_replace_compose() {
     if [ "$up_compose_decision" = previous ]; then
         managed=$up_managed_file
         rollback_copy="$up_rollback_dir/files/$up_managed_basename"
+        if [ -L "$managed" ] || [ ! -f "$managed" ]; then
+            upgrade_fail_after_change "managed Compose file changed during the upgrade; refusing to overwrite it"
+        fi
+        current_compose_sha=$(upgrade_sha256 "$managed") ||
+            upgrade_fail_after_change "cannot hash $managed before replacement"
+        if [ "$current_compose_sha" != "$up_prev_compose_sha" ]; then
+            upgrade_fail_after_change "managed Compose file changed after the plan; refusing to overwrite it"
+        fi
         identity=$(stat -c '%d:%i:%h:%u:%g:%a' "$managed" 2>/dev/null) ||
             upgrade_fail_after_change "cannot inspect $managed before replacement"
         mode=$(stat -c '%a' "$managed") || upgrade_fail_after_change "cannot read the mode of $managed"
@@ -1584,19 +1648,22 @@ EOF
     else
         printf 'Compose:               already matches the target template (no change)\n'
     fi
+}
 
+upgrade_sync_env_template() {
     if [ "$up_env_linked" = 1 ]; then
         printf 'DeskForge upgrade: .env is linked; template additions skipped (existing file unchanged)\n' >&2
-    else
-        if sync_env "$up_env_template" >"$up_tmp/env-sync.out" 2>"$up_tmp/env-sync.err"; then
-            if [ -s "$up_tmp/env-sync.out" ]; then sed 's/^/  /' "$up_tmp/env-sync.out"; fi
-        else
-            if [ -s "$up_tmp/env-sync.err" ]; then sed 's/^/  /' "$up_tmp/env-sync.err" >&2; fi
-            upgrade_fail_after_change "could not synchronize the .env template"
-        fi
-        if ! cmp -s .env "$up_rollback_dir/files/.env"; then up_env_changed=1; fi
+        return 0
     fi
+    if sync_env "$up_env_template" >"$up_tmp/env-sync.out" 2>"$up_tmp/env-sync.err"; then
+        if [ -s "$up_tmp/env-sync.out" ]; then sed 's/^/  /' "$up_tmp/env-sync.out"; fi
+    else
+        if [ -s "$up_tmp/env-sync.err" ]; then sed 's/^/  /' "$up_tmp/env-sync.err" >&2; fi
+        upgrade_fail_after_change "could not synchronize the .env template"
+    fi
+}
 
+upgrade_pull_and_tag_image() {
     if [ -n "$up_previous_image_ref" ]; then
         previous_id_now=$(docker image inspect --format '{{.Id}}' "$up_previous_image_ref" 2>/dev/null || true)
         if [ -n "$previous_id_now" ]; then up_previous_image_id=$previous_id_now; fi
@@ -1619,15 +1686,14 @@ EOF
     fi
     up_target_image_id=$target_image_id
     printf 'Image:                 pulled %s and pinned it to %s\n' "$up_pull_ref" "$up_apply_image_ref"
+}
 
-    compose up --no-build -d || upgrade_fail_after_change "failed to start the upgraded deployment"
-    upgrade_verify
-
+upgrade_print_summary() {
     printf '\nDeskForge upgraded.\n\n'
     printf 'Target release:        %s (%s, commit %s)\n' "$up_target_tag" "$up_target_version" "$up_target_commit"
     printf 'Compose:               '
     case "$up_compose_decision" in
-        previous) printf 'replaced %s with target template\n' "$up_managed_file" ;;
+        previous) printf 'replaced %s with target template\n' "$up_managed_destination" ;;
         customized) printf 'customized file kept unchanged (%s)\n' "${up_managed_file:-$up_diff_file}" ;;
         *) printf 'already matched target template (no change)\n' ;;
     esac
@@ -1708,30 +1774,5 @@ if [ "$jwt_status" = generated ]; then
     fi
 fi
 printf '\nInitial admin password:\n'
-if [ -n "$files" ] || [ -n "${COMPOSE_FILE:-}" ] || dotenv_has COMPOSE_FILE || [ -n "$project" ]; then
-    compose_env=
-    if [ -n "$files" ]; then
-        compose_env="COMPOSE_FILE=$(quote_sh "$files") COMPOSE_PATH_SEPARATOR=,"
-    elif [ -n "${COMPOSE_FILE:-}" ]; then
-        compose_env="COMPOSE_FILE=$(quote_sh "$COMPOSE_FILE")"
-        if [ -n "${COMPOSE_PATH_SEPARATOR:-}" ]; then
-            compose_env="$compose_env COMPOSE_PATH_SEPARATOR=$(quote_sh "$COMPOSE_PATH_SEPARATOR")"
-        fi
-    fi
-    compose_args="--env-file .env"
-    if [ -n "$project" ]; then
-        compose_args="$compose_args --project-directory $(quote_sh "$working_dir") -p $(quote_sh "$project")"
-    fi
-    if [ -n "$compose_env" ] && [ -n "$sudo_prefix" ]; then
-        compose_cmd="${sudo_prefix}env $compose_env "
-    elif [ -n "$compose_env" ]; then
-        compose_cmd="$compose_env "
-    else
-        compose_cmd=$sudo_prefix
-    fi
-    printf '  cd %s && %sdocker compose %s logs | grep "Admin Password"\n' \
-        "$(quote_sh "$INSTALL_DIR")" "$compose_cmd" "$compose_args"
-else
-    printf '  %sdocker compose --project-directory %s logs | grep "Admin Password"\n' \
-        "$sudo_prefix" "$(quote_sh "$INSTALL_DIR")"
-fi
+printf '  cd %s && %s logs | grep "Admin Password"\n' \
+    "$(quote_sh "$INSTALL_DIR")" "$(compose_command_prefix)"

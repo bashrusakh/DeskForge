@@ -200,6 +200,9 @@ case "$*" in
             printf 'docker stub: backup command failed\n' >&2
             exit 1
         fi
+        if [ -n "${MUTATE_COMPOSE_AFTER_BACKUP:-}" ]; then
+            printf '\n# changed after prepare\n' >>"$MUTATE_COMPOSE_AFTER_BACKUP"
+        fi
         [ "${BACKUP_EMPTY:-0}" = 0 ] || exit 0
         if [ "${BACKUP_JUNK:-0}" != 0 ]; then
             printf 'not-a-zip'
@@ -357,7 +360,7 @@ grep -Fq 'Admin panel (default): http://<server-ip>:21114/admin/' "$TMP/fresh.ou
 grep -Fq 'Login (default):       admin' "$TMP/fresh.out"
 grep -Fq "Install directory:     $D" "$TMP/fresh.out"
 grep -Fq 'JWT secret:            generated in .env' "$TMP/fresh.out"
-grep -Fq "docker compose --project-directory '$D' logs | grep \"Admin Password\"" "$TMP/fresh.out"
+grep -Fq "cd '$D' && env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/fresh.out"
 grep -Eq '^RUSTDESK_API_JWT_KEY=[0-9a-f]{64}$' "$D/.env"
 # Fresh installation defaults to mandatory MFA with a separate stable key.
 grep -Fxq 'RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true' "$D/.env"
@@ -399,7 +402,7 @@ if [ "$(id -u)" -eq 0 ]; then
             chown 65534:65534 "$D"
         fi
         run "$D" SUDO_UID=65534 SUDO_GID=65534 >"$TMP/sudo.out"
-        grep -Fq "sudo docker compose --project-directory '$D' logs | grep \"Admin Password\"" "$TMP/sudo.out"
+        grep -Fq "cd '$D' && sudo env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/sudo.out"
         [ "$(stat -c '%u:%g %a' "$D")" = "65534:65534 $(if [ "$kind" = fresh ]; then echo 770; else echo 750; fi)" ]
         [ "$(stat -c '%u:%g %a' "$D/.env")" = '65534:65534 600' ]
         [ "$(stat -c '%u:%g %a' "$D/compose.yaml")" = '65534:65534 640' ]
@@ -563,7 +566,7 @@ printf '%s\n' 'RUSTDESK_API_JWT_KEY=keep-this' 'SECRET_ENCRYPTION_KEY=keep-secre
 run "$D" DOWNLOAD_FAIL=1 >"$TMP/standalone.out"
 [ ! -e "$D/compose.yaml" ]
 grep -Fq 'compose.standalone.yaml|compose --env-file .env up --no-build -d' "$TMP/selection"
-grep -Fq "cd '$D' && COMPOSE_FILE='compose.standalone.yaml' COMPOSE_PATH_SEPARATOR=, docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/standalone.out"
+grep -Fq "cd '$D' && env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN COMPOSE_FILE='compose.standalone.yaml' COMPOSE_PATH_SEPARATOR=, docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/standalone.out"
 if grep -Fq 'Inspect logs using the selected Compose project and files.' "$TMP/standalone.out"; then exit 1; fi
 grep -Fq 'https://desk.example.org/admin/' "$TMP/standalone.out"
 
@@ -605,11 +608,11 @@ for kind in environment dotenv; do
     if [ "$kind" = environment ]; then
         run "$D" DOWNLOAD_FAIL=1 COMPOSE_FILE=custom.yaml >"$TMP/compose-file.out"
         grep -Fq 'custom.yaml|compose --env-file .env up --no-build -d' "$TMP/selection"
-        grep -Fq "cd '$D' && COMPOSE_FILE='custom.yaml' docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/compose-file.out"
+        grep -Fq "cd '$D' && env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN COMPOSE_FILE='custom.yaml' docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/compose-file.out"
     else
         run "$D" DOWNLOAD_FAIL=1 >"$TMP/compose-file.out"
         grep -Fq '<unset>|compose --env-file .env up --no-build -d' "$TMP/selection"
-        grep -Fq "cd '$D' && docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/compose-file.out"
+        grep -Fq "cd '$D' && env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN docker compose --env-file .env logs | grep \"Admin Password\"" "$TMP/compose-file.out"
     fi
     if grep -Fq 'Inspect logs using the selected Compose project and files.' "$TMP/compose-file.out"; then exit 1; fi
     [ ! -e "$D/compose.yaml" ]
@@ -628,7 +631,7 @@ grep -Fq '<unset>|compose --env-file .env up --no-build -d' "$TMP/selection"
 : >"$TMP/selection"
 run "$D" "DEPLOYMENT_LABELS=rustdesk|$D|custom-project|$D/compose.yaml,$D/compose.override.yaml" >"$TMP/labels.out"
 grep -Fq "$D/compose.yaml,$D/compose.override.yaml|compose --env-file .env --project-directory $D -p custom-project up --no-build -d" "$TMP/selection"
-grep -Fq "cd '$D' && COMPOSE_FILE='$D/compose.yaml,$D/compose.override.yaml' COMPOSE_PATH_SEPARATOR=, docker compose --env-file .env --project-directory '$D' -p 'custom-project' logs | grep \"Admin Password\"" "$TMP/labels.out"
+grep -Fq "cd '$D' && env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN COMPOSE_FILE='$D/compose.yaml,$D/compose.override.yaml' COMPOSE_PATH_SEPARATOR=, docker compose --env-file .env --project-directory '$D' -p 'custom-project' logs | grep \"Admin Password\"" "$TMP/labels.out"
 if grep -Fq 'Inspect logs using the selected Compose project and files.' "$TMP/labels.out"; then exit 1; fi
 
 # Existing containers can use non-default storage; never create replacement
@@ -965,6 +968,7 @@ upgrade_reset_state() {
     unset LATEST_META_FAIL COMPOSE_DOWNLOAD_FAIL ENV_DOWNLOAD_FAIL STAT_FAIL
     unset MV_FAIL MV_NOOP MV_VANISH
     unset CURRENT_VERSION SERVED_VERSION SERVED_COMMIT SERVED_BETA
+    unset MUTATE_COMPOSE_AFTER_BACKUP
 }
 upgrade_digest() { printf 'sha256:%s' "$(sha256sum "$1" | awk '{print $1}')"; }
 upgrade_write_meta() { # file tag version digest schema compose_file standalone_file
@@ -1197,12 +1201,41 @@ grep -Fq 'Previous image:        ghcr.io/bashrusakh/deskforge:latest (ID sha256:
 grep -Fq 'Served version:        v1.2.3 (matches target)' "$TMP/up-prev-apply.out"
 grep -Fq 'Served commit:         0123456 (matches target)' "$TMP/up-prev-apply.out"
 grep -Fq 'Rollback instructions' "$TMP/up-prev-apply.out"
+grep -Fxq "     cp -p '$rollback_dir/files/.env' '$D/.env'" "$TMP/up-prev-apply.out"
+grep -Fxq "     cp -p '$rollback_dir/files/compose.yaml' '$D/compose.yaml'" "$TMP/up-prev-apply.out"
+grep -Fq 'env -u RUSTDESK_API_JWT_KEY -u SECRET_ENCRYPTION_KEY -u RUSTDESK_API_APP_REQUIRE_ADMIN_MFA -u DESKFORGE_DOMAIN' "$TMP/up-prev-apply.out"
 upg_has_log 'run --rm --no-deps -T --pull never --entrypoint /app/apimain rustdesk backup --out -'
 upg_has_log 'pull ghcr.io/bashrusakh/deskforge@sha256:aaaa'
 upg_has_log 'tag sha256:targetimage ghcr.io/bashrusakh/deskforge:latest'
 # backup must precede compose replacement, pull and up
 awk '/run --rm.*backup --out -/{b=NR} /up --no-build -d/{u=NR} /^.*\|pull ghcr/{p=NR} END{exit !(b>0 && u>b && p>b)}' "$TMP/log"
 echo 'PASS apply replaces a previous template after backup and verifies target'
+
+# A managed Compose edit after planning/backup must refuse replacement rather
+# than overwrite the operator's change.
+upgrade_fixture compose-race
+cp "$ROOT/compose.yaml" "$FIX/prev-compose.yaml"
+printf '\n# previous release template\n' >>"$FIX/prev-compose.yaml"
+cp "$ROOT/compose.yaml" "$FIX/v1.2.3/compose.yaml"
+printf '\n# target release template\n' >>"$FIX/v1.2.3/compose.yaml"
+cp "$FIX/prev-compose.yaml" "$D/compose.yaml"
+chmod 640 "$D/compose.yaml"
+upgrade_write_meta "$TARGET_META" v1.2.3 1.2.3 "$TARGET_DIGEST" 310 \
+    "$FIX/v1.2.3/compose.yaml" "$FIX/v1.2.3/compose.standalone.yaml"
+cp "$TARGET_META" "$LATEST_META"
+upgrade_write_meta "$PREV_META" v1.2.2 1.2.2 "$TARGET_DIGEST" 310 \
+    "$FIX/prev-compose.yaml" "$FIX/v1.2.3/compose.standalone.yaml"
+: >"$TMP/log"
+if MUTATE_COMPOSE_AFTER_BACKUP="$D/compose.yaml" upg_apply "$D" --version v1.2.3 \
+    >"$TMP/race.out" 2>"$TMP/race.err"; then exit 1; fi
+grep -Fq 'changed after the plan; refusing to overwrite it' "$TMP/race.err"
+grep -Fq 'Rollback instructions' "$TMP/race.err"
+grep -Fq '# changed after prepare' "$D/compose.yaml"
+grep -Fq '# previous release template' "$D/compose.yaml"
+if grep -Fq '# target release template' "$D/compose.yaml"; then exit 1; fi
+upg_no_pull_up
+upg_has_log 'backup --out -'
+echo 'PASS managed Compose change after planning refuses overwrite'
 
 # Backup failure fails closed before any change.
 upgrade_fixture backup-fail
@@ -1325,3 +1358,46 @@ if env DESKFORGE_INSTALL_DIR="$D" LATEST_META="$TARGET_META" TARGET_META="$TARGE
 grep -Fq 'invalid or uses an unsupported format' "$TMP/bad-meta.err"
 [ "$before" = "$(snapshot "$D")" ]
 echo 'PASS unsupported release metadata fails closed'
+
+# Escaped metadata values are validated and decoded for plan output without
+# changing the strict metadata contract.
+upgrade_fixture metadata-escapes
+awk '
+    /^database\.irreversible_migrations\.1\.summary=/ {
+        print "database.irreversible_migrations.1.summary=migration\\nline\\\\tail"
+        next
+    }
+    /^advisories\.count=0$/ {
+        print "advisories.count=1"
+        print "advisories.1.id=adv-1"
+        print "advisories.1.severity=warning"
+        print "advisories.1.summary=advisory\\nline\\\\tail"
+        print "advisories.1.url=https://example.invalid/a"
+        next
+    }
+    { print }
+' "$TARGET_META" >"$CASE/escaped.meta"
+cp "$CASE/escaped.meta" "$TARGET_META"
+cp "$TARGET_META" "$LATEST_META"
+upg_plan "$D" --version v1.2.3 >"$TMP/escaped-plan.out"
+grep -Fq '    - 309: migration' "$TMP/escaped-plan.out"
+grep -Fq '  - [warning] adv-1: advisory' "$TMP/escaped-plan.out"
+grep -Fq 'line\tail' "$TMP/escaped-plan.out"
+if grep -Fq 'migration\nline' "$TMP/escaped-plan.out" ||
+    grep -Fq 'advisory\nline' "$TMP/escaped-plan.out"; then
+    echo 'escaped metadata was printed literally' >&2
+    exit 1
+fi
+echo 'PASS escaped metadata is decoded for plan output'
+
+# A local digest pin with a digest-less target reports that honestly.
+upgrade_fixture image-digestless
+sed -i '/^image\.digest=/d' "$TARGET_META"
+cp "$TARGET_META" "$LATEST_META"
+LOCAL_IMAGE='ghcr.io/bashrusakh/deskforge@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+CONTAINER_IMAGE_REF=$LOCAL_IMAGE
+export LOCAL_IMAGE CONTAINER_IMAGE_REF
+upg_plan "$D" --version v1.2.3 >"$TMP/digestless-plan.out"
+grep -Fq 'local Compose pins image digest sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, but the target release manifest has no digest (expected ghcr.io/bashrusakh/deskforge:1.2.3)' "$TMP/digestless-plan.out"
+if grep -Fq 'not target (expected' "$TMP/digestless-plan.out"; then exit 1; fi
+echo 'PASS digest-less target image message is accurate'

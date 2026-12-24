@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { parseDatabaseVersion, parseEnvKeys } from './check-docs-env.mjs';
@@ -265,6 +267,65 @@ test('validates metadata drift and one-line escaping', () => {
   assert.ok(validateReleaseMetadata(manifest, missingCompose).some((error) => error.includes('compose.1.sha256')));
   const multiLine = text.replace('release.channel=stable', 'release.channel=stable\ninjected=1');
   assert.ok(validateReleaseMetadata(manifest, multiLine).some((error) => error.includes('unknown key')));
+});
+
+test('the generated metadata passes the installer shell validator and decoder', () => {
+  const manifest = buildManifest({
+    root,
+    tag: 'v1.2.3',
+    commit: '0123456789abcdef0123456789abcdef01234567',
+    channel: 'stable',
+    imageTag: '1.2.3',
+    imageDigest: `sha256:${'a'.repeat(64)}`,
+  });
+  const summary = 'line1\nline2\\tail\r';
+  manifest.advisories = [{ id: 'adv-1', severity: 'warning', summary, url: 'https://example.invalid/a' }];
+  manifest.database.irreversible_migrations[0].summary = `migration\nsummary\\path`;
+  const metadata = formatReleaseMetadata(manifest);
+  const install = readFileSync(join(root, 'install.sh'), 'utf8');
+  const validator = /upgrade_validate_metadata\(\) \{[\s\S]*?\n\}\n/.exec(install);
+  assert.ok(validator, 'install.sh has no upgrade_validate_metadata shell function');
+  const getter = /upgrade_meta_get\(\) \{[\s\S]*?\n\}\n/.exec(install);
+  assert.ok(getter, 'install.sh has no upgrade_meta_get shell function');
+  const decoder = /upgrade_meta_get_decoded\(\) \{[\s\S]*?\n\}\n/.exec(install);
+  assert.ok(decoder, 'install.sh has no upgrade_meta_get_decoded shell function');
+  const dir = mkdtempSync(join(tmpdir(), 'deskforge-metadata-'));
+  try {
+    const metadataPath = join(dir, 'release-manifest.meta');
+    writeFileSync(metadataPath, metadata);
+    const validateScript = join(dir, 'validate.sh');
+    writeFileSync(validateScript, `${validator[0]}\nupgrade_validate_metadata "$1"\n`);
+    execFileSync('sh', [validateScript, metadataPath], { stdio: 'pipe' });
+    const wrongFormat = join(dir, 'wrong-format.meta');
+    writeFileSync(wrongFormat, metadata.replace('format_version=1', 'format_version=2'));
+    assert.throws(
+      () => execFileSync('sh', [validateScript, wrongFormat], { stdio: 'pipe' }),
+      'the shell validator accepted an unknown metadata format version',
+    );
+    const unknownKey = join(dir, 'unknown-key.meta');
+    writeFileSync(unknownKey, `${metadata}injected=1\n`);
+    assert.throws(
+      () => execFileSync('sh', [validateScript, unknownKey], { stdio: 'pipe' }),
+      'the shell validator accepted an unknown metadata key',
+    );
+    const decodeScript = join(dir, 'decode.sh');
+    writeFileSync(
+      decodeScript,
+      `${getter[0]}\n${decoder[0]}\nupgrade_meta_get_decoded "$1" "$2"\n`,
+    );
+    const decodedAdvisory = execFileSync('sh', [decodeScript, metadataPath, 'advisories.1.summary'], {
+      encoding: 'utf8',
+    });
+    assert.equal(decodedAdvisory, summary);
+    const decodedMigration = execFileSync(
+      'sh',
+      [decodeScript, metadataPath, 'database.irreversible_migrations.1.summary'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(decodedMigration, manifest.database.irreversible_migrations[0].summary);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('the publish job ships both manifest assets from the same generated manifest', () => {

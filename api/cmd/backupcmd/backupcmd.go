@@ -78,7 +78,7 @@ error. The optional password is read only from --password-file or
 			flags.stdin = cmd.InOrStdin()
 			flags.stdout = cmd.OutOrStdout()
 			flags.stderr = cmd.ErrOrStderr()
-			return Run(flags)
+			return run(flags)
 		},
 		// A backup failure does not need the usage text.
 		SilenceUsage: true,
@@ -90,8 +90,8 @@ error. The optional password is read only from --password-file or
 	return cmd
 }
 
-// Run loads deployment configuration and writes one complete backup archive.
-func Run(opts options) error {
+// run loads deployment configuration and writes one complete backup archive.
+func run(opts options) error {
 	if opts.out == "" {
 		return errors.New("backup: --out is required")
 	}

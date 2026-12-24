@@ -151,7 +151,7 @@ func TestRunWritesAPrivateCompleteArchive(t *testing.T) {
 	opts := f.options(out)
 	opts.stdout = &stdout
 	opts.stderr = &stderr
-	if err := Run(opts); err != nil {
+	if err := run(opts); err != nil {
 		t.Fatalf("backup: %v", err)
 	}
 	info, err := os.Stat(out)
@@ -211,7 +211,7 @@ func TestRunStreamsArchiveToStandardOutput(t *testing.T) {
 	opts := f.options("-")
 	opts.stdout = &stdout
 	opts.stderr = &stderr
-	if err := Run(opts); err != nil {
+	if err := run(opts); err != nil {
 		t.Fatalf("backup: %v", err)
 	}
 	entries := readZipNames(t, stdout.Bytes())
@@ -233,7 +233,7 @@ func TestRunRefusesAnExistingOutputWithoutReplacingIt(t *testing.T) {
 	var stdout bytes.Buffer
 	opts := f.options(out)
 	opts.stdout = &stdout
-	err := Run(opts)
+	err := run(opts)
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("error = %v", err)
 	}
@@ -251,7 +251,7 @@ func TestRunFailsClosedOnAMissingDatabase(t *testing.T) {
 	missing := filepath.Join(f.root, "missing.db")
 	f.paths.APIDBPath = missing
 	out := filepath.Join(f.root, "backup.zip")
-	err := Run(f.options(out))
+	err := run(f.options(out))
 	if err == nil || !strings.Contains(err.Error(), "API database") {
 		t.Fatalf("error = %v", err)
 	}
@@ -283,7 +283,7 @@ func TestRunEncryptsWithPasswordFromFileOrStdin(t *testing.T) {
 			opts.passwordFile = testCase.file
 			opts.passwordStdin = testCase.stdin != nil
 			opts.stdin = testCase.stdin
-			if err := Run(opts); err != nil {
+			if err := run(opts); err != nil {
 				t.Fatalf("backup: %v", err)
 			}
 			if bytes.HasPrefix(stdout.Bytes(), []byte("PK")) {
@@ -299,7 +299,7 @@ func TestRunEncryptsWithPasswordFromFileOrStdin(t *testing.T) {
 		opts.passwordFile = passwordFile
 		opts.passwordStdin = true
 		opts.stdin = strings.NewReader(password + "\n")
-		if err := Run(opts); err == nil {
+		if err := run(opts); err == nil {
 			t.Fatal("backup accepted both password sources")
 		}
 	})
@@ -311,7 +311,7 @@ func TestRunRejectsInvalidPasswordInput(t *testing.T) {
 	writeTestFile(t, passwordFile, "short\n", 0o600)
 	opts := f.options("-")
 	opts.passwordFile = passwordFile
-	if err := Run(opts); !errors.Is(err, service.ErrBackupPasswordInvalid) {
+	if err := run(opts); !errors.Is(err, service.ErrBackupPasswordInvalid) {
 		t.Fatalf("error = %v, want %v", err, service.ErrBackupPasswordInvalid)
 	}
 }
