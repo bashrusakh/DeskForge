@@ -68,20 +68,24 @@ func (ps *PeerService) InfoByRowId(id uint) *model.Peer {
 	return p
 }
 
-// ListByUserIds returns catalog devices with verified assignments owned by the
-// given users. It applies the same matched-registration scope as every other
-// catalog list: quarantined/unreconciled rows with a retained legacy user_id
-// are operator resolution rows, not devices.
-func (ps *PeerService) ListByUserIds(userIds []uint, page, pageSize uint) (res *model.PeerList) {
-	res = &model.PeerList{}
+// ListByUserIdsChecked returns catalog devices with verified assignments owned
+// by the given users and distinguishes database errors from an empty catalog.
+// It applies the same matched-registration scope as every other catalog list:
+// quarantined/unreconciled rows with a retained legacy user_id are operator
+// resolution rows, not devices.
+func (ps *PeerService) ListByUserIdsChecked(userIds []uint, page, pageSize uint) (*model.PeerList, error) {
+	res := &model.PeerList{Peers: []*model.Peer{}}
 	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.Peer{}).Scopes(model.PeerCatalogScope())
 	tx.Where("assignment_state = ?", model.PeerAssignmentStateVerified)
 	tx.Where("user_id in (?)", userIds)
-	tx.Count(&res.Total)
-	tx.Scopes(Paginate(page, pageSize))
-	tx.Find(&res.Peers)
-	return
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Peers).Error; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // ListChecked distinguishes database errors from an empty directory.

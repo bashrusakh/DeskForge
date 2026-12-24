@@ -25,13 +25,16 @@ func (s *TagService) ListByUserId(userId uint) (res *model.TagList) {
 	})
 	return
 }
-func (s *TagService) ListByUserIdAndCollectionId(userId, cid uint) (res *model.TagList) {
-	res = s.List(1, 1000, func(tx *gorm.DB) {
+
+// ListByUserIdAndCollectionIdChecked lists a collection's tags in name order
+// and distinguishes database errors from an empty result.
+func (s *TagService) ListByUserIdAndCollectionIdChecked(userId, cid uint) (*model.TagList, error) {
+	return s.ListChecked(1, 1000, func(tx *gorm.DB) {
 		tx.Where("user_id = ? and collection_id = ?", userId, cid)
 		tx.Order("name asc")
 	})
-	return
 }
+
 // InfoById id
 func (s *TagService) InfoById(id uint) *model.Tag {
 	u := &model.Tag{}

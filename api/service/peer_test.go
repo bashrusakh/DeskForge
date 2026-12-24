@@ -110,7 +110,7 @@ func TestRevokeUserDeviceSessionsBatch(t *testing.T) {
 	}
 }
 
-// ListByUserIds is a legacy catalog surface: only matched registrations with
+// ListByUserIdsChecked is a legacy catalog surface: only matched registrations with
 // verified assignments are devices. Quarantined, unreconciled and legacy
 // unverified rows that retained a user_id are not end-user catalog devices.
 func TestListByUserIdsReturnsOnlyVerifiedCatalogDevices(t *testing.T) {
@@ -145,19 +145,25 @@ func TestListByUserIdsReturnsOnlyVerifiedCatalogDevices(t *testing.T) {
 	for _, peer := range []*model.Peer{matched, unverified, quarantined, unreconciled, otherOwner, otherUnverified} {
 		mustCreatePeer(t, db, peer)
 	}
-	res := AllService.PeerService.ListByUserIds([]uint{1}, 1, 10)
+	res, err := AllService.PeerService.ListByUserIdsChecked([]uint{1}, 1, 10)
+	if err != nil {
+		t.Fatalf("ListByUserIdsChecked(user 1) error: %v", err)
+	}
 	if res.Total != 1 || len(res.Peers) != 1 || res.Peers[0].Id != matched.Id {
-		t.Fatalf("ListByUserIds(user 1) = total %d peers %+v, want only %q", res.Total, res.Peers, matched.Id)
+		t.Fatalf("ListByUserIdsChecked(user 1) = total %d peers %+v, want only %q", res.Total, res.Peers, matched.Id)
 	}
 	// A shared/group listing covers every requested user and still excludes
 	// legacy unverified assignments.
-	res = AllService.PeerService.ListByUserIds([]uint{1, 2}, 1, 10)
+	res, err = AllService.PeerService.ListByUserIdsChecked([]uint{1, 2}, 1, 10)
+	if err != nil {
+		t.Fatalf("ListByUserIdsChecked(users 1, 2) error: %v", err)
+	}
 	got := make(map[string]bool, len(res.Peers))
 	for _, peer := range res.Peers {
 		got[peer.Id] = true
 	}
 	if res.Total != 2 || len(res.Peers) != 2 || !got[matched.Id] || !got[otherOwner.Id] {
-		t.Fatalf("ListByUserIds(users 1, 2) = total %d peers %+v, want %q and %q",
+		t.Fatalf("ListByUserIdsChecked(users 1, 2) = total %d peers %+v, want %q and %q",
 			res.Total, res.Peers, matched.Id, otherOwner.Id)
 	}
 }

@@ -261,7 +261,10 @@ func TestDowngradeKeepsExistingRows(t *testing.T) {
 	env.svc.invalidate()
 
 	// Existing rows stay listable, readable, updatable and deletable.
-	list := AllService.AddressBookService.List(1, 10, nil)
+	list, err := AllService.AddressBookService.ListChecked(1, 10, nil)
+	if err != nil {
+		t.Fatalf("list entries after downgrade: %v", err)
+	}
 	if list.Total != 3 {
 		t.Fatalf("entries after downgrade = %d, want 3", list.Total)
 	}

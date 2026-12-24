@@ -37,13 +37,13 @@ func (s *AddressBookService) InfoByRowId(id uint) *model.AddressBook {
 	return p
 }
 func (s *AddressBookService) ListByUserId(userId, page, pageSize uint) (res *model.AddressBookList) {
-	res = s.List(page, pageSize, func(tx *gorm.DB) {
+	res, _ = s.ListChecked(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", userId)
 	})
 	return
 }
 func (s *AddressBookService) ListByUserIds(userIds []uint, page, pageSize uint) (res *model.AddressBookList) {
-	res = s.List(page, pageSize, func(tx *gorm.DB) {
+	res, _ = s.ListChecked(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("user_id in (?)", userIds)
 	})
 	return
@@ -124,11 +124,6 @@ func addressBookExcluded(column string) clause.Assignment {
 		Column: clause.Column{Name: column},
 		Value:  clause.Column{Table: "excluded", Name: column},
 	}
-}
-
-func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookList {
-	res, _ := s.ListChecked(page, pageSize, where)
-	return res
 }
 
 // ListChecked distinguishes database errors from an empty directory.
