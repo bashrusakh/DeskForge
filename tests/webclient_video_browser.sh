@@ -22,6 +22,7 @@ if [[ -n "${VIDEO_BASE_SHA:-}" ]]; then
     api/resources/web/js/src/transport-stats.ts api/resources/web/yuv.js \
     web-client-ui/src/components/RemoteCanvas.vue web-client-ui/src/components/QualityMonitor.vue \
     web-client-ui/src/components/SessionScreen.vue web-client-ui/src/components/SessionToolbar.vue \
+    web-client-ui/src/components/PermissionBadges.vue \
     web-client-ui/src/components/SettingsDrawer.vue web-client-ui/src/main.ts web-client-ui/src/theme.ts \
     web-client-ui/src/i18n web-client-ui/src/session/frame-bus.ts \
     web-client-ui/src/session/remote-session.ts web-client-ui/src/session/diagnostics.ts \
