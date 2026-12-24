@@ -3,7 +3,7 @@ import type { WebRtcSession } from "./webrtc-session";
 import * as message from "./message.js";
 import * as rendezvous from "./rendezvous.js";
 import { loadVp9 } from "./codec";
-import { probeDecoding, buildSupportedDecoding, CODEC_PREFERENCE, WebCodecsPipeline } from "./webcodecs";
+import { probeDecoding, buildSupportedDecoding, peerSupportsCodec, CODEC_PREFERENCE, WebCodecsPipeline } from "./webcodecs";
 import { passwordHash, credentialHash, challengeResponse } from "./password";
 import type { SharedPeer, ShareCredential } from "./share";
 import { SessionSink } from "./session-sink";
@@ -1249,6 +1249,12 @@ export default class Connection {
       this._setDecoderDisplay(display, width, height);
       this.loadVideoDecoder();
       this.context.sink.emit({ name: "switch_display", payload: misc.switch_display });
+    } else if (misc.supported_encoding) {
+      if (this._peerInfo) {
+        this._peerInfo = { ...this._peerInfo, encoding: misc.supported_encoding };
+      }
+      this.context.sink.emit({ name: "supported_encoding", payload: misc.supported_encoding });
+      if (this._updateSupportedDecoding() && this._loginSent) this._sendSupportedDecodingUpdate();
     } else if (misc.close_reason) {
       this.msgbox("error", "Connection Error", misc.close_reason);
       this.close();
@@ -1502,7 +1508,13 @@ export default class Connection {
   }
 
   setCodecPreference(value: string) {
-    if (value !== "auto" && !this._availableCodecs().includes(value)) return;
+    if (
+      value !== "auto" &&
+      (!this._availableCodecs().includes(value) ||
+        !peerSupportsCodec(this._peerInfo?.encoding, value))
+    ) {
+      return;
+    }
     this.setOption("codec-preference", value);
     if (this._updateSupportedDecoding() && this._loginSent) this._sendSupportedDecodingUpdate();
   }
@@ -1514,7 +1526,11 @@ export default class Connection {
   _updateSupportedDecoding() {
     const previous = this._supportedDecoding;
     this._supportedDecoding = buildSupportedDecoding(
-      this._probedDecoding, this._deadCodecs, this.context.options?.["codec-preference"], this._codecRanking
+      this._probedDecoding,
+      this._deadCodecs,
+      this.context.options?.["codec-preference"],
+      this._codecRanking,
+      this._peerInfo?.encoding
     );
     this.context.sink.emit({ name: "available_codecs", payload: this._availableCodecs() });
     return previous.prefer !== this._supportedDecoding.prefer || CODEC_PREFERENCE.some(

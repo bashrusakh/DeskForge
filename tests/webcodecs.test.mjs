@@ -439,6 +439,42 @@ test('manual codec preference sends its enum and never advertises an unsupported
   assert.equal(mod.buildSupportedDecoding(all, [], 'unknown').prefer, 5);
 });
 
+test('peer codec support helper treats missing encoding as unrestricted and VP9 as implicit', () => {
+  for (const codec of ['vp8', 'av1', 'h264', 'h265', 'vp9']) {
+    assert.equal(mod.peerSupportsCodec(undefined, codec), true, codec);
+    assert.equal(mod.peerSupportsCodec(null, codec), true, codec);
+  }
+  assert.equal(mod.peerSupportsCodec({ h264: false, h265: false, vp8: false, av1: false }, 'vp9'), true);
+  for (const codec of ['vp8', 'av1', 'h264', 'h265']) {
+    assert.equal(mod.peerSupportsCodec({ [codec]: true }, codec), true, codec);
+    assert.equal(mod.peerSupportsCodec({ [codec]: false }, codec), false, codec);
+  }
+  assert.equal(mod.peerSupportsCodec({ av1: true }, 'h264'), false);
+  assert.equal(mod.peerSupportsCodec({ h264: true }, 'unknown'), false);
+  assert.equal(mod.peerSupportsCodec(undefined, 'unknown'), false);
+});
+
+test('explicit codec preference falls back to Auto when the peer cannot encode it', () => {
+  const all = {av1: true, vp9: true, h264: true, h265: true, vp8: true};
+  const host = { h264: false, h265: true, vp8: true, av1: false };
+  const build = (preferred, probed = all, dead = [], encoding = host) =>
+    mod.buildSupportedDecoding(probed, dead, preferred, mod.CODEC_PREFERENCE, encoding);
+  assert.equal(build('h264').prefer, 0);
+  assert.equal(build('h264').ability_h264, 1);
+  assert.equal(build('av1').prefer, 0);
+  assert.equal(build('h265').prefer, 3);
+  assert.equal(build('vp8').prefer, 4);
+  assert.equal(build('vp9', all, [], { h264: false, vp9: false }).prefer, 1);
+  assert.equal(build('auto').prefer, 0);
+  // Absent or partial encoding payloads preserve unrestricted behavior.
+  assert.equal(mod.buildSupportedDecoding(all, [], 'h264').prefer, 2);
+  assert.equal(build('h264', all, [], { vp8: true }).prefer, 0);
+  // Client-unsupported, dead and unknown preferences keep their ranking fallback.
+  assert.equal(build('h264', { av1: true }).prefer, 5);
+  assert.equal(build('h264', all, ['h264']).prefer, 5);
+  assert.equal(build('unknown').prefer, 5);
+});
+
 
 // Exercise the real Connection class with just its browser/transport
 // boundaries stubbed, as with the shipped worker above. No socket or
@@ -478,6 +514,7 @@ function loadConnection() {
     CODEC_PREFERENCE: mod.CODEC_PREFERENCE, CODEC_STRINGS: mod.CODEC_STRINGS,
     acceptsDisplayFrame,
     buildSupportedDecoding: mod.buildSupportedDecoding,
+    peerSupportsCodec: mod.peerSupportsCodec,
     probeDecoding: display => new Promise(resolve => pending.push({ display, resolve })),
     WebCodecsPipeline: FakePipeline,
     QualityMonitor: FakeQualityMonitor,
@@ -580,6 +617,86 @@ test('connection sends Auto prefer and explicit codec changes with change detect
   conn.setCodecPreference('h264'); // unavailable explicit codec is rejected
   assert.equal(conn._supportedDecoding.prefer, 0);
   assert.equal(advertisements.length, 4);
+});
+
+test('connection wire-updates a host-supported codec preference and rejects peer-unsupported choices', async () => {
+  const { conn, resolve } = loadConnection();
+  delete conn._sendSupportedDecodingUpdate;
+  const sent = [];
+  conn._ws = {
+    next: async () => { throw new Error('done'); },
+    sendMessage: msg => sent.push(msg),
+    close() {},
+  };
+  conn._peerInfo = { encoding: { h264: false, h265: false, vp8: true, av1: true } };
+  conn.loadVideoDecoder();
+  await resolve(0, mod.CODEC_PREFERENCE);
+  sent.length = 0; // initial probe advertisement
+  conn.setCodecPreference('h264'); // browser can decode; host cannot encode
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(conn.getOption('codec-preference'), undefined);
+  assert.deepEqual(sent, []);
+  conn.setCodecPreference('vp8');
+  assert.equal(conn._supportedDecoding.prefer, 4);
+  assert.equal(sent.length, 1);
+  const decoded = message.Message.decode(message.Message.encode(sent[0]).finish());
+  const wire = decoded.misc.option.supported_decoding;
+  assert.equal(wire.prefer, 4);
+  assert.deepEqual({
+    vp9: wire.ability_vp9, av1: wire.ability_av1, h264: wire.ability_h264,
+    h265: wire.ability_h265, vp8: wire.ability_vp8,
+  }, { vp9: 1, av1: 1, h264: 1, h265: 1, vp8: 1 });
+  conn.setCodecPreference('h265'); // unsupported by the host is ignored
+  assert.equal(conn._supportedDecoding.prefer, 4);
+  assert.equal(conn.getOption('codec-preference'), 'vp8');
+  assert.equal(sent.length, 1);
+  conn.setCodecPreference('auto');
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(sent.length, 2);
+});
+
+test('connection applies mid-session supported_encoding updates and re-advertises changed preferences', async () => {
+  const { conn, advertisements, resolve } = loadConnection();
+  const events = [];
+  conn.context.sink.emit = event => events.push(event);
+  conn._peerInfo = { encoding: { h264: true, h265: false, vp8: true, av1: true } };
+  conn.loadVideoDecoder();
+  await resolve(0, mod.CODEC_PREFERENCE);
+  conn.setCodecPreference('h264');
+  assert.equal(conn._supportedDecoding.prefer, 2);
+  events.length = 0;
+  advertisements.length = 0;
+  const receive = encoding => {
+    const wire = message.Message.decode(message.Message.encode(message.Message.fromPartial({
+      misc: { supported_encoding: encoding },
+    })).finish());
+    conn.handleMisc(wire.misc);
+    return wire.misc.supported_encoding;
+  };
+
+  const updated = receive({ h264: false, h265: false, vp8: true, av1: true });
+  assert.equal(conn._peerInfo.encoding, updated);
+  const supported = events.find(event => event.name === 'supported_encoding');
+  assert.equal(supported?.payload, updated);
+  assert.ok(events.some(event => event.name === 'available_codecs' && event.payload.includes('h264')));
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(advertisements.length, 1);
+  assert.equal(advertisements[0].prefer, 0);
+
+  receive({ h264: false, h265: false, vp8: true, av1: true }); // unchanged
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(advertisements.length, 1);
+
+  receive({ h264: true, h265: false, vp8: true, av1: true }); // host support returns
+  assert.equal(conn._supportedDecoding.prefer, 2);
+  assert.equal(conn.getOption('codec-preference'), 'h264');
+  assert.equal(advertisements.length, 2);
+  assert.equal(advertisements[1].prefer, 2);
+
+  conn._loginSent = false;
+  receive({ h264: false, h265: false, vp8: true, av1: true });
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(advertisements.length, 2);
 });
 
 test('worker withdrawal recreates a decoder at the next key frame', () => {

@@ -194,14 +194,22 @@ remains the default. These are requested targets, not guaranteed frame rates.
 Older peers may ignore the FPS field; RustDesk remains responsible for native
 adaptation. No browser-side QoS controller is introduced.
 
-Settings offer Auto or a preferred codec among the browser's advertised
-capabilities. Auto advertises the browser's supported codec configurations
-and the OGV VP9 baseline, and sends the RustDesk Auto preference so the host
-chooses the encoder with its hardware-aware policy. Explicit choices send
-the selected codec as the preference while it is supported and alive; when
-it is unavailable or becomes dead, browser probe ranking chooses among the
-remaining supported codecs. Capabilities are rechecked on connection and
-remote display changes. MediaCapabilities is advisory (container playback,
+Settings offer Auto or a preferred codec that both this browser can decode and
+the remote host can encode. Auto advertises the browser's supported codec
+configurations and the OGV VP9 baseline, and sends the RustDesk Auto preference
+so the host chooses the encoder with its hardware-aware policy. Explicit choices
+are selectable only when the browser's advertised capabilities include the codec
+and the peer's `PeerInfo.encoding` reports host support; VP9 is the implicit
+baseline and older peers without an encoding payload are not restricted. A
+stored preference the peer cannot encode is shown and reported as effective
+Auto, and explicit selection is ignored. Explicit choices send the selected
+codec as the preference while it is supported, alive, and encodable by the
+peer; when it is unavailable or becomes dead, browser probe ranking chooses
+among the remaining supported codecs. A mid-session RustDesk
+`Misc.supported_encoding` update replaces the cached peer encoding, refreshes
+the available choices, and re-advertises the preference and abilities when they
+changed. Capabilities are rechecked on connection and remote display changes.
+MediaCapabilities is advisory (container playback,
 using a representative 30 FPS workload when the stream rate is unknown) and
 only ranks that fallback order. The codec level is chosen for the requested
 picture size and frame rate using the existing profiles; this is a capability
