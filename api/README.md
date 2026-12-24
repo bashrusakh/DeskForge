@@ -158,17 +158,18 @@ token claim, and an empty or unknown value is treated as `self-service`.
 | `self-service` | Personal address book, tags, devices, share records, profile and own login history only. |
 
 The REST guards under `/api/admin` implement this matrix: `admin` is required
-for account and policy administration and every account mutation, `admin` or
-`operator` for peer and device-resource management and the group/user picker,
-all three privileged roles for the read-only account directory, login-history
-reads and the dashboard and metrics, and `admin` or `auditor` for the remaining
-audit and share-record reads. The account directory read is available to every
-privileged role while every account mutation stays admin-only. Native `/api`
-routes and the personal `/my/*` routes are unchanged. The admin UI menu is
-projected from the same role model the API guards (`route_names` in the login
-payload), not a literal copy of its route list: some API-only surfaces have no
-page (server audit, for example), and the account directory read backs shared
-components rather than a page of its own.
+for global account and policy administration and every global account mutation,
+`admin` or `operator` for peer and device-resource management and the
+group/user picker, all three privileged roles for the read-only account
+directory, login-history reads and the dashboard and metrics, and `admin` or
+`auditor` for the remaining audit and share-record reads. The account directory
+read is available to every privileged role while every global account mutation
+stays admin-only; the organization-scoped portal routes below have their own
+guards. Native `/api` routes and the personal `/my/*` routes are unchanged. The
+admin UI menu is projected from the same role model the API guards
+(`route_names` in the login payload), not a literal copy of its route list:
+some API-only surfaces have no page (server audit, for example), and the account
+directory read backs shared components rather than a page of its own.
 
 Upgrading from the single `is_admin` flag (schema 309) keeps former admins as
 `admin` and makes every other account `self-service`; the legacy column is
@@ -231,19 +232,27 @@ missing or foreign account. Hidden `role` injection is rejected, injected
 `organization_id`/`org_id` values are ignored, groups must belong to the
 organization, and an `org_admin` cannot change its own organization role,
 status or delete itself. At least one active `org_admin` per organization is
-preserved under concurrent demotion, disable and deletion. The shared service
-scope requires a non-zero `OrgId` (or explicit global scope) and rejects
+preserved under concurrent demotion, disable and deletion. These self- and
+last-admin protections, together with the seat rules below, apply to the
+organization administration routes (`/api/admin/org/users/*`) and
+organization-mode provisioning paths. The unchanged legacy
+global-administrator account routes (`POST /api/admin/user/update`, `/status`,
+`/delete`) remain admin-only and outside these organization invariants; a global
+administrator acting through `/api/admin/org/users/*` is covered. The shared
+service scope requires a non-zero `OrgId` (or explicit global scope) and rejects
 zero/invalid scope instead of matching all rows; direct object reads and batch
 helpers return not-found for foreign ids and reject a mixed batch as a whole.
 
-Seats count only enabled self-service members with `org_role` `org_admin` or
-`org_member`; disabled accounts and global staff do not occupy seats. A positive
-organization `seat_limit` is a hard ceiling (`0` means no organization-specific
-limit). The global license `users` quota counts every user row, including
-disabled accounts and global staff, and remains the authoritative ceiling even
-when `seat_limit` allows. New users and enabled transitions are checked inside
-the locked transaction with a transaction-aware count; lowering `seat_limit`
-blocks only new seats/enables and never prevents disabling/deleting a member.
+For those organization routes and provisioning paths, seats count only enabled
+self-service members with `org_role` `org_admin` or `org_member`; disabled
+accounts and global staff do not occupy seats. A positive organization
+`seat_limit` is a hard ceiling (`0` means no organization-specific limit). The
+global license `users` quota counts every user row, including disabled accounts
+and global staff, and remains the authoritative ceiling even when `seat_limit`
+allows. New users through those routes or provisioning and enabled transitions
+are checked inside the locked transaction with a transaction-aware count;
+lowering `seat_limit` blocks only new seats/enables and never prevents
+disabling/deleting a member.
 Mutation routes require the `multi_user` feature unless the activation profile
 is `off`; reads stay available. With commercial enforcement active, an
 `expired` license state after grace rejects all five organization user
@@ -271,14 +280,18 @@ tokens, IPs or request payloads.
 With `App.OrganizationsEnabled=true`, public self-service registration
 (`POST /api/admin/user/register`) is closed with the existing `RegisterClosed`
 response and creates no account. New LDAP and OAuth users are provisioned into
-the lowest-id (default) enabled organization as self-service `org_member`
-accounts with that organization's `DefaultGroupIdFor` group through one shared
-locked provisioning helper covering expiry, seats and the global user quota;
-OAuth creates its `UserThird` row in the same transaction, and LDAP admin-group
+the lowest-id (default) organization as self-service `org_member` accounts with
+that organization's `DefaultGroupIdFor` group through one shared locked
+provisioning helper covering expiry, seats and the global user quota; the
+default organization must exist and be enabled (if it is disabled, or the
+organization or its default group is missing, provisioning fails without
+falling back to another enabled organization). OAuth creates its `UserThird`
+row in the same transaction, and LDAP admin-group
 membership never creates a global administrator or organization administrator
 while the flag is on. LDAP synchronization of an existing account refreshes
 only directory profile fields and preserves the stored role, status and
-organization membership; it cannot lift a local block or bypass seat limits.
+organization membership; it cannot lift a local block or bypass organization
+seat limits.
 With the flag off, registration, LDAP and OAuth provisioning keep their legacy
 single-tenant behavior.
 

@@ -308,11 +308,18 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   roles are rejected, injected `organization_id`/`org_id` values are ignored,
   groups must belong to the organization, and self status/delete/organization
   role changes are refused. At least one active `org_admin` per organization is
-  preserved under concurrent demotion, disable and deletion. Seats count only
-  enabled self-service organization members (`org_admin` and `org_member`);
-  disabled accounts and global staff do not occupy seats. A positive
-  `seat_limit` is a hard per-organization ceiling (`0` = no limit), while the
-  global license `users` quota counts all user rows and remains authoritative.
+  preserved under concurrent demotion, disable and deletion. These self- and
+  last-admin protections and the seat rules below apply to the organization
+  administration routes (`/api/admin/org/users/*`) and organization-mode
+  provisioning paths. The unchanged legacy global-administrator account routes
+  (`POST /api/admin/user/update`, `/status`, `/delete`) remain admin-only and
+  outside these organization invariants; a global administrator acting through
+  `/api/admin/org/users/*` is covered. For those organization routes and
+  provisioning paths, seats count only enabled self-service organization members
+  (`org_admin` and `org_member`); disabled accounts and global staff do not
+  occupy seats. A positive `seat_limit` is a hard per-organization ceiling
+  (`0` = no limit), while the global license `users` quota counts all user rows
+  and remains authoritative.
   Disabling, default delete, permanent delete, password reset and organization
   role changes revoke all target sessions/tokens in the same transaction;
   default delete keeps the account and owned data as disabled, while
@@ -338,15 +345,18 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
 - **Provisioning and registration while enabled:** public registration
   (`POST /api/admin/user/register`) is closed with the existing
   `RegisterClosed` response and creates no user. New LDAP and OAuth accounts
-  are provisioned into the lowest-id enabled organization as self-service
+  are provisioned into the lowest-id (default) organization as self-service
   `org_member` accounts with its default group through the shared locked
   provisioning helper, subject to license expiry, seats and the global user
-  quota; OAuth writes its `UserThird` row in the same transaction, LDAP admin
+  quota; the default organization must exist and be enabled (if it is disabled,
+  or the organization or its default group is missing, provisioning fails
+  without falling back to another enabled organization). OAuth writes its
+  `UserThird` row in the same transaction, LDAP admin
   group membership does not create a global or organization administrator, and
   LDAP sync of an existing account refreshes directory profile fields only
   while preserving its stored role, status and organization membership, so it
-  cannot lift a local block or bypass seat limits. Flag-off registration, LDAP
-  and OAuth keep legacy single-tenant behavior.
+  cannot lift a local block or bypass organization seat limits. Flag-off
+  registration, LDAP and OAuth keep legacy single-tenant behavior.
 - **Residual stage 4 scope:** data-plane isolation (native, peer/simple-data,
   device-token/deployment, ACL, remaining default-group assignment paths and
   audit/login-log scoping), OAuth existing-account/email matching across
@@ -857,7 +867,7 @@ route group. The policy lives in one table
 | `address_book` | `/api/admin/address_book_collection/*`, `/api/admin/address_book_collection_rule/*`, `/api/admin/my/address_book_collection/*`, `/api/admin/my/address_book_collection_rule/*` |
 | `device_groups` | `/api/admin/group/*`, `/api/admin/device_group/*` |
 | `api_tokens` | `/api/admin/user_token/*` |
-| `multi_user` | `/api/admin/user/*` (directory read for privileged roles; account mutations admin-only) |
+| `multi_user` | `/api/admin/user/*` (directory read for privileged roles; global account mutations admin-only) and `/api/admin/org/users/*` mutations (`create`, `update`, `status`, `delete`, `changePwd`); `GET /api/admin/org/users` is not gated |
 
 With the profile off every guard is a no-op and every route behaves exactly as
 before. Never gated: local login, LDAP authentication, and the OIDC login
