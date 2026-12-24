@@ -126,6 +126,29 @@ func TestStorageResolve(t *testing.T) {
 			wantSecure: true,
 		},
 		{
+			name:       "custom local root",
+			settings:   map[string]any{"storage.local.root": "/srv/artifacts"},
+			wantType:   StorageTypeLocal,
+			wantTTL:    time.Hour,
+			wantRoot:   "/srv/artifacts",
+			wantSecure: true,
+		},
+		{
+			name:     "rejects relative local root",
+			settings: map[string]any{"storage.local.root": "artifacts"},
+			wantErr:  true,
+		},
+		{
+			name:     "rejects filesystem root",
+			settings: map[string]any{"storage.local.root": "/"},
+			wantErr:  true,
+		},
+		{
+			name:     "rejects parent reference in local root",
+			settings: map[string]any{"storage.local.root": "/srv/../artifacts"},
+			wantErr:  true,
+		},
+		{
 			name:     "unknown type",
 			settings: map[string]any{"storage.type": "ftp"},
 			wantErr:  true,
@@ -229,6 +252,39 @@ func TestStorageResolve(t *testing.T) {
 			}
 			if storage.S3.Secure != tc.wantSecure {
 				t.Fatalf("secure = %t, want %t", storage.S3.Secure, tc.wantSecure)
+			}
+		})
+	}
+}
+
+func TestValidateLocalArtifactRoot(t *testing.T) {
+	cases := []struct {
+		name      string
+		root      string
+		wantError string
+	}{
+		{"default", DefaultStorageLocalRoot, ""},
+		{"custom", "/srv/artifacts", ""},
+		{"empty", "", "empty"},
+		{"relative", "artifacts", "absolute"},
+		{"filesystem root", "/", "filesystem root"},
+		{"trailing slash", "/srv/artifacts/", "clean"},
+		{"double slash", "/srv//artifacts", "clean"},
+		{"parent reference", "/srv/../artifacts", "clean"},
+		{"dot segment", "/srv/./artifacts", "clean"},
+		{"nul", "/srv/artifacts\x00", "NUL"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateLocalArtifactRoot(tc.root)
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("ValidateLocalArtifactRoot(%q) = %v", tc.root, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("ValidateLocalArtifactRoot(%q) = %v, want error containing %q", tc.root, err, tc.wantError)
 			}
 		})
 	}

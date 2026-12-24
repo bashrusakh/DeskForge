@@ -59,10 +59,11 @@ func NewCommand() *cobra.Command {
 The archive is the same validated archive as the administrator backup export:
 the process environment, configuration, consistent database snapshots or
 logical dumps, the server key pair including its private key, local data
-volumes, deployment .env/Compose files when /deployment is mounted, and a
-trailing manifest.json with entry sizes and SHA-256 digests. The archive covers
-local /rdgen-data only; S3 and a custom RUSTDESK_API_STORAGE_LOCAL_ROOT must be
-backed up separately.
+volumes, the configured local artifact root (storage.local.root, default
+/rdgen-data), deployment .env/Compose files when /deployment is mounted, and a
+trailing manifest.json with entry sizes and SHA-256 digests. S3 artifact
+storage is external: the bucket contents and its local scratch directory are
+excluded and must be backed up separately.
 
 --out PATH writes the archive to a new private file (mode 0600), refusing an
 existing path and publishing only a complete file. --out - streams the archive

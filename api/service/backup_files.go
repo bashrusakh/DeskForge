@@ -9,6 +9,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"rustdesk-server/api/config"
 )
 
 // backupExcludedDir is one excluded directory subtree.
@@ -148,20 +150,30 @@ func (e *backupWalkExclusions) reason(abs string, isDir bool) (string, bool) {
 	return "", false
 }
 
-// addDataTrees archives the four data trees under their fixed component
-// prefixes. A missing root is an empty component, not an error: a deployment
-// may not use every volume.
+// addDataTrees archives the data trees under their fixed component prefixes.
+// With S3 artifact storage the canonical artifacts live in the bucket: the
+// local artifact root is scratch only, so the artifact tree is excluded and
+// recorded explicitly instead of archived. A missing root is an empty
+// component, not an error: a deployment may not use every volume.
 func (a *backupArchive) addDataTrees(paths BackupPaths, tempDir string) error {
 	exclusions := newBackupWalkExclusions(paths, tempDir)
-	for _, tree := range []struct {
+	trees := []struct {
 		root   string
 		prefix string
 	}{
 		{paths.NativeDataDir, BackupFilesNativePrefix},
 		{paths.APIDataDir, BackupFilesAPIPrefix},
 		{paths.UploadsDir, BackupFilesUploadsPrefix},
-		{paths.ArtifactsDir, BackupFilesArtifactsPrefix},
-	} {
+	}
+	if paths.artifactStorage() == config.StorageTypeS3 {
+		a.exclude(BackupFilesArtifactsPrefix, BackupExclusionExternalStorage)
+	} else {
+		trees = append(trees, struct {
+			root   string
+			prefix string
+		}{paths.ArtifactsDir, BackupFilesArtifactsPrefix})
+	}
+	for _, tree := range trees {
 		if err := a.addTree(tree.root, tree.prefix, exclusions); err != nil {
 			return err
 		}

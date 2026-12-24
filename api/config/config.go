@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -147,6 +148,67 @@ func redactStorageSecret(secret string) string {
 	return "[redacted]"
 }
 
+// EffectiveType returns the selected artifact backend without validating it.
+// An explicit type wins; an empty type selects s3 when a bucket is configured
+// and local otherwise.
+func (s Storage) EffectiveType() string {
+	typ := strings.ToLower(strings.TrimSpace(s.Type))
+	if typ != "" {
+		return typ
+	}
+	if strings.TrimSpace(s.S3.Bucket) != "" {
+		return StorageTypeS3
+	}
+	return StorageTypeLocal
+}
+
+// EffectiveLocalRoot returns the configured local artifact root, or the
+// packaged default when unset.
+func (s Storage) EffectiveLocalRoot() string {
+	if root := strings.TrimSpace(s.Local.Root); root != "" {
+		return root
+	}
+	return DefaultStorageLocalRoot
+}
+
+// ValidateLocalArtifactRoot checks the shape of a local artifact root before
+// it is walked or written: an absolute, clean directory path other than the
+// filesystem root. Filesystem symlink checks belong to the walk and restore
+// write paths.
+func ValidateLocalArtifactRoot(root string) error {
+	if root == "" {
+		return errors.New("storage.local.root must not be empty")
+	}
+	if strings.ContainsRune(root, 0) {
+		return errors.New("storage.local.root must not contain NUL")
+	}
+	if !filepath.IsAbs(root) {
+		return fmt.Errorf("storage.local.root must be an absolute path, got %q", root)
+	}
+	if filepath.Clean(root) != root {
+		return fmt.Errorf("storage.local.root must be a clean path without parent references, got %q", root)
+	}
+	if root == filepath.VolumeName(root)+string(filepath.Separator) {
+		return fmt.Errorf("storage.local.root must not be the filesystem root %q", root)
+	}
+	return nil
+}
+
+// ResolveLocal reads only the storage fields that locate the local artifact
+// directory, without applying defaults or validating S3 settings. Offline
+// restore and backup use it so a malformed unrelated storage setting cannot
+// block recovery and an unset root stays distinguishable from the default.
+// EffectiveType and EffectiveLocalRoot apply the defaults; Resolve remains the
+// startup validator.
+func (s *Storage) ResolveLocal(v *viper.Viper) {
+	if v == nil {
+		return
+	}
+	s.Type = strings.ToLower(strings.TrimSpace(v.GetString("storage.type")))
+	s.Local.Root = strings.TrimSpace(v.GetString("storage.local.root"))
+	s.S3.Bucket = strings.TrimSpace(v.GetString("storage.s3.bucket"))
+}
+
 // Resolve reads the storage settings from v, applies the documented defaults
 // and validates the effective backend. An explicit type wins; an empty type
 // selects s3 when a bucket is configured and local otherwise. Invalid values
@@ -158,11 +220,8 @@ func (s *Storage) Resolve(v *viper.Viper) error {
 	if v == nil {
 		return fmt.Errorf("storage: no configuration source")
 	}
-	s.Type = ""
+	s.Type = strings.ToLower(strings.TrimSpace(v.GetString("storage.type")))
 	s.Local.Root = strings.TrimSpace(v.GetString("storage.local.root"))
-	if s.Local.Root == "" {
-		s.Local.Root = DefaultStorageLocalRoot
-	}
 	s.S3.Endpoint = strings.TrimSpace(v.GetString("storage.s3.endpoint"))
 	s.S3.Region = strings.TrimSpace(v.GetString("storage.s3.region"))
 	s.S3.Bucket = strings.TrimSpace(v.GetString("storage.s3.bucket"))
@@ -176,15 +235,12 @@ func (s *Storage) Resolve(v *viper.Viper) error {
 	if v.IsSet("storage.s3.secure") {
 		s.S3.Secure = v.GetBool("storage.s3.secure")
 	}
-
-	typ := strings.ToLower(strings.TrimSpace(v.GetString("storage.type")))
-	if typ == "" {
-		if s.S3.Bucket != "" {
-			typ = StorageTypeS3
-		} else {
-			typ = StorageTypeLocal
-		}
+	s.Local.Root = s.EffectiveLocalRoot()
+	if err := ValidateLocalArtifactRoot(s.Local.Root); err != nil {
+		return err
 	}
+
+	typ := s.EffectiveType()
 	switch typ {
 	case StorageTypeLocal:
 		// Only the root is required; S3 settings are ignored.
@@ -423,17 +479,19 @@ func readConfig(v *viper.Viper, path string) error {
 // LoadForRestore loads deployment configuration for the offline restore
 // command. A missing configuration file is allowed (the archive may be the
 // only surviving copy), but an unreadable or malformed one is an error. It
-// never opens a database.
+// resolves only the local storage location so an unrelated malformed S3
+// setting cannot block restoring local data, and it never opens a database.
 func LoadForRestore(cfg *Config, path string) (*viper.Viper, error) {
-	return loadOffline(cfg, path, false)
+	return loadOffline(cfg, path, offlineStorageLocal)
 }
 
 // LoadForBackup loads deployment configuration for the local backup command.
 // A missing configuration file is allowed like the restore path: the packaged
 // defaults still resolve the data roots, and the archive records only a
-// configuration file that exists. It never opens a database.
+// configuration file that exists. It resolves the local storage location
+// without requiring S3 settings to be valid, and it never opens a database.
 func LoadForBackup(cfg *Config, path string) (*viper.Viper, error) {
-	return loadOffline(cfg, path, false)
+	return loadOffline(cfg, path, offlineStorageLocal)
 }
 
 // LoadForDiagnostics loads deployment configuration for the read-only
@@ -442,14 +500,21 @@ func LoadForBackup(cfg *Config, path string) (*viper.Viper, error) {
 // error. It never opens a database, and it resolves the artifact storage
 // settings because the doctor reports the effective storage mode.
 func LoadForDiagnostics(cfg *Config, path string) (*viper.Viper, error) {
-	return loadOffline(cfg, path, true)
+	return loadOffline(cfg, path, offlineStorageFull)
 }
 
+type offlineStorageMode int
+
+const (
+	// offlineStorageLocal derives the local artifact location without
+	// validating backend-specific S3 settings.
+	offlineStorageLocal offlineStorageMode = iota
+	// offlineStorageFull validates the complete storage configuration.
+	offlineStorageFull
+)
+
 // loadOffline loads deployment configuration without opening a database.
-// resolveStorage selects whether the artifact storage settings are resolved;
-// the doctor needs the effective storage mode, the restore path must not
-// fail on a storage setting it does not use.
-func loadOffline(cfg *Config, path string, resolveStorage bool) (*viper.Viper, error) {
+func loadOffline(cfg *Config, path string, storageMode offlineStorageMode) (*viper.Viper, error) {
 	v := viper.New()
 	if err := readConfigFile(v, path, true); err != nil {
 		return nil, err
@@ -458,7 +523,10 @@ func loadOffline(cfg *Config, path string, resolveStorage bool) (*viper.Viper, e
 		return nil, err
 	}
 	applyDirectEnvKeys(v, cfg)
-	if resolveStorage {
+	switch storageMode {
+	case offlineStorageLocal:
+		cfg.Storage.ResolveLocal(v)
+	case offlineStorageFull:
 		if err := cfg.Storage.Resolve(v); err != nil {
 			return nil, err
 		}

@@ -162,6 +162,9 @@ func (s *BackupService) Restore(opts BackupRestoreOptions) (result BackupRestore
 	if err := ValidateRequiredRestoreDestinations(opts.Paths, index.manifest.DatabaseEngine); err != nil {
 		return result, err
 	}
+	if err := ValidateRestoreArtifactRoot(opts.Paths.ArtifactsDir); err != nil {
+		return result, err
+	}
 	if err := validateRestoreLayout(index, opts); err != nil {
 		return result, err
 	}
@@ -304,6 +307,13 @@ func indexRestoreArchive(reader *zip.Reader) (*restoreArchiveIndex, error) {
 	}
 	if manifest.SchemaVersion != BackupSchemaVersion {
 		return nil, fmt.Errorf("%w: unsupported schema version %d", ErrBackupRestoreInvalid, manifest.SchemaVersion)
+	}
+	// Archives created before artifact coverage became explicit have no
+	// artifact_storage field; those values stay accepted.
+	switch manifest.ArtifactStorage {
+	case "", config.StorageTypeLocal, config.StorageTypeS3:
+	default:
+		return nil, fmt.Errorf("%w: unsupported artifact storage %q", ErrBackupRestoreInvalid, manifest.ArtifactStorage)
 	}
 	entries := make(map[string]BackupManifestEntry, len(manifest.Entries))
 	for _, entry := range manifest.Entries {
@@ -714,7 +724,8 @@ func applyRestore(opts BackupRestoreOptions, index *restoreArchiveIndex, safety 
 }
 
 // restoreTreeRoot maps an archive file-tree entry to its destination root and
-// archive-relative remainder.
+// archive-relative remainder. The files/rdgen-data prefix is the historical
+// archive name for the local artifact root and maps to the configured root.
 func restoreTreeRoot(paths BackupPaths, name string) (root, rel string, ok bool) {
 	for _, tree := range []struct {
 		prefix string

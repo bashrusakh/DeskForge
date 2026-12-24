@@ -292,17 +292,21 @@ func TestDoctorReportFlagsTheMissingDeploymentMount(t *testing.T) {
 	}
 }
 
-// An S3 artifact store is not part of the backup archive; the S3 finding
-// already carries the backup advice, so no second finding repeats it.
-func TestDoctorReportFlagsTheArtifactStoreBackupCoverage(t *testing.T) {
+// The local artifact root is covered by the archive, including a custom
+// path; S3 remains external and is reported with its explicit backup advice.
+func TestDoctorReportArtifactStorageBackupCoverage(t *testing.T) {
 	cfg := config.Config{
 		App:     config.App{WebClient: 1, RequireAdminMFA: true},
 		Jwt:     config.Jwt{Key: "k"},
 		Storage: config.Storage{Type: config.StorageTypeS3},
 	}
 	s3Report := NewDoctor(doctorTestOptions(t, nil, cfg)).Report()
-	if _, ok := doctorFinding(s3Report, "storage.s3"); !ok {
+	s3, ok := doctorFinding(s3Report, "storage.s3")
+	if !ok {
 		t.Fatalf("no S3 storage finding: %+v", s3Report.Features)
+	}
+	if !strings.Contains(s3.Hint, "separately") || !strings.Contains(s3.Hint, "scratch") {
+		t.Fatalf("S3 finding does not state the external-storage exclusion: %+v", s3)
 	}
 	if _, ok := doctorFinding(s3Report, "storage.backup_coverage"); ok {
 		t.Fatalf("the S3 backup advice is duplicated: %+v", s3Report.Features)
@@ -310,8 +314,15 @@ func TestDoctorReportFlagsTheArtifactStoreBackupCoverage(t *testing.T) {
 
 	cfg.Storage = config.Storage{Type: config.StorageTypeLocal, Local: config.StorageLocal{Root: "/srv/custom-artifacts"}}
 	localReport := NewDoctor(doctorTestOptions(t, nil, cfg)).Report()
-	if _, ok := doctorFinding(localReport, "storage.backup_coverage"); !ok {
-		t.Fatalf("no backup coverage finding for a custom local root: %+v", localReport.Features)
+	local, ok := doctorFinding(localReport, "storage.local")
+	if !ok {
+		t.Fatalf("no local storage finding: %+v", localReport.Features)
+	}
+	if !strings.Contains(local.Detail, "/srv/custom-artifacts") || !strings.Contains(local.Hint, "archive includes it") {
+		t.Fatalf("local storage finding does not state custom-root archive coverage: %+v", local)
+	}
+	if _, ok := doctorFinding(localReport, "storage.backup_coverage"); ok {
+		t.Fatalf("a custom local root is still reported as uncovered: %+v", localReport.Features)
 	}
 }
 

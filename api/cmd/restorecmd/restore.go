@@ -50,7 +50,9 @@ Stop the DeskForge services first: the archive replaces the server key pair,
 configuration and databases. Configuration is read, but the API database is
 not opened before the restore writes it. Existing files are copied to a
 safety directory under the API data directory, and deployment files are
-staged there because /deployment is read-only.
+staged there because /deployment is read-only. Archived build artifacts
+restore to the configured local artifact root; an S3 bucket is not part of an
+archive.
 
 The password is never accepted as an argument: use --password-file or
 --password-stdin. One trailing newline in the password input is ignored.`,
@@ -145,9 +147,9 @@ func Run(opts options) error {
 	return nil
 }
 
-// defaultRestoreRoots are the fixed mounted roots a restore may write to in
-// the deployment image. Anything the archive's deployment environment can
-// influence must resolve inside one of them.
+// defaultRestoreRoots are the fixed mounted roots a restore may write the
+// non-artifact components to in the deployment image. The configurable local
+// artifact root is validated separately by ValidateRestoreArtifactRoot.
 func defaultRestoreRoots() []string {
 	return []string{"/data", "/app/data", "/app/resources/public/upload", "/rdgen-data"}
 }
@@ -188,6 +190,14 @@ func resolveRestorePaths(cfg *config.Config, configFile string, getenv func(stri
 	set("RUSTDESK_API_POSTGRESQL_PASSWORD", &cfg.Postgresql.Password)
 	set("RUSTDESK_API_POSTGRESQL_DBNAME", &cfg.Postgresql.Dbname)
 	set("RUSTDESK_API_POSTGRESQL_SSLMODE", &cfg.Postgresql.Sslmode)
+	// Storage settings follow the same precedence as the deployment
+	// environment: the current environment wins and the archived .env fills
+	// variables it does not set, including a custom local artifact root on a
+	// fresh host. The resulting root is shape- and symlink-validated by the
+	// restore path validation before writing.
+	set("RUSTDESK_API_STORAGE_LOCAL_ROOT", &cfg.Storage.Local.Root)
+	set("RUSTDESK_API_STORAGE_TYPE", &cfg.Storage.Type)
+	set("RUSTDESK_API_STORAGE_S3_BUCKET", &cfg.Storage.S3.Bucket)
 	paths, err := service.ResolveRestorePaths(cfg, configFile, merged)
 	if err != nil {
 		return service.BackupPaths{}, err

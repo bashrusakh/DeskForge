@@ -14,8 +14,8 @@ import (
 
 // Fixed deployment roots read by one backup export. They are deployment
 // conventions, not operator settings: /data is the native server directory,
-// /rdgen-data the build-artifact volume and /deployment the read-only
-// deployment mount.
+// /deployment the read-only deployment mount, and the local artifact root
+// defaults to /rdgen-data (configured by storage.local.root).
 const (
 	// BackupNativeDBFileName is hbbs's SQLite database when DB_URL is unset.
 	BackupNativeDBFileName = "db_v2.sqlite3"
@@ -26,8 +26,6 @@ const (
 	// BackupNativeDataDir is the packaged native server data directory, used by
 	// an offline restore when no key file is configured yet.
 	BackupNativeDataDir = "/data"
-	// BackupArtifactsDir is the custom-build output volume (rdgen-data).
-	BackupArtifactsDir = "/rdgen-data"
 	// BackupDeploymentDir is the read-only deployment mount.
 	BackupDeploymentDir = "/deployment"
 )
@@ -51,8 +49,12 @@ type BackupPaths struct {
 	NativeDBPath string
 	// UploadsDir is the admin-uploaded file tree.
 	UploadsDir string
-	// ArtifactsDir is the custom-build output volume.
+	// ArtifactsDir is the effective local artifact root (storage.local.root,
+	// default /rdgen-data). With S3 it is scratch space only and is not archived.
 	ArtifactsDir string
+	// ArtifactStorageType is the effective artifact backend (local or s3).
+	// Empty keeps the historical local contract for directly constructed paths.
+	ArtifactStorageType string
 	// DeploymentDir is the read-only deployment mount, if present.
 	DeploymentDir string
 	// ConfigFile is the configured API YAML file, archived when it exists.
@@ -64,6 +66,14 @@ type BackupPaths struct {
 	LoggerPath string
 	// DatabaseEngine is the configured GORM engine name.
 	DatabaseEngine string
+}
+
+// artifactStorage returns the effective artifact backend for archive coverage.
+func (p BackupPaths) artifactStorage() string {
+	if p.ArtifactStorageType == config.StorageTypeS3 {
+		return config.StorageTypeS3
+	}
+	return config.StorageTypeLocal
 }
 
 // ResolveBackupPaths derives the export roots from deployment configuration.
@@ -89,12 +99,22 @@ func resolveBackupPaths(cfg *config.Config, configFile string, getenv func(strin
 	if getenv == nil {
 		getenv = os.Getenv
 	}
+	artifactRoot := cfg.Storage.EffectiveLocalRoot()
+	if err := config.ValidateLocalArtifactRoot(artifactRoot); err != nil {
+		return BackupPaths{}, fmt.Errorf("backup: %w", err)
+	}
+	artifactStorage := cfg.Storage.EffectiveType()
+	if requireKeyFile && artifactStorage != config.StorageTypeLocal && artifactStorage != config.StorageTypeS3 {
+		return BackupPaths{}, fmt.Errorf("backup: storage.type must be %q or %q, got %q",
+			config.StorageTypeLocal, config.StorageTypeS3, artifactStorage)
+	}
 	paths := BackupPaths{
-		ArtifactsDir:   BackupArtifactsDir,
-		DeploymentDir:  BackupDeploymentDir,
-		ConfigFile:     configFile,
-		LoggerPath:     cfg.Logger.Path,
-		DatabaseEngine: cfg.Gorm.Type,
+		ArtifactsDir:        artifactRoot,
+		ArtifactStorageType: artifactStorage,
+		DeploymentDir:       BackupDeploymentDir,
+		ConfigFile:          configFile,
+		LoggerPath:          cfg.Logger.Path,
+		DatabaseEngine:      cfg.Gorm.Type,
 	}
 	if paths.DatabaseEngine == "" {
 		paths.DatabaseEngine = config.TypeSqlite
@@ -238,6 +258,14 @@ type restoreDestinationPath struct {
 
 // restoreDestinations lists every path a restore may write.
 func restoreDestinations(paths BackupPaths) []restoreDestinationPath {
+	return append(fixedRestoreDestinations(paths),
+		restoreDestinationPath{"artifacts directory", paths.ArtifactsDir})
+}
+
+// fixedRestoreDestinations lists the destinations constrained to the fixed
+// mounted roots. The local artifact root is configurable and validated on its
+// own instead.
+func fixedRestoreDestinations(paths BackupPaths) []restoreDestinationPath {
 	return []restoreDestinationPath{
 		{"API data directory", paths.APIDataDir},
 		{"API database", paths.APIDBPath},
@@ -246,8 +274,17 @@ func restoreDestinations(paths BackupPaths) []restoreDestinationPath {
 		{"server public key", paths.PublicKeyFile},
 		{"server private key", paths.PrivateKeyFile},
 		{"uploads directory", paths.UploadsDir},
-		{"artifacts directory", paths.ArtifactsDir},
 	}
+}
+
+// ValidateRestoreArtifactRoot validates the configurable local artifact root:
+// its path shape and that no existing component is a symlink. Entries are
+// still resolved and checked inside this root per file during the write.
+func ValidateRestoreArtifactRoot(root string) error {
+	if err := config.ValidateLocalArtifactRoot(root); err != nil {
+		return fmt.Errorf("%w: %v", ErrBackupRestoreInvalid, err)
+	}
+	return validateRestorePath(root)
 }
 
 // ValidateRequiredRestoreDestinations fails before the first write when a
@@ -276,9 +313,14 @@ func ValidateRequiredRestoreDestinations(paths BackupPaths, engine string) error
 }
 
 // ValidateRestoreDestinations refuses a restore destination outside the
-// deployment's fixed mounted roots. The deployment environment archived in a
-// backup is untrusted, so any path it influences must still resolve inside a
-// root the deployment actually mounts before anything is written.
+// deployment's fixed mounted roots and validates the configurable local
+// artifact root. The deployment environment archived in a backup is untrusted:
+// other destinations must resolve inside a mounted root before anything is
+// written, while the artifact root (from current config or the archived .env
+// only when the current environment leaves it unset) is checked for a safe
+// absolute clean non-root path and symlink-free existing components. The
+// archive itself already holds the server keys and secrets; these checks keep
+// an archived path from redirecting writes outside their owning roots.
 func ValidateRestoreDestinations(paths BackupPaths, roots []string) error {
 	engine := paths.DatabaseEngine
 	if engine == "" {
@@ -296,7 +338,7 @@ func ValidateRestoreDestinations(paths BackupPaths, roots []string) error {
 	if len(cleaned) == 0 {
 		return errors.New("backup restore: no destination roots are configured")
 	}
-	for _, destination := range restoreDestinations(paths) {
+	for _, destination := range fixedRestoreDestinations(paths) {
 		if destination.path == "" {
 			continue
 		}
@@ -305,7 +347,7 @@ func ValidateRestoreDestinations(paths BackupPaths, roots []string) error {
 				destination.label, destination.path, strings.Join(cleaned, ", "))
 		}
 	}
-	return nil
+	return ValidateRestoreArtifactRoot(paths.ArtifactsDir)
 }
 
 // pathWithinAny reports whether candidate equals or is below one of roots.
