@@ -269,8 +269,8 @@ across sample boundaries until a stream, source or connection reset.
 Average/maximum fields are null when the interval measured nothing, and
 `inputToPresentSamples` is then 0. `inputMessagesSent` counts the remote-input
 messages actually sent in the interval (key events from `inputKey` and
-`inputString`, and every `inputMouse` event including plain pointer moves;
-`ctrlAltDel`, `lockScreen` and OS-password input are not counted), and
+`inputString`, and every `inputMouse` event including coalesced plain pointer
+moves; `ctrlAltDel`, `lockScreen` and OS-password input are not counted), and
 `sendBufferedMaxBytes` is the maximum outbound queue depth observed on the
 session transport (`WebSocket.bufferedAmount` on the relay,
 `RTCDataChannel.bufferedAmount` on direct WebRTC), read at each input send and
@@ -279,6 +279,14 @@ gap fields cover WebCodecs presentation only: they exclude OGV VP9 fallback
 draws, worker/main-thread coalescing, compositor refreshes and network or
 encoder time, so they bound local input-to-canvas latency rather than full
 end-to-end latency.
+
+Hover-only pointer moves (no button held) are coalesced latest-wins to at
+most one mouse-move message per animation frame while the local cursor
+position updates per event. Pending hover moves are flushed or superseded by
+exact positions before button, wheel and keyboard input, and discarded on
+input release, pointer cancel/lost capture, focus loss, capture or display
+mode invalidation and session close/unmount. Held-button drag moves, button
+transitions and wheel/click order remain immediate.
 
 ## Session diagnostics
 

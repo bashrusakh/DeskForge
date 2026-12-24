@@ -143,8 +143,30 @@ SPY_MOUSE = """async () => {
   if (window.__uiMouseSpy) return;
   const { remoteSession } = await import('/webclient/ui/src/session/remote-session.ts');
   const original = remoteSession.inputMouse.bind(remoteSession);
-  remoteSession.inputMouse = (...args) => (window.uiMouseCalls.push(args.slice(0, 3)), original(...args));
+  remoteSession.inputMouse = (...args) => (window.uiMouseCalls.push(args.slice(0, 4)), original(...args));
   window.__uiMouseSpy = true;
+}"""
+
+POINTER_HELPERS = """async () => {
+  const { remoteSession } = await import('/webclient/ui/src/session/remote-session.ts');
+  const { mapPointer } = await import('/webclient/ui/src/session/pointer.ts');
+  const store = videoFixture.store;
+  const canvas = [...document.querySelectorAll('.remote-canvas__video')].find(c => c.getClientRects().length);
+  const map = (clientX, clientY) => mapPointer(
+    clientX, clientY, canvas.getBoundingClientRect(),
+    { width: store.remoteWidth, height: store.remoteHeight },
+    { x: store.remoteX, y: store.remoteY });
+  const fire = (type, clientX, clientY, init = {}) => canvas.dispatchEvent(
+    type === 'wheel'
+      ? new WheelEvent(type, { bubbles: true, cancelable: true, clientX, clientY, ...init })
+      : new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7,
+          pointerType: 'mouse', isPrimary: true, clientX, clientY, ...init }));
+  const waitFrame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  window.pointerTest = {
+    store, map, fire, waitFrame,
+    hover: (x, y, init = {}) => fire('pointermove', x, y, { buttons: 0, ...init }),
+    close: () => remoteSession.close(),
+  };
 }"""
 
 SPY_KEYS = """async () => {
@@ -1989,6 +2011,123 @@ def exercise_toolbar_coarse_pointer(browser, url, root):
         context.close()
 
 
+def exercise_pointer_coalescing(browser, url, root):
+    context, page, errors = fresh_session(browser, url, root, {"width": 1280, "height": 800})
+    try:
+        page.evaluate(SPY_MOUSE)
+        page.evaluate(POINTER_HELPERS)
+
+        # Synchronous hover moves stay pending until an animation frame, then
+        # send only the newest position with its modifiers; local cursor state
+        # still tracks the latest event immediately.
+        page.evaluate("""() => {
+          const { store, map, hover } = window.pointerTest;
+          const points = [[200, 200], [400, 300], [600, 400], [820, 520]];
+          const expected = map(...points.at(-1));
+          window.uiMouseCalls = [];
+          hover(...points[0], { shiftKey: true }); hover(...points[1], { ctrlKey: true });
+          hover(...points[2]); hover(...points[3], { altKey: true, metaKey: true });
+          window.pointerTest.sync = { count: window.uiMouseCalls.length,
+            cursor: [store.cursor.x, store.cursor.y], local: store.cursorPositionLocal,
+            expected: [expected.x, expected.y] };
+        }""")
+        sync = page.evaluate("() => window.pointerTest.sync")
+        assert sync["count"] == 0, sync
+        assert sync["local"] is True and sync["cursor"] == sync["expected"], sync
+        page.evaluate("() => window.pointerTest.waitFrame()")
+        calls = page.evaluate("() => window.uiMouseCalls")
+        assert len(calls) == 1 and calls[0][:3] == [0, *sync["expected"]], calls
+        assert calls[0][3] == {"alt": True, "ctrl": False, "shift": False, "command": True}, calls
+
+        # A click supersedes pending hover and stays at the exact click point.
+        page.evaluate("() => { window.uiMouseCalls = []; }")
+        page.evaluate("""() => {
+          const { store, map, hover, fire } = window.pointerTest;
+          hover(300, 260);
+          hover(420, 340);
+          const click = map(640, 420);
+          fire('pointerdown', 640, 420, { button: 0, buttons: 1 });
+          fire('pointerup', 640, 420, { button: 0, buttons: 0 });
+          window.pointerTest.click = { point: [click.x, click.y], cursor: [store.cursor.x, store.cursor.y],
+            calls: window.uiMouseCalls.slice() };
+        }""")
+        click = page.evaluate("() => window.pointerTest.click")
+        assert click["cursor"] == click["point"], click
+        assert [c[:3] for c in click["calls"]] == [
+            [8, *click["point"]], [9, *click["point"]], [10, *click["point"]],
+        ], click
+        page.evaluate("() => window.pointerTest.waitFrame()")
+        assert page.evaluate("() => window.uiMouseCalls.length") == 3
+
+        # Held-button drag moves are immediate and never coalesced or dropped.
+        page.evaluate("() => { window.uiMouseCalls = []; }")
+        page.evaluate("""() => {
+          const { store, map, fire } = window.pointerTest;
+          const start = map(300, 300), mid = map(380, 350), end = map(520, 410);
+          fire('pointerdown', 300, 300, { button: 0, buttons: 1 });
+          fire('pointermove', 380, 350, { buttons: 1 });
+          fire('pointermove', 520, 410, { buttons: 1 });
+          fire('pointerup', 520, 410, { button: 0, buttons: 0 });
+          window.pointerTest.drag = { start: [start.x, start.y], mid: [mid.x, mid.y],
+            end: [end.x, end.y], cursor: [store.cursor.x, store.cursor.y], calls: window.uiMouseCalls.slice() };
+        }""")
+        drag = page.evaluate("() => window.pointerTest.drag")
+        assert drag["cursor"] == drag["end"], drag
+        assert [c[:3] for c in drag["calls"]] == [
+            [8, *drag["start"]], [9, *drag["start"]],
+            [8, *drag["mid"]], [8, *drag["end"]], [10, *drag["end"]],
+        ], drag
+
+        # Wheel input supersedes pending hover with its exact position first.
+        page.evaluate("() => { window.uiMouseCalls = []; }")
+        page.evaluate("""() => {
+          const { store, map, hover, fire } = window.pointerTest;
+          hover(200, 220);
+          hover(300, 280);
+          const at = map(500, 360);
+          fire('wheel', 500, 360, { deltaX: 0, deltaY: 120 });
+          window.pointerTest.wheel = { point: [at.x, at.y], cursor: [store.cursor.x, store.cursor.y],
+            calls: window.uiMouseCalls.slice() };
+        }""")
+        wheel = page.evaluate("() => window.pointerTest.wheel")
+        assert wheel["cursor"] == wheel["point"], wheel
+        assert [c[:3] for c in wheel["calls"]] == [
+            [0, *wheel["point"]], [35, 0, -1],
+        ], wheel
+        page.evaluate("() => window.pointerTest.waitFrame()")
+        assert page.evaluate("() => window.uiMouseCalls.length") == 2
+
+        def dropped_after(setup):
+            page.evaluate("() => { window.uiMouseCalls = []; }")
+            page.evaluate(setup)
+            page.evaluate("() => window.pointerTest.waitFrame()")
+            assert page.evaluate("() => window.uiMouseCalls.length") == 0
+
+        dropped_after("""() => {
+          const { hover, fire } = window.pointerTest;
+          hover(240, 240); hover(340, 340);
+          fire('pointercancel', 340, 340, { buttons: 0 });
+        }""")
+        dropped_after("""() => {
+          const { store, hover } = window.pointerTest;
+          hover(260, 260); hover(360, 360); store.setDisplayMode('actual');
+        }""")
+        page.evaluate("() => window.pointerTest.store.setDisplayMode('fit')")
+        page.evaluate("() => window.pointerTest.waitFrame()")
+        dropped_after("""() => {
+          const { hover } = window.pointerTest;
+          hover(280, 280); hover(380, 380); window.dispatchEvent(new Event('blur'));
+        }""")
+        dropped_after("""() => {
+          const p = window.pointerTest;
+          p.hover(300, 300); p.hover(400, 400); p.close();
+        }""")
+        assert not errors, errors
+        print("PASS pointer hover coalescing", flush=True)
+    finally:
+        context.close()
+
+
 def exercise_toolbar_overlay(browser, url, root, output):
     exercise_toolbar_auto_hide(browser, url, root, output)
     exercise_toolbar_blockers(browser, url, root)
@@ -2008,6 +2147,7 @@ if __name__ == "__main__":
             exercise_ui(browser,url,root,output,revision)
             if revision == "head":
                 exercise_diagnostics(browser,url,root,output)
+                exercise_pointer_coalescing(browser,url,root)
                 exercise_toolbar_overlay(browser,url,root,output)
         finally:
             browser.close()
