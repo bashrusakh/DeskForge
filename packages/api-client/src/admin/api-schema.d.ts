@@ -2577,7 +2577,7 @@ export interface paths {
         };
         /**
          * Organization license projection
-         * @description Read-only license state, expiry, organization-relevant features, quotas and only this organization's usage. Excludes artifact, hash, license id, scope, public key material and other organizations' usage.
+         * @description Read-only license state, expiry, granted and denied license features, quotas and only this organization's usage. Excludes artifact, hash, license id, scope, public key material and other organizations' usage.
          */
         get: operations["AdminOrgLicense"];
         put?: never;

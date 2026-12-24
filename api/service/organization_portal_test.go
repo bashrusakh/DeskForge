@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"gorm.io/driver/sqlite"
@@ -138,26 +139,67 @@ func TestOrganizationDisabledCheckIsFlagGated(t *testing.T) {
 	}
 }
 
-func TestOrgLicenseFeatureWhitelistCoversVocabulary(t *testing.T) {
-	for _, feature := range model.LicenseFeatureIDs() {
-		visible, known := orgLicenseFeatureDecision(feature)
-		if !known {
-			t.Fatalf("feature %q has no explicit org show/hide decision", feature)
-		}
-		switch feature {
-		case model.LicenseFeatureSSO, model.LicenseFeatureLDAP, model.LicenseFeatureWebClient,
-			model.LicenseFeatureCustomClientBuilder, model.LicenseFeatureAPITokens:
-			if visible {
-				t.Fatalf("feature %q must be hidden from the org projection", feature)
-			}
-		default:
-			if !visible {
-				t.Fatalf("feature %q must be shown in the org projection", feature)
-			}
-		}
+func TestOrgLicenseStatusProjectsGrantedAndDeniedFeatures(t *testing.T) {
+	env := newLicenseTestEnv(t)
+	if err := env.db.AutoMigrate(
+		&model.Organization{}, &model.Group{}, &model.User{}, &model.DeviceGroup{},
+		&model.Peer{}, &model.AddressBook{},
+	); err != nil {
+		t.Fatalf("migrate organization tables: %v", err)
 	}
-	if _, known := orgLicenseFeatureDecision("unknown_future_feature"); known {
-		t.Fatal("unknown feature must not be classified as known")
+	org, err := CreateOrganization(env.db, &model.Organization{Name: "Feature Projection", SeatLimit: 5})
+	if err != nil {
+		t.Fatalf("create organization: %v", err)
+	}
+	previousAll := AllService
+	AllService = &Service{LicenseService: env.svc}
+	t.Cleanup(func() { AllService = previousAll })
+	if err := env.svc.SetProfile(model.LicenseProfileSelfHosted, true); err != nil {
+		t.Fatalf("set profile: %v", err)
+	}
+	scope, err := OrgScope(org.Id)
+	if err != nil {
+		t.Fatalf("org scope: %v", err)
+	}
+
+	status, err := OrgLicenseStatusForScope(env.db, scope)
+	if err != nil {
+		t.Fatalf("no-license projection: %v", err)
+	}
+	if status.Features == nil || len(status.Features) != 0 {
+		t.Fatalf("no-license features = %v, want empty array", status.Features)
+	}
+	if status.DeniedFeatures == nil || !slices.Equal(status.DeniedFeatures, model.LicenseFeatureIDs()) {
+		t.Fatalf("no-license denied features = %v, want all known %v", status.DeniedFeatures, model.LicenseFeatureIDs())
+	}
+
+	payload := env.validPayload()
+	payload.Features = []string{
+		model.LicenseFeatureAPITokens,
+		model.LicenseFeatureMultiUser,
+		model.LicenseFeatureSSO,
+	}
+	env.importValid(t, payload)
+	status, err = OrgLicenseStatusForScope(env.db, scope)
+	if err != nil {
+		t.Fatalf("licensed projection: %v", err)
+	}
+	wantGranted := []string{model.LicenseFeatureAPITokens, model.LicenseFeatureMultiUser, model.LicenseFeatureSSO}
+	wantDenied := []string{
+		model.LicenseFeatureAddressBook,
+		model.LicenseFeatureAudit,
+		model.LicenseFeatureConcurrentRelayLimit,
+		model.LicenseFeatureCustomClientBuilder,
+		model.LicenseFeatureDeviceGroups,
+		model.LicenseFeatureLDAP,
+		model.LicenseFeatureRelayBandwidthLimit,
+		model.LicenseFeatureWebClient,
+	}
+	if !slices.Equal(status.Features, wantGranted) {
+		t.Fatalf("granted features = %v, want %v", status.Features, wantGranted)
+	}
+	if !slices.Equal(status.DeniedFeatures, wantDenied) {
+		t.Fatalf("denied features = %v, want %v", status.DeniedFeatures, wantDenied)
 	}
 }
 

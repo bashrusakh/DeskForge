@@ -250,12 +250,15 @@ Stage 2 organization administration is **disabled by default**
 `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=false`). The schema stays at version
 313; enabling the flag adds no migration. With the flag off, the stage-2
 organization routes are not registered, existing routes and single-tenant
-behavior are unchanged, and every authenticated request records only
-throttled, bounded shadow counters (route class, scope kind, rows that would be
-filtered, routes without scope) using fixed route templates. Shadow logs never
-include usernames, organization names, email, tokens, IPs, request bodies,
-query strings or raw URLs; the default single-tenant baseline has zero
-unexpected divergences.
+behavior are unchanged, and authenticated requests, including device-token
+routes observed by route class, record only throttled, bounded shadow counters
+(route class, scope kind, rows that would be filtered, routes without scope and
+unexpected divergences) using fixed route templates. Non-user device-token
+credentials are classified with scope kind `none`; `rows_would_filter` remains
+`0` in stage 2 because legacy data-plane reads are not scope-converted until
+stage 4. Shadow logs never include usernames, organization names, email,
+tokens, IPs, request bodies, query strings or raw URLs; the default
+single-tenant baseline has zero unexpected divergences.
 
 When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
 
@@ -284,10 +287,10 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   organization through the validated `org_id` query parameter (missing,
   invalid or disabled selections are denied; there is no all-organizations
   mode). Global operators/auditors, `org_member` accounts and anonymous
-  requests are denied. `/org/license` shows state, expiry, organization-relevant
-  features, quotas and only that organization's own usage; artifact, hash,
-  scope, license id, public-key configuration and other organizations' usage
-  are never exposed. `/org/users` excludes global staff accounts.
+  requests are denied. `/org/license` shows state, expiry, complete known
+  granted and denied license features, quotas and only that organization's own
+  usage; artifact, hash, scope, license id, public-key configuration and other
+  organizations' usage are never exposed. `/org/users` excludes global staff accounts.
   `/org/dashboard` counts only the organization's members, statuses, groups,
   device groups and devices attributed by verified owner, else device group,
   else server-level.

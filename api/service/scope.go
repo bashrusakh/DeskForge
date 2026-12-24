@@ -18,8 +18,11 @@ type Scope struct {
 }
 
 const (
-	ScopeKindGlobal  = "global"
-	ScopeKindOrg     = "org"
+	ScopeKindGlobal = "global"
+	ScopeKindOrg    = "org"
+	// ScopeKindNone classifies an authenticated non-user credential (such as
+	// a device API token) that has no user or organization principal scope.
+	ScopeKindNone    = "none"
 	ScopeKindInvalid = "invalid"
 )
 

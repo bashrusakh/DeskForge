@@ -183,12 +183,15 @@ The schema stays at version 313 (the stage-1 `organizations` root table,
 UI. It is controlled by `app.organizations-enabled`
 (`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED`, default `false`). With the flag off,
 none of the organization routes below are registered, existing routes and
-single-tenant behavior are unchanged, and authenticated requests record only
-throttled, bounded shadow counters: route class, scope kind, rows that would be
-filtered, routes without scope and unexpected divergences. Shadow logs use
-fixed route templates and never contain usernames, organization names, email,
-tokens, IPs, request bodies, query strings or raw URLs; the default
-single-tenant baseline has zero unexpected divergences.
+single-tenant behavior are unchanged, and authenticated requests, including
+device-token routes observed by route class, record only throttled, bounded
+shadow counters: route class, bounded scope kind (`global`, `org`, `none` for
+non-user device-token credentials, or `invalid`), rows that would be filtered,
+routes without scope and unexpected divergences. `rows_would_filter` remains `0`
+in stage 2 because legacy data-plane reads are not scope-converted until stage
+4. Shadow logs use fixed route templates and never contain usernames,
+organization names, email, tokens, IPs, request bodies, query strings or raw
+URLs; the default single-tenant baseline has zero unexpected divergences.
 
 With the flag on, every route remains additive and existing routes keep their
 guards:
@@ -201,7 +204,7 @@ guards:
 | `POST /api/admin/organization/update` | Global administrator only; optional `name`, `seat_limit` and `status` (`0` disabled, `1` enabled/re-enabled); audited |
 | `POST /api/admin/organization/disable` | Global administrator only; disables organization and revokes non-global member sessions/tokens in the same audited transaction |
 | `GET /api/admin/org/current` | Read-only selected/own organization metadata |
-| `GET /api/admin/org/license` | Read-only license projection: state, expiry, organization-relevant features, quotas and only this organization's usage/seats; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
+| `GET /api/admin/org/license` | Read-only license projection: state, expiry, complete known granted and denied license features, quotas and only this organization's usage/seats; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
 | `GET /api/admin/org/users` | Read-only paginated organization members; excludes global staff accounts and organization 0 |
 | `GET /api/admin/org/dashboard` | Organization-only counters: users/statuses, groups, device groups and devices attributed by verified owner, else device group, else server-level |
 

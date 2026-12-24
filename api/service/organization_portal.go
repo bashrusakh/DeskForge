@@ -188,8 +188,8 @@ func ListOrgUsersChecked(db *gorm.DB, scope Scope, page, pageSize uint, where fu
 
 // OrgLicenseStatus is the organization-scoped license projection. It carries
 // no artifact, hash, license id, scope, public key configuration or global
-// usage: only the installation state, expiry, features relevant to an
-// organization, quotas, the organization's own usage and seat counts.
+// usage: only the installation state, expiry, complete known granted and
+// denied feature sets, quotas, the organization's own usage and seat counts.
 type OrgLicenseStatus struct {
 	Profile            string            `json:"profile"`
 	Enforced           bool              `json:"enforced"`
@@ -208,40 +208,6 @@ type OrgLicenseStatus struct {
 	Now                int64             `json:"now"`
 	SeatLimit          int               `json:"seat_limit"`
 	SeatsUsed          uint64            `json:"seats_used"`
-}
-
-// orgLicenseFeatureDecision is the complete show/hide whitelist for known
-// license features in the org projection. Every known feature has an explicit
-// decision; unknown ids are never shown.
-func orgLicenseFeatureDecision(id string) (visible bool, known bool) {
-	switch id {
-	case model.LicenseFeatureMultiUser,
-		model.LicenseFeatureAddressBook,
-		model.LicenseFeatureDeviceGroups,
-		model.LicenseFeatureAudit,
-		model.LicenseFeatureConcurrentRelayLimit,
-		model.LicenseFeatureRelayBandwidthLimit:
-		return true, true
-	case model.LicenseFeatureSSO,
-		model.LicenseFeatureLDAP,
-		model.LicenseFeatureWebClient,
-		model.LicenseFeatureCustomClientBuilder,
-		model.LicenseFeatureAPITokens:
-		return false, true
-	default:
-		return false, false
-	}
-}
-
-func orgVisibleLicenseFeatures(ids []string, visible bool) []string {
-	filtered := make([]string, 0, len(ids))
-	for _, id := range ids {
-		show, known := orgLicenseFeatureDecision(id)
-		if known && show == visible {
-			filtered = append(filtered, id)
-		}
-	}
-	return filtered
 }
 
 // OrgLicenseStatusForScope builds the read-only license projection for one
@@ -276,8 +242,8 @@ func OrgLicenseStatusForScope(db *gorm.DB, scope Scope) (*OrgLicenseStatus, erro
 		State:              ent.State,
 		StateReason:        ent.StateReason,
 		Pro:                ent.Pro,
-		Features:           orgVisibleLicenseFeatures(SortedLicenseFeatureIDs(ent.Features), true),
-		DeniedFeatures:     orgVisibleLicenseFeatures(DeniedLicenseFeatureIDs(ent.Features), false),
+		Features:           SortedLicenseFeatureIDs(ent.Features),
+		DeniedFeatures:     DeniedLicenseFeatureIDs(ent.Features),
 		Quotas:             map[string]uint64{},
 		Usage:              map[string]uint64{},
 		OverQuota:          []string{},

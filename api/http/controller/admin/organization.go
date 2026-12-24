@@ -212,7 +212,7 @@ func (ct *OrgPortal) Current(c *gin.Context) {
 // License
 // @Tags ORG_PORTAL
 // @Summary Organization license projection
-// @Description Read-only license state, expiry, organization-relevant features, quotas and only this organization's usage. Excludes artifact, hash, license id, scope, public key material and other organizations' usage.
+// @Description Read-only license state, expiry, granted and denied license features, quotas and only this organization's usage. Excludes artifact, hash, license id, scope, public key material and other organizations' usage.
 // @Produce json
 // @Param org_id query int false "Organization id selected by a global administrator"
 // @Success 200 {object} response.Response{data=service.OrgLicenseStatus}

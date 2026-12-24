@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -925,6 +926,29 @@ func TestOrganizationLicenseProjectionAndDashboardAttribution(t *testing.T) {
 	if err := licenseService.SetProfile(model.LicenseProfileSelfHosted, true); err != nil {
 		t.Fatalf("set profile: %v", err)
 	}
+	env := h.mustOK(f.orgAdminAToken, http.MethodGet,
+		"/api/admin/org/license?org_id="+fmt.Sprint(f.orgB.Id), "", map[string]string{"org_id": fmt.Sprint(f.orgB.Id)})
+	var noLicenseStatus service.OrgLicenseStatus
+	if err := json.Unmarshal(env.Data, &noLicenseStatus); err != nil {
+		t.Fatalf("decode no-license org license: %v (%s)", err, string(env.Data))
+	}
+	if noLicenseStatus.Profile != model.LicenseProfileSelfHosted ||
+		noLicenseStatus.State != model.LicenseStateNotActivated ||
+		len(noLicenseStatus.Features) != 0 ||
+		!slices.Equal(noLicenseStatus.DeniedFeatures, model.LicenseFeatureIDs()) {
+		t.Fatalf("no-license org license = %+v, want every known feature denied", noLicenseStatus)
+	}
+	if noLicenseStatus.Usage[model.LicenseQuotaUsers] != 3 ||
+		noLicenseStatus.Usage[model.LicenseQuotaManagedDevices] != 6 ||
+		noLicenseStatus.Usage[model.LicenseQuotaAddressBookEntries] != 3 ||
+		noLicenseStatus.Usage[model.LicenseQuotaAssignments] != 3 {
+		t.Fatalf("no-license org A usage = %v", noLicenseStatus.Usage)
+	}
+	if _, ok := noLicenseStatus.Usage[model.LicenseQuotaRelayChannels]; ok {
+		t.Fatalf("no-license relay_channels must not report row usage: %v", noLicenseStatus.Usage)
+	}
+	noLicenseRaw := string(env.Data)
+
 	payload := model.LicensePayload{
 		Version: service.LicenseArtifactVersion, LicenseId: "secret-license-id",
 		Scope:    model.LicenseScope{Type: model.LicenseScopeSelfHosted, Identifier: "secret-scope-id"},
@@ -943,7 +967,7 @@ func TestOrganizationLicenseProjectionAndDashboardAttribution(t *testing.T) {
 	}
 	applyTestLicense(t, licenseService, payload)
 
-	env := h.mustOK(f.orgAdminAToken, http.MethodGet,
+	env = h.mustOK(f.orgAdminAToken, http.MethodGet,
 		"/api/admin/org/license?org_id="+fmt.Sprint(f.orgB.Id), "", map[string]string{"org_id": fmt.Sprint(f.orgB.Id)})
 	var status service.OrgLicenseStatus
 	if err := json.Unmarshal(env.Data, &status); err != nil {
@@ -970,35 +994,28 @@ func TestOrganizationLicenseProjectionAndDashboardAttribution(t *testing.T) {
 	if status.ExpiresAt != payload.ExpiresAt || status.ExpiresAt <= time.Now().Unix() {
 		t.Fatalf("org license expiry = %d, want %d", status.ExpiresAt, payload.ExpiresAt)
 	}
-	visible := map[string]bool{}
+	granted := map[string]bool{}
 	for _, feature := range status.Features {
-		visible[feature] = true
+		granted[feature] = true
 	}
-	for _, want := range []string{
-		model.LicenseFeatureMultiUser, model.LicenseFeatureAddressBook,
-		model.LicenseFeatureDeviceGroups, model.LicenseFeatureAudit,
-		model.LicenseFeatureConcurrentRelayLimit, model.LicenseFeatureRelayBandwidthLimit,
-	} {
-		if !visible[want] {
-			t.Fatalf("org license missing visible feature %s: %v", want, status.Features)
+	for _, want := range model.LicenseFeatureIDs() {
+		if !granted[want] {
+			t.Fatalf("org license missing granted feature %s: %v", want, status.Features)
 		}
 	}
-	for _, hidden := range []string{
-		model.LicenseFeatureSSO, model.LicenseFeatureLDAP, model.LicenseFeatureWebClient,
-		model.LicenseFeatureCustomClientBuilder, model.LicenseFeatureAPITokens,
-	} {
-		if visible[hidden] {
-			t.Fatalf("org license exposed forbidden feature %s: %v", hidden, status.Features)
-		}
+	if len(status.Features) != len(model.LicenseFeatureIDs()) || len(status.DeniedFeatures) != 0 {
+		t.Fatalf("org license features=%v denied_features=%v, want all known features granted", status.Features, status.DeniedFeatures)
 	}
 	raw := string(env.Data)
-	for _, forbiddenKey := range []string{
-		`"artifact_hash"`, `"license_id"`, `"scope_type"`, `"scope_identifier"`,
-		`"public_keys_configured"`, `"source"`, `"policy_version"`, `"revoked_at"`,
-		`"imported_at"`, `"last_seen_at"`, `"relay_caps"`,
-	} {
-		if strings.Contains(raw, forbiddenKey) {
-			t.Fatalf("org license leaked %s: %s", forbiddenKey, raw)
+	for _, body := range []string{noLicenseRaw, raw} {
+		for _, forbiddenKey := range []string{
+			`"artifact_hash"`, `"license_id"`, `"scope_type"`, `"scope_identifier"`,
+			`"public_keys_configured"`, `"source"`, `"policy_version"`, `"revoked_at"`,
+			`"imported_at"`, `"last_seen_at"`, `"relay_caps"`,
+		} {
+			if strings.Contains(body, forbiddenKey) {
+				t.Fatalf("org license leaked %s: %s", forbiddenKey, body)
+			}
 		}
 	}
 	var stored model.License
