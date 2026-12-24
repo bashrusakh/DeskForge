@@ -43,7 +43,7 @@ func TestAdminRouteRoleMatrix(t *testing.T) {
 	if err := db.AutoMigrate(
 		&model.User{}, &model.UserToken{}, &model.AccessPolicy{}, &model.UserGroupRule{},
 		&model.DeviceGroupGrant{}, &model.Group{}, &model.DeviceGroup{}, &model.ServerAudit{},
-		&model.Peer{}, &model.LoginLog{}, &model.PresenceSnapshot{},
+		&model.Peer{}, &model.LoginLog{}, &model.PresenceSnapshot{}, &model.AddressBook{},
 	); err != nil {
 		t.Fatalf("migrate tables: %v", err)
 	}
@@ -148,6 +148,7 @@ func TestAdminRouteRoleMatrix(t *testing.T) {
 	}{
 		{"access policy is admin only", http.MethodGet, "/api/admin/access/policy", "", []model.Role{admin}},
 		{"peer management is admin and operator", http.MethodGet, "/api/admin/peer/list", "", []model.Role{admin, operator}},
+		{"peer simpleData is available to every authenticated role", http.MethodPost, "/api/admin/peer/simpleData", `{"ids":["missing"]}`, []model.Role{admin, operator, auditor, model.RoleSelfService}},
 		{"login log read is all privileged roles", http.MethodGet, "/api/admin/login_log/list", "", []model.Role{admin, operator, auditor}},
 		{"login log delete stays admin only", http.MethodPost, "/api/admin/login_log/delete", "{}", []model.Role{admin}},
 		{"dashboard is all privileged roles", http.MethodGet, "/api/admin/dashboard/stats", "", []model.Role{admin, operator, auditor}},

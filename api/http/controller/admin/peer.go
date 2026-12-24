@@ -448,9 +448,11 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 }
 
 // SimpleData returns the requested peer IDs and versions with their computed
-// presence. Rows are one page of at most MaxBatchIDs; presence is set only for
-// an Id whose complete matched set is exactly one matched row, so page
-// truncation never makes a duplicated Id look unique.
+// presence. Administrators and operators may request any peer IDs; every other
+// caller receives only rows whose ID is in the caller's own address book.
+// Rows are one page of at most MaxBatchIDs; presence is set only for an Id
+// whose complete matched set is exactly one matched row, so page truncation
+// never makes a duplicated Id look unique.
 // @Tags Peer
 // @Summary Get peer version data
 // @Description Authenticated peer version lookup used by the admin panel.
@@ -480,7 +482,27 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 		response.FailStatus(c, 500, 500, "failed to load device")
 		return
 	}
-	res, err := simpleDataPresence(f.Ids, snapshot)
+	ids := f.Ids
+	userService := service.AllService.UserService
+	caller := userService.CurUser(c)
+	if !userService.HasRole(caller, model.RoleAdmin, model.RoleOperator) {
+		var userId uint
+		if caller != nil {
+			userId = caller.Id
+		}
+		ids, err = service.AllService.AddressBookService.AllowedPeerIdsForUser(userId, f.Ids)
+		if err != nil {
+			response.FailStatus(c, 500, 500, "failed to load device")
+			return
+		}
+		if len(ids) == 0 {
+			res := &model.PeerList{Peers: []*model.Peer{}}
+			res.SetRequest(1, admin.MaxBatchIDs)
+			response.Success(c, res)
+			return
+		}
+	}
+	res, err := simpleDataPresence(ids, snapshot)
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load device")
 		return

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -37,6 +39,7 @@ func dropPeerTable(t *testing.T, db *gorm.DB) {
 
 type peerListErrorCase struct {
 	name       string
+	caller     *model.User
 	prepare    func(t *testing.T, db *gorm.DB) string
 	verify     func(t *testing.T, data json.RawMessage)
 	wantStatus int
@@ -49,7 +52,12 @@ func runPeerListErrorCases(t *testing.T, handler func(*gin.Context), cases []pee
 		t.Run(tc.name, func(t *testing.T) {
 			db, _ := setupPeerAdminController(t)
 			body := tc.prepare(t, db)
-			w := callPeerHandler(t, handler, http.MethodPost, "/", body)
+			var w *httptest.ResponseRecorder
+			if tc.caller != nil {
+				w = callPeerHandlerAs(t, tc.caller, handler, http.MethodPost, "/", body)
+			} else {
+				w = callPeerHandler(t, handler, http.MethodPost, "/", body)
+			}
 			var payload peerEnvelope
 			if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
 				t.Fatalf("decode response %q: %v", w.Body.String(), err)
@@ -123,10 +131,74 @@ func TestPeerSimpleDataReportsDatabaseErrors(t *testing.T) {
 				failPeerFind(t, db)
 				return `{"ids":["peer-1"]}`
 			},
+			verify:     verifyPeerErrorHasNoData,
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   500,
+		},
+		{
+			name:   "ownership filter failure",
+			caller: peerCaller(7, model.RoleSelfService),
+			prepare: func(t *testing.T, db *gorm.DB) string {
+				if err := db.Migrator().DropTable(&model.AddressBook{}); err != nil {
+					t.Fatalf("drop address books: %v", err)
+				}
+				return `{"ids":["peer-1"]}`
+			},
+			verify:     verifyPeerErrorHasNoData,
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   500,
+		},
+		{
+			name:   "non-operator list failure",
+			caller: peerCaller(7, model.RoleSelfService),
+			prepare: func(t *testing.T, db *gorm.DB) string {
+				if err := db.Create(&model.AddressBook{Id: "peer-1", UserId: 7}).Error; err != nil {
+					t.Fatalf("create address book entry: %v", err)
+				}
+				dropPeerTable(t, db)
+				return `{"ids":["peer-1"]}`
+			},
+			verify:     verifyPeerErrorHasNoData,
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   500,
+		},
+		{
+			name:   "presence query failure",
+			caller: peerCaller(7, model.RoleSelfService),
+			prepare: func(t *testing.T, db *gorm.DB) string {
+				createPeer(t, db, model.Peer{Id: "peer-1", Version: "1.2.3"})
+				if err := db.Create(&model.AddressBook{Id: "peer-1", UserId: 7}).Error; err != nil {
+					t.Fatalf("create address book entry: %v", err)
+				}
+				failPresenceCount(t, db)
+				return `{"ids":["peer-1"]}`
+			},
+			verify:     verifyPeerErrorHasNoData,
 			wantStatus: http.StatusInternalServerError,
 			wantCode:   500,
 		},
 	})
+}
+
+func verifyPeerErrorHasNoData(t *testing.T, data json.RawMessage) {
+	t.Helper()
+	if string(data) != "null" {
+		t.Fatalf("error data = %s, want null (no partial rows)", data)
+	}
+}
+
+func failPresenceCount(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	name := "test:presence_count_failure"
+	if err := db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if typ := reflect.TypeOf(tx.Statement.Dest); typ != nil && typ.Kind() == reflect.Ptr &&
+			typ.Elem().Kind() == reflect.Slice && typ.Elem().Elem().Name() == "matchedPeerCount" {
+			_ = tx.AddError(errors.New("presence count failed"))
+		}
+	}); err != nil {
+		t.Fatalf("register presence callback: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
 }
 
 // A peer read failure in the admin batch-create is an internal error (the 500

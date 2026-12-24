@@ -143,6 +143,40 @@ func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gor
 	return res, nil
 }
 
+// AllowedPeerIdsForUser returns the requested device ids present in the
+// user's own address-book rows, in request order without duplicates. A blank
+// user owns no rows, so a caller without an authenticated account gets none.
+// It is the single address-book ownership rule for peer lookups.
+func (s *AddressBookService) AllowedPeerIdsForUser(userId uint, requestedIds []string) ([]string, error) {
+	allowed := make([]string, 0, len(requestedIds))
+	if userId == 0 || len(requestedIds) == 0 {
+		return allowed, nil
+	}
+	var owned []string
+	if err := DB.Model(&model.AddressBook{}).
+		Distinct().
+		Where("user_id = ? AND id IN (?)", userId, requestedIds).
+		Pluck("id", &owned).Error; err != nil {
+		return nil, err
+	}
+	ownedSet := make(map[string]struct{}, len(owned))
+	for _, id := range owned {
+		ownedSet[id] = struct{}{}
+	}
+	added := make(map[string]struct{}, len(ownedSet))
+	for _, id := range requestedIds {
+		if _, ok := ownedSet[id]; !ok {
+			continue
+		}
+		if _, ok := added[id]; ok {
+			continue
+		}
+		added[id] = struct{}{}
+		allowed = append(allowed, id)
+	}
+	return allowed, nil
+}
+
 // Native peer pages keep the historical 1000-entry response cap as both the
 // default and the maximum.
 const (
