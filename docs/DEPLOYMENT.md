@@ -674,21 +674,25 @@ truncation: batches are rejected as a whole.
 | Quota | Counts |
 | --- | --- |
 | `users` | Account rows, on new account creation (register, admin create, SSO/LDAP provisioning) |
-| `managed_devices` | Centrally managed devices: peer rows assigned to an account or a device group |
+| `managed_devices` | Centrally managed devices: peer rows assigned to an account or a device group whose registration is not confirmed gone |
 | `address_book_entries` | Address-book entry rows, on create and bulk sync |
-| `assignments` | Devices assigned to an account |
+| `assignments` | Devices assigned to an account whose registration is not confirmed gone |
 | `relay_channels` | Not an API row count: carried to HBBR as the Pro concurrent relay pair cap (see [Commercial relay context](#commercial-relay-context)) |
 
 Anonymous HBBS registrations are not managed licensed devices: they never
 appear in the API device table and never count. The managed-device count is a
 single documented seam (`service.ManagedDeviceCount`) over peer rows with an
 account owner or a device group; the Device Management assignment state stays
-the permission model and does not change what the quota counts. Login and
-device registration never fail on a quota. An explicit assignment that would
-exceed a quota is rejected with an entitlement error (`managed_devices` or
-`assignments`) and writes nothing. Session duration and P2P are never
-commercially limited. Audit retention stays a separate setting (90 days by
-default; 0 keeps history forever).
+the permission model and does not change what the quota counts. Peer rows whose
+registration is confirmed gone (`registration_gone`) keep their metadata and
+history but do not count toward `managed_devices` or `assignments`; a restored
+same-GUID registration counts again. Sync-detected absence keeps the stored
+owner for such a restore, while an admin-confirmed delete clears the owner,
+group and assignment. Login and device registration never fail on a quota. An
+explicit assignment that would exceed a quota is rejected with an entitlement
+error (`managed_devices` or `assignments`) and writes nothing. Session duration
+and P2P are never commercially limited. Audit retention stays a separate
+setting (90 days by default; 0 keeps history forever).
 
 ### Free tier
 
