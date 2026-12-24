@@ -329,7 +329,7 @@ func TestDoctorReportArtifactStorageBackupCoverage(t *testing.T) {
 // A database behind the expected schema means the next startup migrates it.
 func TestDoctorReportFlagsAPendingSchemaMigration(t *testing.T) {
 	previous := CompiledSchemaVersion()
-	SetCompiledSchemaVersion(310)
+	SetCompiledSchemaVersion(312)
 	t.Cleanup(func() { SetCompiledSchemaVersion(previous) })
 
 	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
@@ -350,12 +350,12 @@ func TestDoctorReportFlagsAPendingSchemaMigration(t *testing.T) {
 // schema it does not know.
 func TestDoctorReportFlagsADatabaseAheadOfTheBuild(t *testing.T) {
 	previous := CompiledSchemaVersion()
-	SetCompiledSchemaVersion(310)
+	SetCompiledSchemaVersion(312)
 	t.Cleanup(func() { SetCompiledSchemaVersion(previous) })
 
 	cfg := config.Config{App: config.App{WebClient: 1, RequireAdminMFA: true}, Jwt: config.Jwt{Key: "k"}}
 	options := doctorTestOptions(t, nil, cfg)
-	options.SchemaVersion = func() (int, error) { return 311, nil }
+	options.SchemaVersion = func() (int, error) { return 313, nil }
 	report := NewDoctor(options).Report()
 
 	check, ok := doctorFinding(report, "schema.ahead")

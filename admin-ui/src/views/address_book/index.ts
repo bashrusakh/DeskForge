@@ -10,6 +10,7 @@ import { peerSimpleData as simpleData } from '@/api/client'
 import { normalizeDeviceId } from '@/utils/deviceConnection.ts'
 import { createContactDraft, contactDraftFromRow, contactDraftFromPeer, contactCredentialScope, clearContactCredentials, type ContactDraft, type PeerIdentity } from './contactDraft.ts'
 import { ownerId, collectionId, reloadScopedOptions, directoryIssue } from './contactDirectoryScope.ts'
+import { peerPresenceFromRows, peerPresenceValue, type PeerPresence } from '@/utils/peerPresence.ts'
 
 const apis = {
   admin: { list: admin_list, remove: admin_remove, update: admin_update, create: admin_create },
@@ -17,6 +18,14 @@ const apis = {
 }
 
 export type AddressBookScope = keyof typeof apis
+
+export interface AddressBookPeer {
+  id?: string
+  // Computed by the API on the simpleData enrichment row. It may be absent
+  // or empty for unmatched or ambiguous devices, which renders as unknown.
+  presence?: string
+  [key: string]: unknown
+}
 
 export interface AddressBookRow {
   id?: string
@@ -26,7 +35,8 @@ export interface AddressBookRow {
   user_id?: number
   collection_id?: number
   username?: string
-  peer?: Record<string, unknown>
+  deleted?: boolean
+  peer?: AddressBookPeer
   [key: string]: unknown
 }
 
@@ -73,13 +83,27 @@ export function useRepositories (api_type: AddressBookScope = 'my') {
   })
 
   const getList = createLatestListLoader(listQuery, listRes, params => apis[api_type].list(params as never), async rows => {
-    const ids = rows.map(item => item.id) as string[]
-    if (!ids.length) return rows
+    const items = rows as AddressBookRow[]
+    const ids = items.filter(item => !item.deleted).map(item => item.id) as string[]
+    if (!ids.length) return items
     const peers = await simpleData({ ids }).catch(() => null)
     const peerRows = peers?.data?.list
-    if (!Array.isArray(peerRows)) return rows
-    return rows.map(item => ({ ...item, peer: peerRows.find(peer => peer.id === item.id) }))
+    if (!Array.isArray(peerRows)) return items
+    return items.map(item => {
+      if (item.deleted) return item
+      const matches = peerRows.filter(peer => peer.id === item.id)
+      // Presence is resolved across every matching row (see the helper);
+      // the other peer fields keep the existing first-match view.
+      const peer = matches[0]
+      return {
+        ...item,
+        peer: peer ? { ...peer, presence: peerPresenceFromRows(matches) } : undefined,
+      }
+    })
   })
+  // Presence comes from the simpleData enrichment of each row's device id.
+  // A missing or invalid value stays unknown, never offline.
+  const presence = (row?: AddressBookRow | null): PeerPresence => peerPresenceValue(row?.peer?.presence)
   const handlerQuery = () => {
     listQuery.id = normalizeDeviceId(listQuery.id)
     if (listQuery.page === 1) {
@@ -235,6 +259,7 @@ export function useRepositories (api_type: AddressBookScope = 'my') {
     listRes,
     listQuery,
     getList,
+    presence,
     handlerQuery,
     collectionListQuery,
     getCollectionList,

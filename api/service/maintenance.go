@@ -22,9 +22,10 @@ const (
 
 // MaintenanceOptions configures the background data-growth maintenance.
 type MaintenanceOptions struct {
-	// AuditRetentionDays keeps AuditConn, AuditFile, LoginLog and
-	// ServerCmdAudit rows for this many days. 0 (the default) keeps them
-	// forever; a purge only runs when the value is explicitly positive.
+	// AuditRetentionDays keeps AuditConn, AuditFile, LoginLog, ServerCmdAudit
+	// and ServerAudit rows for this many days. 0 keeps them forever and
+	// disables the audit/login purge loop; a positive value enables it. The
+	// config layer supplies a default of 90 days.
 	AuditRetentionDays int
 	// Interval between runs. Zero selects one day.
 	Interval time.Duration
@@ -33,7 +34,7 @@ type MaintenanceOptions struct {
 	BatchSize int
 	// MaxBatches caps the batches per table per run. Zero selects 100.
 	MaxBatches int
-	// Now is injectable for tests. Nil selects time.Now.
+	// Now is injectable for tests. Nil selects time.Now().UTC().
 	Now func() time.Time
 }
 
@@ -54,7 +55,7 @@ func (o MaintenanceOptions) normalized() MaintenanceOptions {
 		o.AuditRetentionDays = maxRetentionDays
 	}
 	if o.Now == nil {
-		o.Now = time.Now
+		o.Now = func() time.Time { return time.Now().UTC() }
 	}
 	return o
 }
@@ -117,11 +118,14 @@ type purgeStats struct {
 	capped  bool
 }
 
-// runMaintenance is the testable pass body. Retention only runs for an
-// explicitly positive day count; dead-row cleanup only removes rows the
-// authentication paths already reject (InfoByAccessToken rejects an expired
-// token and MFA verification rejects an expired challenge), so it needs no
-// opt-in and no data is lost that could still be used.
+// runMaintenance is the testable pass body. Audit/login retention runs for a
+// positive day count (the config default is 90; explicit 0 keeps that history
+// forever). Dead-row cleanup always runs and only removes rows no path can
+// still use: expired user tokens (InfoByAccessToken rejects an expired token,
+// including legacy zero expiry), expired MFA challenges (MFA verification
+// rejects them) and device deployments with a positive expires_at in the past
+// (consumed or not; zero expiry never expires). It needs no opt-in and loses
+// no usable data.
 func runMaintenance(opts MaintenanceOptions, now time.Time) {
 	opts = opts.normalized()
 	if opts.AuditRetentionDays > 0 {
@@ -134,6 +138,7 @@ func runMaintenance(opts MaintenanceOptions, now time.Time) {
 			{"audit_file", &model.AuditFile{}},
 			{"login_log", &model.LoginLog{}},
 			{"server_cmd_audit", &model.ServerCmdAudit{}},
+			{"server_audit", &model.ServerAudit{}},
 		} {
 			purgeAndLog(opts, target.dest, "id", "created_at < ?", []any{cutoff}, target.label)
 		}
@@ -141,6 +146,7 @@ func runMaintenance(opts MaintenanceOptions, now time.Time) {
 
 	purgeAndLog(opts, &model.UserToken{}, "id", "expired_at < ?", []any{now.Unix()}, "expired user_token")
 	purgeAndLog(opts, &model.MFAChallenge{}, "user_id", "expires_at < ?", []any{now.Unix()}, "stale mfa_challenge")
+	purgeAndLog(opts, &model.DeviceDeployment{}, "row_id", "expires_at > 0 AND expires_at < ?", []any{now.Unix()}, "expired device_deployment")
 }
 
 func purgeAndLog(opts MaintenanceOptions, dest any, key, condition string, args []any, label string) {

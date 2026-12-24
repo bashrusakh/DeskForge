@@ -232,9 +232,12 @@ export function yuvFrameFromPlanes(p) {
 // URLs). One VideoDecoder per codec, created lazily on the first frame
 // of that codec; await-key and queue-drop state are per decoder.
 // Protocol in: {t:'init', codecs:{av1:VideoDecoderConfig,...}} /
-// {t:'select', codec, generation} / {t:'frame', codec, data:ArrayBuffer, key, pts(ms)}.
-// Out: {t:'native'|'raster'|'bitmap', frame, codec, revision, decoded, queueSize} or
-// {t:'yuv', codec, revision, decoded, queueSize, ...planes};
+// {t:'select', codec, generation} / {t:'frame', codec, data:ArrayBuffer, key, pts(ms)} /
+// {t:'batch', codec, buffer:ArrayBuffer, frames:[{offset, length, key, pts(ms)}]}.
+// A batch transfers one decoded message buffer and decodes frame views in order.
+// Out: {t:'native'|'raster'|'bitmap', frame, codec, revision, decoded, queueSize, coalesced} or
+// {t:'yuv', codec, revision, decoded, queueSize, coalesced, ...planes};
+// coalesced is the cumulative count of decoded results replaced while pending.
 // native carries a transferred VideoFrame, raster a worker-rasterized
 // ImageBitmap, and bitmap a createImageBitmap result.
 // main returns {t:'consumed', fallback?} after handling each result.
@@ -258,6 +261,7 @@ var outstanding = false;
 var extracting = false;
 var pending = null;
 var decoded = 0;
+var coalesced = 0;
 var activeCodec = null;
 var activeGeneration = 0;
 function dropPending() {
@@ -290,7 +294,7 @@ function decoderError(codec, st, e) {
   if (st.config.hardwareAcceleration === 'prefer-hardware' && !defaultOnly[codec]) {
     defaultOnly[codec] = true;
     teardown(codec);
-    self.postMessage({ t: 'need-key', codec: codec });
+    self.postMessage({ t: 'need-key', codec: codec, coalesced: coalesced });
     return;
   }
   postError(codec, e);
@@ -318,6 +322,7 @@ function getState(codec) {
 function onOutput(codec, st, frame) {
   if (decoders[codec] !== st || codec !== activeCodec || st.generation !== activeGeneration) { frame.close(); return; }
   decoded++;
+  if (pending) coalesced++;
   dropPending();
   pending = { codec: codec, st: st, frame: frame };
   pump();
@@ -365,7 +370,7 @@ function pump() {
     if (image) {
       var posted = false;
       try {
-        self.postMessage({ t: 'raster', codec: item.codec, revision: item.st.revision, generation: item.st.generation, frame: image, decoded: decoded, queueSize: item.st.dec.decodeQueueSize }, [image]);
+        self.postMessage({ t: 'raster', codec: item.codec, revision: item.st.revision, generation: item.st.generation, frame: image, decoded: decoded, queueSize: item.st.dec.decodeQueueSize, coalesced: coalesced }, [image]);
         posted = true;
       } catch (e) {
         try { image.close(); } catch (closeError) {}
@@ -381,7 +386,7 @@ function pump() {
   }
   if (native) {
     try {
-      self.postMessage({ t: 'native', codec: item.codec, revision: item.st.revision, generation: item.st.generation, frame: frame, decoded: decoded, queueSize: item.st.dec.decodeQueueSize }, [frame]);
+      self.postMessage({ t: 'native', codec: item.codec, revision: item.st.revision, generation: item.st.generation, frame: frame, decoded: decoded, queueSize: item.st.dec.decodeQueueSize, coalesced: coalesced }, [frame]);
       outstanding = true;
       decoded = 0;
       return; // ownership moved to the receiving thread
@@ -413,7 +418,7 @@ async function extract(codec, st, frame) {
           resizeWidth: frame.displayWidth, resizeHeight: frame.displayHeight
         });
         if (!current()) return;
-        self.postMessage({ t: 'bitmap', codec: codec, revision: st.revision, generation: st.generation, frame: image, decoded: decoded, queueSize: st.dec.decodeQueueSize }, [image]);
+        self.postMessage({ t: 'bitmap', codec: codec, revision: st.revision, generation: st.generation, frame: image, decoded: decoded, queueSize: st.dec.decodeQueueSize, coalesced: coalesced }, [image]);
         image = null; // ownership moved
         outstanding = true;
         decoded = 0;
@@ -447,7 +452,7 @@ async function extract(codec, st, frame) {
     }
     var y = plane(0), u = plane(1), v = plane(2);
     self.postMessage({
-      t: 'yuv', codec: codec, revision: st.revision, generation: st.generation, decoded: decoded, queueSize: st.dec.decodeQueueSize, y: y, u: u, v: v,
+      t: 'yuv', codec: codec, revision: st.revision, generation: st.generation, decoded: decoded, queueSize: st.dec.decodeQueueSize, coalesced: coalesced, y: y, u: u, v: v,
       yStride: layout[0].stride, uStride: layout[1].stride, vStride: layout[2].stride,
       width: rect.width, height: rect.height, chromaWidth: cw, chromaHeight: ch,
       cropLeft: 0, cropTop: 0, cropWidth: rect.width, cropHeight: rect.height,
@@ -458,6 +463,28 @@ async function extract(codec, st, frame) {
   } finally {
     frame.close();
   }
+}
+function decodeFrame(codec, data, key, pts) {
+  if (failed[codec] || codec !== activeCodec) return;
+  var st = getState(codec);
+  if (!st) return;
+  if (st.awaitingKey && !key) {
+    self.postMessage({ t: 'need-key', codec: codec, queueSize: st.dec.decodeQueueSize, dropped: 1, coalesced: coalesced });
+    return;
+  }
+  if (!key && st.dec.decodeQueueSize > MAX_QUEUE) {
+    st.awaitingKey = true;
+    self.postMessage({ t: 'need-key', codec: codec, queueSize: st.dec.decodeQueueSize, dropped: 1, coalesced: coalesced });
+    return;
+  }
+  try {
+    st.dec.decode(new EncodedVideoChunk({
+      type: key ? 'key' : 'delta',
+      timestamp: pts * 1000,
+      data: data
+    }));
+    st.awaitingKey = false;
+  } catch (err) { decoderError(codec, st, err); }
 }
 self.addEventListener('message', function (e) {
   var m = e.data;
@@ -487,7 +514,7 @@ self.addEventListener('message', function (e) {
       var next = decoderConfig(codec);
       if (!next || JSON.stringify(next) !== JSON.stringify(decoders[codec].config)) {
         teardown(codec);
-        if (next) self.postMessage({ t: 'need-key', codec: codec });
+        if (next) self.postMessage({ t: 'need-key', codec: codec, coalesced: coalesced });
       } else {
         decoders[codec].revision = revisions[codec] || 0;
       }
@@ -505,32 +532,57 @@ self.addEventListener('message', function (e) {
     return;
   }
   if (m.t === 'frame') {
-    if (failed[m.codec] || m.codec !== activeCodec) return;
-    var st = getState(m.codec);
-    if (!st) return;
-    if (st.awaitingKey && !m.key) {
-      self.postMessage({ t: 'need-key', codec: m.codec, queueSize: st.dec.decodeQueueSize, dropped: 1 });
-      return;
+    decodeFrame(m.codec, m.data, m.key, m.pts);
+    return;
+  }
+  if (m.t === 'batch') {
+    for (var i = 0; i < m.frames.length; i++) {
+      var f = m.frames[i];
+      decodeFrame(m.codec, new Uint8Array(m.buffer, f.offset, f.length), f.key, f.pts);
     }
-    if (!m.key && st.dec.decodeQueueSize > MAX_QUEUE) {
-      st.awaitingKey = true;
-      self.postMessage({ t: 'need-key', codec: m.codec, queueSize: st.dec.decodeQueueSize, dropped: 1 });
-      return;
-    }
-    try {
-      st.dec.decode(new EncodedVideoChunk({
-        type: m.key ? 'key' : 'delta',
-        timestamp: m.pts * 1000,
-        data: m.data
-      }));
-      st.awaitingKey = false;
-    } catch (err) { decoderError(m.codec, st, err); }
   }
 });
 `;
 
 function isImageResult(type) {
   return type === 'native' || type === 'raster' || type === 'bitmap';
+}
+
+function presentationPathFor(type) {
+  switch (type) {
+    case 'raster': return 'webcodecs:raster';
+    case 'native': return 'webcodecs:native';
+    case 'bitmap': return 'webcodecs:bitmap';
+    case 'yuv': return 'webcodecs:yuv';
+    default: return null;
+  }
+}
+
+function defaultNow() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+// Decoded RustDesk frames are protobuf byte views into one message
+// ArrayBuffer. Transfer it once with descriptors; non-shared or
+// caller-owned frames keep the per-frame copy path.
+function sharedFrameBatch(frames) {
+  const first = frames[0]?.data;
+  if (!ArrayBuffer.isView(first)) return null;
+  const buffer = first.buffer;
+  if (Object.prototype.toString.call(buffer) !== '[object ArrayBuffer]') return null;
+  const descriptors = [];
+  for (const f of frames) {
+    const data = f?.data;
+    if (!ArrayBuffer.isView(data) || data.buffer !== buffer) return null;
+    const offset = data.byteOffset;
+    const length = data.byteLength;
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||
+        offset < 0 || length < 0 || offset + length > buffer.byteLength) return null;
+    descriptors.push({ offset, length, key: !!f.key, pts: Number(f.pts) || 0 });
+  }
+  return { buffer, frames: descriptors };
 }
 
 // Main-thread handle for the decode worker. Decoding itself is async
@@ -547,7 +599,13 @@ export class WebCodecsPipeline {
     this._revisions = {};
     this._onNeedKey = callbacks.onNeedKey;
     this._onDecodeTelemetry = callbacks.onDecodeTelemetry;
+    this._onMainCoalesced = callbacks.onMainCoalesced;
+    this._onPresentationWait = callbacks.onPresentationWait;
+    this._onPresentationPath = callbacks.onPresentationPath;
+    this._onFramePresented = callbacks.onFramePresented;
     this._onError = callbacks.onError;
+    this._now = typeof callbacks.now === 'function' ? callbacks.now : defaultNow;
+    this._lastWorkerCoalesced = 0;
     this._worker = null;
     this._objectUrl = null;
     this._disposed = false;
@@ -555,12 +613,13 @@ export class WebCodecsPipeline {
     // still waiting when a newer one arrives is answered and released.
     this._presentation = new FrameCoalescer(
       animationFrameScheduler,
-      (m) => this._present(m),
-      (m) => this._settle(m, false)
+      (entry) => this._present(entry),
+      (entry, reason) => this._discard(entry, reason)
     );
   }
 
   start(codecs) {
+    this._lastWorkerCoalesced = 0;
     const blob = new Blob([WEBCODEC_WORKER_SOURCE], { type: 'text/javascript' });
     this._objectUrl = URL.createObjectURL(blob);
     const worker = new Worker(this._objectUrl);
@@ -573,13 +632,19 @@ export class WebCodecsPipeline {
         if (image) m.frame.close();
         return;
       }
-      if (typeof m.queueSize === 'number' || typeof m.dropped === 'number') {
-        try { this._onDecodeTelemetry?.(m.queueSize, m.dropped); } catch { /* ignored */ }
+      const arrivedAt = image || m.t === 'yuv' ? this._now() : 0;
+      let coalescedDelta;
+      if (typeof m.coalesced === 'number' && Number.isFinite(m.coalesced) && m.coalesced >= 0) {
+        coalescedDelta = Math.max(0, m.coalesced - this._lastWorkerCoalesced);
+        this._lastWorkerCoalesced = m.coalesced;
+      }
+      if (typeof m.queueSize === 'number' || typeof m.dropped === 'number' || coalescedDelta !== undefined) {
+        try { this._onDecodeTelemetry?.(m.queueSize, m.dropped, coalescedDelta); } catch { /* ignored */ }
       }
       if (image || m.t === 'yuv') {
         // Statistics must not interrupt the frame-consumption protocol.
         try { this._onDecoded?.(m.decoded); } catch { /* ignored */ }
-        if (this._current(m)) this._presentation.push(m);
+        if (this._current(m)) this._presentation.push({ message: m, arrivedAt });
         else this._settle(m, false);
       } else if (m.t === 'need-key') this._onNeedKey(m.codec);
       else if (m.t === 'error') this._onError(m.codec, new Error(m.message || 'webcodecs worker error'));
@@ -611,9 +676,25 @@ export class WebCodecsPipeline {
     this._presentation.cancel();
   }
 
-  pushFrames(codec, frames) {
+  // transferSharedBuffer marks frames from a consumed decoded message whose
+  // shared buffer may be transferred; generic callers keep ownership and copy.
+  pushFrames(codec, frames, transferSharedBuffer = false) {
     if (!this._worker || this._disposed || !frames.length) return;
     this.selectCodec(codec);
+    if (transferSharedBuffer) {
+      const batch = sharedFrameBatch(frames);
+      if (batch) {
+        try {
+          this._worker.postMessage(
+            { t: 'batch', codec, buffer: batch.buffer, frames: batch.frames },
+            [batch.buffer]
+          );
+          return;
+        } catch {
+          // Transfer may be unsupported or rejected; fall back to copies.
+        }
+      }
+    }
     for (const f of frames) {
       // slice() copies, so the transferred buffer holds exactly this
       // frame's bytes even when f.data is a view into a larger buffer.
@@ -642,8 +723,31 @@ export class WebCodecsPipeline {
       m.revision === this._revisions[m.codec] && m.generation === this._activeGeneration;
   }
 
+  _notify(callback, value) {
+    if (!callback) return;
+    try { callback(value); } catch { /* statistics must not interrupt presentation */ }
+  }
+
+  _discard(entry, reason) {
+    if (reason === 'superseded') this._notify(this._onMainCoalesced, 1);
+    this._settle(entry.message, false);
+  }
+
+  _reportPath(type) {
+    const path = presentationPathFor(type);
+    if (path) this._notify(this._onPresentationPath, path);
+  }
+
+  // Only a result actually handed to the sink counts: stale, superseded,
+  // cancelled and failed results never reach here.
+  _reportPresented() {
+    this._notify(this._onFramePresented, this._now());
+  }
+
   // Runs on the animation frame for the retained newest result.
-  _present(m) {
+  _present(entry) {
+    const m = entry.message;
+    this._notify(this._onPresentationWait, Math.max(0, this._now() - entry.arrivedAt));
     if (this._disposed || !this._current(m)) return this._settle(m, false);
     const image = isImageResult(m.t);
     let fallback = false;
@@ -652,9 +756,14 @@ export class WebCodecsPipeline {
         if (!this._onNativeFrame?.(m.frame, m.codec)) {
           fallback = m.t;
           this._onNeedKey(m.codec);
+        } else {
+          this._reportPath(m.t);
+          this._reportPresented();
         }
       } else {
         this._onYuvFrame(yuvFrameFromPlanes(m), m.codec);
+        this._reportPath(m.t);
+        this._reportPresented();
       }
     } catch (err) {
       if (image) {

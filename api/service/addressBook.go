@@ -37,13 +37,13 @@ func (s *AddressBookService) InfoByRowId(id uint) *model.AddressBook {
 	return p
 }
 func (s *AddressBookService) ListByUserId(userId, page, pageSize uint) (res *model.AddressBookList) {
-	res = s.List(page, pageSize, func(tx *gorm.DB) {
+	res, _ = s.ListChecked(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", userId)
 	})
 	return
 }
 func (s *AddressBookService) ListByUserIds(userIds []uint, page, pageSize uint) (res *model.AddressBookList) {
-	res = s.List(page, pageSize, func(tx *gorm.DB) {
+	res, _ = s.ListChecked(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("user_id in (?)", userIds)
 	})
 	return
@@ -126,11 +126,6 @@ func addressBookExcluded(column string) clause.Assignment {
 	}
 }
 
-func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookList {
-	res, _ := s.ListChecked(page, pageSize, where)
-	return res
-}
-
 // ListChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookList, error) {
 	res := &model.AddressBookList{AddressBooks: []*model.AddressBook{}}
@@ -190,6 +185,35 @@ func (s *AddressBookService) ListPeersChecked(page, pageSize uint, where func(tx
 	return res, nil
 }
 
+// MarkDeletedPeerDevices sets the computed Deleted marker on entries whose
+// device Id has a gone registration and no matched registration. It is
+// response-only and never writes; a lookup error leaves the entries unchanged.
+func (s *AddressBookService) MarkDeletedPeerDevices(entries []*model.AddressBook) error {
+	ids := make([]string, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry == nil || entry.Id == "" {
+			continue
+		}
+		if _, ok := seen[entry.Id]; ok {
+			continue
+		}
+		seen[entry.Id] = struct{}{}
+		ids = append(ids, entry.Id)
+	}
+	deleted, err := (&PeerService{}).DeletedPeerIds(ids)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry != nil {
+			entry.Deleted = deleted[entry.Id]
+		}
+	}
+	return nil
+}
+
+// FromPeer converts one peer row into a new address-book entry.
 func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 	a = &model.AddressBook{}
 	a.Id = peer.Id
@@ -366,11 +390,13 @@ func (s *AddressBookService) PlatformFromOs(os string) string {
 	}
 	return ""
 }
-func (s *AddressBookService) ListByUserIdAndCollectionId(userId, cid, page, pageSize uint) (res *model.AddressBookList) {
-	res = s.List(page, pageSize, func(tx *gorm.DB) {
+
+// ListByUserIdAndCollectionId pages one user's collection and reports query
+// errors so callers do not present a failed load as an empty book.
+func (s *AddressBookService) ListByUserIdAndCollectionId(userId, cid, page, pageSize uint) (*model.AddressBookList, error) {
+	return s.ListChecked(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ? and collection_id = ?", userId, cid)
 	})
-	return
 }
 func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookCollectionList {
 	res, _ := s.ListCollectionChecked(page, pageSize, where)
@@ -474,12 +500,21 @@ func (s *AddressBookService) UpdateCollection(t *model.AddressBookCollection) er
 }
 
 func (s *AddressBookService) DeleteCollection(t *model.AddressBookCollection) error {
-	//гЂЃпјЊ
-	tx := DB.Begin()
-	tx.Where("collection_id = ?", t.Id).Delete(&model.AddressBookCollectionRule{})
-	tx.Where("collection_id = ?", t.Id).Delete(&model.AddressBook{})
-	tx.Delete(t)
-	return tx.Commit().Error
+	if t == nil || t.Id == 0 {
+		return gorm.ErrInvalidData
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("collection_id = ?", t.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("collection_id = ?", t.Id).Delete(&model.AddressBook{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("collection_id = ?", t.Id).Delete(&model.Tag{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(t).Error
+	})
 }
 
 func (s *AddressBookService) RuleInfoById(u uint) *model.AddressBookCollectionRule {

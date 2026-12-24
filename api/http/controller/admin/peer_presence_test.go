@@ -76,6 +76,7 @@ func setPresenceSnapshot(t *testing.T, db *gorm.DB, syncedAt int64) {
 
 type presenceItem struct {
 	Id             string `json:"id"`
+	Version        string `json:"version"`
 	Presence       string `json:"presence"`
 	MatchState     int    `json:"match_state"`
 	LastOnlineTime int64  `json:"last_online_time"`

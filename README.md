@@ -11,13 +11,13 @@
 [![License](https://img.shields.io/badge/license-AGPL--3.0-64748b?style=flat-square)](LICENSE)
 [![Stack](https://img.shields.io/badge/Stack-Rust%20%7C%20Go%20%7C%20Vue%203-64748b?style=flat-square)](AGENTS.md)
 
-[Quick start](#-quick-start) · [Deployment guide](docs/DEPLOYMENT.md) · [Client Builder](github-build/README.md) · [API](api/README.md)
+[Quick start](#-quick-start) · [Deployment guide](docs/DEPLOYMENT.md) · [Linux packages](docs/PACKAGING-LINUX.md) · [Kubernetes (Helm)](docs/HELM.md) · [Client Builder](github-build/README.md) · [API](api/README.md)
 
 </div>
 
 ---
 
-DeskForge is a self-hosted, RustDesk-compatible platform that brings remote access, device management, web administration and custom client builds together in a single Docker deployment.
+DeskForge is a self-hosted, RustDesk-compatible platform that brings remote access, device management, web administration and custom client builds together in one deployment. The container image is the published delivery channel; native Linux packages and a Helm chart for Kubernetes are also built from this repository and currently distributed as CI workflow artifacts (no package or chart repository yet).
 
 Stable releases and development builds ship through separate channels, so you can update on your own schedule with explicit version tags for predictable deployments.
 

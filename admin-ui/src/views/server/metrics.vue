@@ -12,7 +12,7 @@
     <div class="metrics-toolbar">
       <el-tag v-if="paused" type="info" size="small" role="status">{{ T('MetricsPaused') }}</el-tag>
       <span v-else class="metrics-muted">{{ T('MetricsAutoRefresh', { seconds: refreshSeconds }) }}</span>
-      <span class="metrics-muted">
+      <span class="metrics-muted metrics-updated">
         {{ lastUpdated ? T('MetricsUpdatedAt', { time: lastUpdatedText }) : '—' }}
       </span>
     </div>
@@ -54,11 +54,14 @@
 
         <div class="metrics-block">
           <div class="metrics-subtitle">{{ T('MetricsRateLimitDenials') }}</div>
-          <el-table :data="api.rate_limit_denials" size="small" border :empty-text="T('MetricsNoDenials')">
-            <el-table-column prop="class" :label="T('MetricsClass')" show-overflow-tooltip />
-            <el-table-column prop="scope" :label="T('MetricsScope')" show-overflow-tooltip />
-            <el-table-column prop="count" :label="T('MetricsCount')" align="right" min-width="72" />
-          </el-table>
+          <data-table
+              v-if="api.rate_limit_denials.length"
+              :data="api.rate_limit_denials"
+              :columns="denialColumns"
+              density="compact"
+              border
+          />
+          <div v-else class="metrics-muted">{{ T('MetricsNoDenials') }}</div>
         </div>
 
         <div v-if="api.database" class="metrics-block">
@@ -116,11 +119,13 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { serverMetrics as fetchMetrics } from '@/api/client'
 import type { Schema } from '@/types/api'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import LoadingState from '@/components/ui/LoadingState.vue'
+import DataTable from '@/components/ui/DataTable.vue'
 
 type MetricsSnapshot = Schema<'service.MetricsSnapshot'>
 type DatabasePoolMetrics = Schema<'service.DatabasePoolMetrics'>
@@ -129,6 +134,7 @@ interface RateLimitDenialRow {
   class: string
   scope: string
   count: string
+  [key: string]: unknown
 }
 
 interface ApiMetricsView {
@@ -198,11 +204,17 @@ const METRIC_GROUPS: MetricGroupRule[] = [
   { key: 'other', label: 'MetricsGroupOther', match: null },
 ]
 
+const display = useDisplayTime()
 const snapshot = ref<MetricsSnapshot | null>(null)
 const loading = ref(false)
 const error = ref('')
 const lastUpdated = ref<Date | null>(null)
 const paused = ref(false)
+const denialColumns = computed(() => [
+  { prop: 'class', label: T('MetricsClass'), type: 'text' },
+  { prop: 'scope', label: T('MetricsScope'), type: 'text' },
+  { prop: 'count', label: T('MetricsCount'), type: 'number' },
+])
 
 let timer: ReturnType<typeof setInterval> | null = null
 let inFlight = false
@@ -310,7 +322,7 @@ const servers = computed(() => snapshot.value
   : [])
 
 const lastUpdatedText = computed(() => lastUpdated.value
-  ? new Intl.DateTimeFormat(appLocale(), { timeStyle: 'medium' }).format(lastUpdated.value)
+  ? display.formatDateTime(lastUpdated.value, { mode: 'time', fallback: '' })
   : '')
 
 const load = async (): Promise<void> => {
@@ -375,6 +387,12 @@ onUnmounted(stopTimer)
   color: var(--color-muted);
   font-size: var(--font-size-secondary);
   overflow-wrap: anywhere;
+}
+
+.metrics-updated {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .metrics-block {

@@ -21,6 +21,8 @@ const (
 	AuditConnAuditRefMaxBytes = 128
 )
 
+const auditConnMatchPageSize = 500
+
 // ErrAuditRefInvalid rejects a client audit reference (nonce or
 // conn_audit_ref) that is over its cap or contains a byte outside printable
 // ASCII, or a negative connection id. Its text never includes the submitted
@@ -160,10 +162,9 @@ func insertAuditConnOnce(u *model.AuditConn) error {
 // matchingAuditConns returns up to two open rows for the correlation key. The
 // caller decides: zero is a no-op, one is unambiguous, two means ambiguous.
 //
-// Candidates are loaded by registration GUID and connection id only, and the
-// payload UUID is compared in Go by normalized bytes (normalizePeerUuid) rather
-// than as a raw string: a client that changes its UUID representation still
-// matches the row it created, and a different UUID never does.
+// Candidates are paged in id order with only the columns selection and stored
+// comparison need; UUID bytes compare via normalizePeerUuid and scanning stops
+// once two exact matches are found.
 //
 // Closed rows (close_time != 0) are not candidates: a conn_id can be reused
 // after its historical row was closed, and a later event must neither rewrite
@@ -177,16 +178,7 @@ func insertAuditConnOnce(u *model.AuditConn) error {
 // exact match, one empty-session row is selected, several are ambiguous and
 // none is no-match. Without a payload session id every open UUID-matching row
 // is a candidate.
-func matchingAuditConns(tx *gorm.DB, u *model.AuditConn) ([]model.AuditConn, error) {
-	var rows []model.AuditConn
-	if err := tx.Select("id", "uuid", "session_id", "from_peer", "from_name", "type").
-		Where(
-			"registration_guid = ? AND conn_id = ? AND close_time = 0",
-			auditGuid(u.RegistrationGuid), u.ConnId,
-		).
-		Find(&rows).Error; err != nil {
-		return nil, err
-	}
+func matchingAuditConns(db *gorm.DB, u *model.AuditConn) ([]model.AuditConn, error) {
 	payloadUuid, err := normalizePeerUuid(u.Uuid)
 	if err != nil || payloadUuid == "" {
 		// An undecodable payload UUID matches nothing; it is never guessed.
@@ -194,25 +186,59 @@ func matchingAuditConns(tx *gorm.DB, u *model.AuditConn) ([]model.AuditConn, err
 	}
 	matched := make([]model.AuditConn, 0, 2)
 	emptySession := make([]model.AuditConn, 0, 2)
-	for _, row := range rows {
-		storedUuid, err := normalizePeerUuid(row.Uuid)
-		if err != nil || storedUuid != payloadUuid {
-			continue
+	var lastId uint
+	for {
+		var rows []model.AuditConn
+		if err := db.Select("id", "uuid", "session_id", "from_peer", "from_name", "type").
+			Where(
+				"registration_guid = ? AND conn_id = ? AND close_time = 0 AND id > ?",
+				auditGuid(u.RegistrationGuid), u.ConnId, lastId,
+			).
+			Order("id ASC").
+			Limit(auditConnMatchPageSize).
+			Find(&rows).Error; err != nil {
+			return nil, err
 		}
-		switch {
-		case u.SessionId == "" || row.SessionId == u.SessionId:
-			matched = append(matched, row)
-		case row.SessionId == "" && len(emptySession) < 2:
-			emptySession = append(emptySession, row)
+		for _, row := range rows {
+			storedUuid, err := normalizePeerUuid(row.Uuid)
+			if err != nil || storedUuid != payloadUuid {
+				continue
+			}
+			switch {
+			case u.SessionId == "" || row.SessionId == u.SessionId:
+				matched = append(matched, row)
+			case row.SessionId == "" && len(emptySession) < 2:
+				emptySession = append(emptySession, row)
+			}
+			if len(matched) == 2 {
+				return matched, nil
+			}
 		}
-		if len(matched) == 2 {
+		if len(rows) < auditConnMatchPageSize {
 			break
 		}
+		lastId = rows[len(rows)-1].Id
 	}
 	if u.SessionId != "" && len(matched) == 0 {
 		return emptySession, nil
 	}
 	return matched, nil
+}
+
+func selectAuditConn(db *gorm.DB, u *model.AuditConn) (*model.AuditConn, error) {
+	rows, err := matchingAuditConns(db, u)
+	if err != nil {
+		return nil, err
+	}
+	switch len(rows) {
+	case 0:
+		return nil, ErrAuditNoMatch
+	case 1:
+		return &rows[0], nil
+	default:
+		logAuditAmbiguous()
+		return nil, ErrAuditAmbiguous
+	}
 }
 
 // auditConnUpdateStored reports whether every requested field already equals
@@ -245,32 +271,28 @@ func auditConnUpdateStored(fields map[string]any, row model.AuditConn) bool {
 	return true
 }
 
-// closeAuditConn closes the single correlated open row. close_time is written
-// by one conditional UPDATE guarded by the same identity and by close_time = 0,
-// so an already closed row keeps its first close time. A payload session id
-// also guards on the row still being unclaimed or carrying that session, so a
-// concurrent session claim loses as no-match. No open row is ErrAuditNoMatch;
-// more than one is ErrAuditAmbiguous and writes nothing. A concurrent close
-// that wins the guard leaves zero affected rows, which is reported as
-// ErrAuditNoMatch instead of a false success.
+// closeAuditConn closes the single correlated open row. Its candidate read runs
+// outside a transaction; a real close re-runs selection and the guarded UPDATE
+// inside one. close_time is written by one conditional UPDATE guarded by the
+// same identity and by close_time = 0, so an already closed row keeps its first
+// close time. A payload session id also guards on the row still being unclaimed
+// or carrying that session, so a concurrent session claim loses as no-match. No
+// open row is ErrAuditNoMatch; more than one is ErrAuditAmbiguous and writes
+// nothing. A concurrent close that wins the guard leaves zero affected rows,
+// which is reported as ErrAuditNoMatch instead of a false success.
 func closeAuditConn(u *model.AuditConn) error {
+	if _, err := selectAuditConn(DB, u); err != nil {
+		return err
+	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		rows, err := matchingAuditConns(tx, u)
+		row, err := selectAuditConn(tx, u)
 		if err != nil {
 			return err
-		}
-		switch len(rows) {
-		case 0:
-			return ErrAuditNoMatch
-		case 1:
-		default:
-			logAuditAmbiguous()
-			return ErrAuditAmbiguous
 		}
 		query := tx.Model(&model.AuditConn{}).
 			Where(
 				"id = ? AND registration_guid = ? AND conn_id = ? AND close_time = 0",
-				rows[0].Id, auditGuid(u.RegistrationGuid), u.ConnId,
+				row.Id, auditGuid(u.RegistrationGuid), u.ConnId,
 			)
 		if u.SessionId != "" {
 			query = query.Where("(session_id = ? OR session_id = '')", u.SessionId)
@@ -288,10 +310,11 @@ func closeAuditConn(u *model.AuditConn) error {
 
 // updateAuditConnFields writes only non-empty payload fields to the single
 // correlated open row. Empty payload values are never written, so a stored
-// non-empty value cannot be overwritten by an empty one. The candidate
-// selection and the UPDATE both require close_time = 0, so a reused conn_id
-// never rewrites a closed historical row. The UPDATE repeats the identity
-// conditions and, for a payload session id, the unclaimed-or-same-session
+// non-empty value cannot be overwritten by an empty one. The candidate read and
+// stored-value check run outside a transaction; only a real write opens one.
+// The candidate selection and the UPDATE both require close_time = 0, so a
+// reused conn_id never rewrites a closed historical row. The UPDATE repeats the
+// identity conditions and, for a payload session id, the unclaimed-or-same-session
 // condition so a concurrent close or session claim cannot be clobbered. No
 // open row is ErrAuditNoMatch; more than one is ErrAuditAmbiguous and writes
 // nothing.
@@ -309,26 +332,25 @@ func updateAuditConnFields(u *model.AuditConn) error {
 	if u.Type != 0 {
 		fields["type"] = u.Type
 	}
+	row, err := selectAuditConn(DB, u)
+	if err != nil {
+		return err
+	}
+	if len(fields) == 0 || auditConnUpdateStored(fields, *row) {
+		return nil
+	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		rows, err := matchingAuditConns(tx, u)
+		row, err := selectAuditConn(tx, u)
 		if err != nil {
 			return err
 		}
-		switch len(rows) {
-		case 0:
-			return ErrAuditNoMatch
-		case 1:
-		default:
-			logAuditAmbiguous()
-			return ErrAuditAmbiguous
-		}
-		if len(fields) == 0 || auditConnUpdateStored(fields, rows[0]) {
+		if auditConnUpdateStored(fields, *row) {
 			return nil
 		}
 		query := tx.Model(&model.AuditConn{}).
 			Where(
 				"id = ? AND registration_guid = ? AND conn_id = ? AND close_time = 0",
-				rows[0].Id, auditGuid(u.RegistrationGuid), u.ConnId,
+				row.Id, auditGuid(u.RegistrationGuid), u.ConnId,
 			)
 		if u.SessionId != "" {
 			query = query.Where("(session_id = ? OR session_id = '')", u.SessionId)
@@ -345,11 +367,6 @@ func updateAuditConnFields(u *model.AuditConn) error {
 		}
 		return nil
 	})
-}
-
-func (as *AuditService) AuditConnList(page, pageSize uint, where func(tx *gorm.DB)) *model.AuditConnList {
-	res, _ := as.AuditConnListChecked(page, pageSize, where)
-	return res
 }
 
 // AuditConnListChecked reports database failures to the history UI.
@@ -385,11 +402,6 @@ func (as *AuditService) FileInfoById(id uint) (res *model.AuditFile) {
 	res = &model.AuditFile{}
 	DB.Where("id = ?", id).First(res)
 	return
-}
-
-func (as *AuditService) AuditFileList(page, pageSize uint, where func(tx *gorm.DB)) *model.AuditFileList {
-	res, _ := as.AuditFileListChecked(page, pageSize, where)
-	return res
 }
 
 // AuditFileListChecked reports database failures to the history UI.

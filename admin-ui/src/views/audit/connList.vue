@@ -25,7 +25,7 @@
           v-show="!listRes.error"
           @sort-change="changeSort"
           :default-sort="{ prop: 'created_at', order: 'descending' }"
-          :data="listRes.list"
+          :data="displayList"
           :loading="listRes.loading"
           selectable
           @selection-change="handleSelectionChange"
@@ -38,14 +38,16 @@
             { prop: 'ip', label: T('Ip'), type: 'text' },
             { label: T('Type'), type: 'tag', slot: 'type' },
             { prop: 'uuid', label: 'uuid', type: 'text' },
-            { prop: 'created_at', label: T('CreatedAt'), type: 'date', minWidth: 330 },
-            { prop: 'close_time', label: T('CloseTime'), type: 'date', minWidth: 190 }
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date', minWidth: 330, slot: 'createdAt' },
+            { prop: 'close_time', label: T('CloseTime'), type: 'date', minWidth: 190, slot: 'closeTime' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">
-          <el-tag v-if="row.type === 1" type="warning">{{ T('File') }}</el-tag>
-          <el-tag v-else>{{ T('Common') }}</el-tag>
+          <el-tag v-if="row.type === 1" type="warning"><cell-text :text="T('File')" /></el-tag>
+          <el-tag v-else><cell-text :text="T('Common')" /></el-tag>
         </template>
+        <template #createdAt="{ row }"><cell-text :text="row.created_at" /></template>
+        <template #closeTime="{ row }"><cell-text :text="row.close_time" /></template>
       </data-table>
       <template #footer>
         <span class="list-footer__count">{{ T('RecordCount', { count: listRes.total }) }}</span>
@@ -70,6 +72,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import FilterBar from '@/components/ui/FilterBar.vue'
 import DataTable from '@/components/ui/DataTable.vue'
+import CellText from '@/components/ui/CellText.vue'
   import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 import { useUserStore } from '@/store/user'
@@ -81,6 +84,7 @@ const canDelete = computed(() => isAdminRole(userStore.role))
 
 const {
   listRes,
+  displayList,
   listQuery,
   getList,
   handlerQuery,

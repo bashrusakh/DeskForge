@@ -110,6 +110,7 @@ func generate(output, name, exclude string, verbose bool) error {
 		return err
 	}
 	normalizeBinaryErrorResponses(document)
+	normalizeTimestampFormats(document)
 	if err := document.Validate(context.Background()); err != nil {
 		return fmt.Errorf("validate OpenAPI 3 document: %w", err)
 	}
@@ -243,6 +244,38 @@ func isBinarySchema(ref *openapi3.SchemaRef) bool {
 		return false
 	}
 	return ref.Value.Type.Is("string") && ref.Value.Format == "binary"
+}
+
+// timestampProperties are the model timestamp properties of the API
+// contract, declared by custom_types.AutoTime in api/model/model.go
+// (TimeModel) and api/model/server_audit.go. swag resolves that type to a
+// plain string and drops the format, so the RFC3339 date-time format of the
+// stored-value contract is applied here instead.
+var timestampProperties = map[string]bool{
+	"created_at": true,
+	"updated_at": true,
+}
+
+// normalizeTimestampFormats publishes the timestamp contract in the generated
+// documents: created_at and updated_at are RFC3339 date-time strings.
+func normalizeTimestampFormats(document *openapi3.T) {
+	if document.Components == nil {
+		return
+	}
+	for _, schema := range document.Components.Schemas {
+		if schema.Value == nil {
+			continue
+		}
+		for name, property := range schema.Value.Properties {
+			if property.Value == nil || !timestampProperties[name] {
+				continue
+			}
+			if !property.Value.Type.Is("string") {
+				continue
+			}
+			property.Value.WithFormat("date-time")
+		}
+	}
 }
 
 // deriveOperationID builds a deterministic identifier from an OpenAPI path by

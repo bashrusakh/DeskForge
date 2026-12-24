@@ -79,7 +79,7 @@ export interface paths {
         put?: never;
         /**
          * List authorized address book peers
-         * @description Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
+         * @description Returns total, data and licensed_devices after the requested book read ACL. Entries whose device registration is deleted set the deleted marker (deleted=true) and omit password and hash. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
          */
         post: operations["AbPeers"];
         delete?: never;
@@ -798,9 +798,11 @@ export interface components {
             status?: number;
         };
         "model.AddressBookCollection": {
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             name: string;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
         };
@@ -812,9 +814,11 @@ export interface components {
             collection_id?: number;
             /** @description color flutter,0x00000000  0xFFFFFFFF; ，6, rgba */
             color?: number;
+            /** Format: date-time */
             created_at?: string;
             id?: number;
             name?: string;
+            /** Format: date-time */
             updated_at?: string;
             user_id?: number;
         };

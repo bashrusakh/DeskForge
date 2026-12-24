@@ -3,6 +3,7 @@ import { createLatestListLoader, type LatestListLoader, type ListData, type List
 import { peerInstant, peerPresenceValue, peerSnapshotStale, type PeerPresence } from '@/utils/peerPresence.ts'
 import { timeAgo } from '@/utils/time'
 import { useReactiveNow } from '@/composables/useReactiveNow.ts'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 
 export interface PeerSnapshotRow {
   presence?: string
@@ -34,6 +35,7 @@ export type PeerListFetcher = (params: never) => Promise<{
 export interface PeerSnapshot {
   getList: LatestListLoader
   presence: (row?: PeerSnapshotRow | null) => PeerPresence
+  snapshotAt: ComputedRef<number | null>
   snapshotLabel: ComputedRef<string | null>
   snapshotAgeLabel: ComputedRef<string | null>
   snapshotStale: ComputedRef<boolean>
@@ -45,9 +47,15 @@ export interface PeerSnapshot {
 export function usePeerSnapshot (query: Record<string, unknown>, state: PeerSnapshotState, fetchList: PeerListFetcher): PeerSnapshot {
   const snapshot = ref<number | null>(null)
   const windowSeconds = ref<number | null>(null)
+  const display = useDisplayTime()
+  const displayOptions = () => ({ locale: display.locale.value, timeZone: display.timeZone.value })
   // Display-only clock for the snapshot age cue. It never gates presence.
   const now = useReactiveNow(30000)
-  const snapshotLabel = computed(() => peerInstant(snapshot.value))
+  const snapshotAt = computed(() =>
+    Number.isSafeInteger(snapshot.value) && snapshot.value !== null && snapshot.value > 0 ? snapshot.value : null)
+  const snapshotLabel = computed(() => peerInstant(snapshot.value, {
+    ...displayOptions(), withTimeZone: true,
+  }))
   const snapshotAgeLabel = computed(() => snapshotLabel.value
     ? timeAgo(snapshot.value! * 1000, now.value)
     : null)
@@ -67,11 +75,11 @@ export function usePeerSnapshot (query: Record<string, unknown>, state: PeerSnap
   const presence = (row?: PeerSnapshotRow | null) => peerPresenceValue(row?.presence)
   // The three diagnostics stay separate: HBBS registration, API HTTP
   // activity and the client's inventory report.
-  const lastSeenAbsolute = (row?: PeerSnapshotRow | null) => peerInstant(row?.last_online_time)
-  const hbbsSeenLabel = (row?: PeerSnapshotRow | null) => peerInstant(row?.last_hbbs_seen)
-  const inventoryLabel = (row?: PeerSnapshotRow | null) => peerInstant(row?.last_sysinfo_at)
+  const lastSeenAbsolute = (row?: PeerSnapshotRow | null) => peerInstant(row?.last_online_time, displayOptions())
+  const hbbsSeenLabel = (row?: PeerSnapshotRow | null) => peerInstant(row?.last_hbbs_seen, displayOptions())
+  const inventoryLabel = (row?: PeerSnapshotRow | null) => peerInstant(row?.last_sysinfo_at, displayOptions())
   return {
-    getList, presence, snapshotLabel, snapshotAgeLabel, snapshotStale,
+    getList, presence, snapshotAt, snapshotLabel, snapshotAgeLabel, snapshotStale,
     lastSeenAbsolute, hbbsSeenLabel, inventoryLabel,
   }
 }

@@ -60,6 +60,26 @@ func TestLoadForRestoreEnvironmentOnlyDatabaseSettings(t *testing.T) {
 	}
 }
 
+func TestLoadForRestorePostgresTimeZoneDefaultAndEnv(t *testing.T) {
+	t.Setenv("RUSTDESK_API_POSTGRESQL_TIME_ZONE", "")
+	cfg := Config{}
+	if _, err := LoadForRestore(&cfg, filepath.Join(t.TempDir(), "missing.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Postgresql.TimeZone != DefaultPostgresqlTimeZone {
+		t.Fatalf("restore default postgresql.time-zone = %q, want %q", cfg.Postgresql.TimeZone, DefaultPostgresqlTimeZone)
+	}
+
+	t.Setenv("RUSTDESK_API_POSTGRESQL_TIME_ZONE", "America/New_York")
+	cfg = Config{}
+	if _, err := LoadForRestore(&cfg, filepath.Join(t.TempDir(), "missing.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Postgresql.TimeZone != "America/New_York" {
+		t.Fatalf("restore env postgresql.time-zone = %q", cfg.Postgresql.TimeZone)
+	}
+}
+
 // The offline restore and backup loaders must derive the local artifact
 // location from the current configuration without failing on malformed
 // unrelated S3 settings, and must keep an unset root distinguishable from the

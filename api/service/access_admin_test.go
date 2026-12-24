@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"gorm.io/gorm"
@@ -925,4 +926,33 @@ func TestAccessReport(t *testing.T) {
 	if report != nil || !errors.Is(err, ErrMustLoginUnavailable) {
 		t.Fatalf("unreachable report = %+v, %v; want the HBBS error", report, err)
 	}
+}
+
+func TestAccessReportPropagatesCountAndListErrors(t *testing.T) {
+	t.Run("matched counts", func(t *testing.T) {
+		db := newAccessAdminTestDB(t)
+		AllService.AccessService.MustLogin = &fakeMustLogin{value: true}
+		if err := db.Migrator().DropTable(&model.Peer{}); err != nil {
+			t.Fatal(err)
+		}
+		if report, err := AllService.AccessService.Report(1, 10); report != nil || err == nil || !strings.Contains(err.Error(), "access report: count total") {
+			t.Fatalf("report = %+v, error = %v; want count failure", report, err)
+		}
+	})
+	t.Run("unverified list", func(t *testing.T) {
+		db := newAccessAdminTestDB(t)
+		AllService.AccessService.MustLogin = &fakeMustLogin{value: true}
+		callbackName := "test:access_report_list_fail"
+		if err := db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*[]model.Peer); ok {
+				_ = tx.AddError(errors.New("list failed"))
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Callback().Query().Remove(callbackName) })
+		if report, err := AllService.AccessService.Report(1, 10); report != nil || err == nil || !strings.Contains(err.Error(), "access report: list unverified assignments") {
+			t.Fatalf("report = %+v, error = %v; want list failure", report, err)
+		}
+	})
 }

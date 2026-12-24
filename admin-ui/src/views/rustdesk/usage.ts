@@ -20,7 +20,7 @@ export function parseUsage (raw: unknown): UsageRow[] {
 export function usageColumns (T: (key: string) => string): UsageColumn[] {
   return [
     { prop: '0', label: T('CommandUsageIp'), type: 'text' },
-    { prop: '1', label: T('CommandUsageTime'), type: 'date' },
+    { prop: '1', label: T('CommandUsageTime'), type: 'text' },
     { prop: '2', label: T('CommandUsageTotal'), type: 'number' },
     { prop: '3', label: T('CommandUsageHighest'), type: 'number' },
     { prop: '4', label: T('CommandUsageAvg'), type: 'number' },

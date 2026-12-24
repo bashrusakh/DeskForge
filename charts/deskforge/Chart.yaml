@@ -1,0 +1,17 @@
+apiVersion: v2
+name: deskforge
+description: DeskForge - self-hosted RustDesk-compatible ID/relay server with Go API and admin UI
+type: application
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/bashrusakh/DeskForge
+sources:
+  - https://github.com/bashrusakh/DeskForge
+keywords:
+  - rustdesk
+  - remote-desktop
+  - relay
+  - self-hosted
+# The release workflow overrides version and appVersion from the Git/image tag
+# (see .github/workflows/helm.yml). These values only apply to local installs.
+version: 0.1.0
+appVersion: "1.0.0"

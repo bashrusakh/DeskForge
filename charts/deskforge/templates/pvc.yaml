@@ -1,0 +1,29 @@
+{{- $root := . }}
+{{- range $name := list "data" "api" "uploads" "rdgen" }}
+{{- $p := index $root.Values.persistence $name }}
+{{- if and $p.enabled (not $p.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "deskforge.fullname" $root }}-{{ $name }}
+  labels:
+    {{- include "deskforge.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: persistence
+  annotations:
+    {{- with $p.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    # DeskForge data must survive `helm uninstall`; delete the PVC explicitly.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    {{- toYaml $p.accessModes | nindent 4 }}
+  {{- with $p.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $p.size }}
+{{- end }}
+{{- end }}

@@ -318,7 +318,7 @@ func TestRunChecksThePublishedReleaseWithTheInjectedFetcher(t *testing.T) {
 				"channel": "stable",
 				"release_notes_url": "https://github.com/bashrusakh/DeskForge/releases/tag/v9.9.9"
 			},
-			"database": {"schema_version": 310, "irreversible_migrations": []},
+			"database": {"schema_version": 312, "irreversible_migrations": []},
 			"env_schema": [],
 			"compose": {},
 			"advisories": []

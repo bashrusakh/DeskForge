@@ -7,6 +7,7 @@ import { computed } from 'vue'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from '../session/remote-session'
 import { createChromeActions } from '../session/session-actions'
+import { diagnostics } from '../session/diagnostics-controller'
 import { peerOptionFlag, SHOW_REMOTE_CURSOR_DEFAULT } from '../session/options'
 import { parseDecodePath } from '../session/decode-path'
 import { matchViewerResolution, resolutionKey } from '../session/display-resolution'
@@ -21,6 +22,39 @@ const emit = defineEmits<{ 'update:modelValue': [boolean] }>()
 const store = useSessionStore()
 const { t } = useI18n()
 const actions = createChromeActions(remoteSession, store)
+const diagnosticsState = diagnostics.state
+const diagnosticsSecondsLeft = computed(() => Math.max(0, Math.ceil(diagnosticsState.remainingMs / 1000)))
+const diagnosticsStatus = computed(() => {
+  if (!diagnosticsState.active) return ''
+  if (diagnosticsState.mode === 'profile-sweep') {
+    return t('DiagnosticsRecordingProfiles', {
+      profile: qualityLabelFor(diagnosticsState.profile),
+      seconds: diagnosticsSecondsLeft.value,
+    })
+  }
+  return t('DiagnosticsRecordingSession', { seconds: diagnosticsSecondsLeft.value })
+})
+
+function qualityLabelFor(profile: string | null): string {
+  switch (profile) {
+    case 'low': return t('QualityLow')
+    case 'smooth': return t('QualitySmooth')
+    case 'best': return t('QualityBest')
+    default: return t('QualityBalanced')
+  }
+}
+
+function startDiagnostics(mode: 'session' | 'profile-sweep'): void {
+  void diagnostics.start(mode)
+}
+
+function stopDiagnostics(): void {
+  diagnostics.stop()
+}
+
+function downloadLastDiagnostics(): void {
+  diagnostics.downloadLast()
+}
 
 const currentResolution = computed(() => store.remoteResolution ? resolutionKey(store.remoteResolution) : '')
 const matchResolution = computed(() => matchViewerResolution(
@@ -130,6 +164,7 @@ function rendezvousHost(): string {
             </el-select>
           </div>
           <div class="settings__row">
+            <span class="settings__label">{{ t('FitToWindow') }}</span>
             <span class="settings__value">{{ matchResolution ? resolutionKey(matchResolution) : t('Unknown') }}</span>
             <el-button :disabled="!matchResolution || !!store.resolutionRequest || resolutionKey(matchResolution) === currentResolution"
               @click="matchResolution && actions.selectResolution(matchResolution)">{{ t('MatchViewer') }}</el-button>
@@ -258,6 +293,35 @@ function rendezvousHost(): string {
     </section>
 
     <section class="settings__section">
+      <h3>{{ t('Diagnostics') }}</h3>
+      <div class="settings__list">
+        <p class="settings__help">{{ t('DiagnosticsPrivacy') }}</p>
+        <div class="settings__row">
+          <span class="settings__label">{{ t('DiagnosticsSessionLabel') }}</span>
+          <el-button :disabled="diagnosticsState.active" @click="startDiagnostics('session')">
+            {{ t('DiagnosticsRecord60') }}
+          </el-button>
+        </div>
+        <div class="settings__row">
+          <span class="settings__label">{{ t('DiagnosticsProfileSweepLabel') }}</span>
+          <el-button :disabled="diagnosticsState.active" @click="startDiagnostics('profile-sweep')">
+            {{ t('DiagnosticsTestProfiles') }}
+          </el-button>
+        </div>
+        <div v-if="diagnosticsState.active" class="settings__row">
+          <span class="settings__label">{{ diagnosticsStatus }}</span>
+          <el-button type="primary" @click="stopDiagnostics">{{ t('DiagnosticsStopDownload') }}</el-button>
+        </div>
+        <div class="settings__row">
+          <span class="settings__label">{{ t('DiagnosticsLastReport') }}</span>
+          <el-button :disabled="!diagnosticsState.hasLastReport" @click="downloadLastDiagnostics">
+            {{ t('DiagnosticsDownloadLast') }}
+          </el-button>
+        </div>
+      </div>
+    </section>
+
+    <section class="settings__section">
       <h3>{{ t('SessionInfo') }}</h3>
       <div class="settings__list">
         <div class="settings__row">
@@ -350,10 +414,9 @@ function rendezvousHost(): string {
 }
 
 .settings__value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
   max-width: 100%;
   color: var(--color-muted);
+  overflow-wrap: anywhere;
 }
 </style>
