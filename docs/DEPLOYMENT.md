@@ -318,10 +318,14 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   default delete keeps the account and owned data as disabled, while
   `permanent: true` refuses verified device assignments, rechecks under
   locking, deletes the listed owned rows/tokens/MFA/third-party bindings and
-  clears non-verified peer owners while preserving `assignment_state`. Failed
-  audit writes roll back mutations and token revocations; audit contexts of the
-  `organization_user_*` actions contain only typed counts, transitions, modes
-  and markers, never usernames, email, passwords, tokens, IPs or payloads.
+  clears non-verified peer owners while preserving `assignment_state`. Rejected
+  organization user mutations write no mutation, user or token changes and no
+  `organization_user_*` audit rows; a global administrator's validated `org_id`
+  selection is still recorded by the existing stage-2 `organization_select`
+  audit before the mutation guards run. Failed `organization_user_*` audit
+  writes roll back mutations and token revocations; audit contexts of those
+  actions contain only typed counts, transitions, modes and markers, never
+  usernames, email, passwords, tokens, IPs or payloads.
   Seat and global quota violations return bounded `409 quota_exceeded`
   envelopes without usage counts; context denial is `403`, missing/foreign/
   target or validation errors are bounded `101` responses, and database

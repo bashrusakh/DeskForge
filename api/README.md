@@ -252,9 +252,12 @@ the bounded `license_expired` entitlement code (`402`) and message, without
 revoking existing sessions; a non-expired license missing `multi_user` remains
 the bounded `feature_not_included` `402` rejection, and the `grace` state
 remains allowed. With the profile `off`, a stored expired license does not
-restrict mutations or provisioning. Failed validation, quota, expiry, actor or
-target checks write no mutation or audit, and a failed audit write rolls back
-the mutation and token changes. Errors use the admin envelope: context/actor
+restrict mutations or provisioning. Rejected organization user mutations write
+no mutation, user or token changes and no `organization_user_*` audit rows; a
+global administrator's validated organization selection is still recorded by
+the existing stage-2 `organization_select` audit before the mutation guards
+run. A failed `organization_user_*` audit write rolls back the mutation and
+token changes. Errors use the admin envelope: context/actor
 denial `403`, missing/foreign/global-staff target and bounded validation fixed
 messages `101`, seat/global quota `409` with bounded messages that disclose no
 usage counts or other-organization data, entitlement/expiry `402`, and database
