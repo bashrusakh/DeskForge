@@ -1,0 +1,119 @@
+{{/*
+Fail fast on value combinations that cannot work at runtime. This template
+renders no resources.
+*/}}
+{{- if not (has .Values.tls.mode (list "ingress" "builtin")) }}
+{{- fail "tls.mode must be \"ingress\" or \"builtin\"" }}
+{{- end }}
+{{- if eq .Values.tls.mode "builtin" }}
+{{- if not .Values.tls.domain }}
+{{- fail "tls.domain is required when tls.mode is \"builtin\"" }}
+{{- end }}
+{{- if .Values.ingress.enabled }}
+{{- fail "ingress.enabled must be false when tls.mode is \"builtin\": the API serves ports 80/443 itself" }}
+{{- end }}
+{{- if .Values.ingress.tls }}
+{{- fail "ingress.tls must be empty when tls.mode is \"builtin\"" }}
+{{- end }}
+{{- else }}
+{{- if .Values.tls.domain }}
+{{- fail "tls.domain is only used when tls.mode is \"builtin\"; unset it in ingress mode" }}
+{{- end }}
+{{- if .Values.ingress.enabled }}
+{{- if not .Values.ingress.hosts }}
+{{- fail "ingress.hosts must not be empty when ingress.enabled is true" }}
+{{- end }}
+{{- range .Values.ingress.hosts }}
+{{- if not .paths }}
+{{- fail (printf "ingress host %q must define at least one path" (.host | default "*")) }}
+{{- end }}
+{{- range .paths }}
+{{- if not .path }}
+{{- fail "every ingress path must set a non-empty path" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and (eq .Values.tls.mode "builtin") (not .Values.api.wsProxy) }}
+{{- fail "api.wsProxy=false cannot be used with tls.mode=builtin: built-in TLS forces the same-origin WebSocket gateway. Use tls.mode=ingress to disable it." }}
+{{- end }}
+{{- if and .Values.api.service.type (not (has .Values.api.service.type (list "ClusterIP" "NodePort" "LoadBalancer"))) }}
+{{- fail "api.service.type must be \"ClusterIP\", \"NodePort\" or \"LoadBalancer\"" }}
+{{- end }}
+{{- if not (has .Values.native.service.type (list "ClusterIP" "NodePort" "LoadBalancer")) }}
+{{- fail "native.service.type must be \"ClusterIP\", \"NodePort\" or \"LoadBalancer\"" }}
+{{- end }}
+{{- if contains "://" .Values.native.service.externalAddress }}
+{{- fail "native.service.externalAddress must be a host or IP, not a URL" }}
+{{- end }}
+{{- if or (contains "://" .Values.endpoints.idServer) (contains "://" .Values.endpoints.relayServer) }}
+{{- fail "endpoints.idServer and endpoints.relayServer are host[:port] values, not URLs" }}
+{{- end }}
+{{- if eq .Values.native.service.type "NodePort" }}
+{{- if not .Values.native.service.nodePorts.id }}
+{{- fail "native.service.type=NodePort requires native.service.nodePorts.id: hbbs uses NAT = ID - 1 and the same port number for TCP and UDP" }}
+{{- end }}
+{{- if le (int .Values.native.service.nodePorts.id) 1 }}
+{{- fail "native.service.nodePorts.id must be greater than 1 so the NAT port can be id - 1" }}
+{{- end }}
+{{- if and .Values.native.service.nodePorts.nat (ne (int .Values.native.service.nodePorts.nat) (sub (int .Values.native.service.nodePorts.id) 1)) }}
+{{- fail "native.service.nodePorts.nat must equal nodePorts.id - 1 (hbbs NAT test port)" }}
+{{- end }}
+{{- if and .Values.native.service.nodePorts.idUdp (ne (int .Values.native.service.nodePorts.idUdp) (int .Values.native.service.nodePorts.id)) }}
+{{- fail "native.service.nodePorts.idUdp must equal nodePorts.id (hbbs uses one port number for TCP and UDP)" }}
+{{- end }}
+{{- if .Values.native.service.websocketPorts }}
+{{- if not .Values.native.service.nodePorts.relay }}
+{{- fail "native.service.websocketPorts=true with NodePort requires native.service.nodePorts.relay so wsRelay can be relay + 2" }}
+{{- end }}
+{{- if and .Values.native.service.nodePorts.wsId (ne (int .Values.native.service.nodePorts.wsId) (add (int .Values.native.service.nodePorts.id) 2)) }}
+{{- fail "native.service.nodePorts.wsId must equal nodePorts.id + 2 (direct WebSocket ID port)" }}
+{{- end }}
+{{- if and .Values.native.service.nodePorts.wsRelay (ne (int .Values.native.service.nodePorts.wsRelay) (add (int .Values.native.service.nodePorts.relay) 2)) }}
+{{- fail "native.service.nodePorts.wsRelay must equal nodePorts.relay + 2 (direct WebSocket relay port)" }}
+{{- end }}
+{{- end }}
+{{- if and (not .Values.endpoints.relayServer) (not .Values.native.service.nodePorts.relay) }}
+{{- fail "native.service.type=NodePort requires native.service.nodePorts.relay or endpoints.relayServer" }}
+{{- end }}
+{{- end }}
+{{- if has .Values.native.service.type (list "LoadBalancer" "NodePort") }}
+{{- if not (include "deskforge.idServer" .) }}
+{{- fail "native.service.type is externally exposed but no ID endpoint is known: set endpoints.idServer or native.service.externalAddress (a node address for NodePort)" }}
+{{- end }}
+{{- if not (include "deskforge.relayServer" .) }}
+{{- fail "native.service.type is externally exposed but no relay endpoint is known: set endpoints.relayServer or native.service.externalAddress (a node address for NodePort)" }}
+{{- end }}
+{{- end }}
+{{- if and (eq .Values.tls.mode "builtin") (eq .Values.api.service.type "NodePort") }}
+{{- fail "tls.mode=builtin cannot use api.service.type=NodePort: ACME HTTP-01 requires ports 80/443 to be reachable; use the default LoadBalancer or terminate TLS at an Ingress (tls.mode=ingress)" }}
+{{- end }}
+{{- if lt (int .Values.terminationGracePeriodSeconds) 40 }}
+{{- fail "terminationGracePeriodSeconds must be at least 40 (API drain plus s6 shutdown)" }}
+{{- end }}
+{{- if not (has .Values.database.type (list "sqlite" "mysql" "postgresql")) }}
+{{- fail "database.type must be \"sqlite\", \"mysql\" or \"postgresql\"" }}
+{{- end }}
+{{- if eq .Values.database.type "mysql" }}
+{{- if not .Values.database.mysql.addr }}
+{{- fail "database.mysql.addr is required when database.type is \"mysql\"" }}
+{{- end }}
+{{- if not .Values.database.mysql.dbname }}
+{{- fail "database.mysql.dbname is required when database.type is \"mysql\"" }}
+{{- end }}
+{{- if not .Values.database.mysql.existingSecret }}
+{{- fail "database.mysql.existingSecret is required when database.type is \"mysql\"" }}
+{{- end }}
+{{- end }}
+{{- if eq .Values.database.type "postgresql" }}
+{{- if not .Values.database.postgresql.host }}
+{{- fail "database.postgresql.host is required when database.type is \"postgresql\"" }}
+{{- end }}
+{{- if not .Values.database.postgresql.existingSecret }}
+{{- fail "database.postgresql.existingSecret is required when database.type is \"postgresql\"" }}
+{{- end }}
+{{- end }}
+{{- if and (not .Values.secrets.existingSecret) (not .Values.secrets.generate) }}
+{{- fail "secrets.existingSecret is required unless secrets.generate is true" }}
+{{- end }}

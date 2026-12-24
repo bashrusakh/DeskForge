@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import RemoteCanvas from './RemoteCanvas.vue'
 import SessionToolbar from './SessionToolbar.vue'
 import QualityMonitor from './QualityMonitor.vue'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from '../session/remote-session'
+import { diagnostics } from '../session/diagnostics-controller'
+import { diagnosticsAnnouncement, type DiagnosticsAnnouncementState } from '../session/diagnostics-announcements'
 import { useI18n } from '../i18n'
 import {
   ForwardedPointer,
@@ -18,6 +20,51 @@ import { canCaptureKey, compositionInput, releasesCapture } from '../session/cap
 
 const store = useSessionStore()
 const { t } = useI18n()
+const diagnosticsState = diagnostics.state
+const diagnosticsSecondsLeft = computed(() => Math.max(0, Math.ceil(diagnosticsState.remainingMs / 1000)))
+const diagnosticsStatus = computed(() => {
+  if (!diagnosticsState.active) return ''
+  if (diagnosticsState.mode === 'profile-sweep') {
+    return t('DiagnosticsRecordingProfiles', {
+      profile: qualityLabelFor(diagnosticsState.profile),
+      seconds: diagnosticsSecondsLeft.value,
+    })
+  }
+  return t('DiagnosticsRecordingSession', { seconds: diagnosticsSecondsLeft.value })
+})
+
+function qualityLabelFor(profile: string | null): string {
+  switch (profile) {
+    case 'low': return t('QualityLow')
+    case 'smooth': return t('QualitySmooth')
+    case 'best': return t('QualityBest')
+    default: return t('QualityBalanced')
+  }
+}
+
+const diagnosticsAnnouncementText = ref('')
+let previousDiagnostics: DiagnosticsAnnouncementState = {
+  active: diagnosticsState.active,
+  mode: diagnosticsState.mode,
+  profile: diagnosticsState.profile,
+}
+watch(
+  () => ({
+    active: diagnosticsState.active,
+    mode: diagnosticsState.mode,
+    profile: diagnosticsState.profile,
+  }),
+  (next) => {
+    const event = diagnosticsAnnouncement(previousDiagnostics, next)
+    previousDiagnostics = next
+    if (event === 'session-started') diagnosticsAnnouncementText.value = t('DiagnosticsAnnounceSessionStarted')
+    else if (event === 'profiles-started') diagnosticsAnnouncementText.value = t('DiagnosticsAnnounceProfilesStarted')
+    else if (event === 'profile-changed') {
+      diagnosticsAnnouncementText.value = t('DiagnosticsAnnounceProfile', { profile: qualityLabelFor(next.profile) })
+    } else if (event === 'stopped') diagnosticsAnnouncementText.value = t('DiagnosticsAnnounceStopped')
+  },
+)
+
 const shellEl = ref<HTMLDivElement>()
 const rootEl = ref<HTMLDivElement>()
 const canvasView = ref<InstanceType<typeof RemoteCanvas>>()
@@ -261,6 +308,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="shellEl" class="session-shell">
+    <SessionToolbar :container="shellEl" :pan-mode="panMode" @toggle-pan="togglePan" />
     <div
       ref="rootEl"
       class="session-screen"
@@ -282,23 +330,28 @@ onBeforeUnmount(() => {
     >
       <RemoteCanvas ref="canvasView" :pan-mode="panMode" />
     </div>
-    <p v-if="!store.captureReady" class="session-shell__escape-hint" role="status">
-      {{ t(store.captureConfirmed ? 'CaptureWaiting' : 'CaptureUnavailable') }}
-    </p>
-    <p v-else-if="panMode" class="session-shell__escape-hint" role="status">{{ t('PanActive') }}</p>
-    <button
-      v-else-if="!focused && store.canSendDesktopInput && !store.msgbox"
-      type="button"
-      class="session-shell__hint"
-      @click="captureKeyboard"
-    >
-      {{ t('ClickToCaptureKeyboard') }}
-    </button>
-    <p v-else-if="!panMode && focused && store.canSendDesktopInput && !store.msgbox" class="session-shell__escape-hint">
-      {{ t('EscapeReleasesKeyboard') }}
-    </p>
-    <QualityMonitor v-if="store.showQualityMonitor" />
-    <SessionToolbar :container="shellEl" :pan-mode="panMode" @toggle-pan="togglePan" />
+    <div class="session-shell__bottom">
+      <QualityMonitor v-if="store.showQualityMonitor" />
+      <p v-if="diagnosticsState.active" class="session-shell__recording" aria-hidden="true">
+        {{ diagnosticsStatus }}
+      </p>
+      <p v-if="!store.captureReady" class="session-shell__escape-hint" role="status">
+        {{ t(store.captureConfirmed ? 'CaptureWaiting' : 'CaptureUnavailable') }}
+      </p>
+      <p v-else-if="panMode" class="session-shell__escape-hint" role="status">{{ t('PanActive') }}</p>
+      <button
+        v-else-if="!focused && store.canSendDesktopInput && !store.msgbox"
+        type="button"
+        class="session-shell__hint"
+        @click="captureKeyboard"
+      >
+        {{ t('ClickToCaptureKeyboard') }}
+      </button>
+      <p v-else-if="!panMode && focused && store.canSendDesktopInput && !store.msgbox" class="session-shell__escape-hint">
+        {{ t('EscapeReleasesKeyboard') }}
+      </p>
+    </div>
+    <p class="session-shell__sr" role="status" aria-live="polite" aria-atomic="true">{{ diagnosticsAnnouncementText }}</p>
   </div>
 </template>
 
@@ -327,12 +380,25 @@ onBeforeUnmount(() => {
   outline-offset: -2px;
 }
 
-.session-shell__hint {
+.session-shell__bottom {
   position: absolute;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
+  inset: auto 0 0;
   z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 24px;
+  pointer-events: none;
+}
+
+.session-shell__bottom :deep(.quality-monitor) {
+  align-self: flex-end;
+  max-width: 100%;
+}
+
+.session-shell__hint {
+  max-width: 100%;
   padding: 8px 14px;
   border: 1px solid var(--color-border);
   border-radius: 999px;
@@ -340,6 +406,7 @@ onBeforeUnmount(() => {
   color: var(--color-text);
   font: inherit;
   cursor: pointer;
+  pointer-events: auto;
   box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
 }
 
@@ -350,18 +417,35 @@ onBeforeUnmount(() => {
 
 /* Non-interactive while captured: keeps the hint visible without stealing
    pointer events from the remote canvas. */
-.session-shell__escape-hint {
-  position: absolute;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
-  z-index: 5;
+.session-shell__escape-hint,
+.session-shell__recording {
+  max-width: 100%;
   margin: 0;
   padding: 6px 12px;
   border-radius: 999px;
   background: rgb(0 0 0 / 55%);
   color: #fff;
   font-size: 12px;
+  pointer-events: none;
+}
+
+.session-shell__recording {
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Visually hidden live region for recording lifecycle announcements. */
+.session-shell__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
   pointer-events: none;
 }
 </style>

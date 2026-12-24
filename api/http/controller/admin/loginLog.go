@@ -35,8 +35,8 @@ func (ct *LoginLog) Detail(c *gin.Context) {
 // @Param page query int false "Page number for the login-log list"
 // @Param page_size query int false "Number of login-log records per page"
 // @Param user_id query int false "ID"
-// @Param created_from query string false "Inclusive creation time (RFC3339)"
-// @Param created_to query string false "Exclusive creation time (RFC3339)"
+// @Param created_from query string false "Inclusive creation time (RFC3339)" format(date-time)
+// @Param created_to query string false "Exclusive creation time (RFC3339)" format(date-time)
 // @Param sort_by query string false "Sort field: created_at"
 // @Param sort_order query string false "Sort direction: asc, desc (default with no sort field)"
 // @Success 200 {object} response.Response{data=model.LoginLogList}

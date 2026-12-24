@@ -208,6 +208,10 @@ func (ct *AddressBook) List(c *gin.Context) {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
+	if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(res.AddressBooks); err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 
 	abCIds := make([]uint, 0)
 	for _, ab := range res.AddressBooks {
@@ -377,9 +381,13 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	peers := service.AllService.PeerService.List(1, uint(pl), func(tx *gorm.DB) {
+	peers, err := service.AllService.PeerService.ListChecked(1, uint(pl), func(tx *gorm.DB) {
 		tx.Where("row_id in ?", f.PeerIds)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load directory")
+		return
+	}
 	if peers.Total == 0 || pl != peers.Total {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return

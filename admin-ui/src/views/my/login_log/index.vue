@@ -40,7 +40,7 @@
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #peer="{ row }">
-          {{ row.device_id ? row.device_id : row.peer?.id }}
+          <cell-text :text="row.device_id || row.peer?.id || '—'" />
         </template>
       </data-table>
       <template #footer>
@@ -64,6 +64,7 @@
   import PageHeader from '@/components/ui/PageHeader.vue'
   import PageSection from '@/components/ui/PageSection.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
 import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
 

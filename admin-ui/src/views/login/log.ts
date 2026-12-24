@@ -9,6 +9,7 @@ import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { useBatchRemove } from '@/composables/useBatchRemove'
 import { useUserStore } from '@/store/user'
 import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes.ts'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 
 export interface LoginLogRow {
   id?: number
@@ -29,6 +30,7 @@ export type LoginLogScope = keyof typeof apis
 
 export function useRepositories (api_type: LoginLogScope = 'my') {
   const userStore = useUserStore()
+  const display = useDisplayTime()
   // /peer/list is projected only for roles with the Peer route; the personal
   // /my/peer/list belongs to MyPeer, which every account has.
   const peerRouteName = api_type === 'admin' ? 'Peer' : 'MyPeer'
@@ -100,7 +102,13 @@ export function useRepositories (api_type: LoginLogScope = 'my') {
     }
     const res = await admin_list(q).catch(() => null)
     const rows = csvResponseRows(res)
-    if (rows !== null && res) downloadCsvRows(rows, 'loginLog.csv', res.data!.total)
+    if (rows !== null && res) {
+      const formatted = rows.map(row => ({
+        ...row,
+        created_at: display.formatDateTime(row.created_at, { withTimeZone: true, fallback: '-' }),
+      }))
+      downloadCsvRows(formatted, 'loginLog.csv', res.data!.total)
+    }
   }
 
   return {

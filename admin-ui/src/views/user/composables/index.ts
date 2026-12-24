@@ -9,6 +9,7 @@ import { csvResponseRows, downloadCsvRows } from '@/utils/exportCsv'
 import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
 import { isValidAccountPassword } from './accountActions.ts'
 import { readUserListContext, userListRouteQuery } from './accountFormContext.ts'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 
 export interface UserRow {
   id?: number
@@ -37,7 +38,7 @@ export interface UserListQueryState {
 }
 
 export function useRepositories (initialQuery: Record<string, unknown> = {}) {
-
+  const display = useDisplayTime()
   const listRes = reactive({
     list: [] as UserRow[], total: 0, loading: false, error: false,
     groups: [] as GroupOption[], groupsLoading: false, groupsError: false,
@@ -85,7 +86,18 @@ export function useRepositories (initialQuery: Record<string, unknown> = {}) {
     q.page = 1
     const res = await list(q as never).catch(() => null)
     const rows = csvResponseRows(res)
-    if (rows !== null) downloadCsvRows(rows, 'users.csv', res!.data!.total)
+    if (rows !== null) {
+      const formatted = rows.map(row => ({
+        ...row,
+        ...('created_at' in row
+          ? { created_at: display.formatDateTime(row.created_at, { withTimeZone: true, fallback: '-' }) }
+          : {}),
+        ...('updated_at' in row
+          ? { updated_at: display.formatDateTime(row.updated_at, { withTimeZone: true, fallback: '-' }) }
+          : {}),
+      }))
+      downloadCsvRows(formatted, 'users.csv', res!.data!.total)
+    }
   }
   return {
     listRes,

@@ -1,4 +1,4 @@
-﻿package api
+package api
 
 import (
 	"errors"
@@ -85,13 +85,12 @@ func (a *Audit) AuditConn(c *gin.Context) {
 		c.Status(http.StatusBadRequest)
 		return
 	}
-	claim, err := service.AllService.PeerService.ResolveClaim(af.Id, af.Uuid)
+	guid, err := service.AllService.PeerService.ResolveClaimGuid(af.Id, af.Uuid)
 	if err != nil {
 		failAuditClaim(c, err)
 		return
 	}
 	ac := af.ToAuditConn()
-	guid := claim.Registration.Guid
 	ac.RegistrationGuid = &guid
 	ac.Source = model.AuditSourceClient
 	if err := service.AllService.AuditService.RecordAuditConn(ac); err != nil {
@@ -129,13 +128,12 @@ func (a *Audit) AuditFile(c *gin.Context) {
 		c.Status(http.StatusBadRequest)
 		return
 	}
-	claim, err := service.AllService.PeerService.ResolveClaim(aff.Id, aff.Uuid)
+	guid, err := service.AllService.PeerService.ResolveClaimGuid(aff.Id, aff.Uuid)
 	if err != nil {
 		failAuditClaim(c, err)
 		return
 	}
 	af := aff.ToAuditFile()
-	guid := claim.Registration.Guid
 	af.RegistrationGuid = &guid
 	af.Source = model.AuditSourceClient
 	if err := service.AllService.AuditService.RecordAuditFile(af); err != nil {

@@ -1,0 +1,17 @@
+#!/bin/sh
+# DeskForge hbbs launcher: RustDesk ID / rendezvous server.
+#
+# Mirrors docker/scripts/hbbs-run.sh. systemd's EnvironmentFile replaces the
+# s6-envdir environment loading; the native-state export and relay argument
+# handling stay identical.
+set -eu
+state=/run/deskforge/hbbs-state.json
+cd /app
+./apimain export-native-state 21115 "$state"
+cd /data
+
+hbbs_port=${HBBS_PORT:-21116}
+if [ -n "${RELAY:-}" ]; then
+    exec env DESKFORGE_NATIVE_STATE_FILE="$state" /usr/bin/hbbs -p "$hbbs_port" -r "$RELAY" -k _
+fi
+exec env DESKFORGE_NATIVE_STATE_FILE="$state" /usr/bin/hbbs -p "$hbbs_port" -k _

@@ -1,4 +1,4 @@
-﻿package api
+package api
 
 import (
 	"errors"
@@ -77,7 +77,7 @@ func (p *Peer) SysInfo(c *gin.Context) {
 		c.Status(http.StatusBadRequest)
 		return
 	}
-	claim, err := service.AllService.PeerService.ResolveClaim(f.Id, f.Uuid)
+	guid, err := service.AllService.PeerService.ResolveClaimGuid(f.Id, f.Uuid)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrPeerClaimRegistrationNotFound):
@@ -95,7 +95,7 @@ func (p *Peer) SysInfo(c *gin.Context) {
 		return
 	}
 	err = service.AllService.PeerService.UpdateSysinfoInventory(
-		claim.Registration.Guid,
+		guid,
 		inventory,
 		time.Now().Unix(),
 	)
@@ -112,8 +112,8 @@ func (p *Peer) SysInfo(c *gin.Context) {
 
 // SysInfoVer
 // @Tags System
-// @Summary 
-// @Description 
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Success 200 {string} string ""

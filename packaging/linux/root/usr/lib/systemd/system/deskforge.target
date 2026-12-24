@@ -1,0 +1,8 @@
+[Unit]
+Description=DeskForge server
+Documentation=https://github.com/bashrusakh/DeskForge/blob/main/docs/PACKAGING-LINUX.md
+Wants=network-online.target deskforge-hbbs.service deskforge-hbbr.service deskforge-api.service
+After=network-online.target deskforge-init.service
+
+[Install]
+WantedBy=multi-user.target

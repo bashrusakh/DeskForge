@@ -1,0 +1,75 @@
+# nFPM configuration for the DeskForge native Linux packages.
+# build.sh exports the variables referenced below and runs nfpm from this
+# directory:
+#   STAGE_ROOT    staged filesystem tree installed as /
+#   STAGE_CONFIG  files installed as / and registered as configuration
+#   PKG_ARCH      amd64 or arm64 (nfpm maps to deb/rpm names)
+#   PKG_VERSION   stable SemVer without the leading v
+#   PKG_RELEASE   package release number (default 1)
+name: deskforge
+arch: ${PKG_ARCH}
+platform: linux
+version: ${PKG_VERSION}
+release: ${PKG_RELEASE}
+section: net
+priority: optional
+maintainer: DeskForge maintainers
+vendor: DeskForge
+homepage: https://github.com/bashrusakh/DeskForge
+license: AGPL-3.0
+description: |
+  DeskForge is a self-hosted RustDesk-compatible server: the hbbs ID/rendezvous
+  server, the hbbr relay and the Go API with its admin panel and browser client.
+  This package installs the native Linux runtime with systemd units. Runtime
+  state keeps the container contract: /data for the native keypair and state,
+  /app/data for the API database, logs and ACME state, uploads under
+  /app/resources/public/upload and client build output in /rdgen-data.
+
+contents:
+  - src: ${STAGE_ROOT}
+    dst: /
+    type: tree
+    expand: true
+  # /app/conf/config.yaml is a configuration file: dpkg conffile and
+  # %config(noreplace) on RPM.
+  - src: ${STAGE_CONFIG}
+    dst: /
+    type: config|noreplace|tree
+    expand: true
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.34)
+      - libgcc-s1
+      - systemd
+      - ca-certificates
+      - passwd
+      - findutils
+      - tzdata
+    scripts:
+      postinstall: scripts/deb-postinst.sh
+      preremove: scripts/deb-prerm.sh
+      postremove: scripts/deb-postrm.sh
+  rpm:
+    depends:
+      - glibc >= 2.34
+      - libgcc
+      - systemd
+      - ca-certificates
+      - shadow-utils
+      - findutils
+      - tzdata
+    scripts:
+      postinstall: scripts/rpm-post.sh
+      preremove: scripts/rpm-preun.sh
+      postremove: scripts/rpm-postun.sh
+
+rpm:
+  group: Applications/System
+  summary: RustDesk-compatible ID, relay and API server
+  packager: DeskForge maintainers
+  compression: xz
+
+deb:
+  compression: xz

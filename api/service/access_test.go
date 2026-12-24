@@ -1,6 +1,8 @@
 package service
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"gorm.io/gorm"
@@ -420,6 +422,257 @@ func TestDecideForRegistration(t *testing.T) {
 			}
 		})
 	}
+}
+
+type accessUserRuleQuery struct {
+	sql  string
+	vars []interface{}
+}
+
+func captureAccessUserRuleQueries(t *testing.T, db *gorm.DB) *[]accessUserRuleQuery {
+	t.Helper()
+	var queries []accessUserRuleQuery
+	callbackName := "test:capture_access_user_rule_queries"
+	if err := db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]model.UserGroupRule); !ok {
+			return
+		}
+		queries = append(queries, accessUserRuleQuery{
+			sql:  tx.Statement.SQL.String(),
+			vars: append([]interface{}(nil), tx.Statement.Vars...),
+		})
+	}); err != nil {
+		t.Fatalf("register user rule query capture: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(callbackName) })
+	return &queries
+}
+
+// TestDecideRegistrationAccessUserGroupRuleLookup pins the directional pair
+// lookup: an eligible request queries only (requester group, assigned user
+// group) and allows only that exact direction, while requests that cannot
+// match a user group rule skip the query and a query failure fails closed.
+func TestDecideRegistrationAccessUserGroupRuleLookup(t *testing.T) {
+	t.Run("exact directional pair is queried and allows", func(t *testing.T) {
+		db := newAccessTestDB(t)
+		subject := mustCreateAccessUser(t, db, "subject", accessGroupA, model.COMMON_STATUS_ENABLE)
+		owner := mustCreateAccessUser(t, db, "owner", accessGroupB, model.COMMON_STATUS_ENABLE)
+		guid := projectionGuid(0xc4)
+		mustCreateAccessPeer(t, db, guid, func(peer *model.Peer) {
+			peer.UserId = owner.Id
+			peer.AssignmentState = model.PeerAssignmentStateVerified
+		})
+		for _, rule := range []model.UserGroupRule{
+			{FromGroupId: accessGroupA, ToGroupId: accessGroupB},
+			{FromGroupId: accessGroupB, ToGroupId: accessGroupA},
+			{FromGroupId: accessGroupA, ToGroupId: accessGroupA},
+			{FromGroupId: 3, ToGroupId: accessGroupB},
+		} {
+			rule := rule
+			if err := db.Create(&rule).Error; err != nil {
+				t.Fatalf("create rule %+v: %v", rule, err)
+			}
+		}
+		queries := captureAccessUserRuleQueries(t, db)
+		decision, err := DecideRegistrationAccess(db, guid, subject.Id, false, model.AccessRoutePunch, "")
+		if err != nil {
+			t.Fatalf("decide: %v", err)
+		}
+		if !decision.Allow || decision.Reason != model.AccessReasonUserGroupRule {
+			t.Fatalf("decision = %+v, want allow with %s", decision, model.AccessReasonUserGroupRule)
+		}
+		if len(*queries) != 1 {
+			t.Fatalf("user group rule queries = %d, want 1", len(*queries))
+		}
+		query := (*queries)[0]
+		if !strings.Contains(query.sql, "from_group_id = ?") || !strings.Contains(query.sql, "to_group_id = ?") {
+			t.Fatalf("user group rule query = %q, want both directional ids filtered", query.sql)
+		}
+		if len(query.vars) != 2 || query.vars[0] != accessGroupA || query.vars[1] != accessGroupB {
+			t.Fatalf("user group rule query vars = %v, want [%d %d]", query.vars, accessGroupA, accessGroupB)
+		}
+	})
+
+	t.Run("reversed or unrelated rules do not allow", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			rules []model.UserGroupRule
+		}{
+			{name: "reversed", rules: []model.UserGroupRule{
+				{FromGroupId: accessGroupB, ToGroupId: accessGroupA},
+			}},
+			{name: "unrelated and transitive", rules: []model.UserGroupRule{
+				{FromGroupId: accessGroupA, ToGroupId: 3},
+				{FromGroupId: 3, ToGroupId: accessGroupB},
+				{FromGroupId: 3, ToGroupId: accessGroupA},
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				db := newAccessTestDB(t)
+				subject := mustCreateAccessUser(t, db, "subject", accessGroupA, model.COMMON_STATUS_ENABLE)
+				owner := mustCreateAccessUser(t, db, "owner", accessGroupB, model.COMMON_STATUS_ENABLE)
+				guid := projectionGuid(0xc5)
+				mustCreateAccessPeer(t, db, guid, func(peer *model.Peer) {
+					peer.UserId = owner.Id
+					peer.AssignmentState = model.PeerAssignmentStateVerified
+				})
+				for _, rule := range tc.rules {
+					rule := rule
+					if err := db.Create(&rule).Error; err != nil {
+						t.Fatalf("create rule %+v: %v", rule, err)
+					}
+				}
+				queries := captureAccessUserRuleQueries(t, db)
+				decision, err := DecideRegistrationAccess(db, guid, subject.Id, false, model.AccessRoutePunch, "")
+				if err != nil {
+					t.Fatalf("decide: %v", err)
+				}
+				if decision.Allow || decision.Reason != model.AccessReasonNoGrant {
+					t.Fatalf("decision = %+v, want deny with %s", decision, model.AccessReasonNoGrant)
+				}
+				if len(*queries) != 1 {
+					t.Fatalf("user group rule queries = %d, want 1", len(*queries))
+				}
+			})
+		}
+	})
+
+	t.Run("paths without a relevant group pair skip the query", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			seed       func(t *testing.T, db *gorm.DB) (string, uint, bool)
+			wantReason model.AccessReason
+		}{
+			{
+				name: "anonymous on an assigned device",
+				seed: func(t *testing.T, db *gorm.DB) (string, uint, bool) {
+					owner := mustCreateAccessUser(t, db, "owner", accessGroupB, model.COMMON_STATUS_ENABLE)
+					guid := projectionGuid(0xc6)
+					mustCreateAccessPeer(t, db, guid, func(peer *model.Peer) {
+						peer.UserId = owner.Id
+						peer.AssignmentState = model.PeerAssignmentStateVerified
+					})
+					if err := db.Create(&model.UserGroupRule{FromGroupId: accessGroupA, ToGroupId: accessGroupB}).Error; err != nil {
+						t.Fatalf("create rule: %v", err)
+					}
+					return guid, 0, true
+				},
+				wantReason: model.AccessReasonAnonymousAssigned,
+			},
+			{
+				name: "requester without a group",
+				seed: func(t *testing.T, db *gorm.DB) (string, uint, bool) {
+					subject := mustCreateAccessUser(t, db, "subject", 0, model.COMMON_STATUS_ENABLE)
+					owner := mustCreateAccessUser(t, db, "owner", accessGroupB, model.COMMON_STATUS_ENABLE)
+					guid := projectionGuid(0xc7)
+					mustCreateAccessPeer(t, db, guid, func(peer *model.Peer) {
+						peer.UserId = owner.Id
+						peer.AssignmentState = model.PeerAssignmentStateVerified
+					})
+					if err := db.Create(&model.UserGroupRule{FromGroupId: 0, ToGroupId: accessGroupB}).Error; err != nil {
+						t.Fatalf("create rule: %v", err)
+					}
+					return guid, subject.Id, false
+				},
+				wantReason: model.AccessReasonNoGrant,
+			},
+			{
+				name: "assigned user without a group",
+				seed: func(t *testing.T, db *gorm.DB) (string, uint, bool) {
+					subject := mustCreateAccessUser(t, db, "subject", accessGroupA, model.COMMON_STATUS_ENABLE)
+					owner := mustCreateAccessUser(t, db, "owner", 0, model.COMMON_STATUS_ENABLE)
+					guid := projectionGuid(0xc8)
+					mustCreateAccessPeer(t, db, guid, func(peer *model.Peer) {
+						peer.UserId = owner.Id
+						peer.AssignmentState = model.PeerAssignmentStateVerified
+					})
+					if err := db.Create(&model.UserGroupRule{FromGroupId: accessGroupA, ToGroupId: 0}).Error; err != nil {
+						t.Fatalf("create rule: %v", err)
+					}
+					return guid, subject.Id, false
+				},
+				wantReason: model.AccessReasonNoGrant,
+			},
+			{
+				name: "missing assigned account",
+				seed: func(t *testing.T, db *gorm.DB) (string, uint, bool) {
+					subject := mustCreateAccessUser(t, db, "subject", accessGroupA, model.COMMON_STATUS_ENABLE)
+					guid := projectionGuid(0xc9)
+					mustCreateAccessPeer(t, db, guid, func(peer *model.Peer) {
+						peer.UserId = 9999
+						peer.AssignmentState = model.PeerAssignmentStateVerified
+					})
+					if err := db.Create(&model.UserGroupRule{FromGroupId: accessGroupA, ToGroupId: accessGroupB}).Error; err != nil {
+						t.Fatalf("create rule: %v", err)
+					}
+					return guid, subject.Id, false
+				},
+				wantReason: model.AccessReasonAssignedUserBlocked,
+			},
+			{
+				name: "unverified assignment",
+				seed: func(t *testing.T, db *gorm.DB) (string, uint, bool) {
+					subject := mustCreateAccessUser(t, db, "subject", accessGroupA, model.COMMON_STATUS_ENABLE)
+					owner := mustCreateAccessUser(t, db, "owner", accessGroupB, model.COMMON_STATUS_ENABLE)
+					guid := projectionGuid(0xca)
+					mustCreateAccessPeer(t, db, guid, func(peer *model.Peer) {
+						peer.UserId = owner.Id
+						peer.AssignmentState = model.PeerAssignmentStateUnverified
+					})
+					if err := db.Create(&model.UserGroupRule{FromGroupId: accessGroupA, ToGroupId: accessGroupB}).Error; err != nil {
+						t.Fatalf("create rule: %v", err)
+					}
+					return guid, subject.Id, false
+				},
+				wantReason: model.AccessReasonAssignedUserUnverified,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				db := newAccessTestDB(t)
+				guid, operatorId, anonymous := tc.seed(t, db)
+				queries := captureAccessUserRuleQueries(t, db)
+				decision, err := DecideRegistrationAccess(db, guid, operatorId, anonymous, model.AccessRoutePunch, "")
+				if err != nil {
+					t.Fatalf("decide: %v", err)
+				}
+				if decision.Allow || decision.Reason != tc.wantReason {
+					t.Fatalf("decision = %+v, want deny with %s", decision, tc.wantReason)
+				}
+				if len(*queries) != 0 {
+					t.Fatalf("user group rule queries = %d, want 0", len(*queries))
+				}
+			})
+		}
+	})
+
+	t.Run("query failure when executed fails closed", func(t *testing.T) {
+		db := newAccessTestDB(t)
+		subject := mustCreateAccessUser(t, db, "subject", accessGroupA, model.COMMON_STATUS_ENABLE)
+		owner := mustCreateAccessUser(t, db, "owner", accessGroupB, model.COMMON_STATUS_ENABLE)
+		guid := projectionGuid(0xcb)
+		mustCreateAccessPeer(t, db, guid, func(peer *model.Peer) {
+			peer.UserId = owner.Id
+			peer.AssignmentState = model.PeerAssignmentStateVerified
+		})
+		callbackName := "test:fail_access_user_rule_lookup"
+		if err := db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*[]model.UserGroupRule); ok {
+				_ = tx.AddError(errors.New("user group rule query failed"))
+			}
+		}); err != nil {
+			t.Fatalf("register user rule failure: %v", err)
+		}
+		t.Cleanup(func() { _ = db.Callback().Query().Remove(callbackName) })
+		decision, err := DecideRegistrationAccess(db, guid, subject.Id, false, model.AccessRoutePunch, "")
+		if err == nil || !strings.Contains(err.Error(), "access decision: load user group rules") {
+			t.Fatalf("error = %v, want load user group rules error", err)
+		}
+		if decision.Allow || decision.Reason != model.AccessReasonEvaluationError {
+			t.Fatalf("decision = %+v, want deny with %s", decision, model.AccessReasonEvaluationError)
+		}
+	})
 }
 
 // TestDecideRegistrationAccessEvaluationError pins the fail-closed error path:

@@ -2,7 +2,7 @@
 // layer. The Vue shell implements the same interface with reactive state
 // instead of window callbacks.
 import type * as message from "./message";
-import type { NativeFrame, YuvFrame } from "./frame-sink";
+import type { NativeFrame, PresentationMetrics, YuvFrame } from "./frame-sink";
 import type { DecodePath } from "./decode-path";
 import type { QualityStatus } from "./quality-monitor";
 import type { TransportRoute } from "./transport-route";
@@ -51,6 +51,7 @@ export interface SessionSink {
   drawNativeFrame?(frame: NativeFrame): boolean;
   resetFrames?(): void;
   takePresentedFrames?(): number;
+  takePresentationMetrics?(): PresentationMetrics | null;
   copyToClipboard(text: string, isCurrent: () => boolean): void | boolean | Promise<void | boolean>;
   initAudio(channels: number, sampleRate: number): void;
   playAudio(packet: Uint8Array): void;

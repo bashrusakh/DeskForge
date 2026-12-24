@@ -1,13 +1,16 @@
 package api
 
 import (
+	"net/http"
+	"time"
+
 	"github.com/gin-gonic/gin"
+
 	"rustdesk-server/api/global"
 	apiReq "rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/http/response/api"
 	"rustdesk-server/api/service"
-	"time"
 )
 
 type WebClient struct {
@@ -27,8 +30,19 @@ func (i *WebClient) ServerConfig(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 
 	peers := map[string]*api.WebClientPeerPayload{}
-	abs := service.AllService.AddressBookService.ListByUserIdAndCollectionId(u.Id, 0, 1, 100)
+	abs, err := service.AllService.AddressBookService.ListByUserIdAndCollectionId(u.Id, 0, 1, 100)
+	if err != nil {
+		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peers")
+		return
+	}
+	if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(abs.AddressBooks); err != nil {
+		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peers")
+		return
+	}
 	for _, ab := range abs.AddressBooks {
+		if ab.Deleted {
+			continue
+		}
 		pp := &api.WebClientPeerPayload{}
 		pp.FromAddressBook(ab)
 		peers[ab.Id] = pp
@@ -67,6 +81,15 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 	expiry, valid := sr.Expiry()
 	if !valid || (expiry != nil && expiry.Before(time.Now())) {
 		response.Fail(c, 101, "share expired")
+		return
+	}
+	deleted, err := (&service.PeerService{}).DeletedPeerIds([]string{sr.PeerId})
+	if err != nil {
+		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peer")
+		return
+	}
+	if deleted[sr.PeerId] {
+		response.Fail(c, 101, "peer not found")
 		return
 	}
 

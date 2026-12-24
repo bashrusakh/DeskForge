@@ -258,12 +258,16 @@ func InternalPortFrom(lookup func(string) (string, bool)) (int, error) {
 	return port, nil
 }
 
-// Audit bounds stored audit/login history. Retention is opt-in: zero keeps
-// rows forever and is the default.
+// DefaultAuditRetentionDays is the default number of days audit/login history
+// is kept. An explicit 0 keeps history forever.
+const DefaultAuditRetentionDays = 90
+
+// Audit bounds stored audit/login history. Retention defaults to
+// DefaultAuditRetentionDays days; an explicit 0 keeps rows forever.
 type Audit struct {
-	// RetentionDays purges AuditConn, AuditFile, LoginLog and ServerCmdAudit
-	// rows older than this many days. 0 = keep forever; a positive value
-	// enables the daily bounded purge.
+	// RetentionDays purges AuditConn, AuditFile, LoginLog, ServerCmdAudit and
+	// ServerAudit rows older than this many days. 0 = keep forever; a positive
+	// value enables the daily bounded purge.
 	RetentionDays int `mapstructure:"retention-days"`
 }
 
@@ -486,6 +490,7 @@ func applyDirectEnvKeys(v *viper.Viper, cfg *Config) {
 	cfg.Postgresql.Password = v.GetString("postgresql.password")
 	cfg.Postgresql.Dbname = v.GetString("postgresql.dbname")
 	cfg.Postgresql.Sslmode = v.GetString("postgresql.sslmode")
+	cfg.Postgresql.TimeZone = v.GetString("postgresql.time-zone")
 }
 
 // readConfigFile applies the shared defaults and environment bindings, then
@@ -500,11 +505,43 @@ func readConfigFile(v *viper.Viper, path string, allowMissing bool) error {
 	v.SetEnvPrefix("RUSTDESK_API")
 	v.SetDefault("app.require-admin-mfa", false)
 	v.SetDefault("app.show-swagger", 1)
+	v.SetDefault("gorm.type", TypeSqlite)
+	v.SetDefault("gorm.max-idle-conns", DefaultMaxIdleConns)
+	v.SetDefault("gorm.max-open-conns", DefaultMaxOpenConns)
+	v.SetDefault("gorm.conn-max-lifetime", DefaultConnMaxLifetime)
+	v.SetDefault("gorm.conn-max-idle-time", DefaultConnMaxIdleTime)
+	v.SetDefault("gorm.connect-timeout", DefaultConnectTimeout)
+	v.SetDefault("postgresql.time-zone", DefaultPostgresqlTimeZone)
+	v.SetDefault("audit.retention-days", DefaultAuditRetentionDays)
 	// Protective starting defaults for the commercial relay context, not
 	// final tariffs: an operator overrides them per deployment.
 	v.SetDefault("license.relay.free-channels", 1)
 	v.SetDefault("license.relay.free-bandwidth-mbps", 5)
 	v.SetDefault("license.relay.pro-bandwidth-mbps", 32)
+	// Bind database keys explicitly so environment overrides also work with
+	// older config files that omit the keys or their sections.
+	for _, key := range []string{
+		"gorm.type",
+		"gorm.max-idle-conns",
+		"gorm.max-open-conns",
+		"gorm.conn-max-lifetime",
+		"gorm.conn-max-idle-time",
+		"gorm.connect-timeout",
+		"mysql.username",
+		"mysql.password",
+		"mysql.addr",
+		"mysql.dbname",
+		"mysql.tls",
+		"postgresql.host",
+		"postgresql.port",
+		"postgresql.user",
+		"postgresql.password",
+		"postgresql.dbname",
+		"postgresql.sslmode",
+		"postgresql.time-zone",
+	} {
+		_ = v.BindEnv(key)
+	}
 	// Bind the request-protection keys explicitly so RUSTDESK_API_APP_*
 	// overrides work even with an older config file that predates them.
 	for _, key := range []string{

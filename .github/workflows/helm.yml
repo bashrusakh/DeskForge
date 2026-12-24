@@ -1,0 +1,119 @@
+name: Helm
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helm-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    timeout-minutes: 15
+    name: Helm lint and template matrix (${{ matrix.helm-version }})
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # The chart claims Helm 3 and Helm 4 support, so lint both.
+        helm-version: [v4.3.3, v3.22.2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ matrix.helm-version }}
+      - name: Install kubeconform
+        env:
+          KUBECONFORM_VERSION: v0.8.0
+        run: |
+          set -euo pipefail
+          base="https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}"
+          curl -fsSLo /tmp/kubeconform-linux-amd64.tar.gz "${base}/kubeconform-linux-amd64.tar.gz"
+          curl -fsSLo /tmp/CHECKSUMS "${base}/CHECKSUMS"
+          (cd /tmp && grep ' kubeconform-linux-amd64.tar.gz$' CHECKSUMS | sha256sum -c -)
+          tar -xzf /tmp/kubeconform-linux-amd64.tar.gz -C /tmp kubeconform
+          sudo install -m 0755 /tmp/kubeconform /usr/local/bin/kubeconform
+      - name: Run chart checks
+        run: bash tests/helm_chart_test.sh
+
+  smoke:
+    timeout-minutes: 30
+    name: Kind install and helm test
+    needs: lint
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - name: Install kind and kubectl
+        env:
+          KIND_VERSION: v0.33.0
+          KUBECTL_VERSION: v1.38.0
+        run: |
+          set -euo pipefail
+          kind_base="https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}"
+          curl -fsSLo /tmp/kind-linux-amd64 "${kind_base}/kind-linux-amd64"
+          curl -fsSLo /tmp/kind-linux-amd64.sha256sum "${kind_base}/kind-linux-amd64.sha256sum"
+          (cd /tmp && sha256sum -c kind-linux-amd64.sha256sum)
+          sudo install -m 0755 /tmp/kind-linux-amd64 /usr/local/bin/kind
+
+          kubectl_base="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64"
+          curl -fsSLo /tmp/kubectl "${kubectl_base}/kubectl"
+          curl -fsSLo /tmp/kubectl.sha256 "${kubectl_base}/kubectl.sha256"
+          (cd /tmp && printf '%s  kubectl\n' "$(cat kubectl.sha256)" | sha256sum -c -)
+          sudo install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
+      - name: Kind install and helm test
+        env:
+          # Baseline digest for chart validation, not necessarily the tag
+          # image; see docs/HELM.md. Never :latest.
+          DESKFORGE_IMAGE: ghcr.io/bashrusakh/deskforge@sha256:3ed8fca26cfdb2e1bbd78038bc8e88dff54922df098c2f7e321e4cf1401a7b72
+        run: HELM_KIND_TEST=1 bash tests/helm_chart_test.sh
+
+  package:
+    timeout-minutes: 10
+    name: Package chart
+    if: startsWith(github.ref, 'refs/tags/v')
+    # A failing kind install must never produce the chart artifact.
+    needs: [lint, smoke]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # release-tag.mjs fetches origin/main and the tag history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Validate stable release tag
+        run: bun .github/scripts/release-tag.mjs validate
+      - name: Package chart from the release tag
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          # appVersion is the release image tag. This artifact is not
+          # release-approved until Build's CI gate passes for the tag SHA.
+          helm package charts/deskforge --version "$version" --app-version "$version" --destination dist
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deskforge-helm-chart
+          path: dist/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

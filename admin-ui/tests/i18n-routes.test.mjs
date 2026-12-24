@@ -87,6 +87,15 @@ test('filter field labels and placeholders use translation keys', () => {
   }
 })
 
+test('timezone preference labels are localized in every catalog', () => {
+  for (const [lang, catalog] of Object.entries(locales)) {
+    for (const key of ['Timezone', 'TimezoneHelp', 'TimezoneBrowserLocal', 'TimezoneEffective', 'TimezoneFilterNote', 'TimezoneNoMatch', 'TimezoneTriggerLabel']) {
+      assert.ok(typeof catalog[key]?.One === 'string' && catalog[key].One.trim(), `${lang} missing timezone key ${key}`)
+    }
+    assert.match(catalog.HistoryCreatedRange.One, lang === 'zh_CN' ? /浏览器本地时间/ : lang === 'ru' ? /браузера/ : /browser local/i)
+  }
+})
+
 test('theme switch uses localized labels and the English device group menu label is compact', () => {
   const themeSwitch = src('components/ui/ThemeSwitch.vue')
   for (const key of ['ThemeAuto', 'Light', 'Dark']) {

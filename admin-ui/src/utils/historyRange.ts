@@ -1,4 +1,5 @@
-// Date-picker values use the browser timezone; send unambiguous UTC instants.
+// Date-picker values always use the browser-local time zone regardless of the
+// manual display time-zone preference; send unambiguous UTC instants.
 export function historyRangeParams<T extends object> (
   query: T,
 ): Omit<T, 'createdRange'> & { created_from?: string; created_to?: string } {
