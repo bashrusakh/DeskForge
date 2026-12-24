@@ -87,12 +87,27 @@ func setupPeerAdminController(t *testing.T) (*gorm.DB, *adminPeerLookup) {
 	return db, lookup
 }
 
+func peerCaller(id uint, role model.Role) *model.User {
+	return &model.User{
+		IdModel: model.IdModel{Id: id}, Username: string(role), Role: role,
+		Status: model.COMMON_STATUS_ENABLE,
+	}
+}
+
 func callPeerHandler(t *testing.T, handler func(*gin.Context), method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return callPeerHandlerAs(t, peerCaller(1, model.RoleOperator), handler, method, target, body)
+}
+
+func callPeerHandlerAs(t *testing.T, caller *model.User, handler func(*gin.Context), method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(method, target, strings.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
+	if caller != nil {
+		c.Set("curUser", caller)
+	}
 	handler(c)
 	return w
 }

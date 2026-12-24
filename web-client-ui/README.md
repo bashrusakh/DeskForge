@@ -378,8 +378,10 @@ original language.
   model. Enter and Space activate the focused control directly; tooltip trigger
   keys are disabled so tooltips do not intercept activation. Toggle buttons
   (including the pin) expose `aria-pressed`, the More button exposes
-  `aria-expanded`/`aria-controls="toolbar-secondary"` and returns focus when
-  closed, and the reveal button is labeled with `aria-controls="toolbar"` and
+  `aria-expanded`/`aria-controls="toolbar-secondary"` and receives focus back
+  when the overflow menu is closed by its button or Escape; outside clicks and
+  leaving the narrow layout close the menu without returning focus to More. The
+  reveal button is labeled with `aria-controls="toolbar"` and
   `aria-expanded="false"` while the panel is collapsed. The Mute audio and
   Fullscreen/Exit fullscreen buttons show a visible label matching their
   `aria-label` on fine-pointer viewports above 720 px; coarse pointers and

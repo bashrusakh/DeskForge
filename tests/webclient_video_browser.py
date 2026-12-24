@@ -1688,6 +1688,45 @@ def exercise_toolbar_blockers(browser, url, root):
         ensure_toolbar(page)
         page.evaluate(SPY_KEYS)
 
+        # captureReady gates auto-hide: a pending timer is cleared while the
+        # session is not capture-ready and readiness starts a fresh countdown.
+        ensure_toolbar(page)
+        wait_toolbar_state(page, False)
+        reset_auto_hide(page)
+        page.wait_for_timeout(900)
+        page.evaluate("() => { videoFixture.store.captureConfirmed = false }")
+        assert page.evaluate("() => videoFixture.store.captureReady") is False
+        page.wait_for_timeout(1900)
+        assert not is_collapsed(page)
+        page.evaluate("() => { videoFixture.store.captureConfirmed = true }")
+        assert page.evaluate("() => videoFixture.store.captureReady") is True
+        page.wait_for_timeout(1700)
+        assert not is_collapsed(page)
+        page.wait_for_function(
+            "() => document.querySelector('#toolbar').classList.contains('toolbar--collapsed')", timeout=1500)
+        wait_toolbar_state(page, True)
+
+        # A message dialog blocks auto-hide; closing it resumes the countdown
+        # from the DOM/transition without a later focus or pointer event.
+        ensure_toolbar(page)
+        wait_toolbar_state(page, False)
+        reset_auto_hide(page)
+        page.evaluate("""() => {
+          videoFixture.store.msgbox = {id: 1, type: 'other', title: 'Notice', text: '', hasRetry: false};
+        }""")
+        dialog = page.locator(".el-dialog").filter(has_text="Notice")
+        expect(dialog).to_be_visible(timeout=3000)
+        page.mouse.move(4, 400)
+        page.wait_for_timeout(2800)
+        assert not is_collapsed(page)
+        dialog.get_by_role("button", name="OK").click()
+        expect(dialog).to_be_hidden(timeout=3000)
+        page.wait_for_function(
+            "() => document.querySelector('#toolbar').classList.contains('toolbar--collapsed')", timeout=3500)
+        wait_toolbar_state(page, True)
+        ensure_toolbar(page)
+        wait_toolbar_state(page, False)
+
         # Focus inside toolbar blocks auto-hide until focus returns to stage.
         page.mouse.move(4, 400)
         assert focus_element(page, ".toolbar__pin")

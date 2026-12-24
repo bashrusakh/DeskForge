@@ -112,9 +112,11 @@ Both sides sign and verify HS256 tokens:
   punch-hole handler). In the Go API, `RustAuth` verifies the JWT via
   `UserService.VerifyJWT` only when a jwt key is configured **and** then
   still requires a matching, unexpired `user_tokens` access-token row
-  (`InfoByAccessToken`); `BackendUserAuth` (admin UI) checks only that
-  access-token row, not the JWT. `RustAuth` is the only native-client auth
-  path in the Go API; the previously unused `JwtAuth` middleware was removed.
+  (`InfoByAccessTokenChecked`), returning 503 `AuthDatabaseUnavailable` if
+  the token lookup fails on a database error; `BackendUserAuth` (admin UI)
+  checks only that access-token row, not the JWT. `RustAuth` is the only
+  native-client auth path in the Go API; the previously unused `JwtAuth`
+  middleware was removed.
 
 ### Ed25519 public key file
 
