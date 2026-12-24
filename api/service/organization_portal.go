@@ -75,6 +75,21 @@ func countOrgAddressBookEntries(db *gorm.DB, orgID uint) (int64, error) {
 	return count, err
 }
 
+// orgSeatQuery selects the members that occupy an organization seat: enabled
+// self-service accounts with a valid organization role. Disabled accounts and
+// global staff never consume a seat.
+func orgSeatQuery(db *gorm.DB, orgID uint) *gorm.DB {
+	return db.Model(&model.User{}).Where(
+		"organization_id = ? AND role = ? AND org_role IN (?, ?) AND status = ?",
+		orgID, model.RoleSelfService, model.OrgRoleAdmin, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+}
+
+func countOrgSeats(db *gorm.DB, orgID uint) (int64, error) {
+	var count int64
+	err := orgSeatQuery(db, orgID).Count(&count).Error
+	return count, err
+}
+
 func orgQuotaUsage(db *gorm.DB, orgID uint, name string) (uint64, error) {
 	if db == nil {
 		return 0, nil
@@ -278,9 +293,8 @@ func OrgLicenseStatusForScope(db *gorm.DB, scope Scope) (*OrgLicenseStatus, erro
 			status.OverQuota = append(status.OverQuota, name)
 		}
 	}
-	var seats int64
-	if err := orgMemberQuery(db.Model(&model.User{}), scope.OrgId).
-		Where("status = ?", model.COMMON_STATUS_ENABLE).Count(&seats).Error; err != nil {
+	seats, err := countOrgSeats(db, scope.OrgId)
+	if err != nil {
 		return nil, fmt.Errorf("count organization seats: %w", err)
 	}
 	status.SeatsUsed = uint64(seats)

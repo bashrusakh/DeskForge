@@ -63,6 +63,13 @@ const (
 	ServerAuditActionOrganizationUpdate  = "organization_update"
 	ServerAuditActionOrganizationDisable = "organization_disable"
 	ServerAuditActionOrganizationSelect  = "organization_select"
+	// Organization user administration. Context carries typed transitions and
+	// counts only, never searchable names, email, passwords or tokens.
+	ServerAuditActionOrganizationUserCreate        = "organization_user_create"
+	ServerAuditActionOrganizationUserUpdate        = "organization_user_update"
+	ServerAuditActionOrganizationUserStatus        = "organization_user_status"
+	ServerAuditActionOrganizationUserDelete        = "organization_user_delete"
+	ServerAuditActionOrganizationUserPasswordReset = "organization_user_password_reset"
 )
 
 // ServerAudit records what a trusted server process actually did: the real

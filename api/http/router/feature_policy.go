@@ -33,7 +33,8 @@ type FeatureGate struct {
 //	|                       | /api/admin/my/address_book_collection_rule/*                     |
 //	| device_groups         | /api/admin/group/*, /api/admin/device_group/*                     |
 //	| api_tokens            | /api/admin/user_token/*                                          |
-//	| multi_user            | /api/admin/user/* (directory and account administration)         |
+//	| multi_user            | /api/admin/user/* (directory and account administration),        |
+//	|                       | /api/admin/org/users/* mutations (read /api/admin/org/users is not gated) |
 //
 // LDAP administration is the commercial ldap feature too, but it is enforced
 // by the product-setting service (ldap.* keys only) rather than a route guard.
@@ -78,7 +79,10 @@ var FeatureGatePolicy = []FeatureGate{
 	}},
 	{Feature: model.LicenseFeatureDeviceGroups, RouteGroups: []string{"/api/admin/group/*", "/api/admin/device_group/*"}},
 	{Feature: model.LicenseFeatureAPITokens, RouteGroups: []string{"/api/admin/user_token/*"}},
-	{Feature: model.LicenseFeatureMultiUser, RouteGroups: []string{"/api/admin/user/* (directory and account administration)"}},
+	{Feature: model.LicenseFeatureMultiUser, RouteGroups: []string{
+		"/api/admin/user/* (directory and account administration)",
+		"/api/admin/org/users/* (organization user mutations only; read /api/admin/org/users is not gated)",
+	}},
 }
 
 // featureGuard returns the middleware for one feature id. It panics when the

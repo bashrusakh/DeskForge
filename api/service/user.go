@@ -621,6 +621,27 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		}
 	}
 
+	if organizationsFeatureEnabled() {
+		username := us.formatUsername(oauthUser.Username)
+		usernameUnique := us.GenerateUsernameByOauth(username)
+		created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
+			Username: usernameUnique,
+			Email:    oauthUser.Email,
+			Nickname: oauthUser.Name,
+			Avatar:   oauthUser.Picture,
+			Status:   model.COMMON_STATUS_ENABLE,
+			AfterCreate: func(tx *gorm.DB, user *model.User) error {
+				third := &model.UserThird{}
+				third.FromOauthUser(user.Id, oauthUser, oauthType, op)
+				return tx.Create(third).Error
+			},
+		})
+		if err != nil {
+			return err, nil
+		}
+		return nil, created
+	}
+
 	// A new SSO account is subject to the users quota; an existing account
 	// above still signs in normally. The check and the insert share the quota
 	// lock so two concurrent first logins cannot both pass it.
@@ -700,8 +721,9 @@ func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
 	return us.IsPasswordEmptyById(u.Id)
 }
 
-// Register , nil
-func (us *UserService) Register(username string, email string, password string, status model.StatusCode) *model.User {
+// RegisterChecked preserves the provisioning error so callers can surface
+// entitlement rejections instead of collapsing them into a generic failure.
+func (us *UserService) RegisterChecked(username string, email string, password string, status model.StatusCode) (*model.User, error) {
 	u := &model.User{
 		Username: username,
 		Email:    email,
@@ -709,7 +731,15 @@ func (us *UserService) Register(username string, email string, password string, 
 		GroupId:  AllService.GroupService.DefaultGroupId(),
 		Status:   status,
 	}
-	err := us.Create(u)
+	if err := us.Create(u); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// Register , nil
+func (us *UserService) Register(username string, email string, password string, status model.StatusCode) *model.User {
+	u, err := us.RegisterChecked(username, email, password, status)
 	if err != nil {
 		return nil
 	}

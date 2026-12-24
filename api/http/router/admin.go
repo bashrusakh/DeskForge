@@ -541,16 +541,25 @@ func OrganizationBind(rg *gin.RouterGroup) {
 	aR.POST("/disable", cont.Disable)
 }
 
-// OrgPortalBind exposes the read-only organization portal. OrgGuard resolves
-// the persisted organization context (or a global administrator's validated
-// org_id query selection) and denies every other role.
+// OrgPortalBind exposes the organization portal. OrgGuard resolves the
+// persisted organization context (or a global administrator's validated
+// org_id query selection) and denies every other role. The five user mutation
+// routes additionally require the multi_user feature; the read directory stays
+// available without it.
 func OrgPortalBind(rg *gin.RouterGroup) {
 	cont := &admin.OrgPortal{}
-	org := rg.Group("/org").Use(middleware.OrgGuard()).Use(middleware.RateLimit(utils.RateClassAdmin))
+	org := rg.Group("/org")
+	org.Use(middleware.OrgGuard(), middleware.RateLimit(utils.RateClassAdmin))
 	org.GET("/current", cont.Current)
 	org.GET("/license", cont.License)
 	org.GET("/users", cont.Users)
 	org.GET("/dashboard", cont.Dashboard)
+	mutations := org.Group("/users").Use(featureGuard(model.LicenseFeatureMultiUser))
+	mutations.POST("/create", cont.CreateUser)
+	mutations.POST("/update", cont.UpdateUser)
+	mutations.POST("/status", cont.StatusUser)
+	mutations.POST("/delete", cont.DeleteUser)
+	mutations.POST("/changePwd", cont.ChangePwdUser)
 }
 
 // adminGuard enforces administrator privilege and then the privileged-admin
