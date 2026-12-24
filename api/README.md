@@ -951,23 +951,33 @@ and exclusions. Every export attempt that passes the guards is audited; guards
 that reject before export (disabled, stale login, invalid password, rate limit)
 write no audit row. The password is never stored, logged or echoed.
 
-The archive covers the local `/rdgen-data` volume only. It does **not** include
-S3 bucket contents or a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT`, so back up
-S3/custom artifact storage and client update payloads separately; restore writes
-archived build artifacts to `/rdgen-data` only.
+The archive covers the configured local artifact root (`storage.local.root` /
+`RUSTDESK_API_STORAGE_LOCAL_ROOT`, default `/rdgen-data`), including a custom
+path. The `files/rdgen-data/...` entries keep that historical prefix and restore
+to the target host's configured local root. S3 is external storage: bucket
+contents and client update payloads are **not** included, and the local S3
+scratch root is excluded explicitly (`artifact_storage: "s3"` and an
+`external_storage` exclusion in `manifest.json`, plus `RESTORE.md` text). Back
+up S3 bucket contents and client update payloads separately.
 
 `apimain backup --out PATH [--password-file PATH|--password-stdin]` (or
 `--out -` to stream to standard output) is the local backup command. It creates
 the same validated complete archive without an administrator session or
 enabling the HTTP export, writes a new mode-0600 file without replacing an
 existing path, never prints secret values, and uses the same coverage limits
-(including the local `/rdgen-data`-only artifact coverage).
+(including the S3 external-storage exclusion).
 
 `apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] [--force] [--work-dir DIR]`
 is the offline restore command. Run it while the services are stopped; the
-password is accepted only from a file or stdin. It validates the archive and
-restore roots, keeps safety copies under `data/api/restore/safety-<stamp>/` and
-overlays files; see
+password is accepted only from a file or stdin. It validates the archive,
+keeps safety copies under `data/api/restore/safety-<stamp>/` and overlays
+files. Archived build artifacts restore to the operator-configured local
+artifact root (`RUSTDESK_API_STORAGE_LOCAL_ROOT` / `storage.local.root`), which
+must come from the current environment or configuration file, never from the
+archived `.env`; equivalent root forms are normalized and the root is validated
+as an absolute non-root path without parent traversal, symlink or
+non-directory components and without overlap with any other restore
+destination. See
 [Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore)
 for the full procedure, compatibility rules and external-database semantics.
 
@@ -996,8 +1006,8 @@ them.
 | `build` | `version`, `commit`, `beta` and the uptime of the running process. |
 | `schema` | `expected` (the schema version this build migrates to) and `current` with `current_known` (the version the database records). |
 | `environment` | One entry per tracked operator setting: `name`, `purpose` and `set`. **A value is never reported**, not for a secret and not for any other setting. |
-| `features` | The optional features that are disabled and the settings that need an operator decision. |
-| `deployment` | The deployment checks that affect an upgrade: the deployment mount, listener ports (invalid settings and metrics ports that reuse one), the artifact storage backup coverage and the schema state. |
+| `features` | The optional features that are disabled and the settings that need an operator decision, including the artifact storage mode and its backup coverage (local roots are included; S3 is external). |
+| `deployment` | The deployment checks that affect an upgrade: the deployment mount, listener ports (invalid settings and metrics ports that reuse one) and the schema state. |
 | `summary` | The finding counts by severity. |
 
 Every finding has a stable `id`, a `severity` (`info`, `warning` or `error`) and a

@@ -1244,7 +1244,7 @@ upgrade_print_plan() {
     printf '  Backup:              REQUIRED before changes (explicit --skip-backup overrides it)\n'
     printf '  Backup destination:  %s/data/backups/upgrade-%s-<UTC timestamp>/server-backup.zip\n' "$INSTALL_DIR" "$up_target_tag"
     printf '  Rollback copies:     %s/data/backups/upgrade-%s-<UTC timestamp>/files/ (.env and Compose copies, mode 0600)\n' "$INSTALL_DIR" "$up_target_tag"
-    printf '  Backup coverage:     local data, config and database; S3/custom artifact storage is not included.\n'
+    printf '  Backup coverage:     local data, configuration, database and the local artifact root; S3 artifact storage is not included.\n'
     if [ -z "$up_current_local_image_id" ]; then
         printf '  Note:                the current image is not present locally; --apply requires it for the pre-upgrade backup (or --skip-backup)\n'
     fi

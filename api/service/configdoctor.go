@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"strconv"
@@ -370,44 +371,27 @@ func (d *Doctor) featureChecks() []DoctorCheck {
 }
 
 // storageChecks reports the artifact storage mode and its backup coverage.
-// The S3 finding already carries the backup advice, so a second finding for
-// the same store would only repeat it; a custom local root keeps its own.
+// Local artifact storage (including a custom local root) is part of the
+// server backup archive; S3 is external and explicitly reported as excluded.
 func (d *Doctor) storageChecks() []DoctorCheck {
-	checks := make([]DoctorCheck, 0, 2)
-	storageType := strings.ToLower(strings.TrimSpace(d.cfg.Storage.Type))
-	if storageType == "" {
-		storageType = config.StorageTypeLocal
-	}
+	storageType := d.cfg.Storage.EffectiveType()
+	root := d.cfg.Storage.EffectiveLocalRoot()
 	if storageType == config.StorageTypeS3 {
-		return append(checks, DoctorCheck{
+		return []DoctorCheck{{
 			ID:       "storage.s3",
 			Severity: DoctorSeverityInfo,
 			Title:    "Artifact storage uses an S3-compatible bucket",
-			Detail:   "Client build artifacts and client update payloads live in the bucket, not on the API data volume.",
-			Hint:     "Back up the bucket and its client update payloads separately: the server backup archive does not include them.",
-		})
+			Detail:   fmt.Sprintf("Client build artifacts and client update payloads live in the bucket, not on the API data volume; the local artifact root %s is scratch/staging space only.", root),
+			Hint:     "Back up the bucket and its client update payloads separately: the server backup archive excludes S3 artifacts and the local scratch root.",
+		}}
 	}
-	checks = append(checks, DoctorCheck{
+	return []DoctorCheck{{
 		ID:       "storage.local",
 		Severity: DoctorSeverityInfo,
 		Title:    "Artifact storage uses the local backend",
-		Detail:   "Client build artifacts and client update payloads are written to the local artifact root.",
-		Hint:     "Keep the artifact root on a backed-up volume; the server backup archive covers /rdgen-data only.",
-	})
-	root := strings.TrimSpace(d.cfg.Storage.Local.Root)
-	if root == "" {
-		root = config.DefaultStorageLocalRoot
-	}
-	if root != config.DefaultStorageLocalRoot {
-		checks = append(checks, DoctorCheck{
-			ID:       "storage.backup_coverage",
-			Severity: DoctorSeverityInfo,
-			Title:    "The backup archive does not cover the artifact store",
-			Detail:   "The archive contains the local /rdgen-data volume only; a custom local root is not part of it.",
-			Hint:     "Back up the custom artifact root and its client update payloads separately.",
-		})
-	}
-	return checks
+		Detail:   fmt.Sprintf("Client build artifacts and client update payloads are written to the local artifact root %s.", root),
+		Hint:     "Keep the artifact root on a backed-up, persistent volume; the server backup archive includes it.",
+	}}
 }
 
 // licenseChecks reports the commercial licensing state. The offline CLI has

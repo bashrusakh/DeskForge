@@ -205,6 +205,43 @@ func TestRunWritesAPrivateCompleteArchive(t *testing.T) {
 	}
 }
 
+func TestRunUsesCustomLocalArtifactRootFromEnvironment(t *testing.T) {
+	f := newTestFixture(t)
+	t.Chdir(f.root)
+	configContent := "gorm:\n  type: sqlite\n" +
+		"rustdesk:\n  key-file: " + filepath.Join(f.paths.NativeDataDir, "id_ed25519.pub") + "\n" +
+		"gin:\n  resources-path: " + filepath.Join(f.root, "resources") + "\n" +
+		"logger:\n  path: " + f.paths.LoggerPath + "\n"
+	writeTestFile(t, f.configPath, configContent, 0o600)
+	customRoot := filepath.Join(f.root, "custom-artifacts")
+	writeTestFile(t, filepath.Join(customRoot, "output", "1", "custom.zip"), "custom-env-build", 0o644)
+	t.Setenv("RUSTDESK_API_STORAGE_LOCAL_ROOT", customRoot)
+	t.Setenv("RUSTDESK_API_STORAGE_TYPE", "")
+	t.Setenv("RUSTDESK_API_STORAGE_S3_BUCKET", "")
+	out := filepath.Join(f.root, "env-backup.zip")
+	opts := f.options(out)
+	opts.configPath = f.configPath
+	opts.paths = nil
+	if err := run(opts); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := readZipNames(t, data)
+	if got := entries["files/rdgen-data/output/1/custom.zip"]; got != "custom-env-build" {
+		t.Fatalf("custom root artifact = %q", got)
+	}
+	var manifest service.BackupManifest
+	if err := json.Unmarshal([]byte(entries[service.BackupManifestName]), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.ArtifactStorage != "local" || manifest.ArtifactRoot != customRoot {
+		t.Fatalf("manifest artifact = %q at %q, want local at %q", manifest.ArtifactStorage, manifest.ArtifactRoot, customRoot)
+	}
+}
+
 func TestRunStreamsArchiveToStandardOutput(t *testing.T) {
 	f := newTestFixture(t)
 	var stdout, stderr bytes.Buffer

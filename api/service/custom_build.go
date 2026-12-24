@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
@@ -60,10 +59,7 @@ func (e *CustomBuildCleanupPending) Unwrap() error { return e.Cause }
 // Keep this helper as the single source of truth for publication, download
 // and cleanup paths.
 var BuildOutputDir = func(id uint) string {
-	root := strings.TrimSpace(global.Config.Storage.Local.Root)
-	if root == "" {
-		root = config.DefaultStorageLocalRoot
-	}
+	root := global.Config.Storage.EffectiveLocalRoot()
 	return filepath.Join(root, "output", strconv.FormatUint(uint64(id), 10))
 }
 

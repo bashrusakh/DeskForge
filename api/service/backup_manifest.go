@@ -16,13 +16,17 @@ const BackupManifestName = "manifest.json"
 
 // BackupManifest describes one archive without carrying any secret value: the
 // environment and configuration files are listed by name, size, digest and
-// mode only.
+// mode only. ArtifactStorage and ArtifactRoot record the export-time artifact
+// backend and local root; both are absent in older archives and ArtifactRoot
+// is scratch-only when the backend is s3.
 type BackupManifest struct {
 	SchemaVersion      int                   `json:"schema_version"`
 	AppVersion         string                `json:"app_version"`
 	AppCommit          string                `json:"app_commit"`
 	CreatedAt          string                `json:"created_at"`
 	DatabaseEngine     string                `json:"database_engine"`
+	ArtifactStorage    string                `json:"artifact_storage,omitempty"`
+	ArtifactRoot       string                `json:"artifact_root,omitempty"`
 	Entries            []BackupManifestEntry `json:"entries"`
 	IncludedComponents []string              `json:"included_components"`
 	Exclusions         []BackupExclusion     `json:"exclusions"`
