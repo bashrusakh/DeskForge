@@ -304,6 +304,57 @@ Use the same Compose file selection for every command. Check health, admin acces
 
 **Rollback:** pin the previous image version or digest. If the upgrade migrated the database, stop the new deployment and restore matching pre-upgrade data, config and named-volume backups before starting the previous image. Do not assume older binaries can read a newer schema.
 
+### Explicit host upgrade
+
+For a standard Compose deployment (the shipped `compose.yaml` or `compose.standalone.yaml` and service `rustdesk`), `install.sh --upgrade` is the explicit host upgrade flow. Nothing runs automatically: there is no background check, no scheduled update and no telemetry. The installer reuses its existing deployment discovery for the Compose project, directory and ordered files.
+
+```sh
+# Read the plan (dry run; default without --apply). Nothing is written or restarted.
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | \
+  sudo sh -s -- --upgrade --version v1.2.3
+
+# Apply explicitly after reviewing the plan, release notes and advisories.
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | \
+  sudo sh -s -- --upgrade --version v1.2.3 --apply
+```
+
+`--version vMAJOR.MINOR.PATCH` selects the target release tag (a canonical stable tag); omit it to resolve the newest stable release through the published `latest` metadata URL, then pin every subsequent request to the resolved tag. `--dry-run` is accepted as an explicit alias for the default read-only plan. The plan and apply are non-interactive.
+
+**The plan is read-only.** It never writes a deployment file, pulls an image or starts/stops a container. Its only network reads are the tag-pinned release metadata, `.env.example` and Compose template from GitHub, plus the previous release's metadata when the running version is known so an unmodified older Compose template can be recognised. It prints:
+
+- the target tag, version, commit, repository, image tag and digest, release notes link and advisories;
+- current deployment project, directory, ordered Compose files, current image/digest and version if determinable (otherwise unknown);
+- the Compose decision and unified diff (see below);
+- target `.env.example` keys absent from the local `.env` (presence uses the installer's existing counting rules, including commented/exported keys and Compose's colon form — values are never printed);
+- target `database.schema_version` and irreversible migrations, with the warning that migrations run automatically at API startup. The live database schema is not read and is reported as unknown;
+- the required pre-upgrade backup and its destination, the apply steps, and the rollback steps that will be printed.
+
+**Compose decision matrix.** The managed file is the deployment's standard Compose file; additional files such as operator overrides are left untouched.
+
+| Local managed file | Plan decision | `--apply` |
+| --- | --- | --- |
+| Matches the target tag template exactly | No change | No write |
+| Matches the previous release's template | Safe to update; shows old → target diff | Replaces it with the target template after backup and a last-moment unchanged check |
+| Customized or unknown | Shows unified diff against the target template; never overwrites | Keeps it unchanged only when the target template is proven identical to the previous release template and the image reference is compatible; otherwise refuses before any change and asks you to merge manually |
+
+A symlinked, hard-linked, missing or ambiguous managed Compose file, or a non-standard custom Compose file, is treated as customized/unknown and never overwritten; apply stops before changes for those cases. The target template may add mounts, ports or trust changes only through this explicit reviewed replacement; customized files are never changed silently.
+
+**Environment additions.** Keys present in the target tag `.env.example` but absent from local `.env` are listed in the plan. Apply appends them as inactive `#` comments only, with the same private `.env.bak.*` backup and unchanged active values as the installer. Values, secrets and feature toggles are never activated. A hard-linked `.env` is not modified (the plan and apply report it as skipped); a symlinked `.env` is refused before planning.
+
+**Backup is required before changes.** Apply runs the deployed image's `apimain backup --out -` through the existing server backup service, before stopping, recreating or pulling anything. The backup service produces the complete archive; the host checks that the command succeeded, the captured file is non-empty and it starts with a ZIP local-file header, failing closed otherwise. The archive is written to:
+
+```text
+<install dir>/data/backups/upgrade-<target-tag>-<UTC timestamp>/server-backup.zip   (mode 0600)
+```
+
+alongside private mode-0600 copies of `.env` and the Compose files in `files/` and `rollback.txt` metadata. `--skip-backup` is the explicit override; it skips only the archive and is reported in the warning, the final report and the rollback instructions. If the backup command, archive or copy cannot be produced, apply fails closed before any other change. A release older than the local `apimain backup` command cannot produce the archive and therefore fails closed; create a backup with the existing procedure first and use `--skip-backup` explicitly if you choose to proceed without the automatic archive. The archive covers the same data as the admin export: the environment, configuration, database snapshots/logical dumps, server keys, local data volumes and deployment files when `/deployment` is mounted. S3/custom artifact storage is not included and must be backed up separately.
+
+**Image, verification and rollback.** Apply validates `.env` prerequisites and Compose configuration before any change, then pulls the exact target `repository@sha256:<digest>` (or exact tag when a digest is absent), verifies the pulled image and tags it to the image reference the deployment's Compose file uses (`:latest` and `:stable` are floating; a matching target tag is accepted). A local Compose image pinned to a different tag, digest or repository refuses before changes. The existing Compose project identity and recorded file set are preserved. After `compose up --no-build -d`, apply polls container health and the served `/api/version`; when available it also verifies the public commit/stable marker from `/api/admin/config/admin`. It bounds the wait (180 s), fails with diagnostics instead of rolling back automatically, and reports the target schema expectation honestly (verify the live schema with `apimain config-doctor` or the Admin UI).
+
+Apply prints concrete manual rollback instructions: the previous image reference/ID/digest, the backup archive path and restore commands, the `.env`/Compose copies, and the target schema. If a schema migration ran, restore the pre-upgrade backup before starting the previous image; re-pinning the previous tag alone is not sufficient because older binaries may not read the newer schema.
+
+**Limits.** Standard Compose deployments only (service `rustdesk`); custom Compose files are never rewritten. Verification assumes the standard published ports for the service: `21114` for HTTP mode and `443` for built-in HTTPS, discovered with `docker compose port`; a custom service name or unpublished/renamed port makes verification fail closed with diagnostics. A host SHA-256 utility (`sha256sum`, `shasum` or `openssl`) is required to verify tag-pinned templates against the release manifest; if none is available the command fails closed. External databases are included in the backup archive as logical dumps using the clients in the image, and the target must keep its connection settings. S3 buckets, custom `RUSTDESK_API_STORAGE_LOCAL_ROOT` stores and client update payloads stored there need separate backup. No automatic rollback is performed. A customized Compose file that lacks an upstream template change can be kept unchanged, but its image reference must still be compatible.
+
 ### Upgrade discovery
 
 DeskForge can tell an operator what a newer release would change **without touching the deployment**. Discovery is read-only: it never rewrites a file, never changes the configuration and never sends telemetry. There is no automatic update, no background request and no call home.
@@ -338,6 +389,12 @@ https://github.com/bashrusakh/DeskForge/releases/download/vMAJOR.MINOR.PATCH/rel
 
 The manifest is generated from the repository itself, so it cannot claim a version, an environment setting or a Compose baseline the tree does not have. It carries the release identity, the published image digest, the expected schema version with the migrations that cannot be undone, the operator environment surface (names, descriptions, scope and sensitivity, never a secret value), the SHA-256 of `compose.yaml` and `compose.standalone.yaml`, and the release notes link. The schema version and the irreversible migrations come from the migration owner in `api/cmd/apimain.go`; schema `309` is irreversible because it drops the legacy `users.is_admin` column after copying the data into `users.role`.
 
+The same release also publishes a shell-readable companion asset, `release-manifest.meta`, generated from the same manifest object. It is a strictly validated `key=value` format (`format=deskforge-release-metadata`, version 1) carrying the identity, image, schema/irreversible-migration, Compose baseline and advisory fields the host installer needs without requiring `jq` or a JSON reader on the host. A reader refuses an unknown format/version; the companion carries no environment values or secrets.
+
+```text
+https://github.com/bashrusakh/DeskForge/releases/download/vMAJOR.MINOR.PATCH/release-manifest.meta
+```
+
 #### Checking for a newer release
 
 `POST /api/admin/config/update_check` (administrator only) is the **explicit** update check. It reads the newest stable manifest from a fixed location and compares it with the running version and commit, then answers whether a newer release exists, its release notes link and the published advisories.
@@ -347,7 +404,7 @@ The check runs only when an administrator asks for it. No startup path, no page 
 `apimain config-doctor --check-update` runs the same check from the host; it prints only the release check instead of the report.
 
 > [!IMPORTANT]
-> Discovery reports; it never acts. It does not pull an image, rewrite `.env` or the Compose files, change the schema or restart a service. Perform the upgrade yourself after you have read the release notes and made a backup.
+> Discovery reports; it never acts. It does not pull an image, rewrite `.env` or the Compose files, change the schema or restart a service. The separate explicit host upgrade command under [Explicit host upgrade](#explicit-host-upgrade) performs a planned, backed-up upgrade only when you pass `--apply`; otherwise use the manual steps above after reading the release notes and making a backup.
 
 ### Server backup and restore
 
@@ -362,6 +419,14 @@ RUSTDESK_API_BACKUP_ENABLED=true
 The export is disabled by default. An administrator can download it from the Admin UI **Server > Backup** page, or from `GET /api/admin/backup` (plain ZIP) or `POST /api/admin/backup` with an optional password (age-encrypted, file suffix `.zip.age`). Both routes are admin-only and require a recent full login (not a 2FA challenge step). An attempt that passes those guards is audited, including one that fails or is aborted; a disabled export, a rejected password, a stale login or a rate-limited request is answered without reaching the export and writes no audit row.
 
 The optional password must be valid UTF-8, at least 12 characters (Unicode code points) and at most 1024 bytes, and encrypts the whole archive with age scrypt; an empty password returns a plain ZIP. The password is never stored in the archive, logged or echoed, and cannot be recovered: keep it separately from the archive.
+
+An operator with host/container access can produce the same complete archive locally without an administrator session or enabling the HTTP export:
+
+```sh
+apimain backup --out PATH [--password-file PATH|--password-stdin]
+```
+
+`--out -` streams the archive to standard output (for example when captured by the host installer); diagnostics go to standard error. A file output is created with mode `0600`, refuses an existing path and is published only after the complete archive is written. The password is accepted only from the two sources shown, never as an argument, and is never printed. The command reuses the same backup service, validation and coverage limits as the admin export, including the external-database dump clients and the S3/custom artifact-root exclusion.
 
 The archive contains **all** server secrets:
 
@@ -481,7 +546,7 @@ Registry: `ghcr.io/bashrusakh/deskforge`
 | `beta` | Tested development build, opt-in and unstable |
 | `sha-<full commit SHA>` | Tested build identified by source commit |
 
-Choose a version tag to pin a release or a digest for exact artifact identity. The installer downloads templates from main; review compatibility with your chosen image.
+Choose a version tag to pin a release or a digest for exact artifact identity. The installer downloads fresh templates from main; the explicit host upgrade reads tag-pinned release assets instead. Review compatibility with your chosen image.
 
 <details>
 <summary>Build identity and publication contract</summary>

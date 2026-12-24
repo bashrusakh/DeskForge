@@ -2,6 +2,29 @@
 
 Notable project changes, not release notes. The complete earlier history remains in Git.
 
+## 2026-12-24
+
+- Added the explicit host upgrade flow for standard Compose deployments:
+  `install.sh --upgrade [--version vX.Y.Z] [--dry-run] [--apply] [--skip-backup]`.
+  The default plan is read-only and prints current/target identity, the Compose
+  decision and unified diff, inactive `.env` additions (key names only),
+  migration risk and the required backup destination. Apply requires a
+  pre-upgrade backup archive under `data/backups/` (checked for a non-empty ZIP
+  header before changes), never silently overwrites a
+  customized Compose file, appends only inactive `.env` comments, pulls the
+  exact target image digest, verifies health/version/commit and prints manual
+  rollback steps (no automatic rollback). See
+  [Explicit host upgrade](docs/DEPLOYMENT.md#explicit-host-upgrade).
+- Added `apimain backup --out PATH|- [--password-file PATH|--password-stdin]`,
+  a local CLI that produces the same validated complete server backup archive
+  as the admin export without an administrator session; file output is mode
+  0600 and refuses an existing path. See
+  [Server backup and restore](docs/DEPLOYMENT.md#server-backup-and-restore).
+- Stable releases now also publish the shell-readable `release-manifest.meta`
+  companion generated from the same release manifest object, so the host
+  installer needs no `jq` or JSON reader. See
+  [The release manifest](docs/DEPLOYMENT.md#the-release-manifest).
+
 ## 2026-12-22
 
 - Replaced the single `users.is_admin` flag with explicit account roles

@@ -432,6 +432,14 @@ func LoadForRestore(cfg *Config, path string) (*viper.Viper, error) {
 	return loadOffline(cfg, path, false)
 }
 
+// LoadForBackup loads deployment configuration for the local backup command.
+// A missing configuration file is allowed like the restore path: the packaged
+// defaults still resolve the data roots, and the archive records only a
+// configuration file that exists. It never opens a database.
+func LoadForBackup(cfg *Config, path string) (*viper.Viper, error) {
+	return loadOffline(cfg, path, false)
+}
+
 // LoadForDiagnostics loads deployment configuration for the read-only
 // upgrade doctor. A missing configuration file is allowed (the operator may
 // run the doctor before one exists), but an unreadable or malformed one is an

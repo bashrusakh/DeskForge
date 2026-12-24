@@ -20,6 +20,7 @@
 //   --image-tag <tag>           published image tag
 //   --image-digest <sha256:..>  published multi-platform image digest
 //   --out <file>                write the manifest to a file instead of stdout
+//   --metadata-out <file>       write the shell-readable metadata for the manifest
 //   --check                     validate the generated manifest against the tree
 
 import { createHash } from 'node:crypto';
@@ -42,6 +43,16 @@ export const RELEASE_MANIFEST_VERSION = 1;
 
 // RELEASE_MANIFEST_FILENAME is the published asset name.
 export const RELEASE_MANIFEST_FILENAME = 'release-manifest.json';
+
+// RELEASE_METADATA_FILENAME is the published shell-readable companion asset.
+// It carries the fields the install.sh upgrade flow needs without requiring a
+// JSON reader on the host. It is derived from the same manifest object.
+export const RELEASE_METADATA_FILENAME = 'release-manifest.meta';
+
+// RELEASE_METADATA_FORMAT_VERSION is the companion metadata format contract.
+// A reader must refuse a format it does not know.
+export const RELEASE_METADATA_FORMAT = 'deskforge-release-metadata';
+export const RELEASE_METADATA_FORMAT_VERSION = 1;
 
 // RELEASE_REPOSITORY is the GitHub repository that publishes the manifest.
 export const RELEASE_REPOSITORY = 'bashrusakh/DeskForge';
@@ -223,6 +234,158 @@ export function manifestURL(tag) {
   return `https://github.com/${RELEASE_REPOSITORY}/releases/download/${tag}/${RELEASE_MANIFEST_FILENAME}`;
 }
 
+// escapeMetadataValue keeps each metadata entry on one line. Lines are
+// key=value data only: no shell evaluation or quoting is involved.
+function escapeMetadataValue(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+}
+
+// formatReleaseMetadata renders the shell-readable companion of one manifest.
+// It describes only operator-facing release metadata; environment schema and
+// example values are deliberately absent.
+export function formatReleaseMetadata(manifest) {
+  const lines = [
+    '# DeskForge release metadata. Generated from release-manifest.json; data only.',
+    `# format: ${RELEASE_METADATA_FORMAT} v${RELEASE_METADATA_FORMAT_VERSION}`,
+  ];
+  const scalar = (key, value) => {
+    if (value !== undefined && value !== null) lines.push(`${key}=${escapeMetadataValue(value)}`);
+  };
+  scalar('format', RELEASE_METADATA_FORMAT);
+  scalar('format_version', RELEASE_METADATA_FORMAT_VERSION);
+  scalar('manifest_version', manifest.manifest_version);
+  scalar('release.tag', manifest.release.tag);
+  scalar('release.version', manifest.release.version);
+  scalar('release.commit', manifest.release.commit);
+  scalar('release.channel', manifest.release.channel);
+  if (manifest.release.release_notes_url) scalar('release.release_notes_url', manifest.release.release_notes_url);
+  if (manifest.release.manifest_url) scalar('release.manifest_url', manifest.release.manifest_url);
+  const image = manifest.image ?? {};
+  scalar('image.repository', image.repository ?? '');
+  if (image.tag) scalar('image.tag', image.tag);
+  if (image.digest) scalar('image.digest', image.digest);
+  scalar('database.schema_version', manifest.database.schema_version);
+  const migrations = manifest.database.irreversible_migrations ?? [];
+  scalar('database.irreversible_migrations.count', migrations.length);
+  migrations.forEach((entry, index) => {
+    const prefix = `database.irreversible_migrations.${index + 1}`;
+    scalar(`${prefix}.version`, entry.version);
+    scalar(`${prefix}.summary`, entry.summary);
+  });
+  const compose = Object.entries(manifest.compose ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  scalar('compose.count', compose.length);
+  compose.forEach(([name, digest], index) => {
+    scalar(`compose.${index + 1}.name`, name);
+    scalar(`compose.${index + 1}.sha256`, digest);
+  });
+  const advisories = manifest.advisories ?? [];
+  scalar('advisories.count', advisories.length);
+  advisories.forEach((entry, index) => {
+    const prefix = `advisories.${index + 1}`;
+    scalar(`${prefix}.id`, entry.id);
+    scalar(`${prefix}.severity`, entry.severity);
+    scalar(`${prefix}.summary`, entry.summary);
+    if (entry.url) scalar(`${prefix}.url`, entry.url);
+  });
+  return `${lines.join('\n')}\n`;
+}
+
+// validateReleaseMetadata checks that the generated companion still describes
+// the manifest it was derived from and keeps every entry on one line.
+export function validateReleaseMetadata(manifest, text) {
+  const errors = [];
+  const values = new Map();
+  const lines = String(text).split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (line.startsWith('#')) continue;
+    if (line === '' || line.includes('\r') || line.includes('\n')) {
+      errors.push(`metadata line ${index + 1} is not a single data line`);
+      continue;
+    }
+    const separator = line.indexOf('=');
+    if (separator <= 0) {
+      errors.push(`metadata line ${index + 1} has no key=value separator`);
+      continue;
+    }
+    const key = line.slice(0, separator);
+    const value = line.slice(separator + 1);
+    if (!/^[a-z][a-z0-9_.]*$/.test(key)) {
+      errors.push(`metadata line ${index + 1} has invalid key ${key}`);
+      continue;
+    }
+    if (values.has(key)) {
+      errors.push(`metadata has duplicate key ${key}`);
+      continue;
+    }
+    values.set(key, value);
+  }
+  const allowedKey = /^(format|format_version|manifest_version|release\.(tag|version|commit|channel|release_notes_url|manifest_url)|image\.(repository|tag|digest)|database\.schema_version|database\.irreversible_migrations\.count|database\.irreversible_migrations\.[1-9][0-9]*\.(version|summary)|compose\.count|compose\.[1-9][0-9]*\.(name|sha256)|advisories\.count|advisories\.[1-9][0-9]*\.(id|severity|summary|url))$/;
+  for (const key of values.keys()) {
+    if (!allowedKey.test(key)) errors.push(`metadata has unknown key ${key}`);
+  }
+  const indexWithin = (prefix, countKey) => {
+    const count = Number(values.get(countKey));
+    if (!Number.isInteger(count) || count < 0) return;
+    for (const key of values.keys()) {
+      const match = new RegExp(`^${prefix}\\.([0-9]+)\\.`).exec(key);
+      if (match && Number(match[1]) > count) {
+        errors.push(`metadata ${key} is beyond ${countKey}=${count}`);
+      }
+    }
+  };
+  indexWithin('database\\.irreversible_migrations', 'database\\.irreversible_migrations\\.count');
+  indexWithin('compose', 'compose\\.count');
+  indexWithin('advisories', 'advisories\\.count');
+  const expect = (key, value) => {
+    if (!values.has(key)) {
+      errors.push(`metadata is missing ${key}`);
+      return;
+    }
+    const expected = escapeMetadataValue(value ?? '');
+    if (values.get(key) !== expected) {
+      errors.push(`metadata ${key} does not match the manifest`);
+    }
+  };
+  expect('format', RELEASE_METADATA_FORMAT);
+  expect('format_version', RELEASE_METADATA_FORMAT_VERSION);
+  expect('manifest_version', manifest.manifest_version);
+  expect('release.tag', manifest.release.tag);
+  expect('release.version', manifest.release.version);
+  expect('release.commit', manifest.release.commit);
+  expect('release.channel', manifest.release.channel);
+  if (manifest.release.release_notes_url) expect('release.release_notes_url', manifest.release.release_notes_url);
+  if (manifest.release.manifest_url) expect('release.manifest_url', manifest.release.manifest_url);
+  expect('image.repository', manifest.image?.repository ?? '');
+  if (manifest.image?.tag) expect('image.tag', manifest.image.tag);
+  if (manifest.image?.digest) expect('image.digest', manifest.image.digest);
+  expect('database.schema_version', manifest.database.schema_version);
+  const migrations = manifest.database.irreversible_migrations ?? [];
+  expect('database.irreversible_migrations.count', migrations.length);
+  migrations.forEach((entry, index) => {
+    const prefix = `database.irreversible_migrations.${index + 1}`;
+    expect(`${prefix}.version`, entry.version);
+    expect(`${prefix}.summary`, entry.summary);
+  });
+  const compose = Object.entries(manifest.compose ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  expect('compose.count', compose.length);
+  compose.forEach(([name, digest], index) => {
+    expect(`compose.${index + 1}.name`, name);
+    expect(`compose.${index + 1}.sha256`, digest);
+  });
+  const advisories = manifest.advisories ?? [];
+  expect('advisories.count', advisories.length);
+  advisories.forEach((entry, index) => {
+    const prefix = `advisories.${index + 1}`;
+    expect(`${prefix}.id`, entry.id);
+    expect(`${prefix}.severity`, entry.severity);
+    expect(`${prefix}.summary`, entry.summary);
+    if (entry.url) expect(`${prefix}.url`, entry.url);
+  });
+  return errors;
+}
+
 // buildManifest assembles the manifest of one release.
 export function buildManifest(input) {
   const {
@@ -398,6 +561,9 @@ function parseArgs(argv) {
       case '--out':
         options.out = value();
         break;
+      case '--metadata-out':
+        options.metadataOut = value();
+        break;
       case '--check':
         options.check = true;
         break;
@@ -444,6 +610,11 @@ function main(argv) {
       apiReadmeText: readFileSync(join(root, 'api/README.md'), 'utf8'),
       databaseSupportText: readFileSync(join(root, 'docs/DATABASE-SUPPORT.md'), 'utf8'),
     });
+    errors.push(
+      ...validateReleaseMetadata(manifest, formatReleaseMetadata(manifest)).map(
+        (error) => `shell metadata: ${error}`,
+      ),
+    );
     if (errors.length) {
       console.error(`error: release manifest validation failed (${errors.length} issue${errors.length === 1 ? '' : 's'}):`);
       for (const error of errors) console.error('  ' + error);
@@ -451,7 +622,7 @@ function main(argv) {
       return;
     }
     console.log(
-      `Release manifest is aligned with the repository: schema ${manifest.database.schema_version}, ${manifest.env_schema.length} environment settings, ${Object.keys(manifest.compose).length} Compose baselines.`,
+      `Release manifest is aligned with the repository: schema ${manifest.database.schema_version}, ${manifest.env_schema.length} environment settings, ${Object.keys(manifest.compose).length} Compose baselines, shell metadata format ${RELEASE_METADATA_FORMAT_VERSION}.`,
     );
     return;
   }
@@ -459,9 +630,12 @@ function main(argv) {
   const rendered = `${JSON.stringify(manifest, null, 2)}\n`;
   if (options.out) {
     writeFileSync(options.out, rendered);
-    return;
+  } else {
+    process.stdout.write(rendered);
   }
-  process.stdout.write(rendered);
+  if (options.metadataOut) {
+    writeFileSync(options.metadataOut, formatReleaseMetadata(manifest));
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

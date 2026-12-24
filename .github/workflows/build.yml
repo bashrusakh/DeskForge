@@ -980,7 +980,8 @@ jobs:
             --image-repository ghcr.io/bashrusakh/deskforge \
             --image-tag "${GITHUB_REF_NAME#v}" \
             --image-digest "$DIGEST" \
-            --out release-manifest.json
+            --out release-manifest.json \
+            --metadata-out release-manifest.meta
       - name: Publish the manifest as a release asset
         env:
           GH_TOKEN: ${{ github.token }}
@@ -994,7 +995,7 @@ jobs:
               --title "$GITHUB_REF_NAME" \
               --notes "DeskForge $GITHUB_REF_NAME"
           fi
-          gh release upload "$GITHUB_REF_NAME" release-manifest.json \
+          gh release upload "$GITHUB_REF_NAME" release-manifest.json release-manifest.meta \
             --repo "$GITHUB_REPOSITORY" --clobber
 
   publish-verdict:

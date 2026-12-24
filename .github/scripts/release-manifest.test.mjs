@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { parseDatabaseVersion, parseEnvKeys } from './check-docs-env.mjs';
@@ -9,14 +11,19 @@ import {
   COMPOSE_FILES,
   IRREVERSIBLE_MIGRATIONS,
   RELEASE_MANIFEST_VERSION,
+  RELEASE_METADATA_FILENAME,
+  RELEASE_METADATA_FORMAT,
+  RELEASE_METADATA_FORMAT_VERSION,
   buildManifest,
   composeBaselines,
+  formatReleaseMetadata,
   isSecretEnvName,
   parseEnvTemplate,
   parseMigrationComments,
   parseMigrationVersions,
   repoRoot,
   validateManifest,
+  validateReleaseMetadata,
 } from './release-manifest.mjs';
 
 const root = repoRoot();
@@ -208,6 +215,126 @@ test('the manifest validation detects drift', () => {
     validateManifest(leakedSecret, context).some((error) => error.includes('publishes a value for a secret')),
     'a secret example was accepted',
   );
+});
+
+test('formats the shell-readable metadata companion from the same manifest object', () => {
+  const manifest = buildManifest({
+    root,
+    tag: 'v1.2.3',
+    commit: '0123456789abcdef0123456789abcdef01234567',
+    channel: 'stable',
+    imageTag: '1.2.3',
+    imageDigest: `sha256:${'a'.repeat(64)}`,
+  });
+  manifest.advisories = [
+    { id: 'adv-1', severity: 'warning', summary: 'check "this" value', url: 'https://example.invalid/a' },
+  ];
+  const text = formatReleaseMetadata(manifest);
+  assert.match(text, new RegExp(`^# DeskForge release metadata`, 'm'));
+  assert.match(text, /^format=deskforge-release-metadata$/m);
+  assert.match(text, new RegExp(`^format_version=${RELEASE_METADATA_FORMAT_VERSION}$`, 'm'));
+  assert.match(text, /^release\.tag=v1\.2\.3$/m);
+  assert.match(text, /^image\.digest=sha256:a{64}$/m);
+  assert.match(text, /^database\.schema_version=\d+$/m);
+  assert.match(text, /^database\.irreversible_migrations\.1\.version=309$/m);
+  assert.match(text, /^compose\.\d+\.name=compose\.yaml$/m);
+  assert.match(text, /^advisories\.1\.summary=check "this" value$/m);
+  // Environment schema and secrets are not duplicated into the companion.
+  assert.ok(!text.includes('env_schema'));
+  assert.ok(!text.includes('SECRET_ENCRYPTION_KEY'));
+  assert.equal(text.includes('\r'), false);
+  assert.equal(validateReleaseMetadata(manifest, text).length, 0);
+  assert.equal(RELEASE_METADATA_FILENAME, 'release-manifest.meta');
+  assert.equal(RELEASE_METADATA_FORMAT, 'deskforge-release-metadata');
+});
+
+test('validates metadata drift and one-line escaping', () => {
+  const manifest = buildManifest({
+    root,
+    tag: 'v1.2.3',
+    commit: '0123456789abcdef0123456789abcdef01234567',
+    channel: 'stable',
+    imageTag: '1.2.3',
+    imageDigest: `sha256:${'a'.repeat(64)}`,
+  });
+  manifest.advisories = [{ id: 'adv-1', severity: 'warning', summary: 'line1\nline2' }];
+  const text = formatReleaseMetadata(manifest);
+  assert.match(text, /line1\\nline2/);
+  assert.equal(validateReleaseMetadata(manifest, text).length, 0);
+  const wrongFormat = text.replace('format_version=1', 'format_version=2');
+  assert.ok(validateReleaseMetadata(manifest, wrongFormat).some((error) => error.includes('format_version')));
+  const missingCompose = text.replace(/^compose\.1\.sha256=.*\n/m, '');
+  assert.ok(validateReleaseMetadata(manifest, missingCompose).some((error) => error.includes('compose.1.sha256')));
+  const multiLine = text.replace('release.channel=stable', 'release.channel=stable\ninjected=1');
+  assert.ok(validateReleaseMetadata(manifest, multiLine).some((error) => error.includes('unknown key')));
+});
+
+test('the generated metadata passes the installer shell validator and decoder', () => {
+  const manifest = buildManifest({
+    root,
+    tag: 'v1.2.3',
+    commit: '0123456789abcdef0123456789abcdef01234567',
+    channel: 'stable',
+    imageTag: '1.2.3',
+    imageDigest: `sha256:${'a'.repeat(64)}`,
+  });
+  const summary = 'line1\nline2\\tail\r';
+  manifest.advisories = [{ id: 'adv-1', severity: 'warning', summary, url: 'https://example.invalid/a' }];
+  manifest.database.irreversible_migrations[0].summary = `migration\nsummary\\path`;
+  const metadata = formatReleaseMetadata(manifest);
+  const install = readFileSync(join(root, 'install.sh'), 'utf8');
+  const validator = /upgrade_validate_metadata\(\) \{[\s\S]*?\n\}\n/.exec(install);
+  assert.ok(validator, 'install.sh has no upgrade_validate_metadata shell function');
+  const getter = /upgrade_meta_get\(\) \{[\s\S]*?\n\}\n/.exec(install);
+  assert.ok(getter, 'install.sh has no upgrade_meta_get shell function');
+  const decoder = /upgrade_meta_get_decoded\(\) \{[\s\S]*?\n\}\n/.exec(install);
+  assert.ok(decoder, 'install.sh has no upgrade_meta_get_decoded shell function');
+  const dir = mkdtempSync(join(tmpdir(), 'deskforge-metadata-'));
+  try {
+    const metadataPath = join(dir, 'release-manifest.meta');
+    writeFileSync(metadataPath, metadata);
+    const validateScript = join(dir, 'validate.sh');
+    writeFileSync(validateScript, `${validator[0]}\nupgrade_validate_metadata "$1"\n`);
+    execFileSync('sh', [validateScript, metadataPath], { stdio: 'pipe' });
+    const wrongFormat = join(dir, 'wrong-format.meta');
+    writeFileSync(wrongFormat, metadata.replace('format_version=1', 'format_version=2'));
+    assert.throws(
+      () => execFileSync('sh', [validateScript, wrongFormat], { stdio: 'pipe' }),
+      'the shell validator accepted an unknown metadata format version',
+    );
+    const unknownKey = join(dir, 'unknown-key.meta');
+    writeFileSync(unknownKey, `${metadata}injected=1\n`);
+    assert.throws(
+      () => execFileSync('sh', [validateScript, unknownKey], { stdio: 'pipe' }),
+      'the shell validator accepted an unknown metadata key',
+    );
+    const decodeScript = join(dir, 'decode.sh');
+    writeFileSync(
+      decodeScript,
+      `${getter[0]}\n${decoder[0]}\nupgrade_meta_get_decoded "$1" "$2"\n`,
+    );
+    const decodedAdvisory = execFileSync('sh', [decodeScript, metadataPath, 'advisories.1.summary'], {
+      encoding: 'utf8',
+    });
+    assert.equal(decodedAdvisory, summary);
+    const decodedMigration = execFileSync(
+      'sh',
+      [decodeScript, metadataPath, 'database.irreversible_migrations.1.summary'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(decodedMigration, manifest.database.irreversible_migrations[0].summary);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the publish job ships both manifest assets from the same generated manifest', () => {
+  const workflow = readFileSync(join(root, '.github/workflows/build.yml'), 'utf8');
+  const publish = workflow.split('\n  publish-release-manifest:\n')[1]?.split('\n  publish-verdict:')[0];
+  assert.ok(publish);
+  assert.ok(publish.includes('--out release-manifest.json'));
+  assert.ok(publish.includes('--metadata-out release-manifest.meta'));
+  assert.ok(publish.includes('gh release upload "$GITHUB_REF_NAME" release-manifest.json release-manifest.meta'));
 });
 
 // The Go reader must cover every published field. The paths are resolved in

@@ -30,6 +30,7 @@ func TestCLIExit(t *testing.T) {
 		{"missing argument", []string{"reset-admin-pwd"}, 1, "accepts 1 arg(s), received 0", ""},
 		{"restore without an archive", []string{"restore"}, 1, "accepts 1 arg(s), received 0", ""},
 		{"restore of a missing archive", []string{"restore", "/nonexistent/deskforge-backup.zip", "--dry-run"}, 1, "backup restore: open archive", ""},
+		{"backup without an output path", []string{"backup"}, 1, "required flag(s) \"out\" not set", ""},
 		{"config-doctor without a configuration file", []string{"config-doctor", "--config", "/nonexistent/config.yaml"}, 0, "", "DeskForge upgrade and configuration report"},
 		{"help", []string{"--help"}, 0, "", ""},
 	}

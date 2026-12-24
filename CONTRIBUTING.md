@@ -109,7 +109,15 @@ documents and the shared typed clients from the repository root:
 See [Interactive API documentation](api/README.md#interactive-api-documentation)
 and [API client regeneration](packages/api-client/README.md#regeneration).
 
-Run the documentation and environment drift guard from the repository root:
+Run the installer and upgrade-flow contract tests against disposable directories
+with stubbed downloads and Docker operations when Docker is unavailable:
+
+```bash
+sh -n install.sh
+sh tests/install_test.sh
+```
+
+The documentation and environment drift guard runs from the repository root:
 
 ```bash
 bun .github/scripts/check-docs-env.mjs
@@ -134,9 +142,12 @@ for stable tags.
 
 ```bash
 bun .github/scripts/release-manifest.mjs --check                     # validate against the repository
-bun .github/scripts/release-manifest.mjs --tag v1.2.3 --commit <sha>  # print the manifest
+bun .github/scripts/release-manifest.mjs --tag v1.2.3 --commit <sha> --out release-manifest.json --metadata-out release-manifest.meta
 (cd .github/scripts && bun test --isolate --timeout 120000 release-manifest.test.mjs)
 ```
+
+The script also emits the shell-readable `release-manifest.meta` companion from
+the same manifest object; the stable publish job uploads both assets.
 
 `--check` runs in the always-run `changes` job. It fails when the manifest
 drifts from the repository it describes: an irreversible migration that
