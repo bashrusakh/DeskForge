@@ -101,7 +101,7 @@ func TestCanonicalWebClientPeerContracts(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	defer func() { _ = sqlDB.Close() }()
-	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.AddressBook{}, &model.ShareRecord{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.AddressBook{}, &model.Peer{}, &model.ShareRecord{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -170,8 +170,8 @@ func TestCanonicalWebClientPeerContracts(t *testing.T) {
 	type payload struct {
 		Code int `json:"code"`
 		Data struct {
-			IDServer string                                 `json:"id_server"`
-			Key      string                                 `json:"key"`
+			IDServer string                                  `json:"id_server"`
+			Key      string                                  `json:"key"`
 			Peers    map[string]apiResp.WebClientPeerPayload `json:"peers"`
 			Peer     apiResp.WebClientPeerPayload            `json:"peer"`
 		} `json:"data"`
