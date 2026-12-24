@@ -28,10 +28,7 @@ func TestOrganizationShadowUnclassifiedRouteDivergesWithoutRawURL(t *testing.T) 
 	global.Config = config.Config{App: config.App{OrganizationsEnabled: false}}
 	global.Logger = logger
 	service.DB = nil
-	service.AllService = &service.Service{
-		UserService:        &service.UserService{},
-		DeviceTokenService: &service.DeviceTokenService{},
-	}
+	service.AllService = &service.Service{}
 
 	ResetOrganizationShadow()
 	t.Cleanup(ResetOrganizationShadow)

@@ -129,11 +129,10 @@ func organizationShadowScopeKind(c *gin.Context) string {
 	if service.AllService == nil {
 		return service.ScopeKindInvalid
 	}
-	if service.AllService.DeviceTokenService != nil &&
-		service.AllService.DeviceTokenService.CurDeviceToken(c) != nil {
+	if service.AllService.DeviceTokenService.CurDeviceToken(c) != nil {
 		return service.ScopeKindNone
 	}
-	if service.AllService.UserService == nil || service.DB == nil {
+	if service.DB == nil {
 		return service.ScopeKindInvalid
 	}
 	user := service.AllService.UserService.CurUser(c)
