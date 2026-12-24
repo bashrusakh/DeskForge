@@ -25,6 +25,7 @@ if [[ -n "${VIDEO_BASE_SHA:-}" ]]; then
     web-client-ui/src/components/PermissionBadges.vue \
     web-client-ui/src/components/SettingsDrawer.vue web-client-ui/src/main.ts web-client-ui/src/theme.ts \
     web-client-ui/src/i18n web-client-ui/src/session/frame-bus.ts \
+    web-client-ui/src/session/overlay.ts \
     web-client-ui/src/session/remote-session.ts web-client-ui/src/session/diagnostics.ts \
     web-client-ui/src/session/diagnostics-controller.ts web-client-ui/src/session/diagnostics-announcements.ts \
     tests/webclient_video_browser.py; then
