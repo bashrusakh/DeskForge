@@ -369,11 +369,6 @@ func updateAuditConnFields(u *model.AuditConn) error {
 	})
 }
 
-func (as *AuditService) AuditConnList(page, pageSize uint, where func(tx *gorm.DB)) *model.AuditConnList {
-	res, _ := as.AuditConnListChecked(page, pageSize, where)
-	return res
-}
-
 // AuditConnListChecked reports database failures to the history UI.
 func (as *AuditService) AuditConnListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AuditConnList, error) {
 	res := &model.AuditConnList{AuditConns: []*model.AuditConn{}}
@@ -407,11 +402,6 @@ func (as *AuditService) FileInfoById(id uint) (res *model.AuditFile) {
 	res = &model.AuditFile{}
 	DB.Where("id = ?", id).First(res)
 	return
-}
-
-func (as *AuditService) AuditFileList(page, pageSize uint, where func(tx *gorm.DB)) *model.AuditFileList {
-	res, _ := as.AuditFileListChecked(page, pageSize, where)
-	return res
 }
 
 // AuditFileListChecked reports database failures to the history UI.

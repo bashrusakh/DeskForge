@@ -44,7 +44,11 @@ func (a *Ab) PTags(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
-	tags := service.AllService.TagService.ListByUserIdAndCollectionId(uid, cid)
+	tags, err := service.AllService.TagService.ListByUserIdAndCollectionIdChecked(uid, cid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load tags"})
+		return
+	}
 	c.JSON(http.StatusOK, tags.Tags)
 }
 

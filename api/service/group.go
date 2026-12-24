@@ -125,11 +125,6 @@ func (us *GroupService) DeviceGroupInfoById(id uint) *model.DeviceGroup {
 	return u
 }
 
-func (us *GroupService) DeviceGroupList(page, pageSize uint, where func(tx *gorm.DB)) *model.DeviceGroupList {
-	res, _ := us.DeviceGroupListChecked(page, pageSize, where)
-	return res
-}
-
 // DeviceGroupListChecked distinguishes database errors from an empty directory.
 func (us *GroupService) DeviceGroupListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.DeviceGroupList, error) {
 	res := &model.DeviceGroupList{DeviceGroups: []*model.DeviceGroup{}}
