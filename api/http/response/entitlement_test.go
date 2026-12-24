@@ -30,6 +30,7 @@ func TestFailEntitlementMapsQuotaTo409(t *testing.T) {
 	}{
 		{"feature_not_included", CodeFeatureNotIncluded},
 		{"quota_exceeded", CodeQuotaExceeded},
+		{"license_expired", CodeFeatureNotIncluded},
 	} {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)

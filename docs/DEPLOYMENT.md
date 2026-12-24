@@ -245,20 +245,20 @@ in [WebRTC acceptance](WEBRTC-ACCEPTANCE.md).
 
 ## Organization portal
 
-Stage 2 organization administration is **disabled by default**
+Organization administration is **disabled by default**
 (`app.organizations-enabled`; environment fallback
 `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=false`). The schema stays at version
-313; enabling the flag adds no migration. With the flag off, the stage-2
-organization routes are not registered, existing routes and single-tenant
-behavior are unchanged, and authenticated requests, including device-token
-routes observed by route class, record only throttled, bounded shadow counters
-(route class, scope kind, rows that would be filtered, routes without scope and
-unexpected divergences) using fixed route templates. Non-user device-token
-credentials are classified with scope kind `none`; `rows_would_filter` remains
-`0` in stage 2 because legacy data-plane reads are not scope-converted until
-stage 4. Shadow logs never include usernames, organization names, email,
-tokens, IPs, request bodies, query strings or raw URLs; the default
-single-tenant baseline has zero unexpected divergences.
+313; enabling the flag adds no migration. With the flag off, the organization
+routes are not registered, existing routes and single-tenant behavior are
+unchanged, and authenticated requests, including device-token routes observed
+by route class, record only throttled, bounded shadow counters (route class,
+scope kind, rows that would be filtered, routes without scope and unexpected
+divergences) using fixed route templates. Non-user device-token credentials are
+classified with scope kind `none`; `rows_would_filter` remains `0` because
+legacy data-plane reads are not scope-converted until stage 4. Shadow logs never
+include usernames, organization names, email, tokens, IPs, request bodies,
+query strings or raw URLs; the default single-tenant baseline has zero
+unexpected divergences.
 
 When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
 
@@ -281,7 +281,7 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   tokens stay revoked after re-enable; users must sign in again. Global staff
   accounts are never treated as organization members and are not revoked by an
   organization disable.
-- **Read-only organization portal:** `GET /api/admin/org/current`,
+- **Organization portal reads:** `GET /api/admin/org/current`,
   `/api/admin/org/license`, `/api/admin/org/users` and
   `/api/admin/org/dashboard`. An `org_admin` addresses only the organization
   stored on its own account; injected query/header/body/path values never
@@ -292,12 +292,79 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   requests are denied. `/org/license` shows state, expiry, complete known
   granted and denied license features, quotas and only that organization's own
   usage; artifact, hash, scope, license id, public-key configuration and other
-  organizations' usage are never exposed. `/org/users` excludes global staff accounts.
-  `/org/dashboard` counts only the organization's members, statuses, groups,
-  device groups and devices attributed by verified owner, else device group,
-  else server-level.
-- Stages 3–5 (organization user CRUD/seat enforcement, data-plane isolation
-  and organization UI) remain separate and are not enabled by this flag.
+  organizations' usage are never exposed. `/org/users` excludes global staff
+  accounts. `/org/dashboard` counts only the organization's members, statuses,
+  groups, device groups and devices attributed by verified owner, else device
+  group, else server-level.
+- **Organization user administration:** `POST /api/admin/org/users/create`,
+  `/update`, `/status`, `/delete` and `/changePwd` run under the same
+  organization guard and admin rate limit and additionally require the
+  `multi_user` feature; the `/org/users` read is not gated. An `org_admin`
+  manages non-global members of its own organization, including other
+  `org_admin` accounts; a global administrator must supply the validated
+  `org_id` selection. Global staff accounts are excluded from lists and
+  unreachable with the same not-found response as missing/foreign targets.
+  Organization roles are limited to `org_admin` and `org_member`; hidden global
+  roles are rejected, injected `organization_id`/`org_id` values are ignored,
+  groups must belong to the organization, and self status/delete/organization
+  role changes are refused. At least one active `org_admin` per organization is
+  preserved under concurrent demotion, disable and deletion. These self- and
+  last-admin protections and the seat rules below apply to the organization
+  administration routes (`/api/admin/org/users/*`) and organization-mode
+  provisioning paths. The unchanged legacy global-administrator account routes
+  (`POST /api/admin/user/update`, `/status`, `/delete`) remain admin-only and
+  outside these organization invariants; a global administrator acting through
+  `/api/admin/org/users/*` is covered. For those organization routes and
+  provisioning paths, seats count only enabled self-service organization members
+  (`org_admin` and `org_member`); disabled accounts and global staff do not
+  occupy seats. A positive `seat_limit` is a hard per-organization ceiling
+  (`0` = no limit), while the global license `users` quota counts all user rows
+  and remains authoritative.
+  Disabling, default delete, permanent delete, password reset and organization
+  role changes revoke all target sessions/tokens in the same transaction;
+  default delete keeps the account and owned data as disabled, while
+  `permanent: true` refuses verified device assignments, rechecks under
+  locking, deletes the listed owned rows/tokens/MFA/third-party bindings and
+  clears non-verified peer owners while preserving `assignment_state`. Rejected
+  organization user mutations write no mutation, user or token changes and no
+  `organization_user_*` audit rows; a global administrator's validated `org_id`
+  selection is still recorded by the existing stage-2 `organization_select`
+  audit before the mutation guards run. Failed `organization_user_*` audit
+  writes roll back mutations and token revocations; audit contexts of those
+  actions contain only typed counts, transitions, modes and markers, never
+  usernames, email, passwords, tokens, IPs or payloads.
+  Seat and global quota violations return bounded `409 quota_exceeded`
+  envelopes without usage counts; context denial is `403`, missing/foreign/
+  target or validation errors are bounded `101` responses, and database
+  failures are generic `500`. With commercial enforcement active and an
+  effective license state of `expired` after grace, all five mutations are
+  rejected atomically before the feature check with a bounded `license_expired`
+  `402` response without revoking sessions; a non-expired feature denial
+  remains the bounded `feature_not_included` `402` response, `grace` remains
+  allowed, and the activation profile `off` ignores a stored expired license.
+- **Provisioning and registration while enabled:** public registration
+  (`POST /api/admin/user/register`) is closed with the existing
+  `RegisterClosed` response and creates no user. New LDAP and OAuth accounts
+  are provisioned into the lowest-id (default) organization as self-service
+  `org_member` accounts with its default group through the shared locked
+  provisioning helper, subject to license expiry, seats and the global user
+  quota; the default organization must exist and be enabled (if it is disabled,
+  or the organization or its default group is missing, provisioning fails
+  without falling back to another enabled organization). OAuth writes its
+  `UserThird` row in the same transaction, LDAP admin
+  group membership does not create a global or organization administrator, and
+  LDAP sync of an existing account refreshes directory profile fields only
+  while preserving its stored role, status and organization membership, so it
+  cannot lift a local block or bypass organization seat limits. Flag-off
+  registration, LDAP and OAuth keep legacy single-tenant behavior.
+- **Residual stage 4 scope:** data-plane isolation (native, peer/simple-data,
+  device-token/deployment, ACL, remaining default-group assignment paths and
+  audit/login-log scoping), OAuth existing-account/email matching across
+  organizations (intentionally unchanged in stage 3), the multi-organization
+  public-registration policy boundary, and stage 5 organization UI remain
+  separate. No batch user mutation or user detail endpoint is added in stage 3;
+  the existing mixed-organization batch helper test and per-endpoint IDOR tests
+  cover this boundary.
 
 ## WebSocket gateway
 
@@ -800,7 +867,7 @@ route group. The policy lives in one table
 | `address_book` | `/api/admin/address_book_collection/*`, `/api/admin/address_book_collection_rule/*`, `/api/admin/my/address_book_collection/*`, `/api/admin/my/address_book_collection_rule/*` |
 | `device_groups` | `/api/admin/group/*`, `/api/admin/device_group/*` |
 | `api_tokens` | `/api/admin/user_token/*` |
-| `multi_user` | `/api/admin/user/*` (directory read for privileged roles; account mutations admin-only) |
+| `multi_user` | `/api/admin/user/*` (directory read for privileged roles; global account mutations admin-only) and `/api/admin/org/users/*` mutations (`create`, `update`, `status`, `delete`, `changePwd`); `GET /api/admin/org/users` is not gated |
 
 With the profile off every guard is a no-op and every route behaves exactly as
 before. Never gated: local login, LDAP authentication, and the OIDC login
@@ -1290,7 +1357,7 @@ The full reference is [`.env.example`](../.env.example). Use the admin panel for
 | `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder's GitHub Actions secret `WORKFLOW_PAYLOAD_KEY`. |
 | `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
 | `RUSTDESK_API_BACKUP_ENABLED` | Enables the admin-only backup export (`/api/admin/backup`); off by default. The archive contains every secret and the server private key and includes the configured local artifact root (default `/rdgen-data`); S3 artifact storage is excluded explicitly and backed up separately; see [Server backup and restore](#server-backup-and-restore). |
-| `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED` | Enables stage-2 organization administration and the read-only organization portal (`app.organizations-enabled`); off by default. Off keeps existing routes and behavior unchanged and logs only aggregate shadow classifications; on exposes global administrator organization CRUD and `org_admin` own-organization reads. See [Organization portal](#organization-portal). |
+| `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED` | Enables organization administration and the organization portal (`app.organizations-enabled`); off by default. Off keeps existing routes and behavior unchanged and logs only aggregate shadow classifications; on exposes global administrator organization CRUD, `org_admin` own-organization reads, and organization user create/update/status/delete/password management with seat and license expiry enforcement. See [Organization portal](#organization-portal). |
 | `RUSTDESK_API_GORM_TYPE`, `RUSTDESK_API_GORM_MAX_IDLE_CONNS`, `RUSTDESK_API_GORM_MAX_OPEN_CONNS`, `RUSTDESK_API_GORM_CONN_MAX_LIFETIME`, `RUSTDESK_API_GORM_CONN_MAX_IDLE_TIME`, `RUSTDESK_API_GORM_CONNECT_TIMEOUT`; `RUSTDESK_API_MYSQL_*`; `RUSTDESK_API_POSTGRESQL_*` | Database engine, pool bounds and connection fields (including `RUSTDESK_API_MYSQL_TLS` and `RUSTDESK_API_POSTGRESQL_TIME_ZONE`). Defaults and field meanings are in [`.env.example`](../.env.example) and [Database support](DATABASE-SUPPORT.md#configuration-keys). |
 
 Bundled native launchers require the server key (`-k _`); raw `KEY` and `ENCRYPTED_ONLY` do not control them. Configure OAuth/OIDC in the admin panel, not historical `RUSTDESK_API_OAUTH_*` variables. Remove ignored legacy `oss`, `cache`, `redis`, and `rustdesk.personal` YAML sections or `RUSTDESK_API_RUSTDESK_PERSONAL`; uploads and existing address books, entries and tags are retained.

@@ -171,6 +171,11 @@ func buildRouteRules() map[string]Class {
 		"GET /api/admin/org/dashboard",
 		"GET /api/admin/org/license",
 		"GET /api/admin/org/users",
+		"POST /api/admin/org/users/changePwd",
+		"POST /api/admin/org/users/create",
+		"POST /api/admin/org/users/delete",
+		"POST /api/admin/org/users/status",
+		"POST /api/admin/org/users/update",
 	)
 	add(ClassGlobalAdmin,
 		"GET /api/admin/access/device_group_grant/list",

@@ -1,4 +1,4 @@
-﻿package service
+package service
 
 import (
 	"crypto/tls"
@@ -18,20 +18,20 @@ import (
 )
 
 var (
-	ErrUrlParseFailed        = errors.New("UrlParseFailed")
-	ErrFileReadFailed        = errors.New("FileReadFailed")
-	ErrLdapNotEnabled        = errors.New("LdapNotEnabled")
-	ErrLdapUserDisabled      = errors.New("UserDisabledAtLdap")
-	ErrLdapUserNotFound      = errors.New("UserNotFound")
-	ErrLdapMailNotMatch      = errors.New("MailNotMatch")
-	ErrLdapConnectFailed     = errors.New("LdapConnectFailed")
-	ErrLdapSearchFailed      = errors.New("LdapSearchRequestFailed")
-	ErrLdapTlsFailed         = errors.New("LdapStartTLSFailed")
-	ErrLdapBindService       = errors.New("LdapBindServiceFailed")
-	ErrLdapBindFailed        = errors.New("LdapBindFailed")
-	ErrLdapToLocalUserFailed = errors.New("LdapToLocalUserFailed")
-	ErrLdapCreateUserFailed  = errors.New("LdapCreateUserFailed")
-	ErrLdapPasswordNotMatch  = errors.New("PasswordNotMatch")
+	ErrUrlParseFailed           = errors.New("UrlParseFailed")
+	ErrFileReadFailed           = errors.New("FileReadFailed")
+	ErrLdapNotEnabled           = errors.New("LdapNotEnabled")
+	ErrLdapUserDisabled         = errors.New("UserDisabledAtLdap")
+	ErrLdapUserNotFound         = errors.New("UserNotFound")
+	ErrLdapMailNotMatch         = errors.New("MailNotMatch")
+	ErrLdapConnectFailed        = errors.New("LdapConnectFailed")
+	ErrLdapSearchFailed         = errors.New("LdapSearchRequestFailed")
+	ErrLdapTlsFailed            = errors.New("LdapStartTLSFailed")
+	ErrLdapBindService          = errors.New("LdapBindServiceFailed")
+	ErrLdapBindFailed           = errors.New("LdapBindFailed")
+	ErrLdapToLocalUserFailed    = errors.New("LdapToLocalUserFailed")
+	ErrLdapCreateUserFailed     = errors.New("LdapCreateUserFailed")
+	ErrLdapPasswordNotMatch     = errors.New("PasswordNotMatch")
 	ErrLdapLocalAccountConflict = errors.New("LDAP identity conflicts with a local-password account")
 )
 
@@ -151,14 +151,14 @@ func (ls *LdapService) Authenticate(username, password string) (*model.User, err
 	cfg := &Config.Ldap
 
 	// Skip allow-group check for admins
-    isAdmin := ls.isUserAdmin(cfg, ldapUser)
-    
-    // non-admins only check if allow-group is configured
-    if !isAdmin && cfg.User.AllowGroup != "" {
-        if !ls.isUserInGroup(cfg, ldapUser, cfg.User.AllowGroup) {
-            return nil, errors.New("user not in allowed group")
-        }
-    }
+	isAdmin := ls.isUserAdmin(cfg, ldapUser)
+
+	// non-admins only check if allow-group is configured
+	if !isAdmin && cfg.User.AllowGroup != "" {
+		if !ls.isUserInGroup(cfg, ldapUser, cfg.User.AllowGroup) {
+			return nil, errors.New("user not in allowed group")
+		}
+	}
 
 	err = ls.verifyCredentials(cfg, ldapUser.Dn, password)
 	if err != nil {
@@ -173,42 +173,42 @@ func (ls *LdapService) Authenticate(username, password string) (*model.User, err
 
 // isUserInGroup checks if the user is a member of the specified group. by_sw
 func (ls *LdapService) isUserInGroup(cfg *config.Ldap, ldapUser *LdapUser, groupDN string) bool {
-    // Check "memberOf" directly
-    if len(ldapUser.MemberOf) > 0 {
-        for _, group := range ldapUser.MemberOf {
-            if strings.EqualFold(group, groupDN) {
-                return true
-            }
-        }
-    }
+	// Check "memberOf" directly
+	if len(ldapUser.MemberOf) > 0 {
+		for _, group := range ldapUser.MemberOf {
+			if strings.EqualFold(group, groupDN) {
+				return true
+			}
+		}
+	}
 
-    // For "member" attribute, perform a reverse search on the group
-    member := "member"
-    userDN := ldap.EscapeFilter(ldapUser.Dn)
-    groupDN = ldap.EscapeFilter(groupDN)
-    groupFilter := fmt.Sprintf("(%s=%s)", member, userDN)
+	// For "member" attribute, perform a reverse search on the group
+	member := "member"
+	userDN := ldap.EscapeFilter(ldapUser.Dn)
+	groupDN = ldap.EscapeFilter(groupDN)
+	groupFilter := fmt.Sprintf("(%s=%s)", member, userDN)
 
-    // Create the LDAP search request
-    groupSearchRequest := ldap.NewSearchRequest(
-        groupDN,
-        ldap.ScopeWholeSubtree,
-        ldap.NeverDerefAliases,
-        0,     // Unlimited search results
-        0,     // No time limit
-        false, // Return both attributes and DN
-        groupFilter,
-        []string{"dn"},
-        nil,
-    )
+	// Create the LDAP search request
+	groupSearchRequest := ldap.NewSearchRequest(
+		groupDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,     // Unlimited search results
+		0,     // No time limit
+		false, // Return both attributes and DN
+		groupFilter,
+		[]string{"dn"},
+		nil,
+	)
 
-    // Perform the group search
-    groupResult, err := ls.searchResult(cfg, groupSearchRequest)
-    if err != nil {
-        return false
-    }
+	// Perform the group search
+	groupResult, err := ls.searchResult(cfg, groupSearchRequest)
+	if err != nil {
+		return false
+	}
 
-    // If any results are returned, the user is part of the group
-    return len(groupResult.Entries) > 0
+	// If any results are returned, the user is part of the group
+	return len(groupResult.Entries) > 0
 }
 
 // mapToLocalUser checks whether the user exists locally; if not, creates one.
@@ -229,7 +229,22 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 	// If the user doesn't exist in local DB, create a new one
 	if localUser.Id == 0 {
 		newUser := lu.ToUser(nil)
-		// Typically, you donвЂ™t store LDAP user passwords locally.
+		if organizationsFeatureEnabled() {
+			created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
+				Username: newUser.Username,
+				Email:    newUser.Email,
+				Nickname: newUser.Nickname,
+				Status:   newUser.Status,
+			})
+			if IsEntitlementError(err) {
+				return nil, err
+			}
+			if err != nil {
+				return nil, errors.Join(ErrLdapCreateUserFailed, err)
+			}
+			return created, nil
+		}
+		// Typically, you don‌t store LDAP user passwords locally.
 		// If needed, you can set a random password here.
 		newUser.Role = model.RoleSelfService
 		if isAdmin {
@@ -254,25 +269,37 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 
 	// If the user already exists and sync is enabled, update local info
 	if cfg.User.Sync {
-		originalEmail := localUser.Email
-		originalNickname := localUser.Nickname
-		originalRole := localUser.Role
-		originalStatus := localUser.Status
-		lu.ToUser(localUser) // merges LDAP data into the existing user
-		// Directory membership owns the admin role, but it never overwrites
-		// a locally assigned operator/auditor role: leaving the admin group
-		// demotes an admin to self-service only.
-		if isAdmin {
-			localUser.Role = model.RoleAdmin
-		} else if localUser.Role.IsAdmin() {
-			localUser.Role = model.RoleSelfService
-		}
-		if err := userService.Update(localUser); err != nil {
-			// If the update fails, revert to original data
-			localUser.Email = originalEmail
-			localUser.Nickname = originalNickname
-			localUser.Role = originalRole
-			localUser.Status = originalStatus
+		if organizationsFeatureEnabled() {
+			// Organization-mode sync refreshes profile fields only; local
+			// status, role and organization membership stay with the locked
+			// account/organization workflows (block, seat, audit).
+			nickname := lu.Name()
+			if err := userService.UpdateLdapProfile(localUser.Id, lu.Username, lu.Email, nickname); err == nil {
+				localUser.Username = lu.Username
+				localUser.Email = lu.Email
+				localUser.Nickname = nickname
+			}
+		} else {
+			originalEmail := localUser.Email
+			originalNickname := localUser.Nickname
+			originalRole := localUser.Role
+			originalStatus := localUser.Status
+			lu.ToUser(localUser) // merges LDAP data into the existing user
+			// Directory membership owns the admin role, but it never overwrites
+			// a locally assigned operator/auditor role: leaving the admin group
+			// demotes an admin to self-service only.
+			if isAdmin {
+				localUser.Role = model.RoleAdmin
+			} else if localUser.Role.IsAdmin() {
+				localUser.Role = model.RoleSelfService
+			}
+			if err := userService.Update(localUser); err != nil {
+				// If the update fails, revert to original data
+				localUser.Email = originalEmail
+				localUser.Nickname = originalNickname
+				localUser.Role = originalRole
+				localUser.Status = originalStatus
+			}
 		}
 	}
 

@@ -52,6 +52,53 @@ func parseOrganizationPathID(raw string) (uint, bool) {
 	return uint(value), true
 }
 
+func isOrgUserValidationError(err error) bool {
+	switch {
+	case errors.Is(err, service.ErrOrgUserIDInvalid),
+		errors.Is(err, service.ErrOrgUserNoUpdate),
+		errors.Is(err, service.ErrOrgUserUsernameInvalid),
+		errors.Is(err, service.ErrOrgUserUsernameExists),
+		errors.Is(err, service.ErrOrgUserPasswordInvalid),
+		errors.Is(err, service.ErrOrgUserStatusInvalid),
+		errors.Is(err, service.ErrOrgUserStatusNotAllowed),
+		errors.Is(err, service.ErrOrgUserOrgRoleInvalid),
+		errors.Is(err, service.ErrOrgUserRoleForbidden),
+		errors.Is(err, service.ErrOrgUserGroupInvalid),
+		errors.Is(err, service.ErrOrgUserSelfRoleChange),
+		errors.Is(err, service.ErrOrgUserSelfStatusChange),
+		errors.Is(err, service.ErrOrgUserSelfDelete),
+		errors.Is(err, service.ErrOrgUserLastAdmin),
+		errors.Is(err, service.ErrOrgUserVerifiedAssignment):
+		return true
+	default:
+		return false
+	}
+}
+
+func failOrgUserOperation(c *gin.Context, err error) {
+	if response.FailEntitlement(c, err) {
+		return
+	}
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	case errors.Is(err, service.ErrOrgContextDenied),
+		errors.Is(err, service.ErrOrgScopeRequired),
+		errors.Is(err, service.ErrOrgSelectionRequired),
+		errors.Is(err, service.ErrOrgSelectionInvalid),
+		errors.Is(err, service.ErrOrganizationDisabled),
+		errors.Is(err, service.ErrScopeInvalid):
+		response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+	case isOrgUserValidationError(err):
+		response.Fail(c, 101, err.Error())
+	default:
+		if global.Logger != nil {
+			global.Logger.Error("organization user operation failed", "error", err)
+		}
+		response.FailStatus(c, 500, 500, "organization user operation failed")
+	}
+}
+
 // List
 // @Tags ORGANIZATION
 // @Summary List organizations
@@ -306,4 +353,206 @@ func (ct *OrgPortal) Dashboard(c *gin.Context) {
 		return
 	}
 	response.Success(c, stats)
+}
+
+// CreateUser
+// @Tags ORG_PORTAL
+// @Summary Create an organization user
+// @Description Organization administrator own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, org role org_admin/org_member and organization-owned group; subject to feature, expiry, seat and users quota checks.
+// @Accept json
+// @Produce json
+// @Param org_id query int false "Organization id selected by a global administrator"
+// @Param body body admin.OrgUserCreateForm true "Organization user create payload"
+// @Success 200 {object} response.Response{data=model.User}
+// @Failure 400 {object} response.Response
+// @Failure 402 {object} response.Response
+// @Failure 403 {object} response.Response
+// @Failure 409 {object} response.Response
+// @Failure 500 {object} response.Response
+// @Router /admin/org/users/create [post]
+// @Security token
+func (ct *OrgPortal) CreateUser(c *gin.Context) {
+	ctx := middleware.OrgContext(c)
+	if ctx == nil || ctx.User == nil || ctx.Organization == nil {
+		response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
+	f := &admin.OrgUserCreateForm{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	created, err := service.CreateOrgUserAudited(service.DB, ctx.User.Id, ctx.Scope, service.OrgUserCreateInput{
+		Username: f.Username,
+		Email:    f.Email,
+		Nickname: f.Nickname,
+		Remark:   f.Remark,
+		Password: f.Password,
+		GroupId:  f.GroupId,
+		OrgRole:  f.OrgRole,
+		Status:   f.Status,
+		Role:     f.Role,
+	})
+	if err != nil {
+		failOrgUserOperation(c, err)
+		return
+	}
+	response.Success(c, created)
+}
+
+// UpdateUser
+// @Tags ORG_PORTAL
+// @Summary Update an organization user
+// @Description Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.
+// @Accept json
+// @Produce json
+// @Param org_id query int false "Organization id selected by a global administrator"
+// @Param body body admin.OrgUserUpdateForm true "Organization user update payload"
+// @Success 200 {object} response.Response{data=model.User}
+// @Failure 400 {object} response.Response
+// @Failure 402 {object} response.Response
+// @Failure 403 {object} response.Response
+// @Failure 409 {object} response.Response
+// @Failure 500 {object} response.Response
+// @Router /admin/org/users/update [post]
+// @Security token
+func (ct *OrgPortal) UpdateUser(c *gin.Context) {
+	ctx := middleware.OrgContext(c)
+	if ctx == nil || ctx.User == nil || ctx.Organization == nil {
+		response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
+	f := &admin.OrgUserUpdateForm{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	updated, err := service.UpdateOrgUserAudited(service.DB, ctx.User.Id, ctx.Scope, service.OrgUserUpdateInput{
+		Id:       f.Id,
+		Username: f.Username,
+		Email:    f.Email,
+		Nickname: f.Nickname,
+		Remark:   f.Remark,
+		GroupId:  f.GroupId,
+		OrgRole:  f.OrgRole,
+		Status:   f.Status,
+		Role:     f.Role,
+	})
+	if err != nil {
+		failOrgUserOperation(c, err)
+		return
+	}
+	response.Success(c, updated)
+}
+
+// StatusUser
+// @Tags ORG_PORTAL
+// @Summary Change an organization user status
+// @Description Enables (1) or disables/block (2) one member. Self status changes and disabling the last active organization administrator are refused; disabling revokes all target sessions/tokens in the same audited transaction.
+// @Accept json
+// @Produce json
+// @Param org_id query int false "Organization id selected by a global administrator"
+// @Param body body admin.OrgUserStatusForm true "Organization user status payload"
+// @Success 200 {object} response.Response{data=model.User}
+// @Failure 400 {object} response.Response
+// @Failure 402 {object} response.Response
+// @Failure 403 {object} response.Response
+// @Failure 409 {object} response.Response
+// @Failure 500 {object} response.Response
+// @Router /admin/org/users/status [post]
+// @Security token
+func (ct *OrgPortal) StatusUser(c *gin.Context) {
+	ctx := middleware.OrgContext(c)
+	if ctx == nil || ctx.User == nil || ctx.Organization == nil {
+		response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
+	f := &admin.OrgUserStatusForm{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	updated, err := service.UpdateOrgUserStatusAudited(service.DB, ctx.User.Id, ctx.Scope, service.OrgUserStatusInput{
+		Id:     f.Id,
+		Status: model.StatusCode(f.Status),
+	})
+	if err != nil {
+		failOrgUserOperation(c, err)
+		return
+	}
+	response.Success(c, updated)
+}
+
+// DeleteUser
+// @Tags ORG_PORTAL
+// @Summary Delete or disable an organization user
+// @Description Disables the account and revokes its sessions/tokens by default. permanent=true deletes the account and owned rows transactionally, refuses while verified device assignments exist, and clears non-verified peer owners while preserving assignment_state.
+// @Accept json
+// @Produce json
+// @Param org_id query int false "Organization id selected by a global administrator"
+// @Param body body admin.OrgUserDeleteForm true "Organization user delete payload"
+// @Success 200 {object} response.Response
+// @Failure 400 {object} response.Response
+// @Failure 402 {object} response.Response
+// @Failure 403 {object} response.Response
+// @Failure 409 {object} response.Response
+// @Failure 500 {object} response.Response
+// @Router /admin/org/users/delete [post]
+// @Security token
+func (ct *OrgPortal) DeleteUser(c *gin.Context) {
+	ctx := middleware.OrgContext(c)
+	if ctx == nil || ctx.User == nil || ctx.Organization == nil {
+		response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
+	f := &admin.OrgUserDeleteForm{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if err := service.DeleteOrgUserAudited(service.DB, ctx.User.Id, ctx.Scope, service.OrgUserDeleteInput{
+		Id:        f.Id,
+		Permanent: f.Permanent,
+	}); err != nil {
+		failOrgUserOperation(c, err)
+		return
+	}
+	response.Success(c, nil)
+}
+
+// ChangePwdUser
+// @Tags ORG_PORTAL
+// @Summary Reset an organization user password
+// @Description Sets a new bcrypt password hash (4-32 characters) and revokes all target sessions/tokens in the same audited transaction.
+// @Accept json
+// @Produce json
+// @Param org_id query int false "Organization id selected by a global administrator"
+// @Param body body admin.OrgUserPasswordForm true "Organization user password payload"
+// @Success 200 {object} response.Response
+// @Failure 400 {object} response.Response
+// @Failure 402 {object} response.Response
+// @Failure 403 {object} response.Response
+// @Failure 409 {object} response.Response
+// @Failure 500 {object} response.Response
+// @Router /admin/org/users/changePwd [post]
+// @Security token
+func (ct *OrgPortal) ChangePwdUser(c *gin.Context) {
+	ctx := middleware.OrgContext(c)
+	if ctx == nil || ctx.User == nil || ctx.Organization == nil {
+		response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
+	f := &admin.OrgUserPasswordForm{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if _, err := service.ResetOrgUserPasswordAudited(service.DB, ctx.User.Id, ctx.Scope, service.OrgUserPasswordInput{
+		Id:       f.Id,
+		Password: f.Password,
+	}); err != nil {
+		failOrgUserOperation(c, err)
+		return
+	}
+	response.Success(c, nil)
 }

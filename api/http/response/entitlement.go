@@ -14,7 +14,7 @@ import (
 // codes so a client can tell "buy a license" from "you may not do this".
 const (
 	// CodeFeatureNotIncluded rejects a feature that the current license does
-	// not include.
+	// not include, and license_expired rejections use the same 402 mapping.
 	CodeFeatureNotIncluded = 402
 	// CodeQuotaExceeded rejects a new operation that would exceed a quota.
 	CodeQuotaExceeded = 409

@@ -20,6 +20,9 @@ const (
 	// EntitlementCodeQuota rejects a new operation that would exceed an
 	// effective quota. Existing rows are never affected.
 	EntitlementCodeQuota = "quota_exceeded"
+	// EntitlementCodeLicenseExpired rejects new organization user operations
+	// after the license has passed its grace period.
+	EntitlementCodeLicenseExpired = "license_expired"
 )
 
 // EntitlementError is the bounded rejection of a commercial operation. It
@@ -219,10 +222,14 @@ func PeerQuotaDeltaNames(current *model.Peer, userID, groupID uint) []string {
 }
 
 // IsEntitlementError reports whether err is a commercial entitlement
-// rejection (feature not included or quota exceeded).
+// rejection (feature not included, quota exceeded or expired license).
 func IsEntitlementError(err error) bool {
 	var rejection *EntitlementError
-	return errors.As(err, &rejection)
+	if errors.As(err, &rejection) {
+		return true
+	}
+	var bounded *orgEntitlementError
+	return errors.As(err, &bounded)
 }
 
 // Bounds of the relay admission context. They are shared with the HBBS/HBBR

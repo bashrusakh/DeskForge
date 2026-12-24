@@ -203,6 +203,12 @@ func organizationsFeatureEnabled() bool {
 	return global.Config.App.OrganizationsEnabled
 }
 
+// OrganizationsFeatureEnabled reports whether the organization feature flag is
+// effective for the running service configuration.
+func OrganizationsFeatureEnabled() bool {
+	return organizationsFeatureEnabled()
+}
+
 // organizationDisabledForUser reports whether a non-global account belongs to
 // a disabled or missing organization. It is gated by the organization feature
 // flag so default installations keep their existing authentication behavior.

@@ -22,10 +22,10 @@ const (
 
 type App struct {
 	WebClient int `mapstructure:"web-client"`
-	// OrganizationsEnabled exposes the stage-2 organization portal and global
-	// organization administration. Off by default: existing single-tenant
-	// behavior and routes remain unchanged, and authenticated requests record
-	// aggregate shadow classifications only.
+	// OrganizationsEnabled exposes the organization portal, global
+	// organization administration and organization user management. Off by
+	// default: existing single-tenant behavior and routes remain unchanged,
+	// and authenticated requests record aggregate shadow classifications only.
 	OrganizationsEnabled bool          `mapstructure:"organizations-enabled"`
 	Register             bool          `mapstructure:"register"`
 	RegisterStatus       int           `mapstructure:"register-status"`

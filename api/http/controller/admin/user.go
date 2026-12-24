@@ -495,7 +495,7 @@ func (ct *User) GroupUsersForShare(c *gin.Context) {
 // @Failure 500 {object} response.Response
 // @Router /admin/user/register [post]
 func (ct *User) Register(c *gin.Context) {
-	if !global.Config.App.Register {
+	if !global.Config.App.Register || service.OrganizationsFeatureEnabled() {
 		response.Fail(c, 101, response.TranslateMsg(c, "RegisterClosed"))
 		return
 	}
@@ -523,7 +523,14 @@ func (ct *User) Register(c *gin.Context) {
 		return
 	}
 
-	u := service.AllService.UserService.Register(f.Username, f.Email, f.Password, regStatus)
+	u, err := service.AllService.UserService.RegisterChecked(f.Username, f.Email, f.Password, regStatus)
+	if err != nil {
+		if response.FailEntitlement(c, err) {
+			return
+		}
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
+		return
+	}
 	if u == nil || u.Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
 		return
