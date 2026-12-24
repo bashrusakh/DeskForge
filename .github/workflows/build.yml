@@ -94,6 +94,7 @@ jobs:
           (cd .github/scripts && bun test --isolate --timeout 120000 check-bun-lock.test.mjs)
           (cd .github/scripts && bun test --isolate --timeout 120000 check-js-lockfiles.test.mjs)
           (cd .github/scripts && bun test --isolate --timeout 120000 check-docs-env.test.mjs)
+          (cd .github/scripts && bun test --isolate --timeout 120000 release-manifest.test.mjs)
           bash .github/scripts/go-docker-cache.test.sh
           bash .github/scripts/go-ci-cache.test.sh
           sh .github/scripts/rust-sccache.test.sh
@@ -101,6 +102,8 @@ jobs:
         run: bun .github/scripts/check-js-lockfiles.mjs
       - name: Check documentation and environment drift
         run: bun .github/scripts/check-docs-env.mjs
+      - name: Check the release manifest against the repository
+        run: bun .github/scripts/release-manifest.mjs --check
       - name: Validate stable release tag
         if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
         run: bun .github/scripts/release-tag.mjs validate
@@ -800,6 +803,8 @@ jobs:
     if: ${{ !cancelled() && needs.publish-image-platform.result == 'success' && (((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch'))) }}
     needs: [publish-image-platform]
     runs-on: ubuntu-26.04
+    outputs:
+      digest: ${{ steps.sha-tag.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -943,10 +948,59 @@ jobs:
             *) exit 1 ;;
           esac
 
+  publish-release-manifest:
+    timeout-minutes: 10
+    name: Publish the release manifest
+    if: ${{ !cancelled() && needs.publish-image.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
+    needs: [publish-image]
+    runs-on: ubuntu-26.04
+    # The manifest is published as an asset of the tag's release, so this job
+    # needs write access to the repository contents. No other job gets it.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Generate the release manifest
+        env:
+          DIGEST: ${{ needs.publish-image.outputs.digest }}
+        run: |
+          set -eu
+          # The digest is the published multi-platform image, so the manifest
+          # describes exactly what the tag installs.
+          bun .github/scripts/release-manifest.mjs \
+            --tag "$GITHUB_REF_NAME" \
+            --commit "$GITHUB_SHA" \
+            --channel stable \
+            --image-repository ghcr.io/bashrusakh/deskforge \
+            --image-tag "${GITHUB_REF_NAME#v}" \
+            --image-digest "$DIGEST" \
+            --out release-manifest.json
+      - name: Publish the manifest as a release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # The release is created on the first publication and reused on a
+          # rerun, so a retried job republishes the same asset instead of
+          # failing on an existing one.
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" \
+              --notes "DeskForge $GITHUB_REF_NAME"
+          fi
+          gh release upload "$GITHUB_REF_NAME" release-manifest.json \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
   publish-verdict:
     timeout-minutes: 5
     name: Publication verdict
-    needs: [ci-gate, publish-image-platform, publish-image]
+    needs: [ci-gate, publish-image-platform, publish-image, publish-release-manifest]
     if: ${{ !cancelled() && (((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.beta && github.ref_type == 'branch'))) }}
     runs-on: ubuntu-26.04
     steps:
@@ -956,6 +1010,8 @@ jobs:
           CURRENT: ${{ needs.ci-gate.outputs.release-current }}
           BUILD: ${{ needs.publish-image-platform.result }}
           PUBLISH: ${{ needs.publish-image.result }}
+          MANIFEST: ${{ needs.publish-release-manifest.result }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           set -eu
           test "$CI" = success
@@ -963,6 +1019,9 @@ jobs:
             true)
               test "$BUILD" = success
               test "$PUBLISH" = success
+              # A tag publication is complete only when its release manifest
+              # is an asset of the tag's release.
+              if [ "$REF_TYPE" = tag ]; then test "$MANIFEST" = success; fi
               ;;
             false)
               test "$BUILD" = skipped

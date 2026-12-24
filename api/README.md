@@ -964,6 +964,99 @@ overlays files; see
 [Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore)
 for the full procedure, compatibility rules and external-database semantics.
 
+## Upgrade discovery
+
+Upgrade discovery is **read-only**. It reports what a deployment looks like
+and what a newer release would change; it never rewrites a file, never
+changes the configuration and never contacts the network on its own.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/admin/config/doctor` | The doctor report. Admin-only, `no-store`. Returns `build`, `schema`, `environment`, `features`, `deployment` and `summary`. |
+| `POST /api/admin/config/update_check` | The explicit update check. Admin-only, sensitive rate class, `no-store`. Reads the published release manifest and compares it with the running version and commit. |
+
+The Admin UI exposes the same report and explicit update check at **Server >
+Upgrade** (`/admin/server/upgrade`); the page never checks for updates on load.
+
+### The doctor report
+
+The report is derived from the running configuration, the build resources, the
+operator environment and the recorded schema version. It never changes any of
+them.
+
+| Section | Content |
+| --- | --- |
+| `build` | `version`, `commit`, `beta` and the uptime of the running process. |
+| `schema` | `expected` (the schema version this build migrates to) and `current` with `current_known` (the version the database records). |
+| `environment` | One entry per tracked operator setting: `name`, `purpose` and `set`. **A value is never reported**, not for a secret and not for any other setting. |
+| `features` | The optional features that are disabled and the settings that need an operator decision. |
+| `deployment` | The deployment checks that affect an upgrade: the deployment mount, listener ports (invalid settings and metrics ports that reuse one), the artifact storage backup coverage and the schema state. |
+| `summary` | The finding counts by severity. |
+
+Every finding has a stable `id`, a `severity` (`info`, `warning` or `error`) and a
+`title`. An `id` names its subject - the setting or port it is about - so it is
+unique within one report. A finding carries a `hint` naming the setting to
+change only where an operator action exists; a purely informational finding may
+have none. A finding that describes one effective setting also carries its
+`source` (`deployment`, `env`, `override` or `default`), so a saved product
+override is never reported as a deployment value.
+
+The environment section lists presence only. A secret setting such as
+`SECRET_ENCRYPTION_KEY` is listed like any other setting, because an operator
+needs to know that it is missing - never what it contains.
+
+### The release manifest
+
+The published release manifest describes one release: its identity, the
+schema version it expects, the operator environment surface, the Compose
+baseline and the release notes. It is generated from the repository itself by
+`.github/scripts/release-manifest.mjs`, so it cannot claim a version, an
+environment setting or a Compose baseline the tree does not have.
+
+| Field | Content |
+| --- | --- |
+| `manifest_version` | The manifest contract version. A reader refuses a version it does not know. |
+| `release` | `tag`, `version`, `commit`, `channel`, the tag-pinned `release_notes_url` and the tag-pinned `manifest_url`. |
+| `image` | `repository` and, for a published release, the `tag` and the multi-platform `digest`. |
+| `database` | `schema_version` and the `irreversible_migrations` of the release, each with its `version` and `summary`. |
+| `env_schema` | One entry per operator setting: `name`, `description`, `scope`, `sensitivity` (`secret` or `non-secret`), `active` and, for a non-secret setting, a safe `example`. A secret setting never carries a value. |
+| `compose` | The SHA-256 of `compose.yaml` and `compose.standalone.yaml`, so an operator can detect a changed Compose baseline between two releases. |
+| `advisories` | The published advisory entries of the release. |
+
+For a stable `vMAJOR.MINOR.PATCH` tag the manifest is published as an asset of
+that tag's GitHub Release:
+
+```text
+https://github.com/bashrusakh/DeskForge/releases/download/vMAJOR.MINOR.PATCH/release-manifest.json
+```
+
+The tag-pinned copy is the authoritative record of that release. The update
+check reads the newest stable copy from a fixed location,
+`https://github.com/bashrusakh/DeskForge/releases/latest/download/release-manifest.json`,
+and only from that location: the request follows no operator-supplied URL, so
+it cannot be pointed at an internal service. Redirects are followed only to
+GitHub-owned hosts: `github.com` and the release-asset host
+`release-assets.githubusercontent.com`.
+
+### The explicit update check
+
+`POST /api/admin/config/update_check` is the only outbound request of the
+upgrade discovery surface. It runs when an administrator asks for it and never
+otherwise: no startup path, no page load and no background task performs it.
+
+The response reports `status` (`up_to_date`, `update_available` or
+`unavailable`), `available`, the running `current` identity, the published
+`latest` identity, the release notes link, the published advisories and the
+schema version of the release. Availability depends only on the version
+ordering: a greater published version is an update, an equal one is up to
+date (a beta build included) and a commit difference never claims one. When
+the running schema version is known, only the irreversible migrations newer
+than it are listed; otherwise all of them are listed and `message` says so.
+An unreachable or unreadable manifest is reported as `unavailable` with a
+message; the server stays on the running release and the request still
+succeeds. A beta build is never told to move to a stable release of the same
+version: the beta already contains it.
+
 ## CLI
 
 ```bash
@@ -971,6 +1064,7 @@ for the full procedure, compatibility rules and external-database semantics.
 ./apimain unlock-2fa <username>         # clear 2FA attempt counter and lockout only
 ./apimain reset-2fa <username>          # disable 2FA, clear lockout and revoke API sessions
 ./apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] [--force] [--work-dir DIR]
+./apimain config-doctor [--json] [--check-update]
 ./apimain -h                            # help
 ```
 
@@ -979,6 +1073,14 @@ for the full procedure, compatibility rules and external-database semantics.
 | `unlock-2fa` | Clears failed-factor counter and lockout only; preserves enrollment, recovery codes, replay protection, pending challenges and API sessions. 2FA remains required at login. |
 | `reset-2fa` | Removes factor and recovery codes, clears replay and lockout state, revokes API sessions. Works for any account; password and role stay unchanged. Re-enroll after recovery. |
 | `restore` | Offline backup restore; stop the services first. Validates the archive and destination roots, keeps safety copies and overlays restored files. See [Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore). |
+| `config-doctor` | Prints the doctor report of this deployment. Read-only: it never writes a file, never changes the configuration and never opens the database. It respects the root `--config` flag, reports environment presence only and prints no secret value. It runs in the bundled container and on a host checkout: it inspects `/deployment` when present, otherwise the current directory (or `--deployment-dir`), and reads presence from the deployment `.env` file with the process environment taking precedence. Outside the API process it cannot read the database schema or the commercial licensing state: the schema is reported as not read and no licensing finding is emitted. `--json` prints the machine-readable report; `--check-update` prints only the release check instead of the report, reading the published release manifest. Without `--check-update` the command makes no outbound request. |
+
+The exit status of `config-doctor` is 0 when the report was produced without an
+error-level finding and 1 when the report contains one or when the
+configuration could not be read. With `--check-update` it is 0 when the release
+check result was printed (an unreachable manifest is reported as unavailable)
+and 1 when the check could not run or the configuration could not be read. A
+warning never fails the command.
 
 ## Custom-build API
 

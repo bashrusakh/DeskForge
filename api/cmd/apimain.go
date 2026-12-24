@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
+	"rustdesk-server/api/cmd/configdoctor"
 	"rustdesk-server/api/cmd/dbinit"
 	"rustdesk-server/api/cmd/restorecmd"
 	"rustdesk-server/api/config"
@@ -528,8 +529,12 @@ var exportNativeStateCmd = &cobra.Command{
 }
 
 func init() {
+	// The migration owner is the single source of the schema version. The
+	// upgrade doctor reads it through the service accessor, so the number is
+	// never duplicated.
+	service.SetCompiledSchemaVersion(DatabaseVersion)
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd, prepareNativeCmd, exportNativeStateCmd, checkKeyGenerationCmd, restorecmd.NewCommand())
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, resetMFACmd, unlockMFACmd, resetProductSettingCmd, prepareNativeCmd, exportNativeStateCmd, checkKeyGenerationCmd, restorecmd.NewCommand(), configdoctor.NewCommand())
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {

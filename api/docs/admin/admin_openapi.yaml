@@ -2405,6 +2405,89 @@ components:
         wait_duration_ms:
           type: integer
       type: object
+    service.DoctorBuild:
+      properties:
+        beta:
+          type: boolean
+        commit:
+          type: string
+        uptime:
+          type: string
+        version:
+          type: string
+      type: object
+    service.DoctorCheck:
+      properties:
+        detail:
+          type: string
+        hint:
+          type: string
+        id:
+          type: string
+        severity:
+          type: string
+        source:
+          description: |-
+            Source names where the effective value came from: deployment, env,
+            override or default. It is empty for a finding that does not describe
+            a single setting.
+          type: string
+        title:
+          type: string
+      type: object
+    service.DoctorEnvState:
+      properties:
+        name:
+          type: string
+        purpose:
+          description: |-
+            Purpose states what the setting is for, so the report explains itself
+            without an operator opening the environment template.
+          type: string
+        set:
+          type: boolean
+      type: object
+    service.DoctorReport:
+      properties:
+        build:
+          $ref: '#/components/schemas/service.DoctorBuild'
+        deployment:
+          items:
+            $ref: '#/components/schemas/service.DoctorCheck'
+          type: array
+        environment:
+          items:
+            $ref: '#/components/schemas/service.DoctorEnvState'
+          type: array
+        features:
+          items:
+            $ref: '#/components/schemas/service.DoctorCheck'
+          type: array
+        generated_at:
+          type: string
+        schema:
+          $ref: '#/components/schemas/service.DoctorSchema'
+        summary:
+          $ref: '#/components/schemas/service.DoctorSummary'
+      type: object
+    service.DoctorSchema:
+      properties:
+        current:
+          type: integer
+        current_known:
+          type: boolean
+        expected:
+          type: integer
+      type: object
+    service.DoctorSummary:
+      properties:
+        errors:
+          type: integer
+        infos:
+          type: integer
+        warnings:
+          type: integer
+      type: object
     service.LicenseRelayCaps:
       properties:
         free_bandwidth_mbps:
@@ -2556,6 +2639,24 @@ components:
         scope:
           type: string
       type: object
+    service.ReleaseManifestAdvisory:
+      properties:
+        id:
+          type: string
+        severity:
+          type: string
+        summary:
+          type: string
+        url:
+          type: string
+      type: object
+    service.ReleaseManifestMigration:
+      properties:
+        summary:
+          type: string
+        version:
+          type: integer
+      type: object
     service.ServerMetrics:
       properties:
         available:
@@ -2586,6 +2687,46 @@ components:
         not_delivered:
           type: boolean
         old:
+          type: string
+      type: object
+    service.UpdateCheckResult:
+      properties:
+        advisories:
+          items:
+            $ref: '#/components/schemas/service.ReleaseManifestAdvisory'
+          type: array
+        available:
+          type: boolean
+        current:
+          $ref: '#/components/schemas/service.UpdateIdentity'
+        irreversible_migrations:
+          items:
+            $ref: '#/components/schemas/service.ReleaseManifestMigration'
+          type: array
+        latest:
+          $ref: '#/components/schemas/service.UpdateIdentity'
+        manifest_url:
+          type: string
+        message:
+          type: string
+        release_notes_url:
+          type: string
+        schema_version:
+          type: integer
+        status:
+          type: string
+      type: object
+    service.UpdateIdentity:
+      properties:
+        beta:
+          type: boolean
+        channel:
+          type: string
+        commit:
+          type: string
+        tag:
+          type: string
+        version:
           type: string
       type: object
     service.WorkflowTagOption:
@@ -4022,6 +4163,33 @@ paths:
       summary: Inspect standalone DNS and TLS status
       tags:
         - ADMIN
+  /admin/config/doctor:
+    get:
+      description: 'Administrator-only, read-only report of the running deployment. It lists the build identity, whether each tracked operator environment setting is set (never its value), the disabled optional features with a hint naming the environment setting to change only when an operator action exists, and the deployment checks that affect an upgrade: the deployment mount, metrics ports that reuse a listener port and the artifact storage backup coverage. The report never changes the configuration and never contacts the network.'
+      operationId: AdminConfigDoctor
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/service.DoctorReport'
+                    type: object
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Read the upgrade and configuration doctor report
+      tags:
+        - ADMIN
   /admin/config/product_settings:
     get:
       operationId: AdminConfigProductSettings
@@ -4158,6 +4326,33 @@ paths:
       security:
         - token: []
       summary: List server interface addresses
+      tags:
+        - ADMIN
+  /admin/config/update_check:
+    post:
+      description: Administrator-only, explicit update check. It reads the published release manifest from its fixed location, compares it with the running version and commit and returns whether a newer release exists, its release notes link and the published advisories. An unreachable or unreadable manifest is reported as an unavailable check and the server stays on the running release. The request never changes the deployment.
+      operationId: AdminConfigUpdateCheck
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/service.UpdateCheckResult'
+                    type: object
+          description: OK
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Service Unavailable
+      security:
+        - token: []
+      summary: Check the published release manifest
       tags:
         - ADMIN
   /admin/custom_build/create:

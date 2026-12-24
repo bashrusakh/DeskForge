@@ -679,6 +679,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/config/doctor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the upgrade and configuration doctor report
+         * @description Administrator-only, read-only report of the running deployment. It lists the build identity, whether each tracked operator environment setting is set (never its value), the disabled optional features with a hint naming the environment setting to change only when an operator action exists, and the deployment checks that affect an upgrade: the deployment mount, metrics ports that reuse a listener port and the artifact storage backup coverage. The report never changes the configuration and never contacts the network.
+         */
+        get: operations["AdminConfigDoctor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/config/product_settings": {
         parameters: {
             query?: never;
@@ -781,6 +801,26 @@ export interface paths {
         get: operations["AdminConfigServerAddresses"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/config/update_check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the published release manifest
+         * @description Administrator-only, explicit update check. It reads the published release manifest from its fixed location, compares it with the running version and commit and returns whether a newer release exists, its release notes link and the published advisories. An unreachable or unreadable manifest is reported as an unavailable check and the server stays on the running release. The request never changes the deployment.
+         */
+        post: operations["AdminConfigUpdateCheck"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4617,6 +4657,53 @@ export interface components {
             wait_count?: number;
             wait_duration_ms?: number;
         };
+        "service.DoctorBuild": {
+            beta?: boolean;
+            commit?: string;
+            uptime?: string;
+            version?: string;
+        };
+        "service.DoctorCheck": {
+            detail?: string;
+            hint?: string;
+            id?: string;
+            severity?: string;
+            /**
+             * @description Source names where the effective value came from: deployment, env,
+             *     override or default. It is empty for a finding that does not describe
+             *     a single setting.
+             */
+            source?: string;
+            title?: string;
+        };
+        "service.DoctorEnvState": {
+            name?: string;
+            /**
+             * @description Purpose states what the setting is for, so the report explains itself
+             *     without an operator opening the environment template.
+             */
+            purpose?: string;
+            set?: boolean;
+        };
+        "service.DoctorReport": {
+            build?: components["schemas"]["service.DoctorBuild"];
+            deployment?: components["schemas"]["service.DoctorCheck"][];
+            environment?: components["schemas"]["service.DoctorEnvState"][];
+            features?: components["schemas"]["service.DoctorCheck"][];
+            generated_at?: string;
+            schema?: components["schemas"]["service.DoctorSchema"];
+            summary?: components["schemas"]["service.DoctorSummary"];
+        };
+        "service.DoctorSchema": {
+            current?: number;
+            current_known?: boolean;
+            expected?: number;
+        };
+        "service.DoctorSummary": {
+            errors?: number;
+            infos?: number;
+            warnings?: number;
+        };
         "service.LicenseRelayCaps": {
             free_bandwidth_mbps?: number;
             free_channels?: number;
@@ -4700,6 +4787,16 @@ export interface components {
             count?: number;
             scope?: string;
         };
+        "service.ReleaseManifestAdvisory": {
+            id?: string;
+            severity?: string;
+            summary?: string;
+            url?: string;
+        };
+        "service.ReleaseManifestMigration": {
+            summary?: string;
+            version?: number;
+        };
         "service.ServerMetrics": {
             available?: boolean;
             error?: string;
@@ -4717,6 +4814,25 @@ export interface components {
             new?: string;
             not_delivered?: boolean;
             old?: string;
+        };
+        "service.UpdateCheckResult": {
+            advisories?: components["schemas"]["service.ReleaseManifestAdvisory"][];
+            available?: boolean;
+            current?: components["schemas"]["service.UpdateIdentity"];
+            irreversible_migrations?: components["schemas"]["service.ReleaseManifestMigration"][];
+            latest?: components["schemas"]["service.UpdateIdentity"];
+            manifest_url?: string;
+            message?: string;
+            release_notes_url?: string;
+            schema_version?: number;
+            status?: string;
+        };
+        "service.UpdateIdentity": {
+            beta?: boolean;
+            channel?: string;
+            commit?: string;
+            tag?: string;
+            version?: string;
         };
         "service.WorkflowTagOption": {
             label?: string;
@@ -6207,6 +6323,37 @@ export interface operations {
             };
         };
     };
+    AdminConfigDoctor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.DoctorReport"];
+                    };
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminConfigProductSettings: {
         parameters: {
             query?: never;
@@ -6373,6 +6520,37 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminConfigUpdateCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.UpdateCheckResult"];
+                    };
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

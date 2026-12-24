@@ -363,6 +363,12 @@ func ConfigBind(rg *gin.RouterGroup) {
 	aR.GET("/all", rs.AllConfig)
 	aR.GET("/product_settings", middleware.NoCache(), rs.ProductSettings)
 	aR.GET("/connection_diagnostics", middleware.NoCache(), rs.ConnectionDiagnostics)
+	// The upgrade doctor is a read-only report of the running deployment.
+	aR.GET("/doctor", middleware.NoCache(), rs.Doctor)
+	// The update check is an explicit administrator action that reads the
+	// published release manifest: it is the only outbound request of the
+	// upgrade discovery surface, so it runs in the sensitive request class.
+	aR.POST("/update_check", middleware.NoCache(), middleware.RateLimit(utils.RateClassSensitive), rs.UpdateCheck)
 	aR.POST("/product_settings/save", middleware.NoCache(), rs.SaveProductSetting)
 	aR.POST("/product_settings/reset", middleware.NoCache(), rs.ResetProductSetting)
 	aR.POST("/product_settings/apply", middleware.NoCache(), rs.ApplyProductSettings)

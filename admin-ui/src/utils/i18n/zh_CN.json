@@ -4265,6 +4265,171 @@
   "BackupRestoreDocs": {
     "One": "部署指南：更新与备份"
   },
+  "ServerUpgrade": {
+    "One": "升级"
+  },
+  "UpgradeDiscovery": {
+    "One": "升级"
+  },
+  "UpgradeDiscoveryHelp": {
+    "One": "升级前查看当前构建、环境与已发布版本。本页面不会更改部署。"
+  },
+  "UpgradeBuildTitle": {
+    "One": "当前构建"
+  },
+  "UpgradeBuildHelp": {
+    "One": "提供此页面的进程的身份与数据库架构。"
+  },
+  "UpgradeVersion": {
+    "One": "版本"
+  },
+  "UpgradeChannelBeta": {
+    "One": "测试版"
+  },
+  "UpgradeChannelStable": {
+    "One": "稳定版"
+  },
+  "UpgradeCommit": {
+    "One": "提交"
+  },
+  "UpgradeUptime": {
+    "One": "运行时间"
+  },
+  "UpgradeGeneratedAt": {
+    "One": "报告生成时间"
+  },
+  "UpgradeSchemaExpected": {
+    "One": "此构建期望的架构版本"
+  },
+  "UpgradeSchemaCurrent": {
+    "One": "数据库中记录的架构版本"
+  },
+  "UpgradeSchemaUnknown": {
+    "One": "未知"
+  },
+  "UpgradeCheckTitle": {
+    "One": "检查更新"
+  },
+  "UpgradeCheckHelp": {
+    "One": "仅在您主动请求时读取一次已发布的版本清单。发现过程从不下载或安装更新。"
+  },
+  "UpgradeCheckAction": {
+    "One": "检查更新"
+  },
+  "UpgradeCheckIdle": {
+    "One": "本次会话尚未运行检查。"
+  },
+  "UpgradeCheckFailedTitle": {
+    "One": "检查更新失败"
+  },
+  "UpgradeCheckFailedFallback": {
+    "One": "无法完成检查更新。"
+  },
+  "UpgradeCheckPrevious": {
+    "One": "上次成功检查："
+  },
+  "UpgradeUpToDateTitle": {
+    "One": "您正在运行最新版本"
+  },
+  "UpgradeUpToDateDetail": {
+    "One": "已发布版本并不比此构建更新（{version}）。"
+  },
+  "UpgradeAvailableTitle": {
+    "One": "有新版本可用"
+  },
+  "UpgradeAvailableDetail": {
+    "One": "已发布版本 {version} 比此构建更新。"
+  },
+  "UpgradeCurrent": {
+    "One": "当前"
+  },
+  "UpgradeLatest": {
+    "One": "最新"
+  },
+  "UpgradeSchemaVersion": {
+    "One": "发布架构版本"
+  },
+  "UpgradeReleaseNotes": {
+    "One": "发行说明"
+  },
+  "UpgradeManifestUrl": {
+    "One": "版本清单"
+  },
+  "UpgradeAdvisories": {
+    "One": "公告"
+  },
+  "UpgradeAdvisoryLink": {
+    "One": "详情"
+  },
+  "UpgradeIrreversibleMigrations": {
+    "One": "不可逆迁移"
+  },
+  "UpgradeMigrationEntry": {
+    "One": "架构 {version}：{summary}"
+  },
+  "UpgradeIrreversibleHelp": {
+    "One": "这些迁移无法撤销。启动新镜像前请备份数据库。"
+  },
+  "UpgradeUnavailableTitle": {
+    "One": "检查更新不可用"
+  },
+  "UpgradeUnknownFallback": {
+    "One": "检查未返回可读状态。"
+  },
+  "UpgradeUnavailableFallback": {
+    "One": "无法读取已发布的版本清单。服务器将保持当前版本。"
+  },
+  "UpgradeEnvironmentTitle": {
+    "One": "环境"
+  },
+  "UpgradeEnvironmentHelp": {
+    "One": "各受跟踪的运维设置是否已设置。从不读取或显示具体值。"
+  },
+  "UpgradeEnvironmentName": {
+    "One": "设置"
+  },
+  "UpgradeEnvironmentPurpose": {
+    "One": "用途"
+  },
+  "UpgradeEnvironmentState": {
+    "One": "状态"
+  },
+  "UpgradeEnvironmentEmpty": {
+    "One": "报告未列出环境设置。"
+  },
+  "UpgradeEnvironmentSet": {
+    "One": "已设置"
+  },
+  "UpgradeEnvironmentNotSet": {
+    "One": "未设置"
+  },
+  "UpgradeFindingsTitle": {
+    "One": "发现项"
+  },
+  "UpgradeFindingsHelp": {
+    "One": "此部署对可选功能与升级路径的报告。"
+  },
+  "UpgradeSeverityError": {
+    "One": "错误"
+  },
+  "UpgradeSeverityWarning": {
+    "One": "警告"
+  },
+  "UpgradeSeverityInfo": {
+    "One": "信息"
+  },
+  "UpgradeNoFindings": {
+    "One": "没有发现项。"
+  },
+  "UpgradeFeaturesGroup": {
+    "One": "功能"
+  },
+  "UpgradeDeploymentGroup": {
+    "One": "部署"
+  },
+  "UpgradeEnglishDiagnostics": {
+    "One": "服务器提供的诊断文本（发现项标题、详情、提示、公告摘要和环境用途）以英文显示；界面标签随所选语言本地化。"
+  },
   "AddressBookDeviceDeleted": {
     "One": "已删除"
   }

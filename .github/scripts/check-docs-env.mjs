@@ -544,11 +544,12 @@ function readRepoFile(root, relative) {
   return readFileSync(join(root, relative), 'utf8');
 }
 
-function main(argv) {
-  const root = resolve(argv[2] ?? process.cwd());
+// collectRepoEnvSources reads every tracked source that declares an operator
+// environment setting. It is the single owner of that source set: the drift
+// check and the release manifest both read the same files this way.
+export function collectRepoEnvSources(root) {
   const tracked = listTracked(root);
-  const trackedMarkdown = listTracked(root, '*.md');
-  const input = {
+  return {
     configYamlText: readRepoFile(root, 'api/conf/config.yaml'),
     configGoText: readRepoFile(root, 'api/config/config.go'),
     goSources: tracked
@@ -567,6 +568,12 @@ function main(argv) {
     dockerfileText: readRepoFile(root, 'docker/Dockerfile'),
     installText: readRepoFile(root, 'install.sh'),
   };
+}
+
+function main(argv) {
+  const root = resolve(argv[2] ?? process.cwd());
+  const trackedMarkdown = listTracked(root, '*.md');
+  const input = collectRepoEnvSources(root);
   const envText = readRepoFile(root, '.env.example');
   const errors = [];
   for (const { key, lines } of duplicateEnvKeys(envText)) {
