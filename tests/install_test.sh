@@ -17,10 +17,54 @@ export REAL_DOCKER REAL_STAT REAL_MV
 cat >"$TMP/bin/curl" <<'EOF'
 #!/bin/sh
 [ "${DOWNLOAD_FAIL:-0}" = 0 ] || exit 1
-case "$2" in
-    */compose.yaml) [ "${COMPOSE_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/compose.yaml" "$4" ;;
-    */compose.standalone.yaml) [ "${COMPOSE_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/compose.standalone.yaml" "$4" ;;
-    */.env.example) [ "${ENV_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "${ENV_TEMPLATE:-$ROOT/.env.example}" "$4" ;;
+url=
+out=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o) out=$2; shift 2 ;;
+        --max-time) shift 2 ;;
+        -*) shift ;;
+        *) url=$1; shift ;;
+    esac
+done
+[ -n "$url" ] || exit 1
+case "$url" in
+    https://raw.githubusercontent.com/bashrusakh/DeskForge/main/compose.yaml)
+        [ "${COMPOSE_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/compose.yaml" "$out" ;;
+    https://raw.githubusercontent.com/bashrusakh/DeskForge/main/compose.standalone.yaml)
+        [ "${COMPOSE_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "$ROOT/compose.standalone.yaml" "$out" ;;
+    https://raw.githubusercontent.com/bashrusakh/DeskForge/main/.env.example)
+        [ "${ENV_DOWNLOAD_FAIL:-0}" = 0 ] || exit 1; cp "${ENV_TEMPLATE:-$ROOT/.env.example}" "$out" ;;
+    https://github.com/bashrusakh/DeskForge/releases/latest/download/release-manifest.meta)
+        [ -n "${LATEST_META:-}" ] || exit 1
+        [ "${LATEST_META_FAIL:-0}" = 0 ] || exit 1
+        cp "$LATEST_META" "$out" ;;
+    https://github.com/bashrusakh/DeskForge/releases/download/*/release-manifest.meta)
+        tag=${url#https://github.com/bashrusakh/DeskForge/releases/download/}
+        tag=${tag%/release-manifest.meta}
+        file=
+        if [ -n "${META_DIR:-}" ] && [ -f "$META_DIR/$tag.meta" ]; then
+            file="$META_DIR/$tag.meta"
+        elif [ -n "${TARGET_TAG:-}" ] && [ "$tag" = "$TARGET_TAG" ]; then
+            file=${TARGET_META:-}
+        elif [ -n "${PREV_TAG:-}" ] && [ "$tag" = "$PREV_TAG" ]; then
+            file=${PREV_META:-}
+        fi
+        [ -n "$file" ] && [ -f "$file" ] || exit 1
+        cp "$file" "$out" ;;
+    https://raw.githubusercontent.com/bashrusakh/DeskForge/*)
+        rest=${url#https://raw.githubusercontent.com/bashrusakh/DeskForge/}
+        [ -n "${UPGRADE_RAW_DIR:-}" ] && [ -f "$UPGRADE_RAW_DIR/$rest" ] || exit 1
+        cp "$UPGRADE_RAW_DIR/$rest" "$out" ;;
+    */api/version)
+        [ "${API_FAIL:-0}" = 0 ] || exit 1
+        printf '{"code":0,"message":"success","data":"%s"}\n' "${SERVED_VERSION:-${TARGET_TAG:-}}" ;;
+    */api/admin/config/admin)
+        [ "${CONFIG_API_FAIL:-0}" = 0 ] || exit 1
+        beta=false
+        [ "${SERVED_BETA:-false}" = true ] && beta=true
+        printf '{"code":0,"message":"success","data":{"beta":%s,"commit":"%s","title":"DeskForge","version":"%s"}}\n' \
+            "$beta" "${SERVED_COMMIT:-}" "${SERVED_VERSION:-${TARGET_TAG:-}}" ;;
     *) exit 1 ;;
 esac
 EOF
@@ -128,8 +172,97 @@ case "$*" in
     info) [ "${DAEMON_FAIL:-0}" = 0 ]; exit ;;
     'compose version') exit 0 ;;
     *' pull') [ "${PULL_FAIL:-0}" = 0 ]; exit ;;
-    *' up --no-build -d') [ "${UP_FAIL:-0}" = 0 ]; exit ;;
+    *' up --no-build -d')
+        [ "${UP_FAIL:-0}" = 0 ] || exit 1
+        : >"$UPGRADE_STATE"
+        exit 0 ;;
     *' config --quiet') [ "${CONFIG_FAIL:-0}" = 0 ] || exit 1 ;;
+    *' config --images')
+        printf '%s\n' "${LOCAL_IMAGE:-ghcr.io/bashrusakh/deskforge:latest}"
+        exit 0 ;;
+    *' ps -a -q rustdesk')
+        if [ -f "$UPGRADE_STATE" ]; then
+            printf '%s\n' "${NEW_CONTAINER_ID:-${CURRENT_CONTAINER_ID:-}}"
+        else
+            printf '%s\n' "${CURRENT_CONTAINER_ID:-}"
+        fi
+        exit 0 ;;
+    *' port rustdesk 21114')
+        [ "${PORT_MAP_FAIL:-0}" = 0 ] || exit 1
+        printf '%s\n' "${API_PORT_MAP:-0.0.0.0:21114}"
+        exit 0 ;;
+    *' port rustdesk 443')
+        [ "${PORT_MAP_FAIL:-0}" = 0 ] || exit 1
+        printf '%s\n' "${HTTPS_PORT_MAP:-0.0.0.0:443}"
+        exit 0 ;;
+    *'--entrypoint /app/apimain rustdesk backup --out -'*)
+        if [ "${BACKUP_FAIL:-0}" != 0 ]; then
+            printf 'docker stub: backup command failed\n' >&2
+            exit 1
+        fi
+        [ "${BACKUP_EMPTY:-0}" = 0 ] || exit 0
+        if [ "${BACKUP_JUNK:-0}" != 0 ]; then
+            printf 'not-a-zip'
+        else
+            printf 'PK\003\004fake-upgrade-backup\n'
+        fi
+        exit 0 ;;
+    pull\ *)
+        [ "${UPGRADE_PULL_FAIL:-0}" = 0 ] || exit 1
+        : >"$UPGRADE_PULLED"
+        printf 'Pulled %s\n' "$*"
+        exit 0 ;;
+    tag\ *)
+        printf 'Tagged %s\n' "$*"
+        exit 0 ;;
+    image\ inspect\ --format\ *RepoDigests*)
+        printf '%s\n' "${IMAGE_DIGESTS:-}"
+        exit 0 ;;
+    image\ inspect\ --format\ *'.Id'*)
+        if [ -f "$UPGRADE_PULLED" ]; then
+            printf '%s\n' "${TARGET_IMAGE_ID:-sha256:targetimage}"
+        else
+            [ "${IMAGE_MISSING:-0}" = 0 ] || exit 1
+            printf '%s\n' "${CURRENT_IMAGE_ID:-sha256:previousimage}"
+        fi
+        exit 0 ;;
+    inspect\ --format\ *'.State.Running'*)
+        if [ -f "$UPGRADE_STATE" ]; then
+            [ "${UP_FAIL:-0}" = 0 ] && printf 'true\n'
+        else
+            printf '%s\n' "${CURRENT_CONTAINER_RUNNING:-true}"
+        fi
+        exit 0 ;;
+    inspect\ --format\ *'.State.Status'*)
+        if [ -f "$UPGRADE_STATE" ]; then
+            printf '%s\n' "${NEW_CONTAINER_STATUS:-running}"
+        else
+            printf '%s\n' "${CURRENT_CONTAINER_STATUS:-running}"
+        fi
+        exit 0 ;;
+    inspect\ --format\ *State.Health*)
+        if [ -f "$UPGRADE_STATE" ]; then
+            printf '%s\n' "${NEW_CONTAINER_HEALTH:-healthy}"
+        else
+            printf '%s\n' "${CURRENT_CONTAINER_HEALTH:-healthy}"
+        fi
+        exit 0 ;;
+    inspect\ --format\ *'.Config.Image'*)
+        printf '%s\n' "${CONTAINER_IMAGE_REF:-${LOCAL_IMAGE:-ghcr.io/bashrusakh/deskforge:latest}}"
+        exit 0 ;;
+    inspect\ --format\ *'.Image'*)
+        if [ -f "$UPGRADE_STATE" ]; then
+            printf '%s\n' "${TARGET_IMAGE_ID:-sha256:targetimage}"
+        else
+            printf '%s\n' "${CONTAINER_IMAGE_ID:-sha256:previousimage}"
+        fi
+        exit 0 ;;
+    exec\ *'cat /app/resources/version'*)
+        if [ "${CURRENT_CONTAINER_RUNNING:-true}" = true ]; then
+            printf '%s\n' "${CURRENT_VERSION:-v1.2.2}"
+            exit 0
+        fi
+        exit 1 ;;
 esac
 if [ -n "$REAL_DOCKER" ]; then exec "$REAL_DOCKER" "$@"; fi
 case "$*" in
@@ -176,7 +309,14 @@ if [ "${MV_VANISH:-0}" = 1 ]; then
 fi
 exec "$REAL_MV" "$@"
 EOF
+cat >"$TMP/bin/sleep" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
 chmod +x "$TMP/bin/"*
+UPGRADE_STATE="$TMP/upgrade-up-state"
+UPGRADE_PULLED="$TMP/upgrade-pulled-state"
+export UPGRADE_STATE UPGRADE_PULLED
 PATH="$TMP/bin:$PATH"
 export PATH
 run() { dir=$1; shift; env DESKFORGE_INSTALL_DIR="$dir" "$@" sh "$ROOT/install.sh"; }
@@ -813,3 +953,375 @@ if DEPLOYMENT_LABELS="$labels" "$TMP/bin/docker" ps -a --unsupported >/dev/null 
 grep -Fq 'unsupported ps argument: --unsupported' "$TMP/stub-error"
 if "$TMP/bin/docker" ps -a --format '{{.Names}}' >/dev/null 2>&1; then exit 1; fi
 if [ -z "$REAL_DOCKER" ]; then echo 'NOTE: Compose parsing stubbed; real CLI unavailable'; fi
+
+# --- Explicit host upgrade ---------------------------------------------------
+# Fixtures and stubs for the upgrade flow. Each test resets the shared upgrade
+# state files so current/upgraded container identity and pulled image state do
+# not leak across cases.
+upgrade_reset_state() {
+    rm -f "$UPGRADE_STATE" "$UPGRADE_PULLED"
+    unset BACKUP_FAIL BACKUP_EMPTY BACKUP_JUNK UPGRADE_PULL_FAIL API_FAIL CONFIG_API_FAIL
+    unset IMAGE_MISSING UP_FAIL PULL_FAIL PORT_MAP_FAIL DOWNLOAD_FAIL
+    unset LATEST_META_FAIL COMPOSE_DOWNLOAD_FAIL ENV_DOWNLOAD_FAIL STAT_FAIL
+    unset MV_FAIL MV_NOOP MV_VANISH
+    unset CURRENT_VERSION SERVED_VERSION SERVED_COMMIT SERVED_BETA
+}
+upgrade_digest() { printf 'sha256:%s' "$(sha256sum "$1" | awk '{print $1}')"; }
+upgrade_write_meta() { # file tag version digest schema compose_file standalone_file
+    meta_file=$1; meta_tag=$2; meta_version=$3; meta_digest=$4; meta_schema=$5
+    meta_compose=$6; meta_standalone=$7
+    meta_csha=$(upgrade_digest "$meta_compose")
+    meta_ssha=$(upgrade_digest "$meta_standalone")
+    cat >"$meta_file" <<EOF
+# DeskForge release metadata fixture
+format=deskforge-release-metadata
+format_version=1
+manifest_version=1
+release.tag=$meta_tag
+release.version=$meta_version
+release.commit=0123456789abcdef0123456789abcdef01234567
+release.channel=stable
+release.release_notes_url=https://github.com/bashrusakh/DeskForge/releases/tag/$meta_tag
+release.manifest_url=https://github.com/bashrusakh/DeskForge/releases/download/$meta_tag/release-manifest.json
+image.repository=ghcr.io/bashrusakh/deskforge
+image.tag=$meta_version
+image.digest=$meta_digest
+database.schema_version=$meta_schema
+database.irreversible_migrations.count=1
+database.irreversible_migrations.1.version=309
+database.irreversible_migrations.1.summary=users.is_admin is dropped after users.role is populated
+compose.count=2
+compose.1.name=compose.yaml
+compose.1.sha256=$meta_csha
+compose.2.name=compose.standalone.yaml
+compose.2.sha256=$meta_ssha
+advisories.count=0
+EOF
+}
+upgrade_fixture() { # name
+    upgrade_reset_state
+    TARGET_TAG=v1.2.3
+    PREV_TAG=v1.2.2
+    CASE=$TMP/upgrade-$1
+    D=$CASE/deploy
+    FIX=$CASE/release
+    mkdir -p "$D" "$FIX/$TARGET_TAG"
+    cp "$ROOT/compose.yaml" "$D/compose.yaml"
+    cp "$ROOT/compose.yaml" "$FIX/$TARGET_TAG/compose.yaml"
+    cp "$ROOT/compose.standalone.yaml" "$FIX/$TARGET_TAG/compose.standalone.yaml"
+    cat >"$FIX/$TARGET_TAG/.env.example" <<'EOF'
+# New inactive option
+#NEW_OPTION=example
+EXISTING_ACTIVE=1
+#KEEP_COMMENT=old
+ANOTHER_NEW=2
+SECRET_NEW_KEY=target-example-value
+EOF
+    printf '%s\n' \
+        'RUSTDESK_API_JWT_KEY=keep-this' \
+        'SECRET_ENCRYPTION_KEY=keep-secret' \
+        'EXISTING_ACTIVE=local' \
+        '#KEEP_COMMENT=local' >"$D/.env"
+    chmod 600 "$D/.env"
+    chmod 640 "$D/compose.yaml"
+    export TARGET_TAG PREV_TAG
+    export UPGRADE_RAW_DIR="$FIX"
+    export CURRENT_CONTAINER_ID=cid-current CURRENT_VERSION=v1.2.2
+    export CURRENT_CONTAINER_RUNNING=true CURRENT_CONTAINER_STATUS=running CURRENT_CONTAINER_HEALTH=healthy
+    export LOCAL_IMAGE=ghcr.io/bashrusakh/deskforge:latest
+    export CURRENT_IMAGE_ID=sha256:previousimage TARGET_IMAGE_ID=sha256:targetimage
+    export CONTAINER_IMAGE_ID=sha256:previousimage
+    export CONTAINER_IMAGE_REF=ghcr.io/bashrusakh/deskforge:latest
+    export NEW_CONTAINER_ID=cid-new NEW_CONTAINER_STATUS=running NEW_CONTAINER_HEALTH=healthy
+    export SERVED_VERSION=v1.2.3 SERVED_COMMIT=0123456 SERVED_BETA=false
+    TARGET_DIGEST='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    export TARGET_DIGEST
+    TARGET_META=$CASE/target.meta
+    PREV_META=$CASE/prev.meta
+    LATEST_META=$CASE/latest.meta
+    upgrade_write_meta "$TARGET_META" v1.2.3 1.2.3 "$TARGET_DIGEST" 310 \
+        "$FIX/v1.2.3/compose.yaml" "$FIX/v1.2.3/compose.standalone.yaml"
+    cp "$TARGET_META" "$PREV_META"
+    sed -i 's/^release\.tag=v1\.2\.3$/release.tag=v1.2.2/; s/^release\.version=1\.2\.3$/release.version=1.2.2/; s/^release\.release_notes_url=.*/release.release_notes_url=https:\/\/github.com\/bashrusakh\/DeskForge\/releases\/tag\/v1.2.2/; s/^release\.manifest_url=.*/release.manifest_url=https:\/\/github.com\/bashrusakh\/DeskForge\/releases\/download\/v1.2.2\/release-manifest.json/; s/^image\.tag=1\.2\.3$/image.tag=1.2.2/' "$PREV_META"
+    cp "$TARGET_META" "$LATEST_META"
+    export TARGET_META PREV_META LATEST_META
+}
+upg_plan() { dir=$1; shift; env DESKFORGE_INSTALL_DIR="$dir" sh "$ROOT/install.sh" --upgrade "$@"; }
+upg_apply() { dir=$1; shift; env DESKFORGE_INSTALL_DIR="$dir" sh "$ROOT/install.sh" --upgrade --apply "$@"; }
+upg_no_mutation() {
+    if grep -Eq ' (pull|tag|up --no-build -d)|(^| )(pull|tag) |run --rm.*backup' "$TMP/log"; then
+        printf 'unexpected upgrade mutation:\n' >&2
+        grep -Eq ' (pull|tag|up --no-build -d)|(^| )(pull|tag) |run --rm.*backup' "$TMP/log" >&2
+        exit 1
+    fi
+}
+upg_no_pull_up() {
+    if grep -Eq ' (pull|tag|up --no-build -d)|(^| )(pull|tag) ' "$TMP/log"; then
+        printf 'unexpected image/deployment mutation:\n' >&2
+        grep -Eq ' (pull|tag|up --no-build -d)|(^| )(pull|tag) ' "$TMP/log" >&2
+        exit 1
+    fi
+}
+upg_has_log() {
+    grep -Fq -- "$1" "$TMP/log" || { printf 'missing docker log: %s\n' "$1" >&2; exit 1; }
+}
+
+# Read-only plan: target equals local template, env additions shown, no writes.
+upgrade_fixture plan-match
+: >"$TMP/log"
+before=$(snapshot "$D")
+upg_plan "$D" --version v1.2.3 >"$TMP/up-plan.out"
+grep -Fq 'DeskForge upgrade plan (read-only; nothing was changed)' "$TMP/up-plan.out"
+grep -Fq 'Tag:                 v1.2.3' "$TMP/up-plan.out"
+grep -Fq "Image digest:        $TARGET_DIGEST" "$TMP/up-plan.out"
+grep -Fq 'matches target tag template exactly (no Compose file change)' "$TMP/up-plan.out"
+grep -Fq 'Additions:           3 key(s)' "$TMP/up-plan.out"
+for key in NEW_OPTION ANOTHER_NEW SECRET_NEW_KEY; do
+    grep -Fq -- "- $key" "$TMP/up-plan.out"
+done
+if grep -Fq 'target-example-value' "$TMP/up-plan.out"; then exit 1; fi
+grep -Fq 'Expected schema:     310' "$TMP/up-plan.out"
+grep -Fq '309: users.is_admin is dropped' "$TMP/up-plan.out"
+grep -Fq 'Current schema:      unknown' "$TMP/up-plan.out"
+grep -Fq "Backup:              REQUIRED" "$TMP/up-plan.out"
+grep -Fq "Backup destination:  $D/data/backups/upgrade-v1.2.3-<UTC timestamp>/server-backup.zip" "$TMP/up-plan.out"
+grep -Fq 'Run again with --apply to perform this upgrade.' "$TMP/up-plan.out"
+[ "$before" = "$(snapshot "$D")" ]
+[ ! -e "$D/data/backups" ]
+upg_no_mutation
+upg_has_log 'config --images'
+if grep -Fq 'pull' "$TMP/log"; then exit 1; fi
+if grep -Fq ' up --no-build -d' "$TMP/log"; then exit 1; fi
+echo 'PASS upgrade plan is read-only and matches the target template'
+
+# Latest resolution uses the latest metadata URL then pins the resolved tag.
+upgrade_fixture latest-resolution
+: >"$TMP/log"
+upg_plan "$D" >"$TMP/up-latest.out"
+grep -Fq 'Tag:                 v1.2.3' "$TMP/up-latest.out"
+# The raw template URL must be tag-pinned, never main.
+if grep -Fq 'raw.githubusercontent.com/bashrusakh/DeskForge/main' "$TMP/up-latest.out"; then exit 1; fi
+echo 'PASS upgrade resolves the latest tag and pins template downloads'
+
+# Customized Compose with a changed upstream template: plan shows a unified
+# diff and apply refuses before any mutation.
+upgrade_fixture customized-changed
+printf '\n# operator customization\n' >>"$D/compose.yaml"
+# Previous release had a different template, so the target changed upstream.
+cp "$ROOT/compose.yaml" "$FIX/prev-compose.yaml"
+printf '\n# previous release template\n' >>"$FIX/prev-compose.yaml"
+upgrade_write_meta "$PREV_META" v1.2.2 1.2.2 "$TARGET_DIGEST" 310 \
+    "$FIX/prev-compose.yaml" "$FIX/v1.2.3/compose.standalone.yaml"
+before=$(snapshot "$D")
+upg_plan "$D" --version v1.2.3 >"$TMP/up-custom-plan.out"
+grep -Fq 'Decision:            customized or unknown' "$TMP/up-custom-plan.out"
+grep -Fq 'Unified diff vs target template' "$TMP/up-custom-plan.out"
+grep -Fq -- '-# operator customization' "$TMP/up-custom-plan.out"
+grep -Fq 'Refuse before making any change' "$TMP/up-custom-plan.out"
+[ "$before" = "$(snapshot "$D")" ]
+: >"$TMP/log"
+if upg_apply "$D" --version v1.2.3 >"$TMP/up-custom-apply.out" 2>"$TMP/up-custom-apply.err"; then exit 1; fi
+grep -Fq 'refusing to apply' "$TMP/up-custom-apply.err"
+grep -Fq -- '-# operator customization' "$TMP/up-custom-apply.err"
+grep -Fq 'no changes were made' "$TMP/up-custom-apply.err"
+[ "$before" = "$(snapshot "$D")" ]
+[ ! -e "$D/data/backups" ]
+upg_no_mutation
+echo 'PASS customized Compose with upstream template change shows diff and refuses apply'
+
+# Customized Compose when the upstream template is unchanged: plan allows and
+# apply keeps the operator's file untouched while upgrading the image/env.
+upgrade_fixture customized-unchanged
+printf '\n# operator customization\n' >>"$D/compose.yaml"
+custom_before=$(cat "$D/compose.yaml")
+before=$(snapshot "$D")
+: >"$TMP/log"
+upg_plan "$D" --version v1.2.3 >"$TMP/up-custom2-plan.out"
+grep -Fq 'customized or unknown' "$TMP/up-custom2-plan.out"
+grep -Fq -- '-# operator customization' "$TMP/up-custom2-plan.out"
+grep -Fq 'keep this file unchanged' "$TMP/up-custom2-plan.out"
+[ "$before" = "$(snapshot "$D")" ]
+upg_apply "$D" --version v1.2.3 >"$TMP/up-custom2-apply.out"
+[ "$(cat "$D/compose.yaml")" = "$custom_before" ]
+grep -Fq 'customized file kept unchanged' "$TMP/up-custom2-apply.out"
+grep -Fq 'DeskForge upgraded.' "$TMP/up-custom2-apply.out"
+grep -Fq '#SECRET_NEW_KEY=target-example-value' "$D/.env"
+grep -Fq '#NEW_OPTION=example' "$D/.env"
+[ "$(grep -c '^# New configuration options' "$D/.env")" -eq 1 ]
+upg_has_log 'pull ghcr.io/bashrusakh/deskforge@sha256:aaaa'
+upg_has_log 'tag sha256:targetimage ghcr.io/bashrusakh/deskforge:latest'
+upg_has_log 'up --no-build -d'
+echo 'PASS customized Compose is preserved when the upstream template is unchanged'
+
+# Previous release template -> apply replaces it, backs up first, appends only
+# inactive env comments, retags the exact digest, verifies and prints rollback.
+upgrade_fixture previous-replace
+cp "$ROOT/compose.yaml" "$FIX/prev-compose.yaml"
+printf '\n# previous release template\n' >>"$FIX/prev-compose.yaml"
+cp "$ROOT/compose.yaml" "$FIX/v1.2.3/compose.yaml"
+printf '\n# target release template\n' >>"$FIX/v1.2.3/compose.yaml"
+cp "$FIX/prev-compose.yaml" "$D/compose.yaml"
+chmod 640 "$D/compose.yaml"
+# Target metadata must match the modified target template; regenerate both.
+upgrade_write_meta "$TARGET_META" v1.2.3 1.2.3 "$TARGET_DIGEST" 310 \
+    "$FIX/v1.2.3/compose.yaml" "$FIX/v1.2.3/compose.standalone.yaml"
+cp "$TARGET_META" "$LATEST_META"
+upgrade_write_meta "$PREV_META" v1.2.2 1.2.2 "$TARGET_DIGEST" 310 \
+    "$FIX/prev-compose.yaml" "$FIX/v1.2.3/compose.standalone.yaml"
+: >"$TMP/log"
+upg_plan "$D" --version v1.2.3 >"$TMP/up-prev-plan.out"
+grep -Fq 'matches previous release template' "$TMP/up-prev-plan.out"
+grep -Fq '+# target release template' "$TMP/up-prev-plan.out"
+upg_apply "$D" --version v1.2.3 >"$TMP/up-prev-apply.out"
+cmp "$D/compose.yaml" "$FIX/v1.2.3/compose.yaml"
+[ "$(stat -c %a "$D/compose.yaml")" = 640 ]
+set -- "$D"/data/backups/upgrade-v1.2.3-*/server-backup.zip
+[ "$#" -eq 1 ] && [ -s "$1" ]
+backup_file=$1
+[ "$(stat -c %a "$backup_file")" = 600 ]
+rollback_dir=${backup_file%/server-backup.zip}
+[ -f "$rollback_dir/rollback.txt" ]
+[ "$(stat -c %a "$rollback_dir/rollback.txt")" = 600 ]
+cmp "$FIX/prev-compose.yaml" "$rollback_dir/files/compose.yaml"
+[ "$(stat -c %a "$rollback_dir/files/compose.yaml")" = 600 ]
+[ "$(stat -c %a "$rollback_dir/files/.env")" = 600 ]
+grep -Fq 'New inactive .env options added; backup:' "$TMP/up-prev-apply.out"
+grep -Fq '#NEW_OPTION=example' "$D/.env"
+grep -Fq '#ANOTHER_NEW=2' "$D/.env"
+grep -Fq '#SECRET_NEW_KEY=target-example-value' "$D/.env"
+grep -Fq 'EXISTING_ACTIVE=local' "$D/.env"
+[ "$(grep -c '^#NEW_OPTION=' "$D/.env")" -eq 1 ]
+grep -Fq 'Backup:                ' "$TMP/up-prev-apply.out"
+grep -Fq "$backup_file" "$TMP/up-prev-apply.out"
+grep -Fq 'Previous image:        ghcr.io/bashrusakh/deskforge:latest (ID sha256:previousimage)' "$TMP/up-prev-apply.out"
+grep -Fq 'Served version:        v1.2.3 (matches target)' "$TMP/up-prev-apply.out"
+grep -Fq 'Served commit:         0123456 (matches target)' "$TMP/up-prev-apply.out"
+grep -Fq 'Rollback instructions' "$TMP/up-prev-apply.out"
+upg_has_log 'run --rm --no-deps -T --pull never --entrypoint /app/apimain rustdesk backup --out -'
+upg_has_log 'pull ghcr.io/bashrusakh/deskforge@sha256:aaaa'
+upg_has_log 'tag sha256:targetimage ghcr.io/bashrusakh/deskforge:latest'
+# backup must precede compose replacement, pull and up
+awk '/run --rm.*backup --out -/{b=NR} /up --no-build -d/{u=NR} /^.*\|pull ghcr/{p=NR} END{exit !(b>0 && u>b && p>b)}' "$TMP/log"
+echo 'PASS apply replaces a previous template after backup and verifies target'
+
+# Backup failure fails closed before any change.
+upgrade_fixture backup-fail
+: >"$TMP/log"
+BACKUP_FAIL=1
+before=$(snapshot "$D")
+if BACKUP_FAIL=1 upg_apply "$D" --version v1.2.3 >"$TMP/backup-fail.out" 2>"$TMP/backup-fail.err"; then exit 1; fi
+unset BACKUP_FAIL
+grep -Fq 'pre-upgrade backup failed' "$TMP/backup-fail.err"
+grep -Fq 'no changes were made' "$TMP/backup-fail.err"
+[ "$before" = "$(snapshot "$D")" ]
+if ls "$D"/data/backups/upgrade-v1.2.3-* >/dev/null 2>&1; then exit 1; fi
+upg_no_pull_up
+upg_has_log 'backup --out -'
+echo 'PASS apply fails closed when the pre-upgrade backup cannot be produced'
+
+# Invalid/junk backup content also fails closed.
+upgrade_fixture backup-junk
+: >"$TMP/log"
+before=$(snapshot "$D")
+if BACKUP_EMPTY=1 upg_apply "$D" --version v1.2.3 >"$TMP/backup-empty.out" 2>"$TMP/backup-empty.err"; then exit 1; fi
+grep -Fq 'pre-upgrade backup archive is empty' "$TMP/backup-empty.err"
+[ "$before" = "$(snapshot "$D")" ]
+if BACKUP_JUNK=1 upg_apply "$D" --version v1.2.3 >"$TMP/backup-junk.out" 2>"$TMP/backup-junk.err"; then exit 1; fi
+grep -Fq 'not a complete ZIP archive' "$TMP/backup-junk.err"
+[ "$before" = "$(snapshot "$D")" ]
+upg_no_pull_up
+echo 'PASS apply rejects empty or invalid backups before changes'
+
+# --skip-backup is explicit and reported; rollback copies still exist.
+upgrade_fixture skip-backup
+: >"$TMP/log"
+upg_apply "$D" --version v1.2.3 --skip-backup >"$TMP/skip.out" 2>"$TMP/skip.err"
+grep -Fq 'WARNING: --skip-backup' "$TMP/skip.err"
+grep -Fq 'Backup:                NOT CREATED (--skip-backup override' "$TMP/skip.out"
+grep -Fq 'NOT CREATED (--skip-backup override)' "$TMP/skip.out"
+if grep -Fq 'backup --out -' "$TMP/log"; then exit 1; fi
+set -- "$D"/data/backups/upgrade-v1.2.3-*/files/.env
+[ "$#" -eq 1 ] && [ -f "$1" ]
+echo 'PASS explicit --skip-backup is reported and skips only the archive'
+
+# Image pinned to a different tag fails before any change; pinned target tag is
+# accepted and retagged to the pulled digest.
+upgrade_fixture image-pin
+sed -i 's#ghcr.io/bashrusakh/deskforge:latest#ghcr.io/bashrusakh/deskforge:1.2.2#' "$D/compose.yaml"
+LOCAL_IMAGE=ghcr.io/bashrusakh/deskforge:1.2.2
+CONTAINER_IMAGE_REF=ghcr.io/bashrusakh/deskforge:1.2.2
+export LOCAL_IMAGE CONTAINER_IMAGE_REF
+# Local compose now customized; keep upstream unchanged.
+before=$(snapshot "$D")
+: >"$TMP/log"
+upg_plan "$D" --version v1.2.3 >"$TMP/pin-plan.out"
+grep -Fq 'local Compose pins image tag 1.2.2' "$TMP/pin-plan.out"
+grep -Fq 'refuse' "$TMP/pin-plan.out"
+if upg_apply "$D" --version v1.2.3 >"$TMP/pin-apply.out" 2>"$TMP/pin-apply.err"; then exit 1; fi
+grep -Fq 'local Compose pins image tag 1.2.2' "$TMP/pin-apply.err"
+[ "$before" = "$(snapshot "$D")" ]
+[ ! -e "$D/data/backups" ]
+upg_no_mutation
+# Pinned to the target tag is compatible.
+sed -i 's#ghcr.io/bashrusakh/deskforge:1.2.2#ghcr.io/bashrusakh/deskforge:1.2.3#' "$D/compose.yaml"
+LOCAL_IMAGE=ghcr.io/bashrusakh/deskforge:1.2.3
+export LOCAL_IMAGE
+upg_apply "$D" --version v1.2.3 --skip-backup >"$TMP/pin-ok.out"
+grep -Fq 'DeskForge upgraded.' "$TMP/pin-ok.out"
+upg_has_log 'tag sha256:targetimage ghcr.io/bashrusakh/deskforge:1.2.3'
+echo 'PASS local pinned image tags are checked against the target'
+
+# Verification waits, fails clearly and never auto-rolls back.
+upgrade_fixture verification-fail
+: >"$TMP/log"
+if SERVED_VERSION=v9.9.9 upg_apply "$D" --version v1.2.3 --skip-backup >"$TMP/verify-fail.out" 2>"$TMP/verify-fail.err"; then exit 1; fi
+grep -Fq 'verification timed out' "$TMP/verify-fail.err"
+grep -Fq 'Rollback instructions' "$TMP/verify-fail.err"
+if grep -Eq ' down$| restore ' "$TMP/log"; then exit 1; fi
+[ "$(grep -c 'up --no-build -d$' "$TMP/log")" -eq 1 ]
+echo 'PASS failed verification reports rollback without auto-rollback'
+
+# Explicit --dry-run and invalid arguments/versions fail closed.
+upgrade_fixture invalid-args
+: >"$TMP/log"
+before=$(snapshot "$D")
+upg_plan "$D" --version v1.2.3 --dry-run >"$TMP/dry.out"
+grep -Fq 'DeskForge upgrade plan (read-only; nothing was changed)' "$TMP/dry.out"
+[ "$before" = "$(snapshot "$D")" ]
+for args in "--version v1.2" "--version 1.2.3" "--version v01.2.3" "--version latest" "--apply --dry-run" "--skip-backup"; do
+    if upg_plan "$D" $args >"$TMP/invalid.out" 2>&1; then
+        printf 'unexpected upgrade success: %s\n' "$args" >&2
+        exit 1
+    fi
+done
+if env DESKFORGE_INSTALL_DIR="$D" sh "$ROOT/install.sh" --version v1.2.3 >"$TMP/invalid.out" 2>&1; then exit 1; fi
+if env DESKFORGE_INSTALL_DIR="$D" sh "$ROOT/install.sh" --upgrade --domain desk.example.org >"$TMP/invalid.out" 2>&1; then exit 1; fi
+if env DESKFORGE_INSTALL_DIR="$D" sh "$ROOT/install.sh" --upgrade --apply --skip-backup --dry-run >"$TMP/invalid.out" 2>&1; then exit 1; fi
+[ "$before" = "$(snapshot "$D")" ]
+if env DESKFORGE_INSTALL_DIR="$TMP/upgrade-missing" sh "$ROOT/install.sh" --upgrade --version v1.2.3 >"$TMP/missing.out" 2>&1; then exit 1; fi
+grep -Fq 'existing deployment directory' "$TMP/missing.out"
+[ ! -e "$TMP/upgrade-missing" ]
+echo 'PASS invalid upgrade arguments and versions are refused'
+
+# Standalone template selection uses compose.standalone.yaml at the tag.
+upgrade_fixture standalone-plan
+cp "$ROOT/compose.standalone.yaml" "$D/compose.standalone.yaml"
+rm -f "$D/compose.yaml"
+printf 'DESKFORGE_DOMAIN=desk.example.org\n' >>"$D/.env"
+# The target manifest lists both baseline files; the standalone file matches.
+upg_plan "$D" --version v1.2.3 >"$TMP/standalone-plan.out"
+grep -Fq 'Target template:     compose.standalone.yaml at v1.2.3' "$TMP/standalone-plan.out"
+grep -Fq 'matches target tag template exactly' "$TMP/standalone-plan.out"
+echo 'PASS standalone deployment selects the standalone target template'
+
+# Invalid metadata format/version fails closed before any change.
+upgrade_fixture bad-meta
+printf 'format=wrong\nformat_version=99\n' >"$TMP/bad-meta"
+cp "$TMP/bad-meta" "$LATEST_META"
+cp "$TMP/bad-meta" "$TARGET_META"
+before=$(snapshot "$D")
+if env DESKFORGE_INSTALL_DIR="$D" LATEST_META="$TARGET_META" TARGET_META="$TARGET_META" \
+    UPGRADE_RAW_DIR="$FIX" sh "$ROOT/install.sh" --upgrade >"$TMP/bad-meta.out" 2>"$TMP/bad-meta.err"; then exit 1; fi
+grep -Fq 'invalid or uses an unsupported format' "$TMP/bad-meta.err"
+[ "$before" = "$(snapshot "$D")" ]
+echo 'PASS unsupported release metadata fails closed'
