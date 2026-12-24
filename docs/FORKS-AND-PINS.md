@@ -87,13 +87,12 @@ The mirror covers the shared library, not the complete external build dependency
 The server lockfile is the source of truth for this inventory. Count git-sourced
 packages with `grep -c 'source = "git+' server/Cargo.lock` from the repository
 root. License values come from the pinned manifests; unresolved provenance is
-identified explicitly. The server currently resolves three
+identified explicitly. The server currently resolves two
 git-sourced packages.
 
 | Package | Version | Source (from `server/Cargo.lock`) | License (pinned manifest) | Unique patch over upstream | Consumers in tree | Registry alternative verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `confy` | 0.4.0-2 | `git+https://github.com/rustdesk-org/confy?rev=83db9ec19a2f97e9718aef69e4fc5611bb382479#83db9ec19a2f97e9718aef69e4fc5611bb382479` | `MIT/X11 OR Apache-2.0` | [`store_path_perms` and temporary-file/rename persistence](https://github.com/rustdesk-org/confy/blob/83db9ec19a2f97e9718aef69e4fc5611bb382479/src/lib.rs); missing files return an I/O error | `libs/hbb_common/src/config.rs` (load/store and error handling) | Keep fork pending proof of equivalent persistence and missing-file behavior |
-| `default_net` | 0.1.0 | `git+https://github.com/rustdesk-org/default_net?rev=78f8f70cd85151a3a2c4a3230d80d5272703c02e#78f8f70cd85151a3a2c4a3230d80d5272703c02e` | Unresolved (see note below) | [Default-route MAC selection](https://github.com/rustdesk-org/default_net/tree/78f8f70cd85151a3a2c4a3230d80d5272703c02e); no matching upstream release established | `libs/hbb_common/src/fingerprint.rs` (MAC selection with fallback); called by `version_check_request()` | Separate registry projects are not drop-in replacements; investigate #513 |
 | `tokio-socks` | 0.5.2-3 | `git+https://github.com/rustdesk-org/tokio-socks?rev=bdb9aa3de5bac41602d0742b8ef6bbc6bfebd127#bdb9aa3de5bac41602d0742b8ef6bbc6bfebd127` | `MIT` | [SOCKS5 UDP and address conversions](https://github.com/rustdesk-org/tokio-socks/tree/bdb9aa3de5bac41602d0742b8ef6bbc6bfebd127/src), including `Socks5UdpFramed` and `From<TargetAddr> for SocketAddr` | `libs/hbb_common/src/{proxy,tcp,udp,socket_client,lib}.rs`; `server/src/rendezvous_server.rs` (direct UDP via `FramedSocket` and `addr.into()`) | Keep fork; registry 0.5.3 lacks the fork-specific UDP API and conversion |
 
 Notes:
@@ -101,7 +100,7 @@ Notes:
 - The relay uses the published TiKV `async-speed-limit` crate (0.4.2) with
   default features. The registry version and checksum are recorded in
   `server/Cargo.lock`.
-- The three shared Git dependencies are pinned by full `rev` in the tracked
+- The two shared Git dependencies are pinned by full `rev` in the tracked
   `hbb_common` manifest; both lockfiles record the same commits. Re-evaluate
   the pins when re-pinning the tracked copy, rather than following moving
   branches. The standalone client mirror is not changed by these pins.
@@ -120,10 +119,8 @@ Notes:
   0.4.0, and 0.6.0 reads the macOS identifier with `gethostuuid(3)` instead
   of `ioreg`, covered by an upstream equality regression test. #511 tracks
   registry migration and old-to-new encrypted-data compatibility.
-- `default_net` at the recorded commit has neither a manifest `license` field
-  nor a license file in its repository tree. Its license/provenance remains
-  unresolved (#513); do not infer a license from RustDesk or from similarly
-  named registry crates. See also [NOTICE](../NOTICE).
+- `default_net` was removed in #513; clarification of its upstream license
+  is tracked separately there. See also [NOTICE](../NOTICE).
 - The inventory counts lockfile packages, not runtime call sites. Confirm
   active dependencies for the relevant target and feature profile with
   `cargo tree --locked` before claiming removal or runtime necessity.

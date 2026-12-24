@@ -9,6 +9,8 @@ export interface FrameScheduler {
   cancel(handle: number): void;
 }
 
+export type FrameDiscardReason = 'superseded' | 'cancelled';
+
 export const animationFrameScheduler: FrameScheduler = {
   request: (callback) => requestAnimationFrame(callback),
   cancel: (handle) => cancelAnimationFrame(handle),
@@ -19,12 +21,12 @@ export class FrameCoalescer<T> {
   private handle: number | undefined;
   private readonly scheduler: FrameScheduler;
   private readonly deliver: (item: T) => void;
-  private readonly discard: (item: T) => void;
+  private readonly discard: (item: T, reason: FrameDiscardReason) => void;
 
   constructor(
     scheduler: FrameScheduler,
     deliver: (item: T) => void,
-    discard: (item: T) => void,
+    discard: (item: T, reason: FrameDiscardReason) => void,
   ) {
     this.scheduler = scheduler;
     this.deliver = deliver;
@@ -34,7 +36,7 @@ export class FrameCoalescer<T> {
   push(item: T): void {
     const superseded = this.pending;
     this.pending = { item };
-    if (superseded) this.discard(superseded.item);
+    if (superseded) this.discard(superseded.item, 'superseded');
     if (this.handle === undefined) {
       // A synchronous scheduler may run flush() before request() returns.
       let ran = false;
@@ -51,7 +53,7 @@ export class FrameCoalescer<T> {
     this.handle = undefined;
     const pending = this.pending;
     this.pending = undefined;
-    if (pending) this.discard(pending.item);
+    if (pending) this.discard(pending.item, 'cancelled');
   }
 
   private flush(): void {

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { acceptsDisplayFrame } from '../api/resources/web/js/src/display-protocol.ts';
+import * as message from '../api/resources/web/js/src/message.ts';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
@@ -451,12 +452,22 @@ function loadConnection() {
   const pending = [];
   const advertisements = [];
   const pipelines = [];
+  const inputs = [];
+  const presentedAt = [];
+  const buffered = [];
+  let now = 1000;
   class FakePipeline {
     constructor(callbacks) { this.callbacks = callbacks; pipelines.push(this); }
     start(configs) { this.configs = configs; }
     setConfigs(configs) { this.configs = configs; }
     selectCodec(codec) { this.selected = codec; }
     close() { this.closed = true; }
+  }
+  class FakeQualityMonitor {
+    resetPresentation() {}
+    input(at, discrete) { inputs.push([at, discrete]); }
+    framePresented(at) { presentedAt.push(at); }
+    sendBuffered(bytes) { buffered.push(bytes); }
   }
   const formatTransportRoute = route => {
     if (route.transport === 'direct') return `direct (local ${route.local}, remote ${route.remote})`;
@@ -469,12 +480,16 @@ function loadConnection() {
     buildSupportedDecoding: mod.buildSupportedDecoding,
     probeDecoding: display => new Promise(resolve => pending.push({ display, resolve })),
     WebCodecsPipeline: FakePipeline,
-    QualityMonitor: class {},
+    QualityMonitor: FakeQualityMonitor,
     loadVp9: callback => callback({ close() {} }),
     toDecodePath: path => path,
     setPeer() {},
     failureText: error => String(error?.message || error),
     console: { info() {}, log() {}, warn() {} },
+    performance: { now: () => now },
+    message,
+    mapKey: name => ({ key: name }),
+    isDesktop: () => true,
     // The Connection class body reads these route helpers when a transport is
     // selected. This harness never drives a real transport, but keep the same
     // shape it would see.
@@ -494,7 +509,8 @@ function loadConnection() {
     pending[index].resolve({ configs, preference });
     await Promise.resolve();
   };
-  return { conn, pending, advertisements, pipelines, resolve, resets: () => resets };
+  return { conn, pending, advertisements, pipelines, resolve, resets: () => resets,
+    inputs, presentedAt, buffered, setNow: value => { now = value; } };
 }
 
 test('connection rejects stale probes, retains fatal failures across displays and avoids redundant negotiation', async () => {
@@ -643,12 +659,49 @@ test('native transfer keeps only the latest pending decoded frame until consumed
   for (const f of [a, b, c]) w.instances[0].callbacks.output(f);
   assert.equal(w.posted.length, 1);
   assert.equal(w.posted[0].frame, a);
+  assert.equal(w.posted[0].coalesced, 0);
   assert.equal(b.closed, true);
   assert.equal(c.closed, false);
   w.send({t: 'consumed'});
   assert.equal(w.posted.length, 2);
   assert.equal(w.posted[1].frame, c);
   assert.equal(w.posted[1].decoded, 2);
+  assert.equal(w.posted[1].coalesced, 1);
+});
+
+test('worker counts only pending-result replacements as coalescing, not select or teardown drops', () => {
+  const w = loadWorker(true);
+  w.frame('vp9', true, 0);
+  const a = fakeFrame(), b = fakeFrame(), c = fakeFrame();
+  for (const f of [a, b, c]) w.instances[0].callbacks.output(f);
+  assert.equal(w.posted[0].coalesced, 0);
+  assert.equal(b.closed, true);
+  w.send({t: 'consumed'});
+  assert.equal(w.posted[1].frame, c);
+  assert.equal(w.posted[1].coalesced, 1);
+
+  const selectedDrop = fakeFrame();
+  w.instances[0].callbacks.output(selectedDrop); // awaiting consumed -> pending
+  assert.equal(selectedDrop.closed, false);
+  w.select(null);
+  assert.equal(selectedDrop.closed, true);
+  w.send({t: 'consumed'});
+  w.frame('vp9', true, 1);
+  const afterSelect = fakeFrame();
+  w.instances.at(-1).callbacks.output(afterSelect);
+  assert.equal(w.posted.at(-1).frame, afterSelect);
+  assert.equal(w.posted.at(-1).coalesced, 1);
+
+  const teardownDrop = fakeFrame();
+  w.instances.at(-1).callbacks.output(teardownDrop); // awaiting consumed -> pending
+  w.send({t: 'init', codecs: {...CODECS, vp9: {...CODECS.vp9, codedWidth: 3840}}});
+  assert.equal(teardownDrop.closed, true);
+  w.send({t: 'consumed'});
+  w.frame('vp9', true, 2);
+  const afterTeardown = fakeFrame();
+  w.instances.at(-1).callbacks.output(afterTeardown);
+  assert.equal(w.posted.at(-1).frame, afterTeardown);
+  assert.equal(w.posted.at(-1).coalesced, 1);
 });
 
 test('unsupported native transfer falls back to bounded I420 extraction', async () => {
@@ -869,6 +922,38 @@ function fakeAnimationFrames() {
   };
 }
 
+function fakePipelineWorker(onPost) {
+  const priorWorker = globalThis.Worker;
+  let worker;
+  class FakeWorker {
+    constructor() {
+      worker = this;
+      this.sent = [];
+      this.transfers = [];
+    }
+    postMessage(message, transfer = []) {
+      this.sent.push(message);
+      this.transfers.push(transfer);
+      onPost?.(message, transfer);
+    }
+    terminate() { this.terminated = true; }
+  }
+  globalThis.Worker = FakeWorker;
+  return {
+    worker: () => worker,
+    restore() {
+      if (priorWorker === undefined) delete globalThis.Worker;
+      else globalThis.Worker = priorWorker;
+    },
+  };
+}
+
+function trackSlices(data, onSlice) {
+  const slice = data.slice.bind(data);
+  data.slice = (...args) => { onSlice(); return slice(...args); };
+  return data;
+}
+
 test('results present at most once per animation frame and every result is answered', () => {
   const priorWorker = globalThis.Worker;
   let worker;
@@ -881,12 +966,14 @@ test('results present at most once per animation frame and every result is answe
   const raf = fakeAnimationFrames();
   try {
     const presented = [], converted = [], keys = [];
+    let presentedCallbacks = 0;
     let drawFails = false;
     const pipeline = new mod.WebCodecsPipeline({
       onNativeFrame: frame => { presented.push(frame); return !drawFails; },
       onYuvFrame: frame => converted.push(frame),
       onDecoded: () => {},
       onNeedKey: () => keys.push(1),
+      onFramePresented: () => { presentedCallbacks++; },
       onError: () => assert.fail('unexpected error'),
     });
     const consumed = () => worker.sent.filter(m => m.t === 'consumed');
@@ -979,6 +1066,8 @@ test('results present at most once per animation frame and every result is answe
     const late = fakeFrame();
     worker.onmessage({ data: { t: 'native', codec: 'av1', revision: 1, generation: 2, decoded: 1, frame: late } });
     assert.equal(late.closed, true);
+    // Only the three results actually handed to the sink reported a presentation.
+    assert.equal(presentedCallbacks, 3);
   } finally {
     if (priorWorker === undefined) delete globalThis.Worker;
     else globalThis.Worker = priorWorker;
@@ -1058,16 +1147,117 @@ test('pipeline presents worker-rasterized bitmaps and settles each result once',
   }
 });
 
-function loadCanvasSink(withWebGL = false) {
+test('pipeline reports worker coalescing, animation-frame wait, path and main-thread coalescing', () => {
+  const priorWorker = globalThis.Worker;
+  let worker;
+  class FakeWorker {
+    constructor() { worker = this; this.sent = []; }
+    postMessage(m) { this.sent.push(m); }
+    terminate() { this.terminated = true; }
+  }
+  globalThis.Worker = FakeWorker;
+  const raf = fakeAnimationFrames();
+  try {
+    let now = 100;
+    const telemetry = [], waits = [], paths = [], coalesced = [], presented = [], presentedAt = [];
+    const frame = tag => ({ tag, closed: false, close() { this.closed = true; } });
+    const pipeline = new mod.WebCodecsPipeline({
+      onNativeFrame: value => { presented.push(value); return true; },
+      onYuvFrame: value => { presented.push(value); },
+      onDecoded: () => {},
+      onNeedKey: () => {},
+      onError: () => assert.fail('unexpected error'),
+      onDecodeTelemetry: (queueSize, dropped, workerCoalesced) =>
+        telemetry.push([queueSize, dropped, workerCoalesced]),
+      onMainCoalesced: count => coalesced.push(count),
+      onPresentationWait: ms => waits.push(ms),
+      onPresentationPath: path => paths.push(path),
+      onFramePresented: at => presentedAt.push(at),
+      now: () => now,
+    });
+    pipeline.start(CODECS);
+    pipeline.pushFrames('vp9', [{ data: new Uint8Array(2), key: true }]);
+    const send = (type, extra = {}) => worker.onmessage({ data: {
+      t: type, codec: 'vp9', revision: 1, generation: 1, decoded: 1, queueSize: 2, ...extra,
+    } });
+
+    const first = frame('first');
+    now = 100;
+    send('native', { frame: first, coalesced: 2 });
+    assert.deepEqual(telemetry, [[2, undefined, 2]]);
+    assert.equal(first.closed, false);
+    now = 116;
+    raf.flush();
+    assert.deepEqual(presented.map(item => item.tag), ['first']);
+    assert.deepEqual(waits, [16]);
+    assert.deepEqual(paths, ['webcodecs:native']);
+    assert.equal(first.closed, true);
+    assert.equal(worker.sent.filter(m => m.t === 'consumed').length, 1);
+
+    const old = frame('old'), newest = frame('newest');
+    now = 200;
+    send('raster', { frame: old, coalesced: 5 });
+    now = 205;
+    send('bitmap', { frame: newest, coalesced: 5 });
+    assert.equal(old.closed, true);
+    assert.deepEqual(coalesced, [1]);
+    assert.deepEqual(telemetry.slice(0, 3), [[2, undefined, 2], [2, undefined, 3], [2, undefined, 0]]);
+    assert.equal(worker.sent.filter(m => m.t === 'consumed').length, 2);
+    now = 218;
+    raf.flush();
+    assert.deepEqual(presented.map(item => item.tag), ['first', 'newest']);
+    assert.deepEqual(paths, ['webcodecs:native', 'webcodecs:bitmap']);
+    assert.deepEqual(waits, [16, 13]);
+    assert.equal(newest.closed, true);
+    assert.equal(worker.sent.filter(m => m.t === 'consumed').length, 3);
+
+    now = 300;
+    send('yuv', {
+      coalesced: 5,
+      y: new Uint8Array(8), u: new Uint8Array(2), v: new Uint8Array(2),
+      yStride: 4, uStride: 2, vStride: 2, width: 4, height: 2,
+      chromaWidth: 2, chromaHeight: 1, displayWidth: 4, displayHeight: 2,
+    });
+    now = 305;
+    raf.flush();
+    assert.deepEqual(paths, ['webcodecs:native', 'webcodecs:bitmap', 'webcodecs:yuv']);
+    assert.deepEqual(waits, [16, 13, 5]);
+    assert.equal(presented.length, 3);
+    assert.equal(worker.sent.filter(m => m.t === 'consumed').length, 4);
+
+    const cancelled = frame('cancelled');
+    send('native', { frame: cancelled, coalesced: 5 });
+    pipeline.selectCodec(null);
+    assert.equal(cancelled.closed, true);
+    assert.deepEqual(coalesced, [1]);
+    assert.equal(waits.length, 3);
+    assert.equal(presented.length, 3);
+    // Only the results presented on an animation frame reported their time.
+    assert.deepEqual(presentedAt, [116, 218, 305]);
+    assert.equal(worker.sent.filter(m => m.t === 'consumed').length, 5);
+  } finally {
+    if (priorWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = priorWorker;
+    raf.restore();
+  }
+});
+
+function loadCanvasSink(withWebGL = false, options = {}) {
   const source = readFileSync(new URL('../api/resources/web/js/src/frame-sink.ts', import.meta.url), 'utf8');
   const body = source.slice(source.indexOf('export interface YuvFormat')).replace(/export /g, '');
   const workers = [], drawn = [], sizes = [], surfaces = [], yuvDraws = [], created = [];
   let glLost = false, glReleased = false;
+  const now = options.now ?? (() => Date.now());
+  const draw = args => {
+    options.onDraw?.(args);
+    if (options.failDraw?.(args)) throw new Error('draw failed');
+    drawn.push(args);
+  };
   const gl = {
     isContextLost: () => glLost,
     getExtension: () => ({ loseContext: () => { glReleased = true; } }),
   };
-  const legacyCanvas = { getContext: () => gl };
+  const legacyCanvas = { width: 0, height: 0, getContext: () => gl };
   class FakeWorker {
     constructor() { workers.push(this); this.sent = []; }
     postMessage(frame) { this.sent.push(frame); }
@@ -1081,8 +1271,8 @@ function loadCanvasSink(withWebGL = false) {
   const canvas = {
     width: 0, height: 0,
     getContext: () => ({
-      drawImage: (...args) => drawn.push(args),
-      putImageData: (...args) => drawn.push(args),
+      drawImage: (...args) => draw(args),
+      putImageData: (...args) => draw(args),
     }),
   };
   const ctx = {
@@ -1092,7 +1282,12 @@ function loadCanvasSink(withWebGL = false) {
       WebGLFrameSink: { isAvailable: () => true, contextForCanvas: () => gl },
       attach: canvas => {
         assert.equal(canvas, legacyCanvas);
-        return { drawFrame: frame => yuvDraws.push(frame) };
+        return { drawFrame: frame => {
+          options.onYuvDraw?.(frame);
+          yuvDraws.push(frame);
+          canvas.width = frame.format.displayWidth;
+          canvas.height = frame.format.displayHeight;
+        } };
       },
     } : undefined,
     webAssetUrl: value => new URL(value, 'https://desk.example/'),
@@ -1106,9 +1301,9 @@ function loadCanvasSink(withWebGL = false) {
   const sink = new Sink(({ width, height, surface }) => {
     sizes.push([width, height]);
     surfaces.push(surface);
-  });
+  }, now);
   sink.attach(canvas, legacyCanvas);
-  return { sink, canvas, workers, drawn, sizes, surfaces, yuvDraws, created,
+  return { sink, canvas, legacyCanvas, workers, drawn, sizes, surfaces, yuvDraws, created,
     loseGL: () => { glLost = true; }, glReleased: () => glReleased };
 
 }
@@ -1124,6 +1319,65 @@ function yuv(value, width = 4, height = 2, crop = {}) {
     },
   };
 }
+
+test('canvas sink samples draw timing, latest surface and backing dimensions per interval', () => {
+  let now = 0;
+  let duration = 2;
+  const { sink, workers } = loadCanvasSink(false, {
+    now: () => now,
+    onDraw: () => { now += duration; },
+  });
+  const empty = {
+    drawAvgMs: null, drawMaxMs: null, presentationSurface: null, canvasWidth: null, canvasHeight: null,
+  };
+  const bitmap = (width, height) => ({ width, height, closed: 0, close() { this.closed++; } });
+  assert.deepEqual({...sink.takePresentationMetrics()}, empty);
+
+  duration = 2;
+  assert.equal(sink.drawNativeFrame({ displayWidth: 10, displayHeight: 6 }), true);
+  assert.deepEqual({...sink.takePresentationMetrics()}, {
+    drawAvgMs: 2, drawMaxMs: 2, presentationSurface: '2d', canvasWidth: 10, canvasHeight: 6,
+  });
+  assert.deepEqual({...sink.takePresentationMetrics()}, empty);
+
+  duration = 3;
+  sink.draw(yuv(1));
+  workers[0].replyBitmap(bitmap(4, 2));
+  duration = 2;
+  assert.equal(sink.drawNativeFrame({ displayWidth: 10, displayHeight: 6 }), true);
+  assert.equal(workers[0].terminated, true);
+  assert.deepEqual({...sink.takePresentationMetrics()}, {
+    drawAvgMs: 2.5, drawMaxMs: 3, presentationSurface: '2d', canvasWidth: 10, canvasHeight: 6,
+  });
+
+  assert.equal(sink.drawNativeFrame({ displayWidth: 4, displayHeight: 2 }), true);
+  sink.reset();
+  assert.deepEqual({...sink.takePresentationMetrics()}, empty);
+});
+
+test('canvas sink excludes failed draws and reports WebGL backing dimensions', () => {
+  let now = 0;
+  const failed = loadCanvasSink(false, {
+    now: () => now,
+    onDraw: () => { now += 5; },
+    failDraw: () => true,
+  });
+  assert.equal(failed.sink.drawNativeFrame({ displayWidth: 4, displayHeight: 2 }), false);
+  assert.deepEqual({...failed.sink.takePresentationMetrics()}, {
+    drawAvgMs: null, drawMaxMs: null, presentationSurface: null, canvasWidth: null, canvasHeight: null,
+  });
+
+  const webgl = loadCanvasSink(true, {
+    now: () => now,
+    onYuvDraw: () => { now += 7; },
+  });
+  webgl.sink.draw(yuv(1));
+  assert.equal(webgl.legacyCanvas.width, 4);
+  assert.equal(webgl.legacyCanvas.height, 2);
+  assert.deepEqual({...webgl.sink.takePresentationMetrics()}, {
+    drawAvgMs: 7, drawMaxMs: 7, presentationSurface: 'webgl', canvasWidth: 4, canvasHeight: 2,
+  });
+});
 
 test('canvas sink bounds WASM conversion, owns queued planes and uses result dimensions', () => {
   const { sink, canvas, workers, drawn, sizes } = loadCanvasSink();
@@ -1352,7 +1606,7 @@ function loadAckConnection() {
   const events = [];
   conn.sendVideoReceived = () => { acks.push('ack'); events.push('ack'); };
   conn._requestRefresh = () => refreshes.push('refresh');
-  conn._quality = { video() {}, decoded() { decoded.push('decoded'); } };
+  conn._quality = { video() {}, decoded() { decoded.push('decoded'); }, resetPresentation() {} };
   return { conn, acks, refreshes, decoded, events };
 }
 
@@ -1543,4 +1797,337 @@ test('connection forwards decode telemetry to the quality monitor for the curren
   conn._decoderGeneration = 1;
   callbacks.onDecodeTelemetry(99, 5);
   assert.deepEqual(calls, [['queue', 31], ['dropped', 2], ['queue', 0], ['dropped', 1]]);
+});
+
+test('connection forwards presentation attribution and samples sink metrics on TestDelay', async () => {
+  const { conn, pipelines } = loadConnection();
+  const calls = [];
+  conn._quality = {
+    video() {}, decoded() {}, decodeQueueSize() {}, dropped() {},
+    workerCoalesced(count) { calls.push(['worker', count]); },
+    mainCoalesced(count) { calls.push(['main', count]); },
+    rafWait(ms) { calls.push(['raf', ms]); },
+    presentationPath(path) { calls.push(['path', path]); },
+    sendBuffered(bytes) { calls.push(['buffered', bytes]); },
+    resetPresentation() { calls.push(['reset']); },
+    sample(now, delay, target, presented, presentation) {
+      calls.push(['sample', delay, target, presented, presentation]);
+      return { codec: 'vp9' };
+    },
+  };
+  conn._installWebCodecs(0, { vp9: CODECS.vp9 });
+  const callbacks = pipelines[0].callbacks;
+  callbacks.onDecodeTelemetry(undefined, undefined, 2);
+  callbacks.onMainCoalesced(1);
+  callbacks.onPresentationWait(12.5);
+  callbacks.onPresentationPath('webcodecs:raster');
+  conn._decoderGeneration = 1;
+  callbacks.onDecodeTelemetry(undefined, undefined, 9);
+  callbacks.onMainCoalesced(3);
+  callbacks.onPresentationWait(99);
+  callbacks.onPresentationPath('webcodecs:yuv');
+  assert.deepEqual(calls, [
+    ['worker', 2], ['main', 1], ['raf', 12.5], ['path', 'webcodecs:raster'],
+  ]);
+
+  conn._decoderGeneration = 0;
+  const emitted = [];
+  const metrics = {
+    drawAvgMs: 1.5, drawMaxMs: 3, presentationSurface: '2d', canvasWidth: 1280, canvasHeight: 720,
+  };
+  conn.context.sink.emit = event => emitted.push(event);
+  conn.context.sink.takePresentedFrames = () => 7;
+  conn.context.sink.takePresentationMetrics = () => metrics;
+  const ws = {
+    sent: [], closed: false,
+    async next() {
+      if (ws.sent.length === 0) {
+        return { test_delay: { from_client: false, last_delay: 20, target_bitrate: 5000 } };
+      }
+      throw new Error('done');
+    },
+    sendMessage(msg) { ws.sent.push(msg); }, close() {},
+    bufferedAmount() { return 4096; },
+  };
+  conn._ws = ws;
+  await conn.msgLoop(ws, conn._attempt).catch(() => {});
+  assert.equal(emitted.length, 1);
+  assert.equal(emitted[0].name, 'quality_status');
+  assert.deepEqual(emitted[0].payload, { codec: 'vp9' });
+  assert.deepEqual(calls.at(-2), ['buffered', 4096]);
+  assert.deepEqual(calls.at(-1), ['sample', 20, 5000, 7, metrics]);
+  conn.close();
+});
+
+test('connection forwards presented frames to the quality monitor for the current generation only', () => {
+  const { conn, pipelines, presentedAt } = loadConnection();
+  conn._installWebCodecs(0, { vp9: CODECS.vp9 });
+  const callbacks = pipelines[0].callbacks;
+  callbacks.onFramePresented(1234);
+  assert.deepEqual(presentedAt, [1234]);
+  conn._decoderGeneration = 1;
+  callbacks.onFramePresented(2345);
+  assert.deepEqual(presentedAt, [1234]);
+});
+
+test('connection timestamps only sent discrete input for latency attribution', () => {
+  const { conn, inputs, buffered, setNow } = loadConnection();
+  // No transport: nothing is sent and nothing is attributed.
+  conn.inputKey('A', true, false, false, false, false, false);
+  conn.inputString('x');
+  conn.inputMouse(0, 1, 2);
+  assert.deepEqual(inputs, []);
+  assert.deepEqual(buffered, []);
+  const sent = [];
+  let queued = 0;
+  conn._ws = {
+    sendMessage: msg => sent.push(msg),
+    bufferedAmount: () => queued,
+    next: async () => { throw new Error('done'); },
+    close() {},
+  };
+  setNow(111); queued = 10;
+  conn.inputKey('A', true, false, false, false, false, false);
+  setNow(222); queued = 20;
+  conn.inputString('x');
+  setNow(333); queued = 30;
+  conn.inputMouse(0, 1, 2); // plain move: sent, but not discrete
+  setNow(444); queued = 40;
+  conn.inputMouse(1, 1, 2); // button
+  setNow(555); queued = 50;
+  conn.inputMouse(1 | (1 << 3), 1, 2); // wheel
+  assert.equal(sent.length, 5);
+  assert.deepEqual(inputs, [[111, true], [222, true], [333, false], [444, true], [555, true]]);
+  // The outbound queue is read after each send.
+  assert.deepEqual(buffered, [10, 20, 30, 40, 50]);
+});
+
+test('worker decodes shared-buffer batch descriptors in exact frame order', () => {
+  const w = loadWorker();
+  const bytes = Uint8Array.from({ length: 20 }, (_, i) => i + 1);
+  const buffer = bytes.buffer;
+  w.select('vp9');
+  w.send({ t: 'batch', codec: 'vp9', buffer, frames: [
+    { offset: 4, length: 3, key: true, pts: 10 },
+    { offset: 12, length: 5, key: false, pts: 20 },
+    { offset: 2, length: 2, key: false, pts: 30 },
+  ] });
+  assert.equal(w.chunks.length, 3);
+  assert.deepEqual(w.chunks.map((c) => c.type), ['key', 'delta', 'delta']);
+  assert.deepEqual(w.chunks.map((c) => c.timestamp), [10000, 20000, 30000]);
+  assert.deepEqual(w.chunks.map((c) => c.data.byteOffset), [4, 12, 2]);
+  assert.deepEqual(w.chunks.map((c) => c.data.byteLength), [3, 5, 2]);
+  assert.deepEqual(w.chunks.map((c) => Array.from(c.data)), [
+    Array.from(bytes.subarray(4, 7)),
+    Array.from(bytes.subarray(12, 17)),
+    Array.from(bytes.subarray(2, 4)),
+  ]);
+});
+
+test('worker applies awaiting-key and queue-cap policy per frame in a batch', () => {
+  const w = loadWorker();
+  const buffer = new ArrayBuffer(8);
+  new Uint8Array(buffer).set([1, 2, 3, 4, 5, 6, 7, 8]);
+  w.select('vp9');
+  w.send({ t: 'batch', codec: 'vp9', buffer, frames: [
+    { offset: 0, length: 1, key: false, pts: 1 },
+    { offset: 1, length: 1, key: true, pts: 2 },
+    { offset: 2, length: 1, key: false, pts: 3 },
+  ] });
+  assert.deepEqual(w.chunks.map((c) => c.type), ['key', 'delta']);
+  assert.deepEqual(w.chunks.map((c) => c.timestamp), [2000, 3000]);
+  assert.deepEqual(w.chunks.map((c) => Array.from(c.data)), [[2], [3]]);
+  assert.equal(w.posted.length, 1);
+  assert.equal(w.posted[0].t, 'need-key');
+  assert.equal(w.posted[0].codec, 'vp9');
+  assert.equal(w.posted[0].queueSize, 0);
+  assert.equal(w.posted[0].dropped, 1);
+
+  w.instances[0].decodeQueueSize = 31;
+  w.send({ t: 'batch', codec: 'vp9', buffer, frames: [
+    { offset: 3, length: 1, key: false, pts: 4 },
+    { offset: 4, length: 1, key: true, pts: 5 },
+  ] });
+  assert.deepEqual(w.chunks.map((c) => c.type), ['key', 'delta', 'key']);
+  assert.deepEqual(w.chunks.map((c) => c.timestamp), [2000, 3000, 5000]);
+  assert.equal(w.posted.length, 2);
+  assert.equal(w.posted.at(-1).t, 'need-key');
+  assert.equal(w.posted.at(-1).queueSize, 31);
+  assert.equal(w.posted.at(-1).dropped, 1);
+});
+
+test('connection transfers one decoded message buffer through WebCodecsPipeline', () => {
+  const { worker, restore } = fakePipelineWorker((m) => {
+    if (m.t === 'batch') structuredClone(m.buffer, { transfer: [m.buffer] });
+  });
+  const raf = fakeAnimationFrames();
+  let pipeline;
+  try {
+    pipeline = new mod.WebCodecsPipeline({
+      onNativeFrame: () => true,
+      onYuvFrame: () => {},
+      onDecoded: () => {},
+      onNeedKey: () => {},
+      onError: () => assert.fail('unexpected error'),
+    });
+    pipeline.start(CODECS);
+    const { conn } = loadConnection();
+    conn._webcodecs = pipeline;
+    conn._probedDecoding = { vp9: CODECS.vp9 };
+    conn._firstFrame = true;
+    conn._quality = { video() {}, decoded() {}, resetPresentation() {} };
+    let acks = 0;
+    conn.sendVideoReceived = () => { acks++; };
+
+    const encoded = message.Message.encode(message.Message.fromPartial({
+      video_frame: {
+        display: 0,
+        vp9s: { frames: [
+          { data: new Uint8Array([1, 2, 3]), key: true, pts: 10 },
+          { data: new Uint8Array([4, 5, 6, 7]), key: false, pts: 20 },
+        ] },
+      },
+    })).finish();
+    const decoded = message.Message.decode(encoded);
+    const frames = decoded.video_frame.vp9s.frames;
+    assert.equal(frames[0].data.buffer, frames[1].data.buffer);
+    const shared = frames[0].data.buffer;
+    const expected = frames.map((f) => ({
+      offset: f.data.byteOffset,
+      length: f.data.byteLength,
+      key: !!f.key,
+      pts: Number(f.pts) || 0,
+      bytes: Array.from(f.data),
+    }));
+    let slices = 0;
+    for (const f of frames) trackSlices(f.data, () => { slices++; });
+
+    conn.handleVideoFrame(decoded.video_frame);
+    const batches = worker().sent.filter((m) => m.t === 'batch');
+    assert.equal(batches.length, 1);
+    assert.equal(batches[0].codec, 'vp9');
+    assert.equal(batches[0].buffer, shared);
+    assert.deepEqual(batches[0].frames, expected.map(({ bytes, ...descriptor }) => descriptor));
+    assert.deepEqual(worker().transfers.at(-1), [shared]);
+    assert.equal(slices, 0);
+    assert.equal(worker().sent.some((m) => m.t === 'frame'), false);
+    assert.equal(shared.byteLength, 0); // transferred once, then detached
+    assert.equal(acks, 1);
+  } finally {
+    pipeline?.close();
+    restore();
+    raf.restore();
+  }
+});
+
+test('pipeline copies generic frames and falls back for separate buffers', () => {
+  const { worker, restore } = fakePipelineWorker();
+  const raf = fakeAnimationFrames();
+  let pipeline;
+  try {
+    pipeline = new mod.WebCodecsPipeline({
+      onNativeFrame: () => true,
+      onYuvFrame: () => {},
+      onDecoded: () => {},
+      onNeedKey: () => {},
+      onError: () => assert.fail('unexpected error'),
+    });
+    pipeline.start(CODECS);
+    let slices = 0;
+    const frame = (buffer, offset, length, key, pts) => ({
+      data: trackSlices(new Uint8Array(buffer, offset, length), () => { slices++; }),
+      key, pts,
+    });
+    const sharedBytes = Uint8Array.from({ length: 12 }, (_, i) => i + 1);
+    const shared = sharedBytes.buffer;
+    pipeline.pushFrames('vp9', [
+      frame(shared, 3, 3, true, 5),
+      frame(shared, 8, 2, false, 6),
+    ]);
+    assert.equal(slices, 2);
+    assert.equal(shared.byteLength, 12);
+    assert.deepEqual(Array.from(sharedBytes), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    const framesSent = () => worker().sent.filter((m) => m.t === 'frame');
+    assert.equal(framesSent().length, 2);
+    assert.deepEqual(framesSent().map((m) => ({
+      key: m.key, pts: m.pts, bytes: Array.from(new Uint8Array(m.data)),
+    })), [
+      { key: true, pts: 5, bytes: [4, 5, 6] },
+      { key: false, pts: 6, bytes: [9, 10] },
+    ]);
+    for (const m of framesSent()) {
+      assert.notEqual(m.data, shared);
+      assert.deepEqual(worker().transfers[worker().sent.indexOf(m)], [m.data]);
+    }
+
+    const first = Uint8Array.from([10, 11, 12, 13, 14, 15, 16, 17]);
+    const second = Uint8Array.from([20, 21, 22, 23, 24, 25, 26, 27]);
+    pipeline.pushFrames('vp9', [
+      frame(first.buffer, 2, 2, true, 7),
+      frame(second.buffer, 1, 3, false, 8),
+    ], true);
+    assert.equal(slices, 4);
+    assert.equal(first.buffer.byteLength, 8);
+    assert.equal(second.buffer.byteLength, 8);
+    assert.equal(worker().sent.some((m) => m.t === 'batch'), false);
+    assert.deepEqual(framesSent().slice(2).map((m) => ({
+      key: m.key, pts: m.pts, bytes: Array.from(new Uint8Array(m.data)),
+    })), [
+      { key: true, pts: 7, bytes: [12, 13] },
+      { key: false, pts: 8, bytes: [21, 22, 23] },
+    ]);
+  } finally {
+    pipeline?.close();
+    restore();
+    raf.restore();
+  }
+});
+
+test('pipeline falls back to per-frame copies when shared-buffer transfer fails', () => {
+  const { worker, restore } = fakePipelineWorker((m) => {
+    if (m.t === 'batch') throw new Error('transfer unsupported');
+  });
+  const raf = fakeAnimationFrames();
+  let pipeline;
+  try {
+    pipeline = new mod.WebCodecsPipeline({
+      onNativeFrame: () => true,
+      onYuvFrame: () => {},
+      onDecoded: () => {},
+      onNeedKey: () => {},
+      onError: () => assert.fail('unexpected error'),
+    });
+    pipeline.start(CODECS);
+    let slices = 0;
+    const bytes = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+    const shared = bytes.buffer;
+    const frame = (offset, length, key, pts) => ({
+      data: trackSlices(new Uint8Array(shared, offset, length), () => { slices++; }),
+      key, pts,
+    });
+    pipeline.pushFrames('vp9', [
+      frame(6, 3, true, 11),
+      frame(12, 2, false, 12),
+    ], true);
+    assert.equal(worker().sent.filter((m) => m.t === 'batch').length, 1);
+    assert.equal(slices, 2);
+    assert.equal(shared.byteLength, 16);
+    assert.deepEqual(Array.from(bytes), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    const framesSent = worker().sent.filter((m) => m.t === 'frame');
+    assert.equal(framesSent.length, 2);
+    assert.deepEqual(framesSent.map((m) => ({
+      key: m.key, pts: m.pts, bytes: Array.from(new Uint8Array(m.data)),
+    })), [
+      { key: true, pts: 11, bytes: [7, 8, 9] },
+      { key: false, pts: 12, bytes: [13, 14] },
+    ]);
+    for (const m of framesSent) {
+      assert.notEqual(m.data, shared);
+      assert.deepEqual(worker().transfers[worker().sent.indexOf(m)], [m.data]);
+    }
+  } finally {
+    pipeline?.close();
+    restore();
+    raf.restore();
+  }
 });

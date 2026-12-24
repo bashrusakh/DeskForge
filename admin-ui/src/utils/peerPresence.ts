@@ -1,3 +1,5 @@
+import { formatDateTime, parseDisplayInstant, type DisplayTimeFormatOptions } from '@/utils/displayTime.ts'
+
 // The API classifies presence from the last HBBS registration snapshot and
 // returns it on each row. The UI only maps that value: it never infers
 // transport presence from HTTP activity (last_online_time) or a local window.
@@ -9,6 +11,18 @@ export function peerPresenceValue (value: unknown): PeerPresence {
   return typeof value === 'string' && (presenceValues as readonly string[]).includes(value)
     ? value as PeerPresence
     : 'unknown'
+}
+
+// Presence belongs to the device id, not to one peer row: the simpleData
+// enrichment can return several rows for the same id and only the sole
+// matched row carries a value. The server guarantees at most one non-empty
+// presence per device; the client still accepts exactly one and treats zero
+// or several (even equal ones) as unknown instead of guessing.
+export function peerPresenceFromRows (rows: readonly { presence?: unknown }[] | null | undefined): string | undefined {
+  const values = (rows ?? [])
+    .map(row => row?.presence)
+    .filter((value): value is string => typeof value === 'string' && value !== '')
+  return values.length === 1 ? values[0] : undefined
 }
 
 const matchStateKeys = [
@@ -23,10 +37,13 @@ export function peerMatchStateKey (value: number): string {
   return key ?? 'DashboardUnknown'
 }
 
-export function peerInstant (seconds: number | null | undefined): string | null {
+export function peerInstant (
+  seconds: number | null | undefined,
+  options: Omit<DisplayTimeFormatOptions, 'mode'> = {},
+): string | null {
   if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds <= 0) return null
-  const date = new Date(seconds * 1000)
-  return Number.isFinite(date.getTime()) ? date.toISOString().replace('T', ' ').replace('.000Z', ' UTC') : null
+  if (!parseDisplayInstant(seconds)) return null
+  return formatDateTime(seconds, options)
 }
 
 // The snapshot-age cue is informational: it describes how old the server's

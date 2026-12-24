@@ -63,8 +63,8 @@ func (as *AccessService) DecideForRegistration(guid string, operatorId uint, ano
 //     SwitchBypass flag may widen a pure permission denial); a row whose id is
 //     not model.AccessPolicyID is ignored, and an absent row keeps the mode
 //     uninitialized, which the matrix treats as fail-closed.
-//   - User group rules are read only when a verified owner exists; device
-//     group grants only when the device carries a device group.
+//   - User group rules are read only for a verified owner's exact directional pair;
+//     device group grants only when the device carries a device group.
 //
 // A database error returns a deny decision with evaluation_error plus the
 // error, so a caller that ignores the decision still fails closed.
@@ -150,8 +150,10 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 		}
 	}
 	var userRules []model.UserGroupRule
-	if assigned {
-		if err := db.Select("from_group_id", "to_group_id").Find(&userRules).Error; err != nil {
+	if assigned && !accessSubject.Anonymous && accessSubject.GroupId != 0 && target.AssignedUserGroupId != 0 {
+		if err := db.Select("from_group_id", "to_group_id").
+			Where("from_group_id = ? AND to_group_id = ?", accessSubject.GroupId, target.AssignedUserGroupId).
+			Find(&userRules).Error; err != nil {
 			return accessDecisionError(fmt.Errorf("access decision: load user group rules: %w", err))
 		}
 	}

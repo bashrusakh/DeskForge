@@ -43,6 +43,9 @@ type AddressBook struct {
 	SameServer       bool                   `json:"sameServer" gorm:"default:0;not null;"`
 	CollectionId     uint                   `json:"collection_id" gorm:"default:0;not null;index;uniqueIndex:idx_address_books_user_id_collection_id_id,priority:2"`
 	Collection       *AddressBookCollection `json:"collection,omitempty"`
+	// Deleted is computed per response from the peer projection: true when the
+	// device's registration is gone and no matched row exists. Never persisted.
+	Deleted bool `json:"deleted,omitempty" gorm:"-"`
 	TimeModel
 }
 
@@ -67,6 +70,7 @@ type AddressBookSafe struct {
 	RdpPort          string                 `json:"rdpPort"`
 	RdpUsername      string                 `json:"rdpUsername"`
 	Online           bool                   `json:"online"`
+	Deleted          bool                   `json:"deleted,omitempty"`
 	LoginName        string                 `json:"loginName"`
 	SameServer       bool                   `json:"sameServer"`
 	CollectionId     uint                   `json:"collection_id"`
@@ -97,6 +101,7 @@ func (a *AddressBook) Safe() *AddressBookSafe {
 		RdpPort:          a.RdpPort,
 		RdpUsername:      a.RdpUsername,
 		Online:           a.Online,
+		Deleted:          a.Deleted,
 		LoginName:        a.LoginName,
 		SameServer:       a.SameServer,
 		CollectionId:     a.CollectionId,
@@ -130,13 +135,16 @@ type AddressBookCollectionList struct {
 	AddressBookCollection []*AddressBookCollection `json:"list"`
 	Pagination
 }
+
+const AddressBookCollectionRuleUniqueIndex = "idx_ab_rules_type_coll_to"
+
 type AddressBookCollectionRule struct {
 	IdModel
-	UserId       uint `json:"user_id" gorm:"default:0;not null;"`
-	CollectionId uint `json:"collection_id" gorm:"default:0;not null;index" validate:"required"`
-	Rule         int  `json:"rule" gorm:"default:0;not null;" validate:"required,gte=1,lte=3"` // 0:  1:  2:   3:
-	Type         int  `json:"type" gorm:"default:1;not null;" validate:"required,gte=1,lte=2"` // 1:  2:
-	ToId         uint `json:"to_id" gorm:"default:0;not null;" validate:"required,gt=0"`
+	UserId       uint `json:"user_id" gorm:"default:0;not null;index:idx_ab_rules_user_collection,priority:1"`
+	CollectionId uint `json:"collection_id" gorm:"default:0;not null;index;uniqueIndex:idx_ab_rules_type_coll_to,priority:2;index:idx_ab_rules_user_collection,priority:2" validate:"required"`
+	Rule         int  `json:"rule" gorm:"default:0;not null;index:idx_ab_rules_type_to_rule,priority:3" validate:"required,gte=1,lte=3"`                                                  // 0:  1:  2:   3:
+	Type         int  `json:"type" gorm:"default:1;not null;index:idx_ab_rules_type_to_rule,priority:1;uniqueIndex:idx_ab_rules_type_coll_to,priority:1" validate:"required,gte=1,lte=2"` // 1:  2:
+	ToId         uint `json:"to_id" gorm:"default:0;not null;index:idx_ab_rules_type_to_rule,priority:2;uniqueIndex:idx_ab_rules_type_coll_to,priority:3" validate:"required,gt=0"`
 	TimeModel
 }
 type AddressBookCollectionRuleList struct {

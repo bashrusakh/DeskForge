@@ -1,0 +1,152 @@
+#!/bin/sh
+# DeskForge initializer: directories, server keypair and database preparation.
+#
+# Reuses the s6 semantics of docker/scripts/key-secret.sh and
+# docker/scripts/config-init.sh:
+#   - partial keypairs are refused instead of rotating the server identity;
+#   - a first keypair is generated only after apimain check-key-generation;
+#   - apimain prepare-native validates the public key and migrates the database.
+set -eu
+umask 077
+
+# shellcheck source=state.sh
+. /usr/libexec/deskforge/state.sh
+
+# Direct execution (tests, recovery) may not have systemd's EnvironmentFile.
+if [ -z "${RUSTDESK_API_JWT_KEY:-}" ] && [ -r /etc/deskforge/deskforge.env ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . /etc/deskforge/deskforge.env
+    set +a
+fi
+
+missing=
+[ -n "${RUSTDESK_API_JWT_KEY:-}" ] || missing="$missing RUSTDESK_API_JWT_KEY"
+[ -n "${SECRET_ENCRYPTION_KEY:-}" ] || missing="$missing SECRET_ENCRYPTION_KEY"
+if [ -n "$missing" ]; then
+    echo "deskforge-init: missing required secrets in /etc/deskforge/deskforge.env:$missing" >&2
+    echo "deskforge-init: generate each with 'openssl rand -hex 32' and retry" >&2
+    exit 1
+fi
+
+# Standalone HTTPS serves only :80/:443 and locks the client endpoint settings,
+# so a localhost/:21114 API origin would leave clients unable to reach it.
+if [ -n "${DESKFORGE_DOMAIN:-}" ]; then
+    api_server=${RUSTDESK_API_RUSTDESK_API_SERVER:-}
+    endpoint_warning=false
+    case "$api_server" in
+        https://*) ;;
+        *) endpoint_warning=true ;;
+    esac
+    case "$api_server" in
+        *localhost*|*127.0.0.1*|*:21114*) endpoint_warning=true ;;
+    esac
+    if [ "$endpoint_warning" = true ]; then
+        echo "deskforge-init: DESKFORGE_DOMAIN=${DESKFORGE_DOMAIN} enables standalone HTTPS, but" >&2
+        echo "deskforge-init: RUSTDESK_API_RUSTDESK_API_SERVER is '${api_server:-unset}'." >&2
+        echo "deskforge-init: standalone serves only :80/:443 (not :21114) and locks these settings." >&2
+        echo "deskforge-init: set RUSTDESK_API_RUSTDESK_API_SERVER=https://${DESKFORGE_DOMAIN}," >&2
+        echo "deskforge-init: RUSTDESK_API_RUSTDESK_ID_SERVER=${DESKFORGE_DOMAIN}, RELAY=${DESKFORGE_DOMAIN}" >&2
+        echo "deskforge-init: (plus relay/public API values), then restart deskforge.target." >&2
+    fi
+fi
+
+for entry in \
+    /data:0750 \
+    /app/data:0750 \
+    /app/data/acme:0750 \
+    /app/data/log:0750 \
+    /app/resources/public/upload:0750 \
+    /rdgen-data:0750 \
+    /app/runtime:0750 \
+    /app/runtime/log:0750 \
+    /run/deskforge:0750
+do
+    state_dir "${entry%:*}" "${entry##*:}"
+done
+
+# Validate key paths before reading them: a symlink planted by deskforge must
+# never make root read, write or chown its target.
+for key in /data/id_ed25519 /data/id_ed25519.pub; do
+    [ ! -L "$key" ] || state_error "refusing symlinked key file: $key"
+    [ ! -e "$key" ] || [ -f "$key" ] || state_error "key path is not a regular file: $key"
+done
+
+priv_missing=0
+pub_missing=0
+[ -s /data/id_ed25519 ] || priv_missing=1
+[ -s /data/id_ed25519.pub ] || pub_missing=1
+
+if [ "$priv_missing" -ne "$pub_missing" ]; then
+    if [ "$priv_missing" -eq 1 ]; then
+        echo "deskforge-init: partial keypair: /data/id_ed25519.pub exists but /data/id_ed25519 is missing; refusing to rotate server identity" >&2
+    else
+        echo "deskforge-init: partial keypair: /data/id_ed25519 exists but /data/id_ed25519.pub is missing; refusing to rotate server identity" >&2
+    fi
+    echo "deskforge-init: provide both files, or remove both to regenerate" >&2
+    exit 1
+fi
+
+if [ "$priv_missing" -eq 1 ] && [ "$pub_missing" -eq 1 ]; then
+    cd /app
+    ./apimain check-key-generation
+    tmpdir=$(mktemp -d)
+    priv_tmp=
+    pub_tmp=
+    cleanup() {
+        rm -rf "$tmpdir"
+        [ -z "$priv_tmp" ] || rm -f "$priv_tmp"
+        [ -z "$pub_tmp" ] || rm -f "$pub_tmp"
+    }
+    trap cleanup EXIT HUP INT TERM
+
+    /usr/bin/rustdesk-utils genkeypair >"$tmpdir/keygen.out" 2>&1 ||
+        { cat "$tmpdir/keygen.out" >&2; exit 1; }
+    awk '/Public Key:/ {print $3}' "$tmpdir/keygen.out" >"$tmpdir/id_ed25519.pub"
+    awk '/Secret Key:/ {print $3}' "$tmpdir/keygen.out" >"$tmpdir/id_ed25519"
+
+    if [ ! -s "$tmpdir/id_ed25519" ] || [ ! -s "$tmpdir/id_ed25519.pub" ]; then
+        echo "deskforge-init: rustdesk-utils produced empty key material; refusing to write /data" >&2
+        exit 1
+    fi
+    # Publish by rename inside /data: rename replaces a raced symlink entry
+    # instead of writing through it.
+    priv_tmp=$(mktemp /data/.id_ed25519.XXXXXX)
+    pub_tmp=$(mktemp /data/.id_ed25519.pub.XXXXXX)
+    cp "$tmpdir/id_ed25519" "$priv_tmp"
+    cp "$tmpdir/id_ed25519.pub" "$pub_tmp"
+    chmod 600 "$priv_tmp"
+    chmod 644 "$pub_tmp"
+    mv -f "$priv_tmp" /data/id_ed25519
+    priv_tmp=
+    mv -f "$pub_tmp" /data/id_ed25519.pub
+    pub_tmp=
+    trap - EXIT HUP INT TERM
+    rm -rf "$tmpdir"
+fi
+
+# prepare-native runs as root and opens the database: refuse symlinked
+# top-level entries first, and hand existing entries back to deskforge.
+state_own_top_level /app/data
+cd /app
+./apimain prepare-native
+
+# prepare-native may have created the database as root. Re-validate the
+# managed directories, then adjust only the top-level entries: recursing over
+# /data, /app/data, uploads or /rdgen-data on every boot is unbounded work.
+for entry in \
+    /data:0750 \
+    /app/data:0750 \
+    /app/data/acme:0750 \
+    /app/data/log:0750 \
+    /app/resources/public/upload:0750 \
+    /rdgen-data:0750 \
+    /app/runtime:0750 \
+    /app/runtime/log:0750 \
+    /run/deskforge:0750
+do
+    state_dir "${entry%:*}" "${entry##*:}"
+done
+state_key_file /data/id_ed25519 600
+state_key_file /data/id_ed25519.pub 644
+state_own_top_level /app/data

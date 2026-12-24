@@ -269,6 +269,16 @@ To migrate from direct endpoints to the gateway, configure the proxy first, sele
 - Any external database.
 - When artifact storage uses an S3-compatible bucket or a custom `RUSTDESK_API_STORAGE_LOCAL_ROOT`, back up that artifact store and its client update payloads separately. The local `rdgen-data` volume and the [server backup archive](#server-backup-and-restore) cover local `/rdgen-data` only; see [Artifact storage](#artifact-storage).
 
+The default API SQLite database `data/api/rustdeskapi.db` uses WAL mode, so
+`data/api/rustdeskapi.db-wal` and `data/api/rustdeskapi.db-shm` are part of
+its live state. Stop the service before copying `data/api` (for example
+`docker compose stop`), or use a SQLite-aware online backup that includes the
+WAL contents. A direct file copy while the API is running can miss committed
+transactions still in `-wal`. When copying the files after stopping the
+service, copy the `.db` and both sidecars together; when restoring, restore the
+set together and remove stale sidecars if you replace the database from a
+single-file backup.
+
 Keep backups private. Check [credential migration](#credential-migration), [retired configuration](#retired-configuration) and schema compatibility.
 
 From the existing directory with the current project name and files:
@@ -665,20 +675,25 @@ truncation: batches are rejected as a whole.
 | Quota | Counts |
 | --- | --- |
 | `users` | Account rows, on new account creation (register, admin create, SSO/LDAP provisioning) |
-| `managed_devices` | Centrally managed devices: peer rows assigned to an account or a device group |
+| `managed_devices` | Centrally managed devices: peer rows assigned to an account or a device group whose registration is not confirmed gone |
 | `address_book_entries` | Address-book entry rows, on create and bulk sync |
-| `assignments` | Devices assigned to an account |
+| `assignments` | Devices assigned to an account whose registration is not confirmed gone |
 | `relay_channels` | Not an API row count: carried to HBBR as the Pro concurrent relay pair cap (see [Commercial relay context](#commercial-relay-context)) |
 
 Anonymous HBBS registrations are not managed licensed devices: they never
 appear in the API device table and never count. The managed-device count is a
 single documented seam (`service.ManagedDeviceCount`) over peer rows with an
 account owner or a device group; the Device Management assignment state stays
-the permission model and does not change what the quota counts. Login and
-device registration never fail on a quota. An explicit assignment that would
-exceed a quota is rejected with an entitlement error (`managed_devices` or
-`assignments`) and writes nothing. Session duration and P2P are never
-commercially limited. Audit retention stays a separate setting (0 by default).
+the permission model and does not change what the quota counts. Peer rows whose
+registration is confirmed gone (`registration_gone`) keep their metadata and
+history but do not count toward `managed_devices` or `assignments`; a restored
+same-GUID registration counts again. Sync-detected absence keeps the stored
+owner for such a restore, while an admin-confirmed delete clears the owner,
+group and assignment. Login and device registration never fail on a quota. An
+explicit assignment that would exceed a quota is rejected with an entitlement
+error (`managed_devices` or `assignments`) and writes nothing. Session duration
+and P2P are never commercially limited. Audit retention stays a separate
+setting (90 days by default; 0 keeps history forever).
 
 ### Free tier
 
@@ -1100,7 +1115,7 @@ The full reference is [`.env.example`](../.env.example). Use the admin panel for
 | `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder's GitHub Actions secret `WORKFLOW_PAYLOAD_KEY`. |
 | `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
 | `RUSTDESK_API_BACKUP_ENABLED` | Enables the admin-only backup export (`/api/admin/backup`); off by default. The archive contains every secret and the server private key, and covers local `/rdgen-data` only; see [Server backup and restore](#server-backup-and-restore). |
-| `RUSTDESK_API_GORM_TYPE`, `RUSTDESK_API_GORM_MAX_IDLE_CONNS`, `RUSTDESK_API_GORM_MAX_OPEN_CONNS`; `RUSTDESK_API_MYSQL_*`; `RUSTDESK_API_POSTGRESQL_*` | Database engine, pool bounds and connection fields (including `RUSTDESK_API_MYSQL_TLS` and `RUSTDESK_API_POSTGRESQL_TIME_ZONE`). Defaults and field meanings are in [`.env.example`](../.env.example) and [Database support](DATABASE-SUPPORT.md#configuration-keys). |
+| `RUSTDESK_API_GORM_TYPE`, `RUSTDESK_API_GORM_MAX_IDLE_CONNS`, `RUSTDESK_API_GORM_MAX_OPEN_CONNS`, `RUSTDESK_API_GORM_CONN_MAX_LIFETIME`, `RUSTDESK_API_GORM_CONN_MAX_IDLE_TIME`, `RUSTDESK_API_GORM_CONNECT_TIMEOUT`; `RUSTDESK_API_MYSQL_*`; `RUSTDESK_API_POSTGRESQL_*` | Database engine, pool bounds and connection fields (including `RUSTDESK_API_MYSQL_TLS` and `RUSTDESK_API_POSTGRESQL_TIME_ZONE`). Defaults and field meanings are in [`.env.example`](../.env.example) and [Database support](DATABASE-SUPPORT.md#configuration-keys). |
 
 Bundled native launchers require the server key (`-k _`); raw `KEY` and `ENCRYPTED_ONLY` do not control them. Configure OAuth/OIDC in the admin panel, not historical `RUSTDESK_API_OAUTH_*` variables. Remove ignored legacy `oss`, `cache`, `redis`, and `rustdesk.personal` YAML sections or `RUSTDESK_API_RUSTDESK_PERSONAL`; uploads and existing address books, entries and tags are retained.
 
@@ -1662,26 +1677,34 @@ originally 288) only widens MySQL storage; it preserves existing rows. The
 startup migration and the bounded audit queries are exercised on SQLite by
 default.
 
-Audit/login history is kept forever by default. Setting a positive
-`audit.retention-days` (`RUSTDESK_API_AUDIT_RETENTION_DAYS`) enables a daily
-maintenance pass that deletes older `audit_conn`, `audit_file`, `login_log`
-and `server_cmd_audit` rows in batches of 1000, at most 100 batches per table
-per run. The pass does not cover the server-observed audit table
-(`server_audits`): an administrator deletes those rows explicitly in the
-admin console. Enabling retention is an **operator decision**: it permanently
-deletes history. The pass runs once at startup and then daily (containers
-often restart more often than that, so a ticker-only schedule would never
-run); each purge is logged, and hitting the batch cap is logged as a warning.
+Audit/login history retention defaults to 90 days
+(`audit.retention-days` / `RUSTDESK_API_AUDIT_RETENTION_DAYS`). A positive
+value enables the maintenance pass to delete older `audit_conn`, `audit_file`,
+`login_log`, `server_cmd_audit` and `server_audits` rows in batches of 1000,
+at most 100 batches per table per run. Setting `0` keeps audit/login history
+forever and disables only that purge loop. The pass runs once at startup and
+then daily (containers often restart more often than that, so a ticker-only
+schedule would never run); each purge is logged, and hitting the batch cap is
+logged as a warning.
+
+> [!IMPORTANT]
+> After upgrading, existing history older than the effective retention window
+> (90 days by default) is permanently deleted on the next pass. Back up the
+> database first and set `audit.retention-days: 0` if the old history must be
+> kept.
 
 The same pass always removes rows that can no longer be used: `user_token`
 rows whose `expired_at` is in the past (including legacy zero expiry, which
-the authentication check already rejects) and `mfa_challenge` rows whose
-`expires_at` is in the past. This needs no opt-in because no authentication
-path can accept those rows; it is bounded and logged the same way.
+the authentication check already rejects), `mfa_challenge` rows whose
+`expires_at` is in the past, and `device_deployments` rows with a positive
+`expires_at` in the past (consumed or not; `expires_at = 0` is preserved).
+This needs no opt-in and is not disabled by audit retention `0` because no
+authentication or deployment path can accept those rows; it is bounded and
+logged the same way.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `RUSTDESK_API_AUDIT_RETENTION_DAYS` | 0 | Days to keep audit/login history; 0 = forever, positive = daily bounded purge |
+| `RUSTDESK_API_AUDIT_RETENTION_DAYS` | 90 | Days to keep audit/login history (`audit_conn`, `audit_file`, `login_log`, `server_cmd_audit`, `server_audits`); 0 = forever, positive = daily bounded purge |
 
 ### HTTP server timeouts
 
@@ -1692,6 +1715,27 @@ It deliberately sets no `ReadTimeout` or `WriteTimeout`: those would abort
 legitimate large uploads and long-running build/download responses.
 
 ## Upgrade compatibility reference
+
+### Timestamps
+
+The API stores, queries and serializes model timestamps in UTC (RFC3339 with a
+`Z` suffix in API responses) on SQLite, MySQL and PostgreSQL; this is an
+API/database storage concern with no client protocol impact. The backend's UTC
+storage is the single source of truth for stored time: the container's `TZ`
+affects the API's log output only, `postgresql.time-zone` must be `UTC` on a
+PostgreSQL deployment (any other value is rejected at startup there; a MySQL or
+SQLite deployment never reads the key), and the Admin UI's display-time
+preference is presentation only.
+
+Rows written before the UTC standardization may carry the host's local wall
+clock instead of the UTC instant. The default container image runs with
+`TZ=UTC`, so default installations are unaffected; only installations that ran
+the API under a non-UTC OS timezone (or MySQL rows written with a mismatched
+old session/local time zone) may need manual normalization, and no automatic
+conversion is applied because the prior effective zone is not recorded. Back up
+first and follow the legacy timestamp procedure in
+[Database support](DATABASE-SUPPORT.md#legacy-timestamps-written-before-the-utc-standardization)
+before changing an existing installation.
 
 ### Credential migration
 

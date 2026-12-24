@@ -98,14 +98,25 @@ func TestAdminShareRecordExpiryOrder(t *testing.T) {
 		{"foreign", 9, 0, 1},
 		{"invalid", 8, 0, model.MaxShareExpirySeconds + 1},
 	} {
+		if row.name == "tie" {
+			// Legacy SQLite rows may carry a non-UTC offset and fractional
+			// seconds. Insert the string directly so the offset-aware expiry
+			// expression remains covered after AutoTime writes UTC.
+			legacy := start.Add(90*time.Second + 999999999*time.Nanosecond).In(time.FixedZone("test", 11*60*60))
+			created := legacy.Format("2006-01-02 15:04:05.999999999-07:00")
+			if err := db.Exec(`INSERT INTO share_records
+				(user_id, peer_id, share_token, password_type, password, credential_format, expire, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				row.owner, row.name, "secret-"+row.name, "fixed", "password-"+row.name,
+				model.ShareCredentialHash, row.duration, created, created).Error; err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		record := &model.ShareRecord{
 			UserId: row.owner, PeerId: row.name, Expire: row.duration,
 			ShareToken: "secret-" + row.name, Password: "password-" + row.name,
 			TimeModel: model.TimeModel{CreatedAt: custom_types.AutoTime(start.Add(time.Duration(row.created) * time.Second))},
-		}
-		if row.name == "tie" {
-			// A fractional timestamp near the next second must not round up.
-			record.CreatedAt = custom_types.AutoTime(start.Add(90*time.Second + 999999999*time.Nanosecond).In(time.FixedZone("test", 11*60*60)))
 		}
 		if err := db.Create(record).Error; err != nil {
 			t.Fatal(err)
@@ -133,7 +144,7 @@ func TestAdminShareRecordExpiryOrder(t *testing.T) {
 				Code int `json:"code"`
 				Data struct {
 					Total int `json:"total"`
-					List []struct {
+					List  []struct {
 						PeerId    string `json:"peer_id"`
 						ExpiresAt *int64 `json:"expires_at"`
 					} `json:"list"`

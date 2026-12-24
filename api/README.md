@@ -78,6 +78,19 @@ generated from the annotations in the controllers; regenerate them with
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
 | `/ws/id`, `/ws/relay` | Same-origin gateway to local HBBS/HBBR; see [gateway configuration](../docs/DEPLOYMENT.md#websocket-gateway) |
 
+### Timestamps
+
+Timestamps serialized from the API models (`created_at` and `updated_at`) use
+strict RFC3339 UTC with a `Z` suffix, for example `2026-12-23T10:15:30Z`.
+Unix-second fields (such as `expires_at`, `close_time`, `created_at_unix` and
+token expiry values) remain numbers. Storage and query conventions are UTC on
+every database engine, and the checked-in OpenAPI documents declare the
+contract as `type: string, format: date-time`. The backend's UTC storage is the
+single source of truth for stored time; see
+[Database support](../docs/DATABASE-SUPPORT.md#time-zones) for the storage
+rules and for the legacy timestamp procedure that normalizes rows written
+before the UTC standardization.
+
 ### Software update API
 
 Only an administrator-approved release is advertised. An approval is
@@ -193,7 +206,17 @@ a device password for shared books.
 `POST /api/ab/peers` accepts `current` (1-based page) and `pageSize` query
 parameters. Both default to the first page and 1000 peers when omitted or zero,
 and `pageSize` is capped at 1000; `total` is the full filtered count on every
-page.
+page. Each returned row carries `online`, computed at read time from the
+[device presence contract](#device-presence-and-catalog): it is `true` only
+when the peer id has exactly one matched registration and that registration is
+online at the current snapshot. The field is a boolean, so unknown and offline
+are both `false`; the stored address-book value is not used.
+
+Admin and My address-book lists and `POST /api/ab/peers` rows carry
+`deleted: true` only when the device id has a registration-gone peer record
+and no matched registration; entries without a peer record stay live and the
+field is omitted when false. `POST /api/ab/peers` omits `hash` and `password`
+for deleted rows.
 
 ## Web-share credential contract
 
@@ -221,9 +244,11 @@ by endpoint class (public, user, admin, sensitive), caps list pages at 10000
 rows (the admin UI warns when an export is truncated) and batch ID operations
 at 1000 IDs, and trusts no reverse proxy unless `RUSTDESK_API_GIN_TRUST_PROXY`
 is set. Audit fields are bounded per field and the audit-file columns are
-sized (`text`) to hold those bounds. Audit/login retention is opt-in via
-`RUSTDESK_API_AUDIT_RETENTION_DAYS` (0 keeps history forever). These are
-protective infrastructure bounds, not commercial quotas. See
+sized (`text`) to hold those bounds. Audit/login retention defaults to 90
+days via `audit.retention-days` (`RUSTDESK_API_AUDIT_RETENTION_DAYS`; 0 keeps
+history forever); the maintenance pass also removes expired user tokens, MFA
+challenges and device deployments. These are protective infrastructure bounds,
+not commercial quotas. See
 [Deployment](../docs/DEPLOYMENT.md#api-request-protection) for every setting,
 default and rationale.
 
@@ -595,8 +620,9 @@ matched, so no GUID is attributed retroactively.
 
 These rows are untrusted historical client claims, not verified session facts:
 `source=client` marks the reporter. The admin audit lists are the only
-visibility surface and deleting records is the only retention mechanism; there
-is no personal audit list or export. The admin lists accept exact `guid` and
+visibility surface; administrators can delete rows and the maintenance pass
+purges rows older than the configured retention window. There is no personal
+audit list or export. The admin lists accept exact `guid` and
 `source` filters. A delayed report for a reused ID/UUID cannot be distinguished
 from a new registration; it is stored as a claimed client report under the GUID
 resolved at write time and never rewrites existing rows.
@@ -647,11 +673,12 @@ ambiguous outcome is always recorded as `unknown`. The post-transaction entry
 is best effort and never changes the operation's returned error.
 `GET /api/admin/server_audit/list` is available to administrators and the
 read-only auditor role; the `delete`/`batchDelete` routes are administrator-only.
-There is no personal list. Deleting rows is the only
-retention mechanism, and it is not an immutability guarantee: an administrator
-can delete audit rows, including the rows of their own actions, and the
-deletion itself is not audited. Treat the table as tamper-evident only where
-the database itself enforces that, not by policy of this API.
+There is no personal list. Administrators can delete rows explicitly, and the
+maintenance pass purges rows older than the configured audit retention window
+(default 90 days; 0 keeps them). Neither is an immutability guarantee: an
+administrator can delete audit rows, including the rows of their own actions,
+and the deletion itself is not audited. Treat the table as tamper-evident only
+where the database itself enforces that, not by policy of this API.
 
 
 ## Device API tokens
@@ -732,7 +759,9 @@ Known limits of the P1 deployment check:
 - **No per-token rate limit.** Device API requests are not rate-limited per
   token: every deploy request can create or replace one `device_deployments`
   row and writes one `server_audits` row, so a token holder can grow both
-  tables. Revocation is the containment for a leaked token; it also removes
+  tables within the retention window. The maintenance pass bounds them over
+  time (audit retention defaults to 90 days; expired deployments are always
+  purged). Revocation is the containment for a leaked token; it also removes
   the token's unconsumed deployments.
 
 ## Device presence and catalog
@@ -1078,6 +1107,10 @@ recovery commands do not run this migration. Canonical
 non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-secret
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
+
+Schema 312 enforces existing uniqueness invariants in the database: `address_book_collection_rules` is unique on `(type, collection_id, to_id)` through `idx_ab_rules_type_coll_to`, and `user_tokens.token` / `share_records.share_token` use unique indexes with their existing names. Duplicate rules, access tokens or share tokens fail closed during preflight with an error naming the duplicate count before any DDL, preserving existing rows and schema and not recording the version; after preflight passes, legacy non-unique indexes are dropped only when still non-unique and recreated as unique by `AutoMigrate`. `server_cmd_states` gains a nullable `identity_key` (SHA-256 hex of the canonical row identity, unique index): relay-list add/remove rows include the canonical list, direction and exact option; generic add/remove rows include exact command case and option; replace rows are unique per `(target, canonical command)` ignoring option (with id-server `rs`/`relay-servers` canonicalized together). The new column is added before `AutoMigrate`, existing rows are backfilled in Go with exact-case classification, exact duplicates are deduplicated in one DML transaction keeping the highest id (the last replay value for replace rows), and the removed count is logged. Fresh installs get the column and unique index from `AutoMigrate`; retries are idempotent. The 311 migration below is not rerun as a new migration, while `ensureHotPathIndexes` still runs idempotently during migration.
+
+Schema 311 adds indexes only, with no data transform: `login_logs` retention/range and list indexes (`created_at`, `(is_deleted, created_at)`, `(user_id, is_deleted, created_at)`), `created_at` on `audit_conns`, `audit_files` and `server_cmd_audits`, the `audit_conns` open-report match `(registration_guid, conn_id, close_time)`, `user_tokens.expired_at`, `mfa_challenges.expires_at`, address-book collection-rule ACL/list indexes (`(type, to_id, rule)`, `(type, collection_id, to_id)`, `(user_id, collection_id)`), and low-churn peer indexes `(user_id, assignment_state)` and `last_online_time`. There are no new tables, columns, constraints or row changes. The 310 migration below is not rerun by it.
 
 Schema 310 adds the `software_releases` table: the administrator-approved client version per `(channel, platform)`, with a unique `(channel, platform)` index and the immutable approval snapshot (`app_name`, `preset_id`, `settings_fingerprint`, `build_id`, `version`, `published_digest`, `assets_json`, state and approval/revocation metadata). `assets_json` is `LONGTEXT` on MySQL (its accepted bound is 4 MiB, above MySQL `TEXT`) and `TEXT` elsewhere. It is a table addition only with no data transform; no successful build is advertised until an administrator approves it. The 309 migration below is not rerun by it.
 

@@ -1,0 +1,13 @@
+#!/bin/sh
+# DeskForge hbbr launcher: RustDesk relay server.
+#
+# Mirrors docker/scripts/hbbr-run.sh. systemd's EnvironmentFile replaces the
+# s6-envdir environment loading; the native-state export stays identical.
+set -eu
+state=/run/deskforge/hbbr-state.json
+cd /app
+./apimain export-native-state 21117 "$state"
+cd /data
+
+hbbr_port=${HBBR_PORT:-21117}
+exec env DESKFORGE_NATIVE_STATE_FILE="$state" /usr/bin/hbbr -p "$hbbr_port" -k _

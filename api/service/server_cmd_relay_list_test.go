@@ -113,8 +113,11 @@ func TestRelayListReplayCaseInsensitiveCommandColumn(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.Exec(`CREATE TABLE server_cmd_states (
 		id integer primary key, target text, cmd text COLLATE NOCASE,
-		option text, created_at timestamp, updated_at timestamp
+		option text, identity_key text, created_at timestamp, updated_at timestamp
 	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE UNIQUE INDEX idx_server_cmd_states_identity_key ON server_cmd_states (identity_key)`).Error; err != nil {
 		t.Fatal(err)
 	}
 	previous := DB

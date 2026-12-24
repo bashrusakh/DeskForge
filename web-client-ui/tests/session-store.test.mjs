@@ -105,6 +105,33 @@ test('session events update the store but frames never do', () => {
   assert.equal(store.decodePath, 'webcodecs-vp9')
 })
 
+test('connecting getter tracks the connect surface phase', () => {
+  const { store, sink } = setup()
+  assert.equal(store.connecting, false)
+
+  store.beginConnect('1')
+  assert.equal(store.connecting, true)
+
+  sink.msgbox('input-password', 'Password Required', '')
+  assert.equal(store.connecting, false, 'the password prompt ends the connecting phase')
+  store.dismissMsgbox()
+  assert.equal(store.connecting, true, 'cancelling the password prompt resumes connecting')
+
+  sink.msgbox('error', 'Login Error', 'boom')
+  assert.equal(store.connecting, false, 'an error dialog ends the connecting phase')
+  store.dismissMsgbox()
+  assert.equal(store.phase, 'idle')
+  assert.equal(store.connecting, false)
+
+  store.beginConnect('2')
+  sink.emit({ name: 'peer_info', payload: peerInfo() })
+  assert.equal(store.inSession, true)
+  assert.equal(store.connecting, false)
+
+  store.closeSession()
+  assert.equal(store.connecting, false)
+})
+
 test('msgbox queue drives phase transitions', () => {
   const { store, sink } = setup()
   store.beginConnect('1')

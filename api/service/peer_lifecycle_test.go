@@ -97,6 +97,17 @@ func TestSetHbbsStatusConfirmedUpdatesProjectionAndAudit(t *testing.T) {
 		t.Fatalf("read-back calls = %+v", commands.getCalls)
 	}
 
+	// MySQL reports changed rows: emulate a zero-affected idempotent repeat.
+	callbackName := "test:set_hbbs_status_zero_affected"
+	if err := db.Callback().Update().After("gorm:update").Register(callbackName, func(tx *gorm.DB) {
+		if tx.Statement.Table == "peers" {
+			tx.RowsAffected = 0
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Update().Remove(callbackName) })
+
 	// Idempotent: the same request is applied and confirmed again.
 	if err := AllService.PeerService.SetHbbsStatus(peer.RowId, 1, testOperator()); err != nil {
 		t.Fatalf("repeat set status: %v", err)
@@ -113,6 +124,48 @@ func TestSetHbbsStatusConfirmedUpdatesProjectionAndAudit(t *testing.T) {
 	}
 	if rows[0].Context != "status=1" {
 		t.Fatalf("audit context = %q, want status=1", rows[0].Context)
+	}
+}
+
+type deleteOnReadBackLifecycle struct {
+	*fakePeerLifecycle
+	onRead func()
+}
+
+func (f *deleteOnReadBackLifecycle) PeerGetByGuid(guid string) (*PeerRegistration, error) {
+	if f.onRead != nil {
+		f.onRead()
+		f.onRead = nil
+	}
+	return f.fakePeerLifecycle.PeerGetByGuid(guid)
+}
+
+// Zero affected rows with the row gone must remain a not-found failure.
+func TestSetHbbsStatusVanishedRowIsNotFound(t *testing.T) {
+	db := newPeerSessionTestDB(t)
+	guid := projectionGuid(0x38)
+	peer := &model.Peer{Id: "123456789", Uuid: projectionBase64Uuid(38), Guid: &guid, MatchState: model.PeerMatchStateMatched}
+	mustCreatePeer(t, db, peer)
+	usePeerLifecycle(t, &deleteOnReadBackLifecycle{
+		fakePeerLifecycle: &fakePeerLifecycle{
+			statusResult: PeerMutationApplied,
+			getResults: map[string]*PeerRegistration{
+				guid: {Guid: guid, Id: peer.Id, Uuid: projectionHexUuid(38), Status: 1},
+			},
+		},
+		onRead: func() {
+			if err := db.Where("row_id = ?", peer.RowId).Delete(&model.Peer{}).Error; err != nil {
+				t.Errorf("delete peer: %v", err)
+			}
+		},
+	})
+	if err := AllService.PeerService.SetHbbsStatus(peer.RowId, 1, testOperator()); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("error = %v, want gorm.ErrRecordNotFound", err)
+	}
+	for _, row := range loadServerAuditRows(t, db) {
+		if row.Result == model.ServerAuditResultSuccess {
+			t.Fatalf("vanished row got a success audit entry: %+v", row)
+		}
 	}
 }
 
@@ -456,6 +509,96 @@ func TestUpdateAdminAuditsChangedFields(t *testing.T) {
 	if row.Context != "changed=hostname changed=alias" {
 		t.Fatalf("metadata audit context = %q, want changed field names only", row.Context)
 	}
+}
+
+// An unchanged metadata request writes neither the row nor an audit entry.
+func TestUpdateAdminNoOpSkipsUpdateAndAudit(t *testing.T) {
+	db := newPeerSessionTestDB(t)
+	peer := &model.Peer{Id: "310", Uuid: projectionBase64Uuid(66), Hostname: "host", Cpu: "cpu", Username: "user", Alias: "alias", Note: "note"}
+	mustCreatePeer(t, db, peer)
+	updates := 0
+	callbackName := "test:update_admin_no_peer_update"
+	if err := db.Callback().Update().Before("gorm:update").Register(callbackName, func(tx *gorm.DB) {
+		if tx.Statement.Table == "peers" {
+			updates++
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Update().Remove(callbackName) })
+	host, user, alias, note := "host", "user", "alias", "note"
+	if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId, Cpu: "cpu"}, &host, &user, &alias, &note, testOperator()); err != nil {
+		t.Fatalf("no-op update: %v", err)
+	}
+	if rows := loadServerAuditRows(t, db); updates != 0 || len(rows) != 0 {
+		t.Fatalf("no-op wrote updates=%d audits=%d", updates, len(rows))
+	}
+}
+
+func TestUpdateAdminZeroAffectedDistinguishesMissingAndNoOp(t *testing.T) {
+	t.Run("vanished row fails and rolls back", func(t *testing.T) {
+		db := newPeerSessionTestDB(t)
+		peer := &model.Peer{Id: "311", Uuid: projectionBase64Uuid(67), Hostname: "old"}
+		mustCreatePeer(t, db, peer)
+		callbackName := "test:update_admin_vanish"
+		if err := db.Callback().Update().Before("gorm:update").Register(callbackName, func(tx *gorm.DB) {
+			if tx.Statement.Table != "peers" {
+				return
+			}
+			if _, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context,
+				"DELETE FROM peers WHERE row_id = ?", peer.RowId); err != nil {
+				_ = tx.AddError(err)
+			}
+		}); err != nil {
+			t.Fatalf("register callback: %v", err)
+		}
+		t.Cleanup(func() { _ = db.Callback().Update().Remove(callbackName) })
+		host := "new"
+		if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId}, &host, nil, nil, nil, testOperator()); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Fatalf("error = %v, want gorm.ErrRecordNotFound", err)
+		}
+		if saved := loadPeer(t, db, peer.RowId); saved.Hostname != "old" {
+			t.Fatalf("row changed on vanished update: %+v", saved)
+		}
+		for _, row := range loadServerAuditRows(t, db) {
+			if row.Result == model.ServerAuditResultSuccess {
+				t.Fatalf("vanished row got a success audit entry: %+v", row)
+			}
+		}
+	})
+	t.Run("existing row no-op succeeds", func(t *testing.T) {
+		db := newPeerSessionTestDB(t)
+		peer := &model.Peer{Id: "312", Uuid: projectionBase64Uuid(68), Hostname: "old"}
+		mustCreatePeer(t, db, peer)
+		callbackName := "test:update_admin_zero"
+		if err := db.Callback().Update().After("gorm:update").Register(callbackName, func(tx *gorm.DB) {
+			if tx.Statement.Table == "peers" {
+				tx.RowsAffected = 0
+			}
+		}); err != nil {
+			t.Fatalf("register callback: %v", err)
+		}
+		t.Cleanup(func() { _ = db.Callback().Update().Remove(callbackName) })
+		host := "new"
+		if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: peer.RowId}, &host, nil, nil, nil, testOperator()); err != nil {
+			t.Fatalf("existing-row update: %v", err)
+		}
+		if saved := loadPeer(t, db, peer.RowId); saved.Hostname != "new" {
+			t.Fatalf("hostname = %q, want new", saved.Hostname)
+		}
+		rows := loadServerAuditRows(t, db)
+		if len(rows) != 1 || rows[0].Result != model.ServerAuditResultSuccess || rows[0].Context != "changed=hostname" {
+			t.Fatalf("audit rows = %+v, want one success changed=hostname entry", rows)
+		}
+	})
+	t.Run("absent row fails", func(t *testing.T) {
+		newPeerSessionTestDB(t)
+		host := "new"
+		alias := "new"
+		if err := AllService.PeerService.UpdateAdmin(&model.Peer{RowId: 9999}, &host, nil, &alias, nil, testOperator()); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Fatalf("error = %v, want gorm.ErrRecordNotFound", err)
+		}
+	})
 }
 
 // The generic full-row Update never carries administrator-owned metadata, even

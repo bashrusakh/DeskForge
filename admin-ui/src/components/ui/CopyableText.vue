@@ -1,21 +1,40 @@
 <template>
-  <button class="copyable-text" type="button" :title="title || String(text)" @click="copy">
-    <span class="copyable-text__value">{{ text || '-' }}</span>
-    <el-icon class="copyable-text__icon"><CopyDocument /></el-icon>
-  </button>
+  <DisclosureTooltip
+      :content="disclosureText"
+      popper-class="copyable-text-popper"
+      :show-after="0"
+      :hide-after="150"
+  >
+    <template #trigger="{ open }">
+      <button class="copyable-text" type="button" @click="copyAndOpen($event, open)">
+        <span class="copyable-text__value">{{ displayText }}</span>
+        <el-icon class="copyable-text__icon" aria-hidden="true"><CopyDocument /></el-icon>
+      </button>
+    </template>
+  </DisclosureTooltip>
 </template>
 
 <script setup lang="ts">
+  import { computed } from 'vue'
   import { ElMessage } from 'element-plus'
   import { CopyDocument } from '@element-plus/icons-vue'
   import { T } from '@/utils/i18n'
+  import DisclosureTooltip from './DisclosureTooltip.vue'
 
   const props = withDefaults(defineProps<{ text?: string | number, title?: string }>(), {
     text: '',
     title: '',
   })
 
-  const copy = async () => {
+  const displayText = computed(() => props.text || '—')
+  const disclosureText = computed(() => props.title || String(displayText.value))
+
+  const copyAndOpen = (event: Event, open: (event?: Event) => void): void => {
+    open(event)
+    copy()
+  }
+
+  const copy = async (): Promise<void> => {
     const value = String(props.text || '')
     if (!value) return
 
@@ -63,6 +82,7 @@
 }
 
 .copyable-text__value {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

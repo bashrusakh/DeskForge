@@ -18,7 +18,7 @@ import (
 
 func newPeerProjectionDB(t testing.TB) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "projection.db")+"?_txlock=immediate&_busy_timeout=5000"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "projection.db")+"?_txlock=immediate&_busy_timeout=5000&_journal_mode=WAL&_synchronous=FULL"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

@@ -4,10 +4,41 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/model"
 )
+
+func TestQuotaLockFastPathSkipsLockWhenUnenforced(t *testing.T) {
+	env := newQuotaTestEnv(t)
+	if env.svc.Entitlements().Enforced {
+		t.Fatal("default test profile is enforced")
+	}
+	quotaMu.Lock()
+	t.Cleanup(quotaMu.Unlock)
+
+	checked := false
+	done := make(chan error, 1)
+	go func() {
+		done <- env.svc.WithQuotaLock(func(check func(string, uint64) error) error {
+			checked = true
+			return check(model.LicenseQuotaUsers, 1)
+		})
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("quota check: %v", err)
+		}
+		if !checked {
+			t.Fatal("WithQuotaLock did not run the callback")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("WithQuotaLock blocked on quotaMu although entitlements are unenforced")
+	}
+}
 
 // An unknown persisted activation profile fails closed for quotas too: the
 // Free-tier limits apply instead of "no limit".

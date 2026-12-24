@@ -143,6 +143,7 @@ export const useSessionStore = defineStore('session', {
   }),
   getters: {
     inSession: (state) => state.phase === 'session',
+    connecting: (state) => state.phase === 'connecting',
     captureReady: (state) => state.phase === 'session' && state.captureConfirmed &&
       state.remoteWidth > 0 && state.remoteHeight > 0 &&
       state.presentedGeneration === state.captureGeneration,

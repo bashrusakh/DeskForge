@@ -18,11 +18,11 @@
   "devDependencies": {
     "@element-plus/icons-vue": "2.3.2",
     "@vitejs/plugin-vue": "6.1.2",
-    "rolldown": "~1.5.0",
+    "rolldown": "~1.6.0",
     "sass": "^1.43.4",
     "typescript": "5.9.3",
     "vite": "8.4.4",
-    "vue-tsc": "3.4.3"
+    "vue-tsc": "3.4.4"
   },
   "packageManager": "bun@1.5.0",
   "trustedDependencies": [

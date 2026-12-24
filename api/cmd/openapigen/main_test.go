@@ -1,7 +1,14 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -186,6 +193,267 @@ func TestNormalizeBinaryErrorResponses(t *testing.T) {
 	}
 	if got := script.Responses.Value("200").Value.Content; got["application/javascript"] == nil || got["application/json"] != nil {
 		t.Errorf("script content = %v, want the success media type unchanged", got)
+	}
+}
+
+// TestNormalizeTimestampFormats proves that the generator publishes the
+// timestamp contract on the model timestamp properties.
+func TestNormalizeTimestampFormats(t *testing.T) {
+	stamp := openapi3.NewStringSchema()
+	other := openapi3.NewStringSchema()
+	number := openapi3.NewIntegerSchema()
+	model := openapi3.NewObjectSchema()
+	model.Properties = map[string]*openapi3.SchemaRef{
+		"created_at": {Value: stamp},
+		"updated_at": {Value: other},
+		"expires_at": {Value: number},
+	}
+	document := &openapi3.T{
+		OpenAPI: "3.0.3",
+		Paths:   openapi3.NewPaths(),
+		Components: &openapi3.Components{Schemas: openapi3.Schemas{
+			"model.LoginLog": {Value: model},
+		}},
+	}
+
+	normalizeTimestampFormats(document)
+
+	for _, name := range []string{"created_at", "updated_at"} {
+		property := model.Properties[name].Value
+		if property.Format != "date-time" {
+			t.Errorf("%s format = %q, want date-time", name, property.Format)
+		}
+	}
+	if format := model.Properties["expires_at"].Value.Format; format != "" {
+		t.Errorf("expires_at format = %q, want it left alone", format)
+	}
+}
+
+// TestCheckedInDocumentsDeclareTimestampFormat guards the generated documents
+// that the TypeScript client is built from: the model timestamps are
+// RFC3339 date-time strings.
+func TestCheckedInDocumentsDeclareTimestampFormat(t *testing.T) {
+	for _, name := range []string{"api", "admin"} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join("..", "..", "docs", name, name+"_openapi.json")
+			document, err := openapi3.NewLoader().LoadFromFile(path)
+			if err != nil {
+				t.Fatalf("load %s: %v", path, err)
+			}
+			timestamps := 0
+			for schemaName, schema := range document.Components.Schemas {
+				for property, value := range schema.Value.Properties {
+					if property != "created_at" && property != "updated_at" {
+						continue
+					}
+					if !value.Value.Type.Is("string") {
+						continue
+					}
+					timestamps++
+					if value.Value.Format != "date-time" {
+						t.Errorf("%s.%s format = %q, want date-time", schemaName, property, value.Value.Format)
+					}
+				}
+			}
+			if timestamps == 0 {
+				t.Fatalf("%s declares no timestamp properties", path)
+			}
+		})
+	}
+}
+
+// modelDefinitions holds the parsed api/model package: the declared types and
+// the struct definitions whose custom_types.AutoTime fields publish the
+// timestamp contract.
+type modelDefinitions struct {
+	types   map[string]bool
+	structs map[string]*ast.StructType
+}
+
+// parseModelDefinitions parses the api/model package next to the api module.
+// The generator publishes the timestamp contract by property name, so the
+// generated documents are cross-checked against these definitions instead of
+// a hand-maintained list of schema names.
+func parseModelDefinitions(t *testing.T) modelDefinitions {
+	t.Helper()
+	directory := filepath.Join("..", "..", "model")
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatalf("read %s: %v", directory, err)
+	}
+	definitions := modelDefinitions{types: map[string]bool{}, structs: map[string]*ast.StructType{}}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(directory, name), nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		for _, declaration := range file.Decls {
+			generic, ok := declaration.(*ast.GenDecl)
+			if !ok || generic.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range generic.Specs {
+				typeSpec, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				definitions.types[typeSpec.Name.Name] = true
+				if structure, ok := typeSpec.Type.(*ast.StructType); ok {
+					definitions.structs[typeSpec.Name.Name] = structure
+				}
+			}
+		}
+	}
+	return definitions
+}
+
+// timestampProperties returns the JSON names of the custom_types.AutoTime
+// fields of a model struct. Embedded structs of the same package are
+// followed, so a model that embeds TimeModel inherits its timestamps.
+func (d modelDefinitions) timestampProperties(typeName string) map[string]bool {
+	names := map[string]bool{}
+	d.collectTimestampProperties(typeName, names, map[string]bool{})
+	return names
+}
+
+func (d modelDefinitions) collectTimestampProperties(typeName string, names, visiting map[string]bool) {
+	if visiting[typeName] {
+		return
+	}
+	visiting[typeName] = true
+	structure, ok := d.structs[typeName]
+	if !ok {
+		return
+	}
+	for _, field := range structure.Fields.List {
+		if len(field.Names) == 0 {
+			// An embedded struct contributes its own timestamp fields.
+			d.collectTimestampProperties(embeddedTypeName(field.Type), names, visiting)
+			continue
+		}
+		if !isAutoTimeType(field.Type) {
+			continue
+		}
+		for _, fieldName := range field.Names {
+			if name, published := jsonFieldName(fieldName, field.Tag); published {
+				names[name] = true
+			}
+		}
+	}
+}
+
+// embeddedTypeName returns the type name of an embedded field, or an empty
+// name when the field is not an embedded struct of the model package.
+func embeddedTypeName(expression ast.Expr) string {
+	switch embedded := expression.(type) {
+	case *ast.Ident:
+		return embedded.Name
+	case *ast.StarExpr:
+		if pointer, ok := embedded.X.(*ast.Ident); ok {
+			return pointer.Name
+		}
+	}
+	return ""
+}
+
+// isAutoTimeType reports whether the field type is custom_types.AutoTime.
+func isAutoTimeType(expression ast.Expr) bool {
+	selector, ok := expression.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	packageName, ok := selector.X.(*ast.Ident)
+	return ok && packageName.Name == "custom_types" && selector.Sel.Name == "AutoTime"
+}
+
+// jsonFieldName returns the name a model field is published under, and
+// whether it is published at all.
+func jsonFieldName(field *ast.Ident, tag *ast.BasicLit) (string, bool) {
+	if tag == nil {
+		return field.Name, true
+	}
+	value, err := strconv.Unquote(tag.Value)
+	if err != nil {
+		return field.Name, true
+	}
+	published, ok := reflect.StructTag(value).Lookup("json")
+	if !ok {
+		return field.Name, true
+	}
+	name, _, _ := strings.Cut(published, ",")
+	switch name {
+	case "-":
+		return "", false
+	case "":
+		return field.Name, true
+	}
+	return name, true
+}
+
+// TestGeneratedTimestampFormatsMatchTheModelDefinitions guards the published
+// timestamp contract in both directions: every property published as
+// format: date-time must be a custom_types.AutoTime field of its model, and
+// every custom_types.AutoTime field must be published as such. The generator
+// applies the format by property name, so a model that adds a plain string
+// field named like a timestamp would otherwise be published with a wrong
+// contract.
+func TestGeneratedTimestampFormatsMatchTheModelDefinitions(t *testing.T) {
+	definitions := parseModelDefinitions(t)
+	declared := map[string]bool{}
+	for typeName := range definitions.structs {
+		for name := range definitions.timestampProperties(typeName) {
+			declared[name] = true
+		}
+	}
+	for name := range declared {
+		if !timestampProperties[name] {
+			t.Errorf("the generator does not publish the model timestamp property %q as date-time", name)
+		}
+	}
+	for name := range timestampProperties {
+		if !declared[name] {
+			t.Errorf("the generator publishes %q as date-time, but no model field declares it as a timestamp", name)
+		}
+	}
+
+	for _, instance := range []string{"api", "admin"} {
+		t.Run(instance, func(t *testing.T) {
+			path := filepath.Join("..", "..", "docs", instance, instance+"_openapi.json")
+			document, err := openapi3.NewLoader().LoadFromFile(path)
+			if err != nil {
+				t.Fatalf("load %s: %v", path, err)
+			}
+			for schemaName, schema := range document.Components.Schemas {
+				expected := map[string]bool{}
+				known := false
+				if strings.HasPrefix(schemaName, "model.") {
+					typeName := strings.TrimPrefix(schemaName, "model.")
+					if !definitions.types[typeName] {
+						t.Errorf("%s is published but api/model declares no such type", schemaName)
+						continue
+					}
+					expected = definitions.timestampProperties(typeName)
+					known = true
+				}
+				for property, value := range schema.Value.Properties {
+					if value.Value == nil {
+						continue
+					}
+					want := ""
+					if known && expected[property] {
+						want = "date-time"
+					}
+					if value.Value.Format != want {
+						t.Errorf("%s.%s is published with format %q, want %q",
+							schemaName, property, value.Value.Format, want)
+					}
+				}
+			}
+		})
 	}
 }
 

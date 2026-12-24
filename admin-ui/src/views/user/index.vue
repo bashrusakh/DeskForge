@@ -54,15 +54,19 @@
           @selection-change="selectedRows = $event"
       >
         <template #group="{ row }">
-          <span v-if="row.group_id"> <el-tag>{{ listRes.groups.find(g => g.id === row.group_id)?.name || '#' + row.group_id }} </el-tag> </span>
-          <span v-else> - </span>
+          <div class="data-table__cell-inline">
+            <el-tag v-if="row.group_id">
+              <cell-text :text="listRes.groups.find(g => g.id === row.group_id)?.name || '#' + row.group_id" />
+            </el-tag>
+            <span v-else class="data-table__cell-meta">—</span>
+          </div>
         </template>
         <template #role="{ row }">
-          <span>{{ T(roleLabelKey(row.role)) }}</span>
+          <cell-text :text="T(roleLabelKey(row.role))" />
         </template>
         <template #status="{ row }">
           <el-tag :type="row.status === ENABLE_STATUS ? 'success' : 'info'">
-            {{ T(row.status === ENABLE_STATUS ? 'AccountActive' : 'AccountBlocked') }}
+            <cell-text :text="T(row.status === ENABLE_STATUS ? 'AccountActive' : 'AccountBlocked')" />
           </el-tag>
         </template>
         <template #rowActions="{ row }">
@@ -112,6 +116,7 @@
   import FilterBar from '@/components/ui/FilterBar.vue'
   import ActionsToolbar from '@/components/ui/ActionsToolbar.vue'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import RowActions from '@/components/ui/RowActions.vue'
   import { applyServerSort, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import { useBulkRemove } from '@/composables/useBulkRemove'

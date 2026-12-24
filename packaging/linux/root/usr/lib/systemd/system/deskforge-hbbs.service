@@ -1,0 +1,44 @@
+[Unit]
+Description=DeskForge ID/rendezvous server (hbbs)
+Documentation=https://github.com/bashrusakh/DeskForge/blob/main/docs/PACKAGING-LINUX.md
+Requires=deskforge-init.service
+After=deskforge-init.service network-online.target
+Wants=network-online.target
+PartOf=deskforge.target
+
+[Service]
+Type=simple
+User=deskforge
+Group=deskforge
+WorkingDirectory=/data
+EnvironmentFile=-/etc/deskforge/deskforge.env
+ExecStart=/usr/libexec/deskforge/hbbs
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+UMask=0027
+
+# Hardening. The product's runtime paths stay writable:
+# /data (native state), /app/data (shared API database) and /run/deskforge.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RemoveIPC=yes
+# AF_NETLINK: hbbs resolves the local address for LAN relay selection when
+# MASK is configured (local_ip_address uses netlink on Linux). hbbr does not
+# use that code path and keeps the narrower set.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+ReadWritePaths=/data /app/data /run/deskforge

@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// AutoTime 
+// AutoTime stores and serializes UTC timestamps; zero stores NULL.
 type AutoTime time.Time
 
 func (mt AutoTime) Value() (driver.Value, error) {
@@ -14,11 +14,10 @@ func (mt AutoTime) Value() (driver.Value, error) {
 	if t.UnixNano() == zeroTime.UnixNano() {
 		return nil, nil
 	}
-	return t, nil
+	return t.UTC(), nil
 }
 
 func (mt AutoTime) MarshalJSON() ([]byte, error) {
-	//b := make([]byte, 0, len("2006-01-02 15:04:05")+2)
-	b := time.Time(mt).AppendFormat([]byte{}, "\"2006-01-02 15:04:05\"")
-	return b, nil
+	b := time.Time(mt).UTC().AppendFormat([]byte{'"'}, time.RFC3339)
+	return append(b, '"'), nil
 }

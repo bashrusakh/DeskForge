@@ -1,7 +1,9 @@
 package service
 
 import (
+	"database/sql"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,7 +11,6 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
-	"log/slog"
 
 	"rustdesk-server/api/model"
 )
@@ -624,6 +625,9 @@ func TestRecordAuditConnGuardedUpdateReportsLostRace(t *testing.T) {
 		if injected || tx.Statement.Table != "audit_conns" {
 			return
 		}
+		if _, inTx := tx.Statement.ConnPool.(*sql.Tx); !inTx {
+			t.Error("guarded update ran outside a transaction")
+		}
 		injected = true
 		if err := tx.Exec("UPDATE audit_conns SET close_time = 999 WHERE id = ?", row.Id).Error; err != nil {
 			t.Errorf("inject concurrent close: %v", err)
@@ -717,6 +721,9 @@ func TestRecordAuditConnGuardedSessionClaimReportsLostRace(t *testing.T) {
 				if injected || tx.Statement.Table != "audit_conns" {
 					return
 				}
+				if _, inTx := tx.Statement.ConnPool.(*sql.Tx); !inTx {
+					t.Errorf("%s ran outside a transaction", test.name)
+				}
 				injected = true
 				if err := claimDB.Exec(
 					"UPDATE audit_conns SET session_id = '42' WHERE id = ?", row.Id,
@@ -751,6 +758,133 @@ func TestRecordAuditConnGuardedSessionClaimReportsLostRace(t *testing.T) {
 				t.Fatalf("row = %+v, want concurrent session claim preserved and no write applied", stored)
 			}
 		})
+	}
+}
+
+func TestRecordAuditConnNoWritePathsSkipTransaction(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		seed                         int
+		storedName, action, fromName string
+		want                         error
+	}{
+		{"close no match", 0, "", model.AuditActionClose, "", ErrAuditNoMatch},
+		{"close ambiguous", 2, "", model.AuditActionClose, "", ErrAuditAmbiguous},
+		{"update no match with empty fields", 0, "", "", "", ErrAuditNoMatch},
+		{"update ambiguous with empty fields", 2, "", "", "", ErrAuditAmbiguous},
+		{"update empty fields", 1, "", "", "", nil},
+		{"update already stored", 1, "same", "", "same", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newAuditTestDB(t)
+			guid := projectionGuid(0x50)
+			for i := 0; i < tc.seed; i++ {
+				row := &model.AuditConn{Action: model.AuditActionNew, ConnId: 7, Uuid: "uuid-a", FromName: tc.storedName, RegistrationGuid: auditGuidPtr(guid), Source: model.AuditSourceClient}
+				if err := db.Create(row).Error; err != nil {
+					t.Fatalf("seed row %d: %v", i, err)
+				}
+			}
+			queries, updates, readInTx := 0, 0, false
+			if err := db.Callback().Query().After("gorm:query").Register("test:audit_no_write_query", func(tx *gorm.DB) {
+				queries++
+				_, inTx := tx.Statement.ConnPool.(*sql.Tx)
+				readInTx = readInTx || inTx
+			}); err != nil {
+				t.Fatalf("register query observer: %v", err)
+			}
+			if err := db.Callback().Update().Before("gorm:update").Register("test:audit_no_write_update", func(*gorm.DB) { updates++ }); err != nil {
+				t.Fatalf("register update counter: %v", err)
+			}
+			err := (&AuditService{}).RecordAuditConn(&model.AuditConn{Action: tc.action, ConnId: 7, Uuid: "uuid-a", FromName: tc.fromName, RegistrationGuid: auditGuidPtr(guid)})
+			if (tc.want == nil && err != nil) || (tc.want != nil && !errors.Is(err, tc.want)) {
+				t.Fatalf("error = %v, want %v", err, tc.want)
+			}
+			if queries == 0 || readInTx || updates != 0 {
+				t.Fatalf("queries=%d readInTx=%v updates=%d, want candidate read outside a transaction and no write", queries, readInTx, updates)
+			}
+		})
+	}
+}
+
+func TestRecordAuditConnFindsCandidatesBeyondFirstPage(t *testing.T) {
+	db := newAuditTestDB(t)
+	guid := projectionGuid(0x52)
+	const connId int64 = 70
+	newRow := func(uuid, session, fromName string) *model.AuditConn {
+		return &model.AuditConn{Action: model.AuditActionNew, ConnId: connId, Uuid: uuid, SessionId: session, FromName: fromName, RegistrationGuid: auditGuidPtr(guid), Source: model.AuditSourceClient}
+	}
+	makeNoise := func() []*model.AuditConn {
+		rows := make([]*model.AuditConn, auditConnMatchPageSize)
+		for i := range rows {
+			rows[i] = newRow(projectionBase64Uuid(0x60), "", "")
+		}
+		return rows
+	}
+	target := newRow(projectionBase64Uuid(0x61), "", "old")
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.CreateInBatches(makeNoise(), 50).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(target).Error; err != nil {
+			return err
+		}
+		return tx.CreateInBatches(makeNoise(), 50).Error
+	}); err != nil {
+		t.Fatalf("seed candidates: %v", err)
+	}
+	audits := &AuditService{}
+	update := func(uuid, session, fromName string) error {
+		return audits.RecordAuditConn(&model.AuditConn{Action: "", ConnId: connId, Uuid: uuid, SessionId: session, FromName: fromName, RegistrationGuid: auditGuidPtr(guid)})
+	}
+	if err := update(projectionBase64Uuid(0x61), "", "updated"); err != nil {
+		t.Fatalf("update beyond first page: %v", err)
+	}
+	var stored model.AuditConn
+	if err := db.First(&stored, target.Id).Error; err != nil || stored.FromName != "updated" {
+		t.Fatalf("target = %+v, %v; want updated", stored, err)
+	}
+	second := newRow(projectionBase64Uuid(0x61), "", "")
+	if err := db.Create(second).Error; err != nil {
+		t.Fatalf("seed second match: %v", err)
+	}
+	if err := audits.RecordAuditConn(&model.AuditConn{Action: model.AuditActionClose, ConnId: connId, Uuid: projectionBase64Uuid(0x61), RegistrationGuid: auditGuidPtr(guid)}); !errors.Is(err, ErrAuditAmbiguous) {
+		t.Fatalf("close beyond first page error = %v, want ErrAuditAmbiguous", err)
+	}
+	if err := db.First(&stored, target.Id).Error; err != nil || stored.CloseTime != 0 {
+		t.Fatalf("ambiguous close stored %+v, %v", stored, err)
+	}
+	// Two empty-session candidates beyond page 1 with a payload session id.
+	if err := update(projectionBase64Uuid(0x61), "99", "blocked"); !errors.Is(err, ErrAuditAmbiguous) {
+		t.Fatalf("session fallback error = %v, want ErrAuditAmbiguous", err)
+	}
+	var rows []model.AuditConn
+	if err := db.Where("id IN ?", []uint{target.Id, second.Id}).Find(&rows).Error; err != nil || len(rows) != 2 || rows[0].FromName == "blocked" || rows[1].FromName == "blocked" || rows[0].SessionId != "" || rows[1].SessionId != "" {
+		t.Fatalf("ambiguous session fallback wrote rows: %+v, %v", rows, err)
+	}
+	// An exact-session match beyond page 1 beats empty-session rows on earlier
+	// and later pages; only the exact row is updated.
+	var early model.AuditConn
+	if err := db.Order("id ASC").First(&early).Error; err != nil {
+		t.Fatalf("load early row: %v", err)
+	}
+	exactUuid := projectionBase64Uuid(0x62)
+	repoint := func(row *model.AuditConn, values map[string]any) {
+		if err := db.Model(row).Updates(values).Error; err != nil {
+			t.Fatalf("repoint row %d: %v", row.Id, err)
+		}
+	}
+	repoint(&early, map[string]any{"uuid": exactUuid})
+	repoint(target, map[string]any{"uuid": exactUuid, "session_id": "42", "from_name": "exact-old"})
+	repoint(second, map[string]any{"uuid": exactUuid})
+	if err := update(exactUuid, "42", "exact-updated"); err != nil {
+		t.Fatalf("exact session update beyond first page: %v", err)
+	}
+	if err := db.First(&stored, target.Id).Error; err != nil || stored.FromName != "exact-updated" || stored.SessionId != "42" {
+		t.Fatalf("exact row = %+v, %v; want updated", stored, err)
+	}
+	var others []model.AuditConn
+	if err := db.Where("id IN ?", []uint{early.Id, second.Id}).Find(&others).Error; err != nil || len(others) != 2 || others[0].FromName != "" || others[0].SessionId != "" || others[1].FromName != "" || others[1].SessionId != "" {
+		t.Fatalf("empty-session rows changed: %+v, %v", others, err)
 	}
 }
 

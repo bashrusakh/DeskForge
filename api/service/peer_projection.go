@@ -71,6 +71,9 @@ type registrationPageSource interface {
 // before marking any row registration_gone: HBBS paging is not a snapshot, so a
 // shifted window can omit a live registration and absence from the collected
 // list alone is not proof. A source without it fails the sync before writes.
+// The sync confirms one page with bounded concurrent point reads, so an
+// implementation must be safe for concurrent calls; ServerCmdRegistrationSource
+// opens one loopback connection per command and is.
 type RegistrationLookup interface {
 	GetRegistration(guid string) (*PeerRegistration, error)
 }

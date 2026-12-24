@@ -2,6 +2,7 @@ import { reactive, ref, type Ref } from 'vue'
 import { createLatestListLoader } from '@/utils/serverSort.ts'
 import { shareExpiry } from '@/utils/shareExpiry.ts'
 import { useReactiveNow } from '@/composables/useReactiveNow'
+import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { formatShareDuration, formatShareDurationSeconds } from '@/utils/shareDuration.ts'
 import { useAppStore } from '@/store/app'
 import { shareRecordBatchDelete as admin_batchDelete, shareRecordList as admin_list, shareRecordRemove as admin_remove } from '@/api/client'
@@ -92,7 +93,12 @@ export function useRepositories (api_type: ShareRecordScope = 'my') {
 
   const now = useReactiveNow()
   const appStore = useAppStore()
-  const expiry = (row: ShareRecordRow) => shareExpiry(row, now.value)
+  const display = useDisplayTime()
+  const expiry = (row: ShareRecordRow) => shareExpiry(row, now.value, {
+    locale: display.locale.value,
+    timeZone: display.timeZone.value,
+    withTimeZone: true,
+  })
   const expiryLabel = (row: ShareRecordRow): string => expiry(row).kind === 'forever' ? '—' : expiry(row).label
   const expiryTagType = (row: ShareRecordRow): ExpiryTagType => {
     const { kind } = expiry(row)

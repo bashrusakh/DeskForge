@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"rustdesk-server/api/model"
 )
 
@@ -27,6 +28,11 @@ type PeerService struct {
 // ensures its projection row exists.
 func (ps *PeerService) ResolveClaim(id, uuid string) (*PeerClaim, error) {
 	return ResolvePeerClaim(DB, ps.claimLookup(), id, uuid)
+}
+
+// ResolveClaimGuid ensures the claimed device's projection row exists and returns its registration GUID.
+func (ps *PeerService) ResolveClaimGuid(id, uuid string) (string, error) {
+	return ResolvePeerClaimGuid(DB, ps.claimLookup(), id, uuid)
 }
 
 // FindClaim correlates a client-claimed device identity without creating a
@@ -62,24 +68,20 @@ func (ps *PeerService) InfoByRowId(id uint) *model.Peer {
 	return p
 }
 
-// ListByUserIds returns the catalog devices owned by the given users. It
-// applies the same matched-registration scope as every other catalog list:
-// quarantined/unreconciled rows with a retained legacy user_id are operator
-// resolution rows, not devices.
+// ListByUserIds returns catalog devices with verified assignments owned by the
+// given users. It applies the same matched-registration scope as every other
+// catalog list: quarantined/unreconciled rows with a retained legacy user_id
+// are operator resolution rows, not devices.
 func (ps *PeerService) ListByUserIds(userIds []uint, page, pageSize uint) (res *model.PeerList) {
 	res = &model.PeerList{}
 	res.SetRequest(page, pageSize)
 	tx := DB.Model(&model.Peer{}).Scopes(model.PeerCatalogScope())
+	tx.Where("assignment_state = ?", model.PeerAssignmentStateVerified)
 	tx.Where("user_id in (?)", userIds)
 	tx.Count(&res.Total)
 	tx.Scopes(Paginate(page, pageSize))
 	tx.Find(&res.Peers)
 	return
-}
-
-func (ps *PeerService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.PeerList {
-	res, _ := ps.ListChecked(page, pageSize, where)
-	return res
 }
 
 // ListChecked distinguishes database errors from an empty directory.
@@ -97,6 +99,162 @@ func (ps *PeerService) ListChecked(page, pageSize uint, where func(tx *gorm.DB))
 		return res, err
 	}
 	return res, nil
+}
+
+// matchedPeerCount is one grouped row of the complete matched set: how many
+// matched peer rows carry Id.
+type matchedPeerCount struct {
+	Id    string `gorm:"column:id"`
+	Count int64  `gorm:"column:count"`
+}
+
+// matchedPeerCountById counts the complete matched set per device Id. Rows
+// outside a caller's page or batch slice still count, so truncation cannot
+// make an Id with several matched rows look unique.
+func matchedPeerCountById(ids []string) (map[string]int64, error) {
+	counts := make(map[string]int64, len(ids))
+	if len(ids) == 0 {
+		return counts, nil
+	}
+	var rows []matchedPeerCount
+	if err := DB.Model(&model.Peer{}).
+		Scopes(model.PeerCatalogScope()).
+		Select("id, COUNT(*) AS count").
+		Where("id IN (?)", ids).
+		Group("id").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		counts[row.Id] = row.Count
+	}
+	return counts, nil
+}
+
+// peerIds returns the distinct non-empty device Ids of peers.
+func peerIds(peers []*model.Peer) []string {
+	ids := make([]string, 0, len(peers))
+	seen := make(map[string]struct{}, len(peers))
+	for _, peer := range peers {
+		if peer == nil || peer.Id == "" {
+			continue
+		}
+		if _, ok := seen[peer.Id]; ok {
+			continue
+		}
+		seen[peer.Id] = struct{}{}
+		ids = append(ids, peer.Id)
+	}
+	return ids
+}
+
+// ApplyUniqueMatchedPresence sets Presence on the sole matched row for each
+// device Id among peers, classified by model.PeerPresenceAt at syncedAt/now,
+// and clears Presence on every other row: non-matched rows never carry
+// presence, and an Id with zero or at least two matched rows is ambiguous.
+// Uniqueness is counted over the complete matched set in the database, never
+// only the given slice, so a paginated caller cannot make a duplicated Id look
+// unique. It is response-only and never writes.
+func (ps *PeerService) ApplyUniqueMatchedPresence(peers []*model.Peer, syncedAt, now int64) error {
+	matched, err := matchedPeerCountById(peerIds(peers))
+	if err != nil {
+		return err
+	}
+	applyUniqueMatchedPresence(peers, matched, syncedAt, now)
+	return nil
+}
+
+// applyUniqueMatchedPresence classifies peers using matched, the number of
+// matched rows per device Id over the complete matched set.
+func applyUniqueMatchedPresence(peers []*model.Peer, matched map[string]int64, syncedAt, now int64) {
+	for _, peer := range peers {
+		if peer == nil {
+			continue
+		}
+		if peer.MatchState == model.PeerMatchStateMatched && matched[peer.Id] == 1 {
+			peer.Presence = model.PeerPresenceAt(*peer, syncedAt, now)
+		} else {
+			peer.Presence = ""
+		}
+	}
+}
+
+// UniqueMatchedOnlineById reports, per device Id, whether the Id's exactly
+// one matched registration is online at the singleton snapshot. Ids with
+// zero or several matched rows, or a stale snapshot, are absent or false.
+// One snapshot read and one matched-only query serve the whole batch; that
+// query is the complete matched set, so its per-Id counts are the uniqueness
+// rule.
+func (ps *PeerService) UniqueMatchedOnlineById(ids []string) (map[string]bool, error) {
+	online := make(map[string]bool, len(ids))
+	if len(ids) == 0 {
+		return online, nil
+	}
+	syncedAt, err := model.PresenceSyncedAt(DB)
+	if err != nil {
+		return nil, err
+	}
+	var matched []model.Peer
+	if err := DB.Select("id", "match_state", "hbbs_online").
+		Scopes(model.PeerCatalogScope()).
+		Where("id IN (?)", ids).
+		Find(&matched).Error; err != nil {
+		return nil, err
+	}
+	peers := make([]*model.Peer, len(matched))
+	matchedCount := make(map[string]int64, len(matched))
+	for i := range matched {
+		peers[i] = &matched[i]
+		matchedCount[matched[i].Id]++
+	}
+	applyUniqueMatchedPresence(peers, matchedCount, syncedAt, model.PeerPresenceNow())
+	for _, peer := range peers {
+		if peer.Presence != "" {
+			online[peer.Id] = peer.Presence == model.PeerPresenceOnline
+		}
+	}
+	return online, nil
+}
+
+// DeletedPeerIds reports the device Ids whose peer registration is deleted: a
+// registration_gone row exists and no matched row does. The complete peer set
+// for the requested Ids is read in one grouped query; Ids without a peer row,
+// or with only quarantined/unreconciled rows, are absent from the result.
+func (ps *PeerService) DeletedPeerIds(ids []string) (map[string]bool, error) {
+	deleted := make(map[string]bool)
+	if len(ids) == 0 {
+		return deleted, nil
+	}
+	var rows []struct {
+		Id         string `gorm:"column:id"`
+		MatchState int    `gorm:"column:match_state"`
+	}
+	if err := DB.Model(&model.Peer{}).
+		Select("id, match_state").
+		Where("id IN (?) AND match_state IN (?)", ids, []int{
+			model.PeerMatchStateMatched,
+			model.PeerMatchStateRegistrationGone,
+		}).
+		Group("id, match_state").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	matched := make(map[string]bool, len(rows))
+	gone := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		switch row.MatchState {
+		case model.PeerMatchStateMatched:
+			matched[row.Id] = true
+		case model.PeerMatchStateRegistrationGone:
+			gone[row.Id] = true
+		}
+	}
+	for id := range gone {
+		if !matched[id] {
+			deleted[id] = true
+		}
+	}
+	return deleted, nil
 }
 
 // Create inserts a peer row, enforcing the quotas the row consumes (see
@@ -326,8 +484,22 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 			return err
 		}
 		changed := changedPeerMetadata(current, u, hostname, username, alias, note)
-		if err := tx.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes).Error; err != nil {
-			return err
+		if len(changed) == 0 {
+			return nil
+		}
+		res := tx.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			// MySQL reports changed rows, not matched rows. Zero affected rows
+			// with the row absent is a vanished row; with the row still present
+			// the update converged on the stored values and is a no-op success.
+			var exists model.Peer
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Select("row_id").Where("row_id = ?", u.RowId).First(&exists).Error; err != nil {
+				return err
+			}
 		}
 		entry := peerAuditEntry(operator, model.ServerAuditActionPeerMetadataUpdate, current)
 		for _, name := range changed {

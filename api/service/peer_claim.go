@@ -71,28 +71,31 @@ func FindPeerClaim(db *gorm.DB, lookup PeerClaimLookup, id, uuid string) (*PeerC
 	return resolvePeerClaim(db, lookup, id, uuid, false)
 }
 
+// ResolvePeerClaimGuid validates a claim like ResolvePeerClaim, ensures its projection row exists, and returns the registration GUID.
+func ResolvePeerClaimGuid(db *gorm.DB, lookup PeerClaimLookup, id, uuid string) (string, error) {
+	registration, registrationUuid, err := resolvePeerClaimRegistration(lookup, id, uuid)
+	if err != nil {
+		return "", err
+	}
+	if db == nil {
+		return "", fmt.Errorf("%w: no database", ErrPeerClaimStore)
+	}
+	found, err := peerProjectionExists(db, registration.Guid)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrPeerClaimStore, err)
+	}
+	if !found {
+		if err := createLeanPeerProjectionRow(db, *registration, registrationUuid); err != nil {
+			return "", fmt.Errorf("%w: %v", ErrPeerClaimStore, err)
+		}
+	}
+	return registration.Guid, nil
+}
+
 func resolvePeerClaim(db *gorm.DB, lookup PeerClaimLookup, id, uuid string, createMissing bool) (*PeerClaim, error) {
-	normalizedUuid, err := validatePeerClaim(id, uuid)
+	registration, registrationUuid, err := resolvePeerClaimRegistration(lookup, id, uuid)
 	if err != nil {
 		return nil, err
-	}
-	if lookup == nil {
-		return nil, fmt.Errorf("%w: no registration lookup", ErrPeerClaimUnavailable)
-	}
-	registration, err := lookup.GetRegistrationById(id)
-	if err != nil {
-		return nil, classifyPeerClaimLookupError(err)
-	}
-	if registration == nil {
-		return nil, fmt.Errorf("%w: empty registration", ErrPeerClaimUnavailable)
-	}
-	registrationUuid, err := normalizePeerUuid(registration.Uuid)
-	if err != nil || registrationUuid == "" || registrationUuid != normalizedUuid {
-		return nil, ErrPeerClaimIdentityMismatch
-	}
-	if registration.Id != id ||
-		len(registration.Guid) != peerGuidHexChars || !isLowerHex(registration.Guid) {
-		return nil, fmt.Errorf("%w: inconsistent registration", ErrPeerClaimUnavailable)
 	}
 	if db == nil {
 		return nil, fmt.Errorf("%w: no database", ErrPeerClaimStore)
@@ -117,6 +120,32 @@ func resolvePeerClaim(db *gorm.DB, lookup PeerClaimLookup, id, uuid string, crea
 	}
 	claim.Peer = row
 	return claim, nil
+}
+
+func resolvePeerClaimRegistration(lookup PeerClaimLookup, id, uuid string) (*PeerRegistration, string, error) {
+	normalizedUuid, err := validatePeerClaim(id, uuid)
+	if err != nil {
+		return nil, "", err
+	}
+	if lookup == nil {
+		return nil, "", fmt.Errorf("%w: no registration lookup", ErrPeerClaimUnavailable)
+	}
+	registration, err := lookup.GetRegistrationById(id)
+	if err != nil {
+		return nil, "", classifyPeerClaimLookupError(err)
+	}
+	if registration == nil {
+		return nil, "", fmt.Errorf("%w: empty registration", ErrPeerClaimUnavailable)
+	}
+	registrationUuid, err := normalizePeerUuid(registration.Uuid)
+	if err != nil || registrationUuid == "" || registrationUuid != normalizedUuid {
+		return nil, "", ErrPeerClaimIdentityMismatch
+	}
+	if registration.Id != id ||
+		len(registration.Guid) != peerGuidHexChars || !isLowerHex(registration.Guid) {
+		return nil, "", fmt.Errorf("%w: inconsistent registration", ErrPeerClaimUnavailable)
+	}
+	return registration, registrationUuid, nil
 }
 
 // validatePeerClaim enforces the client claim shape and returns the UUID in
@@ -169,26 +198,18 @@ func findPeerProjectionByGuid(db *gorm.DB, guid string) (model.Peer, bool, error
 	return rows[0], true, nil
 }
 
-// createPeerProjectionRow inserts the minimal projection row for a registration
-// and treats a lost unique-GUID race as a read. The row carries the
-// registration's status marker, its HBBS presence facts (online and last seen,
-// exactly as the projection sync stores them) and the instant of this HBBS
-// read, so a claimed device starts with a confirmed status projection rather
-// than unknown. The insert is attempted in its
-// own short transaction and, if it fails, the row is re-read in a fresh session
-// outside that transaction.
-//
-// Per-engine guarantee: MySQL/InnoDB defaults to REPEATABLE READ, where every
-// read inside the failed transaction would reuse the snapshot of its first read
-// and could not see the concurrently committed winner; the fresh session starts
-// a new snapshot and sees it. PostgreSQL (READ COMMITTED) and SQLite also give
-// the fresh read the latest committed state. When no row is found, the original
-// insert error is returned unchanged, so a real failure is not hidden as a
-// retry.
-func createPeerProjectionRow(db *gorm.DB, registration PeerRegistration, normalizedUuid string) (model.Peer, error) {
+func peerProjectionExists(db *gorm.DB, guid string) (bool, error) {
+	var rows []model.Peer
+	if err := db.Select("row_id").Where("guid = ?", guid).Limit(1).Find(&rows).Error; err != nil {
+		return false, err
+	}
+	return len(rows) > 0, nil
+}
+
+func newPeerProjectionRow(registration PeerRegistration, normalizedUuid string) model.Peer {
 	guid := registration.Guid
 	status := registration.Status
-	created := model.Peer{
+	return model.Peer{
 		Id:              registration.Id,
 		Uuid:            peerUuidStorageRepresentation(normalizedUuid),
 		Guid:            &guid,
@@ -199,9 +220,21 @@ func createPeerProjectionRow(db *gorm.DB, registration PeerRegistration, normali
 		HbbsStatus:      &status,
 		HbbsStatusAt:    time.Now().Unix(),
 	}
-	insertErr := db.Transaction(func(tx *gorm.DB) error {
-		return tx.Create(&created).Error
-	})
+}
+
+func insertPeerProjectionRow(db *gorm.DB, registration PeerRegistration, normalizedUuid string) (model.Peer, error) {
+	created := newPeerProjectionRow(registration, normalizedUuid)
+	err := db.Session(&gorm.Session{SkipDefaultTransaction: true}).Create(&created).Error
+	return created, err
+}
+
+// createPeerProjectionRow inserts the minimal projection row (HBBS identity,
+// matched status/presence and this read's instant) and treats a lost unique-GUID
+// race as a read. The insert is one autocommit statement; on failure the row is
+// re-read in a fresh session, so MySQL REPEATABLE READ sees the winner. When no
+// row is found, the original insert error is returned unchanged.
+func createPeerProjectionRow(db *gorm.DB, registration PeerRegistration, normalizedUuid string) (model.Peer, error) {
+	created, insertErr := insertPeerProjectionRow(db, registration, normalizedUuid)
 	if insertErr == nil {
 		return created, nil
 	}
@@ -213,6 +246,21 @@ func createPeerProjectionRow(db *gorm.DB, registration PeerRegistration, normali
 		return model.Peer{}, insertErr
 	}
 	return conflicting, nil
+}
+
+func createLeanPeerProjectionRow(db *gorm.DB, registration PeerRegistration, normalizedUuid string) error {
+	_, insertErr := insertPeerProjectionRow(db, registration, normalizedUuid)
+	if insertErr == nil {
+		return nil
+	}
+	found, err := peerProjectionExists(db, registration.Guid)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return insertErr
+	}
+	return nil
 }
 
 // PeerSysinfoInventory is the client-reported inventory that /api/sysinfo may
@@ -310,4 +358,3 @@ func (ps *PeerService) UpdateSysinfoInventory(guid string, inventory PeerSysinfo
 	}
 	return nil
 }
-
