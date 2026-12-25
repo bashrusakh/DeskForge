@@ -80,6 +80,17 @@ func ResolveScopedPrincipal(db *gorm.DB, actorUserID uint) (*ScopedPrincipal, er
 	}, nil
 }
 
+// IsOrgScopeDenial reports whether err is an expected principal or scope
+// denial rather than a database or availability failure. Callers map expected
+// denials to their bounded denial response and propagate other errors as 5xx.
+func IsOrgScopeDenial(err error) bool {
+	return errors.Is(err, ErrOrgContextDenied) ||
+		errors.Is(err, ErrOrgScopeRequired) ||
+		errors.Is(err, ErrScopeInvalid) ||
+		errors.Is(err, ErrOrganizationDisabled) ||
+		errors.Is(err, gorm.ErrRecordNotFound)
+}
+
 // RequestScopedPrincipal resolves the scope for a controller request. A valid
 // principal stored by middleware is reused without another database query
 // after checking it matches the actor and any stored scope. Direct controller

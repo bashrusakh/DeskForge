@@ -470,8 +470,28 @@ func (ct *User) GroupUsersForShare(c *gin.Context) {
 		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
 		return
 	}
-	groups, users, err := service.AllService.UserService.GroupUsersForShareChecked(cu)
+	var groups []*model.Group
+	var users []*model.User
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		principal, resolveErr := service.RequestScopedPrincipal(c, cu)
+		if resolveErr != nil {
+			if service.IsOrgScopeDenial(resolveErr) {
+				response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+				return
+			}
+			response.FailStatus(c, 500, 500, "failed to load recipients")
+			return
+		}
+		groups, users, err = service.AllService.UserService.GroupUsersForShareForPrincipal(principal)
+	} else {
+		groups, users, err = service.AllService.UserService.GroupUsersForShareChecked(cu)
+	}
 	if err != nil {
+		if service.IsOrgScopeDenial(err) {
+			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
 		response.FailStatus(c, 500, 500, "failed to load recipients")
 		return
 	}

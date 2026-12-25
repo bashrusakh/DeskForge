@@ -653,6 +653,13 @@ func validateDeployPolicyTuple(id, uuidHex, pkHex string) error {
 // expired or already consumed row denies. A database failure is an error so
 // HBBS answers ERROR and fails closed.
 //
+// With organizations enabled the transaction first validates and locks the
+// deployment row's persisted token (token row before deployment row), requires
+// an active organization-matching token and enabled organization for
+// organization-owned rows, and retries once if a concurrent deploy replaced
+// the candidate row. Missing, revoked, expired or mismatched tokens deny
+// without consuming or auditing.
+//
 // The guarded update is the concurrency control: concurrent queries for one
 // record serialize on the row and exactly one observes consumed_at = 0.
 func DeployPolicyDecision(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex string) (bool, error) {
@@ -669,53 +676,26 @@ func DeployPolicyDecision(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex s
 	if !require {
 		return true, nil
 	}
+	if organizationsFeatureEnabled() {
+		for attempt := 0; attempt < 2; attempt++ {
+			allow, retry, err := deployPolicyDecisionOrgOnce(ctx, db, id, uuidHex, pkHex)
+			if err != nil {
+				return false, fmt.Errorf("deploy policy: consume deployment: %w", err)
+			}
+			if !retry {
+				return allow, nil
+			}
+		}
+		return false, nil
+	}
 	allow := false
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := deviceDeployNow().Unix()
-		orgIsolation := organizationsFeatureEnabled()
-		var checkedOrg uint
-		if orgIsolation {
-			var row model.DeviceDeployment
-			if err := tx.Select("row_id", "organization_id", "consumed_at", "expires_at", "uuid_hex", "pk_hex").
-				Where("id = ?", id).Limit(1).Find(&row).Error; err != nil {
-				return err
-			}
-			if row.RowId == 0 || row.ConsumedAt != 0 || row.ExpiresAt <= now ||
-				row.UuidHex != uuidHex || row.PkHex != pkHex {
-				return nil
-			}
-			checkedOrg = row.OrganizationId
-			if checkedOrg > 0 {
-				if err := requireDeviceDeployOrgEnabled(tx, checkedOrg); err != nil {
-					if errors.Is(err, ErrDeviceTokenInvalid) {
-						return nil
-					}
-					return err
-				}
-			}
-			var peers []model.Peer
-			if err := tx.Select("row_id", "id", "user_id", "group_id", "assignment_state").
-				Where("id = ?", id).Find(&peers).Error; err != nil {
-				return err
-			}
-			for i := range peers {
-				peerOrg, err := PeerOrganizationID(tx, &peers[i])
-				if err != nil {
-					return err
-				}
-				if peerOrg > 0 && peerOrg != checkedOrg {
-					return nil
-				}
-			}
-		}
 		guarded := tx.Model(&model.DeviceDeployment{}).
 			Where(
 				"id = ? AND consumed_at = 0 AND expires_at > ? AND uuid_hex = ? AND pk_hex = ?",
 				id, now, uuidHex, pkHex,
 			)
-		if orgIsolation {
-			guarded = guarded.Where("organization_id = ?", checkedOrg)
-		}
 		res := guarded.Updates(map[string]any{"consumed_at": now})
 		if res.Error != nil {
 			return res.Error
@@ -744,6 +724,123 @@ func DeployPolicyDecision(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex s
 		return false, fmt.Errorf("deploy policy: consume deployment: %w", err)
 	}
 	return allow, nil
+}
+
+// errDeployPolicyCandidateChanged asks for one retry with a fresh transaction
+// when a concurrent deploy replaced the deployment candidate after its
+// non-locking read but before the locked re-read.
+var errDeployPolicyCandidateChanged = errors.New("deploy policy: deployment candidate changed")
+
+// deployPolicyDecisionOrgOnce decides one organization-isolated consume. The
+// non-locking deployment read identifies the persisted token; the token row is
+// then locked before the deployment row (the shared token -> deployment lock
+// order), and the deployment candidate is re-read under its row lock so a
+// concurrent replacement is retried instead of consuming a mismatched row.
+func deployPolicyDecisionOrgOnce(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex string) (bool, bool, error) {
+	allow := false
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := deviceDeployNow().Unix()
+		var candidate model.DeviceDeployment
+		if err := tx.Select("row_id", "id", "token_id", "organization_id", "consumed_at", "expires_at", "uuid_hex", "pk_hex").
+			Where("id = ?", id).Limit(1).Find(&candidate).Error; err != nil {
+			return err
+		}
+		if candidate.RowId == 0 || candidate.ConsumedAt != 0 || candidate.ExpiresAt <= now ||
+			candidate.UuidHex != uuidHex || candidate.PkHex != pkHex {
+			return nil
+		}
+		if err := validateDeployPolicyTokenBinding(tx, &candidate, now); err != nil {
+			if errors.Is(err, ErrDeviceTokenInvalid) || errors.Is(err, ErrDeviceTokenRevoked) ||
+				errors.Is(err, ErrDeviceTokenExpired) {
+				return nil
+			}
+			return err
+		}
+		var row model.DeviceDeployment
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("row_id", "id", "token_id", "organization_id", "consumed_at", "expires_at", "uuid_hex", "pk_hex").
+			Where("id = ?", id).Limit(1).Find(&row).Error; err != nil {
+			return err
+		}
+		if row.RowId == 0 || row.RowId != candidate.RowId || row.TokenId != candidate.TokenId ||
+			row.OrganizationId != candidate.OrganizationId || row.ConsumedAt != candidate.ConsumedAt ||
+			row.ExpiresAt != candidate.ExpiresAt || row.UuidHex != candidate.UuidHex || row.PkHex != candidate.PkHex {
+			return errDeployPolicyCandidateChanged
+		}
+		var peers []model.Peer
+		if err := tx.Select("row_id", "id", "user_id", "group_id", "assignment_state").
+			Where("id = ?", id).Find(&peers).Error; err != nil {
+			return err
+		}
+		for i := range peers {
+			peerOrg, err := PeerOrganizationID(tx, &peers[i])
+			if err != nil {
+				return err
+			}
+			if peerOrg > 0 && peerOrg != row.OrganizationId {
+				return nil
+			}
+		}
+		res := tx.Model(&model.DeviceDeployment{}).
+			Where(
+				"id = ? AND consumed_at = 0 AND expires_at > ? AND uuid_hex = ? AND pk_hex = ? AND organization_id = ? AND token_id = ?",
+				id, now, uuidHex, pkHex, row.OrganizationId, row.TokenId,
+			).
+			Updates(map[string]any{"consumed_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return nil
+		}
+		entry := ServerAuditEntry{
+			OrganizationId: featureAuditOrganization(row.OrganizationId),
+			Action:         model.ServerAuditActionDeviceDeployConsume,
+			ObjectId:       id,
+			Result:         model.ServerAuditResultSuccess,
+		}
+		entry.Context.Count("token_id", int64(row.TokenId))
+		if err := recordServerAudit(tx, entry); err != nil {
+			return err
+		}
+		allow = true
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errDeployPolicyCandidateChanged) {
+			return false, true, nil
+		}
+		return false, false, err
+	}
+	return allow, false, nil
+}
+
+// validateDeployPolicyTokenBinding locks and validates the token persisted on
+// the deployment row before any deployment lock or consume write. An
+// organization-owned row without a persisted token fails closed; an internal
+// organization-zero row with token_id 0 keeps the legacy no-token path.
+func validateDeployPolicyTokenBinding(tx *gorm.DB, row *model.DeviceDeployment, now int64) error {
+	if row.TokenId == 0 {
+		if row.OrganizationId != 0 {
+			return ErrDeviceTokenInvalid
+		}
+		return nil
+	}
+	var token model.DeviceApiToken
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id", "organization_id", "revoked_at", "expires_at").
+		Where("id = ?", row.TokenId).Limit(1).Find(&token).Error; err != nil {
+		return err
+	}
+	if err := validateDeployTokenState(&token, row.OrganizationId, now, true); err != nil {
+		return err
+	}
+	if token.OrganizationId > 0 {
+		if err := requireDeviceDeployOrgEnabled(tx, token.OrganizationId); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DeployPolicy is the loopback handler entry point: the same decision as

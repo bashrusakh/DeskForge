@@ -189,7 +189,8 @@ It is controlled by `app.organizations-enabled`
 (`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED`, default `false`). With the flag off,
 none of the organization routes below are registered, existing routes and
 single-tenant behavior for valid flows are unchanged (the flag-independent
-collection/tag ownership guards below still apply), and authenticated requests,
+collection/tag ownership and personal collection preload guards below still
+apply), and authenticated requests,
 including device-token routes observed by route class, record only throttled,
 bounded shadow counters: route class, bounded scope kind (`global`, `org` for a
 valid organization principal or an organization-bound device token, `none` for
@@ -259,12 +260,16 @@ administrator acting through `/api/admin/org/users/*` is covered. The shared
 service scope requires a non-zero `OrgId` (or explicit global scope) and rejects
 zero/invalid scope instead of matching all rows; direct object reads and batch
 helpers return not-found for foreign ids and reject a mixed batch as a whole.
-Scope-middleware availability is distinct: `OrgScopeNative` rejects expected
-persisted-principal denials with HTTP `401` (`{"error":"Unauthorized"}`) and
-transient scope-database failures with HTTP `503`
-(`{"error":"AuthDatabaseUnavailable"}`), while `OrgScopeAdmin` returns the admin
+Scope availability is distinct from expected denials: `OrgScopeNative` rejects
+expected persisted-principal denials with HTTP `401`
+(`{"error":"Unauthorized"}`) and transient scope-database failures with HTTP
+`503` (`{"error":"AuthDatabaseUnavailable"}`); `OrgScopeAdmin` returns the admin
 `403` `NoAccess` envelope for expected denials and `500` on unexpected
-scope-database failures.
+scope-database failures. With the flag on, handlers and services reuse the
+stored request principal; unexpected request-path database failures return
+bounded 5xx availability responses instead of `401`/`403` or `ParamsError`
+denials, with no raw database error text. Expected handler/service denials keep
+their bounded denial responses (for example `ParamsError` or `NoAccess`).
 
 For those organization routes and provisioning paths, seats count only enabled
 self-service members with `org_role` `org_admin` or `org_member`; disabled
@@ -333,6 +338,12 @@ batches are rejected as a whole before any mutation.
   the caller's own address book and, for an organization caller, attributed to
   its organization; only admin and operator callers keep arbitrary-id lookup,
   while global auditors and other callers follow address-book filtering.
+- **Personal My Devices session revocation:** the personal
+  `/api/admin/my/peer/delete` and `/batchDelete` routes address only peer rows
+  owned by the caller (`peers.user_id = operator.Id`) regardless of the
+  organization flag. A missing or foreign row gets the same not-found result; a
+  mixed batch rolls back as a whole, and failure audits never carry a foreign
+  peer GUID.
 - **Collections, rules and ACL:** collection ownership immutability and
   owner-scoped child deletes apply regardless of the feature flag:
   `UpdateCollection` changes only the collection name (a supplied owner cannot
@@ -365,9 +376,17 @@ batches are rejected as a whole before any mutation.
   The singleton `AccessPolicy` remains global server-level configuration; access
   requires both endpoints in the same enabled organization (unassigned devices
   still follow the global policy).
-- **Device credentials and assignments:** device API tokens created with the
-  flag on bind to the persisted operator's enabled organization; global staff
-  and nil operators create legacy organization-zero server tokens.
+- **Device credentials and assignments:** with the flag on, organization-bound
+  device API token `Create` and `CreateForScope` validate and lock the target
+  organization's existence and enabled state inside the token write
+  transaction; `Create` also validates and locks the persisted non-global
+  operator's active membership and status. A missing or disabled organization,
+  or an inactive or invalid-membership operator for `Create`, rejects before
+  writing any token row or creation audit. Concurrent organization disable
+  serializes on the organization row: a create that commits first is revoked by
+  the disable, while a disable that commits first makes the create reject.
+  `CreateForScope` with global scope, and `Create` with a global-staff or nil
+  operator, keep organization-zero tokens; flag-off behavior is unchanged.
   `CreateForScope` is a service-level path for a future organization
   administrator surface and is not exposed over HTTP yet. Organization-zero
   tokens are legacy server-scoped credentials, not wildcards: they cannot
@@ -523,7 +542,7 @@ an operation with an unknown outcome.
 
 The native API supports the personal and shared address-book contract (`/api/ab/personal`, `/api/ab/shared/profiles` and per-book peer/tag operations). The legacy `GET /api/ab` and `POST /api/ab` snapshot contract is no longer supported. RustDesk 1.2.3 and other clients requiring that contract must be upgraded; RustDesk 1.2.4 introduced support for the modern API.
 
-Personal tag creation requires a collection owned by the tag owner when `collection_id > 0` regardless of the organization flag (flag-off included), and the personal tag list preloads only the caller-owned collection.
+Personal tag creation requires a collection owned by the tag owner when `collection_id > 0`, and the personal tag and address-book lists preload only the caller-owned `Collection`; a foreign or missing collection yields no `Collection`. These guards apply regardless of the organization flag (flag-off included).
 
 An address-book row is identified by `(user_id, collection_id, peer id)`:
 `POST /api/ab/peer/add` upserts that row (the stock client keys the book by peer
@@ -662,10 +681,19 @@ fails closed). With `AccessPolicy.RequireDeployment` off the answer is always
 allow (Auto mode) and nothing is written. With it on, one unconsumed
 unexpired deployment row for the id must match both the UUID and the public
 key; a single guarded update consumes it and only that update allows the
-registration. A mismatching, missing, expired or already consumed row denies,
-and concurrent queries for one row yield exactly one allow. A consumed row
-followed by a failed HBBS registration is unusable: re-run
-`POST /api/devices/deploy` to replace it before retrying.
+registration. With organizations enabled, the consume transaction reads the
+candidate row to identify its persisted token, validates and locks that token,
+then locks and re-reads the deployment row (token row before deployment row,
+serializing with token revoke and organization disable). The token must exist,
+be unrevoked and unexpired, match the row's organization, and, for a nonzero
+organization, belong to an enabled organization; a missing/deleted, revoked,
+expired, mismatched or disabled-organization token denies without consuming or
+writing a `device_deploy_consume` audit entry. An organization-owned row with
+`token_id = 0` fails closed; legacy organization-zero rows with `token_id = 0`
+and flag-off behavior are unchanged. A mismatching, missing, expired or already
+consumed row denies, and concurrent queries for one row yield exactly one
+allow. A consumed row followed by a failed HBBS registration is unusable:
+re-run `POST /api/devices/deploy` to replace it before retrying.
 
 HBBS verifies a presented session token with `RUSTDESK_API_JWT_KEY`. If that
 key is empty, no presented token can be verified and every one is refused (fail
@@ -1039,7 +1067,9 @@ token, and the user-session middlewares never accept a device token. Unknown,
 revoked or expired tokens are rejected, and a token without the required scope
 is denied. `last_used_at` is refreshed at most once per five minutes. Create
 and revoke write `device_token_create` / `device_token_revoke` server-observed
-audit entries; the secret and hash are never part of an audit row.
+audit entries; the secret and hash are never part of an audit row. See
+[Device credentials and assignments](#data-plane-isolation-and-attribution)
+for organization-bound creation, locking and create-versus-disable behavior.
 
 ### Device deployment
 

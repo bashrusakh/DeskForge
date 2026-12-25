@@ -1,11 +1,9 @@
 package middleware
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/response"
@@ -56,11 +54,7 @@ func OrgScopeNative() gin.HandlerFunc {
 // isExpectedOrgScopeDenial classifies expected persisted-principal scope
 // denials shared by the native and admin scope middlewares.
 func isExpectedOrgScopeDenial(err error) bool {
-	return errors.Is(err, service.ErrOrgContextDenied) ||
-		errors.Is(err, service.ErrOrgScopeRequired) ||
-		errors.Is(err, service.ErrScopeInvalid) ||
-		errors.Is(err, service.ErrOrganizationDisabled) ||
-		errors.Is(err, gorm.ErrRecordNotFound)
+	return service.IsOrgScopeDenial(err)
 }
 
 // OrgScopeAdmin resolves the persisted-principal scope for authenticated admin

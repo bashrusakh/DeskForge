@@ -146,21 +146,42 @@ func (ps *PeerService) ListCheckedInScope(scope Scope, page, pageSize uint, wher
 // FindByIdInScope loads the first peer row with id inside scope, returning a
 // zero row for a foreign or missing peer.
 func (ps *PeerService) FindByIdInScope(id string, scope Scope) *model.Peer {
-	if err := scope.Validate(); err != nil {
-		return &model.Peer{}
-	}
-	if scope.Global {
-		return ps.FindById(id)
-	}
-	tx, err := PeerScopeQuery(scopeSubqueryDB(DB).Model(&model.Peer{}), scope)
-	if err != nil {
-		return &model.Peer{}
-	}
-	peer := &model.Peer{}
-	if err := tx.Select("peers.*").Where("peers.id = ?", id).First(peer).Error; err != nil {
+	peer, err := ps.FindByIdInScopeChecked(id, scope)
+	if err != nil || peer == nil {
 		return &model.Peer{}
 	}
 	return peer
+}
+
+// FindByIdInScopeChecked loads one peer inside scope and distinguishes an
+// absent or foreign row from a database failure.
+func (ps *PeerService) FindByIdInScopeChecked(id string, scope Scope) (*model.Peer, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	var peer model.Peer
+	if scope.Global {
+		err := scopeSubqueryDB(DB).Where("id = ?", id).First(&peer).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &peer, nil
+	}
+	tx, err := PeerScopeQuery(scopeSubqueryDB(DB).Model(&model.Peer{}), scope)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.Select("peers.*").Where("peers.id = ?", id).First(&peer).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &peer, nil
 }
 
 // PeerIDsInScope returns the subset of ids that have at least one peer row
@@ -617,11 +638,16 @@ func accountRollbackVerified(id uint) bool {
 
 // RevokeUserDeviceSessions revokes only the operator's sessions associated
 // with the device row and audits the outcome. The peer row itself is read,
-// never changed. A requested row that no longer exists is an error, matching
-// the not_found audit entry written for it: the API never reports success for
-// a row it did not find.
+// never changed. Only a peer row owned by the operator is addressable; a
+// missing or foreign row is the same not-found error and rolls the batch back.
 func (ps *PeerService) RevokeUserDeviceSessions(rowId uint, operator *model.User) (int64, error) {
 	return ps.RevokeUserDeviceSessionsBatch([]uint{rowId}, operator)
+}
+
+// RevokeUserDeviceSessionsForPrincipal is the request-path variant that reuses
+// an already resolved principal instead of reloading the operator scope.
+func (ps *PeerService) RevokeUserDeviceSessionsForPrincipal(principal *ScopedPrincipal, rowId uint, operator *model.User) (int64, error) {
+	return ps.RevokeUserDeviceSessionsBatchForPrincipal(principal, []uint{rowId}, operator)
 }
 
 // RevokeUserDeviceSessionsBatch aggregates the caller's sessions for every
@@ -630,27 +656,49 @@ func (ps *PeerService) RevokeUserDeviceSessions(rowId uint, operator *model.User
 // ids are one requested row. The audit shares the deletion transaction, so a
 // failed audit write revokes nothing. A transaction error alone does not prove
 // the rollback, so the post-rollback entries are verified failures or unknown
-// outcomes. A requested row that no longer exists fails the whole batch with a
-// not-found error and rolls back the other revocations, so the API answer and
-// the audit agree instead of reporting success next to a not_found entry.
+// outcomes. A requested row that no longer exists or is owned by another user
+// fails the whole batch with the same not-found error and rolls back the other
+// revocations, so the API answer and the audit agree instead of reporting
+// success next to a not_found entry.
 // Matching compares UUID representations by bytes (normalizePeerUuid), so
 // base64 and legacy hex device values agree.
 func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, operator *model.User) (int64, error) {
 	if operator == nil || operator.Id == 0 {
 		return 0, nil
 	}
-	requested := uniqueRowIds(rowIds)
-	if len(requested) == 0 {
-		return 0, nil
-	}
-	var scope Scope
 	scoped := organizationsFeatureEnabled()
+	var scope Scope
 	if scoped {
 		principal, err := ResolveScopedPrincipal(DB, operator.Id)
 		if err != nil {
 			return 0, err
 		}
 		scope = principal.Scope
+	}
+	return ps.revokeUserDeviceSessionsBatch(scope, scoped, rowIds, operator)
+}
+
+// RevokeUserDeviceSessionsBatchForPrincipal is the request-path batch variant
+// that reuses an already resolved principal instead of reloading the scope.
+func (ps *PeerService) RevokeUserDeviceSessionsBatchForPrincipal(principal *ScopedPrincipal, rowIds []uint, operator *model.User) (int64, error) {
+	if operator == nil || operator.Id == 0 {
+		return 0, nil
+	}
+	scoped := organizationsFeatureEnabled()
+	var scope Scope
+	if scoped {
+		if !validScopedPrincipal(principal) {
+			return 0, ErrScopeInvalid
+		}
+		scope = principal.Scope
+	}
+	return ps.revokeUserDeviceSessionsBatch(scope, scoped, rowIds, operator)
+}
+
+func (ps *PeerService) revokeUserDeviceSessionsBatch(scope Scope, scoped bool, rowIds []uint, operator *model.User) (int64, error) {
+	requested := uniqueRowIds(rowIds)
+	if len(requested) == 0 {
+		return 0, nil
 	}
 	userId := operator.Id
 	var revoked int64
@@ -671,11 +719,11 @@ func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, operator *mo
 			peerQuery = peerQuery.Select(
 				"peers.row_id", "peers.id", "peers.uuid", "peers.guid",
 				"peers.user_id", "peers.group_id", "peers.assignment_state",
-			).Where("peers.row_id IN (?)", requested)
+			).Where("peers.row_id IN (?) AND peers.user_id = ?", requested, userId)
 		} else {
 			peerQuery = peerQuery.Select(
 				"row_id", "id", "uuid", "guid", "user_id", "group_id", "assignment_state",
-			).Where("row_id in (?)", requested)
+			).Where("row_id IN (?) AND user_id = ?", requested, userId)
 		}
 		var peers []model.Peer
 		if err := peerQuery.Find(&peers).Error; err != nil {

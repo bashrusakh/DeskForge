@@ -613,15 +613,17 @@ func TestDeviceDeployOrgBoundaryAndPolicy(t *testing.T) {
 		userB := deviceOrgMemberUser(env, "policy-user-b", orgB.Id)
 		seedDeployPolicy(t, env.db, true)
 		now := time.Now()
-		seedRow := func(id string, orgID uint) {
+		tokenA, _ := orgAccessToken(t, env, orgA.Id, "policy-deploy-a")
+		tokenZero, _ := orgAccessToken(t, env, 0, "policy-deploy-zero")
+		seedRow := func(id string, orgID, tokenID uint) {
 			if err := env.db.Create(&model.DeviceDeployment{
 				Id: id, UuidHex: deployUuidHex(0x31), PkHex: deployPkHex(0x31),
-				OrganizationId: orgID, TokenId: 7, ExpiresAt: now.Add(time.Hour).Unix(),
+				OrganizationId: orgID, TokenId: tokenID, ExpiresAt: now.Add(time.Hour).Unix(),
 			}).Error; err != nil {
 				t.Fatal(err)
 			}
 		}
-		seedRow("policy-a", orgA.Id)
+		seedRow("policy-a", orgA.Id, tokenA.Id)
 		if allow, err := DeployPolicyDecision(context.Background(), env.db, "policy-a", deployUuidHex(0x31), deployPkHex(0x31)); err != nil || !allow {
 			t.Fatalf("enabled org policy = %v, %v; want allow", allow, err)
 		}
@@ -632,7 +634,7 @@ func TestDeviceDeployOrgBoundaryAndPolicy(t *testing.T) {
 			t.Fatalf("consumed row allowed again = %v, %v", allow, err)
 		}
 
-		seedRow("policy-disabled", orgA.Id)
+		seedRow("policy-disabled", orgA.Id, tokenA.Id)
 		if err := env.db.Model(&model.Organization{}).Where("id = ?", orgA.Id).
 			Update("status", model.OrganizationStatusDisabled).Error; err != nil {
 			t.Fatal(err)
@@ -648,7 +650,7 @@ func TestDeviceDeployOrgBoundaryAndPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		seedRow("policy-missing-org", 99999)
+		seedRow("policy-missing-org", 99999, tokenA.Id)
 		if allow, err := DeployPolicyDecision(context.Background(), env.db, "policy-missing-org", deployUuidHex(0x31), deployPkHex(0x31)); err != nil || allow {
 			t.Fatalf("missing org policy = %v, %v; want deny nil", allow, err)
 		}
@@ -656,7 +658,7 @@ func TestDeviceDeployOrgBoundaryAndPolicy(t *testing.T) {
 			t.Fatalf("missing-org denied policy consumed row: %+v", row)
 		}
 
-		seedRow("policy-conflict", orgA.Id)
+		seedRow("policy-conflict", orgA.Id, tokenA.Id)
 		conflictGuid := projectionGuid(0x32)
 		peerB := &model.Peer{
 			Id: "policy-conflict", Uuid: projectionBase64Uuid(0x32), Guid: &conflictGuid,
@@ -678,11 +680,11 @@ func TestDeviceDeployOrgBoundaryAndPolicy(t *testing.T) {
 			t.Fatalf("peer matching org policy = %v, %v; want allow", allow, err)
 		}
 
-		seedRow("policy-zero", 0)
+		seedRow("policy-zero", 0, tokenZero.Id)
 		if allow, err := DeployPolicyDecision(context.Background(), env.db, "policy-zero", deployUuidHex(0x31), deployPkHex(0x31)); err != nil || !allow {
 			t.Fatalf("legacy org0 policy = %v, %v; want allow", allow, err)
 		}
-		seedRow("policy-zero-conflict", 0)
+		seedRow("policy-zero-conflict", 0, tokenZero.Id)
 		zeroGuid := projectionGuid(0x33)
 		mustCreatePeer(t, env.db, &model.Peer{
 			Id: "policy-zero-conflict", Uuid: projectionBase64Uuid(0x33), Guid: &zeroGuid,

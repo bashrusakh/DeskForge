@@ -251,12 +251,12 @@ Organization administration is **disabled by default**
 313 and enabling the flag adds no migration, OpenAPI change or new environment
 setting. With the flag off, the organization routes are not registered,
 existing routes and single-tenant behavior for valid flows are unchanged (the
-flag-independent collection/tag ownership guards apply), and authenticated
-requests record only bounded, throttled shadow counters with fixed route
-templates (never usernames, organization names, email, tokens, IPs, request
-bodies, query strings or raw URLs); `rows_would_filter` stays `0` because the
-flag-off shadow is an observation control that does not traverse converted
-scoped handlers and is not used as Stage 4 isolation proof. See the
+flag-independent collection/tag ownership and preload guards apply), and
+authenticated requests record only bounded, throttled shadow counters with
+fixed route templates (never usernames, organization names, email, tokens, IPs,
+request bodies, query strings or raw URLs); `rows_would_filter` stays `0`
+because the flag-off shadow is an observation control that does not traverse
+converted scoped handlers and is not used as Stage 4 isolation proof. See the
 authoritative
 [organization portal contract](../api/README.md#organization-portal) and
 [data-plane isolation and attribution](../api/README.md#data-plane-isolation-and-attribution)
@@ -307,26 +307,40 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   scope; global staff keep the global legacy view. Organization scope requires
   an enabled organization; foreign and missing objects share the not-found
   result, mixed-organization batches are rejected whole, and organization-zero
-  non-global self-service accounts are denied on scoped surfaces. The
-  authoritative scope, attribution, collection/ACL, login-log, client-audit and
+  non-global self-service accounts are denied on scoped surfaces. Handlers and
+  services reuse the stored request principal; unexpected request-path database
+  failures return bounded 5xx availability responses instead of
+  auth/`ParamsError` denials, with no raw error text. The authoritative scope,
+  attribution, availability, collection/ACL, login-log, client-audit and
   share-capability contract is
   [data-plane isolation and attribution](../api/README.md#data-plane-isolation-and-attribution).
-  Collection ownership immutability/owner-scoped child deletes and the
-  personal-tag collection-ownership rule apply regardless of the flag (valid
+  Collection ownership immutability/owner-scoped child deletes, the
+  personal-tag collection-ownership rule and caller-owned collection preloads
+  for personal tag and address-book lists apply regardless of the flag (valid
   flag-off single-tenant flows are unchanged); see
-  [native address books](../api/README.md#native-address-books) for the tag
-  rule.
+  [native address books](../api/README.md#native-address-books).
+  Personal My Devices session revoke routes
+  (`/api/admin/my/peer/delete` and `/batchDelete`) address only caller-owned
+  peer rows regardless of the flag; foreign and missing rows share the
+  not-found result, mixed batches roll back as a whole, and audit entries carry
+  no foreign peer GUID.
 - **Device tokens and deployments after upgrade:** existing device API tokens
   and deployments stay `organization_id = 0` after upgrade and are legacy
   server-scoped credentials, not wildcards: they cannot operate on an
   organization-owned peer, user or group. Device API tokens created with the
   flag on bind to the persisted operator's enabled organization; global staff
-  and the legacy `/api/admin/device_token/create` route create
-  organization-zero server tokens. Organization-bound deployments carry the
-  token organization. Deployments keep one row per peer id: consumed or expired
-  rows are unusable and retained until the next deployment of that id replaces
-  the row with a fresh tuple and 24-hour TTL (expired rows are also removed by
-  the retention maintenance pass); token revoke or organization disable deletes
+  and the legacy `/api/admin/device_token/create` route create organization-zero
+  server tokens. Token creation validates and locks the organization (and, for
+  `Create`, the persisted non-global operator's active membership/status)
+  inside the write transaction: a missing or disabled target rejects before any
+  token row or creation audit, and concurrent disable serializes (a committed
+  token is revoked by disable; a disable-first create rejects); flag-off,
+  global-scope and nil-operator behavior is unchanged. Organization-bound
+  deployments carry the token organization. Deployments keep one row per peer
+  id: consumed or expired rows are unusable and retained until the next
+  deployment of that id replaces the row with a fresh tuple and 24-hour TTL
+  (expired rows are also removed by the retention maintenance pass); token
+  revoke or organization disable deletes
   unconsumed rows. With the flag on, deploy locks and re-checks the persisted
   token row inside its transaction, serializing with token revoke and
   organization disable cleanup; a missing, unreadable, revoked/expired or
@@ -338,19 +352,27 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   best-effort entry (`result=unknown` with `reason=rollback_unconfirmed`, or
   `reason=commit_unconfirmed` when only the commit acknowledgement was lost),
   following server-audit failure-result semantics, and the persisted
-  organization is authoritative. Cross-organization deploy and CLI actions
-  write no peer or deployment row; deploy answers `ID_TAKEN` or
-  `SERVER_ERROR` as specified in the API contract, and organization-boundary
+  organization is authoritative. With the flag on, loopback `deploy-policy`
+  consumption validates and locks the deployment row's persisted token before
+  locking the deployment row (serialized with token revoke and organization
+  disable): a missing/deleted, revoked/expired, organization-mismatched or
+  disabled-organization token, or an organization-owned row with `token_id = 0`,
+  denies without consuming the row or writing a consume audit; legacy
+  organization-zero `token_id = 0` rows and flag-off behavior are unchanged.
+  Cross-organization deploy and CLI actions write no peer or deployment row;
+  deploy answers `ID_TAKEN` or `SERVER_ERROR` as specified in the API contract,
+  and organization-boundary
   CLI peer denial renders as a missing projection (`device: registration not
   found` with a rejected `registration_not_found` audit). CLI username lookup
   follows database equality/collation on the locked account (MySQL
   case-insensitive; SQLite/PostgreSQL exact). To enable a second organization, a
   global administrator creates it, provisions its members, and issues
   organization-bound device tokens through the service-level `CreateForScope`
-  path; no HTTP route exposes `CreateForScope` yet. Full token, deployment, CLI
-  and serialization behavior is in
-  [device credentials and assignments](../api/README.md#data-plane-isolation-and-attribution)
-  and [Device deployment](../api/README.md#device-deployment).
+  path; no HTTP route exposes `CreateForScope` yet. Full token creation,
+  deployment, loopback consume, CLI and serialization behavior is in
+  [device credentials and assignments](../api/README.md#data-plane-isolation-and-attribution),
+  [Device deployment](../api/README.md#device-deployment) and
+  [Internal policy channel](../api/README.md#internal-policy-channel).
 - **OAuth, LDAP and default groups:** public registration
   (`POST /api/admin/user/register`) is closed with the existing
   `RegisterClosed` response and creates no user. New OAuth/LDAP accounts go to

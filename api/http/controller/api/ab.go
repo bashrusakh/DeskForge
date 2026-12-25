@@ -19,6 +19,60 @@ import (
 type Ab struct {
 }
 
+var errAbParams = errors.New("ParamsError")
+
+func abAuthUnavailable(c *gin.Context) {
+	c.JSON(http.StatusServiceUnavailable, response.ErrorResponse{Error: "AuthDatabaseUnavailable"})
+}
+
+func (a *Ab) requestPrincipal(c *gin.Context, u *model.User) (*service.ScopedPrincipal, error) {
+	if !service.OrganizationsFeatureEnabled() {
+		return nil, nil
+	}
+	return service.RequestScopedPrincipal(c, u)
+}
+
+func (a *Ab) failRequestScope(c *gin.Context, err error) {
+	if service.IsOrgScopeDenial(err) {
+		response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	abAuthUnavailable(c)
+}
+
+func abStoreLoadFailed(c *gin.Context, message string) {
+	if service.OrganizationsFeatureEnabled() {
+		abAuthUnavailable(c)
+		return
+	}
+	c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: message})
+}
+
+func abStoreFailed(c *gin.Context, message string, err error) {
+	if service.OrganizationsFeatureEnabled() {
+		if response.ErrorEntitlement(c, err) {
+			return
+		}
+		abAuthUnavailable(c)
+		return
+	}
+	response.Error(c, response.TranslateMsg(c, message)+err.Error())
+}
+
+func abTagByName(uid uint, name string, cid uint) (*model.Tag, error) {
+	if service.OrganizationsFeatureEnabled() {
+		return service.AllService.TagService.InfoByUserIdAndNameAndCollectionIdChecked(uid, name, cid)
+	}
+	return service.AllService.TagService.InfoByUserIdAndNameAndCollectionId(uid, name, cid), nil
+}
+
+func abAddressBookEntry(uid uint, id string, cid uint) (*model.AddressBook, error) {
+	if service.OrganizationsFeatureEnabled() {
+		return service.AllService.AddressBookService.InfoByUserIdAndIdAndCidChecked(uid, id, cid)
+	}
+	return service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, id, cid), nil
+}
+
 // PTags
 // @Tags [Personal]
 // @Summary
@@ -33,20 +87,23 @@ type Ab struct {
 func (a *Ab) PTags(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
-	_, uid, cid, err := a.CheckGuid(u, guid)
+	principal, err := a.requestPrincipal(c, u)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, err.Error()))
+		a.failRequestScope(c, err)
+		return
+	}
+	uid, cid, ok := a.checkGuidForRequest(c, u, principal, guid)
+	if !ok {
 		return
 	}
 
 	//check privileges
-	if !service.AllService.AddressBookService.CheckUserReadPrivilege(u, uid, cid) {
-		response.Error(c, response.TranslateMsg(c, "NoAccess"))
+	if !a.requireAbPrivilege(c, u, principal, uid, cid, abPrivilegeRead) {
 		return
 	}
 	tags, err := service.AllService.TagService.ListByUserIdAndCollectionIdChecked(uid, cid)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load tags"})
+		abStoreLoadFailed(c, "failed to load tags")
 		return
 	}
 	c.JSON(http.StatusOK, tags.Tags)
@@ -74,19 +131,26 @@ func (a *Ab) TagAdd(c *gin.Context) {
 
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
-	_, uid, cid, err := a.CheckGuid(u, guid)
+	principal, err := a.requestPrincipal(c, u)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, err.Error()))
+		a.failRequestScope(c, err)
+		return
+	}
+	uid, cid, ok := a.checkGuidForRequest(c, u, principal, guid)
+	if !ok {
 		return
 	}
 
 	//check privileges
-	if !service.AllService.AddressBookService.CheckUserWritePrivilege(u, uid, cid) {
-		response.Error(c, response.TranslateMsg(c, "NoAccess"))
+	if !a.requireAbPrivilege(c, u, principal, uid, cid, abPrivilegeWrite) {
 		return
 	}
 
-	tag := service.AllService.TagService.InfoByUserIdAndNameAndCollectionId(uid, t.Name, cid)
+	tag, err := abTagByName(uid, t.Name, cid)
+	if err != nil {
+		abAuthUnavailable(c)
+		return
+	}
 	if tag != nil && tag.Id != 0 {
 		response.Error(c, response.TranslateMsg(c, "ItemExists"))
 		return
@@ -95,7 +159,12 @@ func (a *Ab) TagAdd(c *gin.Context) {
 	t.CollectionId = cid
 	err = service.AllService.TagService.Create(t)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		if service.OrganizationsFeatureEnabled() &&
+			(errors.Is(err, service.ErrTagCollectionOwnerInvalid) || errors.Is(err, gorm.ErrInvalidData)) {
+			response.Error(c, response.TranslateMsg(c, "OperationFailed"))
+			return
+		}
+		abStoreFailed(c, "OperationFailed", err)
 		return
 	}
 	c.String(http.StatusOK, "")
@@ -122,24 +191,35 @@ func (a *Ab) TagRename(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
-	_, uid, cid, err := a.CheckGuid(u, guid)
+	principal, err := a.requestPrincipal(c, u)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, err.Error()))
+		a.failRequestScope(c, err)
+		return
+	}
+	uid, cid, ok := a.checkGuidForRequest(c, u, principal, guid)
+	if !ok {
 		return
 	}
 
 	//check privileges
-	if !service.AllService.AddressBookService.CheckUserWritePrivilege(u, uid, cid) {
-		response.Error(c, response.TranslateMsg(c, "NoAccess"))
+	if !a.requireAbPrivilege(c, u, principal, uid, cid, abPrivilegeWrite) {
 		return
 	}
 
-	tag := service.AllService.TagService.InfoByUserIdAndNameAndCollectionId(uid, t.Old, cid)
+	tag, err := abTagByName(uid, t.Old, cid)
+	if err != nil {
+		abAuthUnavailable(c)
+		return
+	}
 	if tag == nil || tag.Id == 0 {
 		response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	ntag := service.AllService.TagService.InfoByUserIdAndNameAndCollectionId(uid, t.New, cid)
+	ntag, err := abTagByName(uid, t.New, cid)
+	if err != nil {
+		abAuthUnavailable(c)
+		return
+	}
 	if ntag != nil && ntag.Id != 0 {
 		response.Error(c, response.TranslateMsg(c, "ItemExists"))
 		return
@@ -147,7 +227,7 @@ func (a *Ab) TagRename(c *gin.Context) {
 	tag.Name = t.New
 	err = service.AllService.TagService.Update(tag)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		abStoreFailed(c, "OperationFailed", err)
 		return
 	}
 	c.String(http.StatusOK, "")
@@ -173,19 +253,26 @@ func (a *Ab) TagUpdate(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
-	_, uid, cid, err := a.CheckGuid(u, guid)
+	principal, err := a.requestPrincipal(c, u)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, err.Error()))
+		a.failRequestScope(c, err)
+		return
+	}
+	uid, cid, ok := a.checkGuidForRequest(c, u, principal, guid)
+	if !ok {
 		return
 	}
 
 	//check privileges
-	if !service.AllService.AddressBookService.CheckUserWritePrivilege(u, uid, cid) {
-		response.Error(c, response.TranslateMsg(c, "NoAccess"))
+	if !a.requireAbPrivilege(c, u, principal, uid, cid, abPrivilegeWrite) {
 		return
 	}
 
-	tag := service.AllService.TagService.InfoByUserIdAndNameAndCollectionId(uid, t.Name, cid)
+	tag, err := abTagByName(uid, t.Name, cid)
+	if err != nil {
+		abAuthUnavailable(c)
+		return
+	}
 	if tag == nil || tag.Id == 0 {
 		response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
 		return
@@ -193,7 +280,7 @@ func (a *Ab) TagUpdate(c *gin.Context) {
 	tag.Color = t.Color
 	err = service.AllService.TagService.Update(tag)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		abStoreFailed(c, "OperationFailed", err)
 		return
 	}
 	c.String(http.StatusOK, "")
@@ -221,27 +308,34 @@ func (a *Ab) TagDel(c *gin.Context) {
 	//fmt.Println(t)
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
-	_, uid, cid, err := a.CheckGuid(u, guid)
+	principal, err := a.requestPrincipal(c, u)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, err.Error()))
+		a.failRequestScope(c, err)
+		return
+	}
+	uid, cid, ok := a.checkGuidForRequest(c, u, principal, guid)
+	if !ok {
 		return
 	}
 
 	//check privileges
-	if !service.AllService.AddressBookService.CheckUserFullControlPrivilege(u, uid, cid) {
-		response.Error(c, response.TranslateMsg(c, "NoAccess"))
+	if !a.requireAbPrivilege(c, u, principal, uid, cid, abPrivilegeFullControl) {
 		return
 	}
 
 	for _, name := range *t {
-		tag := service.AllService.TagService.InfoByUserIdAndNameAndCollectionId(uid, name, cid)
+		tag, err := abTagByName(uid, name, cid)
+		if err != nil {
+			abAuthUnavailable(c)
+			return
+		}
 		if tag == nil || tag.Id == 0 {
 			response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
 		err = service.AllService.TagService.Delete(tag)
 		if err != nil {
-			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
+			abStoreFailed(c, "OperationFailed", err)
 			return
 		}
 	}
@@ -380,13 +474,17 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 func (a *Ab) sharedProfilesScoped(c *gin.Context, user *model.User) {
 	principal, err := service.RequestScopedPrincipal(c, user)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, response.ErrorResponse{Error: "Unauthorized"})
+		if service.IsOrgScopeDenial(err) {
+			c.JSON(http.StatusUnauthorized, response.ErrorResponse{Error: "Unauthorized"})
+		} else {
+			abAuthUnavailable(c)
+		}
 		return
 	}
 	var res []*api.SharedProfilesPayload
 	myAbCollectionList, err := service.AllService.AddressBookService.ListCollectionByUserIdChecked(principal.User.Id)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		abAuthUnavailable(c)
 		return
 	}
 	for _, ab := range myAbCollectionList.AddressBookCollection {
@@ -399,9 +497,13 @@ func (a *Ab) sharedProfilesScoped(c *gin.Context, user *model.User) {
 	}
 	allAbIds := make(map[uint]int)
 	allUserIds := make(map[uint]*model.User)
-	rules, err := service.AllService.AddressBookService.CollectionReadRulesChecked(principal.User)
+	rules, err := service.AllService.AddressBookService.CollectionReadRulesCheckedForPrincipal(principal)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		if service.IsOrgScopeDenial(err) {
+			c.JSON(http.StatusUnauthorized, response.ErrorResponse{Error: "Unauthorized"})
+		} else {
+			abAuthUnavailable(c)
+		}
 		return
 	}
 	for _, rule := range rules {
@@ -418,13 +520,13 @@ func (a *Ab) sharedProfilesScoped(c *gin.Context, user *model.User) {
 	collections, err := service.AllService.AddressBookService.ListCollectionByIdsCheckedInScope(
 		principal.Scope, abids)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		abAuthUnavailable(c)
 		return
 	}
 	ids := utils.Keys(allUserIds)
 	allUsers, err := service.AllService.UserService.ListByIdsCheckedInScope(principal.Scope, ids)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		abAuthUnavailable(c)
 		return
 	}
 	for _, u := range allUsers {
@@ -482,19 +584,31 @@ func (a *Ab) ComposeGuid(gid, uid, cid uint) string {
 	return strconv.Itoa(int(gid)) + "-" + strconv.Itoa(int(uid)) + "-" + strconv.Itoa(int(cid))
 }
 
-// CheckGuid
+// CheckGuid validates one address-book guid for a direct service caller that
+// has no stored request principal. Request handlers reuse the stored principal
+// through checkGuidForRequest and never call this method on the flag-on path.
 func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err error) {
-	if service.OrganizationsFeatureEnabled() {
-		return a.checkGuidScoped(cu, guid)
+	if !service.OrganizationsFeatureEnabled() {
+		return a.checkGuidLegacy(cu, guid)
 	}
-	return a.checkGuidLegacy(cu, guid)
+	if cu == nil || cu.Id == 0 {
+		return 0, 0, 0, errAbParams
+	}
+	principal, resolveErr := service.ResolveScopedPrincipal(service.DB, cu.Id)
+	if resolveErr != nil {
+		if service.IsOrgScopeDenial(resolveErr) {
+			return 0, 0, 0, errAbParams
+		}
+		return 0, 0, 0, resolveErr
+	}
+	return a.checkGuidWithPrincipal(cu, principal, guid)
 }
 
 func (a *Ab) checkGuidLegacy(cu *model.User, guid string) (gid, uid, cid uint, err error) {
 	gid, uid, cid = a.ParseGuid(guid)
 	err = nil
 	if gid == 0 || uid == 0 {
-		err = errors.New("ParamsError")
+		err = errAbParams
 		return
 	}
 	u := &model.User{}
@@ -504,72 +618,187 @@ func (a *Ab) checkGuidLegacy(cu *model.User, guid string) (gid, uid, cid uint, e
 		u = service.AllService.UserService.InfoById(uid)
 	}
 	if u == nil || u.Id == 0 {
-		err = errors.New("ParamsError")
+		err = errAbParams
 		return
 	}
 	if u.GroupId != gid {
-		err = errors.New("ParamsError")
+		err = errAbParams
 		return
 	}
 	if cid == 0 && cu.Id != uid {
-		err = errors.New("ParamsError")
+		err = errAbParams
 		return
 	}
 	if cid > 0 {
 		c := service.AllService.AddressBookService.CollectionInfoById(cid)
 		if c == nil || c.Id == 0 {
-			err = errors.New("ParamsError")
+			err = errAbParams
 			return
 		}
 		if c.UserId != uid {
-			err = errors.New("ParamsError")
+			err = errAbParams
 			return
 		}
 	}
 	return
 }
 
-func (a *Ab) checkGuidScoped(cu *model.User, guid string) (gid, uid, cid uint, err error) {
+func (a *Ab) checkGuidWithPrincipal(cu *model.User, principal *service.ScopedPrincipal, guid string) (gid, uid, cid uint, err error) {
 	gid, uid, cid = a.ParseGuid(guid)
-	invalid := errors.New("ParamsError")
-	if gid == 0 || uid == 0 || cu == nil || cu.Id == 0 {
-		err = invalid
-		return
-	}
-	principal, resolveErr := service.ResolveScopedPrincipal(service.DB, cu.Id)
-	if resolveErr != nil {
-		err = invalid
-		return
+	if gid == 0 || uid == 0 || cu == nil || cu.Id == 0 ||
+		principal == nil || principal.User == nil || principal.User.Id != cu.Id ||
+		!principal.Scope.Valid() {
+		return gid, uid, cid, errAbParams
 	}
 	if principal.Scope.Global {
-		return a.checkGuidLegacy(principal.User, guid)
+		return a.checkGuidLegacyChecked(principal.User, guid)
 	}
 	var owner *model.User
 	if cu.Id == uid {
 		owner = principal.User
 	} else {
-		owner, resolveErr = service.ActiveOrgMember(service.DB, principal.Scope.OrgId, uid)
-		if resolveErr != nil {
-			err = invalid
-			return
+		owner, err = service.ActiveOrgMember(service.DB, principal.Scope.OrgId, uid)
+		if err != nil {
+			if service.IsOrgScopeDenial(err) {
+				return gid, uid, cid, errAbParams
+			}
+			return gid, uid, cid, err
 		}
 	}
 	if owner == nil || owner.Id == 0 || owner.GroupId != gid {
-		err = invalid
-		return
+		return gid, uid, cid, errAbParams
 	}
 	if cid == 0 && cu.Id != uid {
-		err = invalid
-		return
+		return gid, uid, cid, errAbParams
 	}
 	if cid > 0 {
-		collection := service.AllService.AddressBookService.CollectionInfoById(cid)
-		if collection == nil || collection.Id == 0 || collection.UserId != uid {
-			err = invalid
-			return
+		if err := checkGuidCollectionOwnerChecked(cid, uid); err != nil {
+			return gid, uid, cid, err
 		}
 	}
-	return
+	return gid, uid, cid, nil
+}
+
+func (a *Ab) checkGuidLegacyChecked(cu *model.User, guid string) (gid, uid, cid uint, err error) {
+	gid, uid, cid = a.ParseGuid(guid)
+	if gid == 0 || uid == 0 {
+		return gid, uid, cid, errAbParams
+	}
+	var owner *model.User
+	if cu.Id == uid {
+		owner = cu
+	} else {
+		if service.DB == nil {
+			return gid, uid, cid, errors.New("organization scope database is nil")
+		}
+		var queried model.User
+		lookupErr := service.DB.Where("id = ?", uid).First(&queried).Error
+		if errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+			return gid, uid, cid, errAbParams
+		}
+		if lookupErr != nil {
+			return gid, uid, cid, lookupErr
+		}
+		owner = &queried
+	}
+	if owner == nil || owner.Id == 0 || owner.GroupId != gid {
+		return gid, uid, cid, errAbParams
+	}
+	if cid == 0 && cu.Id != uid {
+		return gid, uid, cid, errAbParams
+	}
+	if cid > 0 {
+		if err := checkGuidCollectionOwnerChecked(cid, uid); err != nil {
+			return gid, uid, cid, err
+		}
+	}
+	return gid, uid, cid, nil
+}
+
+func checkGuidCollectionOwnerChecked(cid, uid uint) error {
+	if service.DB == nil {
+		return errors.New("organization scope database is nil")
+	}
+	var collection model.AddressBookCollection
+	err := service.DB.Select("id", "user_id").Where("id = ?", cid).First(&collection).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return errAbParams
+	}
+	if err != nil {
+		return err
+	}
+	if collection.Id == 0 || collection.UserId != uid {
+		return errAbParams
+	}
+	return nil
+}
+
+// checkGuidForRequest validates a handler's guid using the principal already
+// resolved for this request. Expected invalid/denied requests keep the
+// bounded ParamsError response; database failures return 503 availability.
+func (a *Ab) checkGuidForRequest(c *gin.Context, u *model.User, principal *service.ScopedPrincipal, guid string) (uid, cid uint, ok bool) {
+	if !service.OrganizationsFeatureEnabled() {
+		_, uid, cid, err := a.CheckGuid(u, guid)
+		if err != nil {
+			response.Error(c, response.TranslateMsg(c, err.Error()))
+			return 0, 0, false
+		}
+		return uid, cid, true
+	}
+	_, uid, cid, err := a.checkGuidWithPrincipal(u, principal, guid)
+	if err != nil {
+		if errors.Is(err, errAbParams) || service.IsOrgScopeDenial(err) {
+			response.Error(c, response.TranslateMsg(c, "ParamsError"))
+		} else {
+			abAuthUnavailable(c)
+		}
+		return 0, 0, false
+	}
+	return uid, cid, true
+}
+
+const (
+	abPrivilegeRead        = "read"
+	abPrivilegeWrite       = "write"
+	abPrivilegeFullControl = "full"
+)
+
+func (a *Ab) requireAbPrivilege(c *gin.Context, u *model.User, principal *service.ScopedPrincipal, uid, cid uint, kind string) bool {
+	if !service.OrganizationsFeatureEnabled() {
+		var ok bool
+		switch kind {
+		case abPrivilegeRead:
+			ok = service.AllService.AddressBookService.CheckUserReadPrivilege(u, uid, cid)
+		case abPrivilegeWrite:
+			ok = service.AllService.AddressBookService.CheckUserWritePrivilege(u, uid, cid)
+		case abPrivilegeFullControl:
+			ok = service.AllService.AddressBookService.CheckUserFullControlPrivilege(u, uid, cid)
+		}
+		if !ok {
+			response.Error(c, response.TranslateMsg(c, "NoAccess"))
+			return false
+		}
+		return true
+	}
+	var ok bool
+	var err error
+	switch kind {
+	case abPrivilegeRead:
+		ok, err = service.AllService.AddressBookService.CheckUserReadPrivilegeForPrincipal(principal, uid, cid)
+	case abPrivilegeWrite:
+		ok, err = service.AllService.AddressBookService.CheckUserWritePrivilegeForPrincipal(principal, uid, cid)
+	case abPrivilegeFullControl:
+		ok, err = service.AllService.AddressBookService.CheckUserFullControlPrivilegeForPrincipal(principal, uid, cid)
+	}
+	if err != nil {
+		abAuthUnavailable(c)
+		return false
+	}
+	if !ok {
+		response.Error(c, response.TranslateMsg(c, "NoAccess"))
+		return false
+	}
+	return true
 }
 
 // Peers
@@ -588,15 +817,18 @@ func (a *Ab) checkGuidScoped(cu *model.User, guid string) (gid, uid, cid uint, e
 func (a *Ab) Peers(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Query("ab")
-	_, uid, cid, err := a.CheckGuid(u, guid)
+	principal, err := a.requestPrincipal(c, u)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, err.Error()))
+		a.failRequestScope(c, err)
+		return
+	}
+	uid, cid, ok := a.checkGuidForRequest(c, u, principal, guid)
+	if !ok {
 		return
 	}
 
 	//check privileges
-	if !service.AllService.AddressBookService.CheckUserReadPrivilege(u, uid, cid) {
-		response.Error(c, response.TranslateMsg(c, "NoAccess"))
+	if !a.requireAbPrivilege(c, u, principal, uid, cid, abPrivilegeRead) {
 		return
 	}
 
@@ -608,18 +840,13 @@ func (a *Ab) Peers(c *gin.Context) {
 	scoped := service.OrganizationsFeatureEnabled()
 	var abScope service.Scope
 	if scoped {
-		principal, err := service.RequestScopedPrincipal(c, u)
-		if err != nil {
-			c.JSON(http.StatusUnauthorized, response.ErrorResponse{Error: "Unauthorized"})
-			return
-		}
 		abScope = principal.Scope
 	}
 	al, err := service.AllService.AddressBookService.ListPeersChecked(q.Current, q.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ? and collection_id = ?", uid, cid)
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		abStoreLoadFailed(c, "failed to load address book")
 		return
 	}
 	if scoped {
@@ -628,7 +855,7 @@ func (a *Ab) Peers(c *gin.Context) {
 		err = service.AllService.AddressBookService.MarkDeletedPeerDevices(al.AddressBooks)
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		abStoreLoadFailed(c, "failed to load address book")
 		return
 	}
 	peers := make([]*api.AddressBookPeerPayload, 0, len(al.AddressBooks))
@@ -651,7 +878,7 @@ func (a *Ab) Peers(c *gin.Context) {
 		onlineById, err = service.AllService.PeerService.UniqueMatchedOnlineById(ids)
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		abStoreLoadFailed(c, "failed to load address book")
 		return
 	}
 	for _, peer := range peers {
@@ -688,15 +915,18 @@ func (a *Ab) PeerAdd(c *gin.Context) {
 
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
-	_, uid, cid, err := a.CheckGuid(u, guid)
+	principal, err := a.requestPrincipal(c, u)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, err.Error()))
+		a.failRequestScope(c, err)
+		return
+	}
+	uid, cid, ok := a.checkGuidForRequest(c, u, principal, guid)
+	if !ok {
 		return
 	}
 
 	//check privileges
-	if !service.AllService.AddressBookService.CheckUserWritePrivilege(u, uid, cid) {
-		response.Error(c, response.TranslateMsg(c, "NoAccess"))
+	if !a.requireAbPrivilege(c, u, principal, uid, cid, abPrivilegeWrite) {
 		return
 	}
 
@@ -707,12 +937,14 @@ func (a *Ab) PeerAdd(c *gin.Context) {
 	if ab.Platform == "" || ab.Username == "" || ab.Hostname == "" {
 		var peer *model.Peer
 		if service.OrganizationsFeatureEnabled() {
-			principal, err := service.RequestScopedPrincipal(c, u)
+			peer, err = service.AllService.PeerService.FindByIdInScopeChecked(ab.Id, principal.Scope)
 			if err != nil {
-				c.JSON(http.StatusUnauthorized, response.ErrorResponse{Error: "Unauthorized"})
+				abAuthUnavailable(c)
 				return
 			}
-			peer = service.AllService.PeerService.FindByIdInScope(ab.Id, principal.Scope)
+			if peer == nil {
+				peer = &model.Peer{}
+			}
 		} else {
 			peer = service.AllService.PeerService.FindById(ab.Id)
 		}
@@ -725,7 +957,7 @@ func (a *Ab) PeerAdd(c *gin.Context) {
 
 	err = service.AllService.AddressBookService.AddAddressBook(ab)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		abStoreFailed(c, "OperationFailed", err)
 		return
 	}
 	c.String(http.StatusOK, "")
@@ -751,27 +983,34 @@ func (a *Ab) PeerDel(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
-	_, uid, cid, err := a.CheckGuid(u, guid)
+	principal, err := a.requestPrincipal(c, u)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, err.Error()))
+		a.failRequestScope(c, err)
+		return
+	}
+	uid, cid, ok := a.checkGuidForRequest(c, u, principal, guid)
+	if !ok {
 		return
 	}
 
 	//check privileges
-	if !service.AllService.AddressBookService.CheckUserFullControlPrivilege(u, uid, cid) {
-		response.Error(c, response.TranslateMsg(c, "NoAccess"))
+	if !a.requireAbPrivilege(c, u, principal, uid, cid, abPrivilegeFullControl) {
 		return
 	}
 
 	for _, id := range *f {
-		ab := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, id, cid)
+		ab, err := abAddressBookEntry(uid, id, cid)
+		if err != nil {
+			abAuthUnavailable(c)
+			return
+		}
 		if ab == nil || ab.RowId == 0 {
 			response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
 		err = service.AllService.AddressBookService.Delete(ab)
 		if err != nil {
-			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
+			abStoreFailed(c, "OperationFailed", err)
 			return
 		}
 	}
@@ -799,15 +1038,18 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	guid := c.Param("guid")
-	_, uid, cid, err := a.CheckGuid(u, guid)
+	principal, err := a.requestPrincipal(c, u)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, err.Error()))
+		a.failRequestScope(c, err)
+		return
+	}
+	uid, cid, ok := a.checkGuidForRequest(c, u, principal, guid)
+	if !ok {
 		return
 	}
 
 	//check privileges
-	if !service.AllService.AddressBookService.CheckUserWritePrivilege(u, uid, cid) {
-		response.Error(c, response.TranslateMsg(c, "NoAccess"))
+	if !a.requireAbPrivilege(c, u, principal, uid, cid, abPrivilegeWrite) {
 		return
 	}
 	if f.Id == "" {
@@ -815,7 +1057,11 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 		return
 	}
 
-	ab := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, f.Id, cid)
+	ab, err := abAddressBookEntry(uid, f.Id, cid)
+	if err != nil {
+		abAuthUnavailable(c)
+		return
+	}
 	if ab == nil || ab.RowId == 0 {
 		response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
 		return
@@ -850,7 +1096,7 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 	}
 	err = service.AllService.AddressBookService.UpdateByMap(ab, updates)
 	if err != nil {
-		response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		abStoreFailed(c, "OperationFailed", err)
 		return
 	}
 	c.String(http.StatusOK, "")

@@ -1,6 +1,8 @@
 package my
 
 import (
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -124,12 +126,31 @@ func (ct *Peer) Delete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))
 		return
 	}
-	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessions(f.RowId, u)
+	var revoked int64
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		principal, resolveErr := service.RequestScopedPrincipal(c, u)
+		if resolveErr != nil {
+			failMyPeerRevoke(c, resolveErr)
+			return
+		}
+		revoked, err = service.AllService.PeerService.RevokeUserDeviceSessionsForPrincipal(principal, f.RowId, u)
+	} else {
+		revoked, err = service.AllService.PeerService.RevokeUserDeviceSessions(f.RowId, u)
+	}
 	if err != nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		failMyPeerRevoke(c, err)
 		return
 	}
 	response.Success(c, gin.H{"revoked": revoked})
+}
+
+func failMyPeerRevoke(c *gin.Context, err error) {
+	if service.IsOrgScopeDenial(err) {
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
+		return
+	}
+	response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
 }
 
 // BatchDelete revokes the caller's own sessions for every requested device
@@ -164,9 +185,20 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))
 		return
 	}
-	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessionsBatch(f.RowIds, u)
+	var revoked int64
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		principal, resolveErr := service.RequestScopedPrincipal(c, u)
+		if resolveErr != nil {
+			failMyPeerRevoke(c, resolveErr)
+			return
+		}
+		revoked, err = service.AllService.PeerService.RevokeUserDeviceSessionsBatchForPrincipal(principal, f.RowIds, u)
+	} else {
+		revoked, err = service.AllService.PeerService.RevokeUserDeviceSessionsBatch(f.RowIds, u)
+	}
 	if err != nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		failMyPeerRevoke(c, err)
 		return
 	}
 	response.Success(c, gin.H{"revoked": revoked})

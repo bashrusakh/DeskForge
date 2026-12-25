@@ -21,9 +21,25 @@ func (s *AddressBookService) InfoByUserIdAndId(userid uint, id string) *model.Ad
 }
 
 func (s *AddressBookService) InfoByUserIdAndIdAndCid(userid uint, id string, cid uint) *model.AddressBook {
-	p := &model.AddressBook{}
-	DB.Where("user_id = ? and id = ? and collection_id = ?", userid, id, cid).First(p)
+	p, err := s.InfoByUserIdAndIdAndCidChecked(userid, id, cid)
+	if err != nil || p == nil {
+		return &model.AddressBook{}
+	}
 	return p
+}
+
+// InfoByUserIdAndIdAndCidChecked distinguishes an absent entry from a
+// database failure.
+func (s *AddressBookService) InfoByUserIdAndIdAndCidChecked(userid uint, id string, cid uint) (*model.AddressBook, error) {
+	var p model.AddressBook
+	err := DB.Where("user_id = ? and id = ? and collection_id = ?", userid, id, cid).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
 }
 func (s *AddressBookService) InfoByRowId(id uint) *model.AddressBook {
 	p := &model.AddressBook{}
@@ -568,6 +584,48 @@ func (s *AddressBookService) CollectionReadRulesChecked(user *model.User) ([]*mo
 	return s.collectionReadRulesCheckedLegacy(user)
 }
 
+// CollectionReadRulesCheckedForPrincipal returns the read rules for an already
+// resolved request principal without reloading the account or organization.
+func (s *AddressBookService) CollectionReadRulesCheckedForPrincipal(principal *ScopedPrincipal) ([]*model.AddressBookCollectionRule, error) {
+	if principal == nil || principal.User == nil || principal.User.Id == 0 {
+		return nil, ErrOrgContextDenied
+	}
+	if !organizationsFeatureEnabled() {
+		return s.collectionReadRulesCheckedLegacy(principal.User)
+	}
+	if !validScopedPrincipal(principal) {
+		return nil, ErrScopeInvalid
+	}
+	if principal.Scope.Global {
+		return s.collectionReadRulesCheckedLegacy(principal.User)
+	}
+	orgID := principal.Scope.OrgId
+	res := make([]*model.AddressBookCollectionRule, 0)
+	var personalRules []*model.AddressBookCollectionRule
+	if err := orgValidAddressBookRuleQuery(DB, orgID).
+		Where("type = ? AND to_id = ? AND rule > 0", model.ShareAddressBookRuleTypePersonal, principal.User.Id).
+		Find(&personalRules).Error; err != nil {
+		return nil, err
+	}
+	res = append(res, personalRules...)
+	if principal.User.GroupId != 0 {
+		groupOrg, err := groupOrganizationID(DB, principal.User.GroupId)
+		if err != nil {
+			return nil, err
+		}
+		if groupOrg == orgID {
+			var groupRules []*model.AddressBookCollectionRule
+			if err := orgValidAddressBookRuleQuery(DB, orgID).
+				Where("type = ? AND to_id = ? AND rule > 0", model.ShareAddressBookRuleTypeGroup, principal.User.GroupId).
+				Find(&groupRules).Error; err != nil {
+				return nil, err
+			}
+			res = append(res, groupRules...)
+		}
+	}
+	return res, nil
+}
+
 func (s *AddressBookService) collectionReadRulesCheckedLegacy(user *model.User) ([]*model.AddressBookCollectionRule, error) {
 	// personalRules
 	var personalRules []*model.AddressBookCollectionRule
@@ -597,39 +655,15 @@ func (s *AddressBookService) collectionReadRulesCheckedInOrg(user *model.User) (
 	}
 	principal, err := ResolveScopedPrincipal(DB, user.Id)
 	if err != nil {
-		if errors.Is(err, ErrOrgContextDenied) || errors.Is(err, ErrOrgScopeRequired) ||
-			errors.Is(err, ErrScopeInvalid) || errors.Is(err, gorm.ErrRecordNotFound) {
+		if IsOrgScopeDenial(err) {
 			return res, nil
 		}
 		return nil, err
 	}
-	if principal.Scope.Global {
-		return s.collectionReadRulesCheckedLegacy(principal.User)
+	if !validScopedPrincipal(principal) {
+		return res, nil
 	}
-	orgID := principal.Scope.OrgId
-	var personalRules []*model.AddressBookCollectionRule
-	if err := orgValidAddressBookRuleQuery(DB, orgID).
-		Where("type = ? AND to_id = ? AND rule > 0", model.ShareAddressBookRuleTypePersonal, principal.User.Id).
-		Find(&personalRules).Error; err != nil {
-		return nil, err
-	}
-	res = append(res, personalRules...)
-	if principal.User.GroupId != 0 {
-		groupOrg, err := groupOrganizationID(DB, principal.User.GroupId)
-		if err != nil {
-			return nil, err
-		}
-		if groupOrg == orgID {
-			var groupRules []*model.AddressBookCollectionRule
-			if err := orgValidAddressBookRuleQuery(DB, orgID).
-				Where("type = ? AND to_id = ? AND rule > 0", model.ShareAddressBookRuleTypeGroup, principal.User.GroupId).
-				Find(&groupRules).Error; err != nil {
-				return nil, err
-			}
-			res = append(res, groupRules...)
-		}
-	}
-	return res, nil
+	return s.CollectionReadRulesCheckedForPrincipal(principal)
 }
 
 func orgValidAddressBookRuleQuery(db *gorm.DB, orgID uint) *gorm.DB {
@@ -650,33 +684,123 @@ func (s *AddressBookService) UserMaxRule(user *model.User, uid, cid uint) int {
 	return s.userMaxRuleLegacy(user, uid, cid)
 }
 
-func (s *AddressBookService) userMaxRuleLegacy(user *model.User, uid, cid uint) int {
-	// ismy?
-	if user.Id == uid {
-		return model.ShareAddressBookRuleRuleFullControl
+// UserMaxRuleForPrincipal evaluates the rule for an already resolved request
+// principal and propagates database failures instead of collapsing them to 0.
+func (s *AddressBookService) UserMaxRuleForPrincipal(principal *ScopedPrincipal, uid, cid uint) (int, error) {
+	if principal == nil || principal.User == nil || principal.User.Id == 0 {
+		return 0, ErrOrgContextDenied
+	}
+	if !organizationsFeatureEnabled() {
+		return s.userMaxRuleLegacyChecked(principal.User, uid, cid)
+	}
+	if !validScopedPrincipal(principal) {
+		return 0, ErrScopeInvalid
+	}
+	if principal.User.Id == uid {
+		return model.ShareAddressBookRuleRuleFullControl, nil
+	}
+	if cid == 0 {
+		return 0, nil
+	}
+	if principal.Scope.Global {
+		return s.userMaxRuleLegacyChecked(principal.User, uid, cid)
+	}
+	orgID := principal.Scope.OrgId
+	owner, err := ActiveOrgMember(DB, orgID, uid)
+	if err != nil {
+		if IsOrgScopeDenial(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	if owner == nil || owner.Id != uid {
+		return 0, nil
+	}
+	var collection model.AddressBookCollection
+	if err := scopeSubqueryDB(DB).Select("id", "user_id").
+		Where("id = ? AND user_id = ?", cid, uid).First(&collection).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, nil
+		}
+		return 0, err
 	}
 	max := 0
-	personalRules := &model.AddressBookCollectionRule{}
-	tx := DB.Model(personalRules)
-	tx.Where("type = ? and collection_id = ? and to_id = ?", model.ShareAddressBookRuleTypePersonal, cid, user.Id).First(&personalRules)
-	if personalRules.Id != 0 {
-		max = personalRules.Rule
+	var personal model.AddressBookCollectionRule
+	err = orgValidAddressBookRuleQuery(DB, orgID).
+		Where("collection_id = ? AND type = ? AND to_id = ? AND user_id = ?",
+			cid, model.ShareAddressBookRuleTypePersonal, principal.User.Id, uid).
+		First(&personal).Error
+	if err == nil {
+		max = personal.Rule
 		if max == model.ShareAddressBookRuleRuleFullControl {
-			return max
+			return max, nil
 		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, err
 	}
+	if principal.User.GroupId == 0 {
+		return max, nil
+	}
+	groupOrg, err := groupOrganizationID(DB, principal.User.GroupId)
+	if err != nil {
+		return 0, err
+	}
+	if groupOrg != orgID {
+		return max, nil
+	}
+	var groupRule model.AddressBookCollectionRule
+	err = orgValidAddressBookRuleQuery(DB, orgID).
+		Where("collection_id = ? AND type = ? AND to_id = ? AND user_id = ?",
+			cid, model.ShareAddressBookRuleTypeGroup, principal.User.GroupId, uid).
+		First(&groupRule).Error
+	if err == nil {
+		if groupRule.Rule > max {
+			max = groupRule.Rule
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, err
+	}
+	return max, nil
+}
 
-	groupRules := &model.AddressBookCollectionRule{}
-	tx2 := DB.Model(groupRules)
-	tx2.Where("type = ? and collection_id = ? and to_id = ?", model.ShareAddressBookRuleTypeGroup, cid, user.GroupId).First(&groupRules)
-	if groupRules.Id != 0 {
-		if groupRules.Rule > max {
+func (s *AddressBookService) userMaxRuleLegacyChecked(user *model.User, uid, cid uint) (int, error) {
+	if user == nil {
+		return 0, nil
+	}
+	if user.Id == uid {
+		return model.ShareAddressBookRuleRuleFullControl, nil
+	}
+	max := 0
+	var personalRules model.AddressBookCollectionRule
+	err := DB.Model(&model.AddressBookCollectionRule{}).
+		Where("type = ? and collection_id = ? and to_id = ?", model.ShareAddressBookRuleTypePersonal, cid, user.Id).
+		First(&personalRules).Error
+	if err == nil {
+		if personalRules.Id != 0 {
+			max = personalRules.Rule
+			if max == model.ShareAddressBookRuleRuleFullControl {
+				return max, nil
+			}
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, err
+	}
+	var groupRules model.AddressBookCollectionRule
+	err = DB.Model(&model.AddressBookCollectionRule{}).
+		Where("type = ? and collection_id = ? and to_id = ?", model.ShareAddressBookRuleTypeGroup, cid, user.GroupId).
+		First(&groupRules).Error
+	if err == nil {
+		if groupRules.Id != 0 && groupRules.Rule > max {
 			max = groupRules.Rule
 		}
-		if max == model.ShareAddressBookRuleRuleFullControl {
-			return max
-		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, err
 	}
+	return max, nil
+}
+
+func (s *AddressBookService) userMaxRuleLegacy(user *model.User, uid, cid uint) int {
+	max, _ := s.userMaxRuleLegacyChecked(user, uid, cid)
 	return max
 }
 
@@ -694,47 +818,9 @@ func (s *AddressBookService) userMaxRuleInOrg(user *model.User, uid, cid uint) i
 	if err != nil {
 		return 0
 	}
-	if principal.Scope.Global {
-		return s.userMaxRuleLegacy(principal.User, uid, cid)
-	}
-	orgID := principal.Scope.OrgId
-	owner, err := ActiveOrgMember(DB, orgID, uid)
-	if err != nil || owner.Id != uid {
+	max, err := s.UserMaxRuleForPrincipal(principal, uid, cid)
+	if err != nil {
 		return 0
-	}
-	var collection model.AddressBookCollection
-	if err := scopeSubqueryDB(DB).Select("id", "user_id").
-		Where("id = ? AND user_id = ?", cid, uid).First(&collection).Error; err != nil {
-		return 0
-	}
-	max := 0
-	var personal model.AddressBookCollectionRule
-	err = orgValidAddressBookRuleQuery(DB, orgID).
-		Where("collection_id = ? AND type = ? AND to_id = ? AND user_id = ?",
-			cid, model.ShareAddressBookRuleTypePersonal, principal.User.Id, uid).
-		First(&personal).Error
-	if err == nil {
-		max = personal.Rule
-		if max == model.ShareAddressBookRuleRuleFullControl {
-			return max
-		}
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0
-	}
-	if principal.User.GroupId == 0 {
-		return max
-	}
-	groupOrg, err := groupOrganizationID(DB, principal.User.GroupId)
-	if err != nil || groupOrg != orgID {
-		return max
-	}
-	var groupRule model.AddressBookCollectionRule
-	err = orgValidAddressBookRuleQuery(DB, orgID).
-		Where("collection_id = ? AND type = ? AND to_id = ? AND user_id = ?",
-			cid, model.ShareAddressBookRuleTypeGroup, principal.User.GroupId, uid).
-		First(&groupRule).Error
-	if err == nil && groupRule.Rule > max {
-		max = groupRule.Rule
 	}
 	return max
 }
@@ -747,6 +833,36 @@ func (s *AddressBookService) CheckUserWritePrivilege(user *model.User, uid, cid 
 }
 func (s *AddressBookService) CheckUserFullControlPrivilege(user *model.User, uid, cid uint) bool {
 	return s.UserMaxRule(user, uid, cid) >= model.ShareAddressBookRuleRuleFullControl
+}
+
+// CheckUserReadPrivilegeForPrincipal checks a read privilege for an already
+// resolved request principal and propagates database failures.
+func (s *AddressBookService) CheckUserReadPrivilegeForPrincipal(principal *ScopedPrincipal, uid, cid uint) (bool, error) {
+	rule, err := s.UserMaxRuleForPrincipal(principal, uid, cid)
+	if err != nil {
+		return false, err
+	}
+	return rule >= model.ShareAddressBookRuleRuleRead, nil
+}
+
+// CheckUserWritePrivilegeForPrincipal checks a write privilege for an already
+// resolved request principal and propagates database failures.
+func (s *AddressBookService) CheckUserWritePrivilegeForPrincipal(principal *ScopedPrincipal, uid, cid uint) (bool, error) {
+	rule, err := s.UserMaxRuleForPrincipal(principal, uid, cid)
+	if err != nil {
+		return false, err
+	}
+	return rule >= model.ShareAddressBookRuleRuleReadWrite, nil
+}
+
+// CheckUserFullControlPrivilegeForPrincipal checks a full-control privilege for
+// an already resolved request principal and propagates database failures.
+func (s *AddressBookService) CheckUserFullControlPrivilegeForPrincipal(principal *ScopedPrincipal, uid, cid uint) (bool, error) {
+	rule, err := s.UserMaxRuleForPrincipal(principal, uid, cid)
+	if err != nil {
+		return false, err
+	}
+	return rule >= model.ShareAddressBookRuleRuleFullControl, nil
 }
 
 func (s *AddressBookService) CreateCollection(t *model.AddressBookCollection) error {

@@ -726,6 +726,21 @@ func (us *UserService) GroupUsersForShareChecked(currentUser *model.User) ([]*mo
 	if err != nil {
 		return nil, nil, err
 	}
+	return us.GroupUsersForShareForPrincipal(principal)
+}
+
+// GroupUsersForShareForPrincipal returns the share picker for an already
+// resolved request principal without reloading the account or organization.
+func (us *UserService) GroupUsersForShareForPrincipal(principal *ScopedPrincipal) ([]*model.Group, []*model.User, error) {
+	if !organizationsFeatureEnabled() {
+		if principal == nil || principal.User == nil || principal.User.Id == 0 {
+			return nil, nil, errors.New("missing current user")
+		}
+		return us.groupUsersForShareLegacy(principal.User)
+	}
+	if !validScopedPrincipal(principal) {
+		return nil, nil, ErrScopeInvalid
+	}
 	if us.IsAdmin(principal.User) {
 		return us.GroupUsersCheckedInScope(principal.Scope)
 	}
@@ -737,7 +752,7 @@ func (us *UserService) GroupUsersForShareChecked(currentUser *model.User) ([]*mo
 		return us.GroupUsersCheckedInScope(principal.Scope)
 	}
 	var group model.Group
-	err = scopeSubqueryDB(DB).Where("id = ? AND organization_id = ?",
+	err := scopeSubqueryDB(DB).Where("id = ? AND organization_id = ?",
 		principal.User.GroupId, principal.Scope.OrgId).First(&group).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil, err

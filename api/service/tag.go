@@ -16,9 +16,26 @@ func (s *TagService) Info(id uint) *model.Tag {
 	DB.Where("id = ?", id).First(p)
 	return p
 }
+
+// InfoByUserIdAndNameAndCollectionIdChecked distinguishes an absent tag from a
+// database failure.
+func (s *TagService) InfoByUserIdAndNameAndCollectionIdChecked(userid uint, name string, cid uint) (*model.Tag, error) {
+	var p model.Tag
+	err := DB.Where("user_id = ? and name = ? and collection_id = ?", userid, name, cid).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 func (s *TagService) InfoByUserIdAndNameAndCollectionId(userid uint, name string, cid uint) *model.Tag {
-	p := &model.Tag{}
-	DB.Where("user_id = ? and name = ? and collection_id = ?", userid, name, cid).First(p)
+	p, err := s.InfoByUserIdAndNameAndCollectionIdChecked(userid, name, cid)
+	if err != nil || p == nil {
+		return &model.Tag{}
+	}
 	return p
 }
 

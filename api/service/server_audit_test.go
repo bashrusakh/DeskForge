@@ -416,7 +416,7 @@ func TestMySessionRevokeRecordsRevokedCount(t *testing.T) {
 	db := newServerAuditTestDB(t)
 	operator := &model.User{IdModel: model.IdModel{Id: 1}, Username: "owner"}
 	guid := projectionGuid(0xe1)
-	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(83), Guid: auditGuidPtr(guid)}
+	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(83), Guid: auditGuidPtr(guid), UserId: 1}
 	mustCreatePeer(t, db, peer)
 	createTestToken(t, db, 1, "token-base64", projectionBase64Uuid(83))
 	createTestToken(t, db, 1, "token-hex", projectionHexUuid(83))
@@ -442,8 +442,8 @@ func TestMySessionRevokeRecordsRevokedCount(t *testing.T) {
 func TestMySessionRevokeBatchRecordsOneEntryPerRow(t *testing.T) {
 	db := newServerAuditTestDB(t)
 	operator := &model.User{IdModel: model.IdModel{Id: 1}, Username: "owner"}
-	first := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(85)}
-	second := &model.Peer{Id: "device-2", Uuid: projectionBase64Uuid(86)}
+	first := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(85), UserId: 1}
+	second := &model.Peer{Id: "device-2", Uuid: projectionBase64Uuid(86), UserId: 1}
 	mustCreatePeer(t, db, first)
 	mustCreatePeer(t, db, second)
 	createTestToken(t, db, 1, "token-first", projectionBase64Uuid(85))
@@ -573,7 +573,7 @@ func TestPeerBatchDeleteDevicesRollsBackWhenAuditFails(t *testing.T) {
 func TestMySessionRevokeRollsBackWhenAuditFails(t *testing.T) {
 	db := newServerAuditTestDB(t)
 	guid := projectionGuid(0xe2)
-	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(91), Guid: &guid}
+	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(91), Guid: &guid, UserId: 1}
 	mustCreatePeer(t, db, peer)
 	createTestToken(t, db, 1, "token-a", peer.Uuid)
 	mutationRan := traceMutationBeforeAudit(t, db, "user_tokens")
@@ -669,7 +669,7 @@ func TestPeerDeleteDeviceCommitUnconfirmedRecordsUnknown(t *testing.T) {
 func TestMySessionRevokeCommitUnconfirmedRecordsUnknown(t *testing.T) {
 	db := newServerAuditTestDB(t)
 	operator := &model.User{IdModel: model.IdModel{Id: 1}, Username: "owner"}
-	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(97)}
+	peer := &model.Peer{Id: "device-1", Uuid: projectionBase64Uuid(97), UserId: 1}
 	mustCreatePeer(t, db, peer)
 	createTestToken(t, db, 1, "token-a", peer.Uuid)
 	injectLostCommit(t)
