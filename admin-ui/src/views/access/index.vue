@@ -594,9 +594,9 @@ const reportModeState = computed(() => reportMode(reportState.data))
 const unverifiedColumns = computed(() => [
   { prop: 'id', label: T('DeviceId'), minWidth: 150 },
   { prop: 'user_id', label: T('UserId'), width: 100 },
-  { label: T('Guid'), slot: 'guid', minWidth: 150 },
   { label: T('AccessUnverifiedBefore'), slot: 'before', wrap: true, minWidth: 220 },
   { label: T('AccessUnverifiedAfter'), slot: 'after', wrap: true, minWidth: 260 },
+  { label: T('Guid'), slot: 'guid', minWidth: 150 },
 ])
 let reportGeneration = 0
 

@@ -6,8 +6,8 @@ import { cloneColumnSettings, readColumnSettings, moveColumn, persistColumnSetti
 const defaults = [{ name: 'id', visible: true, label: 'Id' }, { name: 'alias', visible: true, label: 'Alias' }]
 
 test('new device defaults keep the standard columns visible and the rest available in settings', () => {
-  assert.deepEqual(defaultPeerColumnSettings.filter(c => c.visible).map(c => c.name), ['id', 'hostname', 'os', 'username', 'owner_group', 'last_online_time'])
-  assert.deepEqual(defaultPeerColumnSettings.filter(c => !c.visible).map(c => c.name), ['cpu', 'memory', 'last_online_ip', 'group_id', 'uuid', 'version', 'alias', 'created_at', 'updated_at'])
+  assert.deepEqual(defaultPeerColumnSettings.filter(c => c.visible).map(c => c.name), ['id', 'hostname', 'owner_group', 'username', 'os', 'last_online_time'])
+  assert.deepEqual(defaultPeerColumnSettings.filter(c => !c.visible).map(c => c.name), ['alias', 'group_id', 'last_online_ip', 'version', 'cpu', 'memory', 'uuid', 'created_at', 'updated_at'])
   assert.deepEqual(readColumnSettings(() => null, defaultPeerColumnSettings), cloneColumnSettings(defaultPeerColumnSettings))
 })
 

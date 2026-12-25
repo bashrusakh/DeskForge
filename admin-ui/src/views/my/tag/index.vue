@@ -30,12 +30,12 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text' },
-            { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'name', label: T('Name'), type: 'text' },
             { label: T('Color'), type: 'text', slot: 'color' },
+            { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { prop: 'id', label: 'ID', type: 'text' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"

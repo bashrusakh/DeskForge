@@ -27,20 +27,20 @@ DEFAULT_TIMEOUT_MS = 15000
 expect.set_options(timeout=DEFAULT_TIMEOUT_MS)
 
 ALL_COLUMNS = (
-    "id", "hostname", "os", "username", "owner_group", "last_online_time",
-    "cpu", "memory", "last_online_ip", "group_id", "uuid", "version", "alias",
-    "created_at", "updated_at", "match_state", "hbbs_status", "guid",
-    "last_hbbs_seen", "last_sysinfo_at", "note",
+    "id", "hostname", "alias", "owner_group", "group_id", "username", "os",
+    "last_online_time", "last_online_ip", "version", "cpu", "memory", "uuid",
+    "created_at", "updated_at", "match_state", "hbbs_status", "last_hbbs_seen",
+    "last_sysinfo_at", "guid", "note",
 )
 COLUMN_INDEX = {"status": 1, **{name: 2 + index for index, name in enumerate(ALL_COLUMNS)},
                 "actions": 2 + len(ALL_COLUMNS)}
 HEADER_LABELS = (
     ("literal", ""), ("key", "Status"), ("literal", "ID"), ("key", "Hostname"),
-    ("key", "Os"), ("key", "Username"), ("key", "OwnerGroup"), ("key", "LastOnlineTime"),
-    ("literal", "CPU"), ("key", "Memory"), ("key", "LastOnlineIp"), ("key", "Group"),
-    ("key", "Uuid"), ("key", "Version"), ("key", "Alias"), ("key", "CreatedAt"),
+    ("key", "Alias"), ("key", "OwnerGroup"), ("key", "Group"), ("key", "Username"),
+    ("key", "Os"), ("key", "LastOnlineTime"), ("key", "LastOnlineIp"), ("key", "Version"),
+    ("literal", "CPU"), ("key", "Memory"), ("key", "Uuid"), ("key", "CreatedAt"),
     ("key", "UpdatedAt"), ("key", "DeviceRegistrationState"), ("key", "DeviceStatus"),
-    ("key", "DeviceGuid"), ("key", "DeviceHbbsSeen"), ("key", "DeviceInventoryUpdated"),
+    ("key", "DeviceHbbsSeen"), ("key", "DeviceInventoryUpdated"), ("key", "DeviceGuid"),
     ("key", "Note"), ("key", "Actions"),
 )
 MATRIX = [(width, height, lang, theme) for width, height in VIEWPORTS
@@ -122,7 +122,14 @@ def wait_for_devices(page, translate, *, time_text=None):
     rows = page.locator(".devices-page .el-table__body-wrapper tbody tr")
     expect(rows).to_have_count(8)
     expect(page.locator(".devices-page .el-table")).to_have_attribute("aria-busy", "false")
-    owner_group = rows.first.locator("td").nth(COLUMN_INDEX["owner_group"])
+    header_labels = [text.strip() for text in page.locator(
+        ".devices-page .el-table__header-wrapper thead th .cell").all_inner_texts()]
+    owner_group_label = translate("OwnerGroup")
+    owner_index = next(
+        (index for index, label in enumerate(header_labels) if label == owner_group_label), None)
+    require(owner_index is not None,
+            f"owner group header {owner_group_label!r} missing from {header_labels}")
+    owner_group = rows.first.locator("td").nth(owner_index)
     expect(owner_group).to_contain_text("avery.long.operator.username.for.layout")
     expect(owner_group).to_contain_text("Field Engineering - EMEA Workstations and Test Laptops")
     snapshot = page.locator(".devices-page .peer-snapshot")

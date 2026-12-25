@@ -32,17 +32,17 @@
           row-key="id"
           maxHeight="750"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text' },
             { label: T('Peer'), prop: 'peer_id', type: 'text' },
             { label: T('FromPeer'), prop: 'from_peer', type: 'text' },
             { label: T('FromName'), prop: 'from_name', type: 'text' },
-            { label: T('Ip'), prop: 'ip', type: 'text' },
             { label: T('Type'), type: 'tag', slot: 'type' },
+            { label: T('CreatedAt'), prop: 'created_at', type: 'date', minWidth: 330, slot: 'createdAt' },
             { label: T('Num'), prop: 'num', type: 'number' },
             { label: T('FileInfo'), type: 'text', slot: 'fileInfo', wrap: true, minWidth: 300 },
             { label: T('Path'), prop: 'path', type: 'text' },
+            { label: T('Ip'), prop: 'ip', type: 'text' },
             { label: 'uuid', prop: 'uuid', type: 'text' },
-            { label: T('CreatedAt'), prop: 'created_at', type: 'date', minWidth: 330, slot: 'createdAt' }
+            { label: 'ID', prop: 'id', type: 'text' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">

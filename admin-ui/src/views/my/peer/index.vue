@@ -61,18 +61,18 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text', slot: 'id' },
             { label: T('Status'), type: 'status', slot: 'status' },
-            { prop: 'cpu', label: 'CPU', type: 'text' },
+            { prop: 'id', label: 'ID', type: 'text', slot: 'id' },
             { prop: 'hostname', label: T('Hostname'), type: 'text' },
-            { prop: 'memory', label: T('Memory'), type: 'size' },
+            { prop: 'alias', label: T('Alias'), type: 'text' },
+            { prop: 'username', label: T('Username'), type: 'text' },
             { prop: 'os', label: T('Os'), type: 'text' },
             { prop: 'last_online_time', label: T('LastOnlineTime'), type: 'date', slot: 'lastOnlineTime' },
             { prop: 'last_online_ip', label: T('LastOnlineIp'), type: 'text' },
-            { prop: 'username', label: T('Username'), type: 'text' },
-            { prop: 'uuid', label: T('Uuid'), type: 'text' },
             { prop: 'version', label: T('Version'), type: 'text' },
-            { prop: 'alias', label: T('Alias'), type: 'text' },
+            { prop: 'cpu', label: 'CPU', type: 'text' },
+            { prop: 'memory', label: T('Memory'), type: 'size' },
+            { prop: 'uuid', label: T('Uuid'), type: 'text' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }

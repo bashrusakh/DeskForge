@@ -162,11 +162,11 @@ const getList = createLatestListLoader(listQuery, listRes, tokenList)
 
 const columns = computed(() => [
   { prop: 'name', label: T('Name'), minWidth: 160 },
+  { label: T('Status'), type: 'status', slot: 'state', width: 120 },
   { label: T('DeviceTokenScopes'), slot: 'scopes', wrap: true, minWidth: 180 },
   { label: T('DeviceTokenCreatedBy'), slot: 'createdBy', minWidth: 140 },
-  { label: T('DeviceTokenExpiresAt'), type: 'date', slot: 'expiresAt', minWidth: 170 },
-  { label: T('Status'), type: 'status', slot: 'state', width: 120 },
   { label: T('DeviceTokenLastUsed'), type: 'date', slot: 'lastUsed', minWidth: 170 },
+  { label: T('DeviceTokenExpiresAt'), type: 'date', slot: 'expiresAt', minWidth: 170 },
   { label: T('Actions'), type: 'actions', slot: 'actions', width: 150 },
 ])
 

@@ -56,11 +56,11 @@ test('layout preserves sorting, slots and caller order with fixed action columns
 
 test('core device columns exactly fill the 1280px table budget and compact copyable IDs', () => {
   const columns = [
-    { slot: 'status' }, { prop: 'id', slot: 'id' }, { prop: 'hostname' }, { prop: 'os' },
-    { prop: 'username' }, { prop: 'last_online_time', slot: 'lastOnlineTime' }, { slot: 'rowActions' },
+    { slot: 'status' }, { prop: 'id', slot: 'id' }, { prop: 'hostname' }, { prop: 'username' },
+    { prop: 'os' }, { prop: 'last_online_time', slot: 'lastOnlineTime' }, { slot: 'rowActions' },
   ].map(deviceColumnWidth).map(getColumnProps)
   const widths = [36, ...columns.map(column => column.width ?? column.minWidth)]
-  assert.deepEqual(widths, [36, 110, 140, 108, 70, 150, 156, 156])
+  assert.deepEqual(widths, [36, 110, 140, 108, 150, 70, 156, 156])
   const sum = widths.reduce((total, width) => total + width, 0)
   assert.equal(sum, 926)
 
