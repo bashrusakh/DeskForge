@@ -117,15 +117,19 @@ func (sr *ShareRecord) BatchDelete(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	var l int64
 	l = int64(len(f.Ids))
-	res := service.AllService.ShareRecordService.List(1, uint(l), func(tx *gorm.DB) {
+	res, err := service.AllService.ShareRecordService.ListChecked(1, uint(l), func(tx *gorm.DB) {
 		tx.Where("user_id = ?", u.Id)
 		tx.Where("id in ?", f.Ids)
 	})
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load history")
+		return
+	}
 	if res.Total != l {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	err := service.AllService.ShareRecordService.BatchDelete(f.Ids)
+	err = service.AllService.ShareRecordService.BatchDelete(f.Ids)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

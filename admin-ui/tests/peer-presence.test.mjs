@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
 import * as peerPresence from '../src/utils/peerPresence.ts'
 import { createLatestListLoader } from '../src/utils/serverSort.ts'
 
-const { peerInstant, peerMatchStateKey, peerPresenceValue, peerSnapshotAge, peerSnapshotStale } = peerPresence
+const { peerInstant, peerMatchStateKey, peerPresenceFromRows, peerPresenceValue, peerSnapshotAge, peerSnapshotStale } = peerPresence
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 
 test('presence is the API classification; a missing value is unknown, never offline', () => {
@@ -224,8 +225,87 @@ test('the import result dialog offers one explicit Close action', () => {
   assert.doesNotMatch(dialog, /<el-table/)
 })
 
-test('both address-book lists bind the enriched peer presence', () => {
+test('both address-book lists mark deleted rows and keep peer presence for live rows', () => {
   for (const path of ['views/address_book/index.vue', 'views/my/address_book/index.vue']) {
-    assert.match(src(path), /<peer-presence :status="presence\(row\)"\/>/, path)
+    const text = src(path)
+    const statusStart = text.indexOf('#status=')
+    assert.ok(statusStart >= 0, path)
+    const status = text.slice(statusStart, text.indexOf('</template>', statusStart))
+    assert.match(status, /<el-tag v-if="row\.deleted" type="warning">\{\{ T\('AddressBookDeviceDeleted'\) \}\}<\/el-tag>/, path)
+    assert.match(status, /<peer-presence v-else :status="presence\(row\)"\/>/, path)
+  }
+  for (const [lang, label] of [['en', 'Deleted'], ['ru', 'Удалено'], ['zh_CN', '已删除']]) {
+    const catalog = JSON.parse(src(`utils/i18n/${lang}.json`))
+    assert.equal(catalog.AddressBookDeviceDeleted?.One, label, lang)
+  }
+})
+
+test('deleted address-book rows skip peer enrichment and disable connect actions', async () => {
+  const repoSource = src('views/address_book/index.ts')
+  assert.match(repoSource, /\bdeleted\?: boolean/)
+  const script = new Bun.Transpiler({ loader: 'ts' })
+    .transformSync(repoSource.replace(/^import .*$/gm, '').replace(/^export /gm, ''))
+  const requested = []
+  const liveRows = [
+    { id: 'live', alias: 'Live' },
+    { id: 'gone', alias: 'Gone', deleted: true },
+  ]
+  let listRows = liveRows
+  const emptyOptions = () => {
+    const listQuery = { page: 1, page_size: 10, user_id: null, collection_id: null }
+    const listRes = { list: [], total: 0, loading: false, error: false }
+    return { listQuery, listRes, getList: createLatestListLoader(listQuery, listRes, () => Promise.resolve({ code: 0, data: { list: [], total: 0 } })) }
+  }
+  const context = {
+    reactive: value => value, ref: value => ({ value }),
+    computed: fn => ({ get value() { return fn() } }), watch: () => {},
+    createLatestListLoader,
+    createContactDraft: () => ({}), contactDraftFromPeer: () => ({}),
+    contactCredentialScope: () => '', clearContactCredentials: () => {},
+    ownerId: () => null, collectionId: () => null, reloadScopedOptions: async () => {}, directoryIssue: () => null,
+    useCollectionRepositories: emptyOptions, useTagRepositories: emptyOptions,
+    admin_list: () => Promise.resolve({ code: 0, data: { list: listRows, total: listRows.length } }),
+    admin_create: () => Promise.resolve({}), admin_remove: () => Promise.resolve({}), admin_update: () => Promise.resolve({}),
+    my_list: () => Promise.resolve({}), my_create: () => Promise.resolve({}), my_remove: () => Promise.resolve({}), my_update: () => Promise.resolve({}),
+    ElMessage: { warning: () => {}, success: () => {} }, T: key => key,
+    peerPresenceFromRows,
+    simpleData: params => {
+      requested.push(params.ids)
+      return Promise.resolve({ code: 0, data: { list: [
+        { id: 'live', version: '1.2.3', presence: 'online' },
+        { id: 'gone', version: 'stale', presence: 'offline' },
+      ] } })
+    },
+  }
+  vm.createContext(context)
+  vm.runInContext(script + "\n globalThis.repo = useRepositories('admin');", context)
+  const repo = context.repo
+  await repo.getList()
+  assert.deepEqual(requested, [['live']])
+  assert.equal(repo.listRes.list[0].peer.version, '1.2.3')
+  assert.equal(repo.listRes.list[0].peer.presence, 'online')
+  assert.equal(repo.listRes.list[1].deleted, true)
+  assert.equal('peer' in repo.listRes.list[1], false)
+  requested.length = 0
+  listRows = [liveRows[1]]
+  await repo.getList()
+  assert.deepEqual(requested, [])
+  assert.equal('peer' in repo.listRes.list[0], false)
+
+  for (const [path, actionIds] of [
+    ['views/address_book/index.vue', ['connectByClient', 'toWebClientLink']],
+    ['views/my/address_book/index.vue', ['connectByClient', 'toShowShare', 'toWebClientLink']],
+  ]) {
+    const text = src(path)
+    const actionsStart = text.indexOf('<row-actions :actions="[')
+    assert.ok(actionsStart >= 0, path)
+    const actions = text.slice(actionsStart, text.indexOf(']" />', actionsStart))
+    for (const id of actionIds) {
+      assert.match(actions, new RegExp(`id: '${id}'[^}]*disabled: row\\.deleted`), `${path} ${id}`)
+    }
+    const edit = actions.match(/\{ id: 'toEdit'[^}]*\}/)?.[0] || ''
+    assert.ok(edit, `${path} toEdit`)
+    assert.match(edit, /run: \(\) => toEdit\(row\)/)
+    assert.doesNotMatch(edit, /disabled:/)
   }
 })

@@ -114,8 +114,17 @@ func (us *UserService) InfoByAccessTokenChecked(ctx context.Context, token strin
 		return &model.User{}, &model.UserToken{}, err
 	}
 	// Block pre-policy sessions and sessions of newly promoted, unenrolled
-	// administrators across both web and native API authentication.
+	// administrators across both web and native API authentication. A disabled
+	// organization invalidates its member sessions only when the organization
+	// feature is enabled, preserving default-tenant behavior when it is off.
 	if us.AdminMFAEnrollmentRequired(u) {
+		return &model.User{}, &model.UserToken{}, nil
+	}
+	disabled, err := organizationDisabledForUser(DB.WithContext(ctx), u)
+	if err != nil {
+		return &model.User{}, &model.UserToken{}, err
+	}
+	if disabled {
 		return &model.User{}, &model.UserToken{}, nil
 	}
 	return u, ut, nil
@@ -156,11 +165,6 @@ func (us *UserService) CurUser(c *gin.Context) *model.User {
 	return u
 }
 
-func (us *UserService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.UserList {
-	res, _ := us.ListChecked(page, pageSize, where)
-	return res
-}
-
 // ListChecked distinguishes database errors from an empty directory.
 func (us *UserService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.UserList, error) {
 	res := &model.UserList{Users: []*model.User{}}
@@ -178,23 +182,31 @@ func (us *UserService) ListChecked(page, pageSize uint, where func(tx *gorm.DB))
 	return res, nil
 }
 
-func (us *UserService) ListByIds(ids []uint) (res []*model.User) {
-	DB.Where("id in ?", ids).Find(&res)
-	return res
+// ListByIdsChecked distinguishes database errors from an empty user list.
+func (us *UserService) ListByIdsChecked(ids []uint) ([]*model.User, error) {
+	var res []*model.User
+	if err := DB.Where("id in ?", ids).Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
-// ListByGroupId id
-func (us *UserService) ListByGroupId(groupId, page, pageSize uint) (res *model.UserList) {
-	res = us.List(page, pageSize, func(tx *gorm.DB) {
+// ListByGroupIdChecked pages a group's users and reports database failures.
+func (us *UserService) ListByGroupIdChecked(groupId, page, pageSize uint) (*model.UserList, error) {
+	return us.ListChecked(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("group_id = ?", groupId)
 	})
-	return
 }
 
-// ListIdAndNameByGroupId idid
-func (us *UserService) ListIdAndNameByGroupId(groupId uint) (res []*model.User) {
-	DB.Model(&model.User{}).Where("group_id = ?", groupId).Select("id, username").Find(&res)
-	return res
+// ListIdAndNameByGroupIdChecked resolves group member identities for peer
+// catalogs and reports database failures.
+func (us *UserService) ListIdAndNameByGroupIdChecked(groupId uint) ([]*model.User, error) {
+	var res []*model.User
+	if err := DB.Model(&model.User{}).Where("group_id = ?", groupId).
+		Select("id, username").Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // CheckUserEnable
@@ -362,6 +374,19 @@ func (us *UserService) Update(u *model.User) error {
 	})
 }
 
+// UpdateLdapProfile refreshes only directory-owned profile fields; local
+// status, role and organization membership stay with the locked workflows.
+func (us *UserService) UpdateLdapProfile(id uint, username, email, nickname string) error {
+	if id == 0 {
+		return errors.New("invalid account")
+	}
+	return DB.Model(&model.User{}).Where("id = ?", id).Updates(&model.User{
+		Username: username,
+		Email:    email,
+		Nickname: nickname,
+	}).Error
+}
+
 // UpdateAdmin only writes fields accepted by the admin update form.
 // Non-nil pointers allow clearing optional metadata without modifying omitted
 // fields or the existing generic account/LDAP update contract.
@@ -516,13 +541,6 @@ func (us *UserService) RouteNames(u *model.User) []string {
 	return model.RouteNamesForRole(us.Role(u))
 }
 
-// GroupUsersForShare returns the minimum directory data needed by the
-// address-book share-rule picker without exposing the full admin directory.
-func (us *UserService) GroupUsersForShare(currentUser *model.User) ([]*model.Group, []*model.User) {
-	groups, users, _ := us.GroupUsersForShareChecked(currentUser)
-	return groups, users
-}
-
 // GroupUsersChecked preserves the existing picker scope and reports database
 // failures rather than returning a partially loaded recipient directory.
 func (us *UserService) GroupUsersChecked() ([]*model.Group, []*model.User, error) {
@@ -616,6 +634,27 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		}
 	}
 
+	if organizationsFeatureEnabled() {
+		username := us.formatUsername(oauthUser.Username)
+		usernameUnique := us.GenerateUsernameByOauth(username)
+		created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
+			Username: usernameUnique,
+			Email:    oauthUser.Email,
+			Nickname: oauthUser.Name,
+			Avatar:   oauthUser.Picture,
+			Status:   model.COMMON_STATUS_ENABLE,
+			AfterCreate: func(tx *gorm.DB, user *model.User) error {
+				third := &model.UserThird{}
+				third.FromOauthUser(user.Id, oauthUser, oauthType, op)
+				return tx.Create(third).Error
+			},
+		})
+		if err != nil {
+			return err, nil
+		}
+		return nil, created
+	}
+
 	// A new SSO account is subject to the users quota; an existing account
 	// above still signs in normally. The check and the insert share the quota
 	// lock so two concurrent first logins cannot both pass it.
@@ -695,8 +734,9 @@ func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
 	return us.IsPasswordEmptyById(u.Id)
 }
 
-// Register , nil
-func (us *UserService) Register(username string, email string, password string, status model.StatusCode) *model.User {
+// RegisterChecked preserves the provisioning error so callers can surface
+// entitlement rejections instead of collapsing them into a generic failure.
+func (us *UserService) RegisterChecked(username string, email string, password string, status model.StatusCode) (*model.User, error) {
 	u := &model.User{
 		Username: username,
 		Email:    email,
@@ -704,7 +744,15 @@ func (us *UserService) Register(username string, email string, password string, 
 		GroupId:  AllService.GroupService.DefaultGroupId(),
 		Status:   status,
 	}
-	err := us.Create(u)
+	if err := us.Create(u); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// Register , nil
+func (us *UserService) Register(username string, email string, password string, status model.StatusCode) *model.User {
+	u, err := us.RegisterChecked(username, email, password, status)
 	if err != nil {
 		return nil
 	}

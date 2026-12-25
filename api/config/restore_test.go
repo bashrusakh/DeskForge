@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/spf13/viper"
 )
 
 // LoadForRestore is the offline restore entry point: a missing file is
@@ -75,5 +77,58 @@ func TestLoadForRestorePostgresTimeZoneDefaultAndEnv(t *testing.T) {
 	}
 	if cfg.Postgresql.TimeZone != "America/New_York" {
 		t.Fatalf("restore env postgresql.time-zone = %q", cfg.Postgresql.TimeZone)
+	}
+}
+
+// The offline restore and backup loaders must derive the local artifact
+// location from the current configuration without failing on malformed
+// unrelated S3 settings, and must keep an unset root distinguishable from the
+// default until the effective path is resolved.
+func TestOfflineStorageLoadersDeriveLocalRootWithoutS3Validation(t *testing.T) {
+	loaders := []struct {
+		name string
+		load func(*Config, string) (*viper.Viper, error)
+	}{
+		{"restore", LoadForRestore},
+		{"backup", LoadForBackup},
+	}
+	for _, loader := range loaders {
+		t.Run(loader.name, func(t *testing.T) {
+			t.Setenv("RUSTDESK_API_STORAGE_LOCAL_ROOT", "/srv/custom-artifacts/")
+			t.Setenv("RUSTDESK_API_STORAGE_TYPE", "s3")
+			t.Setenv("RUSTDESK_API_STORAGE_S3_BUCKET", "artifacts")
+			// Invalid endpoint and prefix would fail full Resolve.
+			t.Setenv("RUSTDESK_API_STORAGE_S3_ENDPOINT", "ftp://minio:9000")
+			t.Setenv("RUSTDESK_API_STORAGE_S3_PREFIX", "../x")
+			var cfg Config
+			if _, err := loader.load(&cfg, filepath.Join(t.TempDir(), "missing.yaml")); err != nil {
+				t.Fatalf("loader failed on an unrelated malformed S3 setting: %v", err)
+			}
+			if cfg.Storage.Local.Root != "/srv/custom-artifacts" {
+				t.Fatalf("stored local root = %q, want normalized path", cfg.Storage.Local.Root)
+			}
+			if cfg.Storage.EffectiveLocalRoot() != "/srv/custom-artifacts" {
+				t.Fatalf("local root = %q", cfg.Storage.EffectiveLocalRoot())
+			}
+			if cfg.Storage.EffectiveType() != StorageTypeS3 {
+				t.Fatalf("effective type = %q, want %q", cfg.Storage.EffectiveType(), StorageTypeS3)
+			}
+		})
+	}
+}
+
+func TestLoadForRestoreLeavesUnsetLocalRootEmpty(t *testing.T) {
+	t.Setenv("RUSTDESK_API_STORAGE_LOCAL_ROOT", "")
+	t.Setenv("RUSTDESK_API_STORAGE_TYPE", "")
+	t.Setenv("RUSTDESK_API_STORAGE_S3_BUCKET", "")
+	cfg := Config{}
+	if _, err := LoadForRestore(&cfg, filepath.Join(t.TempDir(), "missing.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Storage.Local.Root != "" {
+		t.Fatalf("unset local root = %q, want empty", cfg.Storage.Local.Root)
+	}
+	if got := cfg.Storage.EffectiveLocalRoot(); got != DefaultStorageLocalRoot {
+		t.Fatalf("effective local root = %q, want default %q", got, DefaultStorageLocalRoot)
 	}
 }

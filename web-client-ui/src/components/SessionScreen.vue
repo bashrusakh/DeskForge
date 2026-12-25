@@ -8,14 +8,14 @@ import { remoteSession } from '../session/remote-session'
 import { diagnostics } from '../session/diagnostics-controller'
 import { diagnosticsAnnouncement, type DiagnosticsAnnouncementState } from '../session/diagnostics-announcements'
 import { useI18n } from '../i18n'
+import { OVERLAY_SELECTOR } from '../session/overlay'
 import {
   ForwardedPointer,
   mapPointer,
   modifiersFrom,
-  pointerMask,
   wheelDelta,
 } from '../session/pointer'
-import { keyDownFlags, keyNameForCode, mapKeyEvent } from '../session/keymap'
+import { ForwardedKeys, keyDownFlags } from '../session/keymap'
 import { canCaptureKey, compositionInput, releasesCapture } from '../session/capture'
 
 const store = useSessionStore()
@@ -74,7 +74,7 @@ const panMode = ref(false)
 // reach the toolbar, until a click captures the keyboard again.
 const released = ref(false)
 const composing = ref(false)
-const forwarded = new Set<string>()
+const forwarded = new ForwardedKeys()
 const pointer = new ForwardedPointer((mask, x, y, mods) => remoteSession.inputMouse(mask, x, y, mods))
 
 function editableTarget(target: EventTarget | null): boolean {
@@ -88,10 +88,7 @@ function editableTarget(target: EventTarget | null): boolean {
 // this guard Escape would close the overlay and also reach the peer, and
 // Enter/Space on an overlay button would be forwarded as remote input.
 function inOverlay(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    !!target.closest('.el-overlay, .el-dialog, .el-drawer, [role="dialog"]')
-  )
+  return target instanceof HTMLElement && !!target.closest(OVERLAY_SELECTOR)
 }
 
 function canCapture(e: KeyboardEvent | CompositionEvent): boolean {
@@ -114,14 +111,13 @@ function onKeyDown(e: KeyboardEvent): void {
   if (!canCapture(e)) return
   // A key held through a capture change must be pressed again; its repeat
   // must not implicitly start a new key-down on the replacement target.
-  if (e.repeat && !forwarded.has(e.code)) return
-  const key = mapKeyEvent(e)
+  const key = forwarded.press(e)
   if (!key) return
   e.preventDefault()
-  forwarded.add(e.code)
   // First key-down is a state change, auto-repeat is a click (press); the
   // key-up is a plain release. Mirrors the desktop client's legacy mode.
   const flags = keyDownFlags(e)
+  pointer.flushHover()
   remoteSession.inputKey(key.name, flags.down, flags.press, key.alt, key.ctrl, key.shift, key.command)
   if (releasesCapture(e.code, !!document.fullscreenElement)) releaseKeyboard()
 }
@@ -129,12 +125,11 @@ function onKeyDown(e: KeyboardEvent): void {
 function onKeyUp(e: KeyboardEvent): void {
   // Only release keys whose keydown was forwarded; otherwise the peer would
   // receive a spurious key-up (e.g. after a browser-reserved chord).
-  if (!forwarded.has(e.code)) return
-  forwarded.delete(e.code)
-  const name = keyNameForCode(e.code)
-  if (!name) return
+  const key = forwarded.release(e)
+  if (!key) return
   e.preventDefault()
-  remoteSession.inputKey(name, false, false, e.altKey, e.ctrlKey, e.shiftKey, e.metaKey)
+  pointer.flushHover()
+  remoteSession.inputKey(key.name, false, false, key.alt, key.ctrl, key.shift, key.command)
 }
 
 function onFocus(): void {
@@ -177,7 +172,8 @@ async function togglePan(): Promise<void> {
 
 watch(() => store.displayMode, (mode) => {
   if (mode === 'fit') panMode.value = false
-})
+  pointer.cancelHover()
+}, { flush: 'sync' })
 
 function onCompositionStart(e: CompositionEvent): void {
   composing.value = canCapture(e)
@@ -187,22 +183,24 @@ function onCompositionEnd(e: CompositionEvent): void {
   const started = composing.value
   composing.value = false
   const text = compositionInput(e.data, started && canCapture(e))
-  if (text) remoteSession.inputString(text)
+  if (text) {
+    pointer.flushHover()
+    remoteSession.inputString(text)
+  }
 }
 
 function releaseForwarded(): void {
-  for (const code of forwarded) {
-    const name = keyNameForCode(code)
+  for (const name of forwarded.releaseAll()) {
     try {
-      if (name) remoteSession.inputKey(name, false, false, false, false, false, false)
+      remoteSession.inputKey(name, false, false, false, false, false, false)
     } catch {
       // The transport can close before the UI observes the phase change.
     }
   }
-  forwarded.clear()
 }
 
 function releaseInput(): void {
+  pointer.cancelHover()
   releaseForwarded()
   pointer.cancel()
   composing.value = false
@@ -228,10 +226,19 @@ function isVideoTarget(e: Event): boolean {
 }
 
 function onPointerDown(e: PointerEvent): void {
-  if (!isVideoTarget(e)) return
-  if (e.button < 0 || e.button > 2 || !store.canSendDesktopInput) return
+  if (!store.canSendDesktopInput) {
+    pointer.cancelHover()
+    return
+  }
+  if (!isVideoTarget(e) || e.button < 0 || e.button > 2) {
+    pointer.flushHover()
+    return
+  }
   const pos = remoteCoords(e)
-  if (!pos) return
+  if (!pos) {
+    pointer.cancelHover()
+    return
+  }
   // A click always recaptures, including after the Escape release.
   released.value = false
   rootEl.value?.focus({ preventScroll: true })
@@ -267,15 +274,23 @@ function onPointerMove(e: PointerEvent): void {
 }
 
 function onWheel(e: WheelEvent): void {
-  if (!isVideoTarget(e)) return
+  if (!isVideoTarget(e)) {
+    pointer.flushHover()
+    return
+  }
   e.preventDefault()
-  if (!store.permissions.keyboard) return
+  if (!store.permissions.keyboard) {
+    pointer.cancelHover()
+    return
+  }
   const pos = remoteCoords(e)
-  if (!pos) return
+  if (!pos) {
+    pointer.cancelHover()
+    return
+  }
   store.recordLocalCursorPosition(pos)
-  remoteSession.inputMouse(pointerMask('move', 0), pos.x, pos.y, modifiersFrom(e))
   const delta = wheelDelta(e.deltaX, e.deltaY)
-  remoteSession.inputMouse(pointerMask('wheel', 0), delta.x, delta.y, modifiersFrom(e))
+  pointer.wheel(pos, delta, modifiersFrom(e))
 }
 
 onMounted(() => {
@@ -308,6 +323,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="shellEl" class="session-shell">
+    <SessionToolbar :container="shellEl" :pan-mode="panMode" @toggle-pan="togglePan" />
     <div
       ref="rootEl"
       class="session-screen"
@@ -351,7 +367,6 @@ onBeforeUnmount(() => {
       </p>
     </div>
     <p class="session-shell__sr" role="status" aria-live="polite" aria-atomic="true">{{ diagnosticsAnnouncementText }}</p>
-    <SessionToolbar :container="shellEl" :pan-mode="panMode" @toggle-pan="togglePan" />
   </div>
 </template>
 

@@ -2,7 +2,7 @@
 # Multi-stage build: Rust server + Go API + Web Admin + s6-overlay
 
 # Stage 1: Cache Rust dependencies separately from both local crates.
-FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS rust-chef
+FROM rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS rust-chef
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends musl-tools perl && rm -rf /var/lib/apt/lists/*
 ENV AR_aarch64_unknown_linux_musl=ar

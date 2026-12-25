@@ -38,6 +38,7 @@ func setupPresenceAdminDB(t *testing.T) *gorm.DB {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(
 		&model.User{}, &model.Group{}, &model.LoginLog{}, &model.Peer{}, &model.PresenceSnapshot{},
+		&model.AddressBook{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -53,7 +54,11 @@ func setupPresenceAdminDB(t *testing.T) *gorm.DB {
 		model.PeerPresenceNow = previousNow
 	})
 	service.DB = db
-	service.AllService = &service.Service{PeerService: &service.PeerService{}}
+	service.AllService = &service.Service{
+		UserService:        &service.UserService{},
+		AddressBookService: &service.AddressBookService{},
+		PeerService:        &service.PeerService{},
+	}
 	global.DB = db
 	model.PeerPresenceNow = func() int64 { return presenceTestNow }
 	return db

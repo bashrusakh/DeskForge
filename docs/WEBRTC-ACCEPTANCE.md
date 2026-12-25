@@ -9,17 +9,17 @@ with unchanged RustDesk clients** - that is a live-peer result.
 Transport behavior is documented in the
 [web client README](../web-client-ui/README.md#transport-selection) and the
 deployment settings in [Deployment](DEPLOYMENT.md#web-client). This page owns
-the acceptance evidence and the enable/rollback decision.
+the acceptance evidence and the rollout/rollback record.
 
 ## Controls
 
 | Control | Where it lives | Default | Effect |
 | --- | --- | --- | --- |
-| Direct attempt | web client code | automatic | Runs when the browser exposes `RTCPeerConnection` and rendezvous signaling is `wss://`. There is no separate WebRTC toggle. |
-| `STUN` | HBBS environment or CLI ([STUN responder](DEPLOYMENT.md#stun-responder), `.env`) | off | Answers STUN on the HBBS UDP port, so browsers gather server-reflexive candidates. |
-| `ALWAYS_USE_RELAY` | HBBS environment or CLI (`.env`) | off | Suppresses the WebRTC offer and forces the relay path: the policy and rollback switch. |
+| Direct attempt | web client code | automatic | Active by default when the browser exposes `RTCPeerConnection` and rendezvous signaling is `wss://`. There is no separate WebRTC toggle. |
+| `STUN` | HBBS environment or CLI ([STUN responder](DEPLOYMENT.md#stun-responder), `.env`) | off | Answers STUN on the HBBS UDP port so browsers gather server-reflexive candidates for NAT traversal; it does not enable or disable direct attempts. |
+| `ALWAYS_USE_RELAY` | HBBS environment or CLI (`.env`) | off | Suppresses the WebRTC offer and forces the relay path: the relay-only kill switch and rollback control. |
 | Web client | Server settings → General; fallback `RUSTDESK_API_APP_WEB_CLIENT` | on | Serves the browser client at `/webclient/`. |
-| WS gateway marker | Same-origin gateway (`window.deskforgeWsProxy`) | n/a | Behind it the client configures no STUN server, because the gateway exposes no UDP path. |
+| WS gateway marker | Same-origin gateway (`window.deskforgeWsProxy`) | n/a | When the deployment enables STUN (`STUN=Y`) and serves the ID server UDP port on the public origin host, the browser uses `stun:<public-origin-host>:<HBBS UDP port>`; with `STUN=N` or unset the default gateway configures no STUN server (no UDP path) and the WSS relay remains the fallback. |
 
 A direct path is never required: the WSS relay remains the fallback whenever
 HBBS offers a relay leg, and an identity or security failure never falls back.
@@ -50,7 +50,7 @@ job fails on any `FAIL` row; a `BLOCKED` suite row also fails in CI.
 | AUTO-08 | C3 | Relay-only ICE is never reported direct and the attempt stays bounded. |
 | AUTO-09 | C4 | Reconnect budget: 3 attempts, 1/2/4 s backoff, cancel/reset/block. |
 | AUTO-10 | B | Malformed fragments and oversized messages fail closed. |
-| AUTO-11 | D | STUN servers derive from the rendezvous endpoint only. |
+| AUTO-11 | D | STUN servers derive from the rendezvous endpoint or enabled gateway config only, never public defaults. |
 | AUTO-12 | B/C | web-client-ui WebRTC transport suites. |
 | AUTO-13 | C3/C4 | web-client-ui connection selection, lifecycle and reconnect suites. |
 
@@ -209,10 +209,13 @@ Route values to expect: `direct (local host, remote host)` on one LAN,
 - **Set up:** (a) the bundled same-origin WS gateway; (b) a TLS reverse proxy
   without the gateway marker.
 - **Steps:** common procedure in both layouts.
-- **Expected:** (a) no STUN is configured and the relay is used unless host
-  candidates suffice; (b) the derived STUN port may not answer, so ICE may have
-  no server-reflexive candidates and relay remains the fallback. No mixed
-  content and no WSS downgrade in either layout.
+- **Expected:** (a) with `STUN=N` or unset no STUN is configured and the relay
+  is used unless host candidates suffice; with `STUN=Y` and the ID server UDP
+  port reachable on the public origin host, the browser uses that HBBS STUN
+  endpoint and the relay remains the fallback when no direct pair verifies;
+  (b) the derived STUN port may not answer, so ICE may have no server-reflexive
+  candidates and relay remains the fallback. No mixed content and no WSS
+  downgrade in either layout.
 - **Evidence:** route line, browser security panel (wss), deployment config.
 
 ### LIVE-14 Older peer
@@ -246,9 +249,11 @@ For each row attach to the issue or PR:
 
 ## Rollout checklist
 
-Do not declare WebRTC interoperability accepted, or enable direct connectivity
-in a production deployment, until every item is evidenced on the candidate
-commit:
+Direct attempts are active by default when signaling is available, so this
+checklist is an evidence gate for declaring interoperability accepted or
+production-validated, not an enable switch. Do not make that claim until every
+item is evidenced on the candidate commit; use `ALWAYS_USE_RELAY=Y` if a
+deployment must stay relay-only while evidence is pending:
 
 - [ ] all automated rows (`AUTO-*`) PASS in CI, and the uploaded artifact has
       no `FAIL` or `BLOCKED` row;
@@ -261,13 +266,25 @@ commit:
 - [ ] LIVE-15 performance evidence published in the PR;
 - [ ] every untested environment is reported as untested in the PR.
 
-### Enabling direct in a deployment
+### Direct connectivity and STUN in a deployment
 
-1. Confirm the deployment serves the web client over HTTPS/WSS.
-2. Set `STUN=Y` in the HBBS environment (`.env`) and recreate the containers
-   (`docker compose up -d`); confirm `STUN=Y` in the HBBS startup log.
-3. Connect from the browser and confirm a `direct (...)` route line.
-4. If the network has no UDP path, direct cannot succeed; the relay fallback
+1. Confirm the deployment serves the web client over HTTPS/WSS. Direct attempts
+   run by default when signaling is available; no separate WebRTC toggle is
+   needed.
+2. Optionally set `STUN=Y` in the HBBS environment (`.env`) and recreate the
+   containers (`docker compose up -d`); confirm `STUN=Y` in the HBBS startup
+   log. STUN only adds server-reflexive candidates for NAT traversal: host
+   candidates can still connect directly on a LAN without it. In the bundled
+   same-origin WS gateway, `STUN=Y` configures the browser to use
+   `stun:<public-origin-host>:<HBBS UDP port>`; the public origin host must
+   serve and forward the ID server UDP port (`compose.standalone.yaml`
+   publishes `21116/udp`). With `STUN=N` or unset, the default gateway has no
+   UDP path for STUN and the WSS relay remains the fallback. Only the browser's
+   ICE uses this HBBS STUN endpoint in gateway mode; a native host keeps its own
+   ICE/STUN configuration.
+3. Connect from the browser and confirm a `direct (...)` route line for a
+   verified direct path.
+4. If the network has no UDP path, direct cannot verify; the WSS relay fallback
    stays in place and the acceptance rows for that environment are reported as
    such.
 
@@ -280,7 +297,7 @@ commit:
    `[DeskForge] transport route: relay` line in the browser.
 3. `STUN=N` additionally removes server-reflexive candidates, but host
    candidates can still connect directly on a LAN; `ALWAYS_USE_RELAY` is the
-   complete relay-only switch.
+   complete relay-only kill switch.
 4. To revert the browser bundle itself, redeploy the previous image tag.
 
 ## What still requires live clients

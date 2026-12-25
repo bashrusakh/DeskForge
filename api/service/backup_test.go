@@ -257,6 +257,9 @@ func TestBackupArchiveContents(t *testing.T) {
 	if manifest.DatabaseEngine != "sqlite" {
 		t.Fatalf("engine = %q", manifest.DatabaseEngine)
 	}
+	if manifest.ArtifactStorage != config.StorageTypeLocal || manifest.ArtifactRoot != fixture.paths.ArtifactsDir {
+		t.Fatalf("artifact storage = %q root = %q, want local at %q", manifest.ArtifactStorage, manifest.ArtifactRoot, fixture.paths.ArtifactsDir)
+	}
 	created, err := time.Parse(time.RFC3339, manifest.CreatedAt)
 	if err != nil || !created.Equal(fixture.now) || created.Location() != time.UTC {
 		t.Fatalf("created_at = %q (%v), want the UTC export instant", manifest.CreatedAt, err)
@@ -385,6 +388,240 @@ func TestBackupArchiveContents(t *testing.T) {
 	restoreDoc := string(readBackupTestEntry(t, reader, BackupRestoreDocName))
 	if !strings.Contains(restoreDoc, "DeskForge restore") || !strings.Contains(restoreDoc, "sqlite") {
 		t.Fatalf("restore document is incomplete: %q", restoreDoc)
+	}
+	if !strings.Contains(restoreDoc, fixture.paths.ArtifactsDir) || !strings.Contains(restoreDoc, "files/rdgen-data") {
+		t.Fatalf("restore document does not describe the local artifact root: %q", restoreDoc)
+	}
+}
+
+// TestBackupCustomLocalArtifactRootRoundTrip archives a non-default local
+// artifact root under the stable files/rdgen-data prefix and restores it to
+// the configured root on a fresh host.
+func TestBackupCustomLocalArtifactRootRoundTrip(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	customRoot := filepath.Join(t.TempDir(), "custom-artifacts")
+	writeBackupTestFile(t, filepath.Join(customRoot, "output", "7", "client.zip"), "custom-build", 0o644)
+	fixture.paths.ArtifactsDir = customRoot
+	fixture.paths.ArtifactStorageType = config.StorageTypeLocal
+
+	data, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	reader := openBackupTestZip(t, data)
+	manifest := decodeBackupTestManifest(t, reader)
+	if manifest.ArtifactStorage != config.StorageTypeLocal || manifest.ArtifactRoot != customRoot {
+		t.Fatalf("manifest artifact = %q at %q, want local at %q", manifest.ArtifactStorage, manifest.ArtifactRoot, customRoot)
+	}
+	if got := string(readBackupTestEntry(t, reader, "files/rdgen-data/output/7/client.zip")); got != "custom-build" {
+		t.Fatalf("archived custom artifact = %q", got)
+	}
+	if doc := string(readBackupTestEntry(t, reader, BackupRestoreDocName)); !strings.Contains(doc, customRoot) || !strings.Contains(doc, "local") {
+		t.Fatalf("RESTORE.md does not name the custom local root: %q", doc)
+	}
+
+	archivePath := filepath.Join(t.TempDir(), "custom.zip")
+	if err := os.WriteFile(archivePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restored := freshRestorePaths(t)
+	restored.ArtifactsDir = filepath.Join(t.TempDir(), "restored-artifacts")
+	restoreBackupTestArchive(t, archivePath, restored)
+	if got, err := os.ReadFile(filepath.Join(restored.ArtifactsDir, "output", "7", "client.zip")); err != nil || string(got) != "custom-build" {
+		t.Fatalf("restored artifact at configured root = %q (%v)", got, err)
+	}
+}
+
+// TestBackupS3ArtifactStorageIsExcluded makes S3 artifact storage explicit:
+// no artifact entries are archived, the manifest records the storage mode and
+// external_storage exclusion, and RESTORE.md states the bucket is not included.
+func TestBackupS3ArtifactStorageIsExcluded(t *testing.T) {
+	fixture := newBackupTestFixture(t)
+	fixture.paths.ArtifactStorageType = config.StorageTypeS3
+
+	data, _, err := fixture.export(t, nil)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	reader := openBackupTestZip(t, data)
+	manifest := decodeBackupTestManifest(t, reader)
+	if manifest.ArtifactStorage != config.StorageTypeS3 || manifest.ArtifactRoot != fixture.paths.ArtifactsDir {
+		t.Fatalf("manifest artifact = %q at %q, want s3 at %q", manifest.ArtifactStorage, manifest.ArtifactRoot, fixture.paths.ArtifactsDir)
+	}
+	for _, entry := range manifest.Entries {
+		if strings.HasPrefix(entry.Name, BackupFilesArtifactsPrefix+"/") {
+			t.Fatalf("S3 archive contains local scratch entry %q", entry.Name)
+		}
+	}
+	found := false
+	for _, exclusion := range manifest.Exclusions {
+		if exclusion.Path == BackupFilesArtifactsPrefix && exclusion.Reason == BackupExclusionExternalStorage {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("manifest has no %s exclusion for %q: %+v", BackupExclusionExternalStorage, BackupFilesArtifactsPrefix, manifest.Exclusions)
+	}
+	doc := string(readBackupTestEntry(t, reader, BackupRestoreDocName))
+	if !strings.Contains(doc, "S3") || !strings.Contains(doc, "not in this archive") || !strings.Contains(doc, "scratch") {
+		t.Fatalf("RESTORE.md does not explain the S3 exclusion: %q", doc)
+	}
+
+	archivePath := filepath.Join(t.TempDir(), "s3.zip")
+	if err := os.WriteFile(archivePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restored := freshRestorePaths(t)
+	restoreBackupTestArchive(t, archivePath, restored)
+	if _, err := os.Stat(filepath.Join(restored.ArtifactsDir, "output", "1", "build.zip")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restore wrote an excluded S3 scratch artifact: %v", err)
+	}
+}
+
+// TestResolveBackupAndRestorePathsStorage pins the effective artifact root and
+// backend derivation, including custom roots and restore tolerance of an
+// unrelated invalid backend.
+func TestResolveBackupAndRestorePathsStorage(t *testing.T) {
+	base := config.Config{
+		Rustdesk: config.Rustdesk{KeyFile: "/data/id_ed25519.pub"},
+		Gorm:     config.Gorm{Type: config.TypeSqlite},
+	}
+	cases := []struct {
+		name      string
+		storage   config.Storage
+		restore   bool
+		wantRoot  string
+		wantType  string
+		wantError string
+	}{
+		{"default local root", config.Storage{}, false, config.DefaultStorageLocalRoot, config.StorageTypeLocal, ""},
+		{"custom local root", config.Storage{Type: config.StorageTypeLocal, Local: config.StorageLocal{Root: "/srv/artifacts"}}, false, "/srv/artifacts", config.StorageTypeLocal, ""},
+		{"equivalent local root normalizes", config.Storage{Type: config.StorageTypeLocal, Local: config.StorageLocal{Root: "/srv//./artifacts/"}}, false, "/srv/artifacts", config.StorageTypeLocal, ""},
+		{"bucket selects s3", config.Storage{S3: config.StorageS3{Bucket: "artifacts"}}, false, config.DefaultStorageLocalRoot, config.StorageTypeS3, ""},
+		{"relative root rejected", config.Storage{Type: config.StorageTypeLocal, Local: config.StorageLocal{Root: "artifacts"}}, false, "", "", "absolute"},
+		{"unknown backup type rejected", config.Storage{Type: "ftp"}, false, "", "", "storage.type"},
+		{"restore tolerates unknown type", config.Storage{Type: "ftp", Local: config.StorageLocal{Root: "/srv/restore-artifacts"}}, true, "/srv/restore-artifacts", "ftp", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base
+			cfg.Storage = tc.storage
+			var (
+				paths BackupPaths
+				err   error
+			)
+			if tc.restore {
+				paths, err = ResolveRestorePaths(&cfg, "", func(string) string { return "" })
+			} else {
+				paths, err = ResolveBackupPaths(&cfg, "", func(string) string { return "" })
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("error = %v, want containing %q", err, tc.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolve: %v", err)
+			}
+			if paths.ArtifactsDir != tc.wantRoot || paths.ArtifactStorageType != tc.wantType {
+				t.Fatalf("artifacts = %q type = %q, want %q %q", paths.ArtifactsDir, paths.ArtifactStorageType, tc.wantRoot, tc.wantType)
+			}
+		})
+	}
+}
+
+// TestValidateRestoreDestinationsArtifactRootSafety covers the configurable
+// local artifact root: normalized custom paths are allowed on their own, while
+// unsafe paths, symlinks, non-directories and overlaps with any other
+// destination are refused before any write.
+func TestValidateRestoreDestinationsArtifactRootSafety(t *testing.T) {
+	base := t.TempDir()
+	newPaths := func(artifacts string) BackupPaths {
+		return BackupPaths{
+			APIDataDir:     filepath.Join(base, "api-data"),
+			APIDBPath:      filepath.Join(base, "api-data", "rustdeskapi.db"),
+			NativeDataDir:  filepath.Join(base, "native-data"),
+			NativeDBPath:   filepath.Join(base, "native-data", "db_v2.sqlite3"),
+			PublicKeyFile:  filepath.Join(base, "native-data", "id_ed25519.pub"),
+			PrivateKeyFile: filepath.Join(base, "native-data", "id_ed25519"),
+			UploadsDir:     filepath.Join(base, "uploads"),
+			ArtifactsDir:   artifacts,
+			DeploymentDir:  filepath.Join(base, "deployment"),
+			DatabaseEngine: config.TypeSqlite,
+		}
+	}
+	customOutside := filepath.Join(t.TempDir(), "custom-artifacts")
+	if err := ValidateRestoreDestinations(newPaths(customOutside), []string{base}); err != nil {
+		t.Fatalf("custom artifact root outside fixed roots: %v", err)
+	}
+	for _, equivalent := range []string{
+		customOutside + "/",
+		filepath.Dir(customOutside) + "//./" + filepath.Base(customOutside),
+	} {
+		if err := ValidateRestoreDestinations(newPaths(equivalent), []string{base}); err != nil {
+			t.Fatalf("equivalent artifact root %q: %v", equivalent, err)
+		}
+	}
+
+	linkRoot := filepath.Join(base, "linked-artifacts")
+	if err := os.Symlink(t.TempDir(), linkRoot); err != nil {
+		t.Fatal(err)
+	}
+	rootFile := filepath.Join(base, "artifact-file")
+	if err := os.WriteFile(rootFile, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blockerFile := filepath.Join(base, "blocker")
+	if err := os.WriteFile(blockerFile, []byte("blocker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parentTraversal := base + "/../outside-artifacts"
+	cases := []struct {
+		name      string
+		root      string
+		wantError string
+	}{
+		{"relative root", "relative/artifacts", "absolute"},
+		{"filesystem root", "/", "filesystem root"},
+		{"parent traversal root", parentTraversal, "parent traversal"},
+		{"symlink root", linkRoot, "symlink"},
+		{"regular file root", rootFile, "non-directory"},
+		{"non-directory ancestor", filepath.Join(blockerFile, "artifacts"), "non-directory"},
+		{"equal API data directory", filepath.Join(base, "api-data"), "overlaps"},
+		{"inside API data directory", filepath.Join(base, "api-data", "artifacts"), "overlaps"},
+		{"equal native data directory", filepath.Join(base, "native-data"), "overlaps"},
+		{"inside native data directory", filepath.Join(base, "native-data", "artifacts"), "overlaps"},
+		{"inside uploads directory", filepath.Join(base, "uploads", "artifacts"), "overlaps"},
+		{"inside restore staging directory", filepath.Join(base, "api-data", BackupRestoreDirName, "artifacts"), "overlaps"},
+		{"inside deployment directory", filepath.Join(base, "deployment", "artifacts"), "overlaps"},
+		{"ancestor of all data directories", base, "overlaps"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateRestoreDestinations(newPaths(tc.root), []string{base})
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("error = %v, want containing %q", err, tc.wantError)
+			}
+		})
+	}
+
+	appPaths := newPaths("/app/data/artifacts")
+	appPaths.APIDataDir = "/app/data"
+	appPaths.APIDBPath = "/app/data/rustdeskapi.db"
+	if err := ValidateRestoreDestinations(appPaths, []string{base}); err == nil || !strings.Contains(err.Error(), "overlaps") {
+		t.Fatalf("artifact root inside /app/data error = %v", err)
+	}
+	dataPaths := newPaths("/data/artifacts")
+	dataPaths.NativeDataDir = "/data"
+	dataPaths.NativeDBPath = "/data/db_v2.sqlite3"
+	dataPaths.PublicKeyFile = "/data/id_ed25519.pub"
+	dataPaths.PrivateKeyFile = "/data/id_ed25519"
+	if err := ValidateRestoreDestinations(dataPaths, []string{base}); err == nil || !strings.Contains(err.Error(), "overlaps") {
+		t.Fatalf("artifact root inside /data error = %v", err)
+	}
+	if _, err := restoreDestination(base, "../escape.txt"); !errors.Is(err, ErrBackupRestoreInvalid) {
+		t.Fatalf("restoreDestination escape error = %v", err)
 	}
 }
 

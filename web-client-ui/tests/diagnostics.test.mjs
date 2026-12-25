@@ -36,7 +36,9 @@ function sampleState(overrides = {}) {
     drawAvgMs: 1.5, drawMaxMs: 3, rafWaitAvgMs: 4, rafWaitMaxMs: 8,
     presentationPath: 'webcodecs:raster', presentationSurface: '2d',
     canvasWidth: 1920, canvasHeight: 1080,
-    imageQuality: 'best', codecPreference: 'auto', displayMode: 'fit',
+    inputToPresentAvgMs: 12.5, inputToPresentMaxMs: 40, inputToPresentSamples: 4,
+    frameGapAvgMs: 16.7, frameGapMaxMs: 33, inputMessagesSent: 6, sendBufferedMaxBytes: 2048,
+    imageQuality: 'best', requestedFps: 30, codecPreference: 'auto', displayMode: 'fit',
     remote: { x: 10, y: 20, width: 1920, height: 1080 },
     viewer: { width: 1280, height: 720 },
     captureReady: true, visibilityState: 'visible', focused: true,
@@ -152,7 +154,12 @@ test('recorder collects second samples and events, sanitizes the schema, then au
     rafWaitAvgMs: first.rafWaitAvgMs, rafWaitMaxMs: first.rafWaitMaxMs,
     presentationPath: first.presentationPath, presentationSurface: first.presentationSurface,
     canvasWidth: first.canvasWidth, canvasHeight: first.canvasHeight,
-    imageQuality: first.imageQuality, codecPreference: first.codecPreference, displayMode: first.displayMode,
+    inputToPresentAvgMs: first.inputToPresentAvgMs, inputToPresentMaxMs: first.inputToPresentMaxMs,
+    inputToPresentSamples: first.inputToPresentSamples, frameGapAvgMs: first.frameGapAvgMs,
+    frameGapMaxMs: first.frameGapMaxMs, inputMessagesSent: first.inputMessagesSent,
+    sendBufferedMaxBytes: first.sendBufferedMaxBytes,
+    imageQuality: first.imageQuality, requestedFps: first.requestedFps, codecPreference: first.codecPreference,
+    displayMode: first.displayMode,
   }, {
     codec: 'vp9', decodedFps: 30, presentedFps: 29, videoKbps: 1500, delayMs: 18,
     targetKbps: 2000, maxDecodeQueueSize: 3, droppedFrames: 1,
@@ -160,7 +167,9 @@ test('recorder collects second samples and events, sanitizes the schema, then au
     drawAvgMs: 1.5, drawMaxMs: 3, rafWaitAvgMs: 4, rafWaitMaxMs: 8,
     presentationPath: 'webcodecs:raster', presentationSurface: '2d',
     canvasWidth: 1920, canvasHeight: 1080,
-    imageQuality: 'best', codecPreference: 'auto', displayMode: 'fit',
+    inputToPresentAvgMs: 12.5, inputToPresentMaxMs: 40, inputToPresentSamples: 4,
+    frameGapAvgMs: 16.7, frameGapMaxMs: 33, inputMessagesSent: 6, sendBufferedMaxBytes: 2048,
+    imageQuality: 'best', requestedFps: 30, codecPreference: 'auto', displayMode: 'fit',
   })
   assert.deepEqual(first.remote, { x: 10, y: 20, width: 1920, height: 1080 })
   assert.deepEqual(first.viewer, { width: 1280, height: 720 })
@@ -206,6 +215,14 @@ test('presentation diagnostics export only bounded enums and finite values witho
     presentationSurface: 'offscreen',
     canvasWidth: 1920.5,
     canvasHeight: 1080,
+    inputToPresentAvgMs: -1,
+    inputToPresentMaxMs: Number.NaN,
+    inputToPresentSamples: 1.5,
+    frameGapAvgMs: Number.POSITIVE_INFINITY,
+    frameGapMaxMs: 12,
+    inputMessagesSent: -3,
+    sendBufferedMaxBytes: Number.NaN,
+    requestedFps: 30.5,
     password: 'secret-password',
     extraRuntimeField: 'must-not-leak',
   })
@@ -222,6 +239,14 @@ test('presentation diagnostics export only bounded enums and finite values witho
   assert.equal(sample.presentationSurface, null)
   assert.equal(sample.canvasWidth, null)
   assert.equal(sample.canvasHeight, 1080)
+  assert.equal(sample.inputToPresentAvgMs, null)
+  assert.equal(sample.inputToPresentMaxMs, null)
+  assert.equal(sample.inputToPresentSamples, null)
+  assert.equal(sample.frameGapAvgMs, null)
+  assert.equal(sample.frameGapMaxMs, 12)
+  assert.equal(sample.inputMessagesSent, null)
+  assert.equal(sample.sendBufferedMaxBytes, null)
+  assert.equal(sample.requestedFps, null)
   assert.equal(sanitizePresentationPath('webcodecs:yuv'), 'webcodecs:yuv')
   assert.equal(sanitizePresentationPath('webcodecs:external'), null)
   assert.equal(sanitizePresentationPath(7), null)
@@ -231,6 +256,18 @@ test('presentation diagnostics export only bounded enums and finite values witho
   const raw = JSON.stringify(downloads[0].report)
   for (const forbidden of ['secret-password', 'must-not-leak', 'peer-controlled', 'offscreen']) {
     assert.equal(raw.includes(forbidden), false, forbidden)
+  }
+})
+
+test('requested FPS exports only a positive finite integer', async () => {
+  const { recorder, state } = setup()
+  for (const [value, expected] of [
+    [30, 30], [15, 15], [0, null], [-5, null], [30.5, null], [Number.NaN, null], [undefined, null],
+  ]) {
+    state.sample = sampleState({ requestedFps: value })
+    await recorder.start('session')
+    const report = recorder.stop('stopped')
+    assert.equal(report.samples[0].requestedFps, expected, String(value))
   }
 })
 

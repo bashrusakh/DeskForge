@@ -182,13 +182,41 @@ export async function probeDecoding(display, workload) {
   };
 }
 
+const PEER_ENCODED_CODECS = ['h264', 'h265', 'vp8', 'av1'];
+
+// Host encoder availability from PeerInfo.encoding / Misc.supported_encoding.
+// Older peers without an encoding payload stay unrestricted; VP9 is the
+// implicit RustDesk baseline, and SupportedEncoding has no vp9 field.
+export function peerSupportsCodec(encoding, codec) {
+  if (codec === 'vp9') return true;
+  if (!PEER_ENCODED_CODECS.includes(codec)) return false;
+  if (!encoding) return true;
+  return !!encoding[codec];
+}
+
 // The wire carries abilities for accepted, live decoders. VP9 is always
 // available through OGV, even when WebCodecs is unavailable or has failed.
-export function buildSupportedDecoding(probed, deadCodecs, preferred = 'auto', ranking = CODEC_PREFERENCE) {
+/**
+ * @param {Record<string, unknown> | null | undefined} probed
+ * @param {Iterable<string> | null | undefined} deadCodecs
+ * @param {string} [preferred]
+ * @param {string[]} [ranking]
+ * @param {{ h264?: boolean, h265?: boolean, vp8?: boolean, av1?: boolean } | undefined} [peerEncoding]
+ */
+export function buildSupportedDecoding(
+  probed, deadCodecs, preferred = 'auto', ranking = CODEC_PREFERENCE, peerEncoding = undefined
+) {
   const dead = new Set(deadCodecs || []);
   const alive = (c) => !!(probed && probed[c]) && !dead.has(c);
   const requested = preferred === 'vp9' || (CODEC_PREFERENCE.includes(preferred) && alive(preferred));
-  const preferCodec = preferred === 'auto' ? 'auto' : requested ? preferred : ranking.find(alive) || 'vp9';
+  let preferCodec;
+  if (preferred === 'auto') {
+    preferCodec = 'auto';
+  } else if (requested) {
+    preferCodec = peerSupportsCodec(peerEncoding, preferred) ? preferred : 'auto';
+  } else {
+    preferCodec = ranking.find(alive) || 'vp9';
+  }
   return {
     ability_vp9: 1,
     ability_av1: alive('av1') ? 1 : 0,
@@ -602,6 +630,7 @@ export class WebCodecsPipeline {
     this._onMainCoalesced = callbacks.onMainCoalesced;
     this._onPresentationWait = callbacks.onPresentationWait;
     this._onPresentationPath = callbacks.onPresentationPath;
+    this._onFramePresented = callbacks.onFramePresented;
     this._onError = callbacks.onError;
     this._now = typeof callbacks.now === 'function' ? callbacks.now : defaultNow;
     this._lastWorkerCoalesced = 0;
@@ -737,6 +766,12 @@ export class WebCodecsPipeline {
     if (path) this._notify(this._onPresentationPath, path);
   }
 
+  // Only a result actually handed to the sink counts: stale, superseded,
+  // cancelled and failed results never reach here.
+  _reportPresented() {
+    this._notify(this._onFramePresented, this._now());
+  }
+
   // Runs on the animation frame for the retained newest result.
   _present(entry) {
     const m = entry.message;
@@ -751,10 +786,12 @@ export class WebCodecsPipeline {
           this._onNeedKey(m.codec);
         } else {
           this._reportPath(m.t);
+          this._reportPresented();
         }
       } else {
         this._onYuvFrame(yuvFrameFromPlanes(m), m.codec);
         this._reportPath(m.t);
+        this._reportPresented();
       }
     } catch (err) {
       if (image) {

@@ -38,9 +38,12 @@ const (
 	BackupPrivateKeyName     = "keys/id_ed25519"
 	BackupPublicKeyName      = "keys/id_ed25519.pub"
 
-	BackupFilesNativePrefix    = "files/data"
-	BackupFilesAPIPrefix       = "files/app-data"
-	BackupFilesUploadsPrefix   = "files/uploads"
+	BackupFilesNativePrefix  = "files/data"
+	BackupFilesAPIPrefix     = "files/app-data"
+	BackupFilesUploadsPrefix = "files/uploads"
+	// BackupFilesArtifactsPrefix is the stable archive entry prefix for the
+	// local artifact root, named after the default /rdgen-data volume and kept
+	// for archive compatibility.
 	BackupFilesArtifactsPrefix = "files/rdgen-data"
 	BackupDeploymentPrefix     = "deployment"
 	// Top-level entry prefixes shared by the archive writer and the restore
@@ -80,6 +83,9 @@ const (
 	// cannot carry safely (for example a backslash); it is one excluded path,
 	// not a failed export.
 	BackupExclusionUnsafeName = "unsafe_name"
+	// BackupExclusionExternalStorage marks artifact entries not archived
+	// because the canonical artifacts live in external (S3) storage.
+	BackupExclusionExternalStorage = "external_storage"
 )
 
 // Archive permission modes. Anything derived from a secret gets 0600.
@@ -574,6 +580,8 @@ func (a *backupArchive) writeManifest(req BackupRequest) error {
 		AppCommit:          req.AppCommit,
 		CreatedAt:          a.created.Format(time.RFC3339),
 		DatabaseEngine:     backupEngineName(req.Paths.DatabaseEngine),
+		ArtifactStorage:    req.Paths.artifactStorage(),
+		ArtifactRoot:       req.Paths.ArtifactsDir,
 		Entries:            entries,
 		IncludedComponents: components,
 		Exclusions:         exclusions,

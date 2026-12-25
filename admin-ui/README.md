@@ -48,6 +48,7 @@ UI and the shared Swagger distribution:
 
 ```bash
 (cd admin-ui && bun install --frozen-lockfile --ignore-scripts)
+(cd packages/api-client && bun install --frozen-lockfile --ignore-scripts)
 (cd admin-ui && bun run build)
 (cd api/swagger-ui && bun install --frozen-lockfile --ignore-scripts)
 (cd api/swagger-ui && bun run build)

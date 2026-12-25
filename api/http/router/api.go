@@ -95,6 +95,7 @@ func ApiInit(g *gin.Engine) {
 	DeviceBind(frg)
 
 	frg.Use(middleware.RustAuth())
+	frg.Use(middleware.OrgShadow())
 	frg.Use(middleware.RateLimit(utils.RateClassUser))
 	{
 		u := &api.User{}
@@ -124,8 +125,8 @@ func DeviceBind(frg *gin.RouterGroup) {
 	aR := frg.Group("/devices")
 	{
 		cont := &api.Device{}
-		aR.POST("/deploy", middleware.DeviceTokenAuth(model.DeviceTokenScopeDevicesWrite), cont.Deploy)
-		aR.POST("/cli", middleware.DeviceTokenAuth(model.DeviceTokenScopeDevicesWrite), cont.Cli)
+		aR.POST("/deploy", middleware.DeviceTokenAuth(model.DeviceTokenScopeDevicesWrite), middleware.OrgShadow(), cont.Deploy)
+		aR.POST("/cli", middleware.DeviceTokenAuth(model.DeviceTokenScopeDevicesWrite), middleware.OrgShadow(), cont.Cli)
 	}
 }
 
@@ -174,5 +175,5 @@ func WebClientRoutes(frg *gin.RouterGroup) {
 	// outside the guarded group so an unauthenticated request fails as an auth
 	// error instead of a license rejection.
 	frg.POST("/server-config",
-		middleware.RustAuth(), featureGuardNative(model.LicenseFeatureWebClient), w.ServerConfig)
+		middleware.RustAuth(), middleware.OrgShadow(), featureGuardNative(model.LicenseFeatureWebClient), w.ServerConfig)
 }

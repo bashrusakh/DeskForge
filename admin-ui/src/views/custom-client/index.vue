@@ -735,13 +735,13 @@
           @sort-change="changeBuildSort"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text' },
-            { label: T('Platform'), prop: 'platform', type: 'text' },
-            { label: T('Version'), prop: 'version', type: 'text' },
             { label: T('AppName'), prop: 'app_name', type: 'text' },
-            { label: T('PresetTemplate'), minWidth: 140, slot: 'preset' },
             { label: T('BuildStatus'), type: 'status', slot: 'status' },
             { label: T('CreatedAt'), prop: 'created_at', type: 'date', sortable: 'custom', sortOrders: ['ascending', 'descending'] },
+            { label: T('Platform'), prop: 'platform', type: 'text' },
+            { label: T('Version'), prop: 'version', type: 'text' },
+            { label: T('PresetTemplate'), minWidth: 140, slot: 'preset' },
+            { prop: 'id', label: 'ID', type: 'text' },
             { label: T('Actions'), type: 'actions', slot: 'actions' }
           ]"
       >

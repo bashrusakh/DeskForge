@@ -1,22 +1,22 @@
-﻿package api
+package api
 
 import (
 	"github.com/gin-gonic/gin"
+	"net/http"
 	apiReq "rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
 	apiResp "rustdesk-server/api/http/response/api"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	"net/http"
 )
 
 type Group struct {
 }
 
-// Users 
-// @Tags 
-// @Summary 
-// @Description 
+// Users
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number for the user list"
@@ -42,7 +42,12 @@ func (g *Group) Users(c *gin.Context) {
 		userList.Users = append(userList.Users, u)
 		userList.Total = 1
 	} else {
-		userList = service.AllService.UserService.ListByGroupId(u.GroupId, q.Page, q.PageSize)
+		listed, err := service.AllService.UserService.ListByGroupIdChecked(u.GroupId, q.Page, q.PageSize)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load users"})
+			return
+		}
+		userList = listed
 	}
 
 	data := make([]*apiResp.UserPayload, 0, len(userList.Users))
@@ -58,9 +63,9 @@ func (g *Group) Users(c *gin.Context) {
 }
 
 // Peers
-// @Tags 
-// @Summary 
-// @Description 
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number for the peer list"
@@ -85,7 +90,12 @@ func (g *Group) Peers(c *gin.Context) {
 
 		users = append(users, u)
 	} else {
-		users = service.AllService.UserService.ListIdAndNameByGroupId(u.GroupId)
+		listed, err := service.AllService.UserService.ListIdAndNameByGroupIdChecked(u.GroupId)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load users"})
+			return
+		}
+		users = listed
 	}
 
 	namesById := make(map[uint]string, len(users))
@@ -95,11 +105,19 @@ func (g *Group) Peers(c *gin.Context) {
 		userIds = append(userIds, user.Id)
 	}
 	dGroupNameById := make(map[uint]string)
-	allGroup := service.AllService.GroupService.DeviceGroupList(1, 999, nil)
+	allGroup, err := service.AllService.GroupService.DeviceGroupListChecked(1, 999, nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load device groups"})
+		return
+	}
 	for _, group := range allGroup.DeviceGroups {
 		dGroupNameById[group.Id] = group.Name
 	}
-	peerList := service.AllService.PeerService.ListByUserIds(userIds, q.Page, q.PageSize)
+	peerList, err := service.AllService.PeerService.ListByUserIdsChecked(userIds, q.Page, q.PageSize)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load peers"})
+		return
+	}
 	data := make([]*apiResp.GroupPeerPayload, 0, len(peerList.Peers))
 	for _, peer := range peerList.Peers {
 		uname, ok := namesById[peer.UserId]
@@ -122,9 +140,9 @@ func (g *Group) Peers(c *gin.Context) {
 }
 
 // Device
-// @Tags 
-// @Summary 
-// @Description 
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number for the group list"
@@ -141,7 +159,11 @@ func (g *Group) Device(c *gin.Context) {
 		response.Error(c, "Permission denied")
 		return
 	}
-	allGroup := service.AllService.GroupService.DeviceGroupList(1, 999, nil)
+	allGroup, err := service.AllService.GroupService.DeviceGroupListChecked(1, 999, nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load device groups"})
+		return
+	}
 
 	c.JSON(http.StatusOK, response.DataResponse{
 		Total: 0,

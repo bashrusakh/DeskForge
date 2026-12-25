@@ -611,11 +611,14 @@ func (os *OauthService) Update(oauthInfo *model.Oauth) error {
 	return DB.Model(oauthInfo).Updates(oauthInfo).Error
 }
 
-// GetOauthProviders provider
-func (os *OauthService) GetOauthProviders() []string {
+// GetOauthProviders returns configured provider ops and reports database
+// failures.
+func (os *OauthService) GetOauthProviders() ([]string, error) {
 	var res []string
-	DB.Model(&model.Oauth{}).Pluck("op", &res)
-	return res
+	if err := DB.Model(&model.Oauth{}).Pluck("op", &res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // getGithubPrimaryEmail: Get the primary email of the user from Github

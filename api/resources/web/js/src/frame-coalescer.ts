@@ -2,7 +2,8 @@
 // retained; a newer item discards the retained one, and cancelling drops the
 // scheduled delivery. Each pushed item therefore ends in exactly one of
 // `deliver` (on the animation frame) or `discard` (superseded or cancelled),
-// which lets the owner release the frame or answer its producer.
+// which lets the owner release the frame or answer its producer. `flush`
+// delivers a retained item immediately and cancels its scheduled frame.
 
 export interface FrameScheduler {
   request(callback: () => void): number;
@@ -38,11 +39,11 @@ export class FrameCoalescer<T> {
     this.pending = { item };
     if (superseded) this.discard(superseded.item, 'superseded');
     if (this.handle === undefined) {
-      // A synchronous scheduler may run flush() before request() returns.
+      // A synchronous scheduler may run its callback before request() returns.
       let ran = false;
       const handle = this.scheduler.request(() => {
         ran = true;
-        this.flush();
+        this.deliverPending();
       });
       if (!ran) this.handle = handle;
     }
@@ -56,7 +57,12 @@ export class FrameCoalescer<T> {
     if (pending) this.discard(pending.item, 'cancelled');
   }
 
-  private flush(): void {
+  flush(): void {
+    if (this.handle !== undefined) this.scheduler.cancel(this.handle);
+    this.deliverPending();
+  }
+
+  private deliverPending(): void {
     this.handle = undefined;
     const pending = this.pending;
     this.pending = undefined;

@@ -2,6 +2,86 @@
 
 Notable project changes, not release notes. The complete earlier history remains in Git.
 
+## 2026-12-24
+
+- The server backup and restore now cover the configured local artifact root
+  (`storage.local.root` / `RUSTDESK_API_STORAGE_LOCAL_ROOT`, default
+  `/rdgen-data`), including a custom path, while keeping the historical
+  `files/rdgen-data` entry prefix. S3 is explicit external storage: the bucket
+  contents and local scratch root are excluded, recorded in `manifest.json`
+  (`artifact_storage`, `artifact_root`, `external_storage` exclusion) and
+  `RESTORE.md`, and reported by the doctor. Restore normalizes equivalent local
+  root forms and validates the root as an absolute non-root path without parent
+  traversal, symlink or non-directory components and without overlap with any
+  other destination. The restore artifact root must come from the current
+  environment or configuration file, never from the archived `.env`; an
+  archive with artifact entries and a conflicting archived root fails before
+  writing and asks for explicit operator input. Older archives without the new
+  manifest fields remain restorable. See
+  [Server backup and restore](docs/DEPLOYMENT.md#server-backup-and-restore).
+- Added the explicit host upgrade flow for standard Compose deployments:
+  `install.sh --upgrade [--version vX.Y.Z] [--dry-run] [--apply] [--skip-backup]`.
+  The default plan is read-only and prints current/target identity, the Compose
+  decision and unified diff, inactive `.env` additions (key names only),
+  migration risk and the required backup destination. Apply requires a
+  pre-upgrade backup archive under `data/backups/` (checked for a non-empty ZIP
+  header before changes), never silently overwrites a
+  customized Compose file, appends only inactive `.env` comments, pulls the
+  exact target image digest, verifies health/version/commit and prints manual
+  rollback steps (no automatic rollback). See
+  [Explicit host upgrade](docs/DEPLOYMENT.md#explicit-host-upgrade).
+- Added `apimain backup --out PATH|- [--password-file PATH|--password-stdin]`,
+  a local CLI that produces the same validated complete server backup archive
+  as the admin export without an administrator session; file output is mode
+  0600 and refuses an existing path. See
+  [Server backup and restore](docs/DEPLOYMENT.md#server-backup-and-restore).
+- Stable releases now also publish the shell-readable `release-manifest.meta`
+  companion generated from the same release manifest object, so the host
+  installer needs no `jq` or JSON reader. See
+  [The release manifest](docs/DEPLOYMENT.md#the-release-manifest).
+
+## 2026-12-22
+
+- Replaced the single `users.is_admin` flag with explicit account roles
+  (`admin`, `operator`, `auditor`, `self-service`; schema 309). Former admins
+  keep full access and all other accounts become self-service.
+- Added administrator server backup export and offline `apimain restore`:
+  one archive with environment, configuration, consistent database snapshots
+  or logical dumps, keys and local data volumes, optionally age-encrypted. The
+  archive covers local `/rdgen-data` only; S3 and custom artifact roots are
+  excluded. See [Server backup and restore](docs/DEPLOYMENT.md#server-backup-and-restore).
+- Added S3-compatible artifact storage for client builds and update payloads,
+  plus administrator-approved software releases and public update
+  probe/metadata/download endpoints with opaque channel capability keys. See
+  [Software update API](api/README.md#software-update-api) and
+  [Administrator release lifecycle](api/README.md#administrator-release-lifecycle).
+- Added generated TypeScript API clients for the OpenAPI 3.0.3 contract and
+  migrated the Admin UI to the shared typed client and TypeScript sources; CI
+  checks schema and client drift. See [API client](packages/api-client/README.md).
+
+## 2026-12-21
+
+- Added unified device management and access control: device catalog and
+  presence projection, administrator assignment/import, device API tokens and
+  deployment records, access policies/rules/grants, and switch grants. See
+  [Access control administration](api/README.md#access-control-administration).
+- Added opt-in commercial licensing and resource governance: offline Ed25519
+  license verification, activation profiles, feature gates, Free/Pro quotas,
+  and relay commercial context and fair share. See
+  [Commercial licensing](docs/DEPLOYMENT.md#commercial-licensing) and
+  [Licensing acceptance](docs/LICENSING-ACCEPTANCE.md).
+- Added native server observability and hardening controls: Prometheus
+  metrics/health endpoints, STUN responder, Unix-socket WebSocket listener and
+  WS-only mode, trusted-proxy WebSocket address handling, IP-blocker limits,
+  bounded connection and registration limits, and `REQUIRE_KX_V1` key-exchange
+  v1. See [Native runtime policies](docs/DEPLOYMENT.md#native-runtime-policies).
+- Documented and bounded the browser WebRTC direct transport rollout, route
+  reporting, reconnect limits and acceptance matrix; see
+  [WebRTC acceptance](docs/WEBRTC-ACCEPTANCE.md).
+- Restructured deployment documentation and documented manual TLS/ACME setup
+  in an existing `compose.yaml`; see
+  [Enable TLS/ACME](docs/DEPLOYMENT.md#enable-tlsacme-in-an-existing-composeyaml).
+
 ## 2026-12-20
 
 - Checked in the native and administration API documentation as OpenAPI 3.0.3

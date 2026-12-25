@@ -108,7 +108,7 @@ For a public domain with automatic TLS:
 curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | sudo sh -s -- --domain desk.example.org
 ```
 
-To update either deployment, rerun the standard installer without `--domain`; existing configuration is preserved.
+To update either deployment on a standard Compose setup, use the explicit upgrade command below (read-only plan, then `--apply`). For custom/manual deployments, rerun the standard installer without `--domain`; existing configuration is preserved.
 
 > [!TIP]
 > Standalone HTTPS requires public DNS and reachable TCP ports 80/443, in addition to the native client ports. The installer downloads deployment templates from `main`; see the [deployment guide](docs/DEPLOYMENT.md) for manual setup and version pinning.
@@ -128,7 +128,25 @@ To update either deployment, rerun the standard installer without `--domain`; ex
 ## 🔄 Updating an existing installation
 
 > [!IMPORTANT]
-> Before updating, back up your Compose configuration, `.env`, native server keypair, application data, uploads, build artifacts and any external database. Keep your original JWT and secret-encryption keys.
+> Before updating, back up your Compose configuration, `.env`, native server keypair, application data, uploads, build artifacts and any external database. Keep your original JWT and secret-encryption keys. The server backup archive includes the configured local artifact root (`RUSTDESK_API_STORAGE_LOCAL_ROOT`, default `/rdgen-data`); if artifact storage uses S3, back up the bucket and its client update payloads separately (its local scratch root is excluded, see [artifact storage](docs/DEPLOYMENT.md#artifact-storage)).
+
+### Explicit host upgrade (standard Compose deployments)
+
+For an existing standard HTTP or standalone deployment, preview and then apply the upgrade with the installer's explicit upgrade command from the deployment host:
+
+```sh
+# Read-only plan (also accepts --dry-run). No files, images or containers change.
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | \
+  sudo sh -s -- --upgrade --version v1.2.3
+
+# Apply after reviewing the plan, release notes and advisories.
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | \
+  sudo sh -s -- --upgrade --version v1.2.3 --apply
+```
+
+Omit `--version` to resolve the newest stable release and pin it. The plan shows current → target identity, the Compose decision with a unified diff for any template difference, inactive `.env` additions (key names only), migration risk and the required backup destination. Apply requires a pre-upgrade backup archive under `data/backups/` (produced by the deployed image's local backup command and checked for a non-empty ZIP header before changes; `--skip-backup` is an explicit, reported override), preserves customized Compose files, pulls the exact target image digest, verifies health/version and prints manual rollback steps. A customized Compose file is kept unchanged only when the upstream template is provably unchanged; otherwise apply refuses before changes. See [Explicit host upgrade](docs/DEPLOYMENT.md#explicit-host-upgrade) for the decision matrix, transparent behavior and limits.
+
+### Manual update
 
 For an existing standard deployment using the stable channel, run from its current Compose directory:
 
@@ -150,8 +168,13 @@ For standalone installations, retain your existing `compose.standalone.yaml` and
 | :--- | :--- |
 | 🚀 [Getting started](#-quick-start) | Install and configure DeskForge |
 | 🛠️ [Deployment guide](docs/DEPLOYMENT.md) | Networking, security, upgrades and backups |
+| 🏗️ [Architecture](docs/ARCHITECTURE.md) | Components, Go/Rust contracts and runtime flows |
+| 🗄️ [Database support](docs/DATABASE-SUPPORT.md) | Supported engines and verification coverage |
+| 📜 [Licensing acceptance](docs/LICENSING-ACCEPTANCE.md) | Licensing and resource-governance verification status |
+| 🌐 [WebRTC acceptance](docs/WEBRTC-ACCEPTANCE.md) | Browser direct transport acceptance and rollout |
 | 🧩 [Client Builder](github-build/README.md) | Configure and build branded clients |
 | 📖 [API documentation](api/README.md) | Integrations and technical contracts |
+| 🧱 [API client](packages/api-client/README.md) | Generated OpenAPI types and shared client runtime |
 | 💬 [Report an issue](https://github.com/bashrusakh/DeskForge/issues) | Feedback and bug reports |
 
 ## 🤝 Contributing
@@ -162,14 +185,14 @@ See [PROJECT_RULES.md](rules/PROJECT_RULES.md) for project principles, [CONFIGUR
 
 DeskForge builds on [RustDesk Server](https://github.com/rustdesk/rustdesk-server) (AGPL-3.0), [rustdesk-api](https://github.com/lejianwen/rustdesk-api) and [rustdesk-api-web](https://github.com/lejianwen/rustdesk-api-web) (MIT). Thank you to their maintainers and contributors.
 
+## License
+
+The covered DeskForge distribution is licensed under [AGPL-3.0](LICENSE). Bundled and derived components retain their respective licenses; see [NOTICE](NOTICE) for the recorded third-party notices.
+
 ---
 
 <div align="center">
 
 **Self-hosted. Open source. Built for control.**
-
-[AGPL-3.0](LICENSE) for the covered DeskForge distribution · [Third-party notices](NOTICE)
-
-<sub>Bundled and derived components retain their respective licenses.</sub>
 
 </div>

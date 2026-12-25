@@ -11,7 +11,11 @@ Follow [PROJECT_RULES.md](rules/PROJECT_RULES.md) for all contributions and [CON
 - configuration and settings UI development → [CONFIGURATION_RULES.md](rules/CONFIGURATION_RULES.md)
 - env-var table → [`.env.example`](.env.example); env semantics → [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 - monorepo layout → [AGENTS.md](AGENTS.md)
+- architecture and runtime flows → [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- database support and verification coverage → [docs/DATABASE-SUPPORT.md](docs/DATABASE-SUPPORT.md)
+- licensing/resource-governance acceptance → [docs/LICENSING-ACCEPTANCE.md](docs/LICENSING-ACCEPTANCE.md); WebRTC acceptance → [docs/WEBRTC-ACCEPTANCE.md](docs/WEBRTC-ACCEPTANCE.md)
 - schema/migration and dispatch contract → [API README](api/README.md); client builds → [Client Builder](github-build/README.md)
+- OpenAPI contract and generated typed clients → [API README](api/README.md#interactive-api-documentation), [`packages/api-client`](packages/api-client/README.md)
 - client ref and release lifecycle → [Client workflow lifecycle](docs/CLIENT-WORKFLOWS.md)
 - fork maintenance → [docs/FORKS-AND-PINS.md](docs/FORKS-AND-PINS.md); pin and patch record → [`libs/hbb_common/UPSTREAM.md`](libs/hbb_common/UPSTREAM.md)
 
@@ -52,7 +56,7 @@ JavaScript-based Actions on their bundled Node.js, the reusable workflows this r
 (`bashrusakh/.github`: compliance, triage) run Node-based tooling, the pinned
 Renovate config validator is a Node-based container, and Playwright, used by the browser acceptance
 tests, bundles its own Node.js driver. Working directories: repository root for Compose, `server/`,
-`api/`, and `admin-ui/`.
+`api/`, `admin-ui/`, `web-client-ui/` and `packages/api-client/`.
 
 ## Dev Commands
 
@@ -91,6 +95,69 @@ For component-specific development and tests:
 - [Go API](api/README.md#build-and-test)
 - [Admin UI](admin-ui/README.md#development)
 - [Web Client UI](web-client-ui/README.md#development)
+- [Shared API client](packages/api-client/README.md#regeneration)
+
+After changing controllers or Swagger annotations, regenerate the OpenAPI
+documents and the shared typed clients from the repository root:
+
+```bash
+(cd api && go run ./cmd/openapigen)
+(cd packages/api-client && bun install --frozen-lockfile --ignore-scripts && bun run generate)
+(cd packages/api-client && bun run check)
+```
+
+See [Interactive API documentation](api/README.md#interactive-api-documentation)
+and [API client regeneration](packages/api-client/README.md#regeneration).
+
+Run the installer and upgrade-flow contract tests against disposable directories
+with stubbed downloads and Docker operations when Docker is unavailable:
+
+```bash
+sh -n install.sh
+sh tests/install_test.sh
+```
+
+The documentation and environment drift guard runs from the repository root:
+
+```bash
+bun .github/scripts/check-docs-env.mjs
+```
+
+It checks duplicate `.env.example` assignments, bidirectional coverage between
+operator environment settings and code/config/Compose/Docker/native sources,
+local Markdown links and heading anchors, and schema version consistency across
+`api/cmd/apimain.go`, `api/README.md` and `docs/DATABASE-SUPPORT.md`. Its unit
+tests run with the other `.github/scripts` tests:
+
+```bash
+(cd .github/scripts && bun test --isolate --timeout 120000 check-docs-env.test.mjs)
+```
+
+The release manifest generator describes one release: its identity, the
+expected schema version, the operator environment surface, the Compose
+baseline and the release notes. It is derived from the repository itself, so
+it cannot claim a version, an environment setting or a Compose baseline the
+tree does not have, and it is published as a tag-pinned GitHub Release asset
+for stable tags.
+
+```bash
+bun .github/scripts/release-manifest.mjs --check                     # validate against the repository
+bun .github/scripts/release-manifest.mjs --tag v1.2.3 --commit <sha> --out release-manifest.json --metadata-out release-manifest.meta
+(cd .github/scripts && bun test --isolate --timeout 120000 release-manifest.test.mjs)
+```
+
+The script also emits the shell-readable `release-manifest.meta` companion from
+the same manifest object; the stable publish job uploads both assets.
+
+`--check` runs in the always-run `changes` job. It fails when the manifest
+drifts from the repository it describes: an irreversible migration that
+`api/cmd/apimain.go` no longer declares (or no longer describes as dropping
+data), an operator setting required by the code, configuration, Compose files,
+Docker scripts or native sources that `.env.example` lacks (or a template key
+no source declares), a missing Compose baseline file, an environment entry
+whose active or secret classification disagrees with the raw template, or a
+schema version that `api/README.md` and `docs/DATABASE-SUPPORT.md` do not
+document.
 
 ## CI build order and cache
 

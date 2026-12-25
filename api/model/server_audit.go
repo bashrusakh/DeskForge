@@ -57,6 +57,19 @@ const (
 	// counts and, on failure, a bounded reason class; the password, archived
 	// paths and DSN are never part of an audit row.
 	ServerAuditActionBackupExport = "backup_export"
+	// Organization administration actions. Context carries only typed server
+	// values (seat counts, state tokens, field-change markers), never names.
+	ServerAuditActionOrganizationCreate  = "organization_create"
+	ServerAuditActionOrganizationUpdate  = "organization_update"
+	ServerAuditActionOrganizationDisable = "organization_disable"
+	ServerAuditActionOrganizationSelect  = "organization_select"
+	// Organization user administration. Context carries typed transitions and
+	// counts only, never searchable names, email, passwords or tokens.
+	ServerAuditActionOrganizationUserCreate        = "organization_user_create"
+	ServerAuditActionOrganizationUserUpdate        = "organization_user_update"
+	ServerAuditActionOrganizationUserStatus        = "organization_user_status"
+	ServerAuditActionOrganizationUserDelete        = "organization_user_delete"
+	ServerAuditActionOrganizationUserPasswordReset = "organization_user_password_reset"
 )
 
 // ServerAudit records what a trusted server process actually did: the real
@@ -77,6 +90,9 @@ const (
 // rows older than the configured window. Neither is an immutability guarantee.
 type ServerAudit struct {
 	IdModel
+	// OrganizationId is the organization context of the audited object, 0 for
+	// global actions and cross-organization connections.
+	OrganizationId uint `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_server_audits_org;index:idx_server_audits_org_created,priority:1"`
 	// OperatorUserId is the acting account id, 0 for a system action.
 	OperatorUserId uint `json:"operator_user_id" gorm:"default:0;not null;index"`
 	// OperatorName is the acting account's username snapshot at event time.
@@ -97,7 +113,7 @@ type ServerAudit struct {
 	// CreatedAt and UpdatedAt are declared here instead of embedding
 	// TimeModel so created_at carries an index: the default list order and
 	// the time-range filters use it.
-	CreatedAt custom_types.AutoTime `json:"created_at" gorm:"type:timestamp;index"`
+	CreatedAt custom_types.AutoTime `json:"created_at" gorm:"type:timestamp;index;index:idx_server_audits_org_created,priority:2"`
 	UpdatedAt custom_types.AutoTime `json:"updated_at" gorm:"type:timestamp;"`
 }
 

@@ -122,6 +122,14 @@ export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskfor
 go test -p 1 -count=1 -v ./cmd -run '^(TestUniquenessConstraintsMigration|TestHotPathIndexesMigrateOnFreshAndExistingInstalls)$'
 go test -p 1 -count=1 -v ./cmd -run '^TestSoftwareReleaseTableMigratesThroughStartupGate$'
 
+# Schema-313 organization migration fixtures drop and recreate every table, so
+# they get their own disposable database and run sequentially.
+docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_organization'
+docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_organization; GRANT ALL PRIVILEGES ON deskforge_organization.* TO 'fixture'@'%';"
+export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_organization sslmode=disable TimeZone=UTC"
+export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_organization?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
+go test -p 1 -count=1 -v ./cmd -run '^TestOrganizationMigration(FreshInstall|Upgrade312To313|FailureRollsBackDataAndMarker)$'
+
 # The UTC timestamp matrix drops and recreates every table it uses, so it gets
 # its own disposable database.
 docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_utc'

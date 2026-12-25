@@ -12,154 +12,128 @@ This is maintainer guidance. To configure and use the client builder, see
 | [bashrusakh/hbb_common](https://github.com/bashrusakh/hbb_common) | Mirror of the upstream shared library |
 | [libs/hbb_common/UPSTREAM.md](../libs/hbb_common/UPSTREAM.md) | Exact DeskForge library pin and local patch record |
 
-Keep the shared-library mirror free of behavioral patches on all branches.
-Its only extra library-repository changes are license metadata and the upstream sync
-workflow. Sync upstream history by merge, never by rewriting published history.
-Automatic upstream sync is required where technically possible.
-If automation fails, merge upstream `main` into mirror `main`, keeping the license
-metadata and sync workflow. Preserve `LICENSE`, the Cargo manifest's license field,
-and `.github/workflows/sync-upstream.yml` when resolving conflicts. Do not force-push.
+Keep the shared-library mirror free of behavioral patches on all branches. Its only
+extra changes are license metadata and the upstream sync workflow; sync upstream `main`
+by merge, never rewriting published history. Automatic sync is required where possible;
+if it fails, merge upstream `main` into mirror `main`, preserving `LICENSE`, the Cargo
+manifest's license field and `.github/workflows/sync-upstream.yml` in conflicts. Do not
+force-push.
 
 ## Updating the client fork
 
-1. Merge the required upstream client changes into the client fork.
+1. Merge required upstream client changes into the client fork.
 2. Keep the `libs/hbb_common` submodule URL on the owned mirror. Fetch and check out the
-   intended full commit SHA in the submodule, then stage the submodule gitlink and any
-   changed `.gitmodules` entry. A tag name alone is not a source identity.
-3. Adapt and review the fork's enabled client workflows and required build assets.
-   Use the [Client workflow lifecycle](CLIENT-WORKFLOWS.md) to publish, protect and
-   approve refs without replacing an existing source or workflow tag.
-4. Verify the supported platforms through DeskForge before distributing new clients.
-   Review the [browser protocol](#updating-the-browser-protocol) when the supported
+   intended full commit SHA, then stage the submodule gitlink and any `.gitmodules`
+   change. A tag is not a source identity.
+3. Adapt and review enabled client workflows and required build assets; use the
+   [Client workflow lifecycle](CLIENT-WORKFLOWS.md) to publish, protect and approve refs
+   without replacing existing source/workflow tags.
+4. Verify supported platforms through DeskForge before distributing new clients;
+   review the [browser protocol](#updating-the-browser-protocol) when the supported
    native release changes.
 
 ## Updating DeskForge's shared library
 
-The server's tracked copy is separate from the client's submodule. Re-pin it when
-the server actually needs a different library revision, not merely because the
-client version changes.
+The server's tracked copy is separate from the client's submodule; re-pin only when
+the server needs a different revision, not merely for a client version change.
 
 1. Fetch the target full SHA from the mirror.
-2. Save `libs/hbb_common/UPSTREAM.md` and replace the tracked library with a clean copy
-   of that SHA (without its Git metadata). Work on a clean branch.
-3. Re-evaluate each recorded patch: carry it forward only if the new source still
-   needs it for an established DeskForge requirement. Update the pin and patch record.
-4. Ensure the upstream public test fixtures `tests/data/websocket-{cert,key}.pem`
-   remain tracked; root ignore rules may require force-adding these two files.
-5. Run the shared-library and server checks in [CONTRIBUTING.md](../CONTRIBUTING.md#dev-commands).
-   The library's own tests are not run by the server's test suite.
+2. Save `libs/hbb_common/UPSTREAM.md`; replace the tracked library with a clean copy of
+   that SHA (no Git metadata) on a clean branch.
+3. Re-evaluate recorded patches: keep one only if the source still needs it for an
+   established DeskForge requirement; update the pin and patch record.
+4. Keep the upstream public fixtures `tests/data/websocket-{cert,key}.pem` tracked; root
+   ignore rules may require force-adding them.
+5. Run shared-library and server checks in
+   [CONTRIBUTING.md](../CONTRIBUTING.md#dev-commands); server tests do not run the
+   library tests.
 
 ## Updating the browser protocol
 
-The browser targets the current supported upstream RustDesk release. The
-[protobuf provenance](../api/resources/web/js/protos/PROVENANCE.md) records
-the exact release, source revisions and source identities for both schemas.
+The browser targets the current supported upstream RustDesk release; the
+[protobuf provenance](../api/resources/web/js/protos/PROVENANCE.md) records its exact
+release, source revisions and source identities for both schemas.
 
-- Review both browser schemas together whenever the supported native release
-  changes, or before changing the browser transport, authentication or session
-  protocol. Do not retain obsolete schema revisions solely because the previous
-  web client used them.
-- Use the complete, unmodified schemas from the same upstream release.
-  Adapt browser consumers to that contract; do not introduce legacy aliases
-  or selectively transplant fields.
-- Verify wire changes against the native client and DeskForge's independently
-  pinned server schema. Re-pin the server library only when the server
-  actually requires it.
-- Regenerate the browser TypeScript codecs through the existing pipeline and run the
-  protobuf, web client and affected integration checks. Generation drift
-  checks verify reproducibility, not whether the upstream release is current.
+- Review both schemas together when the supported native release or browser
+  transport/authentication/session protocol changes; do not retain obsolete schema
+  revisions solely for the previous web client.
+- Use complete, unmodified schemas from the same upstream release; adapt browser
+  consumers without legacy aliases or selective field transplants.
+- Verify wire changes against the native client and the independently pinned server
+  schema; re-pin the server library only when the server actually requires it.
+- Regenerate browser TypeScript codecs via the existing pipeline and run the protobuf,
+  web client and affected integration checks; generation drift checks verify
+  reproducibility, not upstream release currency.
 
-Record any deliberate deferral of a protocol update, with its reason and
-affected compatibility, in the corresponding issue or PR. Do not track a
-moving upstream branch in a production build.
+Record deliberate protocol-update deferrals (reason, compatibility) in the
+corresponding issue or PR. Do not track a moving upstream branch in production.
 
 ## Maintaining the build repository
 
 Use the [Client workflow lifecycle](CLIENT-WORKFLOWS.md) as the single ref/release
-procedure. It covers the source and asset identities, exact-SHA workflow review,
-effective tag protection, preserving signed tag objects on import, DeskForge
-approval and Windows/Linux validation.
+procedure: source/asset identities, exact-SHA workflow review, effective tag
+protection, preserving signed tag objects on import, DeskForge approval and
+Windows/Linux validation.
 
-The mirror covers the shared library, not the complete external build dependency inventory.
+The mirror covers the shared library, not the full external dependency inventory.
+Reference directories `rdgen/`, `win-builder/` and `offline-kit/` were removed in #158
+and remain in Git history at
+[`1bab2d3`](https://github.com/bashrusakh/DeskForge/tree/1bab2d30a65f98fd561397157d93b42cdb1a895f),
+with historical source pins and asset SHA-256 values in `offline-kit/versions.env`.
 
 ## Git-sourced dependencies (server build)
 
-The server lockfile is the source of truth for this inventory. Count git-sourced
-packages with `grep -c 'source = "git+' server/Cargo.lock` from the repository
-root. License values come from the pinned manifests; unresolved provenance is
-identified explicitly. The server currently resolves three
-git-sourced packages.
+The server lockfile is the source of truth for this inventory; count git-sourced
+packages from the repository root with `grep -c 'source = "git+' server/Cargo.lock`
+(currently 2). Licenses come from pinned manifests; unresolved provenance is explicit.
 
-| Package | Version | Source (from `server/Cargo.lock`) | License (pinned manifest) | Unique patch over upstream | Consumers in tree | Registry alternative verdict |
+| Package | Version | Rev | License | Fork delta | Consumers | Verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `confy` | 0.4.0-2 | `git+https://github.com/rustdesk-org/confy?rev=83db9ec19a2f97e9718aef69e4fc5611bb382479#83db9ec19a2f97e9718aef69e4fc5611bb382479` | `MIT/X11 OR Apache-2.0` | [`store_path_perms` and temporary-file/rename persistence](https://github.com/rustdesk-org/confy/blob/83db9ec19a2f97e9718aef69e4fc5611bb382479/src/lib.rs); missing files return an I/O error | `libs/hbb_common/src/config.rs` (load/store and error handling) | Keep fork pending proof of equivalent persistence and missing-file behavior |
-| `default_net` | 0.1.0 | `git+https://github.com/rustdesk-org/default_net?rev=78f8f70cd85151a3a2c4a3230d80d5272703c02e#78f8f70cd85151a3a2c4a3230d80d5272703c02e` | Unresolved (see note below) | [Default-route MAC selection](https://github.com/rustdesk-org/default_net/tree/78f8f70cd85151a3a2c4a3230d80d5272703c02e); no matching upstream release established | `libs/hbb_common/src/fingerprint.rs` (MAC selection with fallback); called by `version_check_request()` | Separate registry projects are not drop-in replacements; investigate #513 |
-| `tokio-socks` | 0.5.2-3 | `git+https://github.com/rustdesk-org/tokio-socks?rev=bdb9aa3de5bac41602d0742b8ef6bbc6bfebd127#bdb9aa3de5bac41602d0742b8ef6bbc6bfebd127` | `MIT` | [SOCKS5 UDP and address conversions](https://github.com/rustdesk-org/tokio-socks/tree/bdb9aa3de5bac41602d0742b8ef6bbc6bfebd127/src), including `Socks5UdpFramed` and `From<TargetAddr> for SocketAddr` | `libs/hbb_common/src/{proxy,tcp,udp,socket_client,lib}.rs`; `server/src/rendezvous_server.rs` (direct UDP via `FramedSocket` and `addr.into()`) | Keep fork; registry 0.5.3 lacks the fork-specific UDP API and conversion |
+| [`confy`](https://github.com/rustdesk-org/confy) | 0.4.0-2 | `83db9ec19a2f97e9718aef69e4fc5611bb382479` | `MIT/X11 OR Apache-2.0` | [`store_path_perms` + temp-file/rename persistence](https://github.com/rustdesk-org/confy/blob/83db9ec19a2f97e9718aef69e4fc5611bb382479/src/lib.rs); missing files return I/O error | `libs/hbb_common/src/config.rs` (load/store/errors) | Keep fork; prove equivalent persistence/missing-file behavior |
+| [`tokio-socks`](https://github.com/rustdesk-org/tokio-socks) | 0.5.2-3 | `bdb9aa3de5bac41602d0742b8ef6bbc6bfebd127` | `MIT` | [SOCKS5 UDP/address conversions](https://github.com/rustdesk-org/tokio-socks/tree/bdb9aa3de5bac41602d0742b8ef6bbc6bfebd127/src): `Socks5UdpFramed`, `From<TargetAddr> for SocketAddr` | `libs/hbb_common/src/{proxy,tcp,udp,socket_client,lib}.rs`; `server/src/rendezvous_server.rs` (direct UDP: `FramedSocket`, `addr.into()`) | Keep fork; registry 0.5.3 lacks its UDP API/conversion |
 
-Notes:
+Both are `git+` sources from `rustdesk-org` at these revs; `libs/hbb_common/Cargo.toml`
+pins full `rev`s and both lockfiles record the same commits. Re-evaluate pins on re-pin;
+never follow moving branches; the standalone client mirror is unchanged.
 
-- The relay uses the published TiKV `async-speed-limit` crate (0.4.2) with
-  default features. The registry version and checksum are recorded in
-  `server/Cargo.lock`.
-- The three shared Git dependencies are pinned by full `rev` in the tracked
-  `hbb_common` manifest; both lockfiles record the same commits. Re-evaluate
-  the pins when re-pinning the tracked copy, rather than following moving
-  branches. The standalone client mirror is not changed by these pins.
-- `sysinfo` is the MIT-licensed crates.io 0.40.5 release
-  (`default-features = false`, `features = ["system"]`), outside the Git-source
-  inventory above. This replaces the 0.29.10 fork and its
-  Linux `rlim_max` patch. The resolved 0.40.5 source reads `RLIMIT_NOFILE` when
-  its open-file-limit accessor is queried but contains no `setrlimit` call; the
-  DeskForge call sites only refresh CPU and memory data or read OS metadata and
-  do not enumerate processes or query that accessor. The release declares Rust
-  1.95 as its minimum; DeskForge pins 1.100.1 in `rust-toolchain.toml`.
-- `machine-uid` is the MIT-licensed crates.io 0.6.0 release, outside the
-  Git-source inventory above. It replaces the `rustdesk-org` fork at 0.3.0:
-  upstream merged the fork's Windows WOW64 registry-view handling as
-  [PR #4](https://github.com/Hanaasagi/machine-uid/pull/4) and released it in
-  0.4.0, and 0.6.0 reads the macOS identifier with `gethostuuid(3)` instead
-  of `ioreg`, covered by an upstream equality regression test. #511 tracks
-  registry migration and old-to-new encrypted-data compatibility.
-- `default_net` at the recorded commit has neither a manifest `license` field
-  nor a license file in its repository tree. Its license/provenance remains
-  unresolved (#513); do not infer a license from RustDesk or from similarly
-  named registry crates. See also [NOTICE](../NOTICE).
-- The inventory counts lockfile packages, not runtime call sites. Confirm
-  active dependencies for the relevant target and feature profile with
-  `cargo tree --locked` before claiming removal or runtime necessity.
+### Other dependency notes
 
-- The server uses registry `tokio-tungstenite` and its re-exported
-  `tungstenite` types. The optional client dependencies in the tracked
-  `hbb_common` copy retain the RustDesk fork for dynamic `set_config`;
-  the server does not enable that feature and does not require the fork.
-  See the [transport contract](ARCHITECTURE.md#rust-websocket-transport).
-
-- **Removed by the optimization branch:** the git-sourced `reqwest`
-  (`git+https://github.com/rustdesk-org/reqwest#9cb758c9fb2f4edc62eb790acfd45a6a3da21ed3`
-  in the pre-optimization lock) was deleted with the other unused direct
-  dependencies in `de09a83`; `reqwest` no longer appears in `server/Cargo.lock`
-  or either manifest.
-- **Kept on purpose:** the direct `openssl` dependency
-  (`server/Cargo.toml`, `features = ["vendored"]`) is not a git source and is
-  not in the table above, but it is load-bearing:
-  `cargo tree -e features -i openssl` at `f09b2be` shows the `vendored`
-  feature entering the graph only from the direct `hbbs` dependency, while
-  `native-tls` (via `tokio-native-tls` ← `hbb_common`) enables only
-  `openssl/default`. It is therefore the sole vendored-unification source
-  for the `native-tls` musl builds and must not be dropped as "unused"
-  (recorded in `33f197e`).
-- **`hbb_common` `client` feature profile (local patch, tracked copy only):**
-  `libs/hbb_common/Cargo.toml` defines a default-on `client` feature gating
-  the `websocket` module and the Linux `x11`/`users` re-exports, plus the
-  optional `tokio-tungstenite`/`tungstenite` dependencies. The server builds
-  `hbb_common` with `default-features = false` (both `[dependencies]` and
-  `[build-dependencies]` in `server/Cargo.toml`), so `x11`/`users` leave the
-  server graph entirely. This is a patch to the tracked copy recorded in
-  [`libs/hbb_common/UPSTREAM.md`](../libs/hbb_common/UPSTREAM.md); it is not
-  applied to the mirror repository.
-- The standalone `libs/hbb_common/Cargo.lock` additionally resolves the
-  `[patch.crates-io]` `webrtc`/`webrtc-util`/`webrtc-sctp` git rev
-  (`49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63`). That patch governs only
-  standalone `hbb_common` builds (comment in `libs/hbb_common/Cargo.toml`)
-  and the `webrtc` feature is off in the server build, so none of those
-  packages appear in the server inventory above.
+- **`async-speed-limit`:** relay uses TiKV 0.4.2 crate with default features;
+  lockfile records registry version/checksum.
+- **`sysinfo`:** crates.io 0.40.5 (MIT, not Git-sourced; `default-features = false`,
+  feature `system`), replaces the 0.29.10 fork's Linux `rlim_max` patch. Source has no
+  `setrlimit` and reads `RLIMIT_NOFILE` only in the uncalled open-file-limit accessor;
+  DeskForge callsites only refresh CPU/memory or OS metadata, never enumerating
+  processes. MSRV 1.95; repo pins 1.100.1 (`rust-toolchain.toml`).
+- **`machine-uid`:** crates.io 0.6.0 (MIT, not Git-sourced), replaces the
+  `rustdesk-org` 0.3.0 fork. Upstream merged the fork's Windows WOW64 registry-view fix
+  in [PR #4](https://github.com/Hanaasagi/machine-uid/pull/4) (0.4.0); macOS uses
+  `gethostuuid(3)` not `ioreg` (upstream equality test). `get_uuid()`/key derivation
+  unchanged; tests cover legacy and `FORMAT_V1` encrypted payloads.
+- **`default_net`:** removed in #513. See [NOTICE](../NOTICE).
+- **Keep direct `openssl`:** `server/Cargo.toml` sets `features = ["vendored"]`. Not
+  Git-sourced or tabulated, but load-bearing: from `server/`,
+  `cargo tree --locked -e features -i openssl` shows `vendored` only via direct `hbbs`
+  dependency, while `native-tls` (`tokio-native-tls` ← `hbb_common`) enables only
+  `openssl/default`. It is the sole vendored-unification source for `native-tls` musl
+  builds; do not drop as unused.
+- **`hbb_common` `client` feature (tracked copy only):**
+  `libs/hbb_common/Cargo.toml` enables `client` by default, gating `websocket`, Linux
+  `x11`/`users` re-exports and optional `tokio-tungstenite`/`tungstenite`.
+  `server/Cargo.toml` uses `default-features = false` in `[dependencies]` and
+  `[build-dependencies]`, so `x11`/`users` exit the server graph. See
+  [`UPSTREAM.md`](../libs/hbb_common/UPSTREAM.md); not in the mirror.
+- **`tokio-tungstenite`:** server uses registry `tokio-tungstenite` 0.30 and its
+  re-exported `tungstenite` types. Tracked `hbb_common` optional client deps keep the
+  `rustdesk-org/tokio-tungstenite` fork (0.29, rev
+  `c241b11b03de4881faf1ecd2fe6e867c92f3013b`) for dynamic `set_config`;
+  `libs/hbb_common/Cargo.lock` records it, but the server disables `client` and needs no
+  fork. See [transport contract](ARCHITECTURE.md#rust-websocket-transport).
+- **WebRTC patch:** standalone `libs/hbb_common/Cargo.lock` resolves
+  `[patch.crates-io]` `webrtc`/`webrtc-util`/`webrtc-sctp` at rev
+  `49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63`; affects only standalone `hbb_common` builds
+  (manifest comment), and `webrtc` is off for the server, so none enter the server
+  inventory.
+- **Inventory scope:** counts lockfile packages, not runtime call sites; use
+  `cargo tree --locked` in `server/` to confirm the target/feature profile before
+  claiming removal or runtime necessity.

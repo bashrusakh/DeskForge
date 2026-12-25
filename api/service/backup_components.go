@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+
+	"rustdesk-server/api/config"
 )
 
 // addRestoreDoc writes the human-readable restore contract first, so even a
@@ -16,6 +18,11 @@ func (a *backupArchive) addRestoreDoc(paths BackupPaths) error {
 
 func renderRestoreDoc(paths BackupPaths) string {
 	engine := backupEngineName(paths.DatabaseEngine)
+	artifactStorage := paths.artifactStorage()
+	artifactRoot := paths.ArtifactsDir
+	if artifactRoot == "" {
+		artifactRoot = config.DefaultStorageLocalRoot
+	}
 	var b strings.Builder
 	b.WriteString(`# DeskForge restore
 
@@ -37,11 +44,18 @@ confidential.
 | files/data/... | Native server data directory |
 | files/app-data/... | API data directory |
 | files/uploads/... | Admin uploads |
-| files/rdgen-data/... | Custom client build output |
+| files/rdgen-data/... | Local artifact root contents (historical entry prefix, named after the default /rdgen-data volume) |
 | deployment/... | .env and Compose files from /deployment, when mounted |
-| manifest.json | Entry names, sizes, SHA-256 digests and exclusions |
+| manifest.json | Entry names, sizes, SHA-256 digests, artifact storage and exclusions |
 
-Live databases and every SQLite sidecar (-journal, -wal, -shm), logs, symlinks,
+`)
+	switch artifactStorage {
+	case config.StorageTypeS3:
+		fmt.Fprintf(&b, "Artifact storage at export time was S3. Client build artifacts and client update payloads live in the S3 bucket and are not in this archive; the local artifact root %s is scratch space only and is excluded from the archive. Back up the bucket and its client update payloads separately.\n\n", artifactRoot)
+	default:
+		fmt.Fprintf(&b, "Artifact storage at export time was local, with the artifact root %s. Entries under files/rdgen-data/... were archived from that root and restore into the local artifact root configured on the target host; the manifest records both the storage type and root.\n\n", artifactRoot)
+	}
+	b.WriteString(`Live databases and every SQLite sidecar (-journal, -wal, -shm), logs, symlinks,
 sockets and devices are not archived as ordinary files; the manifest lists them
 as exclusions. The databases above are consistent snapshots taken during the
 export. A restore removes a database's old sidecars before installing its
@@ -62,7 +76,9 @@ snapshot, so they can never be replayed over the restored file.
 4. Restore database/api.sqlite3 to the API data directory and
    database/native.sqlite3 to the native data directory (or the DB_URL target).
 5. Restore files/data, files/app-data, files/uploads and files/rdgen-data to
-   their volumes.
+   their destination roots; files/rdgen-data goes to the configured local
+   artifact root (storage.local.root / RUSTDESK_API_STORAGE_LOCAL_ROOT, default
+   /rdgen-data). S3 artifact storage is never restored from this archive.
 6. Install config/config.yaml at the API's configuration path if this
    deployment uses a file configuration; it is staged, not applied.
 7. Start the services and verify admin access, client connectivity and logs.

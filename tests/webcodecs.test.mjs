@@ -439,6 +439,42 @@ test('manual codec preference sends its enum and never advertises an unsupported
   assert.equal(mod.buildSupportedDecoding(all, [], 'unknown').prefer, 5);
 });
 
+test('peer codec support helper treats missing encoding as unrestricted and VP9 as implicit', () => {
+  for (const codec of ['vp8', 'av1', 'h264', 'h265', 'vp9']) {
+    assert.equal(mod.peerSupportsCodec(undefined, codec), true, codec);
+    assert.equal(mod.peerSupportsCodec(null, codec), true, codec);
+  }
+  assert.equal(mod.peerSupportsCodec({ h264: false, h265: false, vp8: false, av1: false }, 'vp9'), true);
+  for (const codec of ['vp8', 'av1', 'h264', 'h265']) {
+    assert.equal(mod.peerSupportsCodec({ [codec]: true }, codec), true, codec);
+    assert.equal(mod.peerSupportsCodec({ [codec]: false }, codec), false, codec);
+  }
+  assert.equal(mod.peerSupportsCodec({ av1: true }, 'h264'), false);
+  assert.equal(mod.peerSupportsCodec({ h264: true }, 'unknown'), false);
+  assert.equal(mod.peerSupportsCodec(undefined, 'unknown'), false);
+});
+
+test('explicit codec preference falls back to Auto when the peer cannot encode it', () => {
+  const all = {av1: true, vp9: true, h264: true, h265: true, vp8: true};
+  const host = { h264: false, h265: true, vp8: true, av1: false };
+  const build = (preferred, probed = all, dead = [], encoding = host) =>
+    mod.buildSupportedDecoding(probed, dead, preferred, mod.CODEC_PREFERENCE, encoding);
+  assert.equal(build('h264').prefer, 0);
+  assert.equal(build('h264').ability_h264, 1);
+  assert.equal(build('av1').prefer, 0);
+  assert.equal(build('h265').prefer, 3);
+  assert.equal(build('vp8').prefer, 4);
+  assert.equal(build('vp9', all, [], { h264: false, vp9: false }).prefer, 1);
+  assert.equal(build('auto').prefer, 0);
+  // Absent or partial encoding payloads preserve unrestricted behavior.
+  assert.equal(mod.buildSupportedDecoding(all, [], 'h264').prefer, 2);
+  assert.equal(build('h264', all, [], { vp8: true }).prefer, 0);
+  // Client-unsupported, dead and unknown preferences keep their ranking fallback.
+  assert.equal(build('h264', { av1: true }).prefer, 5);
+  assert.equal(build('h264', all, ['h264']).prefer, 5);
+  assert.equal(build('unknown').prefer, 5);
+});
+
 
 // Exercise the real Connection class with just its browser/transport
 // boundaries stubbed, as with the shipped worker above. No socket or
@@ -452,12 +488,22 @@ function loadConnection() {
   const pending = [];
   const advertisements = [];
   const pipelines = [];
+  const inputs = [];
+  const presentedAt = [];
+  const buffered = [];
+  let now = 1000;
   class FakePipeline {
     constructor(callbacks) { this.callbacks = callbacks; pipelines.push(this); }
     start(configs) { this.configs = configs; }
     setConfigs(configs) { this.configs = configs; }
     selectCodec(codec) { this.selected = codec; }
     close() { this.closed = true; }
+  }
+  class FakeQualityMonitor {
+    resetPresentation() {}
+    input(at, discrete) { inputs.push([at, discrete]); }
+    framePresented(at) { presentedAt.push(at); }
+    sendBuffered(bytes) { buffered.push(bytes); }
   }
   const formatTransportRoute = route => {
     if (route.transport === 'direct') return `direct (local ${route.local}, remote ${route.remote})`;
@@ -468,15 +514,19 @@ function loadConnection() {
     CODEC_PREFERENCE: mod.CODEC_PREFERENCE, CODEC_STRINGS: mod.CODEC_STRINGS,
     acceptsDisplayFrame,
     buildSupportedDecoding: mod.buildSupportedDecoding,
+    peerSupportsCodec: mod.peerSupportsCodec,
     probeDecoding: display => new Promise(resolve => pending.push({ display, resolve })),
     WebCodecsPipeline: FakePipeline,
-    QualityMonitor: class { resetPresentation() {} },
+    QualityMonitor: FakeQualityMonitor,
     loadVp9: callback => callback({ close() {} }),
     toDecodePath: path => path,
     setPeer() {},
     failureText: error => String(error?.message || error),
     console: { info() {}, log() {}, warn() {} },
-    performance: { now: () => 1000 },
+    performance: { now: () => now },
+    message,
+    mapKey: name => ({ key: name }),
+    isDesktop: () => true,
     // The Connection class body reads these route helpers when a transport is
     // selected. This harness never drives a real transport, but keep the same
     // shape it would see.
@@ -496,7 +546,8 @@ function loadConnection() {
     pending[index].resolve({ configs, preference });
     await Promise.resolve();
   };
-  return { conn, pending, advertisements, pipelines, resolve, resets: () => resets };
+  return { conn, pending, advertisements, pipelines, resolve, resets: () => resets,
+    inputs, presentedAt, buffered, setNow: value => { now = value; } };
 }
 
 test('connection rejects stale probes, retains fatal failures across displays and avoids redundant negotiation', async () => {
@@ -566,6 +617,86 @@ test('connection sends Auto prefer and explicit codec changes with change detect
   conn.setCodecPreference('h264'); // unavailable explicit codec is rejected
   assert.equal(conn._supportedDecoding.prefer, 0);
   assert.equal(advertisements.length, 4);
+});
+
+test('connection wire-updates a host-supported codec preference and rejects peer-unsupported choices', async () => {
+  const { conn, resolve } = loadConnection();
+  delete conn._sendSupportedDecodingUpdate;
+  const sent = [];
+  conn._ws = {
+    next: async () => { throw new Error('done'); },
+    sendMessage: msg => sent.push(msg),
+    close() {},
+  };
+  conn._peerInfo = { encoding: { h264: false, h265: false, vp8: true, av1: true } };
+  conn.loadVideoDecoder();
+  await resolve(0, mod.CODEC_PREFERENCE);
+  sent.length = 0; // initial probe advertisement
+  conn.setCodecPreference('h264'); // browser can decode; host cannot encode
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(conn.getOption('codec-preference'), undefined);
+  assert.deepEqual(sent, []);
+  conn.setCodecPreference('vp8');
+  assert.equal(conn._supportedDecoding.prefer, 4);
+  assert.equal(sent.length, 1);
+  const decoded = message.Message.decode(message.Message.encode(sent[0]).finish());
+  const wire = decoded.misc.option.supported_decoding;
+  assert.equal(wire.prefer, 4);
+  assert.deepEqual({
+    vp9: wire.ability_vp9, av1: wire.ability_av1, h264: wire.ability_h264,
+    h265: wire.ability_h265, vp8: wire.ability_vp8,
+  }, { vp9: 1, av1: 1, h264: 1, h265: 1, vp8: 1 });
+  conn.setCodecPreference('h265'); // unsupported by the host is ignored
+  assert.equal(conn._supportedDecoding.prefer, 4);
+  assert.equal(conn.getOption('codec-preference'), 'vp8');
+  assert.equal(sent.length, 1);
+  conn.setCodecPreference('auto');
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(sent.length, 2);
+});
+
+test('connection applies mid-session supported_encoding updates and re-advertises changed preferences', async () => {
+  const { conn, advertisements, resolve } = loadConnection();
+  const events = [];
+  conn.context.sink.emit = event => events.push(event);
+  conn._peerInfo = { encoding: { h264: true, h265: false, vp8: true, av1: true } };
+  conn.loadVideoDecoder();
+  await resolve(0, mod.CODEC_PREFERENCE);
+  conn.setCodecPreference('h264');
+  assert.equal(conn._supportedDecoding.prefer, 2);
+  events.length = 0;
+  advertisements.length = 0;
+  const receive = encoding => {
+    const wire = message.Message.decode(message.Message.encode(message.Message.fromPartial({
+      misc: { supported_encoding: encoding },
+    })).finish());
+    conn.handleMisc(wire.misc);
+    return wire.misc.supported_encoding;
+  };
+
+  const updated = receive({ h264: false, h265: false, vp8: true, av1: true });
+  assert.equal(conn._peerInfo.encoding, updated);
+  const supported = events.find(event => event.name === 'supported_encoding');
+  assert.equal(supported?.payload, updated);
+  assert.ok(events.some(event => event.name === 'available_codecs' && event.payload.includes('h264')));
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(advertisements.length, 1);
+  assert.equal(advertisements[0].prefer, 0);
+
+  receive({ h264: false, h265: false, vp8: true, av1: true }); // unchanged
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(advertisements.length, 1);
+
+  receive({ h264: true, h265: false, vp8: true, av1: true }); // host support returns
+  assert.equal(conn._supportedDecoding.prefer, 2);
+  assert.equal(conn.getOption('codec-preference'), 'h264');
+  assert.equal(advertisements.length, 2);
+  assert.equal(advertisements[1].prefer, 2);
+
+  conn._loginSent = false;
+  receive({ h264: false, h265: false, vp8: true, av1: true });
+  assert.equal(conn._supportedDecoding.prefer, 0);
+  assert.equal(advertisements.length, 2);
 });
 
 test('worker withdrawal recreates a decoder at the next key frame', () => {
@@ -952,12 +1083,14 @@ test('results present at most once per animation frame and every result is answe
   const raf = fakeAnimationFrames();
   try {
     const presented = [], converted = [], keys = [];
+    let presentedCallbacks = 0;
     let drawFails = false;
     const pipeline = new mod.WebCodecsPipeline({
       onNativeFrame: frame => { presented.push(frame); return !drawFails; },
       onYuvFrame: frame => converted.push(frame),
       onDecoded: () => {},
       onNeedKey: () => keys.push(1),
+      onFramePresented: () => { presentedCallbacks++; },
       onError: () => assert.fail('unexpected error'),
     });
     const consumed = () => worker.sent.filter(m => m.t === 'consumed');
@@ -1050,6 +1183,8 @@ test('results present at most once per animation frame and every result is answe
     const late = fakeFrame();
     worker.onmessage({ data: { t: 'native', codec: 'av1', revision: 1, generation: 2, decoded: 1, frame: late } });
     assert.equal(late.closed, true);
+    // Only the three results actually handed to the sink reported a presentation.
+    assert.equal(presentedCallbacks, 3);
   } finally {
     if (priorWorker === undefined) delete globalThis.Worker;
     else globalThis.Worker = priorWorker;
@@ -1141,7 +1276,7 @@ test('pipeline reports worker coalescing, animation-frame wait, path and main-th
   const raf = fakeAnimationFrames();
   try {
     let now = 100;
-    const telemetry = [], waits = [], paths = [], coalesced = [], presented = [];
+    const telemetry = [], waits = [], paths = [], coalesced = [], presented = [], presentedAt = [];
     const frame = tag => ({ tag, closed: false, close() { this.closed = true; } });
     const pipeline = new mod.WebCodecsPipeline({
       onNativeFrame: value => { presented.push(value); return true; },
@@ -1154,6 +1289,7 @@ test('pipeline reports worker coalescing, animation-frame wait, path and main-th
       onMainCoalesced: count => coalesced.push(count),
       onPresentationWait: ms => waits.push(ms),
       onPresentationPath: path => paths.push(path),
+      onFramePresented: at => presentedAt.push(at),
       now: () => now,
     });
     pipeline.start(CODECS);
@@ -1213,6 +1349,8 @@ test('pipeline reports worker coalescing, animation-frame wait, path and main-th
     assert.deepEqual(coalesced, [1]);
     assert.equal(waits.length, 3);
     assert.equal(presented.length, 3);
+    // Only the results presented on an animation frame reported their time.
+    assert.deepEqual(presentedAt, [116, 218, 305]);
     assert.equal(worker.sent.filter(m => m.t === 'consumed').length, 5);
   } finally {
     if (priorWorker === undefined) delete globalThis.Worker;
@@ -1787,6 +1925,7 @@ test('connection forwards presentation attribution and samples sink metrics on T
     mainCoalesced(count) { calls.push(['main', count]); },
     rafWait(ms) { calls.push(['raf', ms]); },
     presentationPath(path) { calls.push(['path', path]); },
+    sendBuffered(bytes) { calls.push(['buffered', bytes]); },
     resetPresentation() { calls.push(['reset']); },
     sample(now, delay, target, presented, presentation) {
       calls.push(['sample', delay, target, presented, presentation]);
@@ -1825,14 +1964,59 @@ test('connection forwards presentation attribution and samples sink metrics on T
       throw new Error('done');
     },
     sendMessage(msg) { ws.sent.push(msg); }, close() {},
+    bufferedAmount() { return 4096; },
   };
   conn._ws = ws;
   await conn.msgLoop(ws, conn._attempt).catch(() => {});
   assert.equal(emitted.length, 1);
   assert.equal(emitted[0].name, 'quality_status');
   assert.deepEqual(emitted[0].payload, { codec: 'vp9' });
+  assert.deepEqual(calls.at(-2), ['buffered', 4096]);
   assert.deepEqual(calls.at(-1), ['sample', 20, 5000, 7, metrics]);
   conn.close();
+});
+
+test('connection forwards presented frames to the quality monitor for the current generation only', () => {
+  const { conn, pipelines, presentedAt } = loadConnection();
+  conn._installWebCodecs(0, { vp9: CODECS.vp9 });
+  const callbacks = pipelines[0].callbacks;
+  callbacks.onFramePresented(1234);
+  assert.deepEqual(presentedAt, [1234]);
+  conn._decoderGeneration = 1;
+  callbacks.onFramePresented(2345);
+  assert.deepEqual(presentedAt, [1234]);
+});
+
+test('connection timestamps only sent discrete input for latency attribution', () => {
+  const { conn, inputs, buffered, setNow } = loadConnection();
+  // No transport: nothing is sent and nothing is attributed.
+  conn.inputKey('A', true, false, false, false, false, false);
+  conn.inputString('x');
+  conn.inputMouse(0, 1, 2);
+  assert.deepEqual(inputs, []);
+  assert.deepEqual(buffered, []);
+  const sent = [];
+  let queued = 0;
+  conn._ws = {
+    sendMessage: msg => sent.push(msg),
+    bufferedAmount: () => queued,
+    next: async () => { throw new Error('done'); },
+    close() {},
+  };
+  setNow(111); queued = 10;
+  conn.inputKey('A', true, false, false, false, false, false);
+  setNow(222); queued = 20;
+  conn.inputString('x');
+  setNow(333); queued = 30;
+  conn.inputMouse(0, 1, 2); // plain move: sent, but not discrete
+  setNow(444); queued = 40;
+  conn.inputMouse(1, 1, 2); // button
+  setNow(555); queued = 50;
+  conn.inputMouse(1 | (1 << 3), 1, 2); // wheel
+  assert.equal(sent.length, 5);
+  assert.deepEqual(inputs, [[111, true], [222, true], [333, false], [444, true], [555, true]]);
+  // The outbound queue is read after each send.
+  assert.deepEqual(buffered, [10, 20, 30, 40, 50]);
 });
 
 test('worker decodes shared-buffer batch descriptors in exact frame order', () => {

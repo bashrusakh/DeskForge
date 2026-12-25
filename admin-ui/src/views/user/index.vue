@@ -39,16 +39,16 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text', width: 100 },
             { prop: 'username', label: T('Username'), type: 'text' },
             { prop: 'email', label: T('Email'), type: 'text' },
             { prop: 'nickname', label: T('Nickname'), type: 'text' },
-            { label: T('Group'), type: 'tag', slot: 'group' },
-            { label: T('AccountRole'), type: 'text', slot: 'role' },
             { label: T('Status'), type: 'status', slot: 'status' },
-            { prop: 'remark', label: T('Remark'), type: 'text' },
+            { label: T('AccountRole'), type: 'text', slot: 'role' },
+            { label: T('Group'), type: 'tag', slot: 'group' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { prop: 'remark', label: T('Remark'), type: 'text' },
+            { prop: 'id', label: 'ID', type: 'text', width: 100 },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"

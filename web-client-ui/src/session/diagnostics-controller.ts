@@ -2,6 +2,8 @@
 // queries WebRTC stats only while recording and downloads local JSON files.
 import { reactive } from 'vue'
 import type { PeerInfo } from '@core/message'
+import { qualityProfile } from '@core/quality-profile'
+import { CODEC_PREFERENCE, peerSupportsCodec } from '@core/webcodecs'
 import { useSessionStore } from '../store/session'
 import { remoteSession } from './remote-session'
 import {
@@ -88,9 +90,11 @@ export function currentImageQuality(store: SessionStore): string {
   return typeof value === 'string' && value ? value : 'balanced'
 }
 
-function currentCodecPreference(store: SessionStore): string {
+export function currentCodecPreference(store: SessionStore): string {
   const value = store.settings['codec-preference']
-  return typeof value === 'string' && value ? value : 'auto'
+  if (typeof value !== 'string' || !value) return 'auto'
+  if (CODEC_PREFERENCE.includes(value) && !peerSupportsCodec(store.peerInfo?.encoding, value)) return 'auto'
+  return value
 }
 
 function captureSession(store: SessionStore): DiagnosticsSessionSummary {
@@ -144,7 +148,15 @@ function captureSample(store: SessionStore): DiagnosticsSampleState {
     presentationSurface: quality?.presentationSurface ?? null,
     canvasWidth: quality?.canvasWidth ?? null,
     canvasHeight: quality?.canvasHeight ?? null,
+    inputToPresentAvgMs: quality?.inputToPresentAvgMs ?? null,
+    inputToPresentMaxMs: quality?.inputToPresentMaxMs ?? null,
+    inputToPresentSamples: quality?.inputToPresentSamples ?? null,
+    frameGapAvgMs: quality?.frameGapAvgMs ?? null,
+    frameGapMaxMs: quality?.frameGapMaxMs ?? null,
+    inputMessagesSent: quality?.inputMessagesSent ?? null,
+    sendBufferedMaxBytes: quality?.sendBufferedMaxBytes ?? null,
     imageQuality: currentImageQuality(store),
+    requestedFps: qualityProfile(currentImageQuality(store))?.fps ?? null,
     codecPreference: currentCodecPreference(store),
     displayMode: store.displayMode || null,
     remote: { x: store.remoteX, y: store.remoteY, width: store.remoteWidth, height: store.remoteHeight },

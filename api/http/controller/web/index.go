@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
 )
 
@@ -29,6 +30,13 @@ func useBrowserOrigin(configured string) bool {
 	return false
 }
 
+func stunPort(configured int) int {
+	if configured < 1 || configured > 65535 {
+		return config.DefaultIdServerPort
+	}
+	return configured
+}
+
 func (i *Index) ConfigJs(c *gin.Context) {
 	configured := global.Config.Rustdesk.ApiServer
 	api, _ := json.Marshal(configured)
@@ -38,7 +46,9 @@ func (i *Index) ConfigJs(c *gin.Context) {
 	tmp := fmt.Sprintf(`localStorage.setItem('api-server', %s);
 localStorage.setItem('rendezvous-server', %s);
 window.deskforgeWsProxy = %t;
-`, expression, id, global.Config.Rustdesk.GatewayEnabled())
+window.deskforgeStun = %t;
+window.deskforgeStunPort = %d;
+`, expression, id, global.Config.Rustdesk.GatewayEnabled(), config.STUNEnabled(), stunPort(global.Config.Admin.IdServerPort))
 
 	c.Header("Cache-Control", "no-store")
 	c.Header("Content-Type", "application/javascript")

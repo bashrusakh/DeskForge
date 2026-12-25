@@ -33,13 +33,15 @@ type User struct {
 	Username string `json:"username" gorm:"default:'';not null;uniqueIndex"`
 	Email    string `json:"email" gorm:"default:'';not null;index"`
 	// Email	string     	`json:"email" `
-	Password string     `json:"-" gorm:"default:'';not null;"`
-	Nickname string     `json:"nickname" gorm:"default:'';not null;"`
-	Avatar   string     `json:"avatar" gorm:"default:'';not null;"`
-	GroupId  uint       `json:"group_id" gorm:"default:0;not null;index"`
-	Role     Role       `json:"role" gorm:"type:varchar(32);default:'self-service';not null;index"`
-	Status   StatusCode `json:"status" gorm:"default:1;not null;"`
-	Remark   string     `json:"remark" gorm:"default:'';not null;"`
+	Password       string     `json:"-" gorm:"default:'';not null;"`
+	Nickname       string     `json:"nickname" gorm:"default:'';not null;"`
+	Avatar         string     `json:"avatar" gorm:"default:'';not null;"`
+	GroupId        uint       `json:"group_id" gorm:"default:0;not null;index"`
+	Role           Role       `json:"role" gorm:"type:varchar(32);default:'self-service';not null;index"`
+	OrganizationId uint       `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_users_org;index:idx_users_org_role,priority:1;index:idx_users_org_status,priority:1"`
+	OrgRole        string     `json:"org_role" gorm:"column:org_role;type:varchar(32);default:'';not null;index:idx_users_org_role,priority:2"`
+	Status         StatusCode `json:"status" gorm:"default:1;not null;index:idx_users_org_status,priority:2"`
+	Remark         string     `json:"remark" gorm:"default:'';not null;"`
 	// Account-wide second factor. Secrets and recovery hashes never enter JSON.
 	MFASecret       string `json:"-" gorm:"type:text"`
 	MFARecovery     string `json:"-" gorm:"type:text"`

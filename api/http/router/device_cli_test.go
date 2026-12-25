@@ -17,6 +17,8 @@ import (
 
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
+	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/http/routeclass"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
@@ -51,7 +53,8 @@ func TestDeviceCliRouteCredentialClass(t *testing.T) {
 		service.DB, service.AllService, service.Config, service.Logger = oldDB, oldServices, oldConfig, oldLogger
 		global.Config, global.Logger = oldGlobalConfig, oldGlobalLogger
 	})
-	logger := slog.New(slog.DiscardHandler)
+	var logs strings.Builder
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	lookup := &deployRouterLookup{registrations: map[string]service.PeerRegistration{}}
 	service.DB = db
 	service.Config = &config.Config{}
@@ -258,4 +261,56 @@ func TestDeviceCliRouteCredentialClass(t *testing.T) {
 	if missingRows != 0 {
 		t.Fatalf("projection rows for peer-missing = %d, want none created", missingRows)
 	}
+
+	// A device-token request is observed by the shadow collector with the
+	// device-token route class and non-user scope kind, without credentials or
+	// request details in the log line.
+	t.Run("shadow observation", func(t *testing.T) {
+		middleware.ResetOrganizationShadow()
+		t.Cleanup(middleware.ResetOrganizationShadow)
+		logs.Reset()
+		request := httptest.NewRequest(http.MethodPost, "/api/devices/cli?query_secret=QUERY_SECRET", strings.NewReader(validBody))
+		request.RemoteAddr = "203.0.113.77:4567"
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+writeSecret)
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK || recorder.Body.String() != "result: nothing to do\n" {
+			t.Fatalf("shadow cli = HTTP %d %q, want the no-op line", recorder.Code, recorder.Body.String())
+		}
+		snapshot := middleware.OrganizationShadowSnapshot()
+		if snapshot.Requests != 1 || snapshot.UnexpectedDivergences != 0 ||
+			snapshot.RoutesWithoutScope != 0 || snapshot.RowsWouldFilter != 0 {
+			t.Fatalf("shadow snapshot = %+v, want one classified device-token request with zero divergences/rows", snapshot)
+		}
+		if len(snapshot.Cells) != 1 {
+			t.Fatalf("shadow cells = %+v, want one", snapshot.Cells)
+		}
+		cell := snapshot.Cells[0]
+		if cell.RouteClass != string(routeclass.ClassDeviceToken) ||
+			cell.ScopeKind != service.ScopeKindNone ||
+			cell.Route != "POST /api/devices/cli" ||
+			cell.Requests != 1 || cell.RoutesWithoutScope != 0 ||
+			cell.RowsWouldFilter != 0 || cell.UnexpectedDivergences != 0 {
+			t.Fatalf("shadow cell = %+v", cell)
+		}
+		output := logs.String()
+		for _, want := range []string{
+			"organization shadow", "route_class=device-token", "scope_kind=none",
+			`route="POST /api/devices/cli"`, "rows_would_filter=0",
+			"routes_without_scope=0", "unexpected_divergences=0",
+		} {
+			if !strings.Contains(output, want) {
+				t.Fatalf("shadow log missing %q: %s", want, output)
+			}
+		}
+		for _, leaked := range []string{
+			writeSecret, writeToken.TokenHash, writeToken.Name, "QUERY_SECRET", "203.0.113.77",
+			"/api/devices/cli?", "Authorization", "peer-1",
+		} {
+			if strings.Contains(output, leaked) {
+				t.Fatalf("shadow log leaked %q: %s", leaked, output)
+			}
+		}
+	})
 }

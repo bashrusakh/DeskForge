@@ -170,15 +170,33 @@ func TestMyPeerDeleteMissingRowIsErrorEnvelope(t *testing.T) {
 	}
 }
 
-// TestMyPeerListShowsOnlyMatchedCatalogRows pins the catalog scope on the
-// legacy personal list: a quarantined or unreconciled row that retained a
-// user_id is not a device. Presence classification is not part of this test.
-func TestMyPeerListShowsOnlyMatchedCatalogRows(t *testing.T) {
+// TestMyPeerListShowsOnlyVerifiedOwnedCatalogRows pins the end-user catalog
+// scope on the legacy personal list: quarantined, unreconciled and legacy
+// unverified rows that retained a user_id are not devices, and another user's
+// catalog device is not part of this caller's list. Presence classification is
+// not part of this test.
+func TestMyPeerListShowsOnlyVerifiedOwnedCatalogRows(t *testing.T) {
 	db, caller := newMyPeerTest(t)
-	matched := &model.Peer{Id: "matched", UserId: caller.Id, MatchState: model.PeerMatchStateMatched}
-	quarantined := &model.Peer{Id: "quarantined", UserId: caller.Id, MatchState: model.PeerMatchStateQuarantined}
-	unreconciled := &model.Peer{Id: "unreconciled", UserId: caller.Id}
-	for _, peer := range []*model.Peer{matched, quarantined, unreconciled} {
+	matched := &model.Peer{
+		Id: "matched", UserId: caller.Id, MatchState: model.PeerMatchStateMatched,
+		AssignmentState: model.PeerAssignmentStateVerified,
+	}
+	unverified := &model.Peer{
+		Id: "unverified", UserId: caller.Id, MatchState: model.PeerMatchStateMatched,
+		AssignmentState: model.PeerAssignmentStateUnverified,
+	}
+	quarantined := &model.Peer{
+		Id: "quarantined", UserId: caller.Id, MatchState: model.PeerMatchStateQuarantined,
+		AssignmentState: model.PeerAssignmentStateVerified,
+	}
+	unreconciled := &model.Peer{
+		Id: "unreconciled", UserId: caller.Id, AssignmentState: model.PeerAssignmentStateVerified,
+	}
+	otherOwner := &model.Peer{
+		Id: "other-owner", UserId: 2, MatchState: model.PeerMatchStateMatched,
+		AssignmentState: model.PeerAssignmentStateVerified,
+	}
+	for _, peer := range []*model.Peer{matched, unverified, quarantined, unreconciled, otherOwner} {
 		if err := db.Create(peer).Error; err != nil {
 			t.Fatalf("create peer: %v", err)
 		}

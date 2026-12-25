@@ -87,7 +87,11 @@ func TestRelayListReplayPersistence(t *testing.T) {
 	assertOptions("blacklist-add", "192.0.2.1")
 	persist("br", "all")
 	assertOptions("blacklist-add")
-	for _, row := range svc.AllCmdStates() {
+	rows, err := svc.AllCmdStates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
 		if row.Target == target {
 			t.Fatalf("cleared relay list would replay: %+v", row)
 		}
@@ -136,7 +140,10 @@ func TestRelayListReplayCaseInsensitiveCommandColumn(t *testing.T) {
 	if err := svc.PersistCmd(target, "Br", "all"); err != nil {
 		t.Fatal(err)
 	}
-	rows := svc.AllCmdStates()
+	rows, err := svc.AllCmdStates()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(rows) != 1 || rows[0].Cmd != "ba" || rows[0].Option != "192.0.2.2" {
 		t.Fatalf("clearing blocklist altered blacklist aliases: %+v", rows)
 	}
@@ -146,7 +153,10 @@ func TestRelayListReplayCaseInsensitiveCommandColumn(t *testing.T) {
 	if err := svc.PersistCmd(target, "br", "all"); err != nil {
 		t.Fatal(err)
 	}
-	rows = svc.AllCmdStates()
+	rows, err = svc.AllCmdStates()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(rows) != 1 || rows[0].Cmd != "blocklist-add" || rows[0].Option != "192.0.2.3" {
 		t.Fatalf("clearing blacklist altered blocklist entries: %+v", rows)
 	}

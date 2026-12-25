@@ -14,12 +14,6 @@ import (
 type AddressBookService struct {
 }
 
-func (s *AddressBookService) Info(id string) *model.AddressBook {
-	p := &model.AddressBook{}
-	DB.Where("id = ?", id).First(p)
-	return p
-}
-
 func (s *AddressBookService) InfoByUserIdAndId(userid uint, id string) *model.AddressBook {
 	p := &model.AddressBook{}
 	DB.Where("user_id = ? and id = ?", userid, id).First(p)
@@ -35,18 +29,6 @@ func (s *AddressBookService) InfoByRowId(id uint) *model.AddressBook {
 	p := &model.AddressBook{}
 	DB.Where("row_id = ?", id).First(p)
 	return p
-}
-func (s *AddressBookService) ListByUserId(userId, page, pageSize uint) (res *model.AddressBookList) {
-	res = s.List(page, pageSize, func(tx *gorm.DB) {
-		tx.Where("user_id = ?", userId)
-	})
-	return
-}
-func (s *AddressBookService) ListByUserIds(userIds []uint, page, pageSize uint) (res *model.AddressBookList) {
-	res = s.List(page, pageSize, func(tx *gorm.DB) {
-		tx.Where("user_id in (?)", userIds)
-	})
-	return
 }
 
 // AddAddressBook stores a peer entry under its (user_id, collection_id, id)
@@ -126,11 +108,6 @@ func addressBookExcluded(column string) clause.Assignment {
 	}
 }
 
-func (s *AddressBookService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookList {
-	res, _ := s.ListChecked(page, pageSize, where)
-	return res
-}
-
 // ListChecked distinguishes database errors from an empty directory.
 func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AddressBookList, error) {
 	res := &model.AddressBookList{AddressBooks: []*model.AddressBook{}}
@@ -146,6 +123,40 @@ func (s *AddressBookService) ListChecked(page, pageSize uint, where func(tx *gor
 		return res, err
 	}
 	return res, nil
+}
+
+// AllowedPeerIdsForUser returns the requested device ids present in the
+// user's own address-book rows, in request order without duplicates. A blank
+// user owns no rows, so a caller without an authenticated account gets none.
+// It is the single address-book ownership rule for peer lookups.
+func (s *AddressBookService) AllowedPeerIdsForUser(userId uint, requestedIds []string) ([]string, error) {
+	allowed := make([]string, 0, len(requestedIds))
+	if userId == 0 || len(requestedIds) == 0 {
+		return allowed, nil
+	}
+	var owned []string
+	if err := DB.Model(&model.AddressBook{}).
+		Distinct().
+		Where("user_id = ? AND id IN (?)", userId, requestedIds).
+		Pluck("id", &owned).Error; err != nil {
+		return nil, err
+	}
+	ownedSet := make(map[string]struct{}, len(owned))
+	for _, id := range owned {
+		ownedSet[id] = struct{}{}
+	}
+	added := make(map[string]struct{}, len(ownedSet))
+	for _, id := range requestedIds {
+		if _, ok := ownedSet[id]; !ok {
+			continue
+		}
+		if _, ok := added[id]; ok {
+			continue
+		}
+		added[id] = struct{}{}
+		allowed = append(allowed, id)
+	}
+	return allowed, nil
 }
 
 // Native peer pages keep the historical 1000-entry response cap as both the
@@ -190,6 +201,35 @@ func (s *AddressBookService) ListPeersChecked(page, pageSize uint, where func(tx
 	return res, nil
 }
 
+// MarkDeletedPeerDevices sets the computed Deleted marker on entries whose
+// device Id has a gone registration and no matched registration. It is
+// response-only and never writes; a lookup error leaves the entries unchanged.
+func (s *AddressBookService) MarkDeletedPeerDevices(entries []*model.AddressBook) error {
+	ids := make([]string, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry == nil || entry.Id == "" {
+			continue
+		}
+		if _, ok := seen[entry.Id]; ok {
+			continue
+		}
+		seen[entry.Id] = struct{}{}
+		ids = append(ids, entry.Id)
+	}
+	deleted, err := (&PeerService{}).DeletedPeerIds(ids)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry != nil {
+			entry.Deleted = deleted[entry.Id]
+		}
+	}
+	return nil
+}
+
+// FromPeer converts one peer row into a new address-book entry.
 func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 	a = &model.AddressBook{}
 	a.Id = peer.Id
@@ -366,15 +406,13 @@ func (s *AddressBookService) PlatformFromOs(os string) string {
 	}
 	return ""
 }
-func (s *AddressBookService) ListByUserIdAndCollectionId(userId, cid, page, pageSize uint) (res *model.AddressBookList) {
-	res = s.List(page, pageSize, func(tx *gorm.DB) {
+
+// ListByUserIdAndCollectionId pages one user's collection and reports query
+// errors so callers do not present a failed load as an empty book.
+func (s *AddressBookService) ListByUserIdAndCollectionId(userId, cid, page, pageSize uint) (*model.AddressBookList, error) {
+	return s.ListChecked(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ? and collection_id = ?", userId, cid)
 	})
-	return
-}
-func (s *AddressBookService) ListCollection(page, pageSize uint, where func(tx *gorm.DB)) *model.AddressBookCollectionList {
-	res, _ := s.ListCollectionChecked(page, pageSize, where)
-	return res
 }
 
 // ListCollectionChecked distinguishes database errors from an empty directory.
@@ -393,16 +431,23 @@ func (s *AddressBookService) ListCollectionChecked(page, pageSize uint, where fu
 	}
 	return res, nil
 }
-func (s *AddressBookService) ListCollectionByIds(ids []uint) (res []*model.AddressBookCollection) {
-	DB.Where("id in ?", ids).Find(&res)
-	return res
+
+// ListCollectionByIdsChecked loads collections by primary key and reports
+// database failures.
+func (s *AddressBookService) ListCollectionByIdsChecked(ids []uint) ([]*model.AddressBookCollection, error) {
+	var res []*model.AddressBookCollection
+	if err := DB.Where("id in ?", ids).Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
-func (s *AddressBookService) ListCollectionByUserId(userId uint) (res *model.AddressBookCollectionList) {
-	res = s.ListCollection(1, 100, func(tx *gorm.DB) {
+// ListCollectionByUserIdChecked pages one user's collections and reports
+// database failures.
+func (s *AddressBookService) ListCollectionByUserIdChecked(userId uint) (*model.AddressBookCollectionList, error) {
+	return s.ListCollectionChecked(1, 100, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", userId)
 	})
-	return
 }
 func (s *AddressBookService) CollectionInfoById(id uint) *model.AddressBookCollection {
 	p := &model.AddressBookCollection{}
@@ -410,19 +455,28 @@ func (s *AddressBookService) CollectionInfoById(id uint) *model.AddressBookColle
 	return p
 }
 
-func (s *AddressBookService) CollectionReadRules(user *model.User) (res []*model.AddressBookCollectionRule) {
+// CollectionReadRulesChecked returns the personal and group read rules that
+// apply to a user and reports database failures.
+func (s *AddressBookService) CollectionReadRulesChecked(user *model.User) ([]*model.AddressBookCollectionRule, error) {
 	// personalRules
 	var personalRules []*model.AddressBookCollectionRule
-	tx2 := DB.Model(&model.AddressBookCollectionRule{})
-	tx2.Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypePersonal, user.Id).Find(&personalRules)
+	if err := DB.Model(&model.AddressBookCollectionRule{}).
+		Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypePersonal, user.Id).
+		Find(&personalRules).Error; err != nil {
+		return nil, err
+	}
+	var res []*model.AddressBookCollectionRule
 	res = append(res, personalRules...)
 
 	//group
 	var groupRules []*model.AddressBookCollectionRule
-	tx3 := DB.Model(&model.AddressBookCollectionRule{})
-	tx3.Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypeGroup, user.GroupId).Find(&groupRules)
+	if err := DB.Model(&model.AddressBookCollectionRule{}).
+		Where("type = ? and to_id = ? and rule > 0", model.ShareAddressBookRuleTypeGroup, user.GroupId).
+		Find(&groupRules).Error; err != nil {
+		return nil, err
+	}
 	res = append(res, groupRules...)
-	return
+	return res, nil
 }
 
 func (s *AddressBookService) UserMaxRule(user *model.User, uid, cid uint) int {

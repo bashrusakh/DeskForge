@@ -6,6 +6,8 @@ const emptyAttribution = {
   workerCoalescedFrames: null, mainCoalescedFrames: null,
   drawAvgMs: null, drawMaxMs: null, rafWaitAvgMs: null, rafWaitMaxMs: null,
   presentationPath: null, presentationSurface: null, canvasWidth: null, canvasHeight: null,
+  inputToPresentAvgMs: null, inputToPresentMaxMs: null, inputToPresentSamples: 0,
+  frameGapAvgMs: null, frameGapMaxMs: null, inputMessagesSent: null, sendBufferedMaxBytes: null,
 }
 
 test('quality monitor samples actual video bytes and decoded frames using elapsed time', () => {
@@ -71,6 +73,8 @@ test('quality monitor reports presentation attribution per interval and resets i
     workerCoalescedFrames: 2, mainCoalescedFrames: 1,
     drawAvgMs: 1.5, drawMaxMs: 3, rafWaitAvgMs: 6.5, rafWaitMaxMs: 9,
     presentationPath: 'webcodecs:raster', presentationSurface: '2d', canvasWidth: 1920, canvasHeight: 1080,
+    inputToPresentAvgMs: null, inputToPresentMaxMs: null, inputToPresentSamples: 0,
+    frameGapAvgMs: null, frameGapMaxMs: null, inputMessagesSent: null, sendBufferedMaxBytes: null,
   })
   assert.deepEqual(monitor.sample(1100, 20, 0, 0), {
     codec: '', decodedFps: 0, presentedFps: 0, videoKbps: 0, delayMs: 20, targetKbps: null,
@@ -96,6 +100,8 @@ test('quality monitor reports zero coalescing when observed, rejects invalid val
     workerCoalescedFrames: 0, mainCoalescedFrames: 0,
     drawAvgMs: null, drawMaxMs: null, rafWaitAvgMs: 5, rafWaitMaxMs: 5,
     presentationPath: 'webcodecs:bitmap', presentationSurface: null, canvasWidth: null, canvasHeight: null,
+    inputToPresentAvgMs: null, inputToPresentMaxMs: null, inputToPresentSamples: 0,
+    frameGapAvgMs: null, frameGapMaxMs: null, inputMessagesSent: null, sendBufferedMaxBytes: null,
   })
   monitor.workerCoalesced(3)
   monitor.mainCoalesced(2)
@@ -105,4 +111,104 @@ test('quality monitor reports zero coalescing when observed, rejects invalid val
     codec: '', decodedFps: 0, presentedFps: 0, videoKbps: 0, delayMs: 20, targetKbps: null,
     maxDecodeQueueSize: null, droppedFrames: null, ...emptyAttribution,
   })
+})
+
+test('quality monitor aggregates input-to-present latency and consumes pending input once', () => {
+  const monitor = new QualityMonitor()
+  monitor.input(100, true)
+  monitor.input(120, true) // the oldest unserved input is the one measured
+  monitor.framePresented(150) // 50 ms, measured once
+  monitor.framePresented(170) // nothing pending
+  monitor.input(180, true)
+  monitor.framePresented(210) // 30 ms
+  const status = monitor.sample(1000, 20, 0, 0)
+  assert.equal(status.inputToPresentSamples, 2)
+  assert.equal(status.inputToPresentAvgMs, 40)
+  assert.equal(status.inputToPresentMaxMs, 50)
+  const next = monitor.sample(2000, 20, 0, 0)
+  assert.equal(next.inputToPresentSamples, 0)
+  assert.equal(next.inputToPresentAvgMs, null)
+  assert.equal(next.inputToPresentMaxMs, null)
+})
+
+test('quality monitor discards input-to-present deltas over 1000 ms but clears the pending input', () => {
+  const monitor = new QualityMonitor()
+  monitor.input(100, true)
+  monitor.framePresented(1200) // 1100 ms: stale, discarded
+  monitor.framePresented(1300)
+  const stale = monitor.sample(2000, 20, 0, 0)
+  assert.equal(stale.inputToPresentSamples, 0)
+  assert.equal(stale.inputToPresentAvgMs, null)
+  assert.equal(stale.inputToPresentMaxMs, null)
+  monitor.input(2100, true)
+  monitor.framePresented(3100) // exactly 1000 ms is still measured
+  const edge = monitor.sample(4000, 20, 0, 0)
+  assert.equal(edge.inputToPresentSamples, 1)
+  assert.equal(edge.inputToPresentMaxMs, 1000)
+})
+
+test('quality monitor measures frame gaps between successful presentations across sample boundaries', () => {
+  const monitor = new QualityMonitor()
+  monitor.framePresented(100)
+  const first = monitor.sample(200, 20, 0, 0)
+  assert.equal(first.frameGapAvgMs, null) // no previous presentation
+  assert.equal(first.frameGapMaxMs, null)
+  monitor.framePresented(180)
+  monitor.framePresented(240)
+  const second = monitor.sample(300, 20, 0, 0)
+  assert.equal(second.frameGapAvgMs, 70) // (80 + 60) / 2
+  assert.equal(second.frameGapMaxMs, 80)
+})
+
+test('quality monitor resetPresentation clears pending input and the frame-gap baseline', () => {
+  const monitor = new QualityMonitor()
+  monitor.framePresented(100)
+  monitor.input(110, true)
+  monitor.resetPresentation()
+  monitor.framePresented(200)
+  const status = monitor.sample(300, 20, 0, 0)
+  assert.equal(status.frameGapAvgMs, null)
+  assert.equal(status.frameGapMaxMs, null)
+  assert.equal(status.inputToPresentSamples, 0)
+  assert.equal(status.inputToPresentAvgMs, null)
+})
+
+test('quality monitor ignores non-discrete input and invalid timestamps', () => {
+  const monitor = new QualityMonitor()
+  monitor.input(100, false)
+  monitor.input(Number.NaN, true)
+  monitor.input(-5, true)
+  monitor.framePresented(Number.POSITIVE_INFINITY)
+  monitor.framePresented(150)
+  const status = monitor.sample(200, 20, 0, 0)
+  assert.equal(status.inputToPresentSamples, 0)
+  assert.equal(status.inputToPresentAvgMs, null)
+  assert.equal(status.frameGapAvgMs, null)
+})
+
+test('quality monitor counts sent input messages and tracks the outbound buffered maximum', () => {
+  const monitor = new QualityMonitor()
+  monitor.sendBuffered(undefined)
+  monitor.sendBuffered(-1)
+  monitor.sendBuffered(Number.NaN)
+  let status = monitor.sample(100, 20, 0, 0)
+  assert.equal(status.inputMessagesSent, null)
+  assert.equal(status.sendBufferedMaxBytes, null)
+  monitor.input(200, true) // key
+  monitor.sendBuffered(120)
+  monitor.input(210, false) // a plain pointer move is still a sent message
+  monitor.sendBuffered(64)
+  monitor.input(220, true)
+  monitor.sendBuffered(300)
+  monitor.sendBuffered(200)
+  status = monitor.sample(1000, 20, 0, 0)
+  assert.equal(status.inputMessagesSent, 3)
+  assert.equal(status.sendBufferedMaxBytes, 300)
+  status = monitor.sample(2000, 20, 0, 0)
+  // Input observation stays sticky across samples; the queue read does not.
+  assert.equal(status.inputMessagesSent, 0)
+  assert.equal(status.sendBufferedMaxBytes, null)
+  monitor.resetPresentation()
+  status = monitor.sample(3000, 20, 0, 0)
+  assert.equal(status.inputMessagesSent, null)
 })

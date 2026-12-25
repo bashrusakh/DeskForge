@@ -44,7 +44,11 @@ func (a *Ab) PTags(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
-	tags := service.AllService.TagService.ListByUserIdAndCollectionId(uid, cid)
+	tags, err := service.AllService.TagService.ListByUserIdAndCollectionIdChecked(uid, cid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load tags"})
+		return
+	}
 	c.JSON(http.StatusOK, tags.Tags)
 }
 
@@ -298,7 +302,11 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 	var res []*api.SharedProfilesPayload
 
 	user := service.AllService.UserService.CurUser(c)
-	myAbCollectionList := service.AllService.AddressBookService.ListCollectionByUserId(user.Id)
+	myAbCollectionList, err := service.AllService.AddressBookService.ListCollectionByUserIdChecked(user.Id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
 	for _, ab := range myAbCollectionList.AddressBookCollection {
 		res = append(res, &api.SharedProfilesPayload{
 			Guid:  a.ComposeGuid(user.GroupId, user.Id, ab.Id),
@@ -310,7 +318,11 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 
 	allAbIds := make(map[uint]int) //mapпјЊRule
 	allUserIds := make(map[uint]*model.User)
-	rules := service.AllService.AddressBookService.CollectionReadRules(user)
+	rules, err := service.AllService.AddressBookService.CollectionReadRulesChecked(user)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
 	for _, rule := range rules {
 
 		r, ok := allAbIds[rule.CollectionId]
@@ -326,10 +338,18 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 
 	}
 	abids := utils.Keys(allAbIds)
-	collections := service.AllService.AddressBookService.ListCollectionByIds(abids)
+	collections, err := service.AllService.AddressBookService.ListCollectionByIdsChecked(abids)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
 
 	ids := utils.Keys(allUserIds)
-	allUsers := service.AllService.UserService.ListByIds(ids)
+	allUsers, err := service.AllService.UserService.ListByIdsChecked(ids)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
 	for _, u := range allUsers {
 		allUserIds[u.Id] = u
 	}
@@ -430,7 +450,7 @@ func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err err
 // Peers
 // @Tags [Personal]
 // @Summary List authorized address book peers
-// @Description Returns total, data and licensed_devices after the requested book read ACL. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
+// @Description Returns total, data and licensed_devices after the requested book read ACL. Entries whose device registration is deleted set the deleted marker (deleted=true) and omit password and hash. Personal entries may include the original hash; shared entries may include the original password. Credential authentication failure returns HTTP 500 without partial data.
 // @Accept  json
 // @Produce  json
 // @Param current query int false "Current page number for address book peers"
@@ -464,6 +484,10 @@ func (a *Ab) Peers(c *gin.Context) {
 		tx.Where("user_id = ? and collection_id = ?", uid, cid)
 	})
 	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
+	if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(al.AddressBooks); err != nil {
 		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
 		return
 	}

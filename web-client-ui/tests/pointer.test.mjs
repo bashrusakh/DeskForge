@@ -117,3 +117,120 @@ test('failed release does not retain local held state', () => {
   input.cancel()
   assert.deepEqual(calls, [pointerMask('move', 1), pointerMask('down', 1), pointerMask('up', 1)])
 })
+
+function hoverPointer() {
+  let next = 1
+  const callbacks = new Map()
+  const calls = []
+  const scheduler = {
+    request(callback) {
+      const handle = next++
+      callbacks.set(handle, callback)
+      return handle
+    },
+    cancel(handle) { callbacks.delete(handle) },
+    pending() { return callbacks.size },
+    flush() {
+      const batch = [...callbacks.values()]
+      callbacks.clear()
+      for (const callback of batch) callback()
+    },
+  }
+  const input = new ForwardedPointer((mask, x, y, mods) => calls.push([mask, x, y, mods]), scheduler)
+  return { input, scheduler, calls }
+}
+
+const coords = (calls) => calls.map(([mask, x, y]) => [mask, x, y])
+
+test('hover moves coalesce latest position and modifiers per animation frame', () => {
+  const { input, scheduler, calls } = hoverPointer()
+  const none = modifiersFrom({})
+  const latest = modifiersFrom({ altKey: true, metaKey: true })
+  assert.equal(input.move(1, 0, { x: 10, y: 20 }, none), true)
+  assert.equal(input.move(1, 0, { x: 30, y: 40 }, modifiersFrom({ ctrlKey: true })), true)
+  assert.equal(input.move(1, 0, { x: 50, y: 60 }, latest), true)
+  assert.deepEqual(calls, [])
+  assert.equal(scheduler.pending(), 1)
+  scheduler.flush()
+  assert.equal(scheduler.pending(), 0)
+  assert.deepEqual(coords(calls), [[0, 50, 60]])
+  assert.deepEqual(calls[0][3], latest)
+})
+
+test('button down supersedes pending hover and preserves exact click coordinates', () => {
+  const { input, scheduler, calls } = hoverPointer()
+  const mods = modifiersFrom({})
+  input.move(1, 0, { x: 1, y: 2 }, mods)
+  input.move(1, 0, { x: 3, y: 4 }, mods)
+  input.down(1, 0, { x: 100, y: 200 }, mods)
+  assert.deepEqual(coords(calls), [[8, 100, 200], [9, 100, 200]])
+  assert.equal(scheduler.pending(), 0)
+  scheduler.flush()
+  assert.equal(calls.length, 2)
+  input.up(1, 0, 0, mods)
+  assert.deepEqual(coords(calls), [[8, 100, 200], [9, 100, 200], [10, 100, 200]])
+})
+
+test('drag moves and button transitions stay immediate and ordered', () => {
+  const { input, scheduler, calls } = hoverPointer()
+  const mods = modifiersFrom({})
+  input.move(1, 0, { x: 1, y: 1 }, mods)
+  input.down(2, 0, { x: 10, y: 10 }, mods)
+  assert.equal(scheduler.pending(), 0)
+  input.move(2, 1, { x: 11, y: 12 }, mods)
+  input.move(2, 1, { x: 13, y: 14 }, mods)
+  input.move(2, 0, { x: 15, y: 16 }, mods)
+  scheduler.flush()
+  input.up(2, 0, 0, mods)
+  assert.deepEqual(coords(calls), [
+    [8, 10, 10], [9, 10, 10],
+    [8, 11, 12], [8, 13, 14],
+    [0, 15, 16], [10, 15, 16],
+  ])
+  const count = calls.length
+  input.move(1, 0, { x: 1, y: 1 }, mods)
+  assert.equal(input.move(1, 1, { x: 2, y: 2 }, mods), false)
+  assert.equal(scheduler.pending(), 0)
+  scheduler.flush()
+  assert.equal(calls.length, count)
+})
+
+test('wheel supersedes pending hover with exact position before the wheel delta', () => {
+  const { input, scheduler, calls } = hoverPointer()
+  const mods = modifiersFrom({})
+  input.move(1, 0, { x: 1, y: 2 }, mods)
+  input.wheel({ x: 300, y: 400 }, wheelDelta(0, 120), mods)
+  assert.equal(scheduler.pending(), 0)
+  scheduler.flush()
+  assert.deepEqual(coords(calls), [[0, 300, 400], [35, 0, -1]])
+})
+
+test('flushHover and pointer-up release deliver pending hover before later input', () => {
+  const { input, scheduler, calls } = hoverPointer()
+  const mods = modifiersFrom({})
+  input.move(1, 0, { x: 7, y: 8 }, mods)
+  input.up(1, 0, 0, mods)
+  assert.deepEqual(coords(calls), [[0, 7, 8]])
+  assert.equal(scheduler.pending(), 0)
+  input.move(1, 0, { x: 9, y: 10 }, mods)
+  input.flushHover()
+  assert.deepEqual(coords(calls), [[0, 7, 8], [0, 9, 10]])
+  scheduler.flush()
+  assert.equal(calls.length, 2)
+})
+
+test('cancel paths drop pending hover without delayed sends', () => {
+  const { input, scheduler, calls } = hoverPointer()
+  const mods = modifiersFrom({})
+  input.move(1, 0, { x: 1, y: 1 }, mods)
+  input.cancelHover()
+  assert.equal(scheduler.pending(), 0)
+  input.move(1, 0, { x: 2, y: 2 }, mods)
+  input.cancel(1)
+  assert.equal(scheduler.pending(), 0)
+  input.move(1, 0, { x: 3, y: 3 }, mods)
+  input.cancel()
+  assert.equal(scheduler.pending(), 0)
+  scheduler.flush()
+  assert.deepEqual(calls, [])
+})

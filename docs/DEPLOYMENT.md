@@ -97,7 +97,7 @@ A container restart alone does not reload environment changes. Keep the same Com
 | `data/server` | Native keypair and data |
 | `data/api` | API data, logs and ACME certificates |
 | `data/uploads` | Persistent uploads |
-| `rdgen-data` (named volume) | Client build output |
+| `rdgen-data` (named volume) | Default local artifact root; set `RUSTDESK_API_STORAGE_LOCAL_ROOT` for a custom path (mount it persistently) |
 
 Keep the directory, keys and Docker access private. The installer creates new directories with mode 770, Compose files with 640 and `.env` with 600; when using sudo, new files belong to the invoking user/group.
 
@@ -110,6 +110,8 @@ Server data (database, configuration, logs and keys) stays on the local `data/` 
 The official AWS SDK stack is always compiled into the API. S3 is selected when an S3 bucket is configured with an empty `storage.type`, or explicitly with `storage.type: s3`; `local` remains an explicitly selectable backend. A default deployment without S3 configuration stays on local storage under `rdgen-data`.
 
 With S3, `storage.local.root` is scratch/staging space rather than the durable artifact location: the canonical output, marker and database proof are written to S3 first, and the local output directory is then removed. It is retained only while a failure leaves the publication recoverable.
+
+The [server backup archive](#server-backup-and-restore) covers the configured local artifact root (`storage.local.root` / `RUSTDESK_API_STORAGE_LOCAL_ROOT`, default `/rdgen-data`), including a custom path. S3 is external storage: the bucket contents and client update payloads are not in the archive, the S3 local scratch root is excluded explicitly in the manifest and `RESTORE.md`, and the operator must back up the bucket separately. A custom local root must be a persistent mount available to both the backup and restore containers at the same path; restore normalizes equivalent root forms such as a trailing slash and rejects non-absolute paths, parent traversal, the filesystem root, symlink or non-directory components, and overlap with any other restore destination.
 
 ### Server address formats
 
@@ -226,15 +228,143 @@ Open `/webclient/` on the public API origin. Enabled by default; change under **
 When the peer offers a WebRTC answer, the browser first tries a verified direct
 path with a bounded deadline and falls back to the WSS relay when the ID server
 offers one. HBBS answers STUN on its UDP port when `STUN=Y`, which the browser
-uses for ICE (it never contacts public STUN servers). The same-origin WS gateway
-deployment has no UDP path, so no STUN server is configured there and relay
-remains the fallback. When the web client is reached through a TLS reverse proxy
-without the same-origin WS gateway marker, the derived STUN port may not answer;
-ICE then has no server-reflexive candidates and the WSS relay remains the
-fallback.
+uses for ICE (it never contacts public STUN servers). In the same-origin WS
+gateway deployment, `STUN=Y` also configures `stun:<public-origin-host>:<HBBS
+UDP port>`; the public origin host must serve and forward the ID server UDP
+port (the standalone Compose file publishes `21116/udp`). With `STUN=N` or
+unset, gateway mode configures no STUN server, so ICE gathers no
+server-reflexive candidates and relay remains the fallback. When the web client
+is reached through a TLS reverse proxy without the same-origin WS gateway
+marker, the derived STUN port may not answer; ICE then has no server-reflexive
+candidates and the WSS relay remains the fallback. Only the browser's ICE uses
+this HBBS STUN endpoint in gateway mode; a native RustDesk host keeps its own
+ICE/STUN configuration.
 
 Acceptance evidence, the live-peer matrix and the rollout/rollback steps are
 in [WebRTC acceptance](WEBRTC-ACCEPTANCE.md).
+
+## Organization portal
+
+Organization administration is **disabled by default**
+(`app.organizations-enabled`; environment fallback
+`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=false`). The schema stays at version
+313; enabling the flag adds no migration. With the flag off, the organization
+routes are not registered, existing routes and single-tenant behavior are
+unchanged, and authenticated requests, including device-token routes observed
+by route class, record only throttled, bounded shadow counters (route class,
+scope kind, rows that would be filtered, routes without scope and unexpected
+divergences) using fixed route templates. Non-user device-token credentials are
+classified with scope kind `none`; `rows_would_filter` remains `0` because
+legacy data-plane reads are not scope-converted until stage 4. Shadow logs never
+include usernames, organization names, email, tokens, IPs, request bodies,
+query strings or raw URLs; the default single-tenant baseline has zero
+unexpected divergences.
+
+When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
+
+- **Global organization CRUD (global administrator only):**
+  `GET /api/admin/organization/list`, `POST /api/admin/organization/create`,
+  `GET /api/admin/organization/detail/{id}`, `POST /api/admin/organization/update`
+  and `POST /api/admin/organization/disable`. Names are trimmed and must be
+  1–128 characters; `seat_limit` must be non-negative. Creation provisions the
+  organization's default and share groups transactionally and starts empty.
+  Updates change name, `seat_limit` and/or status (`0` disabled, `1`
+  enabled/re-enabled). Disabling sets status `0` and revokes every non-global
+  member's sessions/tokens in the same audited transaction; re-enabling uses
+  update with status `1`. Every mutation writes a bounded server-observed audit
+  entry with no organization or request names and no credentials; like other
+  server-observed audit rows, it includes the acting account's operator name
+  snapshot.
+- **Disabled organizations:** member sessions/tokens are revoked, new sign-in
+  is rejected while disabled, and an existing or freshly issued token cannot
+  access authenticated surfaces until the organization is re-enabled. Old
+  tokens stay revoked after re-enable; users must sign in again. Global staff
+  accounts are never treated as organization members and are not revoked by an
+  organization disable.
+- **Organization portal reads:** `GET /api/admin/org/current`,
+  `/api/admin/org/license`, `/api/admin/org/users` and
+  `/api/admin/org/dashboard`. An `org_admin` addresses only the organization
+  stored on its own account; injected query/header/body/path values never
+  change that scope. Global administrators must select an existing enabled
+  organization through the validated `org_id` query parameter (missing,
+  invalid or disabled selections are denied; there is no all-organizations
+  mode). Global operators/auditors, `org_member` accounts and anonymous
+  requests are denied. `/org/license` shows state, expiry, complete known
+  granted and denied license features, quotas and only that organization's own
+  usage; artifact, hash, scope, license id, public-key configuration and other
+  organizations' usage are never exposed. `/org/users` excludes global staff
+  accounts. `/org/dashboard` counts only the organization's members, statuses,
+  groups, device groups and devices attributed by verified owner, else device
+  group, else server-level.
+- **Organization user administration:** `POST /api/admin/org/users/create`,
+  `/update`, `/status`, `/delete` and `/changePwd` run under the same
+  organization guard and admin rate limit and additionally require the
+  `multi_user` feature; the `/org/users` read is not gated. An `org_admin`
+  manages non-global members of its own organization, including other
+  `org_admin` accounts; a global administrator must supply the validated
+  `org_id` selection. Global staff accounts are excluded from lists and
+  unreachable with the same not-found response as missing/foreign targets.
+  Organization roles are limited to `org_admin` and `org_member`; hidden global
+  roles are rejected, injected `organization_id`/`org_id` values are ignored,
+  groups must belong to the organization, and self status/delete/organization
+  role changes are refused. At least one active `org_admin` per organization is
+  preserved under concurrent demotion, disable and deletion. These self- and
+  last-admin protections and the seat rules below apply to the organization
+  administration routes (`/api/admin/org/users/*`) and organization-mode
+  provisioning paths. The unchanged legacy global-administrator account routes
+  (`POST /api/admin/user/update`, `/status`, `/delete`) remain admin-only and
+  outside these organization invariants; a global administrator acting through
+  `/api/admin/org/users/*` is covered. For those organization routes and
+  provisioning paths, seats count only enabled self-service organization members
+  (`org_admin` and `org_member`); disabled accounts and global staff do not
+  occupy seats. A positive `seat_limit` is a hard per-organization ceiling
+  (`0` = no limit), while the global license `users` quota counts all user rows
+  and remains authoritative.
+  Disabling, default delete, permanent delete, password reset and organization
+  role changes revoke all target sessions/tokens in the same transaction;
+  default delete keeps the account and owned data as disabled, while
+  `permanent: true` refuses verified device assignments, rechecks under
+  locking, deletes the listed owned rows/tokens/MFA/third-party bindings and
+  clears non-verified peer owners while preserving `assignment_state`. Rejected
+  organization user mutations write no mutation, user or token changes and no
+  `organization_user_*` audit rows; a global administrator's validated `org_id`
+  selection is still recorded by the existing stage-2 `organization_select`
+  audit before the mutation guards run. Failed `organization_user_*` audit
+  writes roll back mutations and token revocations; audit contexts of those
+  actions contain only typed counts, transitions, modes and markers, never
+  usernames, email, passwords, tokens, IPs or payloads.
+  Seat and global quota violations return bounded `409 quota_exceeded`
+  envelopes without usage counts; context denial is `403`, missing/foreign/
+  target or validation errors are bounded `101` responses, and database
+  failures are generic `500`. With commercial enforcement active and an
+  effective license state of `expired` after grace, all five mutations are
+  rejected atomically before the feature check with a bounded `license_expired`
+  `402` response without revoking sessions; a non-expired feature denial
+  remains the bounded `feature_not_included` `402` response, `grace` remains
+  allowed, and the activation profile `off` ignores a stored expired license.
+- **Provisioning and registration while enabled:** public registration
+  (`POST /api/admin/user/register`) is closed with the existing
+  `RegisterClosed` response and creates no user. New LDAP and OAuth accounts
+  are provisioned into the lowest-id (default) organization as self-service
+  `org_member` accounts with its default group through the shared locked
+  provisioning helper, subject to license expiry, seats and the global user
+  quota; the default organization must exist and be enabled (if it is disabled,
+  or the organization or its default group is missing, provisioning fails
+  without falling back to another enabled organization). OAuth writes its
+  `UserThird` row in the same transaction, LDAP admin
+  group membership does not create a global or organization administrator, and
+  LDAP sync of an existing account refreshes directory profile fields only
+  while preserving its stored role, status and organization membership, so it
+  cannot lift a local block or bypass organization seat limits. Flag-off
+  registration, LDAP and OAuth keep legacy single-tenant behavior.
+- **Residual stage 4 scope:** data-plane isolation (native, peer/simple-data,
+  device-token/deployment, ACL, remaining default-group assignment paths and
+  audit/login-log scoping), OAuth existing-account/email matching across
+  organizations (intentionally unchanged in stage 3), the multi-organization
+  public-registration policy boundary, and stage 5 organization UI remain
+  separate. No batch user mutation or user detail endpoint is added in stage 3;
+  the existing mixed-organization batch helper test and per-endpoint IDOR tests
+  cover this boundary.
 
 ## WebSocket gateway
 
@@ -265,8 +395,9 @@ To migrate from direct endpoints to the gateway, configure the proxy first, sele
 
 - `.env` and Compose files, including original JWT and encryption keys.
 - `data/server`, `data/api` (including ACME certificates), `data/uploads`.
-- Actual Compose project's `rdgen-data` named volume.
+- The Compose project's local artifact root (`rdgen-data` named volume or the volume mounted at the configured `RUSTDESK_API_STORAGE_LOCAL_ROOT`).
 - Any external database.
+- When artifact storage uses an S3-compatible bucket, back up that bucket and its client update payloads separately. The server backup archive and the local artifact root do not include S3 contents; the local scratch root is excluded explicitly. See [Artifact storage](#artifact-storage).
 
 The default API SQLite database `data/api/rustdeskapi.db` uses WAL mode, so
 `data/api/rustdeskapi.db-wal` and `data/api/rustdeskapi.db-shm` are part of
@@ -303,9 +434,111 @@ Use the same Compose file selection for every command. Check health, admin acces
 
 **Rollback:** pin the previous image version or digest. If the upgrade migrated the database, stop the new deployment and restore matching pre-upgrade data, config and named-volume backups before starting the previous image. Do not assume older binaries can read a newer schema.
 
+### Explicit host upgrade
+
+For a standard Compose deployment (the shipped `compose.yaml` or `compose.standalone.yaml` and service `rustdesk`), `install.sh --upgrade` is the explicit host upgrade flow. Nothing runs automatically: there is no background check, no scheduled update and no telemetry. The installer reuses its existing deployment discovery for the Compose project, directory and ordered files.
+
+```sh
+# Read the plan (dry run; default without --apply). Nothing is written or restarted.
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | \
+  sudo sh -s -- --upgrade --version v1.2.3
+
+# Apply explicitly after reviewing the plan, release notes and advisories.
+curl -fsSL https://raw.githubusercontent.com/bashrusakh/DeskForge/main/install.sh | \
+  sudo sh -s -- --upgrade --version v1.2.3 --apply
+```
+
+`--version vMAJOR.MINOR.PATCH` selects the target release tag (a canonical stable tag); omit it to resolve the newest stable release through the published `latest` metadata URL, then pin every subsequent request to the resolved tag. `--dry-run` is accepted as an explicit alias for the default read-only plan. The plan and apply are non-interactive.
+
+**The plan is read-only.** It never writes a deployment file, pulls an image or starts/stops a container. Its only network reads are the tag-pinned release metadata, `.env.example` and Compose template from GitHub, plus the previous release's metadata when the running version is known so an unmodified older Compose template can be recognised. It prints:
+
+- the target tag, version, commit, repository, image tag and digest, release notes link and advisories;
+- current deployment project, directory, ordered Compose files, current image/digest and version if determinable (otherwise unknown);
+- the Compose decision and unified diff (see below);
+- target `.env.example` keys absent from the local `.env` (presence uses the installer's existing counting rules, including commented/exported keys and Compose's colon form — values are never printed);
+- target `database.schema_version` and irreversible migrations, with the warning that migrations run automatically at API startup. The live database schema is not read and is reported as unknown;
+- the required pre-upgrade backup and its destination, the apply steps, and the rollback steps that will be printed.
+
+**Compose decision matrix.** The managed file is the deployment's standard Compose file; additional files such as operator overrides are left untouched.
+
+| Local managed file | Plan decision | `--apply` |
+| --- | --- | --- |
+| Matches the target tag template exactly | No change | No write |
+| Matches the previous release's template | Safe to update; shows old → target diff | Replaces it with the target template after backup and a last-moment unchanged check |
+| Customized or unknown | Shows unified diff against the target template; never overwrites | Keeps it unchanged only when the target template is proven identical to the previous release template and the image reference is compatible; otherwise refuses before any change and asks you to merge manually |
+
+A symlinked, hard-linked, missing or ambiguous managed Compose file, or a non-standard custom Compose file, is treated as customized/unknown and never overwritten; apply stops before changes for those cases. The target template may add mounts, ports or trust changes only through this explicit reviewed replacement; customized files are never changed silently.
+
+**Environment additions.** Keys present in the target tag `.env.example` but absent from local `.env` are listed in the plan. Apply appends them as inactive `#` comments only, with the same private `.env.bak.*` backup and unchanged active values as the installer. Values, secrets and feature toggles are never activated. A hard-linked `.env` is not modified (the plan and apply report it as skipped); a symlinked `.env` is refused before planning.
+
+**Backup is required before changes.** Apply runs the deployed image's `apimain backup --out -` through the existing server backup service, before stopping, recreating or pulling anything. The backup service produces the complete archive; the host checks that the command succeeded, the captured file is non-empty and it starts with a ZIP local-file header, failing closed otherwise. The archive is written to:
+
+```text
+<install dir>/data/backups/upgrade-<target-tag>-<UTC timestamp>/server-backup.zip   (mode 0600)
+```
+
+alongside private mode-0600 copies of `.env` and the Compose files in `files/` and `rollback.txt` metadata. `--skip-backup` is the explicit override; it skips only the archive and is reported in the warning, the final report and the rollback instructions. If the backup command, archive or copy cannot be produced, apply fails closed before any other change. A release older than the local `apimain backup` command cannot produce the archive and therefore fails closed; create a backup with the existing procedure first and use `--skip-backup` explicitly if you choose to proceed without the automatic archive. The archive covers the same data as the admin export: the environment, configuration, database snapshots/logical dumps, server keys, local data volumes including the configured local artifact root and deployment files when `/deployment` is mounted. S3 artifact storage is not included and must be backed up separately; the S3 local scratch root is excluded explicitly.
+
+**Image, verification and rollback.** Apply validates `.env` prerequisites and Compose configuration before any change, then pulls the exact target `repository@sha256:<digest>` (or exact tag when a digest is absent), verifies the pulled image and tags it to the image reference the deployment's Compose file uses (`:latest` and `:stable` are floating; a matching target tag is accepted). A local Compose image pinned to a different tag, digest or repository refuses before changes. The existing Compose project identity and recorded file set are preserved. After `compose up --no-build -d`, apply polls container health and the served `/api/version`; when available it also verifies the public commit/stable marker from `/api/admin/config/admin`. It bounds the wait (180 s), fails with diagnostics instead of rolling back automatically, and reports the target schema expectation honestly (verify the live schema with `apimain config-doctor` or the Admin UI).
+
+Apply prints concrete manual rollback instructions: the previous image reference/ID/digest, the backup archive path and restore commands, the `.env`/Compose copies, and the target schema. If a schema migration ran, restore the pre-upgrade backup before starting the previous image; re-pinning the previous tag alone is not sufficient because older binaries may not read the newer schema.
+
+**Limits.** Standard Compose deployments only (service `rustdesk`); custom Compose files are never rewritten. Verification assumes the standard published ports for the service: `21114` for HTTP mode and `443` for built-in HTTPS, discovered with `docker compose port`; a custom service name or unpublished/renamed port makes verification fail closed with diagnostics. A host SHA-256 utility (`sha256sum`, `shasum` or `openssl`) is required to verify tag-pinned templates against the release manifest; if none is available the command fails closed. External databases are included in the backup archive as logical dumps using the clients in the image, and the target must keep its connection settings. S3 buckets and client update payloads stored there need separate backup; the configured local artifact root is included when it is mounted in the container. No automatic rollback is performed. A customized Compose file that lacks an upstream template change can be kept unchanged, but its image reference must still be compatible.
+
+### Upgrade discovery
+
+DeskForge can tell an operator what a newer release would change **without touching the deployment**. Discovery is read-only: it never rewrites a file, never changes the configuration and never sends telemetry. There is no automatic update, no background request and no call home.
+
+#### The doctor report
+
+`GET /api/admin/config/doctor` (administrator only) returns the report of the running deployment. The same report is available locally, without a database and without the console:
+
+```sh
+apimain config-doctor            # human-readable report
+apimain config-doctor --json     # machine-readable report
+```
+
+The same report and explicit update check are available in the Admin UI at **Server > Upgrade** (`/admin/server/upgrade`). The page never checks for updates on load; it shows the build and schema identity, environment presence (never values) and the findings. The server-generated report text is English only: localizing diagnostics is an accepted limitation, and the Admin UI adds its own presentation.
+
+The report covers:
+
+- **Build identity** - the version, commit and channel marker of the running image, and the schema version this build expects next to the version the database records.
+- **Environment presence** - whether each tracked operator setting is set. Only presence is reported: a value is never returned, and no secret value appears in the response, the logs or the command output.
+- **Disabled optional features** - the backup export, the artifact storage mode (local storage including a custom root is covered by the server backup archive; S3 is external and reported as excluded), the commercial licensing state, the native metrics and STUN endpoints, the browser client, the WebSocket gateway and the administrator two-factor policy. A finding carries a `hint` naming the environment setting to change only when an operator action exists; a purely informational finding may have none. A finding that describes one effective setting names where that value came from (`deployment`, `env`, `override` or `default`), so a saved product override is never reported as a deployment value.
+- **Deployment checks** - the read-only deployment mount (without it the backup archive contains neither `.env` nor the Compose files), listener ports (an invalid port setting, or a metrics port that reuses the API HTTP port, HBBS or HBBR with their derived NAT-test and WebSocket ports, or the internal policy port `21120` by default), and the schema state (pending, ahead of this build, or unknown).
+
+`apimain config-doctor` exits 0 when the report was produced without an error-level finding and 1 when it contains one or the configuration could not be read. With `--check-update` it exits 0 when the check result was printed and 1 when the check could not run. A warning never fails the command.
+
+#### The release manifest
+
+Every stable `vMAJOR.MINOR.PATCH` tag publishes a release manifest as an asset of that tag's GitHub Release. The tag-pinned copy is the authoritative record of that release:
+
+```text
+https://github.com/bashrusakh/DeskForge/releases/download/vMAJOR.MINOR.PATCH/release-manifest.json
+```
+
+The manifest is generated from the repository itself, so it cannot claim a version, an environment setting or a Compose baseline the tree does not have. It carries the release identity, the published image digest, the expected schema version with the migrations that cannot be undone, the operator environment surface (names, descriptions, scope and sensitivity, never a secret value), the SHA-256 of `compose.yaml` and `compose.standalone.yaml`, and the release notes link. The schema version and the irreversible migrations come from the migration owner in `api/cmd/apimain.go`; schema `309` is irreversible because it drops the legacy `users.is_admin` column after copying the data into `users.role`.
+
+The same release also publishes a shell-readable companion asset, `release-manifest.meta`, generated from the same manifest object. It is a strictly validated `key=value` format (`format=deskforge-release-metadata`, version 1) carrying the identity, image, schema/irreversible-migration, Compose baseline and advisory fields the host installer needs without requiring `jq` or a JSON reader on the host. A reader refuses an unknown format/version; the companion carries no environment values or secrets.
+
+```text
+https://github.com/bashrusakh/DeskForge/releases/download/vMAJOR.MINOR.PATCH/release-manifest.meta
+```
+
+#### Checking for a newer release
+
+`POST /api/admin/config/update_check` (administrator only) is the **explicit** update check. It reads the newest stable manifest from a fixed location and compares it with the running version and commit, then answers whether a newer release exists, its release notes link and the published advisories.
+
+The check runs only when an administrator asks for it. No startup path, no page load and no background task performs it, and the request follows no operator-supplied URL, so it cannot be turned into a request against an internal service. An unreachable or unreadable manifest is reported as an unavailable check with a message; the server stays on the running release.
+
+`apimain config-doctor --check-update` runs the same check from the host; it prints only the release check instead of the report.
+
+> [!IMPORTANT]
+> Discovery reports; it never acts. It does not pull an image, rewrite `.env` or the Compose files, change the schema or restart a service. The separate explicit host upgrade command under [Explicit host upgrade](#explicit-host-upgrade) performs a planned, backed-up upgrade only when you pass `--apply`; otherwise use the manual steps above after reading the release notes and making a backup.
+
 ### Server backup and restore
 
-The admin backup export is the consistent, complete alternative to copying the directories above: one archive with the environment, configuration, databases, keys and data volumes.
+The admin backup export is the consistent, complete alternative to copying the directories above: one archive with the environment, configuration, databases, keys, local data volumes and the configured local artifact root (`storage.local.root` / `RUSTDESK_API_STORAGE_LOCAL_ROOT`, default `/rdgen-data`). S3 artifact storage is external: the bucket contents and client update payloads are **not** included, and the local S3 scratch root is excluded explicitly in the manifest and `RESTORE.md`. Back up S3 bucket contents and client update payloads separately (see [Artifact storage](#artifact-storage)).
 
 #### Enable and download the export
 
@@ -313,9 +546,17 @@ The admin backup export is the consistent, complete alternative to copying the d
 RUSTDESK_API_BACKUP_ENABLED=true
 ```
 
-The export is disabled by default. An administrator then downloads it from `GET /api/admin/backup` (plain ZIP) or `POST /api/admin/backup` with an optional password (age-encrypted, file suffix `.zip.age`). Both routes are admin-only and require a recent full login (not a 2FA challenge step). An attempt that passes those guards is audited, including one that fails or is aborted; a disabled export, a rejected password, a stale login or a rate-limited request is answered without reaching the export and writes no audit row.
+The export is disabled by default. An administrator can download it from the Admin UI **Server > Backup** page, or from `GET /api/admin/backup` (plain ZIP) or `POST /api/admin/backup` with an optional password (age-encrypted, file suffix `.zip.age`). Both routes are admin-only and require a recent full login (not a 2FA challenge step). An attempt that passes those guards is audited, including one that fails or is aborted; a disabled export, a rejected password, a stale login or a rate-limited request is answered without reaching the export and writes no audit row.
 
 The optional password must be valid UTF-8, at least 12 characters (Unicode code points) and at most 1024 bytes, and encrypts the whole archive with age scrypt; an empty password returns a plain ZIP. The password is never stored in the archive, logged or echoed, and cannot be recovered: keep it separately from the archive.
+
+An operator with host/container access can produce the same complete archive locally without an administrator session or enabling the HTTP export:
+
+```sh
+apimain backup --out PATH [--password-file PATH|--password-stdin]
+```
+
+`--out -` streams the archive to standard output (for example when captured by the host installer); diagnostics go to standard error. A file output is created with mode `0600`, refuses an existing path and is published only after the complete archive is written. The password is accepted only from the two sources shown, never as an argument, and is never printed. The command reuses the same backup service, validation and coverage limits as the admin export, including the external-database dump clients and the S3 external-storage exclusion.
 
 The archive contains **all** server secrets:
 
@@ -323,9 +564,9 @@ The archive contains **all** server secrets:
 - the API configuration file and the API database: a consistent SQLite snapshot, or a logical dump for MySQL/PostgreSQL,
 - the native hbbs/hbbr database (always SQLite),
 - the server key pair, **including the private key** (`keys/id_ed25519`),
-- `files/data`, `files/app-data`, `files/uploads` and `files/rdgen-data`,
+- `files/data`, `files/app-data`, `files/uploads` and `files/rdgen-data` (the local artifact root `storage.local.root` / `RUSTDESK_API_STORAGE_LOCAL_ROOT`, default `/rdgen-data`; `files/rdgen-data` is the historical archive prefix and restores to the configured local root. With S3 storage the bucket contents and local scratch root are excluded, and `manifest.json` records `artifact_storage: "s3"` plus an `external_storage` exclusion),
 - `.env` and the Compose files from `/deployment`, when the deployment directory is mounted,
-- `manifest.json` with entry sizes, SHA-256 digests and exclusions.
+- `manifest.json` with entry sizes, SHA-256 digests, the effective `artifact_storage` type, `artifact_root` and exclusions.
 
 Logs, runtime caches and live database sidecars (`-journal`, `-wal`, `-shm`) are not archived; the manifest lists them as exclusions. Without the `/deployment` mount, Compose files and `.env` are not included either.
 
@@ -336,11 +577,11 @@ The `/deployment` mount is what puts `.env` and the Compose files into the archi
 
 #### Restore
 
-A restore replaces the key pair and databases (and stages the configuration), so stop the services first. The command validates the whole archive (entry names, sizes, SHA-256 digests and the trailing manifest) before writing anything, and the resolved destinations are checked against the mounted roots (`/data`, `/app/data`, `/app/resources/public/upload`, `/rdgen-data`) before the first write. Existing files are copied to `data/api/restore/safety-<stamp>/` first; deployment files and `config/config.yaml` are staged there too because `/deployment` is read-only and the running configuration path is baked into the image. Symlinked path components are checked per entry during the write phase and refused; a restore is not transactional, so a refusal part-way can leave some files already restored, with the safety directory holding the originals.
+A restore replaces the key pair and databases (and stages the configuration), so stop the services first. The command validates the whole archive (entry names, sizes, SHA-256 digests and the trailing manifest) before writing anything. The non-artifact destinations are checked against the mounted roots (`/data`, `/app/data`, `/app/resources/public/upload`, `/rdgen-data`) before the first write. The local artifact root restores to the operator-configured root (`storage.local.root` / `RUSTDESK_API_STORAGE_LOCAL_ROOT`, default `/rdgen-data`): it is normalized to a clean absolute path, validated as non-root with no parent references, symlink or non-directory components, and rejected if it overlaps any other restore destination. Its value may come only from the current environment or current configuration file, never from the archived deployment `.env`. When the archive contains `files/rdgen-data/...` artifact entries and its archived `.env` declares a different root than the operator-trusted effective root, the restore fails before any write and shows the archived root with the explicit `RUSTDESK_API_STORAGE_LOCAL_ROOT=<path>` or `storage.local.root` instruction. On a fresh host the operator therefore mounts the custom root at the same path and supplies it explicitly (for example with `docker compose run -e RUSTDESK_API_STORAGE_LOCAL_ROOT=/custom/artifacts ... restore`). The archive already contains the server private key and every secret, so the operator runs restore on the chosen deployment host; these path checks keep an archived path from redirecting writes outside its owning root. An S3 bucket is not restored from the archive; old archives created before local-root coverage remain restorable, and the manifest's artifact storage fields are optional. Existing files are copied to `data/api/restore/safety-<stamp>/` first; deployment files and `config/config.yaml` are staged there too because `/deployment` is read-only and the running configuration path is baked into the image. Symlinked path components are checked per entry during the write phase and refused; a restore is not transactional, so a refusal part-way can leave some files already restored, with the safety directory holding the originals.
 
 A restore **overlays**: it writes the archived files and merges them into the destinations, but it never deletes files that are absent from the archive. Empty directories and file ownership are not restored either (files get the archived permission bits, stripped of setuid/setgid). To return to a clean state, restore into empty volumes or clean them first.
 
-The restore reads the archived `deployment/.env` to resolve destinations: the current environment wins, and the archived file only fills variables it does not set. This is what makes a full loss work: the keys and databases are written where the restarted server will look after you install the staged `.env`.
+The restore reads the archived `deployment/.env` to resolve destinations such as the key and database paths: the current environment wins, and the archived file only fills variables it does not set. This is what makes a full loss work: the keys and databases are written where the restarted server will look after you install the staged `.env`. The archived `.env` is untrusted for write destinations and never supplies the local artifact root; pass `RUSTDESK_API_STORAGE_LOCAL_ROOT` or configure `storage.local.root` explicitly. A custom local artifact root must be mounted persistently at the same path in both the backup and restore containers; the restore cannot recreate a host mount.
 
 ```sh
 apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] [--force] [--work-dir DIR]
@@ -392,6 +633,8 @@ unset BACKUP_PASSWORD
    ```
 
    For a plain ZIP you may instead extract the original deployment files first: `unzip -d recovered <archive> 'deployment/*'` and copy them into the directory.
+
+   If the archive uses a custom local artifact root (`RUSTDESK_API_STORAGE_LOCAL_ROOT` / `storage.local.root`), mount the same persistent volume at that path before restoring and pass it explicitly to the restore command (for example `-e RUSTDESK_API_STORAGE_LOCAL_ROOT=/custom/artifacts` on `docker compose run`, or in the current configuration file). The archived `deployment/.env` does not choose the artifact destination root; if it declares a different root than the operator-supplied effective root, the restore fails before writing and names the archived root.
 2. Put the archive and password file in the directory, then run the dry run and the restore as above.
 3. Copy the staged deployment files over the placeholders, and install the staged configuration if this deployment uses a file configuration. The restore prints the exact commands, for example:
 
@@ -418,11 +661,11 @@ After a restore, verify:
 
 **Rollback:** keep the archive and the safety directory until verification passes. To return to the pre-restore state, stop the services, copy the files from `data/api/restore/safety-<stamp>/` back to their original paths (the directory mirrors the archive layout) and start again. A restore is not transactional: a failure can leave a mix of restored and preserved files, which is what the safety copies and `restore.log` are for.
 
-**Version compatibility:** the archive's database engine must always match the configuration; this is never forced. By default the app version and commit must also exactly match the running binary. `--force` accepts a different version/commit after you check schema compatibility (for example, restoring an older archive on a newer image). An archive from a newer release may not be readable by an older binary. For a full loss, the archived `deployment/.env` supplies the engine and paths that the placeholder `.env` does not set.
+**Version compatibility:** the archive's database engine must always match the configuration; this is never forced. By default the app version and commit must also exactly match the running binary. `--force` accepts a different version/commit after you check schema compatibility (for example, restoring an older archive on a newer image). An archive from a newer release may not be readable by an older binary. For a full loss, the archived `deployment/.env` supplies the engine and paths that the placeholder `.env` does not set; the local artifact root is supplied explicitly by the operator, not from the archived `.env`. Archives created before local artifact-root coverage have no artifact storage manifest fields and remain restorable.
 
 **External databases:** the archive holds a logical dump (`database/api.mysql.sql` or `database/api.postgresql.dump`), not a database file. The target database must already exist; the image includes the `mysqldump`/`mysql` and `pg_dump`/`psql` clients. Connection settings come from `RUSTDESK_API_MYSQL_*` / `RUSTDESK_API_POSTGRESQL_*` (see [Environment notes](#environment-notes)); during a full loss the archived `.env` fills any setting the current environment does not provide, and an explicit current setting always wins. Restoring over an existing target is defined: MySQL dumps drop and recreate their tables, and the PostgreSQL plain-SQL dump does the same while `psql --single-transaction` with `ON_ERROR_STOP` makes it atomic, so a failure leaves the target unchanged (unrelated objects are untouched; the database itself must exist). The MySQL dump omits tablespace definitions (`--no-tablespaces`, which also avoids the PROCESS-privilege warning): tables are recreated in the target's default tablespace, so a schema that relies on general tablespaces needs those created manually. A PostgreSQL statement that only a newer client emits and an older supported server rejects (`SET transaction_timeout`, a PostgreSQL 17 GUC) is filtered from the restore stream; every other error still aborts. The pre-restore safety dump is best effort: when the database is unreachable the restore continues and records the failure in `restore.log`.
 
-The restore rejects a truncated archive, a modified entry (checksum mismatch), an unsafe entry name (absolute path, `..` or backslash), an entry outside the known component set, a non-canonical deployment file name, and a missing or wrong password with a specific error and a non-zero exit status.
+The restore rejects a truncated archive, a modified entry (checksum mismatch), an unsafe entry name (absolute path, `..` or backslash), an entry outside the known component set, an invalid local artifact root (a relative path, `/`, parent traversal, a symlink or non-directory component, or overlap with another restore destination), a conflicting archived artifact root, a non-canonical deployment file name, and a missing or wrong password with a specific error and a non-zero exit status.
 
 ## Image channels
 
@@ -435,7 +678,7 @@ Registry: `ghcr.io/bashrusakh/deskforge`
 | `beta` | Tested development build, opt-in and unstable |
 | `sha-<full commit SHA>` | Tested build identified by source commit |
 
-Choose a version tag to pin a release or a digest for exact artifact identity. The installer downloads templates from main; review compatibility with your chosen image.
+Choose a version tag to pin a release or a digest for exact artifact identity. The installer downloads fresh templates from main; the explicit host upgrade reads tag-pinned release assets instead. Review compatibility with your chosen image.
 
 <details>
 <summary>Build identity and publication contract</summary>
@@ -624,7 +867,7 @@ route group. The policy lives in one table
 | `address_book` | `/api/admin/address_book_collection/*`, `/api/admin/address_book_collection_rule/*`, `/api/admin/my/address_book_collection/*`, `/api/admin/my/address_book_collection_rule/*` |
 | `device_groups` | `/api/admin/group/*`, `/api/admin/device_group/*` |
 | `api_tokens` | `/api/admin/user_token/*` |
-| `multi_user` | `/api/admin/user/*` (directory read for privileged roles; account mutations admin-only) |
+| `multi_user` | `/api/admin/user/*` (directory read for privileged roles; global account mutations admin-only) and `/api/admin/org/users/*` mutations (`create`, `update`, `status`, `delete`, `changePwd`); `GET /api/admin/org/users` is not gated |
 
 With the profile off every guard is a no-op and every route behaves exactly as
 before. Never gated: local login, LDAP authentication, and the OIDC login
@@ -674,21 +917,25 @@ truncation: batches are rejected as a whole.
 | Quota | Counts |
 | --- | --- |
 | `users` | Account rows, on new account creation (register, admin create, SSO/LDAP provisioning) |
-| `managed_devices` | Centrally managed devices: peer rows assigned to an account or a device group |
+| `managed_devices` | Centrally managed devices: peer rows assigned to an account or a device group whose registration is not confirmed gone |
 | `address_book_entries` | Address-book entry rows, on create and bulk sync |
-| `assignments` | Devices assigned to an account |
+| `assignments` | Devices assigned to an account whose registration is not confirmed gone |
 | `relay_channels` | Not an API row count: carried to HBBR as the Pro concurrent relay pair cap (see [Commercial relay context](#commercial-relay-context)) |
 
 Anonymous HBBS registrations are not managed licensed devices: they never
 appear in the API device table and never count. The managed-device count is a
 single documented seam (`service.ManagedDeviceCount`) over peer rows with an
 account owner or a device group; the Device Management assignment state stays
-the permission model and does not change what the quota counts. Login and
-device registration never fail on a quota. An explicit assignment that would
-exceed a quota is rejected with an entitlement error (`managed_devices` or
-`assignments`) and writes nothing. Session duration and P2P are never
-commercially limited. Audit retention stays a separate setting (90 days by
-default; 0 keeps history forever).
+the permission model and does not change what the quota counts. Peer rows whose
+registration is confirmed gone (`registration_gone`) keep their metadata and
+history but do not count toward `managed_devices` or `assignments`; a restored
+same-GUID registration counts again. Sync-detected absence keeps the stored
+owner for such a restore, while an admin-confirmed delete clears the owner,
+group and assignment. Login and device registration never fail on a quota. An
+explicit assignment that would exceed a quota is rejected with an entitlement
+error (`managed_devices` or `assignments`) and writes nothing. Session duration
+and P2P are never commercially limited. Audit retention stays a separate
+setting (90 days by default; 0 keeps history forever).
 
 ### Free tier
 
@@ -754,7 +1001,7 @@ The Docker healthcheck probes API and native listening TCP ports inside the cont
 
 The API uses slog text with microseconds, UTC offset, level, `component=api` and structured attributes; caller location is optional. Native logs keep their own format with corresponding timestamp precision; 2FA warnings are single-line records.
 
-`RUSTDESK_API_LOGGER_PATH` selects file logging (without a configured path, stdout only). `RUSTDESK_API_LOGGER_LEVEL` defaults to info; accepts trace, debug, info, warn/warning, error (fatal/panic map to error), case-insensitively. Unknown values warn and fall back to debug. Recreate to apply environment changes. Local maintenance subcommands log only to stdout to avoid concurrent rotation.
+`RUSTDESK_API_LOGGER_PATH` selects file logging (without a configured path, stdout only); the bundled Compose files set it to `/app/data/log/api.log` when unset or empty. `RUSTDESK_API_LOGGER_LEVEL` accepts trace, debug, info, warn/warning, error (fatal/panic map to error), case-insensitively; the shipped `api/conf/config.yaml` sets `info`. An empty or unknown programmatic value warns and falls back to debug. `RUSTDESK_API_LOGGER_REPORT_CALLER` adds caller location. Recreate to apply environment changes. Local maintenance subcommands log only to stdout to avoid concurrent rotation.
 
 </details>
 
@@ -1105,11 +1352,13 @@ The full reference is [`.env.example`](../.env.example). Use the admin panel for
 | Setting | Purpose / caveat |
 | --- | --- |
 | `RELAY` | Comma-separated reachable relays; nonempty value becomes the bundled HBBS CLI argument. |
-| `RENDEZVOUS_SERVERS`, `SOFTWARE_URL` | Portable aliases; explicit CLI/INI and hyphenated names win. |
+| `RELAY_SERVERS`, `RENDEZVOUS_SERVERS`, `SOFTWARE_URL` | Portable aliases; explicit CLI/INI and hyphenated names win. |
 | `RUSTDESK_API_RUSTDESK_KEY_FILE` | Validated native public-key file (default `/data/id_ed25519.pub`); older `RUSTDESK_API_KEY_FILE` was not read. |
-| `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder workflow payload key. |
-| `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
-| `RUSTDESK_API_BACKUP_ENABLED` | Enables the admin-only backup export (`/api/admin/backup`); off by default. The archive contains every secret and the server private key; see [Server backup and restore](#server-backup-and-restore). |
+| `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder's GitHub Actions secret `WORKFLOW_PAYLOAD_KEY`. |
+| `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
+| `RUSTDESK_API_BACKUP_ENABLED` | Enables the admin-only backup export (`/api/admin/backup`); off by default. The archive contains every secret and the server private key and includes the configured local artifact root (default `/rdgen-data`); S3 artifact storage is excluded explicitly and backed up separately; see [Server backup and restore](#server-backup-and-restore). |
+| `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED` | Enables organization administration and the organization portal (`app.organizations-enabled`); off by default. Off keeps existing routes and behavior unchanged and logs only aggregate shadow classifications; on exposes global administrator organization CRUD, `org_admin` own-organization reads, and organization user create/update/status/delete/password management with seat and license expiry enforcement. See [Organization portal](#organization-portal). |
+| `RUSTDESK_API_GORM_TYPE`, `RUSTDESK_API_GORM_MAX_IDLE_CONNS`, `RUSTDESK_API_GORM_MAX_OPEN_CONNS`, `RUSTDESK_API_GORM_CONN_MAX_LIFETIME`, `RUSTDESK_API_GORM_CONN_MAX_IDLE_TIME`, `RUSTDESK_API_GORM_CONNECT_TIMEOUT`; `RUSTDESK_API_MYSQL_*`; `RUSTDESK_API_POSTGRESQL_*` | Database engine, pool bounds and connection fields (including `RUSTDESK_API_MYSQL_TLS` and `RUSTDESK_API_POSTGRESQL_TIME_ZONE`). Defaults and field meanings are in [`.env.example`](../.env.example) and [Database support](DATABASE-SUPPORT.md#configuration-keys). |
 
 Bundled native launchers require the server key (`-k _`); raw `KEY` and `ENCRYPTED_ONLY` do not control them. Configure OAuth/OIDC in the admin panel, not historical `RUSTDESK_API_OAUTH_*` variables. Remove ignored legacy `oss`, `cache`, `redis`, and `rustdesk.personal` YAML sections or `RUSTDESK_API_RUSTDESK_PERSONAL`; uploads and existing address books, entries and tags are retained.
 
@@ -1291,6 +1540,8 @@ WS clients omitting key exchange (the browser client uses TLS), NAT-test and UDP
 
 `STUN=Y` enables RFC 8489 Binding on the existing HBBS UDP port (21116 by default); no additional port is needed. Point clients/ICE agents at that host and port.
 
+In same-origin WS gateway deployments, `STUN=Y` also enables the web client's `stun:<public-origin-host>:<HBBS UDP port>` ICE server. The port follows the API's `admin.id-server-port` (set it equal to `HBBS_PORT` when changing the ID port), and the public origin host must forward that UDP port to HBBS; the standalone Compose file publishes `21116/udp`. UDP reachability is required for server-reflexive candidates. With `STUN=N` or unset, gateway mode configures no STUN server and the WSS relay remains the fallback. Only the browser's ICE uses this HBBS STUN endpoint; native hosts apply their own ICE/STUN configuration.
+
 `N`, unset or empty means off. Y/N values are trimmed, case-insensitive; invalid values abort startup. Explicit `--stun`/INI wins over environment. The effective value is logged.
 
 <details>
@@ -1393,15 +1644,18 @@ Set either or both free ports (1..65535); unset/empty disables the respective ex
 
 | Variable | Example |
 | --- | --- |
-| `HBBS_METRICS_PORT` | 21120 |
-| `HBBR_METRICS_PORT` | 21121 |
+| `HBBS_METRICS_PORT` | 21130 |
+| `HBBR_METRICS_PORT` | 21131 |
+
+> [!WARNING]
+> Use free ports. Do not reuse a listener port: the API address port, HBBS and HBBR with the NAT-test and WebSocket ports they derive, or the internal HBBS-to-API policy port (`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default 21120).
 
 The bundled Compose files do not publish metrics ports. Add mappings to the service for exporters that must be reached outside the container, e.g. append these mappings alongside existing ports for local host monitoring:
 
 ```yaml
 ports:
-  - 127.0.0.1:21120:21120
-  - 127.0.0.1:21121:21121
+  - 127.0.0.1:21130:21130
+  - 127.0.0.1:21131:21131
 ```
 
 Keep these unauthenticated endpoints private or restrict access at the firewall/proxy.

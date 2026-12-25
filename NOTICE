@@ -12,15 +12,11 @@ This product includes software developed by:
   https://github.com/lejianwen/rustdesk-api
 
 * lejianwen/rustdesk-api-web (MIT)
-  Copyright (c) 2024-present Lejianwen and contributors
-  Base: vue-manage-system (MIT) © 2016-2021 vue-manage-system
+  Copyright (c) 2016-2021 vue-manage-system
   https://github.com/lejianwen/rustdesk-api-web
 
-* bryangerlach/rdgen (GPL-3.0)
-  https://github.com/bryangerlach/rdgen
-  Used as reference: build workflow patches (not as a running service).
-
 * swagger-api/swagger-ui (Apache-2.0)
+  Copyright 2020-2021 SmartBear Software Inc.
   https://github.com/swagger-api/swagger-ui
   Official distribution LICENSE, NOTICE and bundled dependency notices are
   retained in the packaged Swagger UI resources.
@@ -29,9 +25,8 @@ The covered DeskForge work is identified as AGPL-3.0 because `server/` is AGPL-3
 This does not relicense separate or independent components; their applicable licenses
 and notices remain in force. The current license inventory is incomplete, with no
 signatures or attestations recorded and no full sovereignty claim.
-Per-component LICENSE files are retained in their respective subdirectories.
-The Git-sourced default_net 0.1.0 at commit 78f8f70cd85151a3a2c4a3230d80d5272703c02e
-has unresolved license provenance: the pinned tree has no license file and its
-manifest declares no license. See docs/FORKS-AND-PINS.md and issue #513.
+Where present, per-component LICENSE files are retained in their respective
+subdirectories. The former Git-sourced default_net dependency was removed in #513.
+See docs/FORKS-AND-PINS.md.
 
 This is a modified version. Original RustDesk: https://github.com/rustdesk/rustdesk

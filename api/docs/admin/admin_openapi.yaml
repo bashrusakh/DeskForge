@@ -486,6 +486,92 @@ components:
         - client_id
         - oauth_type
       type: object
+    admin.OrgUserCreateForm:
+      properties:
+        email:
+          type: string
+        group_id:
+          type: integer
+        nickname:
+          type: string
+        org_role:
+          type: string
+        password:
+          type: string
+        remark:
+          type: string
+        role:
+          type: string
+        status:
+          type: integer
+        username:
+          type: string
+      type: object
+    admin.OrgUserDeleteForm:
+      properties:
+        id:
+          type: integer
+        permanent:
+          type: boolean
+      type: object
+    admin.OrgUserPasswordForm:
+      properties:
+        id:
+          type: integer
+        password:
+          type: string
+      type: object
+    admin.OrgUserStatusForm:
+      properties:
+        id:
+          type: integer
+        status:
+          type: integer
+      type: object
+    admin.OrgUserUpdateForm:
+      properties:
+        email:
+          type: string
+        group_id:
+          type: integer
+        id:
+          type: integer
+        nickname:
+          type: string
+        org_role:
+          type: string
+        remark:
+          type: string
+        role:
+          type: string
+        status:
+          type: integer
+        username:
+          type: string
+      type: object
+    admin.OrganizationCreateForm:
+      properties:
+        name:
+          type: string
+        seat_limit:
+          type: integer
+      type: object
+    admin.OrganizationDisableForm:
+      properties:
+        id:
+          type: integer
+      type: object
+    admin.OrganizationUpdateForm:
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        seat_limit:
+          type: integer
+        status:
+          type: integer
+      type: object
     admin.PeerAssignForm:
       properties:
         group_id:
@@ -985,6 +1071,8 @@ components:
         created_at:
           format: date-time
           type: string
+        deleted:
+          type: boolean
         forceAlwaysRelay:
           type: boolean
         hostname:
@@ -1065,6 +1153,8 @@ components:
         nonce:
           description: Nonce is the client idempotency value, empty when the client sent none.
           type: string
+        organization_id:
+          type: integer
         peer_id:
           type: string
         session_id:
@@ -1132,6 +1222,8 @@ components:
         nonce:
           description: Nonce is the client idempotency value, empty when the client sent none.
           type: string
+        organization_id:
+          type: integer
         peer_id:
           type: string
         session_id:
@@ -1195,6 +1287,8 @@ components:
           description: Nonce is the client idempotency value, empty when the client sent none.
           type: string
         num:
+          type: integer
+        organization_id:
           type: integer
         path:
           type: string
@@ -1403,6 +1497,8 @@ components:
           type: integer
         name:
           type: string
+        organization_id:
+          type: integer
         updated_at:
           format: date-time
           type: string
@@ -1479,6 +1575,8 @@ components:
           type: integer
         name:
           type: string
+        organization_id:
+          type: integer
         type:
           type: integer
         updated_at:
@@ -1513,6 +1611,8 @@ components:
         ip:
           type: string
         is_deleted:
+          type: integer
+        organization_id:
           type: integer
         platform:
           description: windows,linux,mac,android,ios
@@ -1576,6 +1676,36 @@ components:
         list:
           items:
             $ref: '#/components/schemas/model.Oauth'
+          type: array
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+      type: object
+    model.Organization:
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        id:
+          type: integer
+        name:
+          type: string
+        seat_limit:
+          type: integer
+        status:
+          type: integer
+        updated_at:
+          format: date-time
+          type: string
+      type: object
+    model.OrganizationList:
+      properties:
+        list:
+          items:
+            $ref: '#/components/schemas/model.Organization'
           type: array
         page:
           type: integer
@@ -1763,6 +1893,11 @@ components:
           type: string
         operator_user_id:
           description: OperatorUserId is the acting account id, 0 for a system action.
+          type: integer
+        organization_id:
+          description: |-
+            OrganizationId is the organization context of the audited object, 0 for
+            global actions and cross-organization connections.
           type: integer
         result:
           description: Result is one of the ServerAuditResult values.
@@ -2016,6 +2151,10 @@ components:
           type: integer
         nickname:
           type: string
+        org_role:
+          type: string
+        organization_id:
+          type: integer
         remark:
           type: string
         role:
@@ -2403,6 +2542,89 @@ components:
         wait_duration_ms:
           type: integer
       type: object
+    service.DoctorBuild:
+      properties:
+        beta:
+          type: boolean
+        commit:
+          type: string
+        uptime:
+          type: string
+        version:
+          type: string
+      type: object
+    service.DoctorCheck:
+      properties:
+        detail:
+          type: string
+        hint:
+          type: string
+        id:
+          type: string
+        severity:
+          type: string
+        source:
+          description: |-
+            Source names where the effective value came from: deployment, env,
+            override or default. It is empty for a finding that does not describe
+            a single setting.
+          type: string
+        title:
+          type: string
+      type: object
+    service.DoctorEnvState:
+      properties:
+        name:
+          type: string
+        purpose:
+          description: |-
+            Purpose states what the setting is for, so the report explains itself
+            without an operator opening the environment template.
+          type: string
+        set:
+          type: boolean
+      type: object
+    service.DoctorReport:
+      properties:
+        build:
+          $ref: '#/components/schemas/service.DoctorBuild'
+        deployment:
+          items:
+            $ref: '#/components/schemas/service.DoctorCheck'
+          type: array
+        environment:
+          items:
+            $ref: '#/components/schemas/service.DoctorEnvState'
+          type: array
+        features:
+          items:
+            $ref: '#/components/schemas/service.DoctorCheck'
+          type: array
+        generated_at:
+          type: string
+        schema:
+          $ref: '#/components/schemas/service.DoctorSchema'
+        summary:
+          $ref: '#/components/schemas/service.DoctorSummary'
+      type: object
+    service.DoctorSchema:
+      properties:
+        current:
+          type: integer
+        current_known:
+          type: boolean
+        expected:
+          type: integer
+      type: object
+    service.DoctorSummary:
+      properties:
+        errors:
+          type: integer
+        infos:
+          type: integer
+        warnings:
+          type: integer
+      type: object
     service.LicenseRelayCaps:
       properties:
         free_bandwidth_mbps:
@@ -2523,6 +2745,74 @@ components:
         timestamp:
           type: string
       type: object
+    service.OrgDashboardStats:
+      properties:
+        disabled_users:
+          type: integer
+        enabled_users:
+          type: integer
+        organization_id:
+          type: integer
+        total_device_groups:
+          type: integer
+        total_devices:
+          type: integer
+        total_groups:
+          type: integer
+        total_users:
+          type: integer
+      type: object
+    service.OrgLicenseStatus:
+      properties:
+        denied_features:
+          items:
+            type: string
+          type: array
+        enforced:
+          type: boolean
+        expires_at:
+          type: integer
+        features:
+          items:
+            type: string
+          type: array
+        grace_period_seconds:
+          type: integer
+        grace_until:
+          type: integer
+        now:
+          type: integer
+        over_quota:
+          items:
+            type: string
+          type: array
+        pro:
+          type: boolean
+        profile:
+          type: string
+        quotas:
+          additionalProperties:
+            format: int64
+            type: integer
+          type: object
+        seat_limit:
+          type: integer
+        seats_used:
+          type: integer
+        state:
+          type: string
+        state_reason:
+          type: string
+        usage:
+          additionalProperties:
+            format: int64
+            type: integer
+          type: object
+        warnings:
+          items:
+            $ref: '#/components/schemas/service.LicenseWarning'
+          type: array
+      type: object
     service.PeerAssignResult:
       properties:
         assignment_state:
@@ -2554,6 +2844,24 @@ components:
         scope:
           type: string
       type: object
+    service.ReleaseManifestAdvisory:
+      properties:
+        id:
+          type: string
+        severity:
+          type: string
+        summary:
+          type: string
+        url:
+          type: string
+      type: object
+    service.ReleaseManifestMigration:
+      properties:
+        summary:
+          type: string
+        version:
+          type: integer
+      type: object
     service.ServerMetrics:
       properties:
         available:
@@ -2584,6 +2892,46 @@ components:
         not_delivered:
           type: boolean
         old:
+          type: string
+      type: object
+    service.UpdateCheckResult:
+      properties:
+        advisories:
+          items:
+            $ref: '#/components/schemas/service.ReleaseManifestAdvisory'
+          type: array
+        available:
+          type: boolean
+        current:
+          $ref: '#/components/schemas/service.UpdateIdentity'
+        irreversible_migrations:
+          items:
+            $ref: '#/components/schemas/service.ReleaseManifestMigration'
+          type: array
+        latest:
+          $ref: '#/components/schemas/service.UpdateIdentity'
+        manifest_url:
+          type: string
+        message:
+          type: string
+        release_notes_url:
+          type: string
+        schema_version:
+          type: integer
+        status:
+          type: string
+      type: object
+    service.UpdateIdentity:
+      properties:
+        beta:
+          type: boolean
+        channel:
+          type: string
+        commit:
+          type: string
+        tag:
+          type: string
+        version:
           type: string
       type: object
     service.WorkflowTagOption:
@@ -4020,6 +4368,33 @@ paths:
       summary: Inspect standalone DNS and TLS status
       tags:
         - ADMIN
+  /admin/config/doctor:
+    get:
+      description: 'Administrator-only, read-only report of the running deployment. It lists the build identity, whether each tracked operator environment setting is set (never its value), the disabled optional features with a hint naming the environment setting to change only when an operator action exists, and the deployment checks that affect an upgrade: the deployment mount, metrics ports that reuse a listener port and the artifact storage backup coverage. The report never changes the configuration and never contacts the network.'
+      operationId: AdminConfigDoctor
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/service.DoctorReport'
+                    type: object
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Read the upgrade and configuration doctor report
+      tags:
+        - ADMIN
   /admin/config/product_settings:
     get:
       operationId: AdminConfigProductSettings
@@ -4156,6 +4531,33 @@ paths:
       security:
         - token: []
       summary: List server interface addresses
+      tags:
+        - ADMIN
+  /admin/config/update_check:
+    post:
+      description: Administrator-only, explicit update check. It reads the published release manifest from its fixed location, compares it with the running version and commit and returns whether a newer release exists, its release notes link and the published advisories. An unreachable or unreadable manifest is reported as an unavailable check and the server stays on the running release. The request never changes the deployment.
+      operationId: AdminConfigUpdateCheck
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/service.UpdateCheckResult'
+                    type: object
+          description: OK
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Service Unavailable
+      security:
+        - token: []
+      summary: Check the published release manifest
       tags:
         - ADMIN
   /admin/custom_build/create:
@@ -5921,7 +6323,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/response.Response'
           description: Public admin login capabilities
-        "400":
+        "500":
           content:
             application/json:
               schema:
@@ -7523,6 +7925,726 @@ paths:
       summary: Complete admin OIDC authorization
       tags:
         - Oauth
+  /admin/org/current:
+    get:
+      description: Read-only metadata of the selected organization. Organization admins always address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.
+      operationId: AdminOrgCurrent
+      parameters:
+        - description: Organization id selected by a global administrator
+          in: query
+          name: org_id
+          schema:
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.Organization'
+                    type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+      security:
+        - token: []
+      summary: Current organization metadata
+      tags:
+        - ORG_PORTAL
+  /admin/org/dashboard:
+    get:
+      description: Organization-only user/status/group/device-group/device counts. Devices are attributed by verified owner organization, else device group organization, else server-level.
+      operationId: AdminOrgDashboard
+      parameters:
+        - description: Organization id selected by a global administrator
+          in: query
+          name: org_id
+          schema:
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/service.OrgDashboardStats'
+                    type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Organization dashboard counts
+      tags:
+        - ORG_PORTAL
+  /admin/org/license:
+    get:
+      description: Read-only license state, expiry, granted and denied license features, quotas and only this organization's usage. Excludes artifact, hash, license id, scope, public key material and other organizations' usage.
+      operationId: AdminOrgLicense
+      parameters:
+        - description: Organization id selected by a global administrator
+          in: query
+          name: org_id
+          schema:
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/service.OrgLicenseStatus'
+                    type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Organization license projection
+      tags:
+        - ORG_PORTAL
+  /admin/org/users:
+    get:
+      description: Read-only paginated directory of the selected organization. Global staff accounts are excluded even if attributed to the organization.
+      operationId: AdminOrgUsers
+      parameters:
+        - description: Organization id selected by a global administrator
+          in: query
+          name: org_id
+          schema:
+            type: integer
+        - description: Page number
+          in: query
+          name: page
+          schema:
+            type: integer
+        - description: Rows per page
+          in: query
+          name: page_size
+          schema:
+            type: integer
+        - description: Username filter
+          in: query
+          name: username
+          schema:
+            type: string
+        - description: Email filter
+          in: query
+          name: email
+          schema:
+            type: string
+        - description: 'Sort field: username, nickname, created_at'
+          in: query
+          name: sort_by
+          schema:
+            type: string
+        - description: 'Sort direction: asc (default), desc'
+          in: query
+          name: sort_order
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.UserList'
+                    type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: List organization users
+      tags:
+        - ORG_PORTAL
+  /admin/org/users/changePwd:
+    post:
+      description: Sets a new bcrypt password hash (4-32 characters) and revokes all target sessions/tokens in the same audited transaction.
+      operationId: AdminOrgUsersChangePwd
+      parameters:
+        - description: Organization id selected by a global administrator
+          in: query
+          name: org_id
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/admin.OrgUserPasswordForm'
+        description: Organization user password payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Bad Request
+        "402":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Payment Required
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Reset an organization user password
+      tags:
+        - ORG_PORTAL
+  /admin/org/users/create:
+    post:
+      description: Organization administrator own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, org role org_admin/org_member and organization-owned group; subject to feature, expiry, seat and users quota checks.
+      operationId: AdminOrgUsersCreate
+      parameters:
+        - description: Organization id selected by a global administrator
+          in: query
+          name: org_id
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/admin.OrgUserCreateForm'
+        description: Organization user create payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.User'
+                    type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Bad Request
+        "402":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Payment Required
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Create an organization user
+      tags:
+        - ORG_PORTAL
+  /admin/org/users/delete:
+    post:
+      description: Disables the account and revokes its sessions/tokens by default. permanent=true deletes the account and owned rows transactionally, refuses while verified device assignments exist, and clears non-verified peer owners while preserving assignment_state.
+      operationId: AdminOrgUsersDelete
+      parameters:
+        - description: Organization id selected by a global administrator
+          in: query
+          name: org_id
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/admin.OrgUserDeleteForm'
+        description: Organization user delete payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Bad Request
+        "402":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Payment Required
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Delete or disable an organization user
+      tags:
+        - ORG_PORTAL
+  /admin/org/users/status:
+    post:
+      description: Enables (1) or disables/block (2) one member. Self status changes and disabling the last active organization administrator are refused; disabling revokes all target sessions/tokens in the same audited transaction.
+      operationId: AdminOrgUsersStatus
+      parameters:
+        - description: Organization id selected by a global administrator
+          in: query
+          name: org_id
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/admin.OrgUserStatusForm'
+        description: Organization user status payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.User'
+                    type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Bad Request
+        "402":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Payment Required
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Change an organization user status
+      tags:
+        - ORG_PORTAL
+  /admin/org/users/update:
+    post:
+      description: Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.
+      operationId: AdminOrgUsersUpdate
+      parameters:
+        - description: Organization id selected by a global administrator
+          in: query
+          name: org_id
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/admin.OrgUserUpdateForm'
+        description: Organization user update payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.User'
+                    type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Bad Request
+        "402":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Payment Required
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Update an organization user
+      tags:
+        - ORG_PORTAL
+  /admin/organization/create:
+    post:
+      description: Global administrator only. Validates trimmed name (1-128 characters) and non-negative seat_limit; provisions default/share groups transactionally.
+      operationId: AdminOrganizationCreate
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/admin.OrganizationCreateForm'
+        description: Organization create payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.Organization'
+                    type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Create an organization
+      tags:
+        - ORGANIZATION
+  /admin/organization/detail/{id}:
+    get:
+      description: Global administrator only. Returns one organization or the indistinguishable not-found result.
+      operationId: AdminOrganizationDetail
+      parameters:
+        - description: Organization id
+          in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.Organization'
+                    type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Not Found
+      security:
+        - token: []
+      summary: Organization detail
+      tags:
+        - ORGANIZATION
+  /admin/organization/disable:
+    post:
+      description: Global administrator only. Sets status to disabled and revokes organization member sessions/tokens in the same audited transaction. Re-enable through update with status 1.
+      operationId: AdminOrganizationDisable
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/admin.OrganizationDisableForm'
+        description: Organization disable payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.Organization'
+                    type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Disable an organization
+      tags:
+        - ORGANIZATION
+  /admin/organization/list:
+    get:
+      description: Global administrator only. Paginated organizations without secrets.
+      operationId: AdminOrganizationList
+      parameters:
+        - description: Page number
+          in: query
+          name: page
+          schema:
+            type: integer
+        - description: Rows per page
+          in: query
+          name: page_size
+          schema:
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.OrganizationList'
+                    type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: List organizations
+      tags:
+        - ORGANIZATION
+  /admin/organization/update:
+    post:
+      description: Global administrator only. Updates name, seat_limit and/or status (0 disabled, 1 enabled/re-enabled). Disabling revokes organization member sessions transactionally.
+      operationId: AdminOrganizationUpdate
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/admin.OrganizationUpdateForm'
+        description: Organization update payload
+        required: true
+        x-originalParamName: body
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.Organization'
+                    type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Update an organization
+      tags:
+        - ORGANIZATION
   /admin/peer/assign:
     post:
       operationId: AdminPeerAssign

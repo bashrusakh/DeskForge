@@ -72,7 +72,9 @@ generated from the annotations in the controllers; regenerate them with
 | Path | Description |
 | --- | --- |
 | `/admin/` | Admin UI (SPA) |
-| `/api/admin/*` | Admin UI REST API; public login/config/capability routes, authenticated user routes, and privileged console routes |
+| `/api/admin/*` | Admin UI REST API; public login/config/capability routes, personal/self-service routes, privileged console routes, and flag-gated organization routes |
+| `/api/admin/organization/*` | Stage-2 global organization administration (global administrator only, requires `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`) |
+| `/api/admin/org/*` | Organization portal: organization administrator own organization or global administrator selected `org_id` (reads and user management, flag-gated) |
 | `/api/*` | PC client API (login, address book, peers) |
 | `/swagger/*`, `/admin/swagger/*` | Client and admin Swagger docs when the effective `app.show-swagger` setting is 1 (on by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
@@ -156,23 +158,157 @@ token claim, and an empty or unknown value is treated as `self-service`.
 | `self-service` | Personal address book, tags, devices, share records, profile and own login history only. |
 
 The REST guards under `/api/admin` implement this matrix: `admin` is required
-for account and policy administration and every account mutation, `admin` or
-`operator` for peer and device-resource management and the group/user picker,
-all three privileged roles for the read-only account directory, login-history
-reads and the dashboard and metrics, and `admin` or `auditor` for the remaining
-audit and share-record reads. The account directory read is available to every
-privileged role while every account mutation stays admin-only. Native `/api`
-routes and the personal `/my/*` routes are unchanged. The admin UI menu is
-projected from the same role model the API guards (`route_names` in the login
-payload), not a literal copy of its route list: some API-only surfaces have no
-page (server audit, for example), and the account directory read backs shared
-components rather than a page of its own.
+for global account and policy administration and every global account mutation,
+`admin` or `operator` for peer and device-resource management and the
+group/user picker, all three privileged roles for the read-only account
+directory, login-history reads and the dashboard and metrics, and `admin` or
+`auditor` for the remaining audit and share-record reads. The account directory
+read is available to every privileged role while every global account mutation
+stays admin-only; the organization-scoped portal routes below have their own
+guards. Native `/api` routes and the personal `/my/*` routes are unchanged. The
+admin UI menu is projected from the same role model the API guards
+(`route_names` in the login payload), not a literal copy of its route list:
+some API-only surfaces have no page (server audit, for example), and the account
+directory read backs shared components rather than a page of its own.
 
 Upgrading from the single `is_admin` flag (schema 309) keeps former admins as
 `admin` and makes every other account `self-service`; the legacy column is
 dropped, so role is the only stored source. The native client's `is_admin`
 field remains in the current-user payload as a read-only compatibility
 projection of `role = 'admin'`; it is never written back.
+
+## Organization portal (stage 3)
+
+The schema stays at version 313 (the stage-1 `organizations` root table,
+`users.organization_id` and `users.org_role`); stage 3 adds no migration and no
+UI. It is controlled by `app.organizations-enabled`
+(`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED`, default `false`). With the flag off,
+none of the organization routes below are registered, existing routes and
+single-tenant behavior are unchanged, and authenticated requests, including
+device-token routes observed by route class, record only throttled, bounded
+shadow counters: route class, bounded scope kind (`global`, `org`, `none` for
+non-user device-token credentials, or `invalid`), rows that would be filtered,
+routes without scope and unexpected divergences. `rows_would_filter` remains `0`
+because legacy data-plane reads are not scope-converted until stage 4. Shadow
+logs use fixed route templates and never contain usernames, organization names,
+email, tokens, IPs, request bodies, query strings or raw URLs; the default
+single-tenant baseline has zero unexpected divergences.
+
+With the flag on, every route remains additive and existing routes keep their
+guards:
+
+| Route | Access and behavior |
+| --- | --- |
+| `GET /api/admin/organization/list` | Global administrator only; paginated organizations without secrets |
+| `POST /api/admin/organization/create` | Global administrator only; trims name (1–128 characters), validates `seat_limit >= 0`, creates organization plus default/share groups transactionally and writes a server-observed audit entry |
+| `GET /api/admin/organization/detail/{id}` | Global administrator only; absent and invalid ids use the same not-found response |
+| `POST /api/admin/organization/update` | Global administrator only; optional `name`, `seat_limit` and `status` (`0` disabled, `1` enabled/re-enabled); audited |
+| `POST /api/admin/organization/disable` | Global administrator only; disables organization and revokes non-global member sessions/tokens in the same audited transaction |
+| `GET /api/admin/org/current` | Read-only selected/own organization metadata |
+| `GET /api/admin/org/license` | Read-only license projection: state, expiry, complete known granted and denied license features, quotas and only this organization's usage/seats; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
+| `GET /api/admin/org/users` | Read-only paginated organization members; excludes global staff accounts and organization 0; not gated by the `multi_user` feature |
+| `GET /api/admin/org/dashboard` | Organization-only counters: users/statuses, groups, device groups and devices attributed by verified owner, else device group, else server-level |
+| `POST /api/admin/org/users/create` | `org_admin` own organization or global administrator validated `org_id`; creates a self-service member with org role `org_admin`/`org_member`, an organization-owned group or the organization default group, optional bcrypt password, optional status `1`/`2`; requires `multi_user` unless the activation profile is `off`, rejects enforced expired licenses, enforces seat and global user quotas, audited |
+| `POST /api/admin/org/users/update` | Optional `username`, `email`, `nickname`, `remark`, `group_id` and `org_role` pointers; status, global role and `organization_id` are not writable; self organization-role changes and last-active-`org_admin` demotion are refused; organization-role changes revoke target tokens in the same transaction; audited |
+| `POST /api/admin/org/users/status` | Sets status `1` enabled or `2` disabled/blocked; self status changes and disabling the last active `org_admin` are refused; disabling revokes all target sessions/tokens in the same transaction; audited |
+| `POST /api/admin/org/users/delete` | Default disables the member and revokes target sessions/tokens while keeping the row and owned data; `permanent: true` refuses verified device assignments, rechecks under locking, otherwise deletes tokens, MFA challenges, third-party bindings, address books, collections, collection rules, user grants and the account and clears non-verified peer owners preserving `assignment_state`; audited |
+| `POST /api/admin/org/users/changePwd` | Sets a 4–32 character bcrypt password hash and revokes all target sessions/tokens in the same transaction; audited |
+
+Organization scope is derived from the persisted principal on every request
+(`users.organization_id`, `users.org_role`, global `users.role`), never from
+JWTs, headers, bodies, query values or path values, and the actor is revalidated
+from the persisted database row inside the locked transaction. An `org_admin`
+addresses only its own organization and any injected `org_id` is ignored. A
+global administrator must select an existing enabled organization through the
+validated `org_id` query parameter; missing, malformed, unknown or disabled
+selections are denied and there is no all-organizations mode. Global
+operators/auditors, `org_member` accounts and anonymous requests are denied.
+Disabled organizations reject their members and sessions until re-enabled by a
+global administrator through update status `1`; re-enabling does not restore
+revoked tokens. Global staff accounts (`admin`, `operator`, `auditor`) are
+excluded from organization lists, seats and attribution and are unreachable
+through every organization user route with the same not-found response as a
+missing or foreign account. Hidden `role` injection is rejected, injected
+`organization_id`/`org_id` values are ignored, groups must belong to the
+organization, and an `org_admin` cannot change its own organization role,
+status or delete itself. At least one active `org_admin` per organization is
+preserved under concurrent demotion, disable and deletion. These self- and
+last-admin protections, together with the seat rules below, apply to the
+organization administration routes (`/api/admin/org/users/*`) and
+organization-mode provisioning paths. The unchanged legacy
+global-administrator account routes (`POST /api/admin/user/update`, `/status`,
+`/delete`) remain admin-only and outside these organization invariants; a global
+administrator acting through `/api/admin/org/users/*` is covered. The shared
+service scope requires a non-zero `OrgId` (or explicit global scope) and rejects
+zero/invalid scope instead of matching all rows; direct object reads and batch
+helpers return not-found for foreign ids and reject a mixed batch as a whole.
+
+For those organization routes and provisioning paths, seats count only enabled
+self-service members with `org_role` `org_admin` or `org_member`; disabled
+accounts and global staff do not occupy seats. A positive organization
+`seat_limit` is a hard ceiling (`0` means no organization-specific limit). The
+global license `users` quota counts every user row, including disabled accounts
+and global staff, and remains the authoritative ceiling even when `seat_limit`
+allows. New users through those routes or provisioning and enabled transitions
+are checked inside the locked transaction with a transaction-aware count;
+lowering `seat_limit` blocks only new seats/enables and never prevents
+disabling/deleting a member.
+Mutation routes require the `multi_user` feature unless the activation profile
+is `off`; reads stay available. With commercial enforcement active, an
+`expired` license state after grace rejects all five organization user
+mutations before the feature check and new-user provisioning atomically with
+the bounded `license_expired` entitlement code (`402`) and message, without
+revoking existing sessions; a non-expired license missing `multi_user` remains
+the bounded `feature_not_included` `402` rejection, and the `grace` state
+remains allowed. With the profile `off`, a stored expired license does not
+restrict mutations or provisioning. Rejected organization user mutations write
+no mutation, user or token changes and no `organization_user_*` audit rows; a
+global administrator's validated organization selection is still recorded by
+the existing stage-2 `organization_select` audit before the mutation guards
+run. A failed `organization_user_*` audit write rolls back the mutation and
+token changes. Errors use the admin envelope: context/actor
+denial `403`, missing/foreign/global-staff target and bounded validation fixed
+messages `101`, seat/global quota `409` with bounded messages that disclose no
+usage counts or other-organization data, entitlement/expiry `402`, and database
+failures a generic `500` with server-side logging only. Server-observed audit
+actions are `organization_user_create`, `organization_user_update`,
+`organization_user_status`, `organization_user_delete` and
+`organization_user_password_reset`; contexts carry only typed transitions,
+field-change markers, counts and modes, never usernames, email, passwords,
+tokens, IPs or request payloads.
+
+With `App.OrganizationsEnabled=true`, public self-service registration
+(`POST /api/admin/user/register`) is closed with the existing `RegisterClosed`
+response and creates no account. New LDAP and OAuth users are provisioned into
+the lowest-id (default) organization as self-service `org_member` accounts with
+that organization's `DefaultGroupIdFor` group through one shared locked
+provisioning helper covering expiry, seats and the global user quota; the
+default organization must exist and be enabled (if it is disabled, or the
+organization or its default group is missing, provisioning fails without
+falling back to another enabled organization). OAuth creates its `UserThird`
+row in the same transaction, and LDAP admin-group
+membership never creates a global administrator or organization administrator
+while the flag is on. LDAP synchronization of an existing account refreshes
+only directory profile fields and preserves the stored role, status and
+organization membership; it cannot lift a local block or bypass organization
+seat limits.
+With the flag off, registration, LDAP and OAuth provisioning keep their legacy
+single-tenant behavior.
+
+No batch mutation endpoint or organization user detail endpoint is added. The
+existing `AllByIDsInScope` mixed-organization batch helper test remains the
+batch coverage, and IDOR tests cover every new organization user endpoint. The
+exhaustive route matrix classifies every registered route template into exactly
+one of `public`, `personal`, `global-admin`, `org`, `device-token` or
+`capability`; an unlisted route fails the router test rather than falling into a
+default class. Stage 4 data-plane isolation and stage 5 organization UI are not
+part of this surface. Known stage 4 residual gaps include OAuth existing-account
+email matching that can link a provider identity to an existing account in
+another organization, legacy data-plane/native/peer/simple-data/device-token and
+ACL surfaces that are not yet organization-isolated, remaining
+`DefaultGroupIdFor`/group assignment paths, and the multi-organization
+public-registration policy boundary; stage 3 intentionally does not change those
+existing OAuth email-match semantics.
 
 ## Local server commands
 
@@ -211,6 +347,12 @@ page. Each returned row carries `online`, computed at read time from the
 when the peer id has exactly one matched registration and that registration is
 online at the current snapshot. The field is a boolean, so unknown and offline
 are both `false`; the stored address-book value is not used.
+
+Admin and My address-book lists and `POST /api/ab/peers` rows carry
+`deleted: true` only when the device id has a registration-gone peer record
+and no matched registration; entries without a peer record stay live and the
+field is omitted when false. `POST /api/ab/peers` omits `hash` and `password`
+for deleted rows.
 
 ## Web-share credential contract
 
@@ -623,7 +765,7 @@ resolved at write time and never rewrites existing rows.
 
 ### Server-observed audit
 
-`server_audits` (schema 291) is the trusted counterpart: what a server process
+`server_audits` (schema 298) is the trusted counterpart: what a server process
 actually did, not what a client claimed. Each row snapshots the operator
 (`operator_user_id`, 0 for system, and the username at event time), the action,
 the object as it was at event time (`object_guid` is the device registration
@@ -899,8 +1041,6 @@ The policy covers the `admin` role only: operator and auditor accounts are not
 subject to it, and extending it is a separate product decision. Status returns
 `required`, disabling required MFA is rejected, and local reset requires fresh
 enrollment.
-Status returns `required`, disabling required MFA is rejected, and local reset
-requires fresh enrollment.
 
 Authenticated setup endpoints: `/api/admin/user/2fa`; recovery-code regeneration:
 `POST /api/admin/user/2fa/recovery`.
@@ -923,19 +1063,187 @@ Authenticated setup endpoints: `/api/admin/user/2fa`; recovery-code regeneration
 
 Operational steps: [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication).
 
+## Backup export and restore
+
+Administrator backup export and offline restore are documented operationally in
+[Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore).
+The export is off by default; set `RUSTDESK_API_BACKUP_ENABLED=true`
+(`backup.enabled`) to enable it.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/admin/backup` | Streams a plain ZIP archive as an attachment. Admin-only, sensitive rate class, and requires a recent full login (not a 2FA challenge step). A disabled export returns `404`; another export in progress returns `409`. |
+| `POST /api/admin/backup` | Body `{"password":"..."}`; an empty password returns the same plain ZIP, while a non-empty password (valid UTF-8, at least 12 Unicode code points and at most 1024 bytes, age scrypt) encrypts the whole archive as `.zip.age` (`application/octet-stream`, `X-DeskForge-Backup-Encrypted: true`). An invalid password returns `400` before an export starts. |
+
+The complete archive is generated into a private temporary file before any HTTP
+header or body byte is sent, then streamed with `Content-Length`,
+`Cache-Control: no-store` and no range or conditional-response support; failures
+return the JSON envelope with a non-2xx status instead of a partial archive. It
+contains the process environment, configuration, consistent database snapshots
+or logical dumps, the server key pair including its private key, local data
+volumes, deployment `.env`/Compose files when `/deployment` is mounted,
+`RESTORE.md`, and a trailing `manifest.json` with entry sizes, SHA-256 digests
+and exclusions. Every export attempt that passes the guards is audited; guards
+that reject before export (disabled, stale login, invalid password, rate limit)
+write no audit row. The password is never stored, logged or echoed.
+
+The archive covers the configured local artifact root (`storage.local.root` /
+`RUSTDESK_API_STORAGE_LOCAL_ROOT`, default `/rdgen-data`), including a custom
+path. The `files/rdgen-data/...` entries keep that historical prefix and restore
+to the target host's configured local root. S3 is external storage: bucket
+contents and client update payloads are **not** included, and the local S3
+scratch root is excluded explicitly (`artifact_storage: "s3"` and an
+`external_storage` exclusion in `manifest.json`, plus `RESTORE.md` text). Back
+up S3 bucket contents and client update payloads separately.
+
+`apimain backup --out PATH [--password-file PATH|--password-stdin]` (or
+`--out -` to stream to standard output) is the local backup command. It creates
+the same validated complete archive without an administrator session or
+enabling the HTTP export, writes a new mode-0600 file without replacing an
+existing path, never prints secret values, and uses the same coverage limits
+(including the S3 external-storage exclusion).
+
+`apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] [--force] [--work-dir DIR]`
+is the offline restore command. Run it while the services are stopped; the
+password is accepted only from a file or stdin. It validates the archive,
+keeps safety copies under `data/api/restore/safety-<stamp>/` and overlays
+files. Archived build artifacts restore to the operator-configured local
+artifact root (`RUSTDESK_API_STORAGE_LOCAL_ROOT` / `storage.local.root`), which
+must come from the current environment or configuration file, never from the
+archived `.env`; equivalent root forms are normalized and the root is validated
+as an absolute non-root path without parent traversal, symlink or
+non-directory components and without overlap with any other restore
+destination. See
+[Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore)
+for the full procedure, compatibility rules and external-database semantics.
+
+## Upgrade discovery
+
+Upgrade discovery is **read-only**. It reports what a deployment looks like
+and what a newer release would change; it never rewrites a file, never
+changes the configuration and never contacts the network on its own.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/admin/config/doctor` | The doctor report. Admin-only, `no-store`. Returns `build`, `schema`, `environment`, `features`, `deployment` and `summary`. |
+| `POST /api/admin/config/update_check` | The explicit update check. Admin-only, sensitive rate class, `no-store`. Reads the published release manifest and compares it with the running version and commit. |
+
+The Admin UI exposes the same report and explicit update check at **Server >
+Upgrade** (`/admin/server/upgrade`); the page never checks for updates on load.
+
+### The doctor report
+
+The report is derived from the running configuration, the build resources, the
+operator environment and the recorded schema version. It never changes any of
+them.
+
+| Section | Content |
+| --- | --- |
+| `build` | `version`, `commit`, `beta` and the uptime of the running process. |
+| `schema` | `expected` (the schema version this build migrates to) and `current` with `current_known` (the version the database records). |
+| `environment` | One entry per tracked operator setting: `name`, `purpose` and `set`. **A value is never reported**, not for a secret and not for any other setting. |
+| `features` | The optional features that are disabled and the settings that need an operator decision, including the artifact storage mode and its backup coverage (local roots are included; S3 is external). |
+| `deployment` | The deployment checks that affect an upgrade: the deployment mount, listener ports (invalid settings and metrics ports that reuse one) and the schema state. |
+| `summary` | The finding counts by severity. |
+
+Every finding has a stable `id`, a `severity` (`info`, `warning` or `error`) and a
+`title`. An `id` names its subject - the setting or port it is about - so it is
+unique within one report. A finding carries a `hint` naming the setting to
+change only where an operator action exists; a purely informational finding may
+have none. A finding that describes one effective setting also carries its
+`source` (`deployment`, `env`, `override` or `default`), so a saved product
+override is never reported as a deployment value.
+
+The environment section lists presence only. A secret setting such as
+`SECRET_ENCRYPTION_KEY` is listed like any other setting, because an operator
+needs to know that it is missing - never what it contains.
+
+### The release manifest
+
+The published release manifest describes one release: its identity, the
+schema version it expects, the operator environment surface, the Compose
+baseline and the release notes. It is generated from the repository itself by
+`.github/scripts/release-manifest.mjs`, so it cannot claim a version, an
+environment setting or a Compose baseline the tree does not have.
+
+| Field | Content |
+| --- | --- |
+| `manifest_version` | The manifest contract version. A reader refuses a version it does not know. |
+| `release` | `tag`, `version`, `commit`, `channel`, the tag-pinned `release_notes_url` and the tag-pinned `manifest_url`. |
+| `image` | `repository` and, for a published release, the `tag` and the multi-platform `digest`. |
+| `database` | `schema_version` and the `irreversible_migrations` of the release, each with its `version` and `summary`. |
+| `env_schema` | One entry per operator setting: `name`, `description`, `scope`, `sensitivity` (`secret` or `non-secret`), `active` and, for a non-secret setting, a safe `example`. A secret setting never carries a value. |
+| `compose` | The SHA-256 of `compose.yaml` and `compose.standalone.yaml`, so an operator can detect a changed Compose baseline between two releases. |
+| `advisories` | The published advisory entries of the release. |
+
+For a stable `vMAJOR.MINOR.PATCH` tag the manifest is published as an asset of
+that tag's GitHub Release:
+
+```text
+https://github.com/bashrusakh/DeskForge/releases/download/vMAJOR.MINOR.PATCH/release-manifest.json
+https://github.com/bashrusakh/DeskForge/releases/download/vMAJOR.MINOR.PATCH/release-manifest.meta
+```
+
+`release-manifest.meta` is the shell-readable companion generated from the same
+manifest object for `install.sh --upgrade` (the host needs no `jq` or JSON
+reader). It uses a strict `key=value` format with `format=deskforge-release-metadata`
+and `format_version=1`, carries the identity, image, schema/irreversible
+migration, Compose baseline and advisory fields, and contains no environment
+values. Readers refuse an unknown format or version.
+
+The tag-pinned copy is the authoritative record of that release. The update
+check reads the newest stable copy from a fixed location,
+`https://github.com/bashrusakh/DeskForge/releases/latest/download/release-manifest.json`,
+and only from that location: the request follows no operator-supplied URL, so
+it cannot be pointed at an internal service. Redirects are followed only to
+GitHub-owned hosts: `github.com` and the release-asset host
+`release-assets.githubusercontent.com`.
+
+### The explicit update check
+
+`POST /api/admin/config/update_check` is the only outbound request of the
+upgrade discovery surface. It runs when an administrator asks for it and never
+otherwise: no startup path, no page load and no background task performs it.
+
+The response reports `status` (`up_to_date`, `update_available` or
+`unavailable`), `available`, the running `current` identity, the published
+`latest` identity, the release notes link, the published advisories and the
+schema version of the release. Availability depends only on the version
+ordering: a greater published version is an update, an equal one is up to
+date (a beta build included) and a commit difference never claims one. When
+the running schema version is known, only the irreversible migrations newer
+than it are listed; otherwise all of them are listed and `message` says so.
+An unreachable or unreadable manifest is reported as `unavailable` with a
+message; the server stays on the running release and the request still
+succeeds. A beta build is never told to move to a stable release of the same
+version: the beta already contains it.
+
 ## CLI
 
 ```bash
 ./apimain reset-admin-pwd <password>   # reset the admin password
 ./apimain unlock-2fa <username>         # clear 2FA attempt counter and lockout only
 ./apimain reset-2fa <username>          # disable 2FA, clear lockout and revoke API sessions
+./apimain backup --out <path|-> [--password-file PATH] [--password-stdin]
+./apimain restore <archive> [--password-file PATH] [--password-stdin] [--dry-run] [--force] [--work-dir DIR]
+./apimain config-doctor [--json] [--check-update]
 ./apimain -h                            # help
 ```
 
-| Local recovery command | Effect |
+| Local command | Effect |
 | --- | --- |
 | `unlock-2fa` | Clears failed-factor counter and lockout only; preserves enrollment, recovery codes, replay protection, pending challenges and API sessions. 2FA remains required at login. |
 | `reset-2fa` | Removes factor and recovery codes, clears replay and lockout state, revokes API sessions. Works for any account; password and role stay unchanged. Re-enroll after recovery. |
+| `backup` | Creates the complete validated backup archive locally without an admin session or enabling the HTTP export. `--out PATH` writes a new mode-0600 file and refuses an existing path; `--out -` streams the archive to stdout for a caller to capture. The optional password is read only from `--password-file` or `--password-stdin`; secret values are never printed. See [Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore). |
+| `restore` | Offline backup restore; stop the services first. Validates the archive and destination roots, keeps safety copies and overlays restored files. See [Server backup and restore](../docs/DEPLOYMENT.md#server-backup-and-restore). |
+| `config-doctor` | Prints the doctor report of this deployment. Read-only: it never writes a file, never changes the configuration and never opens the database. It respects the root `--config` flag, reports environment presence only and prints no secret value. It runs in the bundled container and on a host checkout: it inspects `/deployment` when present, otherwise the current directory (or `--deployment-dir`), and reads presence from the deployment `.env` file with the process environment taking precedence. Outside the API process it cannot read the database schema or the commercial licensing state: the schema is reported as not read and no licensing finding is emitted. `--json` prints the machine-readable report; `--check-update` prints only the release check instead of the report, reading the published release manifest. Without `--check-update` the command makes no outbound request. |
+
+The exit status of `config-doctor` is 0 when the report was produced without an
+error-level finding and 1 when the report contains one or when the
+configuration could not be read. With `--check-update` it is 0 when the release
+check result was printed (an unreachable manifest is reported as unavailable)
+and 1 when the check could not run or the configuration could not be read. A
+warning never fails the command.
 
 ## Custom-build API
 
@@ -978,6 +1286,27 @@ by ID and see their history. Intentional unlimited remote-session share links ar
   (`application/zip`, with `Content-Length`, attachment `Content-Disposition` and the
   `X-DeskForge-Archive-SHA256` header plus `-Scope`). Errors: `408` cancelled or timed out,
   `409` output unavailable, `410` expired, `500` packaging or validation failure.
+
+### Administrator release lifecycle
+
+Release management is an API-only operator workflow; there is no Admin UI page
+yet. The routes live under the authenticated `/api/admin/custom_build` group,
+require an administrator session (`api-token`) and are gated by the
+`custom_client_builder` license feature when commercial mode is on. Requests
+and responses use the standard envelope.
+
+| Method and path | Request / response contract |
+| --- | --- |
+| `GET /api/admin/custom_build/releases?page=&page_size=` | Paginated `SoftwareReleaseSafeList` (`list`, `page`, `page_size`, `total`), ordered by channel, platform and id. Each safe release carries `id`, `channel`, relative `update_url`, `platform`, `app_name`, `preset_id`, `settings_fingerprint`, `build_id`, `version`, `published_digest`, `assets`, `state` (`active` or `revoked`) and approval/revocation metadata. Private asset entries keep `name` and `size` but omit `sha256`. The view never contains `custom_json`, secrets, download keys or store paths. |
+| `POST /api/admin/custom_build/release/approve` | Body `{"build_id":<uint>,"channel":"<optional>","replace":<bool>}` (sensitive rate class). Approves one completed build and returns `{"release": <SoftwareReleaseSafe>, "settings_diff": [{"field","old","new","not_delivered"}]}`. The build must be `done`, have canonical published output and a committed publication marker matching its published digest; a missing build is `404`, a non-releasable build is `409` and an unavailable artifact store is `503`. An empty or omitted `channel` allocates a fresh 32-character lowercase opaque capability key; a supplied key is trimmed, lowercased and must be 16-64 characters of `[A-Za-z0-9_-]`. One release exists per `(channel, platform)` (the platform comes from the build). Re-approving an active row requires the same client template (app name, preset, settings fingerprint and private asset digests) and `replace: true`; a different template or omitted `replace` is `409`. A revoked channel can be re-approved, including with a different template. Approval supersedes the row's snapshot and clears revocation metadata. `settings_diff` compares redacted settings with the previous release (empty for a first approval) and marks undeliverable fields such as `password` as `not_delivered: true`. |
+| `POST /api/admin/custom_build/release/revoke` | Body `{"channel":"<required>","platform":"<required>","reason":"<optional>"}`. Revokes the release for one `(channel, platform)`, recording the operator, revocation time and trimmed reason (at most 255 bytes) while preserving the approval snapshot; a missing release is `404`. Repeating a revoke of an already revoked release returns its stored safe view without mutating it. The version stops being advertised immediately and the public update routes revalidate it on each request. |
+
+The channel value is an opaque capability key shown only to administrators;
+treat it like a password. Service-level invalid input returns HTTP `400`,
+unknown records `404`, conflicts `409`, artifact-store unavailability `503` and
+unexpected failures `500`; malformed JSON or binding-field validation keeps the
+legacy HTTP 200 error envelope (`code: 101`). See
+[Software update API](#software-update-api) for the public update contract.
 
 ### Workflow approval
 
@@ -1044,6 +1373,8 @@ non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
+Schema 313 adds the `organizations` root table (`id`, `name` varchar 128 not null default '', `status` int default 1, `seat_limit` int default 0, timestamps; non-unique name, index on `status`) and additive `organization_id` columns with short indexes on `groups`, `device_groups`, `users` (plus `org_role` varchar 32 default ''), `login_logs`, `audit_conns`, `audit_files`, `server_audits`, `device_api_tokens` and `device_deployments`. `peers.organization_id` is not added in v1: a device's organization is derived from its verified owner or device group, so no peer DDL is added. Schema DDL runs outside the transaction because MySQL implicitly commits DDL. A single-transaction, marker-gated (`organization_backfill_v313`) backfill inserts the default organization without an explicit id (LastInsertId) and attributes existing groups/device_groups, non-global self-service users (`org_role = 'org_member'`), login logs by user, and client audit rows whose `registration_guid` unambiguously maps to one matched peer with one verified organization; global staff (`admin`/`operator`/`auditor`) keep `organization_id = 0, org_role = ''`, and `server_audits` stays at 0. User-owned rows without an org column derive their organization from their user. A failure inside the gate rolls back both data and the marker. Fresh installs get the default organization, its default/share groups and the global admin with `organization_id = 0, org_role = ''`; `DefaultGroupIdFor` never falls back to org 1. Downgrade is additive: an older binary ignores the new columns/tables, and rows it creates remain `organization_id = 0` on re-upgrade because the marker exists, until explicitly assigned by a global admin (or a backup is restored). See [Database support](../docs/DATABASE-SUPPORT.md#migration-mechanism).
+
 Schema 312 enforces existing uniqueness invariants in the database: `address_book_collection_rules` is unique on `(type, collection_id, to_id)` through `idx_ab_rules_type_coll_to`, and `user_tokens.token` / `share_records.share_token` use unique indexes with their existing names. Duplicate rules, access tokens or share tokens fail closed during preflight with an error naming the duplicate count before any DDL, preserving existing rows and schema and not recording the version; after preflight passes, legacy non-unique indexes are dropped only when still non-unique and recreated as unique by `AutoMigrate`. `server_cmd_states` gains a nullable `identity_key` (SHA-256 hex of the canonical row identity, unique index): relay-list add/remove rows include the canonical list, direction and exact option; generic add/remove rows include exact command case and option; replace rows are unique per `(target, canonical command)` ignoring option (with id-server `rs`/`relay-servers` canonicalized together). The new column is added before `AutoMigrate`, existing rows are backfilled in Go with exact-case classification, exact duplicates are deduplicated in one DML transaction keeping the highest id (the last replay value for replace rows), and the removed count is logged. Fresh installs get the column and unique index from `AutoMigrate`; retries are idempotent. The 311 migration below is not rerun as a new migration, while `ensureHotPathIndexes` still runs idempotently during migration.
 
 Schema 311 adds indexes only, with no data transform: `login_logs` retention/range and list indexes (`created_at`, `(is_deleted, created_at)`, `(user_id, is_deleted, created_at)`), `created_at` on `audit_conns`, `audit_files` and `server_cmd_audits`, the `audit_conns` open-report match `(registration_guid, conn_id, close_time)`, `user_tokens.expired_at`, `mfa_challenges.expires_at`, address-book collection-rule ACL/list indexes (`(type, to_id, rule)`, `(type, collection_id, to_id)`, `(user_id, collection_id)`), and low-churn peer indexes `(user_id, assignment_state)` and `last_online_time`. There are no new tables, columns, constraints or row changes. The 310 migration below is not rerun by it.
@@ -1052,7 +1383,11 @@ Schema 310 adds the `software_releases` table: the administrator-approved client
 
 Schema 309 replaces `users.is_admin` with `users.role` (`admin`, `operator`, `auditor` or `self-service`). Existing admins keep `admin`, every other account becomes `self-service`, and the legacy column is dropped; see [Roles and console access](#roles-and-console-access). The 308 migration below is not rerun by it.
 
-Schema 308 makes an address-book peer row unique per `(user_id, collection_id, peer id)` with the `idx_address_books_user_id_collection_id_id` unique index; before the index is created, existing duplicates are collapsed to the highest `row_id` of each group. `POST /api/ab/peer/add` upserts that row instead of appending a shadow copy. The 305 migration below is not rerun by it.
+Schema 308 makes an address-book peer row unique per `(user_id, collection_id, peer id)` with the `idx_address_books_user_id_collection_id_id` unique index; before the index is created, existing duplicates are collapsed to the highest `row_id` of each group. `POST /api/ab/peer/add` upserts that row instead of appending a shadow copy. The 307 migration below is not rerun by it.
+
+Schema 307 widens the stored audit file columns (`audit_files.path`, `audit_files.info`) to `text` so MySQL holds the bounded request-side values (path up to 1024 bytes, info up to 4096 bytes) that strict mode rejects on `varchar(256)`. It is a column-type widening only with no data transform; existing rows are kept. The 306 migration below is not rerun by it.
+
+Schema 306 adds the offline license and activation-profile tables: `licenses` (the single applied license row with its evaluated state snapshot and clock watermark) and `license_activations` (the explicit activation profile). It is a new-table addition only with no data transform; the default profile is `off`, so an existing installation keeps its behavior. The 305 migration below is not rerun by it.
 
 Schema 305 adds `device_deployments` (one pending identity deployment per peer id: UUID and public key as hex, the requesting token id, a bounded expiry and a consumption instant) and `access_policies.require_deployment` (false by default; it gates only new registrations and enabling it does not cancel existing ones). The 304 migration below is not rerun by it.
 
@@ -1062,9 +1397,11 @@ Schema 303 adds `peers.note`, the administrator-owned free-form device note; it 
 
 Schema 302 adds `access_policies.switch_bypass` (false by default; the admin API keeps it read-only); the 301 migration below is not rerun by it.
 
-Schema 301 adds the access-policy tables `access_policies` (singleton row id 1; `unassigned` is `any`, `logged_in` or `admin_only`), `user_group_rules` (directional `from_group_id` -> `to_group_id` grant, unique per pair; the row's existence grants and there is no allow/deny flag) and `device_group_grants` (a `user` or `group` grantee of one device group, unique per group/type/id). It is a table addition only with no data transform, and it does not create the singleton row: an absent or empty `unassigned` value means uninitialized and fails closed (unassigned devices are denied) until a later package initializes it from the actual MUST_LOGIN value. Deleting a user group, device group or user does not cascade to its rules or grants; grant cleanup is owned by the later grant-management package. The 300 and 299 migrations below are not rerun by it.
+Schema 301 adds the access-policy tables `access_policies` (singleton row id 1; `unassigned` is `any`, `logged_in` or `admin_only`), `user_group_rules` (directional `from_group_id` -> `to_group_id` grant, unique per pair; the row's existence grants and there is no allow/deny flag) and `device_group_grants` (a `user` or `group` grantee of one device group, unique per group/type/id). It is a table addition only with no data transform, and it does not create the singleton row: an absent or empty `unassigned` value means uninitialized and fails closed (unassigned devices are denied) until the API initializes it from the actual HBBS `MUST_LOGIN` value (see [Access control administration](#access-control-administration)). Deleting a user group, device group or user removes its affected rules and grants in the deletion transaction. The 300 and 299 migrations below are not rerun by it.
 
-Schema 299 adds the HBBS registration status projection `peers.hbbs_status` (NULL unknown, 0 enabled, 1 disabled) and `peers.hbbs_status_at` (the unix second it was confirmed), plus the derived HBBS presence fields and the presence snapshot singleton table; it is an addition only with no data transform, and old rows stay unknown until the next projection sync. The 298 migration below is not rerun by it.
+Schema 300 adds the HBBS registration status projection `peers.hbbs_status` (NULL unknown, 0 enabled, 1 disabled) and `peers.hbbs_status_at` (the unix second it was confirmed); it is a column addition only with no data transform, and old rows stay unknown until the next projection sync. The 299 migration below is not rerun by it.
+
+Schema 299 adds the derived HBBS presence fields `peers.hbbs_online` and `peers.last_hbbs_seen` plus the singleton `presence_snapshots` table (`synced_at`). They are written only by the projection sync from one registration snapshot instant; 0 means unknown. It is a column and table addition only with no data transform, and old rows stay unknown until the next projection sync. The 298 migration below is not rerun by it.
 
 Schema 298 adds the `server_audits` table for server-observed audit; it is a new table only with no data transform (see [Server-observed audit](#server-observed-audit)). The 297, 296 and 295 migrations below are not rerun by it.
 
@@ -1072,14 +1409,7 @@ Schema 297 adds audit correlation and deduplication columns to `audit_conns` and
 
 Schema 296 adds `peers.last_sysinfo_at`, the unix seconds of the last accepted `/api/sysinfo` inventory report; it is a column addition only with no data transform, and the 295 projection below is not rerun by it.
 
-Schema 295 derives the peer GUID projection from HBBS registrations and records each row's match/assignment state. It runs once: the schema migration records a pending marker in `data_migrations` whenever an install crosses 295, without contacting HBBS (so `config-init`/`prepare-native` succeeds before HBBS starts). The API startup gate then waits for HBBS with a bounded timeout, applies the projection when peer rows exist, and records completion in the same transaction before serving; an empty peer table completes trivially. A projection that cannot complete stops API startup and keeps the pending marker, so the next start retries it; an install that crossed 295 under the old versioned preflight is never rerun (its completion is recorded without contacting HBBS), while a pending projection left by a failed startup gate is retried on the next start. It never automatically merges or deletes ambiguous rows. HBBS paging is not a snapshot: the reported total is compared across pages and a change aborts the migration retryably, but a concurrent delete+insert with an unchanged total can still shift a window; affected rows are only quarantined, never falsely matched. `assignment_state` is 0 = none (no assigned user), 1 = unverified legacy assignment (not a permission), 2 = verified (only an explicit authoritative action sets it). Unverified assignments are not permissions: ACL must also require a matched registration (`guid` non-NULL, `match_state` matched) before considering any assignment state, so a quarantined row is denied regardless. The admin peer list accepts `match_state` and `assignment_state` filters for reviewing affected rows; the pre-ACL activation review is a later gated stage. After startup the projection is synchronized from HBBS every 10 seconds, so the
-Migration 292 adds the derived HBBS presence fields `peers.hbbs_online` and
-`peers.last_hbbs_seen` plus the singleton `presence_snapshots` table
-(`synced_at`); it is an addition only with no data transform, and old rows stay
-unknown until the next projection sync. Migration
-291 adds the `server_audits` table for server-observed audit; it is a new table
-only with no data transform (see [Server-observed audit](#server-observed-audit)).
-catalog projection may lag HBBS by up to one interval. The sync stores `uuid` in
+Schema 295 derives the peer GUID projection from HBBS registrations and records each row's match/assignment state. It runs once: the schema migration records a pending marker in `data_migrations` whenever an install crosses 295, without contacting HBBS (so `config-init`/`prepare-native` succeeds before HBBS starts). The API startup gate then waits for HBBS with a bounded timeout, applies the projection when peer rows exist, and records completion in the same transaction before serving; an empty peer table completes trivially. A projection that cannot complete stops API startup and keeps the pending marker, so the next start retries it; an install that crossed 295 under the old versioned preflight is never rerun (its completion is recorded without contacting HBBS), while a pending projection left by a failed startup gate is retried on the next start. It never automatically merges or deletes ambiguous rows. HBBS paging is not a snapshot: the reported total is compared across pages and a change aborts the migration retryably, but a concurrent delete+insert with an unchanged total can still shift a window; affected rows are only quarantined, never falsely matched. `assignment_state` is 0 = none (no assigned user), 1 = unverified legacy assignment (not a permission), 2 = verified (only an explicit authoritative action sets it). Unverified assignments are not permissions: ACL must also require a matched registration (`guid` non-NULL, `match_state` matched) before considering any assignment state, so a quarantined row is denied regardless. The admin peer list accepts `match_state` and `assignment_state` filters for reviewing affected rows; the pre-ACL activation review uses the admin access report (see [Access control administration](#access-control-administration)). After startup the projection is synchronized from HBBS every 10 seconds, so the catalog projection may lag HBBS by up to one interval. The sync stores `uuid` in
 the client JSON representation (standard padded base64 of the UUID bytes, the
 same form `/api/sysinfo` and login store in `device_uuid`): HBBS hex is normalized
 only for comparison, an existing value whose bytes already agree is left
@@ -1130,8 +1460,9 @@ YAML setting is ignored; branding asset URLs use the public API origin.
 The canonical schema version and migration logic are in [cmd/apimain.go](cmd/apimain.go).
 Schema 291 adds the durable completion marker for the one-time credential migration.
 Resolve duplicate preset owner/name rows and OAuth identities before migration;
-stored branding fields must pass validation. SQLite migration tests exist;
-equivalent MySQL/PostgreSQL migration and read/write coverage is not established.
+stored branding fields must pass validation. SQLite migration tests exist; CI
+also runs targeted MySQL/PostgreSQL migration and login suites described in
+[Database support](../docs/DATABASE-SUPPORT.md).
 
 The unauthenticated `/api/sysinfo` and `/api/heartbeat` bodies are limited to
 64 KiB. `/api/sysinfo` inventory is rejected, never truncated, when `hostname`,

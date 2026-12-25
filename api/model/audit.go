@@ -13,16 +13,17 @@ const (
 
 type AuditConn struct {
 	IdModel
-	Action    string `json:"action" gorm:"default:'';not null;"`
-	ConnId    int64  `json:"conn_id" gorm:"default:0;not null;index;index:idx_audit_conns_guid_conn_close,priority:2"`
-	PeerId    string `json:"peer_id" gorm:"default:'';not null;index"`
-	FromPeer  string `json:"from_peer" gorm:"default:'';not null;"`
-	FromName  string `json:"from_name" gorm:"default:'';not null;"`
-	Ip        string `json:"ip" gorm:"default:'';not null;"`
-	SessionId string `json:"session_id" gorm:"default:'';not null;"`
-	Type      int    `json:"type" gorm:"default:0;not null;"`
-	Uuid      string `json:"uuid" gorm:"default:'';not null;"`
-	CloseTime int64  `json:"close_time" gorm:"default:0;not null;index:idx_audit_conns_guid_conn_close,priority:3"`
+	OrganizationId uint   `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_audit_conns_org"`
+	Action         string `json:"action" gorm:"default:'';not null;"`
+	ConnId         int64  `json:"conn_id" gorm:"default:0;not null;index;index:idx_audit_conns_guid_conn_close,priority:2"`
+	PeerId         string `json:"peer_id" gorm:"default:'';not null;index"`
+	FromPeer       string `json:"from_peer" gorm:"default:'';not null;"`
+	FromName       string `json:"from_name" gorm:"default:'';not null;"`
+	Ip             string `json:"ip" gorm:"default:'';not null;"`
+	SessionId      string `json:"session_id" gorm:"default:'';not null;"`
+	Type           int    `json:"type" gorm:"default:0;not null;"`
+	Uuid           string `json:"uuid" gorm:"default:'';not null;"`
+	CloseTime      int64  `json:"close_time" gorm:"default:0;not null;index:idx_audit_conns_guid_conn_close,priority:3"`
 	// RegistrationGuid is the HBBS registration GUID this client report was
 	// correlated with at write time, canonical 32-character lower-case hex.
 	// It is NULL for rows created before schema 290 and is never backfilled;
@@ -83,7 +84,8 @@ func (l *AuditConnList) History() *AuditConnHistoryList {
 
 type AuditFile struct {
 	IdModel
-	FromPeer string `json:"from_peer" gorm:"default:'';not null;index"`
+	OrganizationId uint   `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_audit_files_org"`
+	FromPeer       string `json:"from_peer" gorm:"default:'';not null;index"`
 	// Stored values are bounded by the request layer (request/api
 	// AuditInfoMaxLen = 4096 bytes of file-list JSON, AuditPathMaxLen = 1024
 	// bytes). MySQL maps untagged strings to varchar(256) via

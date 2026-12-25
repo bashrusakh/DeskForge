@@ -23,8 +23,11 @@ safe-number overflow policy for unannotated 64-bit fields.
 
 No local schema forks, legacy aliases or shims. The original RustDesk 1.5.5
 protocol is the baseline; existing WSS operation remains unchanged. Schema
-availability does not imply implementation of new features. WebRTC remains
-inactive until signaling and interoperability are verified.
+availability does not imply implementation of new features. WebRTC signaling
+and the browser direct transport are implemented and the direct attempt is
+active by default when signaling is available; STUN is optional. Acceptance
+evidence, live-peer limits and rollout status are tracked in
+[WebRTC acceptance](../../../../../docs/WEBRTC-ACCEPTANCE.md).
 
 ## Regeneration
 

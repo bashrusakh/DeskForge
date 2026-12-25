@@ -80,7 +80,7 @@ var (
 var scheduleGithubPollRetry func(buildID uint, runID int64)
 
 // Kept as a seam for hermetic publication tests; production semantics remain
-// the shared /rdgen-data/output/{buildID} location.
+// the shared local artifact root output/{buildID} location.
 var customBuildOutputDir = service.BuildOutputDir
 
 type githubPollOwnership struct {
@@ -1690,7 +1690,7 @@ func ResumePendingPolls() {
 
 // pollAndDownload — асинхронно опрашивает статус рана GitHub до завершения,
 // при успехе скачивает артефакт rustqs-windows.zip, кладёт exe в
-// /rdgen-data/output/{buildId}/{appname}.exe, обновляет статус CustomBuild.
+// <local-artifact-root>/output/{buildId}/{appname}.exe, обновляет статус CustomBuild.
 type githubPollErrorAction uint8
 
 const (

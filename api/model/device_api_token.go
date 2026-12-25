@@ -109,6 +109,7 @@ func DeviceTokenHasScope(scopes []string, scope string) bool {
 // bookkeeping, not an authorization input.
 type DeviceApiToken struct {
 	IdModel
+	OrganizationId  uint   `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_device_api_tokens_org"`
 	Name            string `json:"name" gorm:"size:128;default:'';not null"`
 	TokenHash       string `json:"-" gorm:"size:64;default:'';not null;uniqueIndex"`
 	Scopes          string `json:"scopes" gorm:"size:255;default:'';not null"`

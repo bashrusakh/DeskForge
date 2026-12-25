@@ -63,6 +63,15 @@ export class WebRtcStream {
     });
   }
 
+  // Queued SCTP bytes for diagnostics; null when the channel is gone.
+  bufferedAmount(): number | null {
+    try {
+      return typeof this.channel?.bufferedAmount === "number" ? this.channel.bufferedAmount : null;
+    } catch {
+      return null;
+    }
+  }
+
   private pump = () => {
     if (this.closed || !this.pending.length) return;
     try {

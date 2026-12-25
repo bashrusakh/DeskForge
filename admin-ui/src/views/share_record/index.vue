@@ -31,12 +31,12 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text' },
             { label: T('User'), type: 'tag', slot: 'user' },
             { prop: 'peer_id', label: T('Peer'), type: 'text' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'expires_at', label: T('ExpireTime'), type: 'date', slot: 'expire' },
-            { label: T('ShareDuration'), type: 'text', slot: 'duration' }
+            { label: T('ShareDuration'), type: 'text', slot: 'duration' },
+            { prop: 'id', label: 'ID', type: 'text' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #user="{ row }">

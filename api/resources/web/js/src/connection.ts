@@ -3,7 +3,7 @@ import type { WebRtcSession } from "./webrtc-session";
 import * as message from "./message.js";
 import * as rendezvous from "./rendezvous.js";
 import { loadVp9 } from "./codec";
-import { probeDecoding, buildSupportedDecoding, CODEC_PREFERENCE, WebCodecsPipeline } from "./webcodecs";
+import { probeDecoding, buildSupportedDecoding, peerSupportsCodec, CODEC_PREFERENCE, WebCodecsPipeline } from "./webcodecs";
 import { passwordHash, credentialHash, challengeResponse } from "./password";
 import type { SharedPeer, ShareCredential } from "./share";
 import { SessionSink } from "./session-sink";
@@ -61,7 +61,9 @@ const SCHEMA=location.protocol=="https:"?"wss://":"ws://";
 //const cursorCanvas = document.createElement("canvas");
 
 // Signaling and WSS-specific key installation stay outside the session loop.
-type SessionTransport = Pick<Websock, "next" | "sendMessage" | "close">;
+type SessionTransport = Pick<Websock, "next" | "sendMessage" | "close"> & {
+  bufferedAmount?(): number | null;
+};
 const RS_PK = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
 
 // Session-scoped state shared by every transport attempt of one connection
@@ -631,9 +633,17 @@ export default class Connection {
       return undefined;
     }
     if (protocol !== "wss:") return undefined;
+    const proxied = typeof window !== "undefined" && !!window.deskforgeWsProxy;
+    let gatewayStun: { host: string; port: number } | null = null;
+    if (proxied && window.deskforgeStun && typeof location !== "undefined") {
+      gatewayStun = {
+        host: location.hostname,
+        port: window.deskforgeStunPort ?? 21116,
+      };
+    }
     try {
       return await createWebRtcOffer(
-        { iceServers: iceServersFor(uri, !!window.deskforgeWsProxy) },
+        { iceServers: iceServersFor(uri, proxied, gatewayStun) },
         onCandidate,
       );
     } catch (error) {
@@ -801,6 +811,7 @@ export default class Connection {
           ws.sendMessage({ test_delay });
           const presented = this.context.sink.takePresentedFrames?.();
           const presentation = this.context.sink.takePresentationMetrics?.();
+          this.observeSendBuffered();
           this.context.sink.emit({ name: "quality_status", payload: this._quality.sample(
             performance.now(), test_delay.last_delay, test_delay.target_bitrate,
             presented, presentation
@@ -1246,6 +1257,12 @@ export default class Connection {
       this._setDecoderDisplay(display, width, height);
       this.loadVideoDecoder();
       this.context.sink.emit({ name: "switch_display", payload: misc.switch_display });
+    } else if (misc.supported_encoding) {
+      if (this._peerInfo) {
+        this._peerInfo = { ...this._peerInfo, encoding: misc.supported_encoding };
+      }
+      this.context.sink.emit({ name: "supported_encoding", payload: misc.supported_encoding });
+      if (this._updateSupportedDecoding() && this._loginSent) this._sendSupportedDecodingUpdate();
     } else if (misc.close_reason) {
       this.msgbox("error", "Connection Error", misc.close_reason);
       this.close();
@@ -1303,7 +1320,12 @@ export default class Connection {
     key_event.down = down;
     key_event.press = press;
     key_event.modifiers = this.getMod(alt, ctrl, shift, command);
-    this._ws?.sendMessage({ key_event });
+    const ws = this._ws;
+    if (ws) {
+      ws.sendMessage({ key_event });
+      this._quality.input(performance.now(), true);
+      this.observeSendBuffered();
+    }
   }
 
   ctrlAltDel() {
@@ -1319,7 +1341,12 @@ export default class Connection {
 
   inputString(seq: string) {
     const key_event = message.KeyEvent.fromPartial({ seq });
-    this._ws?.sendMessage({ key_event });
+    const ws = this._ws;
+    if (ws) {
+      ws.sendMessage({ key_event });
+      this._quality.input(performance.now(), true);
+      this.observeSendBuffered();
+    }
   }
 
   switchDisplay(display: number) {
@@ -1392,7 +1419,21 @@ export default class Connection {
       y,
       modifiers: this.getMod(alt, ctrl, shift, command),
     });
-    this._ws?.sendMessage({ mouse_event });
+    const ws = this._ws;
+    if (ws) {
+      ws.sendMessage({ mouse_event });
+      // A move-only event (mask 0) is continuous motion, not discrete input.
+      this._quality.input(performance.now(), mask !== 0);
+      this.observeSendBuffered();
+    }
+  }
+
+  private observeSendBuffered() {
+    try {
+      this._quality.sendBuffered(this._ws?.bufferedAmount?.());
+    } catch {
+      // A missing or throwing bufferedAmount must not affect input or sampling.
+    }
   }
 
   toggleOption(name: string) {
@@ -1475,7 +1516,13 @@ export default class Connection {
   }
 
   setCodecPreference(value: string) {
-    if (value !== "auto" && !this._availableCodecs().includes(value)) return;
+    if (
+      value !== "auto" &&
+      (!this._availableCodecs().includes(value) ||
+        !peerSupportsCodec(this._peerInfo?.encoding, value))
+    ) {
+      return;
+    }
     this.setOption("codec-preference", value);
     if (this._updateSupportedDecoding() && this._loginSent) this._sendSupportedDecodingUpdate();
   }
@@ -1487,7 +1534,11 @@ export default class Connection {
   _updateSupportedDecoding() {
     const previous = this._supportedDecoding;
     this._supportedDecoding = buildSupportedDecoding(
-      this._probedDecoding, this._deadCodecs, this.context.options?.["codec-preference"], this._codecRanking
+      this._probedDecoding,
+      this._deadCodecs,
+      this.context.options?.["codec-preference"],
+      this._codecRanking,
+      this._peerInfo?.encoding
     );
     this.context.sink.emit({ name: "available_codecs", payload: this._availableCodecs() });
     return previous.prefer !== this._supportedDecoding.prefer || CODEC_PREFERENCE.some(
@@ -1606,6 +1657,9 @@ export default class Connection {
         },
         onPresentationPath: (path: string) => {
           if (generation === this._decoderGeneration) this._quality.presentationPath(path);
+        },
+        onFramePresented: (at: number) => {
+          if (generation === this._decoderGeneration) this._quality.framePresented(at);
         },
         onNeedKey: (_codec: string) => {
           if (generation === this._decoderGeneration) this._requestRefresh();

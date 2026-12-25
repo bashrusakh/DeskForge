@@ -1,6 +1,8 @@
-﻿package middleware
+package middleware
 
 import (
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/service"
@@ -38,7 +40,14 @@ func RustAuth() gin.HandlerFunc {
 			}
 		}
 
-		user, ut := service.AllService.UserService.InfoByAccessToken(token)
+		user, ut, err := service.AllService.UserService.InfoByAccessTokenChecked(c.Request.Context(), token)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"error": "AuthDatabaseUnavailable",
+			})
+			c.Abort()
+			return
+		}
 		if user.Id == 0 {
 			c.JSON(401, gin.H{
 				"error": "Unauthorized",

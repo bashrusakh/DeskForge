@@ -269,6 +269,12 @@ export const asyncRoutes: AppRouteRecord[] = [
         meta: { title: 'Backup', icon: 'Download' },
         component: () => import('@/views/server/backup.vue'),
       },
+      {
+        path: 'upgrade',
+        name: 'ServerUpgrade',
+        meta: { title: 'UpgradeDiscovery', icon: 'Upload' },
+        component: () => import('@/views/server/upgrade.vue'),
+      },
     ],
   },
   // === My Profile (user self-service) ===

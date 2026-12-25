@@ -38,13 +38,13 @@
           @selection-change="handleSelectionChange"
           row-key="row_id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text', slot: 'id', minWidth: 170 },
+            { prop: 'alias', label: T('Alias'), type: 'text' },
             { label: T('Status'), type: 'status', slot: 'status' },
+            { prop: 'id', label: 'ID', type: 'text', slot: 'id', minWidth: 170 },
             { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'username', label: T('Username'), type: 'text' },
             { prop: 'hostname', label: T('Hostname'), type: 'text' },
             { prop: 'tags', label: T('Tags'), type: 'tag' },
-            { prop: 'alias', label: T('Alias'), type: 'text' },
             { prop: 'peer.version', label: T('Version'), type: 'text' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
@@ -56,16 +56,17 @@
           </div>
         </template>
         <template #status="{ row }">
-          <peer-presence :status="presence(row)"/>
+          <el-tag v-if="row.deleted" type="warning">{{ T('AddressBookDeviceDeleted') }}</el-tag>
+          <peer-presence v-else :status="presence(row)"/>
         </template>
         <template #collection="{ row }">
           <cell-text :text="row.collection_id === 0 ? T('MyAddressBook') : (collectionListRes.list.find(c => c.id === row.collection_id)?.name || '—')" />
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
-            { id: 'connectByClient', label: T('RowConnect'), run: () => connectByClient(row.id) },
-            { id: 'toShowShare', label: T('ShareByWebClient'), run: () => toShowShare(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
-            { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
+            { id: 'connectByClient', label: T('RowConnect'), disabled: row.deleted, run: () => connectByClient(row.id) },
+            { id: 'toShowShare', label: T('ShareByWebClient'), disabled: row.deleted, run: () => toShowShare(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
+            { id: 'toWebClientLink', label: T('RowWebClient'), disabled: row.deleted, run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
             { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
           ]" />
         </template>

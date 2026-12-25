@@ -28,10 +28,16 @@ REPORT_COUNT_KEYS = (
     ("unassigned", "AccessCountUnassigned"),
     ("hbbs_disabled", "HbbsDisabled"),
 )
-TOKEN_HEADER_KEYS = (
-    "Name", "DeviceTokenScopes", "DeviceTokenCreatedBy", "DeviceTokenExpiresAt",
-    "Status", "DeviceTokenLastUsed", "Actions",
-)
+TOKEN_HEADER_KEYS = {
+    "legacy": (
+        "Name", "DeviceTokenScopes", "DeviceTokenCreatedBy", "DeviceTokenExpiresAt",
+        "Status", "DeviceTokenLastUsed", "Actions",
+    ),
+    "current": (
+        "Name", "Status", "DeviceTokenScopes", "DeviceTokenCreatedBy",
+        "DeviceTokenLastUsed", "DeviceTokenExpiresAt", "Actions",
+    ),
+}
 TIME = re.compile(r"\b\d{2}:\d{2}:\d{2}\b")
 
 
@@ -199,25 +205,58 @@ def check_tokens(page, translate, revision, label, output, report):
     expect(tokens.locator(".page-section__subtitle")).to_have_text(
         format_message(translate("RecordCount"), count=len(DEVICE_TOKENS["list"])))
     table = tokens.locator(".data-table")
-    headers = [translate(key) for key in TOKEN_HEADER_KEYS]
-    expect(table.locator("th .cell")).to_have_text(headers)
+    header_cells = table.locator("th .cell")
+    if revision == "head":
+        header_keys = TOKEN_HEADER_KEYS["current"]
+        headers = [translate(key) for key in header_keys]
+        expect(header_cells).to_have_text(headers)
+    else:
+        allowed_orders = [
+            [translate(key) for key in keys] for keys in TOKEN_HEADER_KEYS.values()
+        ]
+        try:
+            page.wait_for_function("""allowed => {
+                const labels = Array.from(
+                    document.querySelectorAll('.device-token-page .data-table th .cell'),
+                    cell => cell.innerText.trim());
+                return allowed.some(order => labels.length === order.length &&
+                    labels.every((label, index) => label === order[index]));
+            }""", arg=allowed_orders)
+        except PlaywrightTimeoutError as error:
+            actual = [text.strip() for text in header_cells.all_inner_texts()]
+            raise AssertionError(
+                f"{label}: token header order {actual} matches neither legacy nor current order"
+            ) from error
+        headers = [text.strip() for text in header_cells.all_inner_texts()]
+        matched = next(
+            (name for name, keys in TOKEN_HEADER_KEYS.items()
+             if headers == [translate(key) for key in keys]),
+            None)
+        require(matched is not None,
+                f"{label}: token header order {headers} matches neither legacy nor current order")
+        header_keys = TOKEN_HEADER_KEYS[matched]
     rows = table.locator(".el-table__body-wrapper tbody tr")
     expect(rows).to_have_count(len(DEVICE_TOKENS["list"]))
     by_name = {row.locator("td").first.inner_text().strip(): row for row in rows.all()}
     require(set(by_name) == {token["name"] for token in DEVICE_TOKENS["list"]},
             f"{label}: token rows lost names: {sorted(by_name)}")
 
+    column = {key: index for index, key in enumerate(header_keys)}
     active = by_name["CI deploy token"]
-    expect(active.locator("td").nth(2)).to_have_text(ACCESS_USERS[0]["username"])
-    expect(active.locator("td").nth(3)).to_have_text(translate("DeviceTokenNever"))
-    expect(active.locator("td").nth(5)).to_contain_text("2026")
-    expect(active.locator("td").nth(5)).to_contain_text(TIME)
+    expect(active.locator("td").nth(column["DeviceTokenCreatedBy"])).to_have_text(
+        ACCESS_USERS[0]["username"])
+    expect(active.locator("td").nth(column["DeviceTokenExpiresAt"])).to_have_text(
+        translate("DeviceTokenNever"))
+    expect(active.locator("td").nth(column["DeviceTokenLastUsed"])).to_contain_text("2026")
+    expect(active.locator("td").nth(column["DeviceTokenLastUsed"])).to_contain_text(TIME)
     expired = by_name["Expired bootstrap"]
-    expect(expired.locator("td").nth(3)).to_contain_text("2020")
-    expect(expired.locator("td").nth(3)).to_contain_text(TIME)
-    expect(expired.locator("td").nth(5)).to_have_text(translate("DeviceTokenNever"))
+    expect(expired.locator("td").nth(column["DeviceTokenExpiresAt"])).to_contain_text("2020")
+    expect(expired.locator("td").nth(column["DeviceTokenExpiresAt"])).to_contain_text(TIME)
+    expect(expired.locator("td").nth(column["DeviceTokenLastUsed"])).to_have_text(
+        translate("DeviceTokenNever"))
     revoked = by_name["Old operator token"]
-    expect(revoked.locator("td").nth(3)).to_have_text(translate("DeviceTokenNever"))
+    expect(revoked.locator("td").nth(column["DeviceTokenExpiresAt"])).to_have_text(
+        translate("DeviceTokenNever"))
 
     text = tokens.inner_text()
     require("dfd_" not in text, f"{label}: device token secret rendered in the table")
@@ -227,11 +266,11 @@ def check_tokens(page, translate, revision, label, output, report):
 
     if revision == "head":
         expect(active.locator(".el-tag")).to_have_text([
-            translate("DeviceTokenScopeDevicesRead"), translate("DeviceTokenScopeDevicesWrite"),
             translate("DeviceTokenActive"),
+            translate("DeviceTokenScopeDevicesRead"), translate("DeviceTokenScopeDevicesWrite"),
         ])
-        expect(expired.locator(".el-tag").last).to_have_text(translate("DeviceTokenExpired"))
-        expect(revoked.locator(".el-tag").last).to_have_text(translate("DeviceTokenRevoked"))
+        expect(expired.locator(".el-tag").first).to_have_text(translate("DeviceTokenExpired"))
+        expect(revoked.locator(".el-tag").first).to_have_text(translate("DeviceTokenRevoked"))
         # Only row actions count here; cell text disclosures are separate controls.
         expect(active.locator(".row-actions button")).to_have_count(1)
         expect(expired.locator(".row-actions button")).to_have_count(1)

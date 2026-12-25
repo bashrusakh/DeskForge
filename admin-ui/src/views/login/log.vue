@@ -35,15 +35,15 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text' },
-            { label: T('Owner'), type: 'tag', slot: 'owner' },
             { prop: 'client', label: T('LoginClient'), type: 'text' },
             { label: T('Peer'), type: 'text', slot: 'peer' },
-            { prop: 'uuid', label: 'uuid', type: 'text' },
-            { prop: 'ip', label: 'IP', type: 'text' },
+            { label: T('Owner'), type: 'tag', slot: 'owner' },
             { prop: 'type', label: T('LoginMethod'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'platform', label: T('LoginPlatform'), type: 'text' },
-            { prop: 'created_at', label: T('CreatedAt'), type: 'date' }
+            { prop: 'ip', label: 'IP', type: 'text' },
+            { prop: 'uuid', label: 'uuid', type: 'text' },
+            { prop: 'id', label: 'ID', type: 'text' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">

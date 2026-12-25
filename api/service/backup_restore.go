@@ -51,8 +51,13 @@ type BackupRestoreOptions struct {
 	// ResolvePaths, when set, replaces Paths: it runs with the deployment
 	// environment archived in the backup (deployment/.env) after the archive
 	// is indexed and before identity validation or any write. The caller owns
-	// constraining the destinations it returns.
+	// constraining the destinations it returns. The archived environment is
+	// never used to choose the artifact root destination.
 	ResolvePaths func(archivedEnv map[string]string) (BackupPaths, error)
+	// RestoreRoots, when set, are the fixed mounted roots the non-artifact
+	// restore destinations must resolve inside. Empty keeps the service-level
+	// preflight without the mounted-root allowlist (the CLI supplies them).
+	RestoreRoots []string
 	// Context bounds external database child processes. The restore CLI ties
 	// it to interrupt signals so Ctrl-C kills the client's process group.
 	Context        context.Context
@@ -140,26 +145,41 @@ func (s *BackupService) Restore(opts BackupRestoreOptions) (result BackupRestore
 	result.DatabaseEngine = index.manifest.DatabaseEngine
 	result.Entries = len(index.entries)
 
-	if opts.ResolvePaths != nil {
-		archivedEnv, err := index.deploymentEnvironment()
+	var archivedEnv map[string]string
+	if opts.ResolvePaths != nil || index.hasArtifactEntries() {
+		archivedEnv, err = index.deploymentEnvironment()
 		if err != nil {
 			return result, err
 		}
-		resolved, err := opts.ResolvePaths(archivedEnv)
-		if err != nil {
-			return result, err
+		if opts.ResolvePaths != nil {
+			resolved, resolveErr := opts.ResolvePaths(archivedEnv)
+			if resolveErr != nil {
+				return result, resolveErr
+			}
+			opts.Paths = resolved
 		}
-		opts.Paths = resolved
+	}
+	if opts.Paths.ArtifactsDir != "" {
+		if root, err := config.NormalizeLocalArtifactRoot(opts.Paths.ArtifactsDir); err == nil {
+			opts.Paths.ArtifactsDir = root
+		}
+	}
+	if err := validateRestoreArchivedArtifactRoot(index, archivedEnv, opts.Paths.ArtifactsDir); err != nil {
+		return result, err
 	}
 	// Identity validation runs after path resolution: the archived deployment
 	// environment may be the only surviving source of the database engine.
 	if err := validateRestoreIdentity(index.manifest, opts); err != nil {
 		return result, err
 	}
-	// A required destination missing (for example DB_URL=:memory:) must fail
-	// before the first write, not after a partially restored tree. The engine
-	// is consistent at this point.
-	if err := ValidateRequiredRestoreDestinations(opts.Paths, index.manifest.DatabaseEngine); err != nil {
+	// Validate every destination before the first write so a missing,
+	// overlapping, unsafe or non-directory artifact root cannot leave partial
+	// restored state.
+	if len(opts.RestoreRoots) > 0 {
+		if err := ValidateRestoreDestinations(opts.Paths, opts.RestoreRoots); err != nil {
+			return result, err
+		}
+	} else if err := validateRestorePreflight(opts.Paths); err != nil {
 		return result, err
 	}
 	if err := validateRestoreLayout(index, opts); err != nil {
@@ -305,6 +325,13 @@ func indexRestoreArchive(reader *zip.Reader) (*restoreArchiveIndex, error) {
 	if manifest.SchemaVersion != BackupSchemaVersion {
 		return nil, fmt.Errorf("%w: unsupported schema version %d", ErrBackupRestoreInvalid, manifest.SchemaVersion)
 	}
+	// Archives created before artifact coverage became explicit have no
+	// artifact_storage field; those values stay accepted.
+	switch manifest.ArtifactStorage {
+	case "", config.StorageTypeLocal, config.StorageTypeS3:
+	default:
+		return nil, fmt.Errorf("%w: unsupported artifact storage %q", ErrBackupRestoreInvalid, manifest.ArtifactStorage)
+	}
 	entries := make(map[string]BackupManifestEntry, len(manifest.Entries))
 	for _, entry := range manifest.Entries {
 		name, err := backupManifestRawName(entry)
@@ -336,6 +363,43 @@ func indexRestoreArchive(reader *zip.Reader) (*restoreArchiveIndex, error) {
 		}
 	}
 	return &restoreArchiveIndex{manifest: manifest, files: byName, entries: entries}, nil
+}
+
+// hasArtifactEntries reports whether the archive holds local artifact tree
+// entries that restore into the configured artifact root.
+func (i *restoreArchiveIndex) hasArtifactEntries() bool {
+	for name := range i.entries {
+		if strings.HasPrefix(name, BackupFilesArtifactsPrefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// validateRestoreArchivedArtifactRoot keeps an archived deployment .env from
+// choosing the artifact write destination. When the archive carries artifact
+// entries and its .env names a different root than the operator-trusted
+// effective root, the restore fails before any write and asks for explicit
+// operator input.
+func validateRestoreArchivedArtifactRoot(index *restoreArchiveIndex, archivedEnv map[string]string, effectiveRoot string) error {
+	if len(archivedEnv) == 0 || !index.hasArtifactEntries() {
+		return nil
+	}
+	archivedRoot := strings.TrimSpace(archivedEnv["RUSTDESK_API_STORAGE_LOCAL_ROOT"])
+	if archivedRoot == "" || sameArtifactRoot(archivedRoot, effectiveRoot) {
+		return nil
+	}
+	return fmt.Errorf("backup restore: archive contains artifact entries from %q, but the effective local artifact root is %q; archived .env cannot choose the destination root: pass it explicitly with RUSTDESK_API_STORAGE_LOCAL_ROOT=%s or storage.local.root in the configuration",
+		archivedRoot, effectiveRoot, archivedRoot)
+}
+
+func sameArtifactRoot(a, b string) bool {
+	normA, errA := config.NormalizeLocalArtifactRoot(a)
+	normB, errB := config.NormalizeLocalArtifactRoot(b)
+	if errA == nil && errB == nil {
+		return normA == normB
+	}
+	return strings.TrimSpace(a) == strings.TrimSpace(b)
 }
 
 // deploymentEnvironment parses the archived deployment/.env, when present.
@@ -714,7 +778,8 @@ func applyRestore(opts BackupRestoreOptions, index *restoreArchiveIndex, safety 
 }
 
 // restoreTreeRoot maps an archive file-tree entry to its destination root and
-// archive-relative remainder.
+// archive-relative remainder. The files/rdgen-data prefix is the historical
+// archive name for the local artifact root and maps to the configured root.
 func restoreTreeRoot(paths BackupPaths, name string) (root, rel string, ok bool) {
 	for _, tree := range []struct {
 		prefix string

@@ -31,11 +31,6 @@ func (srs *ShareRecordService) InfoById(id uint) *model.ShareRecord {
 	return u
 }
 
-func (srs *ShareRecordService) List(page, pageSize uint, where func(tx *gorm.DB)) *model.ShareRecordList {
-	res, _ := srs.ListChecked(page, pageSize, where)
-	return res
-}
-
 // ListChecked reports database failures to the history UI.
 func (srs *ShareRecordService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.ShareRecordList, error) {
 	res := &model.ShareRecordList{ShareRecords: []*model.ShareRecord{}}
