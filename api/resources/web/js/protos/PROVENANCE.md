@@ -38,7 +38,7 @@ bun install --frozen-lockfile --ignore-scripts
 python3 ts_proto.py
 ```
 
-Buf and ts-proto 2.25.0 are locked in `bun.lock`.
+Buf and ts-proto 2.25.6 are locked in `bun.lock`.
 The generator writes one canonical pair:
 `api/resources/web/js/src/{message,rendezvous}.ts`. The web client and
 its golden-wire tests consume these files directly. Admin UI does not

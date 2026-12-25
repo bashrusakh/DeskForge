@@ -3,7 +3,7 @@
 
 Single source of truth: protos/message.proto + protos/rendezvous.proto
 (see protos/PROVENANCE.md). Generation runs Buf with the locally
-installed ts-proto 2.25.0 plugin (protoc-gen-ts_proto), then writes the
+installed ts-proto 2.25.6 plugin (protoc-gen-ts_proto), then writes the
 result to the browser core source directory.
 
 Fails non-zero when Buf or the plugin is missing or generation fails.
