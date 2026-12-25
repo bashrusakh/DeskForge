@@ -48,7 +48,7 @@ func (ct *AddressBook) List(c *gin.Context) {
 	res, err := service.AllService.AddressBookService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
-			return txc.Select("id,name")
+			return txc.Select("id,name").Where("user_id = ?", query.UserId)
 		})
 		if query.Id != "" {
 			tx.Where("id like ?", "%"+query.Id+"%")

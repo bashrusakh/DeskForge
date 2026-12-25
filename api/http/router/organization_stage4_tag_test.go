@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"rustdesk-server/api/model"
+	"rustdesk-server/api/model/custom_types"
 	"rustdesk-server/api/utils"
 )
 
@@ -41,6 +42,115 @@ func tagCountForUser(t *testing.T, h *orgHarness, userID uint) int64 {
 		t.Fatal(err)
 	}
 	return count
+}
+
+func TestStage4PersonalAddressBookCollectionPreloadScope(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	type collectionView struct {
+		Id   uint   `json:"id"`
+		Name string `json:"name"`
+	}
+	type rowView struct {
+		Id           string          `json:"id"`
+		Alias        string          `json:"alias"`
+		Username     string          `json:"username"`
+		Hostname     string          `json:"hostname"`
+		Tags         []string        `json:"tags"`
+		CollectionId uint            `json:"collection_id"`
+		Collection   *collectionView `json:"collection"`
+	}
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+	}{
+		{"flag on cross-organization", true},
+		{"flag off local users", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newOrgStage4Harness(t, tc.enabled)
+			var ownerA, ownerB *model.User
+			token := "personal-ab-a-token"
+			if tc.enabled {
+				orgA := h.createOrg("Address Book Alpha", 0)
+				orgB := h.createOrg("Address Book Beta", 0)
+				defaultA, _ := h.orgGroups(orgA.Id)
+				defaultB, _ := h.orgGroups(orgB.Id)
+				ownerA = h.createUserInGroup("personal-ab-a", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+				ownerB = h.createUserInGroup("personal-ab-b", model.RoleSelfService, orgB.Id, model.OrgRoleMember, defaultB.Id)
+			} else {
+				ownerA = h.createUser("local-personal-ab-a", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+				ownerB = h.createUser("local-personal-ab-b", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+			}
+			h.grantToken(ownerA, token)
+			collectionA := &model.AddressBookCollection{UserId: ownerA.Id, Name: "Own Personal Address Collection"}
+			collectionB := &model.AddressBookCollection{UserId: ownerB.Id, Name: "Foreign Secret Address Collection"}
+			for _, collection := range []*model.AddressBookCollection{collectionA, collectionB} {
+				if err := h.db.Create(collection).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, row := range []*model.AddressBook{
+				{Id: "own-ab-peer", UserId: ownerA.Id, CollectionId: collectionA.Id,
+					Alias: "own-alias", Username: "own-user", Hostname: "own-host",
+					Tags: custom_types.AutoJson([]byte(`["own"]`))},
+				{Id: "corrupt-ab-peer", UserId: ownerA.Id, CollectionId: collectionB.Id,
+					Alias: "corrupt-alias", Username: "corrupt-user", Hostname: "corrupt-host",
+					Tags: custom_types.AutoJson([]byte(`["foreign"]`))},
+			} {
+				if err := h.db.Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			env := h.mustOK(token, http.MethodGet, "/api/admin/my/address_book/list?page=1&page_size=10", "", nil)
+			raw := string(env.Data)
+			if strings.Contains(raw, collectionB.Name) {
+				t.Fatalf("personal address-book list leaked foreign collection name: %s", raw)
+			}
+			var list struct {
+				Total uint      `json:"total"`
+				List  []rowView `json:"list"`
+			}
+			if err := json.Unmarshal(env.Data, &list); err != nil {
+				t.Fatalf("decode personal address-book list %s: %v", raw, err)
+			}
+			if list.Total != 2 || len(list.List) != 2 {
+				t.Fatalf("personal address-book list total=%d rows=%d, want 2", list.Total, len(list.List))
+			}
+			seen := map[string]rowView{}
+			for _, row := range list.List {
+				seen[row.Id] = row
+			}
+			own, ok := seen["own-ab-peer"]
+			if !ok || own.Collection == nil || own.Collection.Id != collectionA.Id || own.Collection.Name != collectionA.Name {
+				t.Fatalf("own address-book row preload = %+v ok=%v, want collection %d %q", own, ok, collectionA.Id, collectionA.Name)
+			}
+			if own.Alias != "own-alias" || own.Username != "own-user" || own.Hostname != "own-host" ||
+				own.CollectionId != collectionA.Id || len(own.Tags) != 1 || own.Tags[0] != "own" {
+				t.Fatalf("own safe fields changed: %+v", own)
+			}
+			corrupt, ok := seen["corrupt-ab-peer"]
+			if !ok || corrupt.Collection != nil {
+				t.Fatalf("corrupted address-book row = %+v ok=%v, want nil collection", corrupt, ok)
+			}
+			if corrupt.Alias != "corrupt-alias" || corrupt.Username != "corrupt-user" || corrupt.Hostname != "corrupt-host" ||
+				corrupt.CollectionId != collectionB.Id || len(corrupt.Tags) != 1 || corrupt.Tags[0] != "foreign" {
+				t.Fatalf("corrupted safe fields changed: %+v", corrupt)
+			}
+
+			status, createEnv, createRaw := h.request(token, http.MethodPost, "/api/admin/my/address_book/create",
+				fmt.Sprintf(`{"id":"blocked-ab-peer","collection_id":%d}`, collectionB.Id), nil)
+			if status != http.StatusOK || createEnv.Code != 101 || createEnv.Message != "Params error" {
+				t.Fatalf("foreign personal address-book create status=%d code=%d message=%q raw=%s",
+					status, createEnv.Code, createEnv.Message, createRaw)
+			}
+			var blocked int64
+			if err := h.db.Model(&model.AddressBook{}).
+				Where("user_id = ? AND id = ?", ownerA.Id, "blocked-ab-peer").Count(&blocked).Error; err != nil || blocked != 0 {
+				t.Fatalf("blocked create rows=%d err=%v, want 0", blocked, err)
+			}
+		})
+	}
 }
 
 func TestStage4PersonalTagOwnership(t *testing.T) {
