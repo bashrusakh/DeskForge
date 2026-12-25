@@ -326,9 +326,14 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   organization disable cleanup; a missing, unreadable, revoked/expired or
   non-nil token with id `0`, a token of a disabled organization, or a
   caller-supplied non-zero token organization disagreeing with the persisted
-  row, fails closed as `SERVER_ERROR` with no deployment write and a failure
-  audit, and the persisted organization is authoritative. Cross-organization deploy and CLI
-  actions write no peer or deployment row; deploy answers `ID_TAKEN` or
+  row, fails closed as `SERVER_ERROR` with no deployment write. Pre-transaction
+  failures write a `result=failure` audit entry; a deployment transaction
+  failure (including the in-transaction token re-check) writes an ambiguous
+  best-effort entry (`result=unknown` with `reason=rollback_unconfirmed`, or
+  `reason=commit_unconfirmed` when only the commit acknowledgement was lost),
+  following server-audit failure-result semantics, and the persisted
+  organization is authoritative. Cross-organization deploy and CLI actions
+  write no peer or deployment row; deploy answers `ID_TAKEN` or
   `SERVER_ERROR` as specified in the API contract, and organization-boundary
   CLI peer denial renders as a missing projection (`device: registration not
   found` with a rejected `registration_not_found` audit). CLI username lookup

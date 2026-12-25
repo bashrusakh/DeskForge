@@ -372,8 +372,14 @@ batches are rejected as a whole before any mutation.
   organization disable cleanup; a missing or unreadable token, a
   revoked/expired token or a token of a disabled organization, a non-nil token
   with id `0`, or a caller-supplied non-zero token organization that disagrees
-  with the persisted row fails closed as `SERVER_ERROR` with a failure audit and
-  no deployment write, and the persisted organization is authoritative. An
+  with the persisted row fails closed as `SERVER_ERROR` with no deployment
+  write. Pre-transaction validation failures write a `result=failure` audit
+  entry; a deployment transaction failure (including the in-transaction token
+  re-check for a revoked/expired token or disabled organization) writes an
+  ambiguous best-effort entry (`result=unknown` with
+  `reason=rollback_unconfirmed`, or `reason=commit_unconfirmed` when only the
+  commit acknowledgement was lost), following server-audit failure-result
+  semantics. The persisted organization is authoritative. An
   existing projection peer already attributed to a foreign organization answers
   `ID_TAKEN` with no deployment write even when HBBS reports the id not found;
   unowned and own-organization rows keep existing rules. The deploy transaction
@@ -1048,11 +1054,15 @@ next deployment of that id replaces the row with a fresh tuple and 24-hour TTL
 (expired rows are also removed by the retention maintenance pass). Token revoke
 or organization disable deletes unconsumed rows. A consumed row followed by a
 failed HBBS registration cannot be reused, so the client re-runs deploy before
-retrying. Each answer writes a `device_deploy` server-observed audit entry with
-the token id and the result code; a successful deploy-policy consumption writes
-a `device_deploy_consume` entry in the same transaction, naming the peer id and
-the announcing token id. The UUID, public key and token secret are never part
-of an audit row.
+retrying. Each answer writes a `device_deploy` server-observed audit entry;
+answers decided before the deployment transaction and entries committed by it
+carry the token id and the `deploy_result` code, while a failed transaction
+writes a best-effort ambiguous entry (`result=unknown` with
+`reason=rollback_unconfirmed`, or `reason=commit_unconfirmed` when only the
+commit acknowledgement was lost) without the token id or result code. A
+successful deploy-policy consumption writes a `device_deploy_consume` entry in
+the same transaction, naming the peer id and the announcing token id. The UUID,
+public key and token secret are never part of an audit row.
 
 Known limits of the P1 deployment check:
 
