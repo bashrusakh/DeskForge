@@ -54,8 +54,8 @@
               :columns="[
                 { prop: 'cmd', label: T('CommandName'), type: 'text' },
                 { prop: 'alias', label: T('Alias'), type: 'text' },
-                { prop: 'option', label: T('CommandArguments'), type: 'text' },
                 { label: T('CommandTarget'), type: 'text', slot: 'target' },
+                { prop: 'option', label: T('CommandArguments'), type: 'text' },
                 { prop: 'explain', label: T('CommandDescription'), type: 'text' },
                 { label: T('Actions'), type: 'actions', slot: 'actions' }
               ]"

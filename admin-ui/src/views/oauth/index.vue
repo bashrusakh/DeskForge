@@ -25,7 +25,6 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text' },
             { prop: 'op', label: T('IdP'), type: 'text' },
             { prop: 'oauth_type', label: T('Type'), type: 'text' },
             { label: T('AutoRegister'), type: 'tag', slot: 'registration' },
@@ -33,6 +32,7 @@
             { prop: 'pkce_method', label: T('PkceMethod'), type: 'text', slot: 'pkceMethod' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { prop: 'id', label: 'ID', type: 'text' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ]"
           @selection-change="selectedRows = $event"

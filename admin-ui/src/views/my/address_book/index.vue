@@ -38,13 +38,13 @@
           @selection-change="handleSelectionChange"
           row-key="row_id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text', slot: 'id', minWidth: 170 },
+            { prop: 'alias', label: T('Alias'), type: 'text' },
             { label: T('Status'), type: 'status', slot: 'status' },
+            { prop: 'id', label: 'ID', type: 'text', slot: 'id', minWidth: 170 },
             { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'username', label: T('Username'), type: 'text' },
             { prop: 'hostname', label: T('Hostname'), type: 'text' },
             { prop: 'tags', label: T('Tags'), type: 'tag' },
-            { prop: 'alias', label: T('Alias'), type: 'text' },
             { prop: 'peer.version', label: T('Version'), type: 'text' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"

@@ -28,11 +28,11 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text' },
             { label: T('Owner'), type: 'tag', slot: 'owner' },
             { label: T('Token'), type: 'text', slot: 'token' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'expired_at', label: T('ExpireTime'), type: 'date', slot: 'expire', minWidth: 200 },
+            { prop: 'id', label: 'ID', type: 'text' },
             { label: T('Actions'), type: 'actions', slot: 'actions' }
           ].map(column => sortableColumn(column, sortFields))"
       >

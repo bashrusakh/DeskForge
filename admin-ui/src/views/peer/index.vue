@@ -1145,9 +1145,9 @@
   const deviceManagementColumns: ColumnSetting[] = [
     { name: 'match_state', visible: false, label: 'DeviceRegistrationState' },
     { name: 'hbbs_status', visible: false, label: 'DeviceStatus' },
-    { name: 'guid', visible: false, label: 'DeviceGuid' },
     { name: 'last_hbbs_seen', visible: false, label: 'DeviceHbbsSeen' },
     { name: 'last_sysinfo_at', visible: false, label: 'DeviceInventoryUpdated' },
+    { name: 'guid', visible: false, label: 'DeviceGuid' },
     { name: 'note', visible: false, label: 'Note' },
   ]
   const allColumns = ref<ColumnSetting[]>(cloneColumnSettings([...defaultPeerColumnSettings, ...deviceManagementColumns]))
