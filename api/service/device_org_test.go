@@ -926,6 +926,42 @@ func TestDeviceCliOrgBoundary(t *testing.T) {
 	})
 }
 
+func TestDeviceCliMissingProjectionCauseByOrganizationFlag(t *testing.T) {
+	env := newDeviceOrgTestEnv(t)
+	orgA := env.createOrg("Cli Cause Org A", 0)
+	token, _ := orgAccessToken(t, env, orgA.Id, "cli-cause-token")
+	lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{}}
+	AllService.PeerService.ClaimLookup = lookup
+	const missingID = "stage4-cli-cause-missing"
+	lookup.registrations[missingID] = PeerRegistration{
+		Guid: projectionGuid(0xc1), Id: missingID,
+		Uuid: projectionHexUuid(0xc1), Status: 1,
+	}
+	request := DeviceCliAssignment{Id: missingID, Uuid: projectionBase64Uuid(0xc1)}
+
+	result := AllService.PeerService.AssignDeviceCli(request, token.Id)
+	assertDeviceCliLines(t, result, []string{"device: registration not found"})
+	flagOnAudit := latestAudit(t, env.db, model.ServerAuditActionDeviceCli)
+	wantFlagOn := fmt.Sprintf("token_id=%d cli_result=rejected cause=registration_not_found", token.Id)
+	if flagOnAudit.OrganizationId != orgA.Id || flagOnAudit.Result != model.ServerAuditResultFailure ||
+		flagOnAudit.ObjectGuid != nil || flagOnAudit.ObjectId != missingID || flagOnAudit.Context != wantFlagOn {
+		t.Fatalf("flag-on missing projection audit = %+v, want org %d context %q", flagOnAudit, orgA.Id, wantFlagOn)
+	}
+
+	env.cfg.App.OrganizationsEnabled = false
+	result = AllService.PeerService.AssignDeviceCli(request, token.Id)
+	assertDeviceCliLines(t, result, []string{"device: registration not found"})
+	flagOffAudit := latestAudit(t, env.db, model.ServerAuditActionDeviceCli)
+	wantFlagOff := fmt.Sprintf("token_id=%d cli_result=rejected cause=row_missing", token.Id)
+	if flagOffAudit.OrganizationId != 0 || flagOffAudit.Result != model.ServerAuditResultFailure ||
+		flagOffAudit.ObjectGuid != nil || flagOffAudit.ObjectId != missingID || flagOffAudit.Context != wantFlagOff {
+		t.Fatalf("flag-off missing projection audit = %+v, want org 0 context %q", flagOffAudit, wantFlagOff)
+	}
+	if got := countPeers(t, env.db); got != 0 {
+		t.Fatalf("missing projection requests created %d peers, want 0", got)
+	}
+}
+
 func TestAssignDeviceOrgValidationAndUserDeleteAudit(t *testing.T) {
 	env := newDeviceOrgTestEnv(t)
 	orgA := env.createOrg("Assign Org A", 0)

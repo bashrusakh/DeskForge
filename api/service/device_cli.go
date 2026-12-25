@@ -78,6 +78,7 @@ const (
 const (
 	deviceCliCauseInvalid              = "invalid"
 	deviceCliCauseRegistrationNotFound = "registration_not_found"
+	deviceCliCauseRowMissing           = "row_missing"
 	deviceCliCauseUuidMismatch         = "uuid_mismatch"
 	deviceCliCauseUnavailable          = "unavailable"
 	deviceCliCauseStore                = "store"
@@ -353,9 +354,15 @@ func deviceCliRejectionCause(err error) string {
 	switch {
 	case errors.Is(err, ErrPeerClaimInvalid):
 		return deviceCliCauseInvalid
-	case errors.Is(err, ErrPeerClaimRegistrationNotFound),
-		errors.Is(err, ErrPeerClaimRowMissing):
+	case errors.Is(err, ErrPeerClaimRegistrationNotFound):
 		return deviceCliCauseRegistrationNotFound
+	case errors.Is(err, ErrPeerClaimRowMissing):
+		// Flag-off keeps the legacy row_missing cause; with the flag on, a
+		// missing projection row is a uniform organization-boundary denial.
+		if organizationsFeatureEnabled() {
+			return deviceCliCauseRegistrationNotFound
+		}
+		return deviceCliCauseRowMissing
 	case errors.Is(err, ErrPeerClaimIdentityMismatch):
 		return deviceCliCauseUuidMismatch
 	case errors.Is(err, ErrPeerClaimUnavailable):

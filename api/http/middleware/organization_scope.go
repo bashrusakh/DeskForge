@@ -16,6 +16,8 @@ import (
 // native API requests. With the organization feature off it is a no-op. An
 // invalid, disabled or unscoped principal is rejected with the native 401
 // envelope before any handler can trust request-supplied organization values.
+// Database failures are distinct 503 AuthDatabaseUnavailable answers, matching
+// RustAuth.
 func OrgScopeNative() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !service.OrganizationsFeatureEnabled() {
@@ -35,13 +37,30 @@ func OrgScopeNative() gin.HandlerFunc {
 		}
 		principal, err := service.ResolveScopedPrincipal(service.DB, cur.Id)
 		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+			if isExpectedOrgScopeDenial(err) {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+			} else {
+				if global.Logger != nil {
+					global.Logger.Error("organization scope unavailable", "error", err)
+				}
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "AuthDatabaseUnavailable"})
+			}
 			c.Abort()
 			return
 		}
 		service.StoreRequestScope(c, principal.Scope)
 		c.Next()
 	}
+}
+
+// isExpectedOrgScopeDenial classifies expected persisted-principal scope
+// denials shared by the native and admin scope middlewares.
+func isExpectedOrgScopeDenial(err error) bool {
+	return errors.Is(err, service.ErrOrgContextDenied) ||
+		errors.Is(err, service.ErrOrgScopeRequired) ||
+		errors.Is(err, service.ErrScopeInvalid) ||
+		errors.Is(err, service.ErrOrganizationDisabled) ||
+		errors.Is(err, gorm.ErrRecordNotFound)
 }
 
 // OrgScopeAdmin resolves the persisted-principal scope for authenticated admin
@@ -66,11 +85,7 @@ func OrgScopeAdmin() gin.HandlerFunc {
 		}
 		principal, err := service.ResolveScopedPrincipal(service.DB, cur.Id)
 		if err != nil {
-			if errors.Is(err, service.ErrOrgContextDenied) ||
-				errors.Is(err, service.ErrOrgScopeRequired) ||
-				errors.Is(err, service.ErrScopeInvalid) ||
-				errors.Is(err, service.ErrOrganizationDisabled) ||
-				errors.Is(err, gorm.ErrRecordNotFound) {
+			if isExpectedOrgScopeDenial(err) {
 				response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
 			} else {
 				if global.Logger != nil {

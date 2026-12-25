@@ -734,6 +734,178 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				}
 			})
 
+			t.Run("deploy_existing_registration_token_state", func(t *testing.T) {
+				const peerID = "stage4-existing-deploy-peer"
+				const deploySeed = byte(0xa5)
+				setup := func(t *testing.T) (*model.Organization, *model.DeviceApiToken, *fakeDeployLookup) {
+					t.Helper()
+					reset(t)
+					env := stage4PortabilityEnv(t, db)
+					orgA := env.createOrg("Stage4 Existing Deploy A", 0)
+					owner := env.createUser("stage4-existing-deploy-owner", model.RoleSelfService,
+						orgA.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+					token, _ := orgAccessToken(t, env, orgA.Id, "stage4-existing-deploy-token")
+					guid := stage4PortabilityGuid(120)
+					stage4PortabilityPeer(t, db, peerID, guid, func(p *model.Peer) {
+						p.Uuid = projectionBase64Uuid(deploySeed)
+						p.UserId = owner.Id
+						p.AssignmentState = model.PeerAssignmentStateVerified
+					})
+					lookup := &fakeDeployLookup{registrations: map[string]PeerRegistration{
+						peerID: {Guid: guid, Id: peerID, Uuid: deployUuidHex(deploySeed), Pk: deployPkHex(deploySeed), Status: 1},
+					}}
+					return orgA, token, lookup
+				}
+
+				deploy := func(token *model.DeviceApiToken, lookup PeerClaimLookup) DeviceDeployResult {
+					return AllService.DeviceDeploymentService.Deploy(
+						peerID, deployUuidBase64(deploySeed), deployPkBase64(deploySeed), token, lookup)
+				}
+				assertNoSuccessOrDeployment := func(t *testing.T) {
+					t.Helper()
+					var audits int64
+					if err := db.Model(&model.ServerAudit{}).
+						Where("action = ? AND result = ?", model.ServerAuditActionDeviceDeploy, model.ServerAuditResultSuccess).
+						Count(&audits).Error; err != nil || audits != 0 {
+						t.Fatalf("deploy success audits = %d err=%v, want 0", audits, err)
+					}
+					if deployments := countDeployments(t, db); deployments != 0 {
+						t.Fatalf("deploy rows = %d, want 0", deployments)
+					}
+				}
+
+				t.Run("active token returns OK with success audit", func(t *testing.T) {
+					orgA, token, lookup := setup(t)
+					if got := deploy(token, lookup); got != DeviceDeployResultOK {
+						t.Fatalf("active existing-registration deploy = %q, want OK", got)
+					}
+					audit := latestAudit(t, db, model.ServerAuditActionDeviceDeploy)
+					wantContext := fmt.Sprintf("token_id=%d deploy_result=OK", token.Id)
+					if audit.OrganizationId != orgA.Id || audit.Result != model.ServerAuditResultSuccess || audit.Context != wantContext {
+						t.Fatalf("active deploy audit = %+v, want org %d success %q", audit, orgA.Id, wantContext)
+					}
+					if deployments := countDeployments(t, db); deployments != 0 {
+						t.Fatalf("active existing-registration deploy wrote %d rows, want 0", deployments)
+					}
+				})
+
+				for _, tc := range []struct {
+					name   string
+					mutate func(t *testing.T, token *model.DeviceApiToken)
+				}{
+					{"revoked token", func(t *testing.T, token *model.DeviceApiToken) {
+						if err := db.Model(&model.DeviceApiToken{}).Where("id = ?", token.Id).Update("revoked_at", time.Now().Unix()).Error; err != nil {
+							t.Fatal(err)
+						}
+					}},
+					{"expired token", func(t *testing.T, token *model.DeviceApiToken) {
+						if err := db.Model(&model.DeviceApiToken{}).Where("id = ?", token.Id).Update("expires_at", time.Now().Add(-time.Hour).Unix()).Error; err != nil {
+							t.Fatal(err)
+						}
+					}},
+					{"missing persisted token", func(t *testing.T, token *model.DeviceApiToken) {
+						if err := db.Where("id = ?", token.Id).Delete(&model.DeviceApiToken{}).Error; err != nil {
+							t.Fatal(err)
+						}
+					}},
+					{"disabled organization", func(t *testing.T, token *model.DeviceApiToken) {
+						if err := db.Model(&model.Organization{}).Where("id = ?", token.OrganizationId).Update("status", model.OrganizationStatusDisabled).Error; err != nil {
+							t.Fatal(err)
+						}
+					}},
+				} {
+					tc := tc
+					t.Run(tc.name, func(t *testing.T) {
+						_, token, lookup := setup(t)
+						tc.mutate(t, token)
+						if got := deploy(token, lookup); got != DeviceDeployResultServerError {
+							t.Fatalf("deploy with %s = %q, want SERVER_ERROR", tc.name, got)
+						}
+						assertNoSuccessOrDeployment(t)
+					})
+				}
+
+				t.Run("concurrent revoke waits for token lock before success audit", func(t *testing.T) {
+					_, token, lookup := setup(t)
+					entered, releaseCh := make(chan struct{}), make(chan struct{})
+					var enteredOnce, releaseOnce sync.Once
+					release := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+					defer release()
+					const callbackName = "test:stage4_pause_deploy_success_audit"
+					err := db.Callback().Create().Before("gorm:create").Register(callbackName, func(tx *gorm.DB) {
+						table := tx.Statement.Table
+						if tx.Statement.Schema != nil {
+							table = tx.Statement.Schema.Table
+						}
+						if table != "server_audits" {
+							return
+						}
+						enteredOnce.Do(func() {
+							close(entered)
+							<-releaseCh
+						})
+					})
+					if err != nil {
+						t.Fatalf("register deploy success audit pause: %v", err)
+					}
+					t.Cleanup(func() { _ = db.Callback().Create().Remove(callbackName) })
+					deployDone := make(chan DeviceDeployResult, 1)
+					go func() { deployDone <- deploy(token, lookup) }()
+					waitRaceClosed(t, entered, "deploy token lock pause")
+					revokeDone := make(chan error, 1)
+					go func() { revokeDone <- AllService.DeviceTokenService.Revoke(token.Id, nil) }()
+					assertRaceDidNotComplete(t, revokeDone, "token revoke")
+					release()
+					if got := stage4WaitDeployResult(t, deployDone, "deploy"); got != DeviceDeployResultOK {
+						t.Fatalf("deploy racing revoke = %q, want OK", got)
+					}
+					if err := waitRaceDone(t, revokeDone, "token revoke"); err != nil {
+						t.Fatalf("revoke racing deploy: %v", err)
+					}
+					var stored model.DeviceApiToken
+					if err := db.First(&stored, token.Id).Error; err != nil || stored.RevokedAt == 0 {
+						t.Fatalf("token after deploy/revoke race = %+v err=%v, want revoked", stored, err)
+					}
+					if deployments := countDeployments(t, db); deployments != 0 {
+						t.Fatalf("deploy/revoke race left %d rows, want 0", deployments)
+					}
+					var successAudits int64
+					if err := db.Model(&model.ServerAudit{}).
+						Where("action = ? AND result = ?", model.ServerAuditActionDeviceDeploy, model.ServerAuditResultSuccess).
+						Count(&successAudits).Error; err != nil || successAudits != 1 {
+						t.Fatalf("deploy/revoke race success audits = %d err=%v, want 1", successAudits, err)
+					}
+				})
+
+				t.Run("revoke committed before transaction token check fails closed", func(t *testing.T) {
+					_, token, lookup := setup(t)
+					entered, releaseCh := make(chan struct{}), make(chan struct{})
+					lookup.before = func() {
+						close(entered)
+						<-releaseCh
+					}
+					released := false
+					release := func() {
+						if !released {
+							released = true
+							close(releaseCh)
+						}
+					}
+					defer release()
+					deployDone := make(chan DeviceDeployResult, 1)
+					go func() { deployDone <- deploy(token, lookup) }()
+					waitRaceClosed(t, entered, "deploy lookup pause")
+					if err := AllService.DeviceTokenService.Revoke(token.Id, nil); err != nil {
+						t.Fatalf("revoke during deploy lookup: %v", err)
+					}
+					release()
+					if got := stage4WaitDeployResult(t, deployDone, "deploy after revoke"); got != DeviceDeployResultServerError {
+						t.Fatalf("deploy after revoke commit = %q, want SERVER_ERROR", got)
+					}
+					assertNoSuccessOrDeployment(t)
+				})
+			})
+
 			t.Run("cli_audit_boundary", func(t *testing.T) {
 				reset(t)
 				env := stage4PortabilityEnv(t, db)
