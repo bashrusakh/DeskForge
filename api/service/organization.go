@@ -198,7 +198,10 @@ type OrganizationUpdateInput struct {
 	Status    *int
 }
 
-func organizationAuditContextForUpdate(current *model.Organization, input OrganizationUpdateInput, nextStatus int, revoked int64) ServerAuditContext {
+func organizationAuditContextForUpdate(current *model.Organization, input OrganizationUpdateInput, nextStatus int, revoked int64,
+	revokedDeviceTokens int64,
+	deletedDeviceDeployments int64,
+) ServerAuditContext {
 	var ctx ServerAuditContext
 	if input.Name != nil {
 		ctx.Count("name_changed", 1)
@@ -216,7 +219,40 @@ func organizationAuditContextForUpdate(current *model.Organization, input Organi
 	if revoked > 0 {
 		ctx.Count("revoked_sessions", revoked)
 	}
+	if revokedDeviceTokens > 0 {
+		ctx.Count("revoked_device_tokens", revokedDeviceTokens)
+	}
+	if deletedDeviceDeployments > 0 {
+		ctx.Count("deleted_device_deployments", deletedDeviceDeployments)
+	}
 	return ctx
+}
+
+// revokeOrganizationDeviceCredentialsTx revokes every active device API token
+// of orgID and removes the unconsumed deployment rows of those tokens and of
+// the organization itself. It runs inside the caller's disabling transaction so
+// a failed audit rolls the cleanup back too.
+func revokeOrganizationDeviceCredentialsTx(tx *gorm.DB, orgID uint) (int64, int64, error) {
+	now := deviceTokenNow().Unix()
+	revoked := tx.Model(&model.DeviceApiToken{}).
+		Where("organization_id = ? AND revoked_at = 0", orgID).
+		Update("revoked_at", now)
+	if revoked.Error != nil {
+		return 0, 0, revoked.Error
+	}
+	tokenIDs := scopeSubqueryDB(tx).Model(&model.DeviceApiToken{}).Select("id").
+		Where("organization_id = ?", orgID)
+	deletedByOrg := tx.Where("consumed_at = 0 AND organization_id = ?", orgID).
+		Delete(&model.DeviceDeployment{})
+	if deletedByOrg.Error != nil {
+		return 0, 0, deletedByOrg.Error
+	}
+	deletedByToken := tx.Where("consumed_at = 0 AND token_id IN (?)", tokenIDs).
+		Delete(&model.DeviceDeployment{})
+	if deletedByToken.Error != nil {
+		return 0, 0, deletedByToken.Error
+	}
+	return revoked.RowsAffected, deletedByOrg.RowsAffected + deletedByToken.RowsAffected, nil
 }
 
 func revokeOrganizationMemberTokens(tx *gorm.DB, orgID uint) (int64, error) {
@@ -274,18 +310,24 @@ func UpdateOrganizationAudited(db *gorm.DB, operator *model.User, input Organiza
 			nextStatus = *input.Status
 			updates["status"] = nextStatus
 		}
-		var revoked int64
+		var revoked, revokedDeviceTokens, deletedDeviceDeployments int64
 		if nextStatus == model.OrganizationStatusDisabled {
 			count, err := revokeOrganizationMemberTokens(tx, current.Id)
 			if err != nil {
 				return err
 			}
 			revoked = count
+			revokedDeviceTokens, deletedDeviceDeployments, err = revokeOrganizationDeviceCredentialsTx(tx, current.Id)
+			if err != nil {
+				return err
+			}
 		}
 		if err := tx.Model(&model.Organization{}).Where("id = ?", current.Id).Updates(updates).Error; err != nil {
 			return err
 		}
-		auditContext := organizationAuditContextForUpdate(&current, input, nextStatus, revoked)
+		auditContext := organizationAuditContextForUpdate(
+			&current, input, nextStatus, revoked, revokedDeviceTokens, deletedDeviceDeployments,
+		)
 		if err := recordServerAudit(tx, ServerAuditEntry{
 			OrganizationId: current.Id,
 			Operator:       operator,
@@ -331,6 +373,10 @@ func DisableOrganizationAudited(db *gorm.DB, operator *model.User, id uint) (*mo
 			return err
 		}
 		revoked = count
+		revokedDeviceTokens, deletedDeviceDeployments, err := revokeOrganizationDeviceCredentialsTx(tx, current.Id)
+		if err != nil {
+			return err
+		}
 		var ctx ServerAuditContext
 		oldStatus := organizationStatusName(current.Status)
 		if oldStatus != "disabled" {
@@ -339,6 +385,12 @@ func DisableOrganizationAudited(db *gorm.DB, operator *model.User, id uint) (*mo
 			ctx.State("status", "disabled")
 		}
 		ctx.Count("revoked_sessions", revoked)
+		if revokedDeviceTokens > 0 {
+			ctx.Count("revoked_device_tokens", revokedDeviceTokens)
+		}
+		if deletedDeviceDeployments > 0 {
+			ctx.Count("deleted_device_deployments", deletedDeviceDeployments)
+		}
 		if err := recordServerAudit(tx, ServerAuditEntry{
 			OrganizationId: current.Id,
 			Operator:       operator,
@@ -418,4 +470,27 @@ func DefaultGroupIdFor(db *gorm.DB, orgID uint) (uint, error) {
 		return 0, fmt.Errorf("default group for organization %d: missing group id", orgID)
 	}
 	return group.Id, nil
+}
+
+// legacyDefaultGroupID resolves the default group of the lowest-id (default)
+// organization for legacy single-tenant registration paths. A missing legacy
+// organization schema or default organization row yields 0; an existing
+// organization with a missing default group fails rather than borrowing
+// another organization's group or literal id 1.
+func legacyDefaultGroupID(db *gorm.DB) (uint, error) {
+	if db == nil {
+		return 0, errors.New("default group lookup: database is nil")
+	}
+	if !db.Migrator().HasTable(&model.Organization{}) || !db.Migrator().HasTable(&model.Group{}) {
+		return 0, nil
+	}
+	var org model.Organization
+	err := db.Order("id asc").First(&org).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("load default organization: %w", err)
+	}
+	return DefaultGroupIdFor(db, org.Id)
 }

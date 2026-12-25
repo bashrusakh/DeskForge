@@ -302,6 +302,10 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 	var res []*api.SharedProfilesPayload
 
 	user := service.AllService.UserService.CurUser(c)
+	if service.OrganizationsFeatureEnabled() {
+		a.sharedProfilesScoped(c, user)
+		return
+	}
 	myAbCollectionList, err := service.AllService.AddressBookService.ListCollectionByUserIdChecked(user.Id)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
@@ -373,6 +377,77 @@ func (a *Ab) SharedProfiles(c *gin.Context) {
 	})
 }
 
+func (a *Ab) sharedProfilesScoped(c *gin.Context, user *model.User) {
+	principal, err := service.RequestScopedPrincipal(c, user)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, response.ErrorResponse{Error: "Unauthorized"})
+		return
+	}
+	var res []*api.SharedProfilesPayload
+	myAbCollectionList, err := service.AllService.AddressBookService.ListCollectionByUserIdChecked(principal.User.Id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
+	for _, ab := range myAbCollectionList.AddressBookCollection {
+		res = append(res, &api.SharedProfilesPayload{
+			Guid:  a.ComposeGuid(principal.User.GroupId, principal.User.Id, ab.Id),
+			Name:  ab.Name,
+			Owner: principal.User.Username,
+			Rule:  model.ShareAddressBookRuleRuleFullControl,
+		})
+	}
+	allAbIds := make(map[uint]int)
+	allUserIds := make(map[uint]*model.User)
+	rules, err := service.AllService.AddressBookService.CollectionReadRulesChecked(principal.User)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
+	for _, rule := range rules {
+		if r, ok := allAbIds[rule.CollectionId]; ok {
+			if r < rule.Rule {
+				allAbIds[rule.CollectionId] = rule.Rule
+			}
+		} else {
+			allAbIds[rule.CollectionId] = rule.Rule
+			allUserIds[rule.UserId] = nil
+		}
+	}
+	abids := utils.Keys(allAbIds)
+	collections, err := service.AllService.AddressBookService.ListCollectionByIdsCheckedInScope(
+		principal.Scope, abids)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
+	ids := utils.Keys(allUserIds)
+	allUsers, err := service.AllService.UserService.ListByIdsCheckedInScope(principal.Scope, ids)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
+		return
+	}
+	for _, u := range allUsers {
+		allUserIds[u.Id] = u
+	}
+	for _, collection := range collections {
+		_u, ok := allUserIds[collection.UserId]
+		if !ok || _u == nil {
+			continue
+		}
+		res = append(res, &api.SharedProfilesPayload{
+			Guid:  a.ComposeGuid(_u.GroupId, _u.Id, collection.Id),
+			Name:  collection.Name,
+			Owner: _u.Username,
+			Rule:  allAbIds[collection.Id],
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"total": 0,
+		"data":  res,
+	})
+}
+
 // ParseGuid
 func (a *Ab) ParseGuid(guid string) (gid, uid, cid uint) {
 	//- guid
@@ -409,6 +484,9 @@ func (a *Ab) ComposeGuid(gid, uid, cid uint) string {
 
 // CheckGuid
 func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err error) {
+	if service.OrganizationsFeatureEnabled() {
+		return a.checkGuidScoped(cu, guid)
+	}
 	gid, uid, cid = a.ParseGuid(guid)
 	err = nil
 	if gid == 0 || uid == 0 {
@@ -441,6 +519,46 @@ func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err err
 		}
 		if c.UserId != uid {
 			err = errors.New("ParamsError")
+			return
+		}
+	}
+	return
+}
+
+func (a *Ab) checkGuidScoped(cu *model.User, guid string) (gid, uid, cid uint, err error) {
+	gid, uid, cid = a.ParseGuid(guid)
+	invalid := errors.New("ParamsError")
+	if gid == 0 || uid == 0 || cu == nil || cu.Id == 0 {
+		err = invalid
+		return
+	}
+	principal, resolveErr := service.ResolveScopedPrincipal(service.DB, cu.Id)
+	if resolveErr != nil || principal.Scope.Global {
+		err = invalid
+		return
+	}
+	var owner *model.User
+	if cu.Id == uid {
+		owner = principal.User
+	} else {
+		owner, resolveErr = service.ActiveOrgMember(service.DB, principal.Scope.OrgId, uid)
+		if resolveErr != nil {
+			err = invalid
+			return
+		}
+	}
+	if owner == nil || owner.Id == 0 || owner.GroupId != gid {
+		err = invalid
+		return
+	}
+	if cid == 0 && cu.Id != uid {
+		err = invalid
+		return
+	}
+	if cid > 0 {
+		collection := service.AllService.AddressBookService.CollectionInfoById(cid)
+		if collection == nil || collection.Id == 0 || collection.UserId != uid {
+			err = invalid
 			return
 		}
 	}
@@ -480,6 +598,16 @@ func (a *Ab) Peers(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	scoped := service.OrganizationsFeatureEnabled()
+	var abScope service.Scope
+	if scoped {
+		principal, err := service.RequestScopedPrincipal(c, u)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, response.ErrorResponse{Error: "Unauthorized"})
+			return
+		}
+		abScope = principal.Scope
+	}
 	al, err := service.AllService.AddressBookService.ListPeersChecked(q.Current, q.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ? and collection_id = ?", uid, cid)
 	})
@@ -487,7 +615,12 @@ func (a *Ab) Peers(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
 		return
 	}
-	if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(al.AddressBooks); err != nil {
+	if scoped {
+		err = service.AllService.AddressBookService.MarkDeletedPeerDevicesInScope(al.AddressBooks, abScope)
+	} else {
+		err = service.AllService.AddressBookService.MarkDeletedPeerDevices(al.AddressBooks)
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
 		return
 	}
@@ -504,7 +637,12 @@ func (a *Ab) Peers(c *gin.Context) {
 	for _, ab := range al.AddressBooks {
 		ids = append(ids, ab.Id)
 	}
-	onlineById, err := service.AllService.PeerService.UniqueMatchedOnlineById(ids)
+	var onlineById map[string]bool
+	if scoped {
+		onlineById, err = service.AllService.PeerService.UniqueMatchedOnlineByIdInScope(abScope, ids)
+	} else {
+		onlineById, err = service.AllService.PeerService.UniqueMatchedOnlineById(ids)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load address book"})
 		return
@@ -560,7 +698,17 @@ func (a *Ab) PeerAdd(c *gin.Context) {
 	ab := f.ToAddressBook()
 	ab.CollectionId = cid
 	if ab.Platform == "" || ab.Username == "" || ab.Hostname == "" {
-		peer := service.AllService.PeerService.FindById(ab.Id)
+		var peer *model.Peer
+		if service.OrganizationsFeatureEnabled() {
+			principal, err := service.RequestScopedPrincipal(c, u)
+			if err != nil {
+				c.JSON(http.StatusUnauthorized, response.ErrorResponse{Error: "Unauthorized"})
+				return
+			}
+			peer = service.AllService.PeerService.FindByIdInScope(ab.Id, principal.Scope)
+		} else {
+			peer = service.AllService.PeerService.FindById(ab.Id)
+		}
 		if peer.RowId != 0 {
 			ab.Platform = service.AllService.AddressBookService.PlatformFromOs(peer.Os)
 			ab.Username = peer.Username

@@ -141,7 +141,7 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 				return gorm.ErrRecordNotFound
 			}
 		}
-		entry := peerAuditEntry(operator, model.ServerAuditActionPeerStatus, &peer)
+		entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerStatus, &peer)
 		entry.Context.Count("status", int64(registration.Status))
 		return recordServerAudit(tx, entry)
 	})
@@ -319,7 +319,7 @@ func reconcileDeletedPeer(outcome *PeerDeleteOutcome, peer *model.Peer, operator
 		if res.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}
-		entry := peerAuditEntry(operator, model.ServerAuditActionPeerDelete, peer)
+		entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerDelete, peer)
 		if alreadyAbsent {
 			entry.Context.Reason(ServerAuditReasonAlreadyAbsent)
 		}

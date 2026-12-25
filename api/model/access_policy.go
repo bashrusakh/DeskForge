@@ -119,6 +119,13 @@ type AccessSubject struct {
 	IsAdmin          bool
 	Anonymous        bool
 	SwitchAuthorized bool
+	// OrganizationId is the requester's validated organization when
+	// OrganizationIsolation is enabled; 0 for global staff and unscoped
+	// accounts.
+	OrganizationId uint
+	// GroupOrganizationId is the stored organization of GroupId when GroupId
+	// is non-zero.
+	GroupOrganizationId uint
 }
 
 // AccessTarget is the permission-relevant projection of one device
@@ -138,6 +145,16 @@ type AccessTarget struct {
 	AssignedUserBlocked bool
 	AssignedGroupId     uint
 	AssignmentState     int
+	// OrganizationId is the peer's derived organization when organization
+	// isolation is enabled; 0 for unowned/server-level rows.
+	OrganizationId uint
+	// OwnerOrganizationId and OwnerGroupOrganizationId validate the verified
+	// owner and the owner's user group against OrganizationId.
+	OwnerOrganizationId      uint
+	OwnerGroupOrganizationId uint
+	// DeviceGroupOrganizationId validates AssignedGroupId against
+	// OrganizationId.
+	DeviceGroupOrganizationId uint
 }
 
 // AccessRules is the policy configuration one decision reads. The zero value
@@ -156,6 +173,10 @@ type AccessRules struct {
 	DeviceGroupUserGrants map[uint]map[uint]bool
 	// DeviceGroupGroupGrants is DeviceGroupGroupGrants[deviceGroupId][groupId].
 	DeviceGroupGroupGrants map[uint]map[uint]bool
+	// OrganizationIsolation enables fail-closed organization checks. It is
+	// false for the legacy single-tenant behavior and for direct model tests
+	// that do not populate organization fields.
+	OrganizationIsolation bool
 }
 
 // addLookup records one outer/inner pair in a nested lookup, allocating as
@@ -249,6 +270,10 @@ const (
 	AccessReasonRegistrationQuarantined AccessReason = "registration_quarantined"
 	AccessReasonRegistrationGone        AccessReason = "registration_gone"
 	AccessReasonEvaluationError         AccessReason = "evaluation_error"
+	// AccessReasonOrganizationDenied fails closed when organization isolation
+	// is enabled and the subject, target, owner, group or device group
+	// organizations are missing, zero, inconsistent or cross-organization.
+	AccessReasonOrganizationDenied AccessReason = "organization_denied"
 	// AccessReasonSessionInvalid denies an admission whose session claim
 	// cannot be trusted: a token that is missing, unknown, revoked, expired or
 	// owned by another account, a claimed operator without a token, or a
@@ -286,12 +311,17 @@ type AccessDecision struct {
 //     assigned-user rights: on an owner-assigned device they deny
 //     (anonymous_assigned), and a device-group-only target has no
 //     identity-based grant for them (no_grant).
-//  7. A verified owner allows its own user (own_device) and a member of a
+//  7. With OrganizationIsolation enabled, managed devices require a valid
+//     subject organization equal to the target's derived organization, and
+//     the target owner, owner group and device group organizations must be
+//     consistent; missing, zero or cross-organization values deny with
+//     organization_denied. Unassigned devices keep the global policy above.
+//  8. A verified owner allows its own user (own_device) and a member of a
 //     group with a directional allow rule into the owner's group
 //     (user_group_rule).
-//  8. A device group allows a direct user grant (device_group_user_grant) or a
+//  9. A device group allows a direct user grant (device_group_user_grant) or a
 //     grant to the subject's group (device_group_group_grant).
-//  9. Owner paths and device-group paths are a union: any allow wins, while
+//  10. Owner paths and device-group paths are a union: any allow wins, while
 //     the global denials above win over all of them. An administrator has no
 //     implicit exception on a managed device.
 //
@@ -355,6 +385,27 @@ func evaluateAccess(subject AccessSubject, target AccessTarget, rules AccessRule
 		return evaluateUnassignedAccess(subject, rules.Unassigned)
 	}
 
+	if rules.OrganizationIsolation {
+		if subject.OrganizationId == 0 ||
+			target.OrganizationId == 0 ||
+			subject.OrganizationId != target.OrganizationId {
+			return deny(AccessReasonOrganizationDenied)
+		}
+		if subject.GroupId != 0 && subject.GroupOrganizationId != subject.OrganizationId {
+			return deny(AccessReasonOrganizationDenied)
+		}
+		if assigned {
+			if target.OwnerOrganizationId != target.OrganizationId {
+				return deny(AccessReasonOrganizationDenied)
+			}
+			if target.AssignedUserGroupId != 0 && target.OwnerGroupOrganizationId != target.OrganizationId {
+				return deny(AccessReasonOrganizationDenied)
+			}
+		}
+		if target.AssignedGroupId != 0 && target.DeviceGroupOrganizationId != target.OrganizationId {
+			return deny(AccessReasonOrganizationDenied)
+		}
+	}
 	if subject.Anonymous {
 		if assigned {
 			return deny(AccessReasonAnonymousAssigned)

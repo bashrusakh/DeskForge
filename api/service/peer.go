@@ -88,6 +88,136 @@ func (ps *PeerService) ListByUserIdsChecked(userIds []uint, page, pageSize uint)
 	return res, nil
 }
 
+// ListByUserIdsCheckedInScope returns the catalog devices owned by userIds and
+// attributed to scope. Organization scope additionally applies the derived
+// peer organization filter; global scope preserves the legacy query.
+func (ps *PeerService) ListByUserIdsCheckedInScope(scope Scope, userIds []uint, page, pageSize uint) (*model.PeerList, error) {
+	if err := scope.Validate(); err != nil {
+		return &model.PeerList{Peers: []*model.Peer{}}, err
+	}
+	if scope.Global {
+		return ps.ListByUserIdsChecked(userIds, page, pageSize)
+	}
+	res := &model.PeerList{Peers: []*model.Peer{}}
+	res.SetRequest(page, pageSize)
+	tx, err := PeerScopeQuery(scopeSubqueryDB(DB).Model(&model.Peer{}), scope)
+	if err != nil {
+		return res, err
+	}
+	tx = tx.Scopes(model.PeerCatalogScope()).
+		Where("peers.assignment_state = ?", model.PeerAssignmentStateVerified).
+		Where("peers.user_id IN (?)", userIds)
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Select("peers.*").Scopes(Paginate(page, pageSize)).Find(&res.Peers).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// ListCheckedInScope pages peers inside scope. Organization scope uses the
+// derived attribution filter; global scope preserves the legacy list.
+func (ps *PeerService) ListCheckedInScope(scope Scope, page, pageSize uint, where func(tx *gorm.DB)) (*model.PeerList, error) {
+	if err := scope.Validate(); err != nil {
+		return &model.PeerList{Peers: []*model.Peer{}}, err
+	}
+	if scope.Global {
+		return ps.ListChecked(page, pageSize, where)
+	}
+	res := &model.PeerList{Peers: []*model.Peer{}}
+	res.SetRequest(page, pageSize)
+	tx, err := PeerScopeQuery(scopeSubqueryDB(DB).Model(&model.Peer{}), scope)
+	if err != nil {
+		return res, err
+	}
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Select("peers.*").Scopes(Paginate(page, pageSize)).Find(&res.Peers).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// FindByIdInScope loads the first peer row with id inside scope, returning a
+// zero row for a foreign or missing peer.
+func (ps *PeerService) FindByIdInScope(id string, scope Scope) *model.Peer {
+	if err := scope.Validate(); err != nil {
+		return &model.Peer{}
+	}
+	if scope.Global {
+		return ps.FindById(id)
+	}
+	tx, err := PeerScopeQuery(scopeSubqueryDB(DB).Model(&model.Peer{}), scope)
+	if err != nil {
+		return &model.Peer{}
+	}
+	peer := &model.Peer{}
+	if err := tx.Select("peers.*").Where("peers.id = ?", id).First(peer).Error; err != nil {
+		return &model.Peer{}
+	}
+	return peer
+}
+
+// PeerIDsInScope returns the subset of ids that have at least one peer row
+// inside scope. Global scope treats every requested id as present.
+func (ps *PeerService) PeerIDsInScope(scope Scope, ids []string) (map[string]bool, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	present := make(map[string]bool, len(ids))
+	if len(ids) == 0 {
+		return present, nil
+	}
+	if scope.Global {
+		for _, id := range ids {
+			present[id] = true
+		}
+		return present, nil
+	}
+	tx, err := PeerScopeQuery(scopeSubqueryDB(DB).Model(&model.Peer{}), scope)
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	if err := tx.Distinct("peers.id").
+		Where("peers.id IN (?)", ids).
+		Pluck("peers.id", &found).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range found {
+		present[id] = true
+	}
+	return present, nil
+}
+
+// ListPresenceRowsChecked returns the SimpleData projection columns for ids
+// inside scope.
+func (ps *PeerService) ListPresenceRowsChecked(scope Scope, ids []string, pageSize uint) (*model.PeerList, error) {
+	if err := scope.Validate(); err != nil {
+		return &model.PeerList{Peers: []*model.Peer{}}, err
+	}
+	res := &model.PeerList{Peers: []*model.Peer{}}
+	res.SetRequest(1, pageSize)
+	base, err := PeerScopeQuery(scopeSubqueryDB(DB).Model(&model.Peer{}), scope)
+	if err != nil {
+		return res, err
+	}
+	base = base.Where("peers.id IN (?)", ids)
+	if err := base.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := base.Select("peers.id, peers.version, peers.match_state, peers.hbbs_online").
+		Scopes(Paginate(1, pageSize)).Find(&res.Peers).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
 // ListChecked distinguishes database errors from an empty directory.
 func (ps *PeerService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.PeerList, error) {
 	res := &model.PeerList{Peers: []*model.Peer{}}
@@ -168,6 +298,46 @@ func (ps *PeerService) ApplyUniqueMatchedPresence(peers []*model.Peer, syncedAt,
 	return nil
 }
 
+// ApplyUniqueMatchedPresenceInScope applies the same presence rule counting
+// only matched rows inside scope.
+func (ps *PeerService) ApplyUniqueMatchedPresenceInScope(scope Scope, peers []*model.Peer, syncedAt, now int64) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if scope.Global {
+		return ps.ApplyUniqueMatchedPresence(peers, syncedAt, now)
+	}
+	matched, err := matchedPeerCountByIdInScope(scope, peerIds(peers))
+	if err != nil {
+		return err
+	}
+	applyUniqueMatchedPresence(peers, matched, syncedAt, now)
+	return nil
+}
+
+func matchedPeerCountByIdInScope(scope Scope, ids []string) (map[string]int64, error) {
+	counts := make(map[string]int64, len(ids))
+	if len(ids) == 0 {
+		return counts, nil
+	}
+	tx, err := PeerScopeQuery(scopeSubqueryDB(DB).Model(&model.Peer{}), scope)
+	if err != nil {
+		return nil, err
+	}
+	var rows []matchedPeerCount
+	if err := tx.Scopes(model.PeerCatalogScope()).
+		Select("peers.id AS id, COUNT(*) AS count").
+		Where("peers.id IN (?)", ids).
+		Group("peers.id").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		counts[row.Id] = row.Count
+	}
+	return counts, nil
+}
+
 // applyUniqueMatchedPresence classifies peers using matched, the number of
 // matched rows per device Id over the complete matched set.
 func applyUniqueMatchedPresence(peers []*model.Peer, matched map[string]int64, syncedAt, now int64) {
@@ -202,6 +372,48 @@ func (ps *PeerService) UniqueMatchedOnlineById(ids []string) (map[string]bool, e
 	if err := DB.Select("id", "match_state", "hbbs_online").
 		Scopes(model.PeerCatalogScope()).
 		Where("id IN (?)", ids).
+		Find(&matched).Error; err != nil {
+		return nil, err
+	}
+	peers := make([]*model.Peer, len(matched))
+	matchedCount := make(map[string]int64, len(matched))
+	for i := range matched {
+		peers[i] = &matched[i]
+		matchedCount[matched[i].Id]++
+	}
+	applyUniqueMatchedPresence(peers, matchedCount, syncedAt, model.PeerPresenceNow())
+	for _, peer := range peers {
+		if peer.Presence != "" {
+			online[peer.Id] = peer.Presence == model.PeerPresenceOnline
+		}
+	}
+	return online, nil
+}
+
+// UniqueMatchedOnlineByIdInScope counts matched rows only inside scope.
+func (ps *PeerService) UniqueMatchedOnlineByIdInScope(scope Scope, ids []string) (map[string]bool, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if scope.Global {
+		return ps.UniqueMatchedOnlineById(ids)
+	}
+	online := make(map[string]bool, len(ids))
+	tx, err := PeerScopeQuery(scopeSubqueryDB(DB).Model(&model.Peer{}), scope)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return online, nil
+	}
+	syncedAt, err := model.PresenceSyncedAt(DB)
+	if err != nil {
+		return nil, err
+	}
+	var matched []model.Peer
+	if err := tx.Select("peers.id", "peers.match_state", "peers.hbbs_online").
+		Scopes(model.PeerCatalogScope()).
+		Where("peers.id IN (?)", ids).
 		Find(&matched).Error; err != nil {
 		return nil, err
 	}
@@ -261,6 +473,54 @@ func (ps *PeerService) DeletedPeerIds(ids []string) (map[string]bool, error) {
 	return deleted, nil
 }
 
+// DeletedPeerIdsInScope reports deleted device Ids using only peer rows inside
+// scope. Global scope preserves the legacy behavior.
+func (ps *PeerService) DeletedPeerIdsInScope(scope Scope, ids []string) (map[string]bool, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if scope.Global {
+		return ps.DeletedPeerIds(ids)
+	}
+	tx, err := PeerScopeQuery(scopeSubqueryDB(DB).Model(&model.Peer{}), scope)
+	if err != nil {
+		return nil, err
+	}
+	deleted := make(map[string]bool)
+	if len(ids) == 0 {
+		return deleted, nil
+	}
+	var rows []struct {
+		Id         string `gorm:"column:id"`
+		MatchState int    `gorm:"column:match_state"`
+	}
+	if err := tx.Select("peers.id AS id, peers.match_state AS match_state").
+		Where("peers.id IN (?) AND peers.match_state IN (?)", ids, []int{
+			model.PeerMatchStateMatched,
+			model.PeerMatchStateRegistrationGone,
+		}).
+		Group("peers.id, peers.match_state").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	matched := make(map[string]bool, len(rows))
+	gone := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		switch row.MatchState {
+		case model.PeerMatchStateMatched:
+			matched[row.Id] = true
+		case model.PeerMatchStateRegistrationGone:
+			gone[row.Id] = true
+		}
+	}
+	for id := range gone {
+		if !matched[id] {
+			deleted[id] = true
+		}
+	}
+	return deleted, nil
+}
+
 // Create inserts a peer row, enforcing the quotas the row consumes (see
 // PeerQuotaNames). An unmanaged row consumes none.
 func (ps *PeerService) Create(u *model.Peer) error {
@@ -269,20 +529,32 @@ func (ps *PeerService) Create(u *model.Peer) error {
 	})
 }
 
-// peerAuditEntry snapshots a peer row for one server audit entry. The device id
-// identifies the object; the row number is the fallback when it is empty.
-func peerAuditEntry(operator *model.User, action string, peer *model.Peer) ServerAuditEntry {
+// peerAuditEntryWithDB snapshots a peer row for one server audit entry and
+// attributes the audit organization from the peer's derived attribution while
+// organization isolation is enabled.
+func peerAuditEntryWithDB(db *gorm.DB, operator *model.User, action string, peer *model.Peer) ServerAuditEntry {
 	objectId := peer.Id
 	if objectId == "" {
 		objectId = strconv.FormatUint(uint64(peer.RowId), 10)
 	}
-	return ServerAuditEntry{
+	entry := ServerAuditEntry{
 		Operator:   operator,
 		Action:     action,
 		ObjectGuid: peer.Guid,
 		ObjectId:   objectId,
 		Result:     model.ServerAuditResultSuccess,
 	}
+	if organizationsFeatureEnabled() {
+		if orgID, err := PeerOrganizationID(db, peer); err == nil {
+			entry.OrganizationId = orgID
+		}
+	}
+	return entry
+}
+
+// peerAuditEntry snapshots a peer row using the process database connection.
+func peerAuditEntry(operator *model.User, action string, peer *model.Peer) ServerAuditEntry {
+	return peerAuditEntryWithDB(DB, operator, action, peer)
 }
 
 // peerAuditRequested is the entry for a requested row without a peer
@@ -371,6 +643,15 @@ func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, operator *mo
 	if len(requested) == 0 {
 		return 0, nil
 	}
+	var scope Scope
+	scoped := organizationsFeatureEnabled()
+	if scoped {
+		principal, err := ResolveScopedPrincipal(DB, operator.Id)
+		if err != nil {
+			return 0, err
+		}
+		scope = principal.Scope
+	}
 	userId := operator.Id
 	var revoked int64
 	// attemptedTokenIds is the rollback verification state: it is captured
@@ -380,9 +661,24 @@ func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, operator *mo
 	var attemptedTokenIds []uint
 	peerSnapshots := make(map[uint]model.Peer, len(requested))
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
+		peerQuery := tx.Model(&model.Peer{})
+		if scoped && !scope.Global {
+			var err error
+			peerQuery, err = PeerScopeQuery(peerQuery, scope)
+			if err != nil {
+				return err
+			}
+			peerQuery = peerQuery.Select(
+				"peers.row_id", "peers.id", "peers.uuid", "peers.guid",
+				"peers.user_id", "peers.group_id", "peers.assignment_state",
+			).Where("peers.row_id IN (?)", requested)
+		} else {
+			peerQuery = peerQuery.Select(
+				"row_id", "id", "uuid", "guid", "user_id", "group_id", "assignment_state",
+			).Where("row_id in (?)", requested)
+		}
 		var peers []model.Peer
-		if err := tx.Select("row_id", "id", "uuid", "guid").
-			Where("row_id in (?)", requested).Find(&peers).Error; err != nil {
+		if err := peerQuery.Find(&peers).Error; err != nil {
 			return err
 		}
 		for _, peer := range peers {
@@ -422,7 +718,7 @@ func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, operator *mo
 				attemptedTokenIds = append(attemptedTokenIds, ids...)
 			}
 			revoked += count
-			entry := peerAuditEntry(operator, model.ServerAuditActionMySessionRevoke, &peer)
+			entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionMySessionRevoke, &peer)
 			entry.Context.Count("revoked", count)
 			if err := recordServerAudit(tx, entry); err != nil {
 				return err
@@ -438,7 +734,7 @@ func (ps *PeerService) RevokeUserDeviceSessionsBatch(rowIds []uint, operator *mo
 	for _, id := range requested {
 		entry := peerAuditRequested(operator, model.ServerAuditActionMySessionRevoke, id)
 		if peer, ok := peerSnapshots[id]; ok {
-			entry = peerAuditEntry(operator, model.ServerAuditActionMySessionRevoke, &peer)
+			entry = peerAuditEntryWithDB(DB, operator, model.ServerAuditActionMySessionRevoke, &peer)
 		}
 		entry = serverAuditFailedEntry(entry, outcome, reason, rollbackVerified)
 		recordServerAuditBestEffort(entry)
@@ -482,11 +778,13 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 		Cpu: u.Cpu, Hostname: hostname, Memory: u.Memory,
 		Os: u.Os, Username: username, Version: u.Version, Alias: alias, Note: note,
 	}
+	var knownPeer model.Peer
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		current := &model.Peer{}
 		if err := tx.Where("row_id = ?", u.RowId).First(current).Error; err != nil {
 			return err
 		}
+		knownPeer = *current
 		changed := changedPeerMetadata(current, u, hostname, username, alias, note)
 		if len(changed) == 0 {
 			return nil
@@ -505,7 +803,7 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 				return err
 			}
 		}
-		entry := peerAuditEntry(operator, model.ServerAuditActionPeerMetadataUpdate, current)
+		entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerMetadataUpdate, current)
 		for _, name := range changed {
 			entry.Context.State("changed", name)
 		}
@@ -514,8 +812,12 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 	if outcome.txErr == nil {
 		return nil
 	}
+	failureBase := peerAuditRequested(operator, model.ServerAuditActionPeerMetadataUpdate, u.RowId)
+	if organizationsFeatureEnabled() && knownPeer.RowId != 0 {
+		failureBase = peerAuditEntryWithDB(DB, operator, model.ServerAuditActionPeerMetadataUpdate, &knownPeer)
+	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
-		peerAuditRequested(operator, model.ServerAuditActionPeerMetadataUpdate, u.RowId),
+		failureBase,
 		outcome, serverAuditFailureReason(outcome.closureErr),
 		errors.Is(outcome.closureErr, gorm.ErrRecordNotFound),
 	))

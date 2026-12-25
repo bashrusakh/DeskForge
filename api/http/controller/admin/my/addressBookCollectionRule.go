@@ -1,6 +1,8 @@
 package my
 
 import (
+	"errors"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -87,6 +89,14 @@ func (abcr *AddressBookCollectionRule) Create(c *gin.Context) {
 	}
 	err := service.AllService.AddressBookService.CreateRule(t)
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if errors.Is(err, service.ErrAddressBookCollectionRuleInvalid) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -96,6 +106,14 @@ func (abcr *AddressBookCollectionRule) Create(c *gin.Context) {
 func (abcr *AddressBookCollectionRule) CheckForm(u *model.User, t *model.AddressBookCollectionRule) (string, bool) {
 	if t.UserId != u.Id {
 		return "NoAccess", false
+	}
+	if service.OrganizationsFeatureEnabled() {
+		if err := service.ValidateAddressBookCollectionRuleWrite(service.DB, t); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return "ItemNotFound", false
+			}
+			return "ParamsError", false
+		}
 	}
 	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
 		return "ParamsError", false
@@ -183,6 +201,14 @@ func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
 	}
 	err := service.AllService.AddressBookService.UpdateRule(t)
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if errors.Is(err, service.ErrAddressBookCollectionRuleInvalid) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}

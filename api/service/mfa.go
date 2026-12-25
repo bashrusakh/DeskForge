@@ -206,6 +206,11 @@ func (us *UserService) issueSession(tx *gorm.DB, u *model.User, log *model.Login
 		return nil, err
 	}
 	log.UserId, log.UserTokenId = u.Id, ut.Id
+	organizationID, err := orgMembershipOrgID(tx, u)
+	if err != nil {
+		return nil, err
+	}
+	log.OrganizationId = organizationID
 	if err := tx.Create(log).Error; err != nil {
 		return nil, err
 	}

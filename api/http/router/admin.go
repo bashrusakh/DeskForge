@@ -25,6 +25,7 @@ func Init(g *gin.Engine) {
 	adg.Use(middleware.NoCache(), middleware.BackendUserAuth())
 	adg.Use(middleware.RateLimit(utils.RateClassUser))
 	adg.Use(middleware.OrgShadow())
+	adg.Use(middleware.OrgScopeAdmin())
 	FileBind(adg)
 	DashboardBind(adg)
 	MetricsBind(adg)
@@ -104,7 +105,7 @@ func LoginBind(rg *gin.RouterGroup) {
 	// the authenticated admin group middleware. This keeps login public while
 	// ensuring the supplied api-token is placed in the request context for
 	// revocation.
-	rg.POST("/logout", middleware.BackendUserAuth(), middleware.OrgShadow(), cont.Logout)
+	rg.POST("/logout", middleware.BackendUserAuth(), middleware.OrgShadow(), middleware.OrgScopeAdmin(), cont.Logout)
 	rg.GET("/login-options", cont.LoginOptions)
 	rg.POST("/oidc/auth", cont.OidcAuth)
 	rg.GET("/oidc/auth-query", cont.OidcAuthQuery)
@@ -363,6 +364,7 @@ func ConfigBind(rg *gin.RouterGroup) {
 	aR.Use(middleware.BackendUserAuth())
 	aR.Use(middleware.OrgShadow())
 	aR.Use(middleware.RateLimit(utils.RateClassUser))
+	aR.Use(middleware.OrgScopeAdmin())
 	aR.GET("/server", rs.ServerConfig)
 	aR.GET("/app", rs.AppConfig)
 

@@ -112,10 +112,11 @@ func OrganizationShadowSnapshot() OrgShadowSnapshot {
 
 // OrgShadow records aggregate route-class and scope-kind counts for
 // authenticated requests while the organization feature is off. A classified
-// non-user credential (device API token) is recorded with scope kind none. It
-// never changes a request outcome and logs only fixed route templates and
-// aggregate counters; no usernames, organization names, tokens, IPs, bodies,
-// raw URLs or query parameters enter the collector or its log lines.
+// device API token bound to an organization is recorded with scope kind org;
+// a legacy token without an organization keeps scope kind none. It never
+// changes a request outcome and logs only fixed route templates and aggregate
+// counters; no usernames, organization names, tokens, IPs, bodies, raw URLs or
+// query parameters enter the collector or its log lines.
 func OrgShadow() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !global.Config.App.OrganizationsEnabled {
@@ -129,7 +130,10 @@ func organizationShadowScopeKind(c *gin.Context) string {
 	if service.AllService == nil {
 		return service.ScopeKindInvalid
 	}
-	if service.AllService.DeviceTokenService.CurDeviceToken(c) != nil {
+	if token := service.AllService.DeviceTokenService.CurDeviceToken(c); token != nil {
+		if token.OrganizationId > 0 {
+			return service.ScopeKindOrg
+		}
 		return service.ScopeKindNone
 	}
 	if service.DB == nil {

@@ -248,16 +248,19 @@ in [WebRTC acceptance](WEBRTC-ACCEPTANCE.md).
 Organization administration is **disabled by default**
 (`app.organizations-enabled`; environment fallback
 `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=false`). The schema stays at version
-313; enabling the flag adds no migration. With the flag off, the organization
-routes are not registered, existing routes and single-tenant behavior are
-unchanged, and authenticated requests, including device-token routes observed
-by route class, record only throttled, bounded shadow counters (route class,
-scope kind, rows that would be filtered, routes without scope and unexpected
-divergences) using fixed route templates. Non-user device-token credentials are
-classified with scope kind `none`; `rows_would_filter` remains `0` because
-legacy data-plane reads are not scope-converted until stage 4. Shadow logs never
-include usernames, organization names, email, tokens, IPs, request bodies,
-query strings or raw URLs; the default single-tenant baseline has zero
+313 and enabling the flag adds no migration, OpenAPI change or new environment
+setting. With the flag off, the organization routes are not registered,
+existing routes and single-tenant behavior are unchanged, and authenticated
+requests, including device-token routes observed by route class, record only
+throttled, bounded shadow counters (route class, scope kind, rows that would be
+filtered, routes without scope and unexpected divergences) using fixed route
+templates. Scope kind is `global` for global staff, `org` for a valid
+organization principal or organization-bound device token, `none` for legacy
+organization-zero device-token credentials, and `invalid` otherwise;
+`rows_would_filter` remains `0` while the flag is off because the shadow
+collector classifies requests without applying data-plane scopes. Shadow logs
+never include usernames, organization names, email, tokens, IPs, request
+bodies, query strings or raw URLs; the default single-tenant baseline has zero
 unexpected divergences.
 
 When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
@@ -280,7 +283,64 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   access authenticated surfaces until the organization is re-enabled. Old
   tokens stay revoked after re-enable; users must sign in again. Global staff
   accounts are never treated as organization members and are not revoked by an
-  organization disable.
+  organization disable. Disabling also revokes the organization's device API
+  tokens and deletes its unconsumed deployment rows in the same transaction;
+  consumed deployment history stays, and re-enabling restores neither revoked
+  tokens nor deleted deployments. Organization-owned share capabilities fail
+  closed while the owner organization is disabled.
+- **Data-plane isolation and attribution:** with the flag on, native
+  directory/peers/shared profiles/address-book peers, share pickers,
+  `/api/server-config`, `simpleData`, ACL rules/grants/evaluation,
+  login logs and audit rows apply the persisted-principal organization scope.
+  User-owned rows derive through their owner account; peers derive through a
+  verified non-global owner, else the device group, else 0. Login log writes
+  derive organization from the persisted user's enabled membership; client
+  audit reports write organization 0 when reporter or source organizations are
+  cross-organization, unknown, ambiguous or disabled. Organization scope
+  requires an enabled organization, excludes organization-zero rows and returns
+  the same not-found result for foreign and missing objects;
+  mixed-organization batches are rejected whole. The global
+  singleton access policy remains server-level configuration. The web-client
+  share token is an anonymous one-peer capability tied to the owner's
+  organization, exposes no peer list and cannot authenticate admin, native,
+  server-config or device routes; expired, revoked, unknown or disabled-owner
+  shares fail without credentials.
+- **Device tokens and deployments after upgrade:** device API tokens created
+  with the flag on bind to the persisted operator's enabled organization;
+  global staff and the legacy `/api/admin/device_token/create` route create
+  organization-zero server tokens. Existing tokens and deployments stay
+  `organization_id = 0` after upgrade and are legacy server-scoped credentials,
+  not wildcards: they cannot operate on an organization-owned peer, user or
+  group. Organization-bound deployment rows carry the token organization, and
+  an unowned or organization-zero peer can be claimed only through a consumed
+  deployment whose organization matches the token; a deployment is consumed
+  once and remains history. Cross-organization deploy/CLI operations answer the
+  unchanged `ID_TAKEN`/plain-text shapes and write no peer or deployment row.
+  Assignment, CLI assignment and permanent account deletion lock the account
+  row before peer rows, serializing delete-versus-assign. To enable a second
+  organization, a global administrator creates it, provisions its members, and
+  issues organization-bound device tokens through the service-level
+  `CreateForScope` path; no HTTP route exposes `CreateForScope` yet.
+- **OAuth, LDAP and default groups:** new OAuth/LDAP accounts go to the
+  lowest-id (default) organization as self-service `org_member` with that
+  organization's `DefaultGroupIdFor` default group; the default organization
+  and its default group must exist and be enabled. Public registration is
+  closed while the flag is on, and no `DefaultGroupIdFor` path falls back to
+  group 1 or another organization. OAuth links an existing account only when a
+  single candidate belongs to the default organization with a valid
+  self-service membership; multiple, cross-organization, global-staff,
+  unscoped or invalid-role candidates return the fixed OAuth account-link
+  rejection without writing a third-party row. LDAP admin-group membership
+  does not create administrators while enabled. LDAP sync updates only
+  username, email and nickname on a locked user row, propagates update errors,
+  preserves role/status/organization membership and cannot lift a local block
+  or bypass seats; concurrent profile edits are last-writer-wins for those
+  profile fields.
+- **Organization-scoped routes later:** scoped service helpers for login logs,
+  client and server audit history and other data-plane surfaces are the Stage
+  5 wiring contract; no Stage 5 organization UI or organization-scoped log/audit
+  routes are exposed yet. Existing global admin and personal routes keep their
+  current behavior. No new environment variable or schema migration is added.
 - **Organization portal reads:** `GET /api/admin/org/current`,
   `/api/admin/org/license`, `/api/admin/org/users` and
   `/api/admin/org/dashboard`. An `org_admin` addresses only the organization
@@ -328,8 +388,8 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   clears non-verified peer owners while preserving `assignment_state`. Rejected
   organization user mutations write no mutation, user or token changes and no
   `organization_user_*` audit rows; a global administrator's validated `org_id`
-  selection is still recorded by the existing stage-2 `organization_select`
-  audit before the mutation guards run. Failed `organization_user_*` audit
+  selection is still recorded by the existing `organization_select` audit
+  before the mutation guards run. Failed `organization_user_*` audit
   writes roll back mutations and token revocations; audit contexts of those
   actions contain only typed counts, transitions, modes and markers, never
   usernames, email, passwords, tokens, IPs or payloads.
@@ -345,26 +405,9 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
 - **Provisioning and registration while enabled:** public registration
   (`POST /api/admin/user/register`) is closed with the existing
   `RegisterClosed` response and creates no user. New LDAP and OAuth accounts
-  are provisioned into the lowest-id (default) organization as self-service
-  `org_member` accounts with its default group through the shared locked
-  provisioning helper, subject to license expiry, seats and the global user
-  quota; the default organization must exist and be enabled (if it is disabled,
-  or the organization or its default group is missing, provisioning fails
-  without falling back to another enabled organization). OAuth writes its
-  `UserThird` row in the same transaction, LDAP admin
-  group membership does not create a global or organization administrator, and
-  LDAP sync of an existing account refreshes directory profile fields only
-  while preserving its stored role, status and organization membership, so it
-  cannot lift a local block or bypass organization seat limits. Flag-off
+  and default-group assignment follow the OAuth, LDAP and default-group rules
+  above; OAuth writes its `UserThird` row in the same transaction. Flag-off
   registration, LDAP and OAuth keep legacy single-tenant behavior.
-- **Residual stage 4 scope:** data-plane isolation (native, peer/simple-data,
-  device-token/deployment, ACL, remaining default-group assignment paths and
-  audit/login-log scoping), OAuth existing-account/email matching across
-  organizations (intentionally unchanged in stage 3), the multi-organization
-  public-registration policy boundary, and stage 5 organization UI remain
-  separate. No batch user mutation or user detail endpoint is added in stage 3;
-  the existing mixed-organization batch helper test and per-endpoint IDOR tests
-  cover this boundary.
 
 ## WebSocket gateway
 
@@ -1357,7 +1400,7 @@ The full reference is [`.env.example`](../.env.example). Use the admin panel for
 | `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder's GitHub Actions secret `WORKFLOW_PAYLOAD_KEY`. |
 | `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
 | `RUSTDESK_API_BACKUP_ENABLED` | Enables the admin-only backup export (`/api/admin/backup`); off by default. The archive contains every secret and the server private key and includes the configured local artifact root (default `/rdgen-data`); S3 artifact storage is excluded explicitly and backed up separately; see [Server backup and restore](#server-backup-and-restore). |
-| `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED` | Enables organization administration and the organization portal (`app.organizations-enabled`); off by default. Off keeps existing routes and behavior unchanged and logs only aggregate shadow classifications; on exposes global administrator organization CRUD, `org_admin` own-organization reads, and organization user create/update/status/delete/password management with seat and license expiry enforcement. See [Organization portal](#organization-portal). |
+| `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED` | Enables organization administration, the organization portal and organization-scoped data-plane isolation (`app.organizations-enabled`); off by default. Off keeps existing routes and behavior unchanged and logs only aggregate shadow classifications; on exposes global administrator organization CRUD, `org_admin` own-organization reads, organization user create/update/status/delete/password management with seat and license expiry enforcement, and organization scope on native, address-book, ACL, device-token and audit surfaces. See [Organization portal](#organization-portal). |
 | `RUSTDESK_API_GORM_TYPE`, `RUSTDESK_API_GORM_MAX_IDLE_CONNS`, `RUSTDESK_API_GORM_MAX_OPEN_CONNS`, `RUSTDESK_API_GORM_CONN_MAX_LIFETIME`, `RUSTDESK_API_GORM_CONN_MAX_IDLE_TIME`, `RUSTDESK_API_GORM_CONNECT_TIMEOUT`; `RUSTDESK_API_MYSQL_*`; `RUSTDESK_API_POSTGRESQL_*` | Database engine, pool bounds and connection fields (including `RUSTDESK_API_MYSQL_TLS` and `RUSTDESK_API_POSTGRESQL_TIME_ZONE`). Defaults and field meanings are in [`.env.example`](../.env.example) and [Database support](DATABASE-SUPPORT.md#configuration-keys). |
 
 Bundled native launchers require the server key (`-k _`); raw `KEY` and `ENCRYPTED_ONLY` do not control them. Configure OAuth/OIDC in the admin panel, not historical `RUSTDESK_API_OAUTH_*` variables. Remove ignored legacy `oss`, `cache`, `redis`, and `rustdesk.personal` YAML sections or `RUSTDESK_API_RUSTDESK_PERSONAL`; uploads and existing address books, entries and tags are retained.

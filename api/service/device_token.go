@@ -77,45 +77,91 @@ func newDeviceTokenSecret() (secret, hash string, err error) {
 	return secret, HashDeviceTokenSecret(secret), nil
 }
 
-// Create stores one device API token and records a device_token_create audit
-// entry in the same transaction. The plaintext secret is returned exactly once
-// and is never stored; only its hash is persisted.
-func (ds *DeviceTokenService) Create(name string, scopes []string, expiresAt int64, operator *model.User) (*model.DeviceApiToken, string, error) {
+// normalizeDeviceTokenCreateInput trims and validates the name, scopes and
+// expiry shared by every creation path.
+func normalizeDeviceTokenCreateInput(name string, scopes []string, expiresAt int64) (string, string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > model.DeviceTokenNameMaxBytes {
-		return nil, "", ErrDeviceTokenNameInvalid
+		return "", "", ErrDeviceTokenNameInvalid
 	}
 	canonicalScopes, ok := model.CanonicalDeviceTokenScopes(scopes)
 	if !ok {
-		return nil, "", ErrDeviceTokenScopeInvalid
+		return "", "", ErrDeviceTokenScopeInvalid
 	}
 	if expiresAt < 0 || (expiresAt > 0 && expiresAt <= deviceTokenNow().Unix()) {
 		// An expiry that already passed (or is exactly now) would create an
 		// immediately dead credential; reject it instead of storing it.
-		return nil, "", ErrDeviceTokenExpiryInvalid
+		return "", "", ErrDeviceTokenExpiryInvalid
 	}
+	return name, canonicalScopes, nil
+}
+
+// deviceTokenCreatorOrganization derives the persisted organization of an
+// operator creating a token through the legacy Create path. Global staff and
+// nil operators are server-scoped (0); a non-global account must be an enabled
+// member of an enabled organization. The caller-supplied account fields are
+// never trusted.
+func deviceTokenCreatorOrganization(db *gorm.DB, operator *model.User) (uint, error) {
+	if !organizationsFeatureEnabled() || operator == nil || operator.Id == 0 {
+		return 0, nil
+	}
+	if db == nil {
+		return 0, ErrOrgContextDenied
+	}
+	var persisted model.User
+	err := db.Select("id", "role", "status", "organization_id", "org_role").
+		First(&persisted, operator.Id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, ErrOrgContextDenied
+	}
+	if err != nil {
+		return 0, err
+	}
+	if isGlobalStaffRole(effectiveUserRole(&persisted)) {
+		return 0, nil
+	}
+	if persisted.Status != model.COMMON_STATUS_ENABLE {
+		return 0, ErrOrgContextDenied
+	}
+	orgID, err := orgMembershipOrgID(db, &persisted)
+	if err != nil {
+		return 0, err
+	}
+	if orgID == 0 {
+		return 0, ErrOrgContextDenied
+	}
+	return orgID, nil
+}
+
+// storeDeviceToken inserts one token bound to organizationID and audits the
+// creation in the same transaction. organizationID is 0 for a server-scoped
+// token; flag-off callers always use 0 so their behavior is unchanged.
+func (ds *DeviceTokenService) storeDeviceToken(name, canonicalScopes string, expiresAt int64, organizationID uint, operator *model.User) (*model.DeviceApiToken, string, error) {
 	secret, hash, err := newDeviceTokenSecret()
 	if err != nil {
 		return nil, "", err
 	}
 	token := &model.DeviceApiToken{
-		Name:      name,
-		TokenHash: hash,
-		Scopes:    canonicalScopes,
-		ExpiresAt: expiresAt,
+		OrganizationId: organizationID,
+		Name:           name,
+		TokenHash:      hash,
+		Scopes:         canonicalScopes,
+		ExpiresAt:      expiresAt,
 	}
 	if operator != nil {
 		token.CreatedByUserId = operator.Id
 	}
+	auditOrgID := featureAuditOrganization(organizationID)
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		if err := tx.Create(token).Error; err != nil {
 			return err
 		}
 		entry := ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionDeviceTokenCreate,
-			ObjectId: strconv.FormatUint(uint64(token.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
+			OrganizationId: auditOrgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceTokenCreate,
+			ObjectId:       strconv.FormatUint(uint64(token.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
 		}
 		entry.Context.Count("scopes", int64(len(model.ParseDeviceTokenScopes(canonicalScopes))))
 		if expiresAt > 0 {
@@ -132,10 +178,57 @@ func (ds *DeviceTokenService) Create(name string, scopes []string, expiresAt int
 		return nil, "", outcome.closureErr
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
-		ServerAuditEntry{Operator: operator, Action: model.ServerAuditActionDeviceTokenCreate},
+		ServerAuditEntry{
+			OrganizationId: auditOrgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceTokenCreate,
+		},
 		outcome, serverAuditFailureReason(outcome.closureErr), false,
 	))
 	return nil, "", outcome.txErr
+}
+
+// Create stores one device API token and records a device_token_create audit
+// entry in the same transaction. The plaintext secret is returned exactly once
+// and is never stored; only its hash is persisted.
+//
+// With the organization feature enabled, the token is bound to the persisted
+// operator's enabled organization when the operator is a non-global org member;
+// global staff and nil operators create a server-scoped token (organization 0).
+func (ds *DeviceTokenService) Create(name string, scopes []string, expiresAt int64, operator *model.User) (*model.DeviceApiToken, string, error) {
+	name, canonicalScopes, err := normalizeDeviceTokenCreateInput(name, scopes, expiresAt)
+	if err != nil {
+		return nil, "", err
+	}
+	orgID, err := deviceTokenCreatorOrganization(DB, operator)
+	if err != nil {
+		return nil, "", err
+	}
+	return ds.storeDeviceToken(name, canonicalScopes, expiresAt, orgID, operator)
+}
+
+// CreateForScope stores a device API token explicitly scoped to scope. A global
+// scope creates a server-scoped token (organization 0); an organization scope
+// requires an existing enabled organization and binds the token to it. No
+// HTTP route exposes this yet; it is the service-level path for an org-scoped
+// administrator surface.
+func (ds *DeviceTokenService) CreateForScope(scope Scope, name string, scopes []string, expiresAt int64, operator *model.User) (*model.DeviceApiToken, string, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, "", err
+	}
+	orgID := uint(0)
+	if !scope.Global {
+		org, err := RequireEnabledOrganizationForScope(DB, scope)
+		if err != nil {
+			return nil, "", err
+		}
+		orgID = org.Id
+	}
+	name, canonicalScopes, err := normalizeDeviceTokenCreateInput(name, scopes, expiresAt)
+	if err != nil {
+		return nil, "", err
+	}
+	return ds.storeDeviceToken(name, canonicalScopes, expiresAt, orgID, operator)
 }
 
 // Authenticate resolves a plaintext secret by its hash and returns the token
@@ -167,6 +260,14 @@ func (ds *DeviceTokenService) Authenticate(secret string) (*model.DeviceApiToken
 	if token.ExpiresAt > 0 && token.ExpiresAt <= now.Unix() {
 		return nil, nil, ErrDeviceTokenExpired
 	}
+	if organizationsFeatureEnabled() && token.OrganizationId > 0 {
+		if _, err := loadEnabledOrganization(scopeSubqueryDB(DB), token.OrganizationId); err != nil {
+			if errors.Is(err, ErrOrgContextDenied) {
+				return nil, nil, ErrDeviceTokenInvalid
+			}
+			return nil, nil, err
+		}
+	}
 	ds.touchLastUsed(token, now)
 	return token, model.ParseDeviceTokenScopes(token.Scopes), nil
 }
@@ -193,17 +294,44 @@ func (ds *DeviceTokenService) touchLastUsed(token *model.DeviceApiToken, now tim
 // of two simultaneous revokes only the one that actually changes the row writes
 // the success audit, so a concurrent pair cannot audit success twice.
 func (ds *DeviceTokenService) Revoke(id uint, operator *model.User) error {
+	return ds.revokeInScope(nil, id, operator)
+}
+
+// RevokeInScope revokes one token inside scope. A global scope delegates to
+// Revoke; an organization scope requires an enabled organization and treats a
+// foreign token id as not found. The idempotent update and deployment cleanup
+// semantics are unchanged.
+func (ds *DeviceTokenService) RevokeInScope(scope Scope, id uint, operator *model.User) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if scope.Global {
+		return ds.Revoke(id, operator)
+	}
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return err
+	}
+	return ds.revokeInScope(&scope, id, operator)
+}
+
+func (ds *DeviceTokenService) revokeInScope(scope *Scope, id uint, operator *model.User) error {
 	if id == 0 {
 		return ErrDeviceTokenNotFound
 	}
+	var auditOrgID uint
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		var token model.DeviceApiToken
-		if err := tx.Where("id = ?", id).First(&token).Error; err != nil {
+		query := tx.Where("id = ?", id)
+		if scope != nil && !scope.Global {
+			query = query.Where("organization_id = ?", scope.OrgId)
+		}
+		if err := query.First(&token).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrDeviceTokenNotFound
 			}
 			return err
 		}
+		auditOrgID = featureAuditOrganization(token.OrganizationId)
 		revoked := tx.Model(&model.DeviceApiToken{}).
 			Where("id = ? AND revoked_at = 0", token.Id).
 			Update("revoked_at", deviceTokenNow().Unix())
@@ -224,10 +352,11 @@ func (ds *DeviceTokenService) Revoke(id uint, operator *model.User) error {
 			return nil
 		}
 		entry := ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionDeviceTokenRevoke,
-			ObjectId: strconv.FormatUint(uint64(token.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
+			OrganizationId: auditOrgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceTokenRevoke,
+			ObjectId:       strconv.FormatUint(uint64(token.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
 		}
 		return recordServerAudit(tx, entry)
 	})
@@ -239,9 +368,10 @@ func (ds *DeviceTokenService) Revoke(id uint, operator *model.User) error {
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionDeviceTokenRevoke,
-			ObjectId: strconv.FormatUint(uint64(id), 10),
+			OrganizationId: auditOrgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceTokenRevoke,
+			ObjectId:       strconv.FormatUint(uint64(id), 10),
 		},
 		outcome, serverAuditFailureReason(outcome.closureErr), false,
 	))
@@ -257,6 +387,26 @@ const deviceTokenListMaxPageSize uint = 100
 // List returns one page of tokens, newest first. The page echoes the effective
 // values after the same default and cap the query applies.
 func (ds *DeviceTokenService) List(page, pageSize uint) (*model.DeviceApiTokenList, error) {
+	return ds.listInScope(nil, page, pageSize)
+}
+
+// ListInScope returns one page of tokens inside scope. A global scope delegates
+// to List; an organization scope requires an enabled organization and lists
+// only its own tokens. The safe redaction projection is unchanged.
+func (ds *DeviceTokenService) ListInScope(scope Scope, page, pageSize uint) (*model.DeviceApiTokenList, error) {
+	if err := scope.Validate(); err != nil {
+		return &model.DeviceApiTokenList{DeviceApiTokens: []model.DeviceApiToken{}}, err
+	}
+	if scope.Global {
+		return ds.List(page, pageSize)
+	}
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return &model.DeviceApiTokenList{DeviceApiTokens: []model.DeviceApiToken{}}, err
+	}
+	return ds.listInScope(&scope, page, pageSize)
+}
+
+func (ds *DeviceTokenService) listInScope(scope *Scope, page, pageSize uint) (*model.DeviceApiTokenList, error) {
 	res := &model.DeviceApiTokenList{DeviceApiTokens: []model.DeviceApiToken{}}
 	if page == 0 {
 		page = 1
@@ -270,6 +420,9 @@ func (ds *DeviceTokenService) List(page, pageSize uint) (*model.DeviceApiTokenLi
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
 	tx := DB.Model(&model.DeviceApiToken{})
+	if scope != nil && !scope.Global {
+		tx = tx.Where("organization_id = ?", scope.OrgId)
+	}
 	if err := tx.Count(&res.Total).Error; err != nil {
 		return res, err
 	}

@@ -73,7 +73,7 @@ generated from the annotations in the controllers; regenerate them with
 | --- | --- |
 | `/admin/` | Admin UI (SPA) |
 | `/api/admin/*` | Admin UI REST API; public login/config/capability routes, personal/self-service routes, privileged console routes, and flag-gated organization routes |
-| `/api/admin/organization/*` | Stage-2 global organization administration (global administrator only, requires `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`) |
+| `/api/admin/organization/*` | Global organization administration (global administrator only, requires `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`) |
 | `/api/admin/org/*` | Organization portal: organization administrator own organization or global administrator selected `org_id` (reads and user management, flag-gated) |
 | `/api/*` | PC client API (login, address book, peers) |
 | `/swagger/*`, `/admin/swagger/*` | Client and admin Swagger docs when the effective `app.show-swagger` setting is 1 (on by default) |
@@ -177,21 +177,24 @@ dropped, so role is the only stored source. The native client's `is_admin`
 field remains in the current-user payload as a read-only compatibility
 projection of `role = 'admin'`; it is never written back.
 
-## Organization portal (stage 3)
+## Organization portal
 
-The schema stays at version 313 (the stage-1 `organizations` root table,
-`users.organization_id` and `users.org_role`); stage 3 adds no migration and no
-UI. It is controlled by `app.organizations-enabled`
+The schema stays at version 313 (the `organizations` root table,
+`users.organization_id`, `users.org_role` and the additive `organization_id`
+columns); stage 4 adds no migration and no OpenAPI or generated-client change.
+It is controlled by `app.organizations-enabled`
 (`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED`, default `false`). With the flag off,
 none of the organization routes below are registered, existing routes and
 single-tenant behavior are unchanged, and authenticated requests, including
 device-token routes observed by route class, record only throttled, bounded
-shadow counters: route class, bounded scope kind (`global`, `org`, `none` for
-non-user device-token credentials, or `invalid`), rows that would be filtered,
-routes without scope and unexpected divergences. `rows_would_filter` remains `0`
-because legacy data-plane reads are not scope-converted until stage 4. Shadow
-logs use fixed route templates and never contain usernames, organization names,
-email, tokens, IPs, request bodies, query strings or raw URLs; the default
+shadow counters: route class, bounded scope kind (`global`, `org` for a valid
+organization principal or an organization-bound device token, `none` for legacy
+organization-zero device-token credentials, or `invalid`), rows that would be
+filtered, routes without scope and unexpected divergences. `rows_would_filter`
+remains `0` while the flag is off because the shadow collector classifies
+requests without converting legacy handlers to scope-filtering. Shadow logs use
+fixed route templates and never contain usernames, organization names, email,
+tokens, IPs, request bodies, query strings or raw URLs; the default
 single-tenant baseline has zero unexpected divergences.
 
 With the flag on, every route remains additive and existing routes keep their
@@ -277,6 +280,97 @@ actions are `organization_user_create`, `organization_user_update`,
 field-change markers, counts and modes, never usernames, email, passwords,
 tokens, IPs or request payloads.
 
+### Data-plane isolation and attribution
+
+With the flag enabled, native, address-book, ACL, device-token and audit
+surfaces use the persisted-principal scope; global staff keep the global
+legacy view. Organization scope requires an enabled organization and an
+organization member or group explicitly owned by it; organization-zero,
+foreign and global-staff rows are outside organization scope. Hidden foreign
+objects use the same not-found result as missing ones, and mixed-organization
+batches are rejected as a whole before any mutation.
+
+- **User-owned and peer attribution:** Address books, collections, collection
+  rules, tags, share records, user tokens and third-party links derive their
+  organization through their owner's user row (a valid non-global member of an
+  enabled organization). Peers have no stored organization: a matched peer's
+  derived organization is its verified owner's organization when the owner is
+  not global staff, otherwise its device group's organization, otherwise 0; a
+  verified global-staff owner yields 0 and does not fall back to the device
+  group. Missing or inconsistent attribution is server-level (0).
+- **Native directory and address book:** `/api/users`, `/api/peers`,
+  `/api/device-group/accessible`, `/api/ab/shared/profiles`, `/api/ab/peers`,
+  `/api/ab/peer/add` metadata, `/api/server-config`, `/api/admin/peer/simpleData`
+  and the share pickers (`/api/admin/user/groupUsers`,
+  `/api/admin/my/groupUsers`) apply the organization scope. Injected
+  `org_id`/`organization_id` fields and headers never change scope; foreign
+  peer metadata is not filled. SimpleData for an organization caller returns
+  only requested ids present in its own address book and attributed to its
+  organization; global staff keep arbitrary-id lookup.
+- **Collections, rules and ACL:** address-book collection/rule creation and
+  update require the collection owner, collection, target user/group and
+  device group to belong to the same enabled organization; organization-zero,
+  foreign, missing or disabled values fail as not-found/invalid. Rule and grant
+  reads/deletes are scope-filtered, manual cross-organization rows are ignored
+  during evaluation, and organization-isolated ACL evaluation fails closed with
+  `organization_denied` when subject, target, owner, owner group or device
+  group organizations are missing, zero or inconsistent. The singleton
+  `AccessPolicy` remains global server-level configuration; access requires
+  both endpoints in the same enabled organization (unassigned devices still
+  follow the global policy).
+- **Device credentials and assignments:** device API tokens created with the
+  flag on bind to the persisted operator's enabled organization; global staff
+  and nil operators create legacy organization-zero server tokens.
+  `CreateForScope` is a service-level path for a future organization
+  administrator surface and is not exposed over HTTP yet. Organization-zero
+  tokens are legacy server-scoped credentials, not wildcards: they cannot
+  operate on an organization-owned peer/user/group. Organization-bound
+  deployments carry their token's organization; an unowned or organization-zero
+  peer can be claimed only through a consumed deployment whose organization
+  matches the token, while a foreign-org or missing deployment answers the
+  unchanged deploy/CLI shape and writes nothing. CLI user and group targets
+  must belong to the token organization (or organization 0 for legacy tokens).
+  Disabling an organization revokes its device tokens and deletes its
+  unconsumed deployments; re-enabling does not restore revoked tokens or
+  deleted deployments. Assignment, CLI assignment and permanent account
+  deletion share the lock order account row then peer row, so concurrent
+  delete-versus-assign serializes without lock inversion.
+- **Login logs and audit:** login log rows written by password/OAuth and MFA
+  completion get `organization_id` from the locked persisted user's valid
+  non-global membership in an existing enabled organization (0 for global
+  staff, organization-zero, invalid or disabled membership), never from request
+  fields; login behavior is unchanged. Client connection/file audit inserts
+  derive the reporter organization from the resolved `registration_guid`'s
+  matched peer projection and the source organization from `from_peer`; an
+  empty source keeps the reporter organization, while a present source must
+  resolve unambiguously to the same enabled organization or the row is
+  server-level 0. Cross-organization, unknown, ambiguous, missing or disabled
+  attribution writes 0 (visible only to global scope). Close/update events and
+  duplicate-new dedup never recompute or overwrite the stored organization.
+  Server-observed audit writes carry the affected organization where owned;
+  global policy, settings, license, backup and organization-zero actions stay
+  at 0. Organization-scope queries exclude 0; global scope/auditors see all.
+- **Scoped service helpers:** login log and audit connection/file services
+  provide scoped list, single-info, delete and batch-delete helpers, and the
+  server audit service provides scoped list, delete and batch-delete helpers
+  for the Stage 5 wiring contract. They require an enabled organization for
+  organization scope, filter `organization_id`, keep global scope legacy
+  all-row behavior, return `gorm.ErrRecordNotFound` for foreign/absent direct
+  ids, and reject a mixed batch without mutating anything. Existing global
+  service methods and admin/my routes are unchanged; no Stage 5 organization
+  routes for these surfaces are exposed yet.
+- **Web-client share capability:** a share record has no organization column
+  and the share token is an anonymous capability, not a user or device
+  credential. With the flag on the creator/owner must be a valid non-global
+  member of an enabled organization; the capability is tied to that owner
+  organization, the owner can list/revoke only its own records, and a foreign
+  organization user sees the not-found result. `POST /api/shared-peer` with a
+  valid token returns server settings and only that one peer's credential,
+  never a peer list; the token cannot authenticate admin, native, server-config
+  or device routes (401/403). Expired, deleted/revoked, unknown or
+  disabled/missing-owner shares fail with a nonzero response and no
+  credentials.
+
 With `App.OrganizationsEnabled=true`, public self-service registration
 (`POST /api/admin/user/register`) is closed with the existing `RegisterClosed`
 response and creates no account. New LDAP and OAuth users are provisioned into
@@ -285,15 +379,29 @@ that organization's `DefaultGroupIdFor` group through one shared locked
 provisioning helper covering expiry, seats and the global user quota; the
 default organization must exist and be enabled (if it is disabled, or the
 organization or its default group is missing, provisioning fails without
-falling back to another enabled organization). OAuth creates its `UserThird`
-row in the same transaction, and LDAP admin-group
-membership never creates a global administrator or organization administrator
-while the flag is on. LDAP synchronization of an existing account refreshes
-only directory profile fields and preserves the stored role, status and
-organization membership; it cannot lift a local block or bypass organization
-seat limits.
-With the flag off, registration, LDAP and OAuth provisioning keep their legacy
-single-tenant behavior.
+falling back to another enabled organization). Every default-group path
+resolves the intended organization's default group: organization user creation
+uses `DefaultGroupIdFor`, flag-on provisioning paths (including the internal
+registration helper, OAuth and LDAP) use the default organization's group, and
+flag-off legacy registration/LDAP/OAuth use the lowest-id organization's
+default group (`DefaultGroupId()`); there is no
+fallback to literal group 1 or another organization's group. OAuth creates its
+`UserThird` row in the same transaction and links an existing account only when
+a single candidate in the default organization is a self-service member with a
+valid organization role and the default organization is enabled; multiple
+candidates (including LDAP/email overlap), cross-organization, global-staff,
+unscoped or invalid-role accounts are rejected with the fixed `OAuth account
+link rejected` error without writing a third-party link or changing users.
+LDAP admin-group membership never creates a global administrator or
+organization administrator while the flag is on. LDAP synchronization of an
+existing account refreshes only directory profile fields (username, email,
+nickname) under a locked user row, preserves stored role, status, organization
+membership and tokens, propagates update failures (`LdapProfileSyncFailed`)
+instead of swallowing them, and cannot lift a local block or bypass
+organization seat limits; concurrent administrator profile edits remain
+last-writer-wins for those profile fields while membership state stays
+protected by its own owners. With the flag off, registration, LDAP and OAuth
+provisioning keep their legacy single-tenant behavior.
 
 No batch mutation endpoint or organization user detail endpoint is added. The
 existing `AllByIDsInScope` mixed-organization batch helper test remains the
@@ -301,14 +409,11 @@ batch coverage, and IDOR tests cover every new organization user endpoint. The
 exhaustive route matrix classifies every registered route template into exactly
 one of `public`, `personal`, `global-admin`, `org`, `device-token` or
 `capability`; an unlisted route fails the router test rather than falling into a
-default class. Stage 4 data-plane isolation and stage 5 organization UI are not
-part of this surface. Known stage 4 residual gaps include OAuth existing-account
-email matching that can link a provider identity to an existing account in
-another organization, legacy data-plane/native/peer/simple-data/device-token and
-ACL surfaces that are not yet organization-isolated, remaining
-`DefaultGroupIdFor`/group assignment paths, and the multi-organization
-public-registration policy boundary; stage 3 intentionally does not change those
-existing OAuth email-match semantics.
+default class. Stage 5 organization UI and organization-scoped routes for
+login logs, audit history, ACL, address-book administration or device
+administration are not exposed yet; the scoped service helpers above are the
+Stage 5 wiring contract. Public self-service registration remains closed while
+the flag is on.
 
 ## Local server commands
 

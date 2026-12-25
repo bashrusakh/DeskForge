@@ -30,6 +30,11 @@ var (
 	ErrOrgUserVerifiedAssignment = errors.New("account still has verified device assignments")
 )
 
+// deleteOrgUserAfterTargetLockTestHook runs after DeleteOrgUserAudited has
+// locked the target user row and before any peer row is written. Tests use it
+// to schedule concurrent assignment; production leaves it nil.
+var deleteOrgUserAfterTargetLockTestHook func()
+
 type orgEntitlementError struct {
 	code    string
 	message string
@@ -203,6 +208,10 @@ func lockOrgAndActorForMutation(tx *gorm.DB, actorID, orgID uint) (*model.Organi
 	return nil, nil, ErrOrgContextDenied
 }
 
+// lockOrgUserTarget locks one member of orgID before any peer rows are read or
+// written. Shared lock order with AssignDevice, AssignDeviceCli and account
+// deletion: account row first, then peer rows, so verified assignment and
+// permanent deletion serialize without lock inversion.
 func lockOrgUserTarget(tx *gorm.DB, orgID, id uint) (*model.User, error) {
 	var target model.User
 	err := orgMemberQuery(tx.Model(&model.User{}), orgID).
@@ -705,6 +714,9 @@ func DeleteOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserD
 			return ErrOrgUserLastAdmin
 		}
 		if input.Permanent {
+			if deleteOrgUserAfterTargetLockTestHook != nil {
+				deleteOrgUserAfterTargetLockTestHook()
+			}
 			var verified int64
 			if err := tx.Model(&model.Peer{}).
 				Where("user_id = ? AND assignment_state = ?", target.Id, model.PeerAssignmentStateVerified).

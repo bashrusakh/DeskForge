@@ -42,6 +42,7 @@ func orgUsersTestModels() []any {
 		&model.ServerAudit{}, &model.Peer{}, &model.MFAChallenge{}, &model.UserThird{},
 		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{},
 		&model.DeviceGroupGrant{}, &model.License{}, &model.LicenseActivation{}, &model.Oauth{},
+		&model.DeviceGroup{}, &model.DeviceApiToken{}, &model.DeviceDeployment{}, &model.AccessPolicy{},
 	}
 }
 
@@ -51,6 +52,7 @@ func dropOrgUsersTestTables(t *testing.T, db *gorm.DB) {
 		&model.DeviceGroupGrant{}, &model.AddressBookCollectionRule{},
 		&model.AddressBookCollection{}, &model.AddressBook{}, &model.UserThird{},
 		&model.MFAChallenge{}, &model.UserToken{}, &model.Peer{}, &model.ServerAudit{},
+		&model.DeviceDeployment{}, &model.DeviceApiToken{}, &model.DeviceGroup{}, &model.AccessPolicy{},
 		&model.User{}, &model.Group{}, &model.Organization{}, &model.License{},
 		&model.LicenseActivation{}, &model.Oauth{},
 	} {

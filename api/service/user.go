@@ -182,10 +182,66 @@ func (us *UserService) ListChecked(page, pageSize uint, where func(tx *gorm.DB))
 	return res, nil
 }
 
+// ListCheckedInScope pages directory accounts inside scope. Organization scope
+// includes only valid non-global organization members; global scope keeps the
+// legacy all-account listing.
+func (us *UserService) ListCheckedInScope(scope Scope, page, pageSize uint, where func(tx *gorm.DB)) (*model.UserList, error) {
+	res := &model.UserList{Users: []*model.User{}}
+	res.SetRequest(page, pageSize)
+	if scope.Global {
+		if err := scope.Validate(); err != nil {
+			return res, err
+		}
+		return us.ListChecked(page, pageSize, where)
+	}
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return res, err
+	}
+	tx, err := ScopeQuery(DB.Model(&model.User{}), scope)
+	if err != nil {
+		return res, err
+	}
+	tx = orgMemberQuery(tx, scope.OrgId)
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Users).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
 // ListByIdsChecked distinguishes database errors from an empty user list.
 func (us *UserService) ListByIdsChecked(ids []uint) ([]*model.User, error) {
 	var res []*model.User
 	if err := DB.Where("id in ?", ids).Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// ListByIdsCheckedInScope filters users by scope; organization scope returns
+// only valid non-global members of that organization.
+func (us *UserService) ListByIdsCheckedInScope(scope Scope, ids []uint) ([]*model.User, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if scope.Global {
+		return us.ListByIdsChecked(ids)
+	}
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return nil, err
+	}
+	var res []*model.User
+	tx, err := ScopeQuery(DB.Model(&model.User{}), scope)
+	if err != nil {
+		return nil, err
+	}
+	tx = orgMemberQuery(tx, scope.OrgId)
+	if err := tx.Where("id IN ?", ids).Find(&res).Error; err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -198,11 +254,46 @@ func (us *UserService) ListByGroupIdChecked(groupId, page, pageSize uint) (*mode
 	})
 }
 
+// ListByGroupIdCheckedInScope pages a group's users inside scope.
+func (us *UserService) ListByGroupIdCheckedInScope(scope Scope, groupId, page, pageSize uint) (*model.UserList, error) {
+	if err := scope.Validate(); err != nil {
+		return &model.UserList{Users: []*model.User{}}, err
+	}
+	return us.ListCheckedInScope(scope, page, pageSize, func(tx *gorm.DB) {
+		tx.Where("group_id = ?", groupId)
+	})
+}
+
 // ListIdAndNameByGroupIdChecked resolves group member identities for peer
 // catalogs and reports database failures.
 func (us *UserService) ListIdAndNameByGroupIdChecked(groupId uint) ([]*model.User, error) {
 	var res []*model.User
 	if err := DB.Model(&model.User{}).Where("group_id = ?", groupId).
+		Select("id, username").Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// ListIdAndNameByGroupIdCheckedInScope resolves group member identities inside
+// scope.
+func (us *UserService) ListIdAndNameByGroupIdCheckedInScope(scope Scope, groupId uint) ([]*model.User, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if scope.Global {
+		return us.ListIdAndNameByGroupIdChecked(groupId)
+	}
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return nil, err
+	}
+	var res []*model.User
+	tx, err := ScopeQuery(DB.Model(&model.User{}), scope)
+	if err != nil {
+		return nil, err
+	}
+	tx = orgMemberQuery(tx, scope.OrgId)
+	if err := tx.Where("group_id = ?", groupId).
 		Select("id, username").Find(&res).Error; err != nil {
 		return nil, err
 	}
@@ -261,10 +352,18 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 		return errors.New("invalid account")
 	}
 	var clearedAssignments int64
+	var auditOrgID uint
+	auditOrgKnown := false
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		current, counts, err := us.lockAccountMutation(tx, u.Id)
 		if err != nil {
 			return err
+		}
+		if organizationsFeatureEnabled() {
+			auditOrgKnown = true
+			if !isGlobalStaffRole(effectiveUserRole(current)) {
+				auditOrgID = current.OrganizationId
+			}
 		}
 		if err := us.checkRoleTransition(current, counts, model.RoleSelfService, current.Status); err != nil {
 			return err
@@ -334,21 +433,27 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 		var context ServerAuditContext
 		context.Count("cleared_assignments", clearedAssignments)
 		return recordServerAudit(tx, ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionUserDelete,
-			ObjectId: strconv.FormatUint(uint64(current.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
-			Context:  context,
+			OrganizationId: featureAuditOrganization(auditOrgID),
+			Operator:       operator,
+			Action:         model.ServerAuditActionUserDelete,
+			ObjectId:       strconv.FormatUint(uint64(current.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
+			Context:        context,
 		})
 	})
 	if outcome.txErr == nil {
 		return nil
 	}
+	failureOrgID := uint(0)
+	if auditOrgKnown {
+		failureOrgID = auditOrgID
+	}
 	entry := serverAuditFailedEntry(
 		ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionUserDelete,
-			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
+			OrganizationId: featureAuditOrganization(failureOrgID),
+			Operator:       operator,
+			Action:         model.ServerAuditActionUserDelete,
+			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
 		},
 		outcome, serverAuditFailureReason(outcome.closureErr), accountRollbackVerified(u.Id),
 	)
@@ -374,17 +479,26 @@ func (us *UserService) Update(u *model.User) error {
 	})
 }
 
-// UpdateLdapProfile refreshes only directory-owned profile fields; local
-// status, role and organization membership stay with the locked workflows.
+// UpdateLdapProfile refreshes only directory-owned profile fields under a
+// locked user row; local status, role and organization membership are never
+// written. Profile fields remain last-writer-wins under concurrent admin
+// edits while membership state stays protected by its owners.
 func (us *UserService) UpdateLdapProfile(id uint, username, email, nickname string) error {
 	if id == 0 {
 		return errors.New("invalid account")
 	}
-	return DB.Model(&model.User{}).Where("id = ?", id).Updates(&model.User{
-		Username: username,
-		Email:    email,
-		Nickname: nickname,
-	}).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var current model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
+			return err
+		}
+		return tx.Model(&current).Select("username", "email", "nickname").
+			Updates(map[string]any{
+				"username": username,
+				"email":    email,
+				"nickname": nickname,
+			}).Error
+	})
 }
 
 // UpdateAdmin only writes fields accepted by the admin update form.
@@ -555,10 +669,28 @@ func (us *UserService) GroupUsersChecked() ([]*model.Group, []*model.User, error
 	return groups.Groups, users.Users, nil
 }
 
-func (us *UserService) GroupUsersForShareChecked(currentUser *model.User) ([]*model.Group, []*model.User, error) {
-	if currentUser == nil || currentUser.Id == 0 {
-		return nil, nil, errors.New("missing current user")
+// GroupUsersCheckedInScope returns the directory picker limited to valid
+// non-global members and groups of the organization scope. Global scope keeps
+// the legacy complete directory.
+func (us *UserService) GroupUsersCheckedInScope(scope Scope) ([]*model.Group, []*model.User, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, nil, err
 	}
+	if scope.Global {
+		return us.GroupUsersChecked()
+	}
+	groups, err := AllService.GroupService.ListCheckedInScope(scope, 1, 999, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	users, err := us.ListCheckedInScope(scope, 1, 9999, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return groups.Groups, users.Users, nil
+}
+
+func (us *UserService) groupUsersForShareLegacy(currentUser *model.User) ([]*model.Group, []*model.User, error) {
 	if us.IsAdmin(currentUser) {
 		return us.GroupUsersChecked()
 	}
@@ -583,6 +715,49 @@ func (us *UserService) GroupUsersForShareChecked(currentUser *model.User) ([]*mo
 	return groups, []*model.User{currentUser}, nil
 }
 
+func (us *UserService) GroupUsersForShareChecked(currentUser *model.User) ([]*model.Group, []*model.User, error) {
+	if currentUser == nil || currentUser.Id == 0 {
+		return nil, nil, errors.New("missing current user")
+	}
+	if !organizationsFeatureEnabled() {
+		return us.groupUsersForShareLegacy(currentUser)
+	}
+	principal, err := ResolveScopedPrincipal(DB, currentUser.Id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if us.IsAdmin(principal.User) {
+		return us.GroupUsersCheckedInScope(principal.Scope)
+	}
+	if principal.Scope.Global {
+		return us.groupUsersForShareLegacy(principal.User)
+	}
+	role := us.Role(principal.User)
+	if role == model.RoleSelfService && principal.User.OrgRole == model.OrgRoleAdmin {
+		return us.GroupUsersCheckedInScope(principal.Scope)
+	}
+	var group model.Group
+	err = scopeSubqueryDB(DB).Where("id = ? AND organization_id = ?",
+		principal.User.GroupId, principal.Scope.OrgId).First(&group).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, err
+	}
+	groups := make([]*model.Group, 0, 1)
+	if group.Id > 0 {
+		groups = append(groups, &group)
+	}
+	if group.Type == model.GroupTypeShare {
+		users, err := us.ListCheckedInScope(principal.Scope, 1, 9999, func(tx *gorm.DB) {
+			tx.Where("group_id = ?", principal.User.GroupId)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return groups, users.Users, nil
+	}
+	return groups, []*model.User{principal.User}, nil
+}
+
 // InfoByOauthId oauthnameopenId
 func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
 	ut := AllService.OauthService.UserThirdInfo(op, openId)
@@ -596,6 +771,10 @@ func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
 	return u
 }
 
+// ErrOauthEmailLinkRejected rejects an organization-mode OAuth email match
+// without leaking account identifiers.
+var ErrOauthEmailLinkRejected = errors.New("OAuth account link rejected")
+
 // RegisterByOauth
 func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (error, *model.User) {
 	Lock.Lock("registerByOauth")
@@ -607,6 +786,9 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 	err, oauthType := AllService.OauthService.GetTypeByOp(op)
 	if err != nil {
 		return err, nil
+	}
+	if organizationsFeatureEnabled() {
+		return us.registerByOauthDefaultOrg(oauthUser, op, oauthType)
 	}
 	//check if this email has been registered
 	email := oauthUser.Email
@@ -634,31 +816,14 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		}
 	}
 
-	if organizationsFeatureEnabled() {
-		username := us.formatUsername(oauthUser.Username)
-		usernameUnique := us.GenerateUsernameByOauth(username)
-		created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
-			Username: usernameUnique,
-			Email:    oauthUser.Email,
-			Nickname: oauthUser.Name,
-			Avatar:   oauthUser.Picture,
-			Status:   model.COMMON_STATUS_ENABLE,
-			AfterCreate: func(tx *gorm.DB, user *model.User) error {
-				third := &model.UserThird{}
-				third.FromOauthUser(user.Id, oauthUser, oauthType, op)
-				return tx.Create(third).Error
-			},
-		})
-		if err != nil {
-			return err, nil
-		}
-		return nil, created
-	}
-
 	// A new SSO account is subject to the users quota; an existing account
 	// above still signs in normally. The check and the insert share the quota
 	// lock so two concurrent first logins cannot both pass it.
 	var user *model.User
+	groupID, groupErr := legacyDefaultGroupID(DB)
+	if groupErr != nil {
+		return groupErr, nil
+	}
 	err = license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
 		tx := DB.Begin()
 		ut = &model.UserThird{}
@@ -668,7 +833,7 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		usernameUnique := us.GenerateUsernameByOauth(username)
 		user = &model.User{
 			Username: usernameUnique,
-			GroupId:  AllService.GroupService.DefaultGroupId(),
+			GroupId:  groupID,
 		}
 		oauthUser.ToUser(user, false)
 		if tx.Error != nil {
@@ -689,6 +854,133 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		return err, nil
 	}
 	return nil, user
+}
+
+func normalizeOauthEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+// registerByOauthDefaultOrg provisions new OAuth accounts in the lowest-id
+// organization and links existing email matches only after default-organization
+// member validation.
+func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op, oauthType string) (error, *model.User) {
+	email := normalizeOauthEmail(oauthUser.Email)
+	oauthUser.Email = email
+	if email != "" {
+		var directoryUser *LdapUser
+		if AllService.LdapService != nil {
+			user, err := AllService.LdapService.GetUserInfoByEmailLdap(email)
+			switch {
+			case err == nil:
+				directoryUser = user
+			case errors.Is(err, ErrLdapNotEnabled), errors.Is(err, ErrLdapUserNotFound):
+			default:
+				return err, nil
+			}
+		}
+		target, err := us.resolveOauthEmailTarget(DB, directoryUser, email)
+		if err != nil {
+			return err, nil
+		}
+		if target != nil {
+			third := &model.UserThird{}
+			third.FromOauthUser(target.Id, oauthUser, oauthType, op)
+			if err := DB.Create(third).Error; err != nil {
+				return err, nil
+			}
+			return nil, target
+		}
+	}
+	username := us.formatUsername(oauthUser.Username)
+	usernameUnique := us.GenerateUsernameByOauth(username)
+	created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
+		Username: usernameUnique,
+		Email:    oauthUser.Email,
+		Nickname: oauthUser.Name,
+		Avatar:   oauthUser.Picture,
+		Status:   model.COMMON_STATUS_ENABLE,
+		AfterCreate: func(tx *gorm.DB, user *model.User) error {
+			third := &model.UserThird{}
+			third.FromOauthUser(user.Id, oauthUser, oauthType, op)
+			return tx.Create(third).Error
+		},
+	})
+	if err != nil {
+		return err, nil
+	}
+	return nil, created
+}
+
+// resolveOauthEmailTarget resolves local email candidates read-only and returns
+// the single linkable default-organization member. Profile sync runs only after
+// the candidate and enabled default organization are validated.
+func (us *UserService) resolveOauthEmailTarget(db *gorm.DB, ldapUser *LdapUser, email string) (*model.User, error) {
+	candidates := make([]*model.User, 0, 2)
+	seen := map[uint]struct{}{}
+	add := func(rows []model.User) {
+		for i := range rows {
+			user := &rows[i]
+			if user.Id == 0 {
+				continue
+			}
+			if _, ok := seen[user.Id]; ok {
+				continue
+			}
+			seen[user.Id] = struct{}{}
+			candidates = append(candidates, user)
+		}
+	}
+	if ldapUser != nil && ldapUser.Username != "" {
+		var rows []model.User
+		if err := db.Where("username = ?", ldapUser.Username).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		add(rows)
+	}
+	var rows []model.User
+	if err := db.Where("LOWER(email) = ?", email).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	add(rows)
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	if len(candidates) > 1 {
+		return nil, ErrOauthEmailLinkRejected
+	}
+	candidate := candidates[0]
+	var org model.Organization
+	if err := db.Order("id asc").First(&org).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrOauthEmailLinkRejected
+		}
+		return nil, fmt.Errorf("load default organization: %w", err)
+	}
+	if org.Id == 0 || org.Status != model.OrganizationStatusEnabled ||
+		!linkableDefaultOrgMember(candidate, org.Id) {
+		return nil, ErrOauthEmailLinkRejected
+	}
+	if ldapUser != nil && candidate.Username == ldapUser.Username && AllService.LdapService != nil {
+		synced, err := AllService.LdapService.mapToLocalUser(&Config.Ldap, ldapUser)
+		if err != nil {
+			return nil, err
+		}
+		if synced == nil || synced.Id != candidate.Id || !linkableDefaultOrgMember(synced, org.Id) {
+			return nil, ErrOauthEmailLinkRejected
+		}
+		return synced, nil
+	}
+	return candidate, nil
+}
+
+func linkableDefaultOrgMember(user *model.User, orgID uint) bool {
+	if user == nil || user.Id == 0 || orgID == 0 {
+		return false
+	}
+	if user.OrganizationId != orgID || user.Role != model.RoleSelfService {
+		return false
+	}
+	return validOrganizationRole(user.OrgRole)
 }
 
 // GenerateUsernameByOauth
@@ -737,11 +1029,26 @@ func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
 // RegisterChecked preserves the provisioning error so callers can surface
 // entitlement rejections instead of collapsing them into a generic failure.
 func (us *UserService) RegisterChecked(username string, email string, password string, status model.StatusCode) (*model.User, error) {
+	if organizationsFeatureEnabled() {
+		if us.IsUsernameExists(username) {
+			return nil, errors.New("UsernameExists")
+		}
+		return ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
+			Username: us.formatUsername(username),
+			Email:    email,
+			Password: password,
+			Status:   status,
+		})
+	}
+	groupID, err := legacyDefaultGroupID(DB)
+	if err != nil {
+		return nil, err
+	}
 	u := &model.User{
 		Username: username,
 		Email:    email,
 		Password: password,
-		GroupId:  AllService.GroupService.DefaultGroupId(),
+		GroupId:  groupID,
 		Status:   status,
 	}
 	if err := us.Create(u); err != nil {

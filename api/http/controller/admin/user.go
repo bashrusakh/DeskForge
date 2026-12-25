@@ -430,7 +430,20 @@ func (ct *User) MyOauth(c *gin.Context) {
 // @Router /admin/user/groupUsers [post]
 // @Security token
 func (ct *User) GroupUsers(c *gin.Context) {
-	groups, users, err := service.AllService.UserService.GroupUsersChecked()
+	var groups []*model.Group
+	var users []*model.User
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		cu := service.AllService.UserService.CurUser(c)
+		principal, resolveErr := service.RequestScopedPrincipal(c, cu)
+		if resolveErr != nil {
+			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
+		groups, users, err = service.AllService.UserService.GroupUsersCheckedInScope(principal.Scope)
+	} else {
+		groups, users, err = service.AllService.UserService.GroupUsersChecked()
+	}
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load recipients")
 		return

@@ -169,31 +169,11 @@ func ResolveOrgContext(db *gorm.DB, actorUserID uint, selectedOrgIDQuery string,
 // org account has its own organization scope; unscoped or invalid org
 // accounts fail closed with an error.
 func ResolvePrincipalScope(db *gorm.DB, actorUserID uint) (Scope, error) {
-	if db == nil || actorUserID == 0 {
-		return Scope{}, ErrOrgScopeRequired
-	}
-	var user model.User
-	if err := db.First(&user, actorUserID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return Scope{}, ErrOrgContextDenied
-		}
-		return Scope{}, fmt.Errorf("load scope principal: %w", err)
-	}
-	if user.Status != model.COMMON_STATUS_ENABLE {
-		return Scope{}, ErrOrgContextDenied
-	}
-	role := effectiveUserRole(&user)
-	if isGlobalStaffRole(role) {
-		return GlobalScope(), nil
-	}
-	if user.OrganizationId == 0 || !validOrganizationRole(user.OrgRole) {
-		return Scope{}, ErrOrgScopeRequired
-	}
-	org, err := loadEnabledOrganization(db, user.OrganizationId)
+	principal, err := ResolveScopedPrincipal(db, actorUserID)
 	if err != nil {
 		return Scope{}, err
 	}
-	return Scope{OrgId: org.Id}, nil
+	return principal.Scope, nil
 }
 
 func organizationsFeatureEnabled() bool {

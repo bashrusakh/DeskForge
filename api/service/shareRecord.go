@@ -48,6 +48,133 @@ func (srs *ShareRecordService) ListChecked(page, pageSize uint, where func(tx *g
 	return res, nil
 }
 
+func scopedShareRecordQuery(db *gorm.DB, scope Scope) (*gorm.DB, error) {
+	return ScopedUserOwnedQuery(db, scope, "share_records")
+}
+
+// ListCheckedInScope pages share records whose owner belongs to scope.
+func (srs *ShareRecordService) ListCheckedInScope(scope Scope, page, pageSize uint, where func(tx *gorm.DB)) (*model.ShareRecordList, error) {
+	res := &model.ShareRecordList{ShareRecords: []*model.ShareRecord{}}
+	res.SetRequest(page, pageSize)
+	tx, err := scopedShareRecordQuery(scopeSubqueryDB(DB).Model(&model.ShareRecord{}), scope)
+	if err != nil {
+		return res, err
+	}
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.ShareRecords).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// ListSafeCheckedInScope projects only public columns inside scope.
+func (srs *ShareRecordService) ListSafeCheckedInScope(scope Scope, page, pageSize uint, order clause.OrderBy, where func(tx *gorm.DB)) (*model.ShareRecordSafeList, error) {
+	res := &model.ShareRecordSafeList{ShareRecords: []*model.ShareRecordSafe{}}
+	res.SetRequest(page, pageSize)
+	expiry, err := shareExpiryExpression(DB.Dialector.Name())
+	if err != nil {
+		return res, err
+	}
+	tx, err := scopedShareRecordQuery(scopeSubqueryDB(DB).Model(&model.ShareRecord{}), scope)
+	if err != nil {
+		return res, err
+	}
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if len(order.Columns) > 0 && order.Columns[0].Column.Name == "expires_at" {
+		direction := "ASC"
+		if order.Columns[0].Desc {
+			direction = "DESC"
+		}
+		order = clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN (" + expiry + ") IS NULL THEN 1 ELSE 0 END, expires_at " + direction + ", id ASC"}}
+	}
+	selection := "id, user_id, peer_id, expire, created_at, updated_at, " + expiry + " AS expires_at"
+	if err := tx.Select(selection).Clauses(order).Scopes(Paginate(page, pageSize)).Find(&res.ShareRecords).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// InfoByIdInScope loads one share record inside scope; foreign or missing rows
+// return gorm.ErrRecordNotFound.
+func (srs *ShareRecordService) InfoByIdInScope(scope Scope, id uint) (*model.ShareRecord, error) {
+	tx, err := scopedShareRecordQuery(scopeSubqueryDB(DB).Model(&model.ShareRecord{}), scope)
+	if err != nil {
+		return nil, err
+	}
+	var record model.ShareRecord
+	if err := tx.Where("share_records.id = ?", id).First(&record).Error; err != nil {
+		return nil, err
+	}
+	return &record, nil
+}
+
+// DeleteInScope removes one share record inside scope; foreign or missing ids
+// return gorm.ErrRecordNotFound without deleting anything.
+func (srs *ShareRecordService) DeleteInScope(scope Scope, id uint) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		query, err := scopedShareRecordQuery(tx.Model(&model.ShareRecord{}), scope)
+		if err != nil {
+			return err
+		}
+		var record model.ShareRecord
+		if err := query.Where("share_records.id = ?", id).First(&record).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&record).Error
+	})
+}
+
+// BatchDeleteInScope removes the whole batch inside scope and rejects the batch
+// without deleting anything if any id is foreign or missing.
+func (srs *ShareRecordService) BatchDeleteInScope(scope Scope, ids []uint) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	unique := make([]uint, 0, len(ids))
+	seen := make(map[uint]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return nil
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		query, err := scopedShareRecordQuery(tx.Model(&model.ShareRecord{}), scope)
+		if err != nil {
+			return err
+		}
+		var rows []model.ShareRecord
+		if err := query.Where("share_records.id IN (?)", unique).Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) != len(unique) {
+			return gorm.ErrRecordNotFound
+		}
+		delQuery, err := scopedShareRecordQuery(tx.Model(&model.ShareRecord{}), scope)
+		if err != nil {
+			return err
+		}
+		return delQuery.Where("share_records.id IN (?)", unique).Delete(&model.ShareRecord{}).Error
+	})
+}
+
 // shareExpiryExpression uses only trusted, dialect-specific SQL fragments.
 // The stored expire field is a duration, not a timestamp. Null means unlimited
 // or unavailable (invalid legacy duration / missing creation time).
