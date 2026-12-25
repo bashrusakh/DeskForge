@@ -6,7 +6,7 @@
   },
   "devDependencies": {
     "@bufbuild/buf": "^1.76.0",
-    "ts-proto": "^2.0.0",
+    "ts-proto": "2.25.6",
     "typescript": "^5.9.3"
   },
   "dependencies": {
