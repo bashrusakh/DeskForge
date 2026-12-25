@@ -40,11 +40,12 @@ against disposable MySQL 8.4 (`mysql:8.4`) and PostgreSQL 16
 - the schema-310 software-release, schema-311 hot-path index, schema-312
   uniqueness and schema-313 organization migration suites;
 - the Stage 4 organization-portal cross-engine suites on SQLite, MySQL 8.4 and
-  PostgreSQL 16: scoped data-plane, ACL, OAuth, audit and deployment
-  portability (`TestStage4CrossEnginePortability`), org-user assign/delete and
-  CLI assign/delete races (`TestOrgUserAssignDeleteRaceAcrossEngines`,
-  `TestOrgUserCliAssignDeleteRaceAcrossEngines`), and seat and provisioning
-  concurrency (`TestOrgUserConcurrencyAcrossEngines`,
+  PostgreSQL 16: scoped data-plane, ACL, OAuth, audit, deployment and CLI
+  portability including deploy/revoke and deploy/disable races
+  (`TestStage4CrossEnginePortability`), org-user assign/delete and CLI
+  assign/delete races (`TestOrgUserAssignDeleteRaceAcrossEngines`,
+  `TestOrgUserCliAssignDeleteRaceAcrossEngines`), and seat, provisioning and
+  login/disable concurrency (`TestOrgUserConcurrencyAcrossEngines`,
   `TestOrgUserProvisioningConcurrencyAcrossEngines`);
 - the UTC timestamp matrix across SQLite, MySQL and PostgreSQL and the legacy
   timestamp procedure on MySQL and PostgreSQL (see

@@ -165,9 +165,12 @@ directory, login-history reads and the dashboard and metrics, and `admin` or
 `auditor` for the remaining audit and share-record reads. The account directory
 read is available to every privileged role while every global account mutation
 stays admin-only; the organization-scoped portal routes below have their own
-guards. Native `/api` routes and the personal `/my/*` routes are unchanged. The
-admin UI menu is projected from the same role model the API guards
-(`route_names` in the login payload), not a literal copy of its route list:
+guards. Native `/api` routes and the personal `/my/*` routes keep their legacy
+behavior while the organization flag is off; with the flag on, the
+[data-plane isolation](#data-plane-isolation-and-attribution) below applies to
+those surfaces. The admin UI menu is projected from the same role model the API
+guards (`route_names` in the login payload), not a literal copy of its route
+list:
 some API-only surfaces have no page (server audit, for example), and the account
 directory read backs shared components rather than a page of its own.
 
@@ -191,11 +194,12 @@ shadow counters: route class, bounded scope kind (`global`, `org` for a valid
 organization principal or an organization-bound device token, `none` for legacy
 organization-zero device-token credentials, or `invalid`), rows that would be
 filtered, routes without scope and unexpected divergences. `rows_would_filter`
-remains `0` while the flag is off because the shadow collector classifies
-requests without converting legacy handlers to scope-filtering. Shadow logs use
-fixed route templates and never contain usernames, organization names, email,
-tokens, IPs, request bodies, query strings or raw URLs; the default
-single-tenant baseline has zero unexpected divergences.
+remains `0` while the flag is off: the shadow probe does not traverse converted
+scoped handlers, and the shadow is an observation control, not Stage 4
+isolation proof. Shadow logs use fixed route templates and never contain
+usernames, organization names, email, tokens, IPs, request bodies, query
+strings or raw URLs; the default single-tenant baseline has zero unexpected
+divergences.
 
 With the flag on, an organization-zero non-global self-service account
 (`organization_id = 0`, empty or invalid `org_role`) is a server-level legacy
@@ -214,8 +218,8 @@ guards:
 | `GET /api/admin/organization/list` | Global administrator only; paginated organizations without secrets |
 | `POST /api/admin/organization/create` | Global administrator only; trims name (1–128 characters), validates `seat_limit >= 0`, creates organization plus default/share groups transactionally and writes a server-observed audit entry |
 | `GET /api/admin/organization/detail/{id}` | Global administrator only; absent and invalid ids use the same not-found response |
-| `POST /api/admin/organization/update` | Global administrator only; optional `name`, `seat_limit` and `status` (`0` disabled, `1` enabled/re-enabled); audited |
-| `POST /api/admin/organization/disable` | Global administrator only; disables organization and revokes non-global member sessions/tokens in the same audited transaction |
+| `POST /api/admin/organization/update` | Global administrator only; optional `name`, `seat_limit` and `status` (`0` disabled, `1` enabled/re-enabled); status `0` performs the same member/device-token revocation and unconsumed-deployment cleanup as disable; audited |
+| `POST /api/admin/organization/disable` | Global administrator only; disables organization and revokes non-global member sessions/tokens and organization device tokens, deleting unconsumed deployments, in the same audited transaction |
 | `GET /api/admin/org/current` | Read-only selected/own organization metadata |
 | `GET /api/admin/org/license` | Read-only license projection: state, expiry, complete known granted and denied license features, quotas and only this organization's usage/seats; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
 | `GET /api/admin/org/users` | Read-only paginated organization members; excludes global staff accounts and organization 0; not gated by the `multi_user` feature |
@@ -237,10 +241,10 @@ selections are denied and there is no all-organizations mode. Global
 operators/auditors, `org_member` accounts and anonymous requests are denied.
 Disabled organizations reject their members and sessions until re-enabled by a
 global administrator through update status `1`; re-enabling does not restore
-revoked tokens. Global staff accounts (`admin`, `operator`, `auditor`) are
-excluded from organization lists, seats and attribution and are unreachable
-through every organization user route with the same not-found response as a
-missing or foreign account. Hidden `role` injection is rejected, injected
+revoked tokens or deleted deployments. Global staff accounts (`admin`,
+`operator`, `auditor`) are excluded from organization lists, seats and
+attribution and are unreachable through every organization user route with the
+same not-found response as a missing or foreign account. Hidden `role` injection is rejected, injected
 `organization_id`/`org_id` values are ignored, groups must belong to the
 organization, and an `org_admin` cannot change its own organization role,
 status or delete itself. At least one active `org_admin` per organization is
@@ -357,25 +361,38 @@ batches are rejected as a whole before any mutation.
   administrator surface and is not exposed over HTTP yet. Organization-zero
   tokens are legacy server-scoped credentials, not wildcards: they cannot
   operate on an organization-owned peer/user/group. Organization-bound
-  deployments carry their token's organization; an unowned or organization-zero
+  deployments carry their token's organization and keep one row per peer id:
+  consumed or expired rows are unusable and retained until the next deployment
+  of that id replaces the row with a fresh tuple and 24-hour TTL (expired rows
+  are also removed by the retention maintenance pass); token revoke or
+  organization disable deletes unconsumed rows. An unowned or organization-zero
   peer can be claimed only through a consumed deployment whose organization
-  matches the token, while a foreign-org or missing deployment answers the
-  unchanged deploy/CLI shape and writes nothing. With the flag on, `Deploy`
-  loads the persisted token row first: a missing or unreadable token, or a
-  caller-supplied non-zero token organization that disagrees with the persisted
-  row, fails closed as `SERVER_ERROR` with a failure audit and no write, and the
-  persisted organization is authoritative. An existing projection peer already
-  attributed to a foreign organization answers `ID_TAKEN` with no deployment
-  write even when HBBS reports the id not found; unowned and own-organization
-  rows keep existing rules. The deploy transaction also rejects any stored token
-  organization differing from the deployment organization. CLI user and group
-  targets must belong to the token organization (or organization 0 for legacy
-  tokens); a preserved verified owner must hold a valid enabled membership and
-  agree with a nonzero group organization. Disabling an organization revokes
-  its device tokens and deletes its unconsumed deployments; re-enabling does
-  not restore revoked tokens or deleted deployments. Assignment, CLI assignment and permanent account
-  deletion share the lock order account row then peer row, so concurrent
-  delete-versus-assign serializes without lock inversion.
+  matches the token. With the flag on, `Deploy` loads the persisted token row
+  and locks it inside its transaction, serializing with token revoke and
+  organization disable cleanup; a missing or unreadable token, a
+  revoked/expired token or a token of a disabled organization, a non-nil token
+  with id `0`, or a caller-supplied non-zero token organization that disagrees
+  with the persisted row fails closed as `SERVER_ERROR` with a failure audit and
+  no deployment write, and the persisted organization is authoritative. An
+  existing projection peer already attributed to a foreign organization answers
+  `ID_TAKEN` with no deployment write even when HBBS reports the id not found;
+  unowned and own-organization rows keep existing rules. The deploy transaction
+  also rejects any stored token organization differing from the deployment
+  organization. For the CLI, an organization-boundary peer denial answers as a
+  missing projection (`device: registration not found`) with no peer write and
+  a rejected audit entry carrying a NULL `object_guid` and
+  `cause=registration_not_found`. CLI user and group targets must belong to the
+  token organization (or organization 0 for legacy tokens); username lookup
+  follows database equality/collation on the locked account (case-insensitive
+  on MySQL, exact on SQLite and PostgreSQL); a preserved verified owner must
+  hold a valid enabled membership and agree with a nonzero group organization.
+  Disabling an organization serializes with concurrent login, deploy and CLI
+  requests and atomically revokes its device tokens and non-global member
+  sessions/tokens in the same transaction, deleting unconsumed deployments;
+  re-enabling does not restore revoked tokens or deleted deployments.
+  Assignment, CLI assignment and permanent account deletion share the lock
+  order account row then peer row, so concurrent delete-versus-assign
+  serializes without lock inversion.
 - **Login logs and audit:** with the flag enabled, login log rows written by
   password/OAuth and MFA completion get `organization_id` from the locked
   persisted user's valid non-global membership in an existing enabled
@@ -407,8 +424,9 @@ batches are rejected as a whole before any mutation.
   organization scope, filter `organization_id`, keep global scope legacy
   all-row behavior, return `gorm.ErrRecordNotFound` for foreign/absent direct
   ids, and reject a mixed batch without mutating anything. Existing global
-  service methods and admin/my routes are unchanged; no Stage 5 organization
-  routes for these surfaces are exposed yet.
+  service methods and the existing global-admin audit/log and personal
+  login-log routes are unchanged; no Stage 5 organization routes for these
+  surfaces are exposed yet.
 - **Web-client share capability:** a share record has no organization column
   and the share token is an anonymous capability, not a user or device
   credential. With the flag on share creation validates the owner: an active
@@ -622,8 +640,8 @@ unexpired deployment row for the id must match both the UUID and the public
 key; a single guarded update consumes it and only that update allows the
 registration. A mismatching, missing, expired or already consumed row denies,
 and concurrent queries for one row yield exactly one allow. A consumed row
-followed by a failed HBBS registration is gone: re-run
-`POST /api/devices/deploy` before retrying.
+followed by a failed HBBS registration is unusable: re-run
+`POST /api/devices/deploy` to replace it before retrying.
 
 HBBS verifies a presented session token with `RUSTDESK_API_JWT_KEY`. If that
 key is empty, no presented token can be verified and every one is refused (fail
@@ -1019,18 +1037,20 @@ answer is exactly `{"result":"<CODE>"}`:
 | `NOT_ENABLED` | `require_deployment` is off; no deployment row is needed or written. |
 | `INVALID_INPUT` | The id, UUID or public key is malformed; nothing is written. |
 | `ID_TAKEN` | The id is bound to another identity: an HBBS registration with a different UUID or key, or a different unconsumed deployment. |
-| `SERVER_ERROR` | The answer could not be decided: an HBBS transport failure or a database failure. |
+| `SERVER_ERROR` | The answer could not be decided: an HBBS transport failure, a database failure, or a flag-on token validation failure (missing, unreadable, revoked/expired after authentication, disabled organization, caller-supplied non-zero token organization mismatch, or a non-nil token with id `0`). |
 
 When HBBS answers `RegisterPkResponse::NOT_DEPLOYED`, the client deploys and
 retries registration. Deployment never creates or changes an HBBS
 registration; it only records the pending identity. One row per peer id is
 kept: the same tuple is idempotent, a different unconsumed tuple is
-`ID_TAKEN`, and a consumed or expired row is replaced with a fresh 24-hour
-expiry. A consumed record followed by a failed HBBS registration is gone, so
-the client re-runs deploy before retrying. Each answer writes a
-`device_deploy` server-observed audit entry with the token id and the result
-code; a successful deploy-policy consumption writes a
-`device_deploy_consume` entry in the same transaction, naming the peer id and
+`ID_TAKEN`, and consumed or expired rows are unusable and retained until the
+next deployment of that id replaces the row with a fresh tuple and 24-hour TTL
+(expired rows are also removed by the retention maintenance pass). Token revoke
+or organization disable deletes unconsumed rows. A consumed row followed by a
+failed HBBS registration cannot be reused, so the client re-runs deploy before
+retrying. Each answer writes a `device_deploy` server-observed audit entry with
+the token id and the result code; a successful deploy-policy consumption writes
+a `device_deploy_consume` entry in the same transaction, naming the peer id and
 the announcing token id. The UUID, public key and token secret are never part
 of an audit row.
 
@@ -1042,7 +1062,8 @@ Known limits of the P1 deployment check:
   identity must not consume a record. The Rust integration pins this.
 - **A failed registration after a consume needs a new deploy.** Once
   deploy-policy has consumed a record and the following HBBS registration
-  fails, the record is gone: re-run `POST /api/devices/deploy` before retrying.
+  fails, the row is unusable: re-run `POST /api/devices/deploy` to replace it
+  before retrying.
 - **Old clients cannot deploy.** A client that cannot call deploy is denied
   while `require_deployment` is on and keeps retrying registration; an
   administrator must turn the mode off or use a supported client.

@@ -112,28 +112,30 @@ func (ds *DeviceDeploymentService) Deploy(id, uuid, pk string, token *model.Devi
 	if token != nil {
 		tokenId = token.Id
 		if organizationsFeatureEnabled() {
-			tokenOrg = token.OrganizationId
-			if tokenId > 0 {
-				if DB == nil {
-					tokenOrg = 0
-					recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultServerError))
-					return DeviceDeployResultServerError
-				}
-				var stored model.DeviceApiToken
-				err := DB.Select("id", "organization_id").Where("id = ?", tokenId).
-					Limit(1).Find(&stored).Error
-				if err != nil || stored.Id == 0 {
-					tokenOrg = 0
-					recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultServerError))
-					return DeviceDeployResultServerError
-				}
-				if token.OrganizationId != 0 && token.OrganizationId != stored.OrganizationId {
-					tokenOrg = stored.OrganizationId
-					recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultServerError))
-					return DeviceDeployResultServerError
-				}
-				tokenOrg = stored.OrganizationId
+			if tokenId == 0 {
+				recordServerAuditBestEffort(deviceDeployAuditEntry(0, 0, id, DeviceDeployResultServerError))
+				return DeviceDeployResultServerError
 			}
+			tokenOrg = token.OrganizationId
+			if DB == nil {
+				tokenOrg = 0
+				recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultServerError))
+				return DeviceDeployResultServerError
+			}
+			var stored model.DeviceApiToken
+			err := DB.Select("id", "organization_id").Where("id = ?", tokenId).
+				Limit(1).Find(&stored).Error
+			if err != nil || stored.Id == 0 {
+				tokenOrg = 0
+				recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultServerError))
+				return DeviceDeployResultServerError
+			}
+			if token.OrganizationId != 0 && token.OrganizationId != stored.OrganizationId {
+				tokenOrg = stored.OrganizationId
+				recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultServerError))
+				return DeviceDeployResultServerError
+			}
+			tokenOrg = stored.OrganizationId
 		}
 	}
 	normalizedUuid, pkHex, err := NormalizeDeviceDeployTuple(id, uuid, pk)
@@ -366,27 +368,30 @@ func decideDeviceDeployment(tx *gorm.DB, row *model.DeviceDeployment, id, uuidHe
 // first read). A fresh transaction reads the committed row.
 var errDeviceDeployRace = errors.New("device deployment: concurrent update")
 
-// requireDeployTokenActive re-checks the presenting token inside the deploy
-// transaction, before any deployment row is written. The token was
-// authenticated before the request, but a revoke can commit between that
-// answer and this write, and a retry runs in a fresh transaction after it:
-// without this check the retry could recreate the row the revoke deleted and
-// answer OK for a revoked token. The check is repeated by every attempt
+// requireDeployTokenActive locks and re-checks the presenting token inside the
+// deploy transaction, before any deployment row is written. The token was
+// authenticated before the request, but a revoke or organization disable can
+// commit between that answer and this write; locking the persisted token row
+// serializes this deployment with those cleanups, which update the token row
+// before deleting unconsumed deployments. The token row lock is always taken
+// before any deployment row lock. The check is repeated by every attempt
 // because each attempt is a new transaction. tokenId 0 means no token row was
-// presented (internal callers), so there is no credential to check.
+// presented (internal callers), so there is no credential to check, but an
+// organization-scoped internal deployment still requires an enabled
+// organization.
 func requireDeployTokenActive(tx *gorm.DB, tokenId, tokenOrg uint, now int64) error {
-	if organizationsFeatureEnabled() && tokenOrg > 0 {
-		if err := requireDeviceDeployOrgEnabled(tx, tokenOrg); err != nil {
-			return err
-		}
-	}
+	orgIsolation := organizationsFeatureEnabled()
 	if tokenId == 0 {
+		if orgIsolation && tokenOrg > 0 {
+			return requireDeviceDeployOrgEnabled(tx, tokenOrg)
+		}
 		return nil
 	}
 	var token model.DeviceApiToken
 	// Find, not First: a token revoked and removed before this attempt is an
 	// expected answer, not a query error to log.
-	if err := tx.Select("id", "organization_id", "revoked_at", "expires_at").
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id", "organization_id", "revoked_at", "expires_at").
 		Where("id = ?", tokenId).Limit(1).Find(&token).Error; err != nil {
 		return err
 	}
@@ -398,8 +403,15 @@ func requireDeployTokenActive(tx *gorm.DB, tokenId, tokenOrg uint, now int64) er
 	case token.ExpiresAt > 0 && token.ExpiresAt <= now:
 		return ErrDeviceTokenExpired
 	}
-	if organizationsFeatureEnabled() && token.OrganizationId != tokenOrg {
-		return ErrDeviceTokenInvalid
+	if orgIsolation {
+		if token.OrganizationId != tokenOrg {
+			return ErrDeviceTokenInvalid
+		}
+		if token.OrganizationId > 0 {
+			if err := requireDeviceDeployOrgEnabled(tx, token.OrganizationId); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

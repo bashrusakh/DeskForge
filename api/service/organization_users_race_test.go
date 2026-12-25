@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/model"
 )
 
@@ -321,6 +323,103 @@ func TestOrgUserConcurrencyAcrossEngines(t *testing.T) {
 				}
 				if len(env.auditRows(org.Id, "")) != 0 {
 					t.Fatal("audit failure persisted audit rows")
+				}
+			})
+
+			t.Run("login versus organization disable", func(t *testing.T) {
+				if err := db.AutoMigrate(&model.LoginLog{}); err != nil {
+					t.Fatalf("migrate login logs: %v", err)
+				}
+				previousJwt := Jwt
+				Jwt = jwt.NewJwt("stage4-login-race", time.Hour)
+				t.Cleanup(func() { Jwt = previousJwt })
+				org := env.createOrg("Login Disable Race "+spec.name, 0)
+				admin := env.createUser("login-disable-admin-"+spec.name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+				member := env.createUser("login-disable-member-"+spec.name, model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+
+				entered := make(chan struct{})
+				releaseCh := make(chan struct{})
+				var enteredOnce, releaseOnce sync.Once
+				unlock := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+				defer unlock()
+				const callbackName = "test:stage4_pause_login_token_insert"
+				err := db.Callback().Create().Before("gorm:create").Register(callbackName, func(tx *gorm.DB) {
+					table := tx.Statement.Table
+					if tx.Statement.Schema != nil {
+						table = tx.Statement.Schema.Table
+					}
+					if table != "user_tokens" {
+						return
+					}
+					enteredOnce.Do(func() {
+						close(entered)
+						<-releaseCh
+					})
+				})
+				if err != nil {
+					t.Fatalf("register login pause callback: %v", err)
+				}
+				t.Cleanup(func() { _ = db.Callback().Create().Remove(callbackName) })
+
+				type loginOutcome struct {
+					token *model.UserToken
+					err   error
+				}
+				loginDone := make(chan loginOutcome, 1)
+				go func() {
+					token, challenge, err := AllService.UserService.BeginLogin(member, &model.LoginLog{
+						Client: model.LoginLogClientApp, Type: model.LoginLogTypeAccount,
+					})
+					if err == nil && challenge != "" {
+						err = errors.New("unexpected MFA challenge")
+					}
+					loginDone <- loginOutcome{token: token, err: err}
+				}()
+				waitRaceClosed(t, entered, "login token insert pause")
+
+				disableDone := make(chan error, 1)
+				go func() {
+					_, _, err := DisableOrganizationAudited(db, admin, org.Id)
+					disableDone <- err
+				}()
+				assertRaceDidNotComplete(t, disableDone, "organization disable")
+
+				unlock()
+				var login loginOutcome
+				select {
+				case login = <-loginDone:
+				case <-time.After(5 * time.Second):
+					t.Fatal("timed out waiting for login")
+				}
+				if login.err != nil {
+					t.Fatalf("login during disable failed: %v", login.err)
+				}
+				if login.token == nil || login.token.Id == 0 {
+					t.Fatalf("login during disable returned no token: %+v", login.token)
+				}
+				if err := waitRaceDone(t, disableDone, "organization disable"); err != nil {
+					t.Fatalf("disable racing login failed: %v", err)
+				}
+				var storedOrg model.Organization
+				if err := db.First(&storedOrg, org.Id).Error; err != nil ||
+					storedOrg.Status != model.OrganizationStatusDisabled {
+					t.Fatalf("organization after login race = %+v err=%v, want disabled", storedOrg, err)
+				}
+				var tokenCount int64
+				if err := db.Model(&model.UserToken{}).Where("user_id = ?", member.Id).
+					Count(&tokenCount).Error; err != nil || tokenCount != 0 {
+					t.Fatalf("member tokens after login/disable race = %d err=%v, want 0", tokenCount, err)
+				}
+				if _, err := UpdateOrganizationAudited(db, admin, OrganizationUpdateInput{
+					Id: org.Id, Status: intPtr(model.OrganizationStatusEnabled),
+				}); err != nil {
+					t.Fatalf("re-enable organization: %v", err)
+				}
+				user, ut, err := AllService.UserService.InfoByAccessTokenChecked(
+					context.Background(), login.token.Token)
+				if err != nil || ut.Id != 0 || user.Id != 0 {
+					t.Fatalf("old token after re-enable = user %+v token %+v err=%v, want rejected",
+						user, ut, err)
 				}
 			})
 		})

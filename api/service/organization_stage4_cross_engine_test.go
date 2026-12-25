@@ -1,16 +1,56 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 )
+
+func stage4PauseDeploymentCreate(t *testing.T, db *gorm.DB) (<-chan struct{}, func()) {
+	t.Helper()
+	entered := make(chan struct{})
+	releaseCh := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	const callbackName = "test:stage4_pause_deployment_create"
+	err := db.Callback().Create().Before("gorm:create").Register(callbackName, func(tx *gorm.DB) {
+		table := tx.Statement.Table
+		if tx.Statement.Schema != nil {
+			table = tx.Statement.Schema.Table
+		}
+		if table != "device_deployments" {
+			return
+		}
+		enteredOnce.Do(func() {
+			close(entered)
+			<-releaseCh
+		})
+	})
+	if err != nil {
+		t.Fatalf("register pause deployment callback: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Create().Remove(callbackName) })
+	return entered, func() { releaseOnce.Do(func() { close(releaseCh) }) }
+}
+
+func stage4WaitDeployResult(t *testing.T, ch <-chan DeviceDeployResult, label string) DeviceDeployResult {
+	t.Helper()
+	select {
+	case result := <-ch:
+		return result
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", label)
+		return ""
+	}
+}
 
 func stage4PortabilityEnv(t *testing.T, db *gorm.DB) *orgUsersServiceEnv {
 	t.Helper()
@@ -551,6 +591,327 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 					after.UuidHex != before.UuidHex || after.PkHex != before.PkHex ||
 					after.ConsumedAt != before.ConsumedAt {
 					t.Fatalf("foreign deploy changed row: before %+v after %+v", before, after)
+				}
+			})
+
+			t.Run("deploy_revoke_race", func(t *testing.T) {
+				reset(t)
+				env := stage4PortabilityEnv(t, db)
+				orgA := env.createOrg("Stage4 Deploy Revoke A", 0)
+				token, _, err := AllService.DeviceTokenService.CreateForScope(
+					env.scope(orgA.Id), "stage4-deploy-revoke",
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+				if err != nil {
+					t.Fatalf("create deploy token: %v", err)
+				}
+				seedDeployPolicy(t, db, true)
+				lookup := &fakeDeployLookup{}
+				const racePeer = "stage4-deploy-revoke-peer"
+				entered, release := stage4PauseDeploymentCreate(t, db)
+				defer release()
+				deployDone := make(chan DeviceDeployResult, 1)
+				go func() {
+					deployDone <- AllService.DeviceDeploymentService.Deploy(
+						racePeer, deployUuidBase64(0x91), deployPkBase64(0x91), token, lookup)
+				}()
+				waitRaceClosed(t, entered, "deploy insert pause")
+				revokeDone := make(chan error, 1)
+				go func() {
+					revokeDone <- AllService.DeviceTokenService.Revoke(token.Id, nil)
+				}()
+				assertRaceDidNotComplete(t, revokeDone, "token revoke")
+				release()
+				if got := stage4WaitDeployResult(t, deployDone, "deploy"); got != DeviceDeployResultOK {
+					t.Fatalf("deploy racing revoke = %q, want OK", got)
+				}
+				if err := waitRaceDone(t, revokeDone, "revoke"); err != nil {
+					t.Fatalf("revoke racing deploy: %v", err)
+				}
+				var stored model.DeviceApiToken
+				if err := db.First(&stored, token.Id).Error; err != nil || stored.RevokedAt == 0 {
+					t.Fatalf("token after deploy/revoke race = %+v err=%v, want revoked", stored, err)
+				}
+				var unconsumed int64
+				if err := db.Model(&model.DeviceDeployment{}).
+					Where("id = ? AND consumed_at = 0", racePeer).Count(&unconsumed).Error; err != nil || unconsumed != 0 {
+					t.Fatalf("unconsumed deployments after revoke race = %d err=%v, want 0", unconsumed, err)
+				}
+				if allow, err := DeployPolicyDecision(context.Background(), db, racePeer,
+					deployUuidHex(0x91), deployPkHex(0x91)); err != nil || allow {
+					t.Fatalf("deploy policy after revoke race = %v, %v; want deny", allow, err)
+				}
+
+				staleToken, _, err := AllService.DeviceTokenService.CreateForScope(
+					env.scope(orgA.Id), "stage4-deploy-revoke-stale",
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+				if err != nil {
+					t.Fatalf("create stale deploy token: %v", err)
+				}
+				if err := AllService.DeviceTokenService.Revoke(staleToken.Id, nil); err != nil {
+					t.Fatalf("revoke stale deploy token: %v", err)
+				}
+				const stalePeer = "stage4-deploy-revoke-stale-peer"
+				if got := AllService.DeviceDeploymentService.Deploy(
+					stalePeer, deployUuidBase64(0x92), deployPkBase64(0x92), staleToken, lookup,
+				); got != DeviceDeployResultServerError {
+					t.Fatalf("deploy after revoke commit = %q, want SERVER_ERROR", got)
+				}
+				var staleCount int64
+				if err := db.Model(&model.DeviceDeployment{}).Where("id = ?", stalePeer).
+					Count(&staleCount).Error; err != nil || staleCount != 0 {
+					t.Fatalf("deploy after revoke commit left %d rows err=%v, want 0", staleCount, err)
+				}
+			})
+
+			t.Run("deploy_organization_disable_race", func(t *testing.T) {
+				reset(t)
+				env := stage4PortabilityEnv(t, db)
+				orgA := env.createOrg("Stage4 Deploy Disable A", 0)
+				admin := env.createUser("stage4-deploy-disable-admin", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+				token, _, err := AllService.DeviceTokenService.CreateForScope(
+					env.scope(orgA.Id), "stage4-deploy-disable",
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+				if err != nil {
+					t.Fatalf("create deploy token: %v", err)
+				}
+				seedDeployPolicy(t, db, true)
+				lookup := &fakeDeployLookup{}
+				const racePeer = "stage4-deploy-disable-peer"
+				entered, release := stage4PauseDeploymentCreate(t, db)
+				defer release()
+				deployDone := make(chan DeviceDeployResult, 1)
+				go func() {
+					deployDone <- AllService.DeviceDeploymentService.Deploy(
+						racePeer, deployUuidBase64(0x93), deployPkBase64(0x93), token, lookup)
+				}()
+				waitRaceClosed(t, entered, "deploy insert pause")
+				disableDone := make(chan error, 1)
+				go func() {
+					_, _, err := DisableOrganizationAudited(db, admin, orgA.Id)
+					disableDone <- err
+				}()
+				assertRaceDidNotComplete(t, disableDone, "organization disable")
+				release()
+				if got := stage4WaitDeployResult(t, deployDone, "deploy"); got != DeviceDeployResultOK {
+					t.Fatalf("deploy racing organization disable = %q, want OK", got)
+				}
+				if err := waitRaceDone(t, disableDone, "organization disable"); err != nil {
+					t.Fatalf("organization disable racing deploy: %v", err)
+				}
+				var storedOrg model.Organization
+				if err := db.First(&storedOrg, orgA.Id).Error; err != nil ||
+					storedOrg.Status != model.OrganizationStatusDisabled {
+					t.Fatalf("organization after race = %+v err=%v, want disabled", storedOrg, err)
+				}
+				var stored model.DeviceApiToken
+				if err := db.First(&stored, token.Id).Error; err != nil || stored.RevokedAt == 0 {
+					t.Fatalf("token after disable race = %+v err=%v, want revoked", stored, err)
+				}
+				var unconsumed int64
+				if err := db.Model(&model.DeviceDeployment{}).
+					Where("id = ? AND consumed_at = 0", racePeer).Count(&unconsumed).Error; err != nil || unconsumed != 0 {
+					t.Fatalf("unconsumed deployments after disable race = %d err=%v, want 0", unconsumed, err)
+				}
+				if _, err := UpdateOrganizationAudited(db, admin, OrganizationUpdateInput{
+					Id: orgA.Id, Status: intPtr(model.OrganizationStatusEnabled),
+				}); err != nil {
+					t.Fatalf("re-enable organization: %v", err)
+				}
+				if allow, err := DeployPolicyDecision(context.Background(), db, racePeer,
+					deployUuidHex(0x93), deployPkHex(0x93)); err != nil || allow {
+					t.Fatalf("deploy policy after disable race re-enable = %v, %v; want deny", allow, err)
+				}
+				const stalePeer = "stage4-deploy-disable-stale-peer"
+				if got := AllService.DeviceDeploymentService.Deploy(
+					stalePeer, deployUuidBase64(0x94), deployPkBase64(0x94), token, lookup,
+				); got != DeviceDeployResultServerError {
+					t.Fatalf("deploy with disabled-org token after re-enable = %q, want SERVER_ERROR", got)
+				}
+				var staleCount int64
+				if err := db.Model(&model.DeviceDeployment{}).Where("id = ?", stalePeer).
+					Count(&staleCount).Error; err != nil || staleCount != 0 {
+					t.Fatalf("deploy after disable/re-enable left %d rows err=%v, want 0", staleCount, err)
+				}
+			})
+
+			t.Run("cli_audit_boundary", func(t *testing.T) {
+				reset(t)
+				env := stage4PortabilityEnv(t, db)
+				orgA := env.createOrg("Stage4 CLI Audit A", 0)
+				orgB := env.createOrg("Stage4 CLI Audit B", 0)
+				userB := env.createUser("stage4-cli-audit-user-b", model.RoleSelfService, orgB.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+				tokenA, _, err := AllService.DeviceTokenService.CreateForScope(
+					env.scope(orgA.Id), "stage4-cli-audit-a",
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+				if err != nil {
+					t.Fatalf("create CLI audit token: %v", err)
+				}
+				lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{}}
+				AllService.PeerService.ClaimLookup = lookup
+				seedPeer := func(id, guid string, seedByte byte, mutate func(*model.Peer)) model.Peer {
+					peer := stage4PortabilityPeer(t, db, id, guid, func(p *model.Peer) {
+						p.Uuid = projectionBase64Uuid(seedByte)
+						if mutate != nil {
+							mutate(p)
+						}
+					})
+					lookup.registrations[id] = PeerRegistration{
+						Guid: guid, Id: id, Uuid: projectionHexUuid(seedByte), Status: 1,
+					}
+					return *peer
+				}
+				foreignGuid := stage4PortabilityGuid(101)
+				unownedGuid := stage4PortabilityGuid(102)
+				missingGuid := stage4PortabilityGuid(103)
+				foreign := seedPeer("stage4-cli-audit-foreign", foreignGuid, 0x71, func(p *model.Peer) {
+					p.UserId = userB.Id
+					p.AssignmentState = model.PeerAssignmentStateVerified
+				})
+				unowned := seedPeer("stage4-cli-audit-unowned", unownedGuid, 0x72, nil)
+				const missingID = "stage4-cli-audit-missing"
+				lookup.registrations[missingID] = PeerRegistration{
+					Guid: missingGuid, Id: missingID, Uuid: projectionHexUuid(0x73), Status: 1,
+				}
+				foreignBefore := loadPeer(t, db, foreign.RowId)
+				unownedBefore := loadPeer(t, db, unowned.RowId)
+				wantContext := fmt.Sprintf("token_id=%d cli_result=rejected cause=registration_not_found", tokenA.Id)
+				requests := []struct {
+					id, uuid string
+				}{
+					{foreign.Id, foreign.Uuid},
+					{unowned.Id, unowned.Uuid},
+					{missingID, projectionBase64Uuid(0x73)},
+				}
+				for _, req := range requests {
+					result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+						Id: req.id, Uuid: req.uuid, Note: cliString("denied"),
+					}, tokenA.Id)
+					assertDeviceCliLines(t, result, []string{"device: registration not found", "note: aborted"})
+					audit := latestAudit(t, db, model.ServerAuditActionDeviceCli)
+					if audit.OrganizationId != orgA.Id || audit.Result != model.ServerAuditResultFailure ||
+						audit.ObjectGuid != nil || audit.ObjectId != req.id || audit.Context != wantContext {
+						t.Fatalf("peer boundary audit for %q = %+v, want uniform rejected context %q", req.id, audit, wantContext)
+					}
+					for _, guid := range []string{foreignGuid, unownedGuid, missingGuid} {
+						if strings.Contains(audit.Context, guid) {
+							t.Fatalf("audit context leaked peer guid %s: %+v", guid, audit)
+						}
+					}
+				}
+				if after := loadPeer(t, db, foreign.RowId); after.UserId != foreignBefore.UserId ||
+					after.GroupId != foreignBefore.GroupId ||
+					after.AssignmentState != foreignBefore.AssignmentState ||
+					after.Alias != foreignBefore.Alias || after.Note != foreignBefore.Note ||
+					after.Username != foreignBefore.Username || after.Guid == nil ||
+					foreignBefore.Guid == nil || *after.Guid != *foreignBefore.Guid {
+					t.Fatalf("foreign peer changed: %+v, before %+v", after, foreignBefore)
+				}
+				if after := loadPeer(t, db, unowned.RowId); after.UserId != unownedBefore.UserId ||
+					after.GroupId != unownedBefore.GroupId ||
+					after.AssignmentState != unownedBefore.AssignmentState ||
+					after.Alias != unownedBefore.Alias || after.Note != unownedBefore.Note ||
+					after.Username != unownedBefore.Username || after.Guid == nil ||
+					unownedBefore.Guid == nil || *after.Guid != *unownedBefore.Guid {
+					t.Fatalf("unowned peer changed: %+v, before %+v", after, unownedBefore)
+				}
+				var missingRows int64
+				if err := db.Model(&model.Peer{}).Where("id = ?", missingID).Count(&missingRows).Error; err != nil || missingRows != 0 {
+					t.Fatalf("missing projection rows = %d err=%v, want 0", missingRows, err)
+				}
+				listA, err := AllService.ServerAuditService.ListCheckedInScope(
+					env.scope(orgA.Id), 1, 20, ServerAuditFilter{Action: model.ServerAuditActionDeviceCli})
+				if err != nil || listA.Total != int64(len(requests)) || len(listA.ServerAudits) != len(requests) {
+					t.Fatalf("org A device_cli audits = total %d rows %d err=%v, want %d",
+						listA.Total, len(listA.ServerAudits), err, len(requests))
+				}
+				for _, row := range listA.ServerAudits {
+					if row.OrganizationId != orgA.Id || row.Result != model.ServerAuditResultFailure ||
+						row.ObjectGuid != nil || row.Context != wantContext {
+						t.Fatalf("org A scoped device_cli audit = %+v, want uniform rejection", row)
+					}
+				}
+				listB, err := AllService.ServerAuditService.ListCheckedInScope(
+					env.scope(orgB.Id), 1, 20, ServerAuditFilter{Action: model.ServerAuditActionDeviceCli})
+				if err != nil || listB.Total != 0 || len(listB.ServerAudits) != 0 {
+					t.Fatalf("org B scoped device_cli audits = total %d rows %d err=%v, want 0",
+						listB.Total, len(listB.ServerAudits), err)
+				}
+			})
+
+			t.Run("cli_username_collation", func(t *testing.T) {
+				reset(t)
+				env := stage4PortabilityEnv(t, db)
+				previousLocalFlag := env.cfg.App.OrganizationsEnabled
+				previousGlobalFlag := global.Config.App.OrganizationsEnabled
+				t.Cleanup(func() {
+					env.cfg.App.OrganizationsEnabled = previousLocalFlag
+					global.Config.App.OrganizationsEnabled = previousGlobalFlag
+				})
+				orgA := env.createOrg("Stage4 CLI Collation A", 0)
+				ownerA := env.createUser("stage4-cli-collation-owner", model.RoleSelfService, orgA.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+				mixedUser := &model.User{
+					Username: "AliceMixed", Role: model.RoleSelfService, OrganizationId: orgA.Id,
+					OrgRole: model.OrgRoleMember, Status: model.COMMON_STATUS_ENABLE,
+				}
+				if err := db.Create(mixedUser).Error; err != nil {
+					t.Fatalf("seed mixed-case user: %v", err)
+				}
+				tokenA, _, err := AllService.DeviceTokenService.CreateForScope(
+					env.scope(orgA.Id), "stage4-cli-collation-a",
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+				if err != nil {
+					t.Fatalf("create CLI collation token: %v", err)
+				}
+				lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{}}
+				AllService.PeerService.ClaimLookup = lookup
+				cases := []struct {
+					name      string
+					flagOn    bool
+					id        string
+					seed      byte
+					request   string
+					wantMatch bool
+				}{
+					{"flag_off_lowercase", false, "stage4-cli-collation-off-lower", 0x81, "alicemixed", spec.name == "mysql"},
+					{"flag_off_exact", false, "stage4-cli-collation-off-exact", 0x82, "AliceMixed", true},
+					{"flag_on_lowercase", true, "stage4-cli-collation-on-lower", 0x83, "alicemixed", spec.name == "mysql"},
+					{"flag_on_exact", true, "stage4-cli-collation-on-exact", 0x84, "AliceMixed", true},
+				}
+				for _, tc := range cases {
+					guid := stage4PortabilityGuid(200 + int(tc.seed))
+					peer := stage4PortabilityPeer(t, db, tc.id, guid, func(p *model.Peer) {
+						p.Uuid = projectionBase64Uuid(tc.seed)
+						p.UserId = ownerA.Id
+						p.AssignmentState = model.PeerAssignmentStateVerified
+					})
+					lookup.registrations[tc.id] = PeerRegistration{
+						Guid: guid, Id: tc.id, Uuid: projectionHexUuid(tc.seed), Status: 1,
+					}
+					env.cfg.App.OrganizationsEnabled = tc.flagOn
+					global.Config.App.OrganizationsEnabled = tc.flagOn
+					if got := organizationsFeatureEnabled(); got != tc.flagOn {
+						t.Fatalf("%s: organizationsFeatureEnabled() = %v, want %v", tc.name, got, tc.flagOn)
+					}
+					result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+						Id: tc.id, Uuid: peer.Uuid, UserName: cliString(tc.request), Note: cliString("collation-check"),
+					}, tokenA.Id)
+					saved := loadPeer(t, db, peer.RowId)
+					if tc.wantMatch {
+						assertDeviceCliLines(t, result, []string{"user_name: assigned", "note: applied"})
+						if saved.UserId != mixedUser.Id ||
+							saved.AssignmentState != model.PeerAssignmentStateVerified ||
+							saved.Note != "collation-check" {
+							t.Fatalf("%s: assignment = %+v, want owner %d and applied note",
+								tc.name, saved, mixedUser.Id)
+						}
+						continue
+					}
+					assertDeviceCliLines(t, result, []string{"user_name: user not found", "note: aborted"})
+					if saved.UserId != ownerA.Id ||
+						saved.AssignmentState != model.PeerAssignmentStateVerified ||
+						saved.Note != "" {
+						t.Fatalf("%s: no-match changed peer: %+v", tc.name, saved)
+					}
 				}
 			})
 		})

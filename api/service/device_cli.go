@@ -27,9 +27,13 @@ var (
 	// longer a matched HBBS registration.
 	ErrDeviceCliNotMatched = errors.New("device cli: device registration is not matched")
 	// errDeviceCliOrgDenied is an internal denial class for a missing,
-	// revoked, expired or disabled token, a cross-organization peer, or a
-	// failed final owner/group org consistency check.
+	// revoked, expired or disabled token, or a failed final owner/group org
+	// consistency check.
 	errDeviceCliOrgDenied = errors.New("device cli: organization denied")
+	// errDeviceCliPeerNotFound is an internal denial class for a peer outside
+	// the presenting token organization, or an unowned peer without a matching
+	// consumed deployment. It renders like a missing projection row.
+	errDeviceCliPeerNotFound = errors.New("device cli: peer not found")
 )
 
 // deviceCliAfterTargetUserLockTestHook runs after the CLI transaction has
@@ -77,7 +81,6 @@ const (
 	deviceCliCauseUuidMismatch         = "uuid_mismatch"
 	deviceCliCauseUnavailable          = "unavailable"
 	deviceCliCauseStore                = "store"
-	deviceCliCauseRowMissing           = "row_missing"
 	deviceCliCauseQuota                = "quota"
 	deviceCliCauseOrgDenied            = "org_denied"
 	deviceCliCauseUnknown              = "unknown"
@@ -350,7 +353,8 @@ func deviceCliRejectionCause(err error) string {
 	switch {
 	case errors.Is(err, ErrPeerClaimInvalid):
 		return deviceCliCauseInvalid
-	case errors.Is(err, ErrPeerClaimRegistrationNotFound):
+	case errors.Is(err, ErrPeerClaimRegistrationNotFound),
+		errors.Is(err, ErrPeerClaimRowMissing):
 		return deviceCliCauseRegistrationNotFound
 	case errors.Is(err, ErrPeerClaimIdentityMismatch):
 		return deviceCliCauseUuidMismatch
@@ -358,8 +362,6 @@ func deviceCliRejectionCause(err error) string {
 		return deviceCliCauseUnavailable
 	case errors.Is(err, ErrPeerClaimStore):
 		return deviceCliCauseStore
-	case errors.Is(err, ErrPeerClaimRowMissing):
-		return deviceCliCauseRowMissing
 	default:
 		return deviceCliCauseUnknown
 	}
@@ -382,13 +384,8 @@ func appendDeviceCliUnsupportedAudit(ctx *ServerAuditContext, a DeviceCliAssignm
 	}
 }
 
-// recordDeviceCliRejectedAudit records a request rejected before any peer write
-// (invalid body, failed claim) with the requested id, a bounded cause class and
-// no peer GUID.
-func recordDeviceCliRejectedAudit(tokenId uint, a DeviceCliAssignment, cause string) {
-	recordDeviceCliRejectedAuditForOrg(tokenId, deviceCliAuditOrganization(tokenId), a, cause)
-}
-
+// recordDeviceCliRejectedAuditForOrg records a request rejected before any peer
+// write with the requested id, a bounded cause class and no peer GUID.
 func recordDeviceCliRejectedAuditForOrg(tokenId, orgID uint, a DeviceCliAssignment, cause string) {
 	entry := ServerAuditEntry{
 		OrganizationId: featureAuditOrganization(orgID),
@@ -507,11 +504,12 @@ func scopedDeviceCliUserQuery(tx *gorm.DB, tokenOrg uint) *gorm.DB {
 	return tx.Model(&model.User{}).Where("organization_id = ?", 0)
 }
 
-// deviceCliUserMatchesScope mirrors the scoped username lookup criteria on a
-// locked row so a concurrent deletion, rename or membership change fails
-// closed instead of assigning a stale account.
-func deviceCliUserMatchesScope(user *model.User, username string, tokenOrg uint, orgIsolation bool) bool {
-	if user == nil || user.Username != username {
+// deviceCliUserMatchesScope mirrors the scoped organization criteria on a
+// locked row so a concurrent deletion or membership change fails closed instead
+// of assigning a stale account. The username predicate is re-checked separately
+// against the database collation on the locked row.
+func deviceCliUserMatchesScope(user *model.User, tokenOrg uint, orgIsolation bool) bool {
+	if user == nil {
 		return false
 	}
 	if !orgIsolation {
@@ -529,7 +527,9 @@ func deviceCliUserMatchesScope(user *model.User, username string, tokenOrg uint,
 // locks the account by primary key and verifies the locked row still matches
 // the lookup criteria. Acquiring the secondary username index lock before the
 // primary-key row lock can deadlock with permanent account deletion, which
-// holds the primary-key lock while deleting that index entry.
+// holds the primary-key lock while deleting that index entry. The username
+// predicate is re-checked by a primary-key query so the database collation
+// decides equality (MySQL is case-insensitive) on the current locked row.
 func resolveDeviceCliTargetUser(tx *gorm.DB, username string, tokenOrg uint, orgIsolation bool) (*model.User, bool, error) {
 	var resolved model.User
 	var query *gorm.DB
@@ -553,7 +553,16 @@ func resolveDeviceCliTargetUser(tx *gorm.DB, username string, tokenOrg uint, org
 	if err != nil {
 		return nil, false, err
 	}
-	if !deviceCliUserMatchesScope(&locked, username, tokenOrg, orgIsolation) {
+	if !deviceCliUserMatchesScope(&locked, tokenOrg, orgIsolation) {
+		return nil, false, nil
+	}
+	var matched []model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+		Where("id = ? AND username = ?", locked.Id, username).
+		Limit(1).Find(&matched).Error; err != nil {
+		return nil, false, err
+	}
+	if len(matched) == 0 {
 		return nil, false, nil
 	}
 	return &locked, true, nil
@@ -654,6 +663,10 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 	// writeAttempted separates a transaction that failed before the update
 	// (nothing to roll back) from one that may have written the row.
 	writeAttempted := false
+	// peerScopeVerified records that the organization feature was on and the
+	// locked peer passed the token-organization boundary; only then may a
+	// failure audit carry the peer snapshot.
+	peerScopeVerified := false
 	var outcome serverAuditTxResult
 	auditOrg := deviceCliAuditOrganization(tokenId)
 	// The assignment quotas (managed_devices, assignments) are checked under
@@ -713,8 +726,9 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 					return err
 				}
 				if !allowed {
-					return errDeviceCliOrgDenied
+					return errDeviceCliPeerNotFound
 				}
+				peerScopeVerified = true
 			}
 			if pendingUserNotFound {
 				return ErrDeviceCliUserNotFound
@@ -891,6 +905,10 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 	if outcome.txErr == nil {
 		return DeviceCliResult{Lines: a.responseLines(nil, fieldLines, false)}
 	}
+	if errors.Is(outcome.closureErr, errDeviceCliPeerNotFound) {
+		recordDeviceCliRejectedAuditForOrg(tokenId, auditOrg, a, deviceCliCauseRegistrationNotFound)
+		return DeviceCliResult{Lines: a.responseLines([]string{"device: registration not found"}, nil, true)}
+	}
 
 	// The transaction failed: none of the computed field statuses may be
 	// reported as applied. Verify the rollback before classifying the
@@ -907,10 +925,18 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 			after.AssignmentState == before.AssignmentState && after.Alias == before.Alias &&
 			after.Note == before.Note && after.Username == before.Username
 	}
-	entry := deviceCliAuditEntry(a, tokenId, auditOrg, &before, deviceCliResultFailed, nil)
-	if before.RowId == 0 {
+	orgDenied := errors.Is(outcome.closureErr, errDeviceCliOrgDenied)
+	attachPeer := before.RowId != 0 && !orgDenied
+	if organizationsFeatureEnabled() && !peerScopeVerified {
+		attachPeer = false
+	}
+	var auditPeer *model.Peer
+	if attachPeer {
+		auditPeer = &before
+	}
+	entry := deviceCliAuditEntry(a, tokenId, auditOrg, auditPeer, deviceCliResultFailed, nil)
+	if auditPeer == nil {
 		entry.ObjectId = a.Id
-		entry.ObjectGuid = nil
 	}
 	entry = serverAuditFailedEntry(entry, outcome, serverAuditFailureReason(outcome.closureErr), rollbackVerified)
 	entry.Context.Count("token_id", int64(tokenId))
@@ -921,7 +947,7 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 	entry.Context.State("cli_result", cliResult)
 	if organizationsFeatureEnabled() {
 		switch {
-		case errors.Is(outcome.closureErr, errDeviceCliOrgDenied),
+		case orgDenied,
 			errors.Is(outcome.closureErr, ErrDeviceCliUserNotFound),
 			errors.Is(outcome.closureErr, ErrDeviceCliGroupNotFound):
 			entry.Context.State("cause", deviceCliCauseOrgDenied)

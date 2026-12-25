@@ -131,7 +131,7 @@ func TestStage4DeviceRoutesOrgBoundary(t *testing.T) {
 	peerBBefore := loadPeer("peer-b", peerB.RowId)
 	expectCLI(post(secretA, "/api/devices/cli",
 		`{"id":"peer-b","uuid":"`+deployTestUuid(0x42)+`","note":"cross"}`),
-		"device: assignment failed\nnote: aborted\n")
+		"device: registration not found\nnote: aborted\n")
 	if after := loadPeer("peer-b", peerB.RowId); after.Note != peerBBefore.Note || after.UserId != peerBBefore.UserId {
 		t.Fatalf("foreign peer changed: %+v, before %+v", after, peerBBefore)
 	}
@@ -164,7 +164,7 @@ func TestStage4DeviceRoutesOrgBoundary(t *testing.T) {
 	}
 	expectCLI(post(secret0, "/api/devices/cli",
 		`{"id":"peer-a","uuid":"`+deployTestUuid(0x41)+`","note":"zero-cross"}`),
-		"device: assignment failed\nnote: aborted\n")
+		"device: registration not found\nnote: aborted\n")
 	if after := loadPeer("peer-a", peerA.RowId); after.Note != peerABefore.Note {
 		t.Fatalf("legacy org0 token changed org peer: %+v", after)
 	}

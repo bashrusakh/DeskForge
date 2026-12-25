@@ -564,6 +564,33 @@ func TestDeviceDeployOrgBoundaryAndPolicy(t *testing.T) {
 			}
 		}
 
+		synthetic := &model.DeviceApiToken{OrganizationId: orgB.Id}
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"synthetic-token-peer", deployUuidBase64(0x33), deployPkBase64(0x33), synthetic, lookup,
+		); got != DeviceDeployResultServerError {
+			t.Fatalf("synthetic zero-id token deploy = %q, want SERVER_ERROR", got)
+		}
+		if err := env.db.Model(&model.DeviceDeployment{}).Where("id = ?", "synthetic-token-peer").
+			Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("synthetic zero-id token deploy wrote %d rows err=%v, want 0", count, err)
+		}
+		if audit := latestAudit(t, env.db, model.ServerAuditActionDeviceDeploy); audit.OrganizationId != 0 ||
+			audit.Result != model.ServerAuditResultFailure ||
+			!strings.Contains(audit.Context, "deploy_result=SERVER_ERROR") ||
+			!strings.Contains(audit.Context, "token_id=0") {
+			t.Fatalf("synthetic zero-id token audit = %+v", audit)
+		}
+		env.cfg.App.OrganizationsEnabled = false
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"synthetic-token-peer-off", deployUuidBase64(0x34), deployPkBase64(0x34), synthetic, lookup,
+		); got != DeviceDeployResultOK {
+			t.Fatalf("flag-off synthetic zero-id token deploy = %q, want OK", got)
+		}
+		if row := loadDeployment(t, env.db, "synthetic-token-peer-off"); row.OrganizationId != 0 || row.TokenId != 0 {
+			t.Fatalf("flag-off synthetic zero-id token row = %+v, want org 0 token 0", row)
+		}
+		env.cfg.App.OrganizationsEnabled = true
+
 		if err := env.db.Migrator().DropTable(&model.DeviceApiToken{}); err != nil {
 			t.Fatal(err)
 		}
@@ -761,12 +788,17 @@ func TestDeviceCliOrgBoundary(t *testing.T) {
 		result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: peerForeign.Id, Uuid: peerForeign.Uuid, Note: cliString("no"),
 		}, tokenA.Id)
-		assertDeviceCliLines(t, result, []string{"device: assignment failed", "note: aborted"})
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "note: aborted"})
 		if saved := loadPeer(t, env.db, peerForeign.RowId); saved.Note != "" {
 			t.Fatalf("foreign peer changed: %+v", saved)
 		}
 		failureAudit := latestAudit(t, env.db, model.ServerAuditActionDeviceCli)
-		if failureAudit.OrganizationId != orgA.Id || !strings.Contains(failureAudit.Context, "cause=org_denied") {
+		wantRejectedContext := fmt.Sprintf("token_id=%d cli_result=rejected cause=registration_not_found", tokenA.Id)
+		if failureAudit.OrganizationId != orgA.Id ||
+			failureAudit.Result != model.ServerAuditResultFailure ||
+			failureAudit.ObjectGuid != nil || failureAudit.ObjectId != peerForeign.Id ||
+			failureAudit.Context != wantRejectedContext ||
+			strings.Contains(failureAudit.Context, *peerForeign.Guid) {
 			t.Fatalf("foreign peer audit = %+v", failureAudit)
 		}
 
@@ -778,13 +810,13 @@ func TestDeviceCliOrgBoundary(t *testing.T) {
 		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: peerMixed.Id, Uuid: peerMixed.Uuid, Note: cliString("no"),
 		}, tokenA.Id)
-		assertDeviceCliLines(t, result, []string{"device: assignment failed", "note: aborted"})
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "note: aborted"})
 
 		peerUnowned := createCliOrgPeer(t, env, lookup, 0x44, nil)
 		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: peerUnowned.Id, Uuid: peerUnowned.Uuid, UserName: cliString(userA.Username),
 		}, tokenA.Id)
-		assertDeviceCliLines(t, result, []string{"device: assignment failed", "user_name: aborted"})
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "user_name: aborted"})
 		if err := env.db.Create(&model.DeviceDeployment{
 			Id: peerUnowned.Id, OrganizationId: orgA.Id, ConsumedAt: 0,
 			ExpiresAt: time.Now().Add(time.Hour).Unix(),
@@ -794,7 +826,7 @@ func TestDeviceCliOrgBoundary(t *testing.T) {
 		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: peerUnowned.Id, Uuid: peerUnowned.Uuid, UserName: cliString(userA.Username),
 		}, tokenA.Id)
-		assertDeviceCliLines(t, result, []string{"device: assignment failed", "user_name: aborted"})
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "user_name: aborted"})
 		if err := env.db.Model(&model.DeviceDeployment{}).Where("id = ?", peerUnowned.Id).
 			Updates(map[string]any{"organization_id": orgB.Id, "consumed_at": time.Now().Unix()}).Error; err != nil {
 			t.Fatal(err)
@@ -802,7 +834,7 @@ func TestDeviceCliOrgBoundary(t *testing.T) {
 		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: peerUnowned.Id, Uuid: peerUnowned.Uuid, UserName: cliString(userA.Username),
 		}, tokenA.Id)
-		assertDeviceCliLines(t, result, []string{"device: assignment failed", "user_name: aborted"})
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "user_name: aborted"})
 		if err := env.db.Model(&model.DeviceDeployment{}).Where("id = ?", peerUnowned.Id).
 			Update("organization_id", orgA.Id).Error; err != nil {
 			t.Fatal(err)
@@ -818,13 +850,13 @@ func TestDeviceCliOrgBoundary(t *testing.T) {
 		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: peerUnowned.Id, Uuid: peerUnowned.Uuid, Note: cliString("foreign"),
 		}, tokenB.Id)
-		assertDeviceCliLines(t, result, []string{"device: assignment failed", "note: aborted"})
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "note: aborted"})
 
 		peerZero := createCliOrgPeer(t, env, lookup, 0x45, nil)
 		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: peerZero.Id, Uuid: peerZero.Uuid, UserName: cliString(user0.Username),
 		}, token0.Id)
-		assertDeviceCliLines(t, result, []string{"device: assignment failed", "user_name: aborted"})
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "user_name: aborted"})
 		if err := env.db.Create(&model.DeviceDeployment{
 			Id: peerZero.Id, OrganizationId: 0, ConsumedAt: time.Now().Unix(),
 			ExpiresAt: time.Now().Add(time.Hour).Unix(),
@@ -842,7 +874,7 @@ func TestDeviceCliOrgBoundary(t *testing.T) {
 		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: peerUnowned.Id, Uuid: peerUnowned.Uuid, Note: cliString("zero crosses"),
 		}, token0.Id)
-		assertDeviceCliLines(t, result, []string{"device: assignment failed", "note: aborted"})
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "note: aborted"})
 	})
 
 	t.Run("inactive or cross organization token rejected", func(t *testing.T) {
@@ -1079,6 +1111,7 @@ func TestDeviceCliOrgOwnerGroupConsistency(t *testing.T) {
 		}
 		audit := latestAudit(t, env.db, model.ServerAuditActionDeviceCli)
 		if audit.OrganizationId != orgA.Id || audit.Result != model.ServerAuditResultFailure ||
+			audit.ObjectGuid != nil ||
 			!strings.Contains(audit.Context, "cause=org_denied") ||
 			!strings.Contains(audit.Context, "cli_result=failed") {
 			t.Fatalf("denial audit = %+v", audit)

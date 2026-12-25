@@ -168,9 +168,9 @@ func recordOrganizationShadow(c *gin.Context) {
 		routesWithoutScope++
 		divergences++
 	}
-	// Stage 2 has no legacy data-plane handler converted to ScopeQuery yet, so
-	// the shadow row-filtering probe measures zero. Later scoped read paths
-	// replace this probe and report the rows their scope would exclude.
+	// The shadow is the flag-off observation control. rows_would_filter stays 0
+	// because this probe does not traverse converted scoped handlers; it is not
+	// used as Stage 4 isolation proof.
 	var rowsWouldFilter uint64
 	now := time.Now()
 
