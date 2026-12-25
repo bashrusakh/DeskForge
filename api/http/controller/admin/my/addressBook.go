@@ -423,6 +423,10 @@ func (ct *AddressBook) BatchUpdateTags(c *gin.Context) {
 		tx.Where("user_id = ?", u.Id)
 	})
 	if err != nil {
+		if service.OrganizationsFeatureEnabled() {
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			return
+		}
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
@@ -432,6 +436,10 @@ func (ct *AddressBook) BatchUpdateTags(c *gin.Context) {
 	}
 	err = service.AllService.AddressBookService.BatchUpdateTags(abs.AddressBooks, f.Tags)
 	if err != nil {
+		if service.OrganizationsFeatureEnabled() {
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}

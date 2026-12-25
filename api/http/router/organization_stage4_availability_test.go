@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -359,6 +360,159 @@ func TestStage4RuleTagAddressBookDatabaseFailures(t *testing.T) {
 		if after[i] != before[i] {
 			t.Fatalf("failed request %d mutated rows: before=%d after=%d", i, before[i], after[i])
 		}
+	}
+}
+
+func TestStage4AdminTagMutationDatabaseFailures(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	const (
+		injectedQuery  = "injected query failure"
+		injectedCreate = "injected create failure"
+		injectedUpdate = "injected update failure"
+		injectedDelete = "injected delete failure"
+	)
+	for _, enabled := range []bool{true, false} {
+		enabled := enabled
+		name := "flag_off"
+		if enabled {
+			name = "flag_on"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newOrgStage4Harness(t, enabled)
+			installStage4AvailabilityLocalizer(t)
+			f := seedStage4AvailabilityFixture(t, h)
+
+			fault := ""
+			table := func(tx *gorm.DB) string {
+				if tx.Statement.Schema != nil {
+					return tx.Statement.Schema.Table
+				}
+				return tx.Statement.Table
+			}
+			const (
+				queryCallback  = "test:stage4_tag_query_failure"
+				createCallback = "test:stage4_tag_create_failure"
+				updateCallback = "test:stage4_tag_update_failure"
+				deleteCallback = "test:stage4_tag_delete_failure"
+			)
+			if err := h.db.Callback().Query().Before("gorm:query").Register(queryCallback, func(tx *gorm.DB) {
+				if fault == "query" && (table(tx) == "tags" || table(tx) == "address_book_collections") {
+					_ = tx.AddError(errors.New(injectedQuery))
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.db.Callback().Create().Before("gorm:create").Register(createCallback, func(tx *gorm.DB) {
+				if fault == "create" && table(tx) == "tags" {
+					_ = tx.AddError(errors.New(injectedCreate))
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.db.Callback().Update().Before("gorm:update").Register(updateCallback, func(tx *gorm.DB) {
+				if fault == "update" && table(tx) == "tags" {
+					_ = tx.AddError(errors.New(injectedUpdate))
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.db.Callback().Delete().Before("gorm:delete").Register(deleteCallback, func(tx *gorm.DB) {
+				if fault == "delete" && table(tx) == "tags" {
+					_ = tx.AddError(errors.New(injectedDelete))
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_ = h.db.Callback().Query().Remove(queryCallback)
+				_ = h.db.Callback().Create().Remove(createCallback)
+				_ = h.db.Callback().Update().Remove(updateCallback)
+				_ = h.db.Callback().Delete().Remove(deleteCallback)
+			})
+
+			createBody := func(collectionID uint) string {
+				return fmt.Sprintf(`{"user_id":%d,"name":"admin-availability-tag","color":3,"collection_id":%d}`,
+					f.owner.Id, collectionID)
+			}
+			updateBody := fmt.Sprintf(`{"id":%d,"user_id":%d,"name":"admin-availability-updated","color":4}`,
+				f.tag.Id, f.tag.UserId)
+			deleteBody := fmt.Sprintf(`{"id":%d}`, f.tag.Id)
+			cases := []struct {
+				name, path, body, fault string
+				wantStatus, wantCode    int
+				wantMessage             string
+			}{
+				{"create collection lookup failure", "/api/admin/tag/create", createBody(f.ownerColl.Id), "query", 0, 0, ""},
+				{"create insert failure", "/api/admin/tag/create", createBody(f.ownerColl.Id), "create", 0, 0, ""},
+				{"create foreign collection denial", "/api/admin/tag/create", createBody(f.foreignColl.Id), "", 0, 0, ""},
+				{"update lookup failure", "/api/admin/tag/update", updateBody, "query", 0, 0, ""},
+				{"update persistence failure", "/api/admin/tag/update", updateBody, "update", 0, 0, ""},
+				{"update missing row", "/api/admin/tag/update",
+					fmt.Sprintf(`{"id":999999,"user_id":%d,"name":"missing-tag","color":4}`, f.owner.Id), "missing", 0, 0, ""},
+				{"delete lookup failure", "/api/admin/tag/delete", deleteBody, "query", 0, 0, ""},
+				{"delete persistence failure", "/api/admin/tag/delete", deleteBody, "delete", 0, 0, ""},
+				{"delete missing row", "/api/admin/tag/delete", `{"id":999999}`, "missing", 0, 0, ""},
+			}
+			for i := range cases {
+				tc := &cases[i]
+				if enabled {
+					if tc.fault == "missing" {
+						tc.wantStatus, tc.wantCode, tc.wantMessage = http.StatusOK, 101, "Item not found"
+					} else if tc.fault == "" {
+						tc.wantStatus, tc.wantCode, tc.wantMessage = http.StatusOK, 101, "Params error"
+					} else {
+						tc.wantStatus, tc.wantCode = http.StatusServiceUnavailable, http.StatusServiceUnavailable
+						tc.wantMessage = "AuthDatabaseUnavailable"
+					}
+					continue
+				}
+				tc.wantStatus, tc.wantCode = http.StatusOK, 101
+				switch tc.fault {
+				case "query":
+					if strings.HasPrefix(tc.name, "create") {
+						tc.wantMessage = "Operation failedload tag collection: " + injectedQuery
+					} else {
+						tc.wantMessage = "Item not found"
+					}
+				case "missing":
+					tc.wantMessage = "Item not found"
+				case "create":
+					tc.wantMessage = "Operation failed" + injectedCreate
+				case "":
+					tc.wantMessage = "Operation failedinvalid tag collection owner"
+				case "update":
+					tc.wantMessage = "Operation failed" + injectedUpdate
+				case "delete":
+					tc.wantMessage = injectedDelete
+				}
+			}
+			var beforeTags []model.Tag
+			if err := h.db.Order("id asc").Find(&beforeTags).Error; err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range cases {
+				tc := tc
+				t.Run(tc.name, func(t *testing.T) {
+					fault = tc.fault
+					defer func() { fault = "" }()
+					status, env, raw := h.request(f.adminToken, http.MethodPost, tc.path, tc.body, nil)
+					if status != tc.wantStatus || env.Code != tc.wantCode || env.Message != tc.wantMessage {
+						t.Fatalf("status=%d code=%d message=%q raw=%s, want %d/%d/%q",
+							status, env.Code, env.Message, raw, tc.wantStatus, tc.wantCode, tc.wantMessage)
+					}
+					if enabled && strings.Contains(raw, "injected") {
+						t.Fatalf("database failure leaked raw error: %s", raw)
+					}
+				})
+			}
+			var afterTags []model.Tag
+			if err := h.db.Order("id asc").Find(&afterTags).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(beforeTags, afterTags) {
+				t.Fatalf("failed tag mutations changed rows: before=%+v after=%+v", beforeTags, afterTags)
+			}
+		})
 	}
 }
 
