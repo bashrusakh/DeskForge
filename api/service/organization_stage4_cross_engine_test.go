@@ -833,11 +833,9 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 					defer release()
 					const callbackName = "test:stage4_pause_deploy_success_audit"
 					err := db.Callback().Create().Before("gorm:create").Register(callbackName, func(tx *gorm.DB) {
-						table := tx.Statement.Table
-						if tx.Statement.Schema != nil {
-							table = tx.Statement.Schema.Table
-						}
-						if table != "server_audits" {
+						audit, ok := tx.Statement.Dest.(*model.ServerAudit)
+						if !ok || audit.Action != model.ServerAuditActionDeviceDeploy ||
+							audit.Result != model.ServerAuditResultSuccess {
 							return
 						}
 						enteredOnce.Do(func() {
