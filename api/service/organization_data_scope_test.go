@@ -507,6 +507,20 @@ func TestAddressBookRuleScopeAndCrossOrgValidity(t *testing.T) {
 			t.Fatalf("manual rule: %v", err)
 		}
 	}
+	legacyGlobalRule := &model.AddressBookCollectionRule{
+		UserId: ownerA.Id, CollectionId: collectionA.Id, Rule: model.ShareAddressBookRuleRuleRead,
+		Type: model.ShareAddressBookRuleTypePersonal, ToId: f.admin.Id,
+	}
+	if err := f.db.Create(legacyGlobalRule).Error; err != nil {
+		t.Fatalf("manual global staff rule: %v", err)
+	}
+	if got := AllService.AddressBookService.UserMaxRule(f.admin, ownerA.Id, collectionA.Id); got != model.ShareAddressBookRuleRuleRead {
+		t.Fatalf("global staff legacy UserMaxRule = %d, want read", got)
+	}
+	globalRules, err := AllService.AddressBookService.CollectionReadRulesChecked(f.admin)
+	if err != nil || len(globalRules) != 1 || globalRules[0].Id != legacyGlobalRule.Id {
+		t.Fatalf("global staff legacy collection rules = %+v err=%v, want incoming rule", globalRules, err)
+	}
 	rules, err := AllService.AddressBookService.CollectionReadRulesChecked(readerA)
 	if err != nil {
 		t.Fatalf("CollectionReadRulesChecked: %v", err)
@@ -656,6 +670,11 @@ func TestShareRecordScopeAndDisabledOwnerOrganization(t *testing.T) {
 	}
 	userDisabled := f.createUser("owner-disabled", model.RoleSelfService, disabledOrg.Id, model.OrgRoleMember, f.groupB.Id)
 	userMissing := f.createUser("owner-missing", model.RoleSelfService, 999999, model.OrgRoleMember, f.groupB.Id)
+	userDisabledAccount := f.createUser("owner-disabled-account", model.RoleSelfService, f.orgA.Id, model.OrgRoleMember, f.groupA.Id)
+	if err := f.db.Model(&model.User{}).Where("id = ?", userDisabledAccount.Id).
+		Update("status", model.COMMON_STATUS_DISABLED).Error; err != nil {
+		t.Fatal(err)
+	}
 	mkShare := func(user *model.User, token string) *model.ShareRecord {
 		record := &model.ShareRecord{
 			UserId: user.Id, PeerId: "peer-1", ShareToken: token, Password: "pw", Expire: 0,
@@ -703,6 +722,7 @@ func TestShareRecordScopeAndDisabledOwnerOrganization(t *testing.T) {
 	shareA = mkShare(userA, "token-a-2")
 	shareDisabled = mkShare(userDisabled, "token-disabled-2")
 	shareMissing = mkShare(userMissing, "token-missing-2")
+	shareDisabledAccount := mkShare(userDisabledAccount, "token-disabled-account")
 	if got := AllService.AddressBookService.SharedPeer(shareA.ShareToken); got == nil || got.Id != shareA.Id {
 		t.Fatalf("enabled owner org share lookup = %+v, want record", got)
 	}
@@ -712,9 +732,15 @@ func TestShareRecordScopeAndDisabledOwnerOrganization(t *testing.T) {
 	if got := AllService.AddressBookService.SharedPeer(shareMissing.ShareToken); got != nil {
 		t.Fatalf("missing owner org share lookup = %+v, want nil", got)
 	}
+	if got := AllService.AddressBookService.SharedPeer(shareDisabledAccount.ShareToken); got != nil {
+		t.Fatalf("disabled owner account share lookup = %+v, want nil", got)
+	}
 	Config.App.OrganizationsEnabled = false
 	if got := AllService.AddressBookService.SharedPeer(shareDisabled.ShareToken); got == nil {
 		t.Fatal("flag off disabled-org share lookup did not preserve legacy behavior")
+	}
+	if got := AllService.AddressBookService.SharedPeer(shareDisabledAccount.ShareToken); got == nil {
+		t.Fatal("flag off disabled-account share lookup did not preserve legacy behavior")
 	}
 	_ = shareB
 }

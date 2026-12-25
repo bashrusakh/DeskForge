@@ -399,32 +399,58 @@ func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
 }
 
 // SharedPeer resolves a share capability. With organization isolation enabled
-// the owner must still belong to an enabled organization; a disabled or
-// missing owner organization fails closed like an unknown token.
+// the owner must be an enabled account with valid non-global membership in an
+// enabled organization; a disabled or missing owner or organization fails
+// closed like an unknown token.
 func (s *AddressBookService) SharedPeer(shareToken string) *model.ShareRecord {
-	m := &model.ShareRecord{}
-	if err := DB.Where("share_token = ?", shareToken).First(m).Error; err != nil {
-		return nil
-	}
-	if organizationsFeatureEnabled() && !shareOwnerOrganizationActive(DB, m.UserId) {
-		return nil
-	}
-	return m
+	record, _ := s.resolveSharedPeer(shareToken)
+	return record
 }
 
-func shareOwnerOrganizationActive(db *gorm.DB, userID uint) bool {
+// SharedPeerScope resolves a share capability and the owner scope used for
+// organization-isolated peer checks. With the feature off it returns the
+// legacy global scope; with the feature on it returns the owner organization.
+func (s *AddressBookService) SharedPeerScope(shareToken string) (*model.ShareRecord, Scope) {
+	return s.resolveSharedPeer(shareToken)
+}
+
+func (s *AddressBookService) resolveSharedPeer(shareToken string) (*model.ShareRecord, Scope) {
+	m := &model.ShareRecord{}
+	if err := DB.Where("share_token = ?", shareToken).First(m).Error; err != nil {
+		return nil, Scope{}
+	}
+	if !organizationsFeatureEnabled() {
+		return m, GlobalScope()
+	}
+	orgID, ok := shareOwnerOrganization(DB, m.UserId)
+	if !ok {
+		return nil, Scope{}
+	}
+	scope, err := OrgScope(orgID)
+	if err != nil {
+		return nil, Scope{}
+	}
+	return m, scope
+}
+
+func shareOwnerOrganization(db *gorm.DB, userID uint) (uint, bool) {
 	if db == nil || userID == 0 {
-		return false
+		return 0, false
 	}
 	var user model.User
-	if err := db.Select("id", "role", "organization_id", "org_role").First(&user, userID).Error; err != nil {
-		return false
+	if err := db.Select("id", "role", "organization_id", "org_role", "status").
+		First(&user, userID).Error; err != nil {
+		return 0, false
 	}
-	if isGlobalStaffRole(effectiveUserRole(&user)) || user.OrganizationId == 0 || !validOrganizationRole(user.OrgRole) {
-		return false
+	if user.Status != model.COMMON_STATUS_ENABLE ||
+		isGlobalStaffRole(effectiveUserRole(&user)) ||
+		user.OrganizationId == 0 || !validOrganizationRole(user.OrgRole) {
+		return 0, false
 	}
-	_, err := loadEnabledOrganization(scopeSubqueryDB(db), user.OrganizationId)
-	return err == nil
+	if _, err := loadEnabledOrganization(scopeSubqueryDB(db), user.OrganizationId); err != nil {
+		return 0, false
+	}
+	return user.OrganizationId, true
 }
 
 // PlatformFromOs
@@ -520,6 +546,10 @@ func (s *AddressBookService) CollectionReadRulesChecked(user *model.User) ([]*mo
 	if organizationsFeatureEnabled() {
 		return s.collectionReadRulesCheckedInOrg(user)
 	}
+	return s.collectionReadRulesCheckedLegacy(user)
+}
+
+func (s *AddressBookService) collectionReadRulesCheckedLegacy(user *model.User) ([]*model.AddressBookCollectionRule, error) {
 	// personalRules
 	var personalRules []*model.AddressBookCollectionRule
 	if err := DB.Model(&model.AddressBookCollectionRule{}).
@@ -555,7 +585,7 @@ func (s *AddressBookService) collectionReadRulesCheckedInOrg(user *model.User) (
 		return nil, err
 	}
 	if principal.Scope.Global {
-		return res, nil
+		return s.collectionReadRulesCheckedLegacy(principal.User)
 	}
 	orgID := principal.Scope.OrgId
 	var personalRules []*model.AddressBookCollectionRule
@@ -598,6 +628,10 @@ func (s *AddressBookService) UserMaxRule(user *model.User, uid, cid uint) int {
 	if organizationsFeatureEnabled() {
 		return s.userMaxRuleInOrg(user, uid, cid)
 	}
+	return s.userMaxRuleLegacy(user, uid, cid)
+}
+
+func (s *AddressBookService) userMaxRuleLegacy(user *model.User, uid, cid uint) int {
 	// ismy?
 	if user.Id == uid {
 		return model.ShareAddressBookRuleRuleFullControl
@@ -638,8 +672,11 @@ func (s *AddressBookService) userMaxRuleInOrg(user *model.User, uid, cid uint) i
 		return 0
 	}
 	principal, err := ResolveScopedPrincipal(DB, user.Id)
-	if err != nil || principal.Scope.Global {
+	if err != nil {
 		return 0
+	}
+	if principal.Scope.Global {
+		return s.userMaxRuleLegacy(principal.User, uid, cid)
 	}
 	orgID := principal.Scope.OrgId
 	owner, err := ActiveOrgMember(DB, orgID, uid)

@@ -2,6 +2,7 @@ package router
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -236,6 +237,19 @@ func TestStage4WebClientShareCapability(t *testing.T) {
 		}
 	}
 
+	// A disabled owner account fails closed while its organization stays enabled.
+	if err := h.db.Model(&model.User{}).Where("id = ?", ownerB.Id).
+		Update("status", model.COMMON_STATUS_DISABLED).Error; err != nil {
+		t.Fatal(err)
+	}
+	status, env, raw = h.request("", http.MethodPost, "/api/shared-peer",
+		`{"share_token":"capability-b-secret"}`, nil)
+	if status != http.StatusOK || env.Code == 0 || string(env.Data) != "null" ||
+		strings.Contains(raw, "share-password-b") || strings.Contains(raw, "peer-b") {
+		t.Fatalf("disabled owner account shared-peer status=%d code=%d data=%s raw=%s",
+			status, env.Code, env.Data, raw)
+	}
+
 	// Disabling the authenticated user's organization also blocks server-config.
 	h.setOrgStatus(orgA.Id, model.OrganizationStatusDisabled)
 	status, raw, _ = h.callNative(nativeA, http.MethodPost, "/api/server-config", "", nil)
@@ -247,4 +261,114 @@ func TestStage4WebClientShareCapability(t *testing.T) {
 func jsonNumber(v uint) string {
 	data, _ := json.Marshal(v)
 	return string(data)
+}
+
+func TestStage4WebClientDeletedPeerScopeConsistency(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	h := newOrgStage4WebClientHarness(t)
+	orgA := h.createOrg("Alpha", 0)
+	orgB := h.createOrg("Beta", 0)
+	defaultA, _ := h.orgGroups(orgA.Id)
+	defaultB, _ := h.orgGroups(orgB.Id)
+	userA := h.createUserInGroup("user-a", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+	userB := h.createUserInGroup("user-b", model.RoleSelfService, orgB.Id, model.OrgRoleMember, defaultB.Id)
+	tokenA := h.nativeToken(userA)
+
+	peers := []struct {
+		id         string
+		owner      uint
+		matchState int
+		guidSeed   uint64
+	}{
+		{"cross-deleted", userA.Id, model.PeerMatchStateRegistrationGone, 0x6201},
+		{"own-deleted", userA.Id, model.PeerMatchStateRegistrationGone, 0x6202},
+		{"cross-deleted", userB.Id, model.PeerMatchStateMatched, 0x6301},
+		{"live-a", userA.Id, model.PeerMatchStateMatched, 0x6203},
+	}
+	for _, item := range peers {
+		guid := fmt.Sprintf("%032x", item.guidSeed)
+		peer := &model.Peer{
+			Id: item.id, UserId: item.owner, AssignmentState: model.PeerAssignmentStateVerified,
+			MatchState: item.matchState, Guid: &guid, Username: "alice", Hostname: "host",
+		}
+		if err := h.db.Create(peer).Error; err != nil {
+			t.Fatalf("create peer %s: %v", item.id, err)
+		}
+	}
+	for _, id := range []string{"cross-deleted", "own-deleted", "live-a"} {
+		if err := h.db.Create(&model.AddressBook{
+			Id: id, UserId: userA.Id, Username: "alice", Hostname: "host", Platform: "Linux",
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	status, raw, _ := h.callNative(tokenA, http.MethodPost, "/api/server-config", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("server-config status=%d body=%s", status, raw)
+	}
+	var serverConfig struct {
+		Code int `json:"code"`
+		Data struct {
+			Peers map[string]json.RawMessage `json:"peers"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &serverConfig); err != nil {
+		t.Fatalf("decode server-config: %v (%s)", err, raw)
+	}
+	if serverConfig.Code != 0 {
+		t.Fatalf("server-config code=%d body=%s", serverConfig.Code, raw)
+	}
+	if _, ok := serverConfig.Data.Peers["live-a"]; !ok {
+		t.Fatalf("server-config omitted live peer: %s", raw)
+	}
+	for _, id := range []string{"cross-deleted", "own-deleted"} {
+		if _, ok := serverConfig.Data.Peers[id]; ok {
+			t.Fatalf("server-config exposed scoped deleted peer %s: %s", id, raw)
+		}
+	}
+
+	ownGUID := fmt.Sprintf("%d-%d-0", defaultA.Id, userA.Id)
+	status, raw, _ = h.callNative(tokenA, http.MethodPost, "/api/ab/peers?ab="+ownGUID+"&pageSize=100", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("ab peers status=%d body=%s", status, raw)
+	}
+	var abPage struct {
+		Data []struct {
+			Id      string `json:"id"`
+			Deleted bool   `json:"deleted"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &abPage); err != nil {
+		t.Fatalf("decode ab peers: %v (%s)", err, raw)
+	}
+	deletedByID := map[string]bool{}
+	for _, row := range abPage.Data {
+		deletedByID[row.Id] = row.Deleted
+	}
+	for _, id := range []string{"cross-deleted", "own-deleted"} {
+		if deleted, ok := deletedByID[id]; !ok || !deleted {
+			t.Fatalf("ab peers %s deleted=%v present=%v, want scoped deleted=true: %s", id, deleted, ok, raw)
+		}
+	}
+	if deleted, ok := deletedByID["live-a"]; !ok || deleted {
+		t.Fatalf("ab peers live-a deleted=%v present=%v, want live: %s", deleted, ok, raw)
+	}
+
+	for _, id := range []string{"cross-deleted", "own-deleted"} {
+		token := "tok-" + id
+		secret := "secret-" + id
+		if err := service.AllService.ShareRecordService.Create(&model.ShareRecord{
+			UserId: userA.Id, PeerId: id, ShareToken: token, Password: secret,
+			CredentialFormat: model.ShareCredentialPassword, Expire: 0,
+		}); err != nil {
+			t.Fatalf("create share %s: %v", id, err)
+		}
+		status, env, raw := h.request("", http.MethodPost, "/api/shared-peer",
+			`{"share_token":"`+token+`"}`, nil)
+		if status != http.StatusOK || env.Code == 0 || string(env.Data) != "null" ||
+			strings.Contains(raw, secret) || strings.Contains(raw, id) {
+			t.Fatalf("shared-peer %s status=%d code=%d data=%s raw=%s", id, status, env.Code, env.Data, raw)
+		}
+	}
 }

@@ -769,3 +769,61 @@ func TestStage4AdminScopeMiddlewareRequiresEnabledOrg(t *testing.T) {
 		t.Fatalf("flag off admin current status=%d code=%d raw=%s", status, env.Code, raw)
 	}
 }
+
+func TestStage4GlobalStaffAddressBookLegacyAndScopedMembers(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	h := newOrgStage4Harness(t, true)
+	orgA := h.createOrg("Alpha", 0)
+	orgB := h.createOrg("Beta", 0)
+	defaultA, _ := h.orgGroups(orgA.Id)
+	defaultB, _ := h.orgGroups(orgB.Id)
+	admin := h.createUserInGroup("global-admin", model.RoleAdmin, 0, "", defaultA.Id)
+	ownerA := h.createUserInGroup("owner-a", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+	memberA := h.createUserInGroup("member-a", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+	ownerB := h.createUserInGroup("owner-b", model.RoleSelfService, orgB.Id, model.OrgRoleMember, defaultB.Id)
+	adminToken, memberToken := h.nativeToken(admin), h.nativeToken(memberA)
+	if err := h.db.Create(&model.AddressBook{
+		Id: "admin-personal-peer", UserId: admin.Id, Username: "admin-host",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	collA := &model.AddressBookCollection{UserId: ownerA.Id, Name: "A Shared"}
+	collB := &model.AddressBookCollection{UserId: ownerB.Id, Name: "B Shared"}
+	for _, collection := range []*model.AddressBookCollection{collA, collB} {
+		if err := h.db.Create(collection).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rule := range []*model.AddressBookCollectionRule{
+		{UserId: ownerA.Id, CollectionId: collA.Id, Rule: model.ShareAddressBookRuleRuleRead, Type: model.ShareAddressBookRuleTypePersonal, ToId: admin.Id},
+		{UserId: ownerA.Id, CollectionId: collA.Id, Rule: model.ShareAddressBookRuleRuleRead, Type: model.ShareAddressBookRuleTypePersonal, ToId: memberA.Id},
+		{UserId: ownerB.Id, CollectionId: collB.Id, Rule: model.ShareAddressBookRuleRuleRead, Type: model.ShareAddressBookRuleTypePersonal, ToId: memberA.Id},
+	} {
+		if err := h.db.Create(rule).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	adminGUID := fmt.Sprintf("%d-%d-0", defaultA.Id, admin.Id)
+	status, body, _ := h.callNative(adminToken, http.MethodPost, "/api/ab/peers?ab="+adminGUID+"&pageSize=100", "", nil)
+	if status != http.StatusOK || !strings.Contains(body, "admin-personal-peer") {
+		t.Fatalf("global admin personal ab peers status=%d body=%s", status, body)
+	}
+	status, body, _ = h.callNative(adminToken, http.MethodPost, "/api/ab/shared/profiles", "", nil)
+	if status != http.StatusOK || !strings.Contains(body, collA.Name) || !strings.Contains(body, ownerA.Username) {
+		t.Fatalf("global admin shared profiles status=%d body=%s", status, body)
+	}
+	status, body, _ = h.callNative(memberToken, http.MethodPost, "/api/ab/shared/profiles", "", nil)
+	if status != http.StatusOK || !strings.Contains(body, collA.Name) || strings.Contains(body, collB.Name) {
+		t.Fatalf("org member shared profiles status=%d body=%s", status, body)
+	}
+	status, body, _ = h.callNative(memberToken, http.MethodPost, "/api/ab/peers?ab="+adminGUID, "", nil)
+	if status != http.StatusBadRequest || !strings.Contains(body, "Params") {
+		t.Fatalf("org member global-staff guid status=%d body=%s", status, body)
+	}
+	memberGUID := fmt.Sprintf("%d-%d-0", defaultA.Id, memberA.Id)
+	status, _, _ = h.callNative(memberToken, http.MethodPost, "/api/ab/peers?ab="+memberGUID, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("org member own ab peers status=%d", status)
+	}
+}

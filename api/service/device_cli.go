@@ -507,6 +507,58 @@ func scopedDeviceCliUserQuery(tx *gorm.DB, tokenOrg uint) *gorm.DB {
 	return tx.Model(&model.User{}).Where("organization_id = ?", 0)
 }
 
+// deviceCliUserMatchesScope mirrors the scoped username lookup criteria on a
+// locked row so a concurrent deletion, rename or membership change fails
+// closed instead of assigning a stale account.
+func deviceCliUserMatchesScope(user *model.User, username string, tokenOrg uint, orgIsolation bool) bool {
+	if user == nil || user.Username != username {
+		return false
+	}
+	if !orgIsolation {
+		return true
+	}
+	if tokenOrg == 0 {
+		return user.OrganizationId == 0
+	}
+	return user.OrganizationId == tokenOrg &&
+		!isGlobalStaffRole(effectiveUserRole(user)) &&
+		validOrganizationRole(user.OrgRole)
+}
+
+// resolveDeviceCliTargetUser resolves a username without a locking read, then
+// locks the account by primary key and verifies the locked row still matches
+// the lookup criteria. Acquiring the secondary username index lock before the
+// primary-key row lock can deadlock with permanent account deletion, which
+// holds the primary-key lock while deleting that index entry.
+func resolveDeviceCliTargetUser(tx *gorm.DB, username string, tokenOrg uint, orgIsolation bool) (*model.User, bool, error) {
+	var resolved model.User
+	var query *gorm.DB
+	if orgIsolation {
+		query = scopedDeviceCliUserQuery(tx, tokenOrg)
+	} else {
+		query = tx.Model(&model.User{})
+	}
+	if err := query.Select("id").Where("username = ?", username).
+		Order("id ASC").Limit(1).Find(&resolved).Error; err != nil {
+		return nil, false, err
+	}
+	if resolved.Id == 0 {
+		return nil, false, nil
+	}
+	var locked model.User
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&locked, resolved.Id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if !deviceCliUserMatchesScope(&locked, username, tokenOrg, orgIsolation) {
+		return nil, false, nil
+	}
+	return &locked, true, nil
+}
+
 // deviceCliPeerOrgAttribution derives a peer's organization attribution from
 // the locked row: a verified non-global owner's organization, zero for a
 // verified global-staff owner, otherwise the device group's organization. A
@@ -602,27 +654,15 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 			targetUserLoaded := false
 			pendingUserNotFound := false
 			if a.UserName != nil && *a.UserName != "" {
-				if orgIsolation {
-					err := scopedDeviceCliUserQuery(tx, tokenOrg).
-						Clauses(clause.Locking{Strength: "UPDATE"}).
-						Where("username = ?", *a.UserName).First(&targetUser).Error
-					if errors.Is(err, gorm.ErrRecordNotFound) {
-						pendingUserNotFound = true
-					} else if err != nil {
-						return err
-					} else {
-						targetUserLoaded = true
-					}
+				lockedUser, loaded, err := resolveDeviceCliTargetUser(tx, *a.UserName, tokenOrg, orgIsolation)
+				if err != nil {
+					return err
+				}
+				if loaded {
+					targetUser = *lockedUser
+					targetUserLoaded = true
 				} else {
-					err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-						Where("username = ?", *a.UserName).First(&targetUser).Error
-					if errors.Is(err, gorm.ErrRecordNotFound) {
-						pendingUserNotFound = true
-					} else if err != nil {
-						return err
-					} else {
-						targetUserLoaded = true
-					}
+					pendingUserNotFound = true
 				}
 				if targetUserLoaded && deviceCliAfterTargetUserLockTestHook != nil {
 					deviceCliAfterTargetUserLockTestHook()

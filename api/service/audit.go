@@ -246,13 +246,15 @@ func (as *AuditService) RecordAuditConn(u *model.AuditConn) error {
 // insertAuditConnOnce inserts a new event. The unique dedup key makes a
 // retried report idempotent: the losing insert is already recorded.
 func insertAuditConnOnce(u *model.AuditConn) error {
-	organizationID, err := auditEventOrganization(DB, u.RegistrationGuid, u.FromPeer)
-	if err != nil {
-		return err
+	if organizationsFeatureEnabled() {
+		organizationID, err := auditEventOrganization(DB, u.RegistrationGuid, u.FromPeer)
+		if err != nil {
+			return err
+		}
+		u.OrganizationId = organizationID
 	}
-	u.OrganizationId = organizationID
 	u.DedupKey = auditConnDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
-	err = DB.Create(u).Error
+	err := DB.Create(u).Error
 	if err != nil && isDuplicateKeyError(err) {
 		return nil
 	}
@@ -584,13 +586,15 @@ func (as *AuditService) RecordAuditFile(u *model.AuditFile) error {
 	if err := ValidateAuditConnId(u.ConnId); err != nil {
 		return err
 	}
-	organizationID, err := auditEventOrganization(DB, u.RegistrationGuid, u.FromPeer)
-	if err != nil {
-		return err
+	if organizationsFeatureEnabled() {
+		organizationID, err := auditEventOrganization(DB, u.RegistrationGuid, u.FromPeer)
+		if err != nil {
+			return err
+		}
+		u.OrganizationId = organizationID
 	}
-	u.OrganizationId = organizationID
 	u.DedupKey = auditFileDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
-	err = DB.Create(u).Error
+	err := DB.Create(u).Error
 	if err != nil && isDuplicateKeyError(err) {
 		return nil
 	}

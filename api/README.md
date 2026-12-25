@@ -335,21 +335,24 @@ batches are rejected as a whole before any mutation.
   deleted deployments. Assignment, CLI assignment and permanent account
   deletion share the lock order account row then peer row, so concurrent
   delete-versus-assign serializes without lock inversion.
-- **Login logs and audit:** login log rows written by password/OAuth and MFA
-  completion get `organization_id` from the locked persisted user's valid
-  non-global membership in an existing enabled organization (0 for global
-  staff, organization-zero, invalid or disabled membership), never from request
-  fields; login behavior is unchanged. Client connection/file audit inserts
-  derive the reporter organization from the resolved `registration_guid`'s
-  matched peer projection and the source organization from `from_peer`; an
-  empty source keeps the reporter organization, while a present source must
-  resolve unambiguously to the same enabled organization or the row is
-  server-level 0. Cross-organization, unknown, ambiguous, missing or disabled
-  attribution writes 0 (visible only to global scope). Close/update events and
-  duplicate-new dedup never recompute or overwrite the stored organization.
-  Server-observed audit writes carry the affected organization where owned;
-  global policy, settings, license, backup and organization-zero actions stay
-  at 0. Organization-scope queries exclude 0; global scope/auditors see all.
+- **Login logs and audit:** with the flag enabled, login log rows written by
+  password/OAuth and MFA completion get `organization_id` from the locked
+  persisted user's valid non-global membership in an existing enabled
+  organization (0 for global staff, organization-zero, invalid or disabled
+  membership), never from request fields; login behavior is unchanged. Client
+  connection/file audit inserts derive the reporter organization from the
+  resolved `registration_guid`'s matched peer projection and the source
+  organization from `from_peer`; an empty source keeps the reporter
+  organization, while a present source must resolve unambiguously to the same
+  enabled organization or the row is server-level 0. Cross-organization,
+  unknown, ambiguous, missing or disabled attribution writes 0 (visible only to
+  global scope). Close/update events and duplicate-new dedup never recompute or
+  overwrite the stored organization. With the flag off, new login log and client
+  audit rows keep their legacy `organization_id` (caller/default value,
+  typically 0) without attribution queries. Server-observed audit writes carry
+  the affected organization where owned; global policy, settings, license,
+  backup and organization-zero actions stay at 0. Organization-scope queries
+  exclude 0; global scope/auditors see all.
 - **Scoped service helpers:** login log and audit connection/file services
   provide scoped list, single-info, delete and batch-delete helpers, and the
   server audit service provides scoped list, delete and batch-delete helpers

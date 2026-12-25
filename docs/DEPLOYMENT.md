@@ -291,15 +291,17 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
 - **Data-plane isolation and attribution:** with the flag on, native
   directory/peers/shared profiles/address-book peers, share pickers,
   `/api/server-config`, `simpleData`, ACL rules/grants/evaluation,
-  login logs and audit rows apply the persisted-principal organization scope.
-  User-owned rows derive through their owner account; peers derive through a
-  verified non-global owner, else the device group, else 0. Login log writes
-  derive organization from the persisted user's enabled membership; client
-  audit reports write organization 0 when reporter or source organizations are
-  cross-organization, unknown, ambiguous or disabled. Organization scope
-  requires an enabled organization, excludes organization-zero rows and returns
-  the same not-found result for foreign and missing objects;
-  mixed-organization batches are rejected whole. The global
+  login logs and audit rows apply the persisted-principal organization scope;
+  global staff keep the global legacy view. User-owned rows derive through
+  their owner account; peers derive through a verified non-global owner, else
+  the device group, else 0. Login log writes derive organization from the
+  persisted user's enabled membership; client audit reports write organization
+  0 when reporter or source organizations are cross-organization, unknown,
+  ambiguous or disabled. With the flag off, new login log and client audit rows
+  keep their legacy `organization_id` (caller/default value, typically 0).
+  Organization scope requires an enabled organization, excludes
+  organization-zero rows and returns the same not-found result for foreign and
+  missing objects; mixed-organization batches are rejected whole. The global
   singleton access policy remains server-level configuration. The web-client
   share token is an anonymous one-peer capability tied to the owner's
   organization, exposes no peer list and cannot authenticate admin, native,

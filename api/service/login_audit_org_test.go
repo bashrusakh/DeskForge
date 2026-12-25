@@ -219,6 +219,69 @@ func TestLoginLogScopedHelpers(t *testing.T) {
 	}
 }
 
+func TestFlagOffLoginAndAuditAttributionPreserved(t *testing.T) {
+	env := newLoginAuditServiceEnv(t)
+	env.cfg.App.OrganizationsEnabled = false
+	global.Config.App.OrganizationsEnabled = false
+	org := env.createOrg("Alpha", 0)
+	user := env.createUser("flagoff-member", model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+	guid := fmt.Sprintf("%032x", 0xabc)
+	if err := env.db.Create(&model.Peer{
+		Id: "flagoff-peer", Guid: &guid, MatchState: model.PeerMatchStateMatched,
+		UserId: user.Id, AssignmentState: model.PeerAssignmentStateVerified,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	us := AllService.UserService
+	for _, injected := range []uint{0, 4242} {
+		token, challenge, err := us.BeginLogin(us.InfoById(user.Id), &model.LoginLog{
+			Client: model.LoginLogClientApp, Type: model.LoginLogTypeAccount,
+			Ip: "192.0.2.1", OrganizationId: injected,
+		})
+		if err != nil || token == nil || challenge != "" {
+			t.Fatalf("flag-off login injected=%d token=%v challenge=%q err=%v", injected, token, challenge, err)
+		}
+		var log model.LoginLog
+		if err := env.db.Where("user_id = ?", user.Id).Order("id desc").First(&log).Error; err != nil {
+			t.Fatal(err)
+		}
+		if log.OrganizationId != injected {
+			t.Fatalf("flag-off login organization = %d, want preserved %d", log.OrganizationId, injected)
+		}
+	}
+
+	audits := &AuditService{}
+	conn := &model.AuditConn{
+		Action: model.AuditActionNew, ConnId: 1, PeerId: "flagoff-peer",
+		Uuid: projectionBase64Uuid(0x11), RegistrationGuid: &guid, Nonce: "flagoff-conn",
+	}
+	if err := audits.RecordAuditConn(conn); err != nil {
+		t.Fatalf("flag-off audit conn: %v", err)
+	}
+	var storedConn model.AuditConn
+	if err := env.db.First(&storedConn, conn.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedConn.OrganizationId != 0 {
+		t.Fatalf("flag-off audit conn organization = %d, want 0", storedConn.OrganizationId)
+	}
+	file := &model.AuditFile{
+		PeerId: "flagoff-peer", Uuid: "uuid-file", ConnId: 1, Nonce: "flagoff-file",
+		Path: "/x", Info: "{}", RegistrationGuid: &guid, OrganizationId: 4242,
+	}
+	if err := audits.RecordAuditFile(file); err != nil {
+		t.Fatalf("flag-off audit file: %v", err)
+	}
+	var storedFile model.AuditFile
+	if err := env.db.First(&storedFile, file.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedFile.OrganizationId != 4242 {
+		t.Fatalf("flag-off audit file organization = %d, want preserved 4242", storedFile.OrganizationId)
+	}
+}
+
 func TestAuditOrganizationAttribution(t *testing.T) {
 	env := newLoginAuditServiceEnv(t)
 	orgA := env.createOrg("Alpha", 0)

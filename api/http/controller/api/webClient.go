@@ -35,7 +35,18 @@ func (i *WebClient) ServerConfig(c *gin.Context) {
 		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peers")
 		return
 	}
-	if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(abs.AddressBooks); err != nil {
+	if service.OrganizationsFeatureEnabled() {
+		principal, err := service.RequestScopedPrincipal(c, u)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+			return
+		}
+		err = service.AllService.AddressBookService.MarkDeletedPeerDevicesInScope(abs.AddressBooks, principal.Scope)
+		if err != nil {
+			response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peers")
+			return
+		}
+	} else if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(abs.AddressBooks); err != nil {
 		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peers")
 		return
 	}
@@ -73,7 +84,7 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 		response.Fail(c, 101, "share_token is required")
 		return
 	}
-	sr := service.AllService.AddressBookService.SharedPeer(req.ShareToken)
+	sr, ownerScope := service.AllService.AddressBookService.SharedPeerScope(req.ShareToken)
 	if sr == nil || sr.Id == 0 {
 		response.Fail(c, 101, "share not found")
 		return
@@ -83,7 +94,7 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 		response.Fail(c, 101, "share expired")
 		return
 	}
-	deleted, err := (&service.PeerService{}).DeletedPeerIds([]string{sr.PeerId})
+	deleted, err := (&service.PeerService{}).DeletedPeerIdsInScope(ownerScope, []string{sr.PeerId})
 	if err != nil {
 		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peer")
 		return

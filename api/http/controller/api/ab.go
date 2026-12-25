@@ -487,6 +487,10 @@ func (a *Ab) CheckGuid(cu *model.User, guid string) (gid, uid, cid uint, err err
 	if service.OrganizationsFeatureEnabled() {
 		return a.checkGuidScoped(cu, guid)
 	}
+	return a.checkGuidLegacy(cu, guid)
+}
+
+func (a *Ab) checkGuidLegacy(cu *model.User, guid string) (gid, uid, cid uint, err error) {
 	gid, uid, cid = a.ParseGuid(guid)
 	err = nil
 	if gid == 0 || uid == 0 {
@@ -533,9 +537,12 @@ func (a *Ab) checkGuidScoped(cu *model.User, guid string) (gid, uid, cid uint, e
 		return
 	}
 	principal, resolveErr := service.ResolveScopedPrincipal(service.DB, cu.Id)
-	if resolveErr != nil || principal.Scope.Global {
+	if resolveErr != nil {
 		err = invalid
 		return
+	}
+	if principal.Scope.Global {
+		return a.checkGuidLegacy(principal.User, guid)
 	}
 	var owner *model.User
 	if cu.Id == uid {

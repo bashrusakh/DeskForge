@@ -208,17 +208,18 @@ func lockOrgAndActorForMutation(tx *gorm.DB, actorID, orgID uint) (*model.Organi
 	return nil, nil, ErrOrgContextDenied
 }
 
-// lockOrgUserTarget locks one member of orgID before any peer rows are read or
-// written. Shared lock order with AssignDevice, AssignDeviceCli and account
-// deletion: account row first, then peer rows, so verified assignment and
-// permanent deletion serialize without lock inversion.
+// lockOrgUserTarget locks one member of orgID by primary key before any peer
+// rows are read or written, then verifies the locked row still belongs to the
+// organization. Shared lock order with AssignDevice, AssignDeviceCli and
+// account deletion: primary-key account row first, then peer rows, so verified
+// assignment and permanent deletion serialize without lock inversion.
 func lockOrgUserTarget(tx *gorm.DB, orgID, id uint) (*model.User, error) {
 	var target model.User
-	err := orgMemberQuery(tx.Model(&model.User{}), orgID).
-		Clauses(clause.Locking{Strength: "UPDATE"}).
-		First(&target, id).Error
-	if err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&target, id).Error; err != nil {
 		return nil, err
+	}
+	if !orgMemberInOrg(&target, orgID) {
+		return nil, gorm.ErrRecordNotFound
 	}
 	return &target, nil
 }

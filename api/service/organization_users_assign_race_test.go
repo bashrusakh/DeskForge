@@ -162,7 +162,8 @@ func TestOrgUserAssignDeleteRaceAcrossEngines(t *testing.T) {
 }
 
 // TestOrgUserCliAssignDeleteRaceAcrossEngines proves the CLI transaction takes
-// the same token->user->peer lock order and serializes with permanent delete.
+// the token->user-primary-key->peer lock order and serializes with permanent
+// delete in both winner orders.
 func TestOrgUserCliAssignDeleteRaceAcrossEngines(t *testing.T) {
 	for _, spec := range orgUsersCrossEngines() {
 		spec := spec
@@ -175,6 +176,8 @@ func TestOrgUserCliAssignDeleteRaceAcrossEngines(t *testing.T) {
 			env.cfg.App.OrganizationsEnabled = true
 			env.svc.Now = func() time.Time { return time.Now().UTC() }
 
+			// CLI wins: the CLI holds the target account row lock while delete
+			// waits; delete then sees the verified assignment and refuses.
 			org := env.createOrg("CliRace Org "+spec.name, 0)
 			admin := env.createUser("cli-race-admin-"+spec.name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
 			target := env.createUser("cli-race-target-"+spec.name, model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
@@ -254,6 +257,103 @@ func TestOrgUserCliAssignDeleteRaceAcrossEngines(t *testing.T) {
 			if len(audits) != 1 || audits[0].OrganizationId != org.Id {
 				t.Fatalf("CLI audits = %+v, want one with organization %d", audits, org.Id)
 			}
+
+			// Delete wins: delete holds the target account row lock; the CLI
+			// must wait without a secondary-index deadlock and then answer as
+			// user-not-found without writing a dangling assignment.
+			t.Run("delete wins", func(t *testing.T) {
+				org := env.createOrg("CliDeleteRace Org "+spec.name, 0)
+				admin := env.createUser("cli-delete-race-admin-"+spec.name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+				target := env.createUser("cli-delete-race-target-"+spec.name, model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+				peer := managedPeer(0x74)
+				mustCreatePeer(t, db, peer)
+				lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{
+					peer.Id: {Guid: *peer.Guid, Id: peer.Id, Uuid: projectionHexUuid(0x74), Status: 1},
+				}}
+				AllService.PeerService.ClaimLookup = lookup
+				token := &model.DeviceApiToken{
+					Name: "cli-delete-race-token", TokenHash: strings.Repeat("9", 64),
+					Scopes: model.DeviceTokenScopeDevicesWrite, OrganizationId: org.Id,
+				}
+				if err := db.Create(token).Error; err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now().Unix()
+				if err := db.Create(&model.DeviceDeployment{
+					Id: peer.Id, UuidHex: projectionHexUuid(0x74), PkHex: strings.Repeat("0", 64),
+					TokenId: token.Id, OrganizationId: org.Id,
+					ExpiresAt: now + 3600, ConsumedAt: now,
+				}).Error; err != nil {
+					t.Fatal(err)
+				}
+
+				locked := make(chan struct{})
+				release := make(chan struct{})
+				var lockOnce, releaseOnce sync.Once
+				unlock := func() { releaseOnce.Do(func() { close(release) }) }
+				defer unlock()
+				prevDelete := deleteOrgUserAfterTargetLockTestHook
+				deleteOrgUserAfterTargetLockTestHook = func() {
+					lockOnce.Do(func() { close(locked) })
+					<-release
+				}
+				t.Cleanup(func() { deleteOrgUserAfterTargetLockTestHook = prevDelete })
+
+				deleteDone := make(chan error, 1)
+				go func() {
+					deleteDone <- DeleteOrgUserAudited(db, admin.Id, env.scope(org.Id), OrgUserDeleteInput{
+						Id: target.Id, Permanent: true,
+					})
+				}()
+				waitRaceClosed(t, locked, "delete target-user lock")
+
+				cliDone := make(chan string, 1)
+				go func() {
+					result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+						Id: peer.Id, Uuid: peer.Uuid, UserName: cliString(target.Username),
+					}, token.Id)
+					cliDone <- strings.Join(result.Lines, ",")
+				}()
+				select {
+				case got := <-cliDone:
+					t.Fatalf("CLI completed while delete held target lock: %s", got)
+				case <-time.After(200 * time.Millisecond):
+				}
+				unlock()
+				if err := waitRaceDone(t, deleteDone, "delete"); err != nil {
+					t.Fatalf("delete winner failed: %v", err)
+				}
+				var lines string
+				select {
+				case lines = <-cliDone:
+				case <-time.After(5 * time.Second):
+					t.Fatal("timed out waiting for CLI loser")
+				}
+				if lines != "user_name: user not found" {
+					t.Fatalf("CLI loser lines = %q, want user_name: user not found", lines)
+				}
+				var users int64
+				if err := db.Model(&model.User{}).Where("id = ?", target.Id).Count(&users).Error; err != nil || users != 0 {
+					t.Fatalf("deleted target users = %d, err = %v", users, err)
+				}
+				saved := loadPeer(t, db, peer.RowId)
+				if saved.UserId != 0 || saved.AssignmentState == model.PeerAssignmentStateVerified {
+					t.Fatalf("peer left a dangling assignment after delete: %+v", saved)
+				}
+				var audits []model.ServerAudit
+				if err := db.Where("action = ? AND organization_id = ?",
+					model.ServerAuditActionDeviceCli, org.Id).Find(&audits).Error; err != nil {
+					t.Fatal(err)
+				}
+				if len(audits) != 1 || audits[0].OrganizationId != org.Id ||
+					audits[0].Result != model.ServerAuditResultFailure ||
+					!strings.Contains(audits[0].Context, "cli_result=failed") ||
+					!strings.Contains(audits[0].Context, "cause=org_denied") ||
+					!strings.Contains(audits[0].Context, "token_id=") ||
+					strings.Contains(audits[0].Context, target.Username) {
+					t.Fatalf("CLI delete-wins audit = %+v", audits)
+				}
+			})
 		})
 	}
 }
