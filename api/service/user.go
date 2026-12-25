@@ -21,10 +21,28 @@ import (
 type UserService struct {
 }
 
+// InfoByIdChecked distinguishes an absent user from a database failure.
+func (us *UserService) InfoByIdChecked(id uint) (*model.User, error) {
+	if DB == nil {
+		return nil, errors.New("load user: database is nil")
+	}
+	var u model.User
+	err := DB.Where("id = ?", id).First(&u).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
 // InfoById id
 func (us *UserService) InfoById(id uint) *model.User {
-	u := &model.User{}
-	DB.Where("id = ?", id).First(u)
+	u, err := us.InfoByIdChecked(id)
+	if err != nil || u == nil {
+		return &model.User{}
+	}
 	return u
 }
 

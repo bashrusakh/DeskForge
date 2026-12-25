@@ -1,0 +1,565 @@
+package router
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/nicksnyder/go-i18n/v2/i18n"
+	"golang.org/x/text/language"
+	"gorm.io/gorm"
+
+	"rustdesk-server/api/global"
+	"rustdesk-server/api/http/controller/admin"
+	adminmy "rustdesk-server/api/http/controller/admin/my"
+	controllerapi "rustdesk-server/api/http/controller/api"
+	"rustdesk-server/api/http/middleware"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
+)
+
+func installStage4AvailabilityLocalizer(t *testing.T) {
+	t.Helper()
+	bundle := i18n.NewBundle(language.English)
+	if err := bundle.AddMessages(language.English,
+		&i18n.Message{ID: "NoAccess", Other: "No access"},
+		&i18n.Message{ID: "ParamsError", Other: "Params error"},
+		&i18n.Message{ID: "ItemNotFound", Other: "Item not found"},
+		&i18n.Message{ID: "ItemExists", Other: "Item exists"},
+		&i18n.Message{ID: "OperationFailed", Other: "Operation failed"},
+		&i18n.Message{ID: "CannotShareToSelf", Other: "Cannot share to self"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	global.Localizer = func(string) *i18n.Localizer { return i18n.NewLocalizer(bundle, "en") }
+}
+
+type stage4AvailabilityFixture struct {
+	orgA, orgB             *model.Organization
+	owner, reader, reader2 *model.User
+	foreign, admin         *model.User
+	ownerColl, foreignColl *model.AddressBookCollection
+	existingRule           *model.AddressBookCollectionRule
+	secondRule             *model.AddressBookCollectionRule
+	foreignOwnedRule       *model.AddressBookCollectionRule
+	tag, foreignTag        *model.Tag
+	book, foreignBook      *model.AddressBook
+	ownerToken, adminToken string
+}
+
+func seedStage4AvailabilityFixture(t *testing.T, h *orgHarness) *stage4AvailabilityFixture {
+	t.Helper()
+	orgA := h.createOrg("Availability Org A", 0)
+	orgB := h.createOrg("Availability Org B", 0)
+	defaultA, _ := h.orgGroups(orgA.Id)
+	defaultB, _ := h.orgGroups(orgB.Id)
+	owner := h.createUserInGroup("availability-owner", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+	reader := h.createUserInGroup("availability-reader", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+	reader2 := h.createUserInGroup("availability-reader2", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+	foreign := h.createUserInGroup("availability-foreign", model.RoleSelfService, orgB.Id, model.OrgRoleMember, defaultB.Id)
+	admin := h.createUserInGroup("availability-admin", model.RoleAdmin, 0, "", defaultA.Id)
+	ownerToken, adminToken := "availability-owner-token", "availability-admin-token"
+	h.grantToken(owner, ownerToken)
+	h.grantToken(admin, adminToken)
+
+	f := &stage4AvailabilityFixture{
+		orgA: orgA, orgB: orgB, owner: owner, reader: reader, reader2: reader2,
+		foreign: foreign, admin: admin,
+		ownerColl:   &model.AddressBookCollection{UserId: owner.Id, Name: "Owner Collection"},
+		foreignColl: &model.AddressBookCollection{UserId: foreign.Id, Name: "Foreign Collection"},
+		existingRule: &model.AddressBookCollectionRule{
+			UserId: owner.Id, CollectionId: 0, Rule: 1,
+			Type: model.ShareAddressBookRuleTypePersonal, ToId: reader.Id,
+		},
+		secondRule: &model.AddressBookCollectionRule{
+			UserId: owner.Id, CollectionId: 0, Rule: 1,
+			Type: model.ShareAddressBookRuleTypePersonal, ToId: reader2.Id,
+		},
+		foreignOwnedRule: &model.AddressBookCollectionRule{
+			UserId: reader.Id, CollectionId: 0, Rule: 1,
+			Type: model.ShareAddressBookRuleTypeGroup, ToId: defaultA.Id,
+		},
+		tag:        &model.Tag{UserId: owner.Id, Name: "existing-tag", Color: 1},
+		foreignTag: &model.Tag{UserId: reader.Id, Name: "foreign-tag", Color: 1},
+		book:       &model.AddressBook{Id: "availability-owned-peer", UserId: owner.Id},
+		foreignBook: &model.AddressBook{
+			Id: "availability-foreign-peer", UserId: reader.Id,
+		},
+		ownerToken: ownerToken, adminToken: adminToken,
+	}
+	for _, collection := range []*model.AddressBookCollection{f.ownerColl, f.foreignColl} {
+		if err := h.db.Create(collection).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ruleCollections := []*model.AddressBookCollectionRule{f.existingRule, f.secondRule, f.foreignOwnedRule}
+	for _, rule := range ruleCollections {
+		rule.CollectionId = f.ownerColl.Id
+	}
+	f.foreignOwnedRule.ToId = defaultA.Id
+	f.book.CollectionId = f.ownerColl.Id
+	f.foreignBook.CollectionId = f.ownerColl.Id
+	for _, row := range []any{
+		f.existingRule, f.secondRule, f.foreignOwnedRule, f.tag, f.foreignTag, f.book, f.foreignBook,
+	} {
+		if err := h.db.Create(row).Error; err != nil {
+			t.Fatalf("seed availability fixture %T: %v", row, err)
+		}
+	}
+	return f
+}
+
+type stage4AvailabilityDenial struct {
+	name, token, path, body, want string
+}
+
+func (f *stage4AvailabilityFixture) denialCases() []stage4AvailabilityDenial {
+	ruleBody := func(id uint, userID, collID uint, typ int, toID uint) string {
+		prefix := ""
+		if id != 0 {
+			prefix = fmt.Sprintf(`"id":%d,`, id)
+		}
+		return fmt.Sprintf(`{%s"user_id":%d,"collection_id":%d,"rule":1,"type":%d,"to_id":%d}`,
+			prefix, userID, collID, typ, toID)
+	}
+	abBody := func(rowID uint, id string, userID, collID uint) string {
+		prefix := ""
+		if rowID != 0 {
+			prefix = fmt.Sprintf(`"row_id":%d,`, rowID)
+		}
+		return fmt.Sprintf(`{%s"id":%q,"user_id":%d,"collection_id":%d}`, prefix, id, userID, collID)
+	}
+	return []stage4AvailabilityDenial{
+		{"my rule create foreign collection", f.ownerToken, "/api/admin/my/address_book_collection_rule/create",
+			ruleBody(0, f.owner.Id, f.foreignColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader.Id), "Params error"},
+		{"my rule create missing target", f.ownerToken, "/api/admin/my/address_book_collection_rule/create",
+			ruleBody(0, f.owner.Id, f.ownerColl.Id, model.ShareAddressBookRuleTypePersonal, 999999), "Item not found"},
+		{"my rule create duplicate", f.ownerToken, "/api/admin/my/address_book_collection_rule/create",
+			ruleBody(0, f.owner.Id, f.ownerColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader.Id), "Item exists"},
+		{"my rule create self", f.ownerToken, "/api/admin/my/address_book_collection_rule/create",
+			ruleBody(0, f.owner.Id, f.ownerColl.Id, model.ShareAddressBookRuleTypePersonal, f.owner.Id), "Cannot share to self"},
+		{"my rule create invalid type", f.ownerToken, "/api/admin/my/address_book_collection_rule/create",
+			ruleBody(0, f.owner.Id, f.ownerColl.Id, 3, f.reader.Id), "Type must be 2 or less"},
+		{"my rule update duplicate", f.ownerToken, "/api/admin/my/address_book_collection_rule/update",
+			ruleBody(f.secondRule.Id, f.owner.Id, f.ownerColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader.Id), "Item exists"},
+		{"my rule update foreign collection", f.ownerToken, "/api/admin/my/address_book_collection_rule/update",
+			ruleBody(f.secondRule.Id, f.owner.Id, f.foreignColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader2.Id), "Params error"},
+		{"my rule update missing", f.ownerToken, "/api/admin/my/address_book_collection_rule/update",
+			ruleBody(999999, f.owner.Id, f.ownerColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader2.Id), "Item not found"},
+		{"my rule delete missing", f.ownerToken, "/api/admin/my/address_book_collection_rule/delete",
+			`{"id":999999}`, "Item not found"},
+		{"my rule delete foreign owner", f.ownerToken, "/api/admin/my/address_book_collection_rule/delete",
+			fmt.Sprintf(`{"id":%d}`, f.foreignOwnedRule.Id), "No access"},
+		{"admin rule create foreign collection", f.adminToken, "/api/admin/address_book_collection_rule/create",
+			ruleBody(0, f.owner.Id, f.foreignColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader.Id), "Params error"},
+		{"admin rule create missing target", f.adminToken, "/api/admin/address_book_collection_rule/create",
+			ruleBody(0, f.owner.Id, f.ownerColl.Id, model.ShareAddressBookRuleTypePersonal, 999999), "Item not found"},
+		{"admin rule create duplicate", f.adminToken, "/api/admin/address_book_collection_rule/create",
+			ruleBody(0, f.owner.Id, f.ownerColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader.Id), "Item exists"},
+		{"admin rule create self", f.adminToken, "/api/admin/address_book_collection_rule/create",
+			ruleBody(0, f.owner.Id, f.ownerColl.Id, model.ShareAddressBookRuleTypePersonal, f.owner.Id), "Cannot share to self"},
+		{"admin rule update duplicate", f.adminToken, "/api/admin/address_book_collection_rule/update",
+			ruleBody(f.secondRule.Id, f.owner.Id, f.ownerColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader.Id), "Item exists"},
+		{"admin rule update foreign collection", f.adminToken, "/api/admin/address_book_collection_rule/update",
+			ruleBody(f.secondRule.Id, f.owner.Id, f.foreignColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader2.Id), "Params error"},
+		{"admin rule delete missing", f.adminToken, "/api/admin/address_book_collection_rule/delete",
+			`{"id":999999}`, "Item not found"},
+		{"my tag create foreign collection", f.ownerToken, "/api/admin/my/tag/create",
+			fmt.Sprintf(`{"name":"denied-tag","color":1,"collection_id":%d}`, f.foreignColl.Id), "Params error"},
+		{"my tag create missing collection", f.ownerToken, "/api/admin/my/tag/create",
+			`{"name":"denied-tag","color":1,"collection_id":999999}`, "Params error"},
+		{"my tag update missing", f.ownerToken, "/api/admin/my/tag/update",
+			fmt.Sprintf(`{"id":999999,"user_id":%d,"name":"denied-tag","color":1,"collection_id":%d}`, f.owner.Id, f.ownerColl.Id), "Item not found"},
+		{"my tag update foreign tag", f.ownerToken, "/api/admin/my/tag/update",
+			fmt.Sprintf(`{"id":%d,"user_id":%d,"name":"denied-tag","color":1}`, f.foreignTag.Id, f.owner.Id), "No access"},
+		{"my tag update foreign collection", f.ownerToken, "/api/admin/my/tag/update",
+			fmt.Sprintf(`{"id":%d,"user_id":%d,"name":"denied-tag","color":1,"collection_id":%d}`, f.tag.Id, f.owner.Id, f.foreignColl.Id), "Params error"},
+		{"my tag delete missing", f.ownerToken, "/api/admin/my/tag/delete", `{"id":999999}`, "Item not found"},
+		{"my tag delete foreign tag", f.ownerToken, "/api/admin/my/tag/delete",
+			fmt.Sprintf(`{"id":%d}`, f.foreignTag.Id), "No access"},
+		{"my address book create foreign collection", f.ownerToken, "/api/admin/my/address_book/create",
+			abBody(0, "denied-peer", f.owner.Id, f.foreignColl.Id), "Params error"},
+		{"my address book create duplicate", f.ownerToken, "/api/admin/my/address_book/create",
+			abBody(0, f.book.Id, f.owner.Id, f.ownerColl.Id), "Item exists"},
+		{"my address book update missing", f.ownerToken, "/api/admin/my/address_book/update",
+			abBody(999999, f.book.Id, f.owner.Id, f.ownerColl.Id), "Item not found"},
+		{"my address book update foreign row", f.ownerToken, "/api/admin/my/address_book/update",
+			abBody(f.foreignBook.RowId, f.foreignBook.Id, f.owner.Id, 0), "No access"},
+		{"my address book update foreign collection", f.ownerToken, "/api/admin/my/address_book/update",
+			abBody(f.book.RowId, f.book.Id, f.owner.Id, f.foreignColl.Id), "Params error"},
+		{"my address book delete missing", f.ownerToken, "/api/admin/my/address_book/delete",
+			`{"row_id":999999}`, "Item not found"},
+		{"admin address book create foreign collection", f.adminToken, "/api/admin/address_book/create",
+			abBody(0, "denied-peer", f.owner.Id, f.foreignColl.Id), "Params error"},
+		{"admin address book update missing", f.adminToken, "/api/admin/address_book/update",
+			abBody(999999, f.book.Id, f.owner.Id, f.ownerColl.Id), "Item not found"},
+		{"admin address book update foreign collection", f.adminToken, "/api/admin/address_book/update",
+			abBody(f.book.RowId, f.book.Id, f.owner.Id, f.foreignColl.Id), "Params error"},
+		{"admin address book delete missing", f.adminToken, "/api/admin/address_book/delete",
+			`{"row_id":999999}`, "Item not found"},
+	}
+}
+
+func TestStage4RuleTagAddressBookDenialClassifications(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	for _, enabled := range []bool{true, false} {
+		enabled := enabled
+		name := "flag_off"
+		if enabled {
+			name = "flag_on"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newOrgStage4Harness(t, enabled)
+			installStage4AvailabilityLocalizer(t)
+			f := seedStage4AvailabilityFixture(t, h)
+			for _, tc := range f.denialCases() {
+				tc := tc
+				t.Run(tc.name, func(t *testing.T) {
+					status, env, raw := h.request(tc.token, http.MethodPost, tc.path, tc.body, nil)
+					if status != http.StatusOK || env.Code != 101 || env.Message != tc.want {
+						t.Fatalf("status=%d code=%d message=%q want 101 %q raw=%s",
+							status, env.Code, env.Message, tc.want, raw)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestStage4RuleTagAddressBookDatabaseFailures(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	h := newOrgStage4Harness(t, true)
+	installStage4AvailabilityLocalizer(t)
+	f := seedStage4AvailabilityFixture(t, h)
+	ruleBody := func(id uint, collID uint, toID uint) string {
+		prefix := ""
+		if id != 0 {
+			prefix = fmt.Sprintf(`"id":%d,`, id)
+		}
+		return fmt.Sprintf(`{%s"user_id":%d,"collection_id":%d,"rule":1,"type":1,"to_id":%d}`,
+			prefix, f.owner.Id, collID, toID)
+	}
+	abBody := func(rowID uint, id string, collID uint) string {
+		prefix := ""
+		if rowID != 0 {
+			prefix = fmt.Sprintf(`"row_id":%d,`, rowID)
+		}
+		return fmt.Sprintf(`{%s"id":%q,"user_id":%d,"collection_id":%d}`,
+			prefix, id, f.owner.Id, collID)
+	}
+
+	failing := false
+	const callbackName = "test:stage4_availability_query_failure"
+	if err := h.db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if failing {
+			_ = tx.AddError(errors.New("injected query failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.db.Callback().Query().Remove(callbackName) })
+	failAfter := func(c *gin.Context) {
+		failing = true
+		c.Next()
+	}
+	engine := gin.New()
+	routes := []struct {
+		name, path, token, body string
+		handler                 gin.HandlerFunc
+	}{
+		{"my rule create", "/api/admin/my/address_book_collection_rule/create", f.ownerToken,
+			ruleBody(0, f.ownerColl.Id, f.reader.Id), (&adminmy.AddressBookCollectionRule{}).Create},
+		{"my rule update", "/api/admin/my/address_book_collection_rule/update", f.ownerToken,
+			ruleBody(f.secondRule.Id, f.ownerColl.Id, f.reader.Id), (&adminmy.AddressBookCollectionRule{}).Update},
+		{"my rule delete", "/api/admin/my/address_book_collection_rule/delete", f.ownerToken,
+			fmt.Sprintf(`{"id":%d}`, f.secondRule.Id), (&adminmy.AddressBookCollectionRule{}).Delete},
+		{"admin rule create", "/api/admin/address_book_collection_rule/create", f.adminToken,
+			ruleBody(0, f.ownerColl.Id, f.reader.Id), (&admin.AddressBookCollectionRule{}).Create},
+		{"admin rule update", "/api/admin/address_book_collection_rule/update", f.adminToken,
+			ruleBody(f.secondRule.Id, f.ownerColl.Id, f.reader.Id), (&admin.AddressBookCollectionRule{}).Update},
+		{"admin rule delete", "/api/admin/address_book_collection_rule/delete", f.adminToken,
+			fmt.Sprintf(`{"id":%d}`, f.secondRule.Id), (&admin.AddressBookCollectionRule{}).Delete},
+		{"my tag create", "/api/admin/my/tag/create", f.ownerToken,
+			fmt.Sprintf(`{"name":"failure-tag","color":1,"collection_id":%d}`, f.ownerColl.Id), (&adminmy.Tag{}).Create},
+		{"my tag update", "/api/admin/my/tag/update", f.ownerToken,
+			fmt.Sprintf(`{"id":%d,"user_id":%d,"name":"failure-tag","color":1,"collection_id":%d}`,
+				f.tag.Id, f.owner.Id, f.ownerColl.Id), (&adminmy.Tag{}).Update},
+		{"my tag delete", "/api/admin/my/tag/delete", f.ownerToken,
+			fmt.Sprintf(`{"id":%d}`, f.tag.Id), (&adminmy.Tag{}).Delete},
+		{"my address book create", "/api/admin/my/address_book/create", f.ownerToken,
+			abBody(0, "failure-peer", f.ownerColl.Id), (&adminmy.AddressBook{}).Create},
+		{"my address book update", "/api/admin/my/address_book/update", f.ownerToken,
+			abBody(f.book.RowId, f.book.Id, f.ownerColl.Id), (&adminmy.AddressBook{}).Update},
+		{"my address book delete", "/api/admin/my/address_book/delete", f.ownerToken,
+			fmt.Sprintf(`{"row_id":%d}`, f.book.RowId), (&adminmy.AddressBook{}).Delete},
+		{"admin address book create", "/api/admin/address_book/create", f.adminToken,
+			abBody(0, "admin-failure-peer", f.ownerColl.Id), (&admin.AddressBook{}).Create},
+		{"admin address book update", "/api/admin/address_book/update", f.adminToken,
+			abBody(f.book.RowId, f.book.Id, f.ownerColl.Id), (&admin.AddressBook{}).Update},
+		{"admin address book batchCreate", "/api/admin/address_book/batchCreate", f.adminToken,
+			fmt.Sprintf(`{"id":"batch-failure-peer","user_ids":[%d],"collection_id":%d}`,
+				f.owner.Id, f.ownerColl.Id), (&admin.AddressBook{}).BatchCreate},
+		{"my address book batchCreateFromPeers", "/api/admin/my/address_book/batchCreateFromPeers", f.ownerToken,
+			fmt.Sprintf(`{"peer_ids":[%d],"collection_id":%d}`, f.book.RowId, f.ownerColl.Id), (&adminmy.AddressBook{}).BatchCreateFromPeers},
+	}
+	for _, route := range routes {
+		engine.POST(route.path, middleware.BackendUserAuth(), middleware.OrgShadow(), middleware.OrgScopeAdmin(), failAfter, route.handler)
+	}
+	countRows := func(dest any) int64 {
+		t.Helper()
+		failing = false
+		var count int64
+		if err := h.db.Model(dest).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	before := []int64{
+		countRows(&model.AddressBookCollectionRule{}),
+		countRows(&model.Tag{}),
+		countRows(&model.AddressBook{}),
+	}
+	for _, route := range routes {
+		route := route
+		t.Run(route.name, func(t *testing.T) {
+			failing = false
+			req := httptest.NewRequest(http.MethodPost, route.path, strings.NewReader(route.body))
+			req.RemoteAddr = "203.0.113.88:4567"
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("api-token", route.token)
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+			failing = false
+			var payload struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("decode availability %q: %v", rec.Body.String(), err)
+			}
+			if rec.Code != http.StatusServiceUnavailable || payload.Code != http.StatusServiceUnavailable ||
+				payload.Message != "AuthDatabaseUnavailable" ||
+				strings.Contains(rec.Body.String(), "injected") {
+				t.Fatalf("database failure = status %d body %s, want bounded 503 availability",
+					rec.Code, rec.Body.String())
+			}
+		})
+	}
+	after := []int64{
+		countRows(&model.AddressBookCollectionRule{}),
+		countRows(&model.Tag{}),
+		countRows(&model.AddressBook{}),
+	}
+	for i := range before {
+		if after[i] != before[i] {
+			t.Fatalf("failed request %d mutated rows: before=%d after=%d", i, before[i], after[i])
+		}
+	}
+}
+
+func TestStage4DirectoryGroupLookupFailureAndWidening(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	t.Run("flag on", func(t *testing.T) {
+		h := newOrgStage4Harness(t, true)
+		orgA := h.createOrg("Directory Org A", 0)
+		orgB := h.createOrg("Directory Org B", 0)
+		defaultA, shareA := h.orgGroups(orgA.Id)
+		defaultB, _ := h.orgGroups(orgB.Id)
+		member := h.createUserInGroup("dir-member", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+		other := h.createUserInGroup("dir-other", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+		share1 := h.createUserInGroup("dir-share1", model.RoleSelfService, orgA.Id, model.OrgRoleMember, shareA.Id)
+		share2 := h.createUserInGroup("dir-share2", model.RoleSelfService, orgA.Id, model.OrgRoleMember, shareA.Id)
+		orgAdmin := h.createUserInGroup("dir-org-admin", model.RoleSelfService, orgA.Id, model.OrgRoleAdmin, defaultA.Id)
+		globalAdmin := h.createUserInGroup("dir-global-admin", model.RoleAdmin, 0, "", defaultA.Id)
+		foreign := h.createUserInGroup("dir-foreign", model.RoleSelfService, orgB.Id, model.OrgRoleMember, defaultB.Id)
+		tokens := map[*model.User]string{}
+		for _, u := range []*model.User{member, other, share1, share2, orgAdmin, globalAdmin, foreign} {
+			tokens[u] = h.nativeToken(u)
+		}
+		dgA := h.addDeviceGroup(orgA.Id, "Dir A Devices")
+		h.addScopedPeer("dir-member-peer", member.Id, dgA.Id, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, false)
+		h.addScopedPeer("dir-other-peer", other.Id, dgA.Id, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, false)
+		h.addScopedPeer("dir-share1-peer", share1.Id, dgA.Id, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, false)
+		h.addScopedPeer("dir-share2-peer", share2.Id, dgA.Id, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, false)
+		h.addScopedPeer("dir-foreign-peer", foreign.Id, dgA.Id, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, false)
+
+		usersFor := func(u *model.User) map[string]bool {
+			t.Helper()
+			_, body, _ := h.callNative(tokens[u], http.MethodGet, "/api/users?page=1&pageSize=50", "", nil)
+			return nativeDataNames(t, body)
+		}
+		peersFor := func(u *model.User) map[string]string {
+			t.Helper()
+			_, body, _ := h.callNative(tokens[u], http.MethodGet, "/api/peers?page=1&pageSize=50", "", nil)
+			ids, _ := nativePeerIDs(t, body)
+			return ids
+		}
+		if names := usersFor(member); len(names) != 1 || !names[member.Username] {
+			t.Fatalf("member users = %v, want self only", names)
+		}
+		if ids := peersFor(member); len(ids) != 1 || !containsID(ids, "dir-member-peer") {
+			t.Fatalf("member peers = %v, want own peer only", ids)
+		}
+		for _, shareUser := range []*model.User{share1, share2} {
+			names := usersFor(shareUser)
+			if len(names) != 2 || !names[share1.Username] || !names[share2.Username] {
+				t.Fatalf("share users = %v, want share group only", names)
+			}
+			ids := peersFor(shareUser)
+			if len(ids) != 2 || !containsID(ids, "dir-share1-peer") || !containsID(ids, "dir-share2-peer") {
+				t.Fatalf("share peers = %v, want share group peers only", ids)
+			}
+		}
+		orgAdminNames := usersFor(orgAdmin)
+		for _, want := range []string{member.Username, other.Username, orgAdmin.Username} {
+			if !orgAdminNames[want] {
+				t.Fatalf("org admin users = %v, missing %s", orgAdminNames, want)
+			}
+		}
+		for _, forbidden := range []string{share1.Username, share2.Username, foreign.Username, globalAdmin.Username} {
+			if orgAdminNames[forbidden] {
+				t.Fatalf("org admin users = %v, leaked %s", orgAdminNames, forbidden)
+			}
+		}
+		orgAdminPeers := peersFor(orgAdmin)
+		for _, want := range []string{"dir-member-peer", "dir-other-peer"} {
+			if !containsID(orgAdminPeers, want) {
+				t.Fatalf("org admin peers = %v, missing %s", orgAdminPeers, want)
+			}
+		}
+		for _, forbidden := range []string{"dir-share1-peer", "dir-share2-peer", "dir-foreign-peer"} {
+			if containsID(orgAdminPeers, forbidden) {
+				t.Fatalf("org admin peers = %v, leaked %s", orgAdminPeers, forbidden)
+			}
+		}
+		globalAdminNames := usersFor(globalAdmin)
+		for _, want := range []string{member.Username, other.Username, orgAdmin.Username, globalAdmin.Username} {
+			if !globalAdminNames[want] {
+				t.Fatalf("global admin users = %v, missing %s", globalAdminNames, want)
+			}
+		}
+		if globalAdminNames[foreign.Username] || globalAdminNames[share1.Username] {
+			t.Fatalf("global admin users = %v, leaked foreign/other-group account", globalAdminNames)
+		}
+		globalAdminPeers := peersFor(globalAdmin)
+		for _, want := range []string{"dir-member-peer", "dir-other-peer"} {
+			if !containsID(globalAdminPeers, want) {
+				t.Fatalf("global admin peers = %v, missing %s", globalAdminPeers, want)
+			}
+		}
+		if containsID(globalAdminPeers, "dir-share1-peer") || containsID(globalAdminPeers, "dir-foreign-peer") {
+			t.Fatalf("global admin peers = %v, leaked other-group/foreign peer", globalAdminPeers)
+		}
+		if names := usersFor(foreign); !names[foreign.Username] || names[member.Username] {
+			t.Fatalf("foreign users = %v, want self only", names)
+		}
+
+		failingTable := ""
+		const callbackName = "test:dir_group_lookup_failure"
+		if err := h.db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+			if failingTable == "" {
+				return
+			}
+			table := tx.Statement.Table
+			if tx.Statement.Schema != nil {
+				table = tx.Statement.Schema.Table
+			}
+			if table == failingTable {
+				_ = tx.AddError(errors.New("injected directory query failure"))
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = h.db.Callback().Query().Remove(callbackName) })
+		failAfter := func(c *gin.Context) {
+			failingTable = "groups"
+			c.Next()
+		}
+		engine := gin.New()
+		engine.GET("/api/users",
+			middleware.RustAuth(), middleware.OrgShadow(), middleware.OrgScopeNative(), failAfter,
+			(&controllerapi.Group{}).Users)
+		engine.GET("/api/peers",
+			middleware.RustAuth(), middleware.OrgShadow(), middleware.OrgScopeNative(), failAfter,
+			(&controllerapi.Group{}).Peers)
+		for _, tc := range []struct {
+			name, path string
+			user       *model.User
+		}{
+			{"users member", "/api/users?page=1&pageSize=10", member},
+			{"users share", "/api/users?page=1&pageSize=10", share1},
+			{"users global admin", "/api/users?page=1&pageSize=10", globalAdmin},
+			{"peers member", "/api/peers?page=1&pageSize=10", member},
+			{"peers share", "/api/peers?page=1&pageSize=10", share1},
+			{"peers org admin", "/api/peers?page=1&pageSize=10", orgAdmin},
+			{"peers global admin", "/api/peers?page=1&pageSize=10", globalAdmin},
+		} {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				failingTable = ""
+				req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+				req.RemoteAddr = "203.0.113.89:4567"
+				req.Header.Set("Authorization", "Bearer "+tokens[tc.user])
+				rec := httptest.NewRecorder()
+				engine.ServeHTTP(rec, req)
+				failingTable = ""
+				if rec.Code != http.StatusServiceUnavailable ||
+					rec.Body.String() != `{"error":"AuthDatabaseUnavailable"}` {
+					t.Fatalf("group failure = status %d body %s, want 503 AuthDatabaseUnavailable",
+						rec.Code, rec.Body.String())
+				}
+			})
+		}
+
+		// A direct controller resolution failure (no stored middleware principal)
+		// also maps to availability instead of the native 401 denial.
+		failAfterUsers := func(c *gin.Context) {
+			failingTable = "users"
+			c.Next()
+		}
+		direct := gin.New()
+		direct.GET("/api/users", middleware.RustAuth(), failAfterUsers, (&controllerapi.Group{}).Users)
+		failingTable = ""
+		req := httptest.NewRequest(http.MethodGet, "/api/users?page=1&pageSize=10", nil)
+		req.RemoteAddr = "203.0.113.90:4567"
+		req.Header.Set("Authorization", "Bearer "+tokens[member])
+		rec := httptest.NewRecorder()
+		direct.ServeHTTP(rec, req)
+		failingTable = ""
+		if rec.Code != http.StatusServiceUnavailable ||
+			rec.Body.String() != `{"error":"AuthDatabaseUnavailable"}` {
+			t.Fatalf("native principal resolution failure = status %d body %s, want 503 availability",
+				rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("flag off legacy directories unchanged", func(t *testing.T) {
+		h := newOrgStage4Harness(t, false)
+		defaultGroup := &model.Group{Name: "legacy-default", Type: model.GroupTypeDefault}
+		shareGroup := &model.Group{Name: "legacy-share", Type: model.GroupTypeShare}
+		for _, group := range []*model.Group{defaultGroup, shareGroup} {
+			if err := h.db.Create(group).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		member := h.createUserInGroup("legacy-dir-member", model.RoleSelfService, 0, "", defaultGroup.Id)
+		other := h.createUserInGroup("legacy-dir-other", model.RoleSelfService, 0, "", defaultGroup.Id)
+		share1 := h.createUserInGroup("legacy-dir-share1", model.RoleSelfService, 0, "", shareGroup.Id)
+		share2 := h.createUserInGroup("legacy-dir-share2", model.RoleSelfService, 0, "", shareGroup.Id)
+		memberToken, shareToken := h.nativeToken(member), h.nativeToken(share1)
+		_, body, _ := h.callNative(memberToken, http.MethodGet, "/api/users?page=1&pageSize=10", "", nil)
+		if names := nativeDataNames(t, body); len(names) != 1 || !names[member.Username] {
+			t.Fatalf("flag off member users = %v, want self only", names)
+		}
+		_, body, _ = h.callNative(shareToken, http.MethodGet, "/api/users?page=1&pageSize=10", "", nil)
+		if names := nativeDataNames(t, body); len(names) != 2 || !names[share1.Username] || !names[share2.Username] {
+			t.Fatalf("flag off share users = %v, want share group only", names)
+		}
+		_ = other
+	})
+}

@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 
 	"gorm.io/gorm"
@@ -11,10 +12,28 @@ import (
 type GroupService struct {
 }
 
+// InfoByIdChecked distinguishes an absent group from a database failure.
+func (us *GroupService) InfoByIdChecked(id uint) (*model.Group, error) {
+	if DB == nil {
+		return nil, errors.New("load group: database is nil")
+	}
+	var u model.Group
+	err := DB.Where("id = ?", id).First(&u).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
 // InfoById id
 func (us *GroupService) InfoById(id uint) *model.Group {
-	u := &model.Group{}
-	DB.Where("id = ?", id).First(u)
+	u, err := us.InfoByIdChecked(id)
+	if err != nil || u == nil {
+		return &model.Group{}
+	}
 	return u
 }
 
@@ -70,18 +89,36 @@ func (us *GroupService) ListCheckedInScope(scope Scope, page, pageSize uint, whe
 	return res, nil
 }
 
-// InfoByIdInScope loads one group inside scope, returning a zero group for a
-// foreign or missing row.
-func (us *GroupService) InfoByIdInScope(scope Scope, id uint) *model.Group {
-	group := &model.Group{}
+// InfoByIdInScopeChecked loads one group inside scope. A foreign or missing row
+// returns (nil, nil); scope and database failures are returned as errors.
+func (us *GroupService) InfoByIdInScopeChecked(scope Scope, id uint) (*model.Group, error) {
+	if DB == nil {
+		return nil, fmt.Errorf("%w: database is nil", ErrScopeInvalid)
+	}
 	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
-		return group
+		return nil, err
 	}
 	tx, err := ScopeQuery(scopeSubqueryDB(DB).Model(&model.Group{}), scope)
 	if err != nil {
-		return group
+		return nil, err
 	}
-	if err := tx.First(group, id).Error; err != nil {
+	var group model.Group
+	err = tx.First(&group, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &group, nil
+}
+
+// InfoByIdInScope loads one group inside scope, returning a zero group for a
+// foreign or missing row. Callers that must distinguish database failures use
+// InfoByIdInScopeChecked.
+func (us *GroupService) InfoByIdInScope(scope Scope, id uint) *model.Group {
+	group, err := us.InfoByIdInScopeChecked(scope, id)
+	if err != nil || group == nil {
 		return &model.Group{}
 	}
 	return group

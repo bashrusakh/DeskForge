@@ -18,7 +18,11 @@ func nativeScopedPrincipal(c *gin.Context) (*service.ScopedPrincipal, bool) {
 	cur := service.AllService.UserService.CurUser(c)
 	principal, err := service.RequestScopedPrincipal(c, cur)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		if service.IsOrgScopeDenial(err) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		} else {
+			abAuthUnavailable(c)
+		}
 		return nil, false
 	}
 	return principal, true
@@ -33,14 +37,26 @@ func directoryAdmin(principal *service.ScopedPrincipal) bool {
 		principal.User.OrgRole == model.OrgRoleAdmin
 }
 
-func callerGroupInScope(principal *service.ScopedPrincipal) *model.Group {
+func callerGroupInScope(principal *service.ScopedPrincipal) (*model.Group, error) {
 	if principal.User.GroupId == 0 {
-		return &model.Group{}
+		return &model.Group{}, nil
 	}
+	var (
+		group *model.Group
+		err   error
+	)
 	if principal.Scope.Global {
-		return service.AllService.GroupService.InfoById(principal.User.GroupId)
+		group, err = service.AllService.GroupService.InfoByIdChecked(principal.User.GroupId)
+	} else {
+		group, err = service.AllService.GroupService.InfoByIdInScopeChecked(principal.Scope, principal.User.GroupId)
 	}
-	return service.AllService.GroupService.InfoByIdInScope(principal.Scope, principal.User.GroupId)
+	if err != nil {
+		return nil, err
+	}
+	if group == nil {
+		return &model.Group{}, nil
+	}
+	return group, nil
 }
 
 func directoryWidens(principal *service.ScopedPrincipal, group *model.Group) bool {
@@ -106,7 +122,11 @@ func (g *Group) usersScoped(c *gin.Context, q *apiReq.UserListQuery) {
 		return
 	}
 	u := principal.User
-	gr := callerGroupInScope(principal)
+	gr, err := callerGroupInScope(principal)
+	if err != nil {
+		abAuthUnavailable(c)
+		return
+	}
 	userList := &model.UserList{}
 	if !directoryWidens(principal, gr) {
 		userList.Users = append(userList.Users, u)
@@ -219,7 +239,11 @@ func (g *Group) peersScoped(c *gin.Context, q *apiReq.PeerListQuery) {
 		return
 	}
 	u := principal.User
-	gr := callerGroupInScope(principal)
+	gr, err := callerGroupInScope(principal)
+	if err != nil {
+		abAuthUnavailable(c)
+		return
+	}
 	users := make([]*model.User, 0, 1)
 	if !directoryWidens(principal, gr) {
 		users = append(users, u)

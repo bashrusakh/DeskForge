@@ -136,6 +136,159 @@ func stage4PauseOrganizationStatusUpdate(t *testing.T, db *gorm.DB) (<-chan stru
 	return entered, func() { releaseOnce.Do(func() { close(releaseCh) }) }
 }
 
+type stage4BlockingPeerClaimLookup struct {
+	lookup *fakePeerClaimLookup
+	before func()
+}
+
+func (l *stage4BlockingPeerClaimLookup) GetRegistrationById(id string) (*PeerRegistration, error) {
+	if l.before != nil {
+		l.before()
+	}
+	return l.lookup.GetRegistrationById(id)
+}
+
+func stage4PauseCliTokenLock(t *testing.T, db *gorm.DB) (<-chan struct{}, func()) {
+	t.Helper()
+	entered := make(chan struct{})
+	releaseCh := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	const callbackName = "test:stage4_pause_cli_token_lock"
+	err := db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if tx.Statement.Schema == nil || tx.Statement.Schema.Table != "device_api_tokens" {
+			return
+		}
+		if _, ok := tx.Statement.Dest.(*model.DeviceApiToken); !ok {
+			return
+		}
+		if len(tx.Statement.Selects) == 0 {
+			return
+		}
+		_, ordered := tx.Statement.Clauses["ORDER BY"]
+		_, locked := tx.Statement.Clauses["FOR"]
+		if !ordered && !locked {
+			return
+		}
+		enteredOnce.Do(func() {
+			close(entered)
+			<-releaseCh
+		})
+	})
+	if err != nil {
+		t.Fatalf("register CLI token lock pause: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(callbackName) })
+	return entered, func() { releaseOnce.Do(func() { close(releaseCh) }) }
+}
+
+type stage4CliRaceFixture struct {
+	org    *model.Organization
+	admin  *model.User
+	target *model.User
+	token  *model.DeviceApiToken
+	peer   *model.Peer
+	lookup *fakePeerClaimLookup
+}
+
+func newStage4CliRaceFixture(t *testing.T, db *gorm.DB, env *orgUsersServiceEnv, label string, seed byte) *stage4CliRaceFixture {
+	t.Helper()
+	org := env.createOrg("Stage4 CLI "+label+" org", 0)
+	admin := env.createUser("stage4-cli-"+label+"-admin", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+	target := env.createUser("stage4-cli-"+label+"-target", model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+	guid := stage4PortabilityGuid(300 + int(seed))
+	peer := stage4PortabilityPeer(t, db, "stage4-cli-"+label+"-peer", guid, func(p *model.Peer) {
+		p.Uuid = projectionBase64Uuid(seed)
+		p.UserId = target.Id
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
+	lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{
+		peer.Id: {Guid: guid, Id: peer.Id, Uuid: projectionHexUuid(seed), Status: 1},
+	}}
+	AllService.PeerService.ClaimLookup = lookup
+	token, _, err := AllService.DeviceTokenService.CreateForScope(
+		env.scope(org.Id), "stage4-cli-"+label+"-token",
+		[]string{model.DeviceTokenScopeDevicesWrite}, 0, admin)
+	if err != nil {
+		t.Fatalf("create CLI race token: %v", err)
+	}
+	now := time.Now().Unix()
+	if err := db.Create(&model.DeviceDeployment{
+		Id: "stage4-cli-" + label + "-deploy", UuidHex: deployUuidHex(seed), PkHex: deployPkHex(seed),
+		TokenId: token.Id, OrganizationId: org.Id, ExpiresAt: now + 3600,
+	}).Error; err != nil {
+		t.Fatalf("seed CLI race deployment: %v", err)
+	}
+	if err := db.Create(&model.UserToken{
+		UserId: target.Id, Token: "stage4-cli-" + label + "-session", ExpiredAt: now + 3600,
+	}).Error; err != nil {
+		t.Fatalf("seed CLI race user session: %v", err)
+	}
+	return &stage4CliRaceFixture{org: org, admin: admin, target: target, token: token, peer: peer, lookup: lookup}
+}
+
+func (f *stage4CliRaceFixture) assignment(alias string) DeviceCliAssignment {
+	return DeviceCliAssignment{
+		Id: f.peer.Id, Uuid: f.peer.Uuid,
+		UserName:   cliString(f.target.Username),
+		DeviceName: cliString(alias),
+	}
+}
+
+func stage4AssertCliSuccessAudit(t *testing.T, db *gorm.DB, f *stage4CliRaceFixture) {
+	t.Helper()
+	var audits []model.ServerAudit
+	if err := db.Where("action = ?", model.ServerAuditActionDeviceCli).Find(&audits).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(audits) != 1 || audits[0].Result != model.ServerAuditResultSuccess ||
+		audits[0].OrganizationId != f.org.Id ||
+		!strings.Contains(audits[0].Context, "cli_result=applied") ||
+		!strings.Contains(audits[0].Context, fmt.Sprintf("token_id=%d", f.token.Id)) {
+		t.Fatalf("CLI success audits = %+v, want one applied org %d audit", audits, f.org.Id)
+	}
+}
+
+func stage4AssertCliOrgDenied(t *testing.T, db *gorm.DB, f *stage4CliRaceFixture, result DeviceCliResult) {
+	t.Helper()
+	assertDeviceCliLines(t, result, []string{"device: assignment failed", "user_name: aborted", "device_name: aborted"})
+	saved := loadPeer(t, db, f.peer.RowId)
+	if saved.UserId != f.target.Id || saved.AssignmentState != model.PeerAssignmentStateVerified || saved.Alias != "" {
+		t.Fatalf("rejected CLI changed peer: %+v", saved)
+	}
+	var audits []model.ServerAudit
+	if err := db.Where("action = ?", model.ServerAuditActionDeviceCli).Find(&audits).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(audits) != 1 || audits[0].Result != model.ServerAuditResultFailure ||
+		audits[0].OrganizationId != f.org.Id || audits[0].ObjectGuid != nil ||
+		!strings.Contains(audits[0].Context, "cause=org_denied") ||
+		!strings.Contains(audits[0].Context, fmt.Sprintf("token_id=%d", f.token.Id)) {
+		t.Fatalf("CLI org-denied audits = %+v, want one bounded failure audit", audits)
+	}
+}
+
+func stage4AssertCleanupApplied(t *testing.T, db *gorm.DB, f *stage4CliRaceFixture, wantOrgDisabled bool) {
+	t.Helper()
+	var storedToken model.DeviceApiToken
+	if err := db.First(&storedToken, f.token.Id).Error; err != nil || storedToken.RevokedAt == 0 {
+		t.Fatalf("token after cleanup = %+v err=%v, want revoked", storedToken, err)
+	}
+	var deployments int64
+	if err := db.Model(&model.DeviceDeployment{}).Where("token_id = ?", f.token.Id).Count(&deployments).Error; err != nil || deployments != 0 {
+		t.Fatalf("deployments after cleanup = %d err=%v, want 0", deployments, err)
+	}
+	if wantOrgDisabled {
+		var storedOrg model.Organization
+		if err := db.First(&storedOrg, f.org.Id).Error; err != nil || storedOrg.Status != model.OrganizationStatusDisabled {
+			t.Fatalf("organization after cleanup = %+v err=%v, want disabled", storedOrg, err)
+		}
+		var sessions int64
+		if err := db.Model(&model.UserToken{}).Where("user_id = ?", f.target.Id).Count(&sessions).Error; err != nil || sessions != 0 {
+			t.Fatalf("member sessions after disable = %d err=%v, want 0", sessions, err)
+		}
+	}
+}
+
 func stage4PortabilityEnv(t *testing.T, db *gorm.DB) *orgUsersServiceEnv {
 	t.Helper()
 	env := newOrgUsersServiceEnv(t, db)
@@ -1676,6 +1829,144 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 						t.Fatalf("%s: no-match changed peer: %+v", tc.name, saved)
 					}
 				}
+			})
+
+			t.Run("cli_token_revoke_race", func(t *testing.T) {
+				t.Run("cli_commits_before_revoke", func(t *testing.T) {
+					reset(t)
+					env := stage4PortabilityEnv(t, db)
+					f := newStage4CliRaceFixture(t, db, env, "revoke-cli-first", 0x95)
+					entered, release := stage4PauseCliTokenLock(t, db)
+					defer release()
+					cliDone := make(chan DeviceCliResult, 1)
+					go func() {
+						cliDone <- AllService.PeerService.AssignDeviceCli(
+							f.assignment("stage4-cli-revoke-first-renamed"), f.token.Id)
+					}()
+					waitRaceClosed(t, entered, "CLI token lock pause")
+					revokeDone := make(chan error, 1)
+					go func() { revokeDone <- AllService.DeviceTokenService.Revoke(f.token.Id, f.admin) }()
+					stage4AssertBlocked(t, revokeDone, "token revoke")
+					release()
+					result := stage4WaitValue(t, cliDone, "CLI assignment")
+					assertDeviceCliLines(t, result, []string{"user_name: unchanged", "device_name: applied"})
+					if err := stage4WaitValue(t, revokeDone, "token revoke"); err != nil {
+						t.Fatalf("token revoke after CLI commit: %v", err)
+					}
+					saved := loadPeer(t, db, f.peer.RowId)
+					if saved.Alias != "stage4-cli-revoke-first-renamed" || saved.UserId != f.target.Id {
+						t.Fatalf("peer after CLI/revoke race = %+v", saved)
+					}
+					stage4AssertCleanupApplied(t, db, f, false)
+					stage4AssertCliSuccessAudit(t, db, f)
+				})
+
+				t.Run("revoke_commits_before_cli_token_check", func(t *testing.T) {
+					reset(t)
+					env := stage4PortabilityEnv(t, db)
+					f := newStage4CliRaceFixture(t, db, env, "revoke-cleanup-first", 0x96)
+					entered := make(chan struct{})
+					releaseCh := make(chan struct{})
+					var enteredOnce, releaseOnce sync.Once
+					release := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+					defer release()
+					AllService.PeerService.ClaimLookup = &stage4BlockingPeerClaimLookup{
+						lookup: f.lookup,
+						before: func() {
+							enteredOnce.Do(func() {
+								close(entered)
+								<-releaseCh
+							})
+						},
+					}
+					cliDone := make(chan DeviceCliResult, 1)
+					go func() {
+						cliDone <- AllService.PeerService.AssignDeviceCli(
+							f.assignment("stage4-cli-revoke-cleanup-renamed"), f.token.Id)
+					}()
+					waitRaceClosed(t, entered, "CLI claim lookup pause")
+					revokeDone := make(chan error, 1)
+					go func() { revokeDone <- AllService.DeviceTokenService.Revoke(f.token.Id, f.admin) }()
+					if err := stage4WaitValue(t, revokeDone, "token revoke while CLI paused"); err != nil {
+						t.Fatalf("token revoke while CLI paused: %v", err)
+					}
+					release()
+					result := stage4WaitValue(t, cliDone, "CLI assignment")
+					stage4AssertCliOrgDenied(t, db, f, result)
+					stage4AssertCleanupApplied(t, db, f, false)
+				})
+			})
+
+			t.Run("cli_organization_disable_race", func(t *testing.T) {
+				t.Run("cli_commits_before_disable", func(t *testing.T) {
+					reset(t)
+					env := stage4PortabilityEnv(t, db)
+					f := newStage4CliRaceFixture(t, db, env, "disable-cli-first", 0x97)
+					entered, release := stage4PauseCliTokenLock(t, db)
+					defer release()
+					cliDone := make(chan DeviceCliResult, 1)
+					go func() {
+						cliDone <- AllService.PeerService.AssignDeviceCli(
+							f.assignment("stage4-cli-disable-first-renamed"), f.token.Id)
+					}()
+					waitRaceClosed(t, entered, "CLI token lock pause")
+					disableDone := make(chan error, 1)
+					go func() {
+						_, _, err := DisableOrganizationAudited(db, f.admin, f.org.Id)
+						disableDone <- err
+					}()
+					stage4AssertBlocked(t, disableDone, "organization disable")
+					release()
+					result := stage4WaitValue(t, cliDone, "CLI assignment")
+					assertDeviceCliLines(t, result, []string{"user_name: unchanged", "device_name: applied"})
+					if err := stage4WaitValue(t, disableDone, "organization disable"); err != nil {
+						t.Fatalf("organization disable after CLI commit: %v", err)
+					}
+					saved := loadPeer(t, db, f.peer.RowId)
+					if saved.Alias != "stage4-cli-disable-first-renamed" || saved.UserId != f.target.Id {
+						t.Fatalf("peer after CLI/disable race = %+v", saved)
+					}
+					stage4AssertCleanupApplied(t, db, f, true)
+					stage4AssertCliSuccessAudit(t, db, f)
+				})
+
+				t.Run("disable_commits_before_cli_token_check", func(t *testing.T) {
+					reset(t)
+					env := stage4PortabilityEnv(t, db)
+					f := newStage4CliRaceFixture(t, db, env, "disable-cleanup-first", 0x98)
+					entered := make(chan struct{})
+					releaseCh := make(chan struct{})
+					var enteredOnce, releaseOnce sync.Once
+					release := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+					defer release()
+					AllService.PeerService.ClaimLookup = &stage4BlockingPeerClaimLookup{
+						lookup: f.lookup,
+						before: func() {
+							enteredOnce.Do(func() {
+								close(entered)
+								<-releaseCh
+							})
+						},
+					}
+					cliDone := make(chan DeviceCliResult, 1)
+					go func() {
+						cliDone <- AllService.PeerService.AssignDeviceCli(
+							f.assignment("stage4-cli-disable-cleanup-renamed"), f.token.Id)
+					}()
+					waitRaceClosed(t, entered, "CLI claim lookup pause")
+					disableDone := make(chan error, 1)
+					go func() {
+						_, _, err := DisableOrganizationAudited(db, f.admin, f.org.Id)
+						disableDone <- err
+					}()
+					if err := stage4WaitValue(t, disableDone, "organization disable while CLI paused"); err != nil {
+						t.Fatalf("organization disable while CLI paused: %v", err)
+					}
+					release()
+					result := stage4WaitValue(t, cliDone, "CLI assignment")
+					stage4AssertCliOrgDenied(t, db, f, result)
+					stage4AssertCleanupApplied(t, db, f, true)
+				})
 			})
 		})
 	}

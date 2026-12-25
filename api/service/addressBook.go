@@ -31,6 +31,9 @@ func (s *AddressBookService) InfoByUserIdAndIdAndCid(userid uint, id string, cid
 // InfoByUserIdAndIdAndCidChecked distinguishes an absent entry from a
 // database failure.
 func (s *AddressBookService) InfoByUserIdAndIdAndCidChecked(userid uint, id string, cid uint) (*model.AddressBook, error) {
+	if DB == nil {
+		return nil, errors.New("load address book entry: database is nil")
+	}
 	var p model.AddressBook
 	err := DB.Where("user_id = ? and id = ? and collection_id = ?", userid, id, cid).First(&p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -41,9 +44,28 @@ func (s *AddressBookService) InfoByUserIdAndIdAndCidChecked(userid uint, id stri
 	}
 	return &p, nil
 }
+
+// InfoByRowIdChecked distinguishes an absent row from a database failure.
+func (s *AddressBookService) InfoByRowIdChecked(id uint) (*model.AddressBook, error) {
+	if DB == nil {
+		return nil, errors.New("load address book entry: database is nil")
+	}
+	var p model.AddressBook
+	err := DB.Where("row_id = ?", id).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 func (s *AddressBookService) InfoByRowId(id uint) *model.AddressBook {
-	p := &model.AddressBook{}
-	DB.Where("row_id = ?", id).First(p)
+	p, err := s.InfoByRowIdChecked(id)
+	if err != nil || p == nil {
+		return &model.AddressBook{}
+	}
 	return p
 }
 
@@ -567,9 +589,29 @@ func (s *AddressBookService) ListCollectionByUserIdChecked(userId uint) (*model.
 		tx.Where("user_id = ?", userId)
 	})
 }
+
+// CollectionInfoByIdChecked distinguishes an absent collection from a database
+// failure.
+func (s *AddressBookService) CollectionInfoByIdChecked(id uint) (*model.AddressBookCollection, error) {
+	if DB == nil {
+		return nil, errors.New("load address book collection: database is nil")
+	}
+	var p model.AddressBookCollection
+	err := DB.Where("id = ?", id).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 func (s *AddressBookService) CollectionInfoById(id uint) *model.AddressBookCollection {
-	p := &model.AddressBookCollection{}
-	DB.Where("id = ?", id).First(p)
+	p, err := s.CollectionInfoByIdChecked(id)
+	if err != nil || p == nil {
+		return &model.AddressBookCollection{}
+	}
 	return p
 }
 
@@ -902,14 +944,52 @@ func (s *AddressBookService) DeleteCollection(t *model.AddressBookCollection) er
 	})
 }
 
+// RuleInfoByIdChecked distinguishes an absent rule from a database failure.
+func (s *AddressBookService) RuleInfoByIdChecked(id uint) (*model.AddressBookCollectionRule, error) {
+	if DB == nil {
+		return nil, errors.New("load address book collection rule: database is nil")
+	}
+	var p model.AddressBookCollectionRule
+	err := DB.Where("id = ?", id).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 func (s *AddressBookService) RuleInfoById(u uint) *model.AddressBookCollectionRule {
-	p := &model.AddressBookCollectionRule{}
-	DB.Where("id = ?", u).First(p)
+	p, err := s.RuleInfoByIdChecked(u)
+	if err != nil || p == nil {
+		return &model.AddressBookCollectionRule{}
+	}
 	return p
 }
+
+// RuleInfoByToIdAndCidChecked distinguishes an absent duplicate rule from a
+// database failure.
+func (s *AddressBookService) RuleInfoByToIdAndCidChecked(t int, toid, cid uint) (*model.AddressBookCollectionRule, error) {
+	if DB == nil {
+		return nil, errors.New("load address book collection rule: database is nil")
+	}
+	var p model.AddressBookCollectionRule
+	err := DB.Where("type = ? and to_id = ? and collection_id = ?", t, toid, cid).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 func (s *AddressBookService) RuleInfoByToIdAndCid(t int, toid, cid uint) *model.AddressBookCollectionRule {
-	p := &model.AddressBookCollectionRule{}
-	DB.Where("type = ? and to_id = ? and collection_id = ?", t, toid, cid).First(p)
+	p, err := s.RuleInfoByToIdAndCidChecked(t, toid, cid)
+	if err != nil || p == nil {
+		return &model.AddressBookCollectionRule{}
+	}
 	return p
 }
 
@@ -1132,6 +1212,9 @@ func validateAddressBookCollectionRuleWrite(tx *gorm.DB, rule *model.AddressBook
 }
 
 func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) error {
+	if DB == nil {
+		return errors.New("create address book collection rule: database is nil")
+	}
 	if !organizationsFeatureEnabled() {
 		return DB.Create(t).Error
 	}
@@ -1160,6 +1243,9 @@ func (s *AddressBookService) ListRulesChecked(page, size uint, f func(tx *gorm.D
 }
 
 func (s *AddressBookService) UpdateRule(t *model.AddressBookCollectionRule) error {
+	if DB == nil {
+		return errors.New("update address book collection rule: database is nil")
+	}
 	if !organizationsFeatureEnabled() {
 		return DB.Model(t).Updates(t).Error
 	}
@@ -1175,7 +1261,26 @@ func (s *AddressBookService) UpdateRule(t *model.AddressBookCollectionRule) erro
 }
 
 func (s *AddressBookService) DeleteRule(t *model.AddressBookCollectionRule) error {
+	if DB == nil {
+		return errors.New("delete address book collection rule: database is nil")
+	}
 	return DB.Delete(t).Error
+}
+
+// CheckCollectionOwnerChecked distinguishes a missing or foreign collection
+// (false, nil) from a database failure.
+func (s *AddressBookService) CheckCollectionOwnerChecked(uid uint, cid uint) (bool, error) {
+	if DB == nil {
+		return false, errors.New("check collection owner: database is nil")
+	}
+	p, err := s.CollectionInfoByIdChecked(cid)
+	if err != nil {
+		return false, err
+	}
+	if p == nil {
+		return false, nil
+	}
+	return p.UserId == uid, nil
 }
 
 // CheckCollectionOwner Collection

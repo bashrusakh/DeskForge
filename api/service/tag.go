@@ -20,6 +20,9 @@ func (s *TagService) Info(id uint) *model.Tag {
 // InfoByUserIdAndNameAndCollectionIdChecked distinguishes an absent tag from a
 // database failure.
 func (s *TagService) InfoByUserIdAndNameAndCollectionIdChecked(userid uint, name string, cid uint) (*model.Tag, error) {
+	if DB == nil {
+		return nil, errors.New("load tag: database is nil")
+	}
 	var p model.Tag
 	err := DB.Where("user_id = ? and name = ? and collection_id = ?", userid, name, cid).First(&p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -48,10 +51,28 @@ func (s *TagService) ListByUserIdAndCollectionIdChecked(userId, cid uint) (*mode
 	})
 }
 
+// InfoByIdChecked distinguishes an absent tag from a database failure.
+func (s *TagService) InfoByIdChecked(id uint) (*model.Tag, error) {
+	if DB == nil {
+		return nil, errors.New("load tag: database is nil")
+	}
+	var u model.Tag
+	err := DB.Where("id = ?", id).First(&u).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
 // InfoById id
 func (s *TagService) InfoById(id uint) *model.Tag {
-	u := &model.Tag{}
-	DB.Where("id = ?", id).First(u)
+	u, err := s.InfoByIdChecked(id)
+	if err != nil || u == nil {
+		return &model.Tag{}
+	}
 	return u
 }
 
@@ -106,10 +127,16 @@ func (s *TagService) Create(u *model.Tag) error {
 	return res
 }
 func (s *TagService) Delete(u *model.Tag) error {
+	if DB == nil {
+		return errors.New("delete tag: database is nil")
+	}
 	return DB.Delete(u).Error
 }
 
 // Update
 func (s *TagService) Update(u *model.Tag) error {
+	if DB == nil {
+		return errors.New("update tag: database is nil")
+	}
 	return DB.Model(u).Select("*").Omit("created_at").Updates(u).Error
 }
