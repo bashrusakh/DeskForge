@@ -188,15 +188,16 @@ columns); stage 4 adds no migration and no OpenAPI or generated-client change.
 It is controlled by `app.organizations-enabled`
 (`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED`, default `false`). With the flag off,
 none of the organization routes below are registered, existing routes and
-single-tenant behavior are unchanged, and authenticated requests, including
-device-token routes observed by route class, record only throttled, bounded
-shadow counters: route class, bounded scope kind (`global`, `org` for a valid
-organization principal or an organization-bound device token, `none` for legacy
-organization-zero device-token credentials, or `invalid`), rows that would be
-filtered, routes without scope and unexpected divergences. `rows_would_filter`
-remains `0` while the flag is off: the shadow probe does not traverse converted
-scoped handlers, and the shadow is an observation control, not Stage 4
-isolation proof. Shadow logs use fixed route templates and never contain
+single-tenant behavior for valid flows are unchanged (the flag-independent
+collection/tag ownership guards below still apply), and authenticated requests,
+including device-token routes observed by route class, record only throttled,
+bounded shadow counters: route class, bounded scope kind (`global`, `org` for a
+valid organization principal or an organization-bound device token, `none` for
+legacy organization-zero device-token credentials, or `invalid`), rows that
+would be filtered, routes without scope and unexpected divergences.
+`rows_would_filter` remains `0` while the flag is off: the shadow probe does not
+traverse converted scoped handlers, and the shadow is an observation control, not
+Stage 4 isolation proof. Shadow logs use fixed route templates and never contain
 usernames, organization names, email, tokens, IPs, request bodies, query
 strings or raw URLs; the default single-tenant baseline has zero unexpected
 divergences.
@@ -258,6 +259,12 @@ administrator acting through `/api/admin/org/users/*` is covered. The shared
 service scope requires a non-zero `OrgId` (or explicit global scope) and rejects
 zero/invalid scope instead of matching all rows; direct object reads and batch
 helpers return not-found for foreign ids and reject a mixed batch as a whole.
+Scope-middleware availability is distinct: `OrgScopeNative` rejects expected
+persisted-principal denials with HTTP `401` (`{"error":"Unauthorized"}`) and
+transient scope-database failures with HTTP `503`
+(`{"error":"AuthDatabaseUnavailable"}`), while `OrgScopeAdmin` returns the admin
+`403` `NoAccess` envelope for expected denials and `500` on unexpected
+scope-database failures.
 
 For those organization routes and provisioning paths, seats count only enabled
 self-service members with `org_role` `org_admin` or `org_member`; disabled
@@ -326,10 +333,14 @@ batches are rejected as a whole before any mutation.
   the caller's own address book and, for an organization caller, attributed to
   its organization; only admin and operator callers keep arbitrary-id lookup,
   while global auditors and other callers follow address-book filtering.
-- **Collections, rules and ACL:** collection ownership is immutable: an update
-  changes only the collection name, and a delete removes only child rules,
+- **Collections, rules and ACL:** collection ownership immutability and
+  owner-scoped child deletes apply regardless of the feature flag:
+  `UpdateCollection` changes only the collection name (a supplied owner cannot
+  transfer the collection), and `DeleteCollection` removes only child rules,
   address books and tags matching both the collection id and the collection
-  owner. Address-book collection-rule creation and update for an
+  owner. Valid flag-off single-tenant flows are unchanged; ownership transfers
+  are not applied, and inconsistent cross-user children are left untouched.
+  Address-book collection-rule creation and update for an
   organization-member owner require the rule owner and target user/group to
   belong to the same enabled organization and the collection to belong to that
   owner; organization-zero, foreign, missing or disabled-organization values
@@ -463,13 +474,18 @@ uses `DefaultGroupIdFor`, flag-on provisioning paths (including the internal
 registration helper, OAuth and LDAP) use the default organization's group, and
 flag-off legacy registration/LDAP/OAuth use the lowest-id organization's
 default group (`DefaultGroupId()`); there is no
-fallback to literal group 1 or another organization's group. OAuth creates its
-`UserThird` row in the same transaction and links an existing account only when
-a single candidate in the default organization is a self-service member with a
-valid organization role and the default organization is enabled; multiple
-candidates (including LDAP/email overlap), cross-organization, global-staff,
-unscoped or invalid-role accounts are rejected with the fixed `OAuth account
-link rejected` error without writing a third-party link or changing users.
+fallback to literal group 1 or another organization's group. New-account OAuth
+provisioning creates the user and its `UserThird` row in one transaction through
+that helper. Existing-account linking is separate: it accepts only a single
+candidate in the default organization that is a self-service member with a
+valid organization role while the default organization is enabled; for an
+LDAP-mapped candidate it may first refresh the directory profile in its own
+committed transaction, then inserts the `UserThird` link separately (not
+atomically with the profile refresh; a failed link insert leaves a committed
+profile refresh in place). Multiple candidates (including LDAP/email overlap),
+cross-organization, global-staff, unscoped or invalid-role accounts are rejected
+with the fixed `OAuth account link rejected` error without writing a third-party
+link or changing users.
 LDAP admin-group membership never creates a global administrator or
 organization administrator while the flag is on. LDAP synchronization of an
 existing account refreshes only directory profile fields (username, email,
@@ -506,6 +522,8 @@ an operation with an unknown outcome.
 ## Native address books
 
 The native API supports the personal and shared address-book contract (`/api/ab/personal`, `/api/ab/shared/profiles` and per-book peer/tag operations). The legacy `GET /api/ab` and `POST /api/ab` snapshot contract is no longer supported. RustDesk 1.2.3 and other clients requiring that contract must be upgraded; RustDesk 1.2.4 introduced support for the modern API.
+
+Personal tag creation requires a collection owned by the tag owner when `collection_id > 0` regardless of the organization flag (flag-off included), and the personal tag list preloads only the caller-owned collection.
 
 An address-book row is identified by `(user_id, collection_id, peer id)`:
 `POST /api/ab/peer/add` upserts that row (the stock client keys the book by peer

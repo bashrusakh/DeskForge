@@ -250,7 +250,8 @@ Organization administration is **disabled by default**
 `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=false`). The schema stays at version
 313 and enabling the flag adds no migration, OpenAPI change or new environment
 setting. With the flag off, the organization routes are not registered,
-existing routes and single-tenant behavior are unchanged, and authenticated
+existing routes and single-tenant behavior for valid flows are unchanged (the
+flag-independent collection/tag ownership guards apply), and authenticated
 requests record only bounded, throttled shadow counters with fixed route
 templates (never usernames, organization names, email, tokens, IPs, request
 bodies, query strings or raw URLs); `rows_would_filter` stays `0` because the
@@ -310,6 +311,11 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   authoritative scope, attribution, collection/ACL, login-log, client-audit and
   share-capability contract is
   [data-plane isolation and attribution](../api/README.md#data-plane-isolation-and-attribution).
+  Collection ownership immutability/owner-scoped child deletes and the
+  personal-tag collection-ownership rule apply regardless of the flag (valid
+  flag-off single-tenant flows are unchanged); see
+  [native address books](../api/README.md#native-address-books) for the tag
+  rule.
 - **Device tokens and deployments after upgrade:** existing device API tokens
   and deployments stay `organization_id = 0` after upgrade and are legacy
   server-scoped credentials, not wildcards: they cannot operate on an
@@ -351,10 +357,13 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   the lowest-id (default) organization as self-service `org_member` with that
   organization's `DefaultGroupIdFor` group; the default organization and its
   default group must exist and be enabled, with no fallback to group 1 or
-  another organization. OAuth links an existing account only for a single valid
-  default-organization self-service candidate and writes its link in the same
-  transaction; LDAP admin-group membership never creates administrators while
-  enabled. LDAP sync updates only directory profile fields on a locked user row
+  another organization. New-account OAuth provisioning creates the user and its
+  `UserThird` row in one transaction; linking an existing account is separate,
+  accepted only for a single valid default-organization self-service candidate,
+  and written after validation and any LDAP profile refresh (which runs in its
+  own transaction and is not atomic with the link). LDAP admin-group membership
+  never creates administrators while enabled. LDAP sync updates only directory
+  profile fields on a locked user row
   (last-writer-wins for concurrent profile edits), propagates update errors,
   preserves role/status/organization membership and tokens, and cannot lift a
   local block or bypass seats. Flag-off registration, LDAP and OAuth keep legacy

@@ -90,7 +90,7 @@ func stage4PortabilityClearModels() []any {
 		&model.AuditConn{}, &model.AuditFile{}, &model.LoginLog{},
 		&model.UserGroupRule{}, &model.DeviceGroupGrant{},
 		&model.AddressBookCollectionRule{}, &model.AddressBook{}, &model.AddressBookCollection{},
-		&model.ShareRecord{}, &model.UserToken{}, &model.UserThird{}, &model.MFAChallenge{},
+		&model.Tag{}, &model.ShareRecord{}, &model.UserToken{}, &model.UserThird{}, &model.MFAChallenge{},
 		&model.DeviceDeployment{}, &model.DeviceApiToken{}, &model.AccessPolicy{},
 		&model.Peer{}, &model.ServerAudit{}, &model.DeviceGroup{},
 		&model.Oauth{}, &model.LicenseActivation{}, &model.License{},
@@ -119,7 +119,7 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 			if err := db.AutoMigrate(
 				&model.DeviceGroup{}, &model.DeviceDeployment{}, &model.DeviceApiToken{},
 				&model.AccessPolicy{}, &model.UserGroupRule{}, &model.ShareRecord{},
-				&model.LoginLog{}, &model.AuditConn{}, &model.AuditFile{},
+				&model.Tag{}, &model.LoginLog{}, &model.AuditConn{}, &model.AuditFile{},
 			); err != nil {
 				t.Fatalf("migrate stage4 portability tables on %s: %v", spec.name, err)
 			}
@@ -224,6 +224,38 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				}
 				if shares.Total != 1 || len(shares.ShareRecords) != 1 || shares.ShareRecords[0].UserId != userA.Id {
 					t.Fatalf("ShareRecordService.ListCheckedInScope org A = %+v", shares)
+				}
+			})
+
+			t.Run("tag_ownership", func(t *testing.T) {
+				reset(t)
+				env := stage4PortabilityEnv(t, db)
+				AllService.TagService = &TagService{}
+				ownerA := env.createUser("stage4-tag-a", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+				ownerB := env.createUser("stage4-tag-b", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+				colA := &model.AddressBookCollection{UserId: ownerA.Id, Name: "stage4-tag-col-a"}
+				colB := &model.AddressBookCollection{UserId: ownerB.Id, Name: "stage4-tag-col-b"}
+				for _, collection := range []*model.AddressBookCollection{colA, colB} {
+					if err := db.Create(collection).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := AllService.TagService.Create(&model.Tag{
+					UserId: ownerA.Id, CollectionId: colA.Id, Name: "matching",
+				}); err != nil {
+					t.Fatalf("matching tag create: %v", err)
+				}
+				for _, tag := range []*model.Tag{
+					{UserId: ownerA.Id, CollectionId: colB.Id, Name: "foreign"},
+					{UserId: ownerA.Id, CollectionId: colB.Id + 100000, Name: "missing"},
+				} {
+					if err := AllService.TagService.Create(tag); !errors.Is(err, ErrTagCollectionOwnerInvalid) {
+						t.Fatalf("tag create %+v error = %v, want ErrTagCollectionOwnerInvalid", tag, err)
+					}
+				}
+				var stored int64
+				if err := db.Model(&model.Tag{}).Where("user_id = ?", ownerA.Id).Count(&stored).Error; err != nil || stored != 1 {
+					t.Fatalf("stored tags = %d err=%v, want 1", stored, err)
 				}
 			})
 

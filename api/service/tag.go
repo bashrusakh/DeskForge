@@ -1,6 +1,9 @@
 package service
 
 import (
+	"errors"
+	"fmt"
+
 	"gorm.io/gorm"
 	"rustdesk-server/api/model"
 )
@@ -53,8 +56,35 @@ func (s *TagService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (
 	return res, nil
 }
 
-// Create
+// ErrTagCollectionOwnerInvalid rejects a tag whose collection is missing or
+// owned by another user.
+var ErrTagCollectionOwnerInvalid = errors.New("invalid tag collection owner")
+
+// Create persists a personal tag. A non-zero collection must exist and belong
+// to the tag's user so tag ownership cannot cross user boundaries.
 func (s *TagService) Create(u *model.Tag) error {
+	if u == nil {
+		return gorm.ErrInvalidData
+	}
+	if DB == nil {
+		return errors.New("create tag: database is nil")
+	}
+	if u.CollectionId > 0 {
+		if u.UserId == 0 {
+			return ErrTagCollectionOwnerInvalid
+		}
+		var collection model.AddressBookCollection
+		err := DB.Select("id", "user_id").First(&collection, u.CollectionId).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrTagCollectionOwnerInvalid
+		}
+		if err != nil {
+			return fmt.Errorf("load tag collection: %w", err)
+		}
+		if collection.UserId != u.UserId {
+			return ErrTagCollectionOwnerInvalid
+		}
+	}
 	res := DB.Create(u).Error
 	return res
 }

@@ -48,7 +48,7 @@ func OrgScopeNative() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		service.StoreRequestScope(c, principal.Scope)
+		service.StoreRequestPrincipal(c, principal)
 		c.Next()
 	}
 }
@@ -96,7 +96,7 @@ func OrgScopeAdmin() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		service.StoreRequestScope(c, principal.Scope)
+		service.StoreRequestPrincipal(c, principal)
 		c.Next()
 	}
 }

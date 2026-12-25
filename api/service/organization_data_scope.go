@@ -14,6 +14,10 @@ import (
 // resolved once by the organization scope middleware.
 const ScopeContextKey = "organizationScope"
 
+// ScopedPrincipalContextKey is the gin context key storing the persisted
+// principal resolved once by the organization scope middleware.
+const ScopedPrincipalContextKey = "organizationScopedPrincipal"
+
 // ScopedPrincipal pairs a reloaded active account with its derived scope.
 type ScopedPrincipal struct {
 	User  *model.User
@@ -26,6 +30,20 @@ func StoreRequestScope(c *gin.Context, scope Scope) {
 		return
 	}
 	c.Set(ScopeContextKey, scope)
+}
+
+func validScopedPrincipal(principal *ScopedPrincipal) bool {
+	return principal != nil && principal.User != nil && principal.User.Id != 0 && principal.Scope.Valid()
+}
+
+// StoreRequestPrincipal saves a validated persisted principal and its scope
+// for the current request so handlers reuse middleware resolution.
+func StoreRequestPrincipal(c *gin.Context, principal *ScopedPrincipal) {
+	if c == nil || !validScopedPrincipal(principal) {
+		return
+	}
+	StoreRequestScope(c, principal.Scope)
+	c.Set(ScopedPrincipalContextKey, principal)
 }
 
 // ResolveScopedPrincipal reloads an account and derives its data scope with the
@@ -62,13 +80,32 @@ func ResolveScopedPrincipal(db *gorm.DB, actorUserID uint) (*ScopedPrincipal, er
 	}, nil
 }
 
-// RequestScopedPrincipal resolves the scope for a controller request. A scope
-// stored by middleware is cross-checked against the reloaded persisted
-// principal; direct controller tests without middleware fall back to resolving
-// the persisted principal themselves.
+// RequestScopedPrincipal resolves the scope for a controller request. A valid
+// principal stored by middleware is reused without another database query
+// after checking it matches the actor and any stored scope. Direct controller
+// tests without middleware fall back to resolving the persisted principal and
+// cross-checking the stored scope.
 func RequestScopedPrincipal(c *gin.Context, actor *model.User) (*ScopedPrincipal, error) {
 	if actor == nil || actor.Id == 0 {
 		return nil, ErrOrgContextDenied
+	}
+	if c != nil {
+		if stored, ok := c.Get(ScopedPrincipalContextKey); ok {
+			principal, ok := stored.(*ScopedPrincipal)
+			if !ok || !validScopedPrincipal(principal) || principal.User.Id != actor.Id {
+				return nil, ErrScopeInvalid
+			}
+			if storedScope, ok := c.Get(ScopeContextKey); ok {
+				scope, ok := storedScope.(Scope)
+				if !ok || !scope.Valid() {
+					return nil, ErrScopeInvalid
+				}
+				if scope.Global != principal.Scope.Global || scope.OrgId != principal.Scope.OrgId {
+					return nil, ErrScopeInvalid
+				}
+			}
+			return principal, nil
+		}
 	}
 	principal, err := ResolveScopedPrincipal(DB, actor.Id)
 	if err != nil {
