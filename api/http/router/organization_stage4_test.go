@@ -658,7 +658,8 @@ func TestStage4RuleControllersRejectCrossOrgWrites(t *testing.T) {
 	collectionA := &model.AddressBookCollection{UserId: ownerA.Id, Name: "A Collection"}
 	collectionB := &model.AddressBookCollection{UserId: ownerB.Id, Name: "B Collection"}
 	readerCollection := &model.AddressBookCollection{UserId: readerA.Id, Name: "Reader A Collection"}
-	for _, collection := range []*model.AddressBookCollection{collectionA, collectionB, readerCollection} {
+	adminCollection := &model.AddressBookCollection{UserId: admin.Id, Name: "Admin Collection"}
+	for _, collection := range []*model.AddressBookCollection{collectionA, collectionB, readerCollection, adminCollection} {
 		if err := h.db.Create(collection).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -712,6 +713,37 @@ func TestStage4RuleControllersRejectCrossOrgWrites(t *testing.T) {
 		t.Fatalf("cross-org update changed rule: %+v err=%v", rule, err)
 	}
 
+	// Global staff keep the legacy personal namespace: admin/my rule writes on
+	// the global admin's own collection may target cross-organization users.
+	adminGlobalBody := fmt.Sprintf(`{"user_id":%d,"collection_id":%d,"rule":1,"type":1,"to_id":%d}`,
+		admin.Id, adminCollection.Id, readerA.Id)
+	env = h.mustOK("rule-admin-token", http.MethodPost,
+		"/api/admin/address_book_collection_rule/create", adminGlobalBody, nil)
+	if env.Code != 0 || ruleCount() != 2 {
+		t.Fatalf("admin global-staff own collection create failed: %+v count=%d", env, ruleCount())
+	}
+	var globalRule model.AddressBookCollectionRule
+	if err := h.db.Where("user_id = ? AND collection_id = ?", admin.Id, adminCollection.Id).First(&globalRule).Error; err != nil {
+		t.Fatal(err)
+	}
+	globalUpdateBody := fmt.Sprintf(`{"id":%d,"user_id":%d,"collection_id":%d,"rule":1,"type":1,"to_id":%d}`,
+		globalRule.Id, admin.Id, adminCollection.Id, readerB.Id)
+	env = h.mustOK("rule-admin-token", http.MethodPost,
+		"/api/admin/address_book_collection_rule/update", globalUpdateBody, nil)
+	if env.Code != 0 {
+		t.Fatalf("admin global-staff rule update failed: %+v", env)
+	}
+	if err := h.db.First(&globalRule, globalRule.Id).Error; err != nil || globalRule.ToId != readerB.Id {
+		t.Fatalf("global-staff updated rule = %+v err=%v, want target %d", globalRule, err, readerB.Id)
+	}
+	myGlobalBody := fmt.Sprintf(`{"collection_id":%d,"rule":1,"type":1,"to_id":%d}`,
+		adminCollection.Id, ownerA.Id)
+	env = h.mustOK("rule-admin-token", http.MethodPost,
+		"/api/admin/my/address_book_collection_rule/create", myGlobalBody, nil)
+	if env.Code != 0 || ruleCount() != 3 {
+		t.Fatalf("my global-staff own collection create failed: %+v count=%d", env, ruleCount())
+	}
+
 	myValid := fmt.Sprintf(`{"collection_id":%d,"rule":1,"type":1,"to_id":%d}`,
 		readerCollection.Id, ownerA.Id)
 	env = h.mustOK("rule-reader-a-token", http.MethodPost,
@@ -735,6 +767,53 @@ func TestStage4RuleControllersRejectCrossOrgWrites(t *testing.T) {
 		t.Fatalf("my foreign collection create accepted: status=%d raw=%s", status, raw)
 	}
 	_ = readerB
+}
+
+func TestStage4CollectionOwnershipImmutable(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	h := newOrgStage4Harness(t, true)
+	orgA := h.createOrg("Alpha", 0)
+	orgB := h.createOrg("Beta", 0)
+	defaultA, _ := h.orgGroups(orgA.Id)
+	defaultB, _ := h.orgGroups(orgB.Id)
+	ownerA := h.createUserInGroup("collection-owner-a", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+	ownerB := h.createUserInGroup("collection-owner-b", model.RoleSelfService, orgB.Id, model.OrgRoleMember, defaultB.Id)
+	h.grantToken(ownerA, "collection-owner-a-token")
+	h.grantToken(ownerB, "collection-owner-b-token")
+	collection := &model.AddressBookCollection{UserId: ownerA.Id, Name: "Owner A Collection"}
+	if err := h.db.Create(collection).Error; err != nil {
+		t.Fatal(err)
+	}
+	book := &model.AddressBook{Id: "peer-a", UserId: ownerA.Id, CollectionId: collection.Id, Username: "alice"}
+	if err := h.db.Create(book).Error; err != nil {
+		t.Fatal(err)
+	}
+	updateBody := fmt.Sprintf(`{"id":%d,"user_id":%d,"name":"Renamed Collection"}`,
+		collection.Id, ownerB.Id)
+	h.mustOK("collection-owner-a-token", http.MethodPost,
+		"/api/admin/my/address_book_collection/update", updateBody, nil)
+	var storedCollection model.AddressBookCollection
+	if err := h.db.First(&storedCollection, collection.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedCollection.UserId != ownerA.Id || storedCollection.Name != "Renamed Collection" {
+		t.Fatalf("collection after owner injection = %+v, want owner %d renamed", storedCollection, ownerA.Id)
+	}
+	var storedBook model.AddressBook
+	if err := h.db.Where("id = ?", book.Id).First(&storedBook).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedBook.UserId != ownerA.Id || storedBook.CollectionId != collection.Id {
+		t.Fatalf("address book entry moved after collection update: %+v", storedBook)
+	}
+	status, env, raw := h.request("collection-owner-b-token", http.MethodGet,
+		"/api/admin/my/address_book_collection/list?page=1&page_size=10", "", nil)
+	if status != http.StatusOK || env.Code != 0 {
+		t.Fatalf("org B collection list status=%d code=%d raw=%s", status, env.Code, raw)
+	}
+	if strings.Contains(raw, "Renamed Collection") || strings.Contains(raw, fmt.Sprintf(`"id":%d`, collection.Id)) {
+		t.Fatalf("org B collection list exposed org A collection after update attempt: %s", raw)
+	}
 }
 
 func TestStage4NativeUnscopedPrincipalUnauthorized(t *testing.T) {

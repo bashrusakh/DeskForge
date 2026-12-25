@@ -209,11 +209,21 @@ func lockOrgAndActorForMutation(tx *gorm.DB, actorID, orgID uint) (*model.Organi
 }
 
 // lockOrgUserTarget locks one member of orgID by primary key before any peer
-// rows are read or written, then verifies the locked row still belongs to the
-// organization. Shared lock order with AssignDevice, AssignDeviceCli and
-// account deletion: primary-key account row first, then peer rows, so verified
-// assignment and permanent deletion serialize without lock inversion.
+// rows are read or written. A non-locking membership precheck rejects foreign
+// or missing ids without locking another organization's account row; after the
+// primary-key lock the membership is re-verified to close a concurrent
+// membership change or delete. Shared lock order with AssignDevice,
+// AssignDeviceCli and account deletion: primary-key account row first, then
+// peer rows, so verified assignment and permanent deletion serialize without
+// lock inversion.
 func lockOrgUserTarget(tx *gorm.DB, orgID, id uint) (*model.User, error) {
+	var precheck model.User
+	if err := tx.Select("id", "role", "organization_id", "org_role").First(&precheck, id).Error; err != nil {
+		return nil, err
+	}
+	if !orgMemberInOrg(&precheck, orgID) {
+		return nil, gorm.ErrRecordNotFound
+	}
 	var target model.User
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&target, id).Error; err != nil {
 		return nil, err

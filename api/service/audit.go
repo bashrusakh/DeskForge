@@ -291,7 +291,7 @@ func matchingAuditConns(db *gorm.DB, u *model.AuditConn) ([]model.AuditConn, err
 	var lastId uint
 	for {
 		var rows []model.AuditConn
-		if err := db.Select("id", "uuid", "session_id", "from_peer", "from_name", "type").
+		if err := db.Select("id", "uuid", "session_id", "from_peer", "from_name", "type", "organization_id").
 			Where(
 				"registration_guid = ? AND conn_id = ? AND close_time = 0 AND id > ?",
 				auditGuid(u.RegistrationGuid), u.ConnId, lastId,
@@ -366,6 +366,10 @@ func auditConnUpdateStored(fields map[string]any, row model.AuditConn) bool {
 			if row.Type != value.(int) {
 				return false
 			}
+		case "organization_id":
+			if row.OrganizationId != value.(uint) {
+				return false
+			}
 		default:
 			return false
 		}
@@ -410,6 +414,35 @@ func closeAuditConn(u *model.AuditConn) error {
 	})
 }
 
+// auditConnUpdateFields copies the payload fields for one stored row and, when
+// organizations are enabled and the payload supplies a non-empty from_peer,
+// recomputes the event organization from the reporter and that source. A stored
+// non-zero organization degrades to 0 when the recomputed result disagrees
+// (including 0 for cross-organization, unknown, ambiguous or disabled
+// attribution); a matching result preserves it and a stored 0 is never promoted.
+func auditConnUpdateFields(fields map[string]any, row *model.AuditConn, db *gorm.DB, u *model.AuditConn) (map[string]any, error) {
+	next := make(map[string]any, len(fields)+1)
+	for column, value := range fields {
+		next[column] = value
+	}
+	fromPeer, hasFromPeer := next["from_peer"]
+	if !hasFromPeer || !organizationsFeatureEnabled() {
+		return next, nil
+	}
+	source := fromPeer.(string)
+	if source == "" {
+		return next, nil
+	}
+	organizationID, err := auditEventOrganization(db, u.RegistrationGuid, source)
+	if err != nil {
+		return nil, err
+	}
+	if row.OrganizationId > 0 && organizationID != row.OrganizationId {
+		next["organization_id"] = uint(0)
+	}
+	return next, nil
+}
+
 // updateAuditConnFields writes only non-empty payload fields to the single
 // correlated open row. Empty payload values are never written, so a stored
 // non-empty value cannot be overwritten by an empty one. The candidate read and
@@ -438,7 +471,14 @@ func updateAuditConnFields(u *model.AuditConn) error {
 	if err != nil {
 		return err
 	}
-	if len(fields) == 0 || auditConnUpdateStored(fields, *row) {
+	if len(fields) == 0 {
+		return nil
+	}
+	update, err := auditConnUpdateFields(fields, row, DB, u)
+	if err != nil {
+		return err
+	}
+	if auditConnUpdateStored(update, *row) {
 		return nil
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
@@ -446,7 +486,11 @@ func updateAuditConnFields(u *model.AuditConn) error {
 		if err != nil {
 			return err
 		}
-		if auditConnUpdateStored(fields, *row) {
+		update, err := auditConnUpdateFields(fields, row, tx, u)
+		if err != nil {
+			return err
+		}
+		if auditConnUpdateStored(update, *row) {
 			return nil
 		}
 		query := tx.Model(&model.AuditConn{}).
@@ -457,7 +501,7 @@ func updateAuditConnFields(u *model.AuditConn) error {
 		if u.SessionId != "" {
 			query = query.Where("(session_id = ? OR session_id = '')", u.SessionId)
 		}
-		res := query.Updates(fields)
+		res := query.Updates(update)
 		if res.Error != nil {
 			return res.Error
 		}

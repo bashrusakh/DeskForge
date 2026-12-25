@@ -69,7 +69,18 @@ func (ct *AddressBook) List(c *gin.Context) {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
-	if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(res.AddressBooks); err != nil {
+	var markErr error
+	if service.OrganizationsFeatureEnabled() {
+		principal, err := service.RequestScopedPrincipal(c, u)
+		if err != nil {
+			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
+		markErr = service.AllService.AddressBookService.MarkDeletedPeerDevicesInScope(res.AddressBooks, principal.Scope)
+	} else {
+		markErr = service.AllService.AddressBookService.MarkDeletedPeerDevices(res.AddressBooks)
+	}
+	if markErr != nil {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}

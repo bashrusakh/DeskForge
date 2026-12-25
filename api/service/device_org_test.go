@@ -437,6 +437,147 @@ func TestDeviceDeployOrgBoundaryAndPolicy(t *testing.T) {
 		}
 	})
 
+	t.Run("existing projection peer foreign attribution rejects deploy", func(t *testing.T) {
+		env := newDeviceOrgTestEnv(t)
+		orgA := env.createOrg("Deploy Peer Org A", 0)
+		orgB := env.createOrg("Deploy Peer Org B", 0)
+		userB := deviceOrgMemberUser(env, "deploy-peer-user-b", orgB.Id)
+		tokenA, _ := orgAccessToken(t, env, orgA.Id, "deploy-peer-a")
+		tokenB, _ := orgAccessToken(t, env, orgB.Id, "deploy-peer-b")
+		seedDeployPolicy(t, env.db, true)
+		lookup := &fakeDeployLookup{}
+		foreignGuid := projectionGuid(0x2a)
+		mustCreatePeer(t, env.db, &model.Peer{
+			Id: "foreign-gone", Guid: &foreignGuid, MatchState: model.PeerMatchStateRegistrationGone,
+			UserId: userB.Id, AssignmentState: model.PeerAssignmentStateVerified,
+		})
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"foreign-gone", deployUuidBase64(0x2b), deployPkBase64(0x2b), tokenA, lookup,
+		); got != DeviceDeployResultIDTaken {
+			t.Fatalf("foreign-attributed projection deploy = %q, want ID_TAKEN", got)
+		}
+		var count int64
+		if err := env.db.Model(&model.DeviceDeployment{}).Where("id = ?", "foreign-gone").
+			Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("foreign-attributed deploy wrote %d rows err=%v, want 0", count, err)
+		}
+		if audit := latestAudit(t, env.db, model.ServerAuditActionDeviceDeploy); audit.OrganizationId != orgA.Id ||
+			!strings.Contains(audit.Context, "deploy_result=ID_TAKEN") {
+			t.Fatalf("foreign-attributed deploy audit = %+v", audit)
+		}
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"foreign-gone", deployUuidBase64(0x2c), deployPkBase64(0x2c), tokenB, lookup,
+		); got != DeviceDeployResultOK {
+			t.Fatalf("own-org projection deploy = %q, want OK", got)
+		}
+		if row := loadDeployment(t, env.db, "foreign-gone"); row.OrganizationId != orgB.Id {
+			t.Fatalf("own-org projection deployment = %+v, want org %d", row, orgB.Id)
+		}
+		mustCreatePeer(t, env.db, &model.Peer{Id: "unowned-gone", MatchState: model.PeerMatchStateRegistrationGone})
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"unowned-gone", deployUuidBase64(0x2d), deployPkBase64(0x2d), tokenA, lookup,
+		); got != DeviceDeployResultOK {
+			t.Fatalf("unowned projection deploy = %q, want OK", got)
+		}
+		if row := loadDeployment(t, env.db, "unowned-gone"); row.OrganizationId != orgA.Id {
+			t.Fatalf("unowned projection deployment = %+v, want org %d", row, orgA.Id)
+		}
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"truly-new", deployUuidBase64(0x2e), deployPkBase64(0x2e), tokenA, lookup,
+		); got != DeviceDeployResultOK {
+			t.Fatalf("new id deploy = %q, want OK", got)
+		}
+	})
+
+	t.Run("persisted token organization is authoritative", func(t *testing.T) {
+		env := newDeviceOrgTestEnv(t)
+		orgA := env.createOrg("Token Authority Org A", 0)
+		orgB := env.createOrg("Token Authority Org B", 0)
+		tokenA, _ := orgAccessToken(t, env, orgA.Id, "token-authority-a")
+		tokenZero, _ := orgAccessToken(t, env, 0, "token-authority-zero")
+		seedDeployPolicy(t, env.db, true)
+		lookup := &fakeDeployLookup{}
+
+		mismatched := *tokenA
+		mismatched.OrganizationId = orgB.Id
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"mismatch-peer", deployUuidBase64(0x2f), deployPkBase64(0x2f), &mismatched, lookup,
+		); got != DeviceDeployResultServerError {
+			t.Fatalf("mismatched token pointer deploy = %q, want SERVER_ERROR", got)
+		}
+		var count int64
+		if err := env.db.Model(&model.DeviceDeployment{}).Where("id = ?", "mismatch-peer").
+			Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("mismatched token deploy wrote %d rows err=%v, want 0", count, err)
+		}
+		if audit := latestAudit(t, env.db, model.ServerAuditActionDeviceDeploy); audit.OrganizationId != orgA.Id ||
+			audit.Result != model.ServerAuditResultFailure ||
+			!strings.Contains(audit.Context, "deploy_result=SERVER_ERROR") {
+			t.Fatalf("mismatched token deploy audit = %+v", audit)
+		}
+
+		zeroOrgPointer := *tokenA
+		zeroOrgPointer.OrganizationId = 0
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"adopt-peer", deployUuidBase64(0x30), deployPkBase64(0x30), &zeroOrgPointer, lookup,
+		); got != DeviceDeployResultOK {
+			t.Fatalf("zero pointer org deploy = %q, want OK", got)
+		}
+		if row := loadDeployment(t, env.db, "adopt-peer"); row.OrganizationId != orgA.Id || row.TokenId != tokenA.Id {
+			t.Fatalf("adopted persisted organization row = %+v, want org %d token %d", row, orgA.Id, tokenA.Id)
+		}
+
+		missingToken := &model.DeviceApiToken{IdModel: model.IdModel{Id: 999999}}
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"missing-token-peer", deployUuidBase64(0x31), deployPkBase64(0x31), missingToken, lookup,
+		); got != DeviceDeployResultServerError {
+			t.Fatalf("missing persisted token deploy = %q, want SERVER_ERROR", got)
+		}
+		if err := env.db.Model(&model.DeviceDeployment{}).Where("id = ?", "missing-token-peer").
+			Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("missing persisted token wrote %d rows err=%v, want 0", count, err)
+		}
+		if audit := latestAudit(t, env.db, model.ServerAuditActionDeviceDeploy); audit.Result != model.ServerAuditResultFailure ||
+			!strings.Contains(audit.Context, "deploy_result=SERVER_ERROR") {
+			t.Fatalf("missing token deploy audit = %+v", audit)
+		}
+
+		for _, tc := range []struct {
+			name      string
+			tokenId   uint
+			tokenOrg  uint
+			wantError error
+		}{
+			{"stored org A with deployment org B", tokenA.Id, orgB.Id, ErrDeviceTokenInvalid},
+			{"stored org 0 with deployment org A", tokenZero.Id, orgA.Id, ErrDeviceTokenInvalid},
+			{"stored org A with deployment org 0", tokenA.Id, 0, ErrDeviceTokenInvalid},
+			{"matching org A", tokenA.Id, orgA.Id, nil},
+		} {
+			err := env.db.Transaction(func(tx *gorm.DB) error {
+				return requireDeployTokenActive(tx, tc.tokenId, tc.tokenOrg, time.Now().Unix())
+			})
+			if tc.wantError == nil && err != nil {
+				t.Fatalf("%s: requireDeployTokenActive = %v, want nil", tc.name, err)
+			}
+			if tc.wantError != nil && !errors.Is(err, tc.wantError) {
+				t.Fatalf("%s: requireDeployTokenActive = %v, want %v", tc.name, err, tc.wantError)
+			}
+		}
+
+		if err := env.db.Migrator().DropTable(&model.DeviceApiToken{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"db-error-peer", deployUuidBase64(0x32), deployPkBase64(0x32), tokenA, lookup,
+		); got != DeviceDeployResultServerError {
+			t.Fatalf("token pre-read DB error deploy = %q, want SERVER_ERROR", got)
+		}
+		if err := env.db.Model(&model.DeviceDeployment{}).Where("id = ?", "db-error-peer").
+			Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("token pre-read DB error wrote %d rows err=%v, want 0", count, err)
+		}
+	})
+
 	t.Run("deploy policy org boundary", func(t *testing.T) {
 		env := newDeviceOrgTestEnv(t)
 		orgA := env.createOrg("Policy Org A", 0)

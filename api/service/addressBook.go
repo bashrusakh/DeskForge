@@ -384,10 +384,23 @@ func (s *AddressBookService) updateAll(u *model.AddressBook, owner uint) error {
 	})
 }
 
-// ShareByWebClient
+// ErrShareOwnerUnavailable rejects share creation when the owner is missing,
+// disabled, not a valid organization member or belongs to a disabled
+// organization. Its text never carries owner details.
+var ErrShareOwnerUnavailable = errors.New("share owner unavailable")
+
+// ShareByWebClient creates one web-share capability. With organization
+// isolation enabled the owner must be an active enabled account: a non-global
+// owner must be a valid member of an enabled organization, while a global-staff
+// owner creates a server-level legacy capability.
 func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
 	if m == nil || !model.ValidShareDuration(m.Expire) {
 		return errors.New("invalid share duration")
+	}
+	if organizationsFeatureEnabled() {
+		if _, ok := shareOwnerScope(DB, m.UserId); !ok {
+			return ErrShareOwnerUnavailable
+		}
 	}
 	record := *m
 	record.ShareToken = uuid.New().String()
@@ -399,17 +412,19 @@ func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
 }
 
 // SharedPeer resolves a share capability. With organization isolation enabled
-// the owner must be an enabled account with valid non-global membership in an
-// enabled organization; a disabled or missing owner or organization fails
-// closed like an unknown token.
+// the owner must be an enabled account: a global-staff owner keeps the legacy
+// server-level capability, while a non-global owner requires valid membership
+// in an enabled organization; a disabled, organization-zero or missing owner
+// or organization fails closed like an unknown token.
 func (s *AddressBookService) SharedPeer(shareToken string) *model.ShareRecord {
 	record, _ := s.resolveSharedPeer(shareToken)
 	return record
 }
 
 // SharedPeerScope resolves a share capability and the owner scope used for
-// organization-isolated peer checks. With the feature off it returns the
-// legacy global scope; with the feature on it returns the owner organization.
+// organization-isolated peer checks. With the feature off, or for a global
+// staff owner, it returns the legacy global scope; otherwise it returns the
+// owner organization.
 func (s *AddressBookService) SharedPeerScope(shareToken string) (*model.ShareRecord, Scope) {
 	return s.resolveSharedPeer(shareToken)
 }
@@ -422,35 +437,39 @@ func (s *AddressBookService) resolveSharedPeer(shareToken string) (*model.ShareR
 	if !organizationsFeatureEnabled() {
 		return m, GlobalScope()
 	}
-	orgID, ok := shareOwnerOrganization(DB, m.UserId)
+	scope, ok := shareOwnerScope(DB, m.UserId)
 	if !ok {
-		return nil, Scope{}
-	}
-	scope, err := OrgScope(orgID)
-	if err != nil {
 		return nil, Scope{}
 	}
 	return m, scope
 }
 
-func shareOwnerOrganization(db *gorm.DB, userID uint) (uint, bool) {
+// shareOwnerScope resolves the capability scope of a share owner. With the
+// feature enabled an active enabled global-staff account gets the legacy global
+// scope; a non-global owner must be a valid member of an existing enabled
+// organization.
+func shareOwnerScope(db *gorm.DB, userID uint) (Scope, bool) {
 	if db == nil || userID == 0 {
-		return 0, false
+		return Scope{}, false
 	}
 	var user model.User
 	if err := db.Select("id", "role", "organization_id", "org_role", "status").
 		First(&user, userID).Error; err != nil {
-		return 0, false
+		return Scope{}, false
 	}
-	if user.Status != model.COMMON_STATUS_ENABLE ||
-		isGlobalStaffRole(effectiveUserRole(&user)) ||
-		user.OrganizationId == 0 || !validOrganizationRole(user.OrgRole) {
-		return 0, false
+	if user.Status != model.COMMON_STATUS_ENABLE {
+		return Scope{}, false
+	}
+	if isGlobalStaffRole(effectiveUserRole(&user)) {
+		return GlobalScope(), true
+	}
+	if user.OrganizationId == 0 || !validOrganizationRole(user.OrgRole) {
+		return Scope{}, false
 	}
 	if _, err := loadEnabledOrganization(scopeSubqueryDB(db), user.OrganizationId); err != nil {
-		return 0, false
+		return Scope{}, false
 	}
-	return user.OrganizationId, true
+	return Scope{OrgId: user.OrganizationId}, true
 }
 
 // PlatformFromOs
@@ -734,8 +753,16 @@ func (s *AddressBookService) CreateCollection(t *model.AddressBookCollection) er
 	return DB.Create(t).Error
 }
 
+// UpdateCollection renames an existing collection. Ownership is immutable:
+// only name is written, so a supplied user_id cannot transfer the collection or
+// move its data to another organization.
 func (s *AddressBookService) UpdateCollection(t *model.AddressBookCollection) error {
-	return DB.Model(t).Updates(t).Error
+	if t == nil || t.Id == 0 {
+		return gorm.ErrInvalidData
+	}
+	return DB.Model(&model.AddressBookCollection{}).
+		Where("id = ?", t.Id).
+		Update("name", t.Name).Error
 }
 
 func (s *AddressBookService) DeleteCollection(t *model.AddressBookCollection) error {
@@ -743,13 +770,16 @@ func (s *AddressBookService) DeleteCollection(t *model.AddressBookCollection) er
 		return gorm.ErrInvalidData
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("collection_id = ?", t.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
+		if err := tx.Where("collection_id = ? AND user_id = ?", t.Id, t.UserId).
+			Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("collection_id = ?", t.Id).Delete(&model.AddressBook{}).Error; err != nil {
+		if err := tx.Where("collection_id = ? AND user_id = ?", t.Id, t.UserId).
+			Delete(&model.AddressBook{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("collection_id = ?", t.Id).Delete(&model.Tag{}).Error; err != nil {
+		if err := tx.Where("collection_id = ? AND user_id = ?", t.Id, t.UserId).
+			Delete(&model.Tag{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(t).Error
@@ -772,7 +802,8 @@ func (s *AddressBookService) RuleInfoByToIdAndCid(t int, toid, cid uint) *model.
 var ErrAddressBookCollectionRuleInvalid = errors.New("invalid address book collection rule")
 
 // ValidateAddressBookCollectionRuleWrite checks organization boundaries for a
-// rule create/update when organization isolation is enabled.
+// rule create/update when organization isolation is enabled; global-staff
+// owners keep legacy existence-only validation.
 func ValidateAddressBookCollectionRuleWrite(tx *gorm.DB, rule *model.AddressBookCollectionRule) error {
 	if !organizationsFeatureEnabled() {
 		return nil
@@ -780,32 +811,46 @@ func ValidateAddressBookCollectionRuleWrite(tx *gorm.DB, rule *model.AddressBook
 	return validateAddressBookCollectionRuleWrite(tx, rule)
 }
 
-func addressBookMemberOrg(tx *gorm.DB, userID uint) (uint, bool, error) {
+// addressBookRuleOwner resolves a persisted rule owner. Global staff are the
+// legacy personal namespace (organization ignored); any other owner must be a
+// valid member of an existing enabled organization.
+func addressBookRuleOwner(tx *gorm.DB, userID uint) (orgID uint, globalStaff bool, ok bool, err error) {
 	if tx == nil || userID == 0 {
-		return 0, false, nil
+		return 0, false, false, nil
 	}
 	var user model.User
-	err := scopeSubqueryDB(tx).Select("id", "role", "organization_id", "org_role").
+	err = scopeSubqueryDB(tx).Select("id", "role", "organization_id", "org_role").
 		First(&user, userID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, false, nil
+		return 0, false, false, nil
 	}
 	if err != nil {
-		return 0, false, err
+		return 0, false, false, err
 	}
-	if isGlobalStaffRole(effectiveUserRole(&user)) || user.OrganizationId == 0 || !validOrganizationRole(user.OrgRole) {
-		return 0, false, nil
+	if isGlobalStaffRole(effectiveUserRole(&user)) {
+		return 0, true, true, nil
+	}
+	if user.OrganizationId == 0 || !validOrganizationRole(user.OrgRole) {
+		return 0, false, false, nil
 	}
 	if _, err := loadEnabledOrganization(scopeSubqueryDB(tx), user.OrganizationId); err != nil {
 		if errors.Is(err, ErrOrgContextDenied) {
-			return 0, false, nil
+			return 0, false, false, nil
 		}
-		return 0, false, err
+		return 0, false, false, err
 	}
-	return user.OrganizationId, true, nil
+	return user.OrganizationId, false, true, nil
 }
 
-func validateAddressBookRuleFieldsOrg(tx *gorm.DB, rule *model.AddressBookCollectionRule, ownerOrg uint) error {
+func addressBookMemberOrg(tx *gorm.DB, userID uint) (uint, bool, error) {
+	orgID, globalStaff, ok, err := addressBookRuleOwner(tx, userID)
+	if err != nil || !ok || globalStaff {
+		return 0, false, err
+	}
+	return orgID, true, nil
+}
+
+func validateAddressBookRuleCollection(tx *gorm.DB, rule *model.AddressBookCollectionRule) error {
 	if rule.CollectionId == 0 {
 		return ErrAddressBookCollectionRuleInvalid
 	}
@@ -819,6 +864,13 @@ func validateAddressBookRuleFieldsOrg(tx *gorm.DB, rule *model.AddressBookCollec
 	}
 	if collection.UserId != rule.UserId {
 		return ErrAddressBookCollectionRuleInvalid
+	}
+	return nil
+}
+
+func validateAddressBookRuleFieldsOrg(tx *gorm.DB, rule *model.AddressBookCollectionRule, ownerOrg uint) error {
+	if err := validateAddressBookRuleCollection(tx, rule); err != nil {
+		return err
 	}
 	switch rule.Type {
 	case model.ShareAddressBookRuleTypePersonal:
@@ -846,6 +898,45 @@ func validateAddressBookRuleFieldsOrg(tx *gorm.DB, rule *model.AddressBookCollec
 		}
 		if ownerOrg == 0 || group.OrganizationId != ownerOrg {
 			return gorm.ErrRecordNotFound
+		}
+	default:
+		return ErrAddressBookCollectionRuleInvalid
+	}
+	return nil
+}
+
+// validateAddressBookRuleFieldsGlobalStaff applies the legacy existence checks
+// for a global-staff rule owner: the collection must exist and belong to the
+// owner, and a personal target user or target group must exist. Organization
+// equality constraints are skipped for the legacy global-staff namespace.
+func validateAddressBookRuleFieldsGlobalStaff(tx *gorm.DB, rule *model.AddressBookCollectionRule) error {
+	if err := validateAddressBookRuleCollection(tx, rule); err != nil {
+		return err
+	}
+	switch rule.Type {
+	case model.ShareAddressBookRuleTypePersonal:
+		if rule.ToId == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		var user model.User
+		if err := scopeSubqueryDB(tx).Select("id").
+			Where("id = ?", rule.ToId).First(&user).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return gorm.ErrRecordNotFound
+			}
+			return err
+		}
+	case model.ShareAddressBookRuleTypeGroup:
+		if rule.ToId == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		var group model.Group
+		if err := scopeSubqueryDB(tx).Select("id").
+			Where("id = ?", rule.ToId).First(&group).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return gorm.ErrRecordNotFound
+			}
+			return err
 		}
 	default:
 		return ErrAddressBookCollectionRuleInvalid
@@ -892,21 +983,31 @@ func validateAddressBookCollectionRuleWrite(tx *gorm.DB, rule *model.AddressBook
 	if effective.UserId == 0 {
 		return ErrAddressBookCollectionRuleInvalid
 	}
-	ownerOrg, ok, err := addressBookMemberOrg(tx, effective.UserId)
+	ownerOrg, ownerGlobalStaff, ownerOK, err := addressBookRuleOwner(tx, effective.UserId)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if !ownerOK {
 		return gorm.ErrRecordNotFound
 	}
 	if existing != nil {
-		existingOwnerOrg, existingOK, err := addressBookMemberOrg(tx, existing.UserId)
+		existingOwnerOrg, existingGlobalStaff, existingOK, err := addressBookRuleOwner(tx, existing.UserId)
 		if err != nil {
 			return err
 		}
-		if !existingOK || existingOwnerOrg != ownerOrg {
+		if !existingOK || existingGlobalStaff != ownerGlobalStaff || existingOwnerOrg != ownerOrg {
 			return ErrAddressBookCollectionRuleInvalid
 		}
+	}
+	if ownerGlobalStaff {
+		if existing != nil {
+			if err := validateAddressBookRuleFieldsGlobalStaff(tx, existing); err != nil {
+				return err
+			}
+		}
+		return validateAddressBookRuleFieldsGlobalStaff(tx, &effective)
+	}
+	if existing != nil {
 		if err := validateAddressBookRuleFieldsOrg(tx, existing, ownerOrg); err != nil {
 			return err
 		}

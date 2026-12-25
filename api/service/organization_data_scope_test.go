@@ -496,6 +496,45 @@ func TestAddressBookRuleScopeAndCrossOrgValidity(t *testing.T) {
 		t.Fatalf("group-rule UserMaxRule = %d", got)
 	}
 
+	// Global staff keep the legacy personal namespace: a global-staff rule
+	// owner needs only an owned collection and an existing target, while org
+	// members still cannot read a global-staff collection through rules.
+	adminCollection := f.createCollection(f.admin.Id, "Admin Personal")
+	globalRule := &model.AddressBookCollectionRule{
+		UserId: f.admin.Id, CollectionId: adminCollection.Id, Rule: model.ShareAddressBookRuleRuleRead,
+		Type: model.ShareAddressBookRuleTypePersonal, ToId: readerA.Id,
+	}
+	if err := AllService.AddressBookService.CreateRule(globalRule); err != nil {
+		t.Fatalf("create global-staff personal rule: %v", err)
+	}
+	if got := AllService.AddressBookService.UserMaxRule(readerA, f.admin.Id, adminCollection.Id); got != 0 {
+		t.Fatalf("org member UserMaxRule on global-staff collection = %d, want 0", got)
+	}
+	globalUpdate := &model.AddressBookCollectionRule{
+		Id: globalRule.Id, UserId: f.admin.Id, CollectionId: adminCollection.Id,
+		Rule: model.ShareAddressBookRuleRuleRead, Type: model.ShareAddressBookRuleTypeGroup,
+		ToId: shareGroupB.Id,
+	}
+	if err := AllService.AddressBookService.UpdateRule(globalUpdate); err != nil {
+		t.Fatalf("update global-staff rule to existing group: %v", err)
+	}
+	var storedGlobal model.AddressBookCollectionRule
+	if err := f.db.First(&storedGlobal, globalRule.Id).Error; err != nil ||
+		storedGlobal.Type != model.ShareAddressBookRuleTypeGroup || storedGlobal.ToId != shareGroupB.Id {
+		t.Fatalf("stored global-staff updated rule = %+v err=%v", storedGlobal, err)
+	}
+	globalOwnerChange := *globalUpdate
+	globalOwnerChange.UserId = ownerA.Id
+	if err := AllService.AddressBookService.UpdateRule(&globalOwnerChange); !errors.Is(err, ErrAddressBookCollectionRuleInvalid) {
+		t.Fatalf("global-staff rule owner change error = %v, want ErrAddressBookCollectionRuleInvalid", err)
+	}
+	if err := AllService.AddressBookService.CreateRule(&model.AddressBookCollectionRule{
+		UserId: f.admin.Id, CollectionId: collectionA.Id, Rule: model.ShareAddressBookRuleRuleRead,
+		Type: model.ShareAddressBookRuleTypePersonal, ToId: readerA.Id,
+	}); !errors.Is(err, ErrAddressBookCollectionRuleInvalid) {
+		t.Fatalf("global-staff mismatched collection error = %v, want ErrAddressBookCollectionRuleInvalid", err)
+	}
+
 	// Manually inserted cross-org/invalid rows must be ignored.
 	manualRows := []*model.AddressBookCollectionRule{
 		{UserId: ownerB.Id, CollectionId: collectionB.Id, Rule: model.ShareAddressBookRuleRuleFullControl, Type: model.ShareAddressBookRuleTypePersonal, ToId: readerB.Id},
@@ -734,6 +773,60 @@ func TestShareRecordScopeAndDisabledOwnerOrganization(t *testing.T) {
 	}
 	if got := AllService.AddressBookService.SharedPeer(shareDisabledAccount.ShareToken); got != nil {
 		t.Fatalf("disabled owner account share lookup = %+v, want nil", got)
+	}
+	userZero := f.createUser("owner-zero", model.RoleSelfService, 0, "", f.groupA.Id)
+	userInvalidRole := f.createUser("owner-invalid-role", model.RoleSelfService, f.orgA.Id, "", f.groupA.Id)
+	adminDisabled := f.createUser("disabled-global-staff", model.RoleAdmin, 0, "", 0)
+	if err := f.db.Model(&model.User{}).Where("id = ?", adminDisabled.Id).
+		Update("status", model.COMMON_STATUS_DISABLED).Error; err != nil {
+		t.Fatal(err)
+	}
+	shareDisabledGlobal := mkShare(adminDisabled, "token-disabled-global-staff")
+	if got := AllService.AddressBookService.SharedPeer(shareDisabledGlobal.ShareToken); got != nil {
+		t.Fatalf("disabled global-staff share lookup = %+v, want nil", got)
+	}
+
+	// Global staff create server-level legacy capabilities and redeem normally.
+	adminShare := &model.ShareRecord{UserId: f.admin.Id, PeerId: "peer-1", Password: "pw", Expire: 0}
+	if err := AllService.AddressBookService.ShareByWebClient(adminShare); err != nil || adminShare.ShareToken == "" {
+		t.Fatalf("global-staff share creation = %q err=%v", adminShare.ShareToken, err)
+	}
+	gotAdmin, adminScope := AllService.AddressBookService.SharedPeerScope(adminShare.ShareToken)
+	if gotAdmin == nil || gotAdmin.Id != adminShare.Id || !adminScope.Global || adminScope.OrgId != 0 {
+		t.Fatalf("global-staff share scope = %+v %+v, want record with GlobalScope", gotAdmin, adminScope)
+	}
+	createdOrgShare := &model.ShareRecord{UserId: userA.Id, PeerId: "peer-1", Password: "pw", Expire: 0}
+	if err := AllService.AddressBookService.ShareByWebClient(createdOrgShare); err != nil || createdOrgShare.ShareToken == "" {
+		t.Fatalf("org member share creation = %q err=%v", createdOrgShare.ShareToken, err)
+	}
+
+	var beforeRejected int64
+	if err := f.db.Model(&model.ShareRecord{}).Count(&beforeRejected).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		userID uint
+	}{
+		{"missing owner", 999999},
+		{"disabled owner", userDisabledAccount.Id},
+		{"disabled global staff owner", adminDisabled.Id},
+		{"disabled organization", userDisabled.Id},
+		{"missing organization", userMissing.Id},
+		{"organization-zero owner", userZero.Id},
+		{"invalid organization role", userInvalidRole.Id},
+	} {
+		record := &model.ShareRecord{UserId: tc.userID, PeerId: "peer-1", Password: "pw", Expire: 0}
+		if err := AllService.AddressBookService.ShareByWebClient(record); !errors.Is(err, ErrShareOwnerUnavailable) {
+			t.Fatalf("%s share creation error = %v, want ErrShareOwnerUnavailable", tc.name, err)
+		}
+		if record.ShareToken != "" {
+			t.Fatalf("%s rejected share still received token", tc.name)
+		}
+		var after int64
+		if err := f.db.Model(&model.ShareRecord{}).Count(&after).Error; err != nil || after != beforeRejected {
+			t.Fatalf("%s rejected share wrote a row: %d -> %d err=%v", tc.name, beforeRejected, after, err)
+		}
 	}
 	Config.App.OrganizationsEnabled = false
 	if got := AllService.AddressBookService.SharedPeer(shareDisabled.ShareToken); got == nil {

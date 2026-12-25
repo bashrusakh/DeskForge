@@ -197,6 +197,15 @@ fixed route templates and never contain usernames, organization names, email,
 tokens, IPs, request bodies, query strings or raw URLs; the default
 single-tenant baseline has zero unexpected divergences.
 
+With the flag on, an organization-zero non-global self-service account
+(`organization_id = 0`, empty or invalid `org_role`) is a server-level legacy
+account, not a member of any organization: it is rejected by the
+organization-scoped native and admin middleware (fail-closed) until
+re-provisioned or recreated in an organization. Organization-zero global staff
+remain global and allowed. Stage 4 has no organization-assignment path for
+organization-zero accounts; see the
+[rollout runbook](../docs/DEPLOYMENT.md#before-enabling-the-flag-on-an-existing-installation).
+
 With the flag on, every route remains additive and existing routes keep their
 guards:
 
@@ -293,11 +302,14 @@ batches are rejected as a whole before any mutation.
 - **User-owned and peer attribution:** Address books, collections, collection
   rules, tags, share records, user tokens and third-party links derive their
   organization through their owner's user row (a valid non-global member of an
-  enabled organization). Peers have no stored organization: a matched peer's
-  derived organization is its verified owner's organization when the owner is
-  not global staff, otherwise its device group's organization, otherwise 0; a
-  verified global-staff owner yields 0 and does not fall back to the device
-  group. Missing or inconsistent attribution is server-level (0).
+  enabled organization). Peers have no stored organization: a peer's derived
+  organization is its verified non-global owner's organization even when the
+  device group belongs to another organization, otherwise its device group's
+  organization, otherwise 0; a verified global-staff owner yields 0 and does
+  not fall back to the device group. Flag-on assignment requires newly assigned
+  verified owner and device group organizations to agree. Stored inconsistent
+  rows still derive through the verified owner for scope reads, while
+  organization-isolated ACL grants fail closed.
 - **Native directory and address book:** `/api/users`, `/api/peers`,
   `/api/device-group/accessible`, `/api/ab/shared/profiles`, `/api/ab/peers`,
   `/api/ab/peer/add` metadata, `/api/server-config`, `/api/admin/peer/simpleData`
@@ -307,17 +319,24 @@ batches are rejected as a whole before any mutation.
   peer metadata is not filled. SimpleData for an organization caller returns
   only requested ids present in its own address book and attributed to its
   organization; global staff keep arbitrary-id lookup.
-- **Collections, rules and ACL:** address-book collection/rule creation and
-  update require the collection owner, collection, target user/group and
-  device group to belong to the same enabled organization; organization-zero,
-  foreign, missing or disabled values fail as not-found/invalid. Rule and grant
-  reads/deletes are scope-filtered, manual cross-organization rows are ignored
-  during evaluation, and organization-isolated ACL evaluation fails closed with
-  `organization_denied` when subject, target, owner, owner group or device
-  group organizations are missing, zero or inconsistent. The singleton
-  `AccessPolicy` remains global server-level configuration; access requires
-  both endpoints in the same enabled organization (unassigned devices still
-  follow the global policy).
+- **Collections, rules and ACL:** collection ownership is immutable: an update
+  changes only the collection name, and a delete removes only child rules,
+  address books and tags matching both the collection id and the collection
+  owner. Address-book collection/rule creation and update for an organization
+  member require the collection owner, collection, target user/group and device
+  group to belong to the same enabled organization; organization-zero, foreign,
+  missing or disabled values fail as not-found/invalid. Global staff keep legacy
+  personal collections and rules: a rule owned by a persisted global-staff
+  account requires only that the collection exists and belongs to that owner and
+  that a personal target user or group exists, skipping organization equality;
+  an organization member still cannot access a global-staff collection through
+  rules or grants. Rule and grant reads/deletes are scope-filtered, manual
+  cross-organization rows are ignored during evaluation, and
+  organization-isolated ACL evaluation fails closed with `organization_denied`
+  when subject, target, owner, owner group or device group organizations are
+  missing, zero or inconsistent. The singleton `AccessPolicy` remains global
+  server-level configuration; access requires both endpoints in the same
+  enabled organization (unassigned devices still follow the global policy).
 - **Device credentials and assignments:** device API tokens created with the
   flag on bind to the persisted operator's enabled organization; global staff
   and nil operators create legacy organization-zero server tokens.
@@ -328,9 +347,17 @@ batches are rejected as a whole before any mutation.
   deployments carry their token's organization; an unowned or organization-zero
   peer can be claimed only through a consumed deployment whose organization
   matches the token, while a foreign-org or missing deployment answers the
-  unchanged deploy/CLI shape and writes nothing. CLI user and group targets
-  must belong to the token organization (or organization 0 for legacy tokens).
-  Disabling an organization revokes its device tokens and deletes its
+  unchanged deploy/CLI shape and writes nothing. With the flag on, `Deploy`
+  loads the persisted token row first: a missing or unreadable token, or a
+  caller-supplied non-zero token organization that disagrees with the persisted
+  row, fails closed as `SERVER_ERROR` with a failure audit and no write, and the
+  persisted organization is authoritative. An existing projection peer already
+  attributed to a foreign organization answers `ID_TAKEN` with no deployment
+  write even when HBBS reports the id not found; unowned and own-organization
+  rows keep existing rules. The deploy transaction also rejects any stored token
+  organization differing from the deployment organization. CLI user and group
+  targets must belong to the token organization (or organization 0 for legacy
+  tokens). Disabling an organization revokes its device tokens and deletes its
   unconsumed deployments; re-enabling does not restore revoked tokens or
   deleted deployments. Assignment, CLI assignment and permanent account
   deletion share the lock order account row then peer row, so concurrent
@@ -346,10 +373,16 @@ batches are rejected as a whole before any mutation.
   organization, while a present source must resolve unambiguously to the same
   enabled organization or the row is server-level 0. Cross-organization,
   unknown, ambiguous, missing or disabled attribution writes 0 (visible only to
-  global scope). Close/update events and duplicate-new dedup never recompute or
-  overwrite the stored organization. With the flag off, new login log and client
-  audit rows keep their legacy `organization_id` (caller/default value,
-  typically 0) without attribution queries. Server-observed audit writes carry
+  global scope). Close events, updates without a `from_peer`, and duplicate-new
+  dedup never recompute or overwrite the stored organization. An update that
+  supplies a non-empty `from_peer` recomputes the event organization from the
+  reporter and the new source: when the stored row organization is non-zero and
+  the result differs (including 0 for cross-organization, unknown, ambiguous,
+  missing or disabled attribution), the guarded update degrades it to 0; a
+  same-organization result preserves it, and a stored 0 is never promoted. With
+  the flag off, new login log and client audit rows keep their legacy
+  `organization_id` (caller/default value, typically 0) without attribution
+  queries. Server-observed audit writes carry
   the affected organization where owned; global policy, settings, license,
   backup and organization-zero actions stay at 0. Organization-scope queries
   exclude 0; global scope/auditors see all.
@@ -364,15 +397,19 @@ batches are rejected as a whole before any mutation.
   routes for these surfaces are exposed yet.
 - **Web-client share capability:** a share record has no organization column
   and the share token is an anonymous capability, not a user or device
-  credential. With the flag on the creator/owner must be a valid non-global
-  member of an enabled organization; the capability is tied to that owner
-  organization, the owner can list/revoke only its own records, and a foreign
-  organization user sees the not-found result. `POST /api/shared-peer` with a
-  valid token returns server settings and only that one peer's credential,
-  never a peer list; the token cannot authenticate admin, native, server-config
-  or device routes (401/403). Expired, deleted/revoked, unknown or
-  disabled/missing-owner shares fail with a nonzero response and no
-  credentials.
+  credential. With the flag on share creation validates the owner: an active
+  non-global owner must be a valid member of an enabled organization (the
+  capability is tied to that owner organization, the owner can list/revoke only
+  its own records, and a foreign organization user sees the not-found result),
+  while an active global-staff owner creates a server-level legacy capability
+  with no organization. Missing, disabled, organization-zero non-global, invalid
+  or disabled-organization owners are rejected at creation with a bounded
+  error. `POST /api/shared-peer` with a valid token returns server settings and
+  only that one peer's credential, never a peer list; the token cannot
+  authenticate admin, native, server-config or device routes (401/403).
+  Expired, deleted/revoked, unknown, disabled-owner, organization-zero
+  non-global, disabled-organization or missing-owner shares fail with a nonzero
+  response and no credentials.
 
 With `App.OrganizationsEnabled=true`, public self-service registration
 (`POST /api/admin/user/register`) is closed with the existing `RegisterClosed`
@@ -1481,7 +1518,7 @@ non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-Schema 313 adds the `organizations` root table (`id`, `name` varchar 128 not null default '', `status` int default 1, `seat_limit` int default 0, timestamps; non-unique name, index on `status`) and additive `organization_id` columns with short indexes on `groups`, `device_groups`, `users` (plus `org_role` varchar 32 default ''), `login_logs`, `audit_conns`, `audit_files`, `server_audits`, `device_api_tokens` and `device_deployments`. `peers.organization_id` is not added in v1: a device's organization is derived from its verified owner or device group, so no peer DDL is added. Schema DDL runs outside the transaction because MySQL implicitly commits DDL. A single-transaction, marker-gated (`organization_backfill_v313`) backfill inserts the default organization without an explicit id (LastInsertId) and attributes existing groups/device_groups, non-global self-service users (`org_role = 'org_member'`), login logs by user, and client audit rows whose `registration_guid` unambiguously maps to one matched peer with one verified organization; global staff (`admin`/`operator`/`auditor`) keep `organization_id = 0, org_role = ''`, and `server_audits` stays at 0. User-owned rows without an org column derive their organization from their user. A failure inside the gate rolls back both data and the marker. Fresh installs get the default organization, its default/share groups and the global admin with `organization_id = 0, org_role = ''`; `DefaultGroupIdFor` never falls back to org 1. Downgrade is additive: an older binary ignores the new columns/tables, and rows it creates remain `organization_id = 0` on re-upgrade because the marker exists, until explicitly assigned by a global admin (or a backup is restored). See [Database support](../docs/DATABASE-SUPPORT.md#migration-mechanism).
+Schema 313 adds the `organizations` root table (`id`, `name` varchar 128 not null default '', `status` int default 1, `seat_limit` int default 0, timestamps; non-unique name, index on `status`) and additive `organization_id` columns with short indexes on `groups`, `device_groups`, `users` (plus `org_role` varchar 32 default ''), `login_logs`, `audit_conns`, `audit_files`, `server_audits`, `device_api_tokens` and `device_deployments`. `peers.organization_id` is not added in v1: a device's organization is derived from its verified owner or device group, so no peer DDL is added. Schema DDL runs outside the transaction because MySQL implicitly commits DDL. A single-transaction, marker-gated (`organization_backfill_v313`) backfill inserts the default organization without an explicit id (LastInsertId) and attributes existing groups/device_groups, non-global self-service users (`org_role = 'org_member'`), login logs by user, and client audit rows whose `registration_guid` unambiguously maps to one matched peer with one verified organization; global staff (`admin`/`operator`/`auditor`) keep `organization_id = 0, org_role = ''`, and `server_audits` stays at 0. User-owned rows without an org column derive their organization from their user. A failure inside the gate rolls back both data and the marker. Fresh installs get the default organization, its default/share groups and the global admin with `organization_id = 0, org_role = ''`; `DefaultGroupIdFor` never falls back to org 1. Downgrade is additive: an older binary ignores the new columns/tables, and rows it creates remain `organization_id = 0` on re-upgrade because the marker exists. An organization-zero non-global self-service account is a server-level legacy account, not a member of any organization, and Stage 4 has no in-product organization-assignment path for it: with the flag off it keeps legacy behavior; with the flag on organization-scoped native and admin middleware reject it fail-closed until re-provisioned or recreated in an organization. Organization-zero global staff remain global and allowed. Before enabling `app.organizations-enabled` on an installation that ran with the flag off (or after a downgrade or older binary), identify organization-zero self-service accounts through the legacy global-admin directory or a backup, then delete and recreate them as organization members (or plan a data migration with a backup); see the [rollout runbook](../docs/DEPLOYMENT.md#before-enabling-the-flag-on-an-existing-installation). See [Database support](../docs/DATABASE-SUPPORT.md#migration-mechanism).
 
 Schema 312 enforces existing uniqueness invariants in the database: `address_book_collection_rules` is unique on `(type, collection_id, to_id)` through `idx_ab_rules_type_coll_to`, and `user_tokens.token` / `share_records.share_token` use unique indexes with their existing names. Duplicate rules, access tokens or share tokens fail closed during preflight with an error naming the duplicate count before any DDL, preserving existing rows and schema and not recording the version; after preflight passes, legacy non-unique indexes are dropped only when still non-unique and recreated as unique by `AutoMigrate`. `server_cmd_states` gains a nullable `identity_key` (SHA-256 hex of the canonical row identity, unique index): relay-list add/remove rows include the canonical list, direction and exact option; generic add/remove rows include exact command case and option; replace rows are unique per `(target, canonical command)` ignoring option (with id-server `rs`/`relay-servers` canonicalized together). The new column is added before `AutoMigrate`, existing rows are backfilled in Go with exact-case classification, exact duplicates are deduplicated in one DML transaction keeping the highest id (the last replay value for replace rows), and the removed count is logged. Fresh installs get the column and unique index from `AutoMigrate`; retries are idempotent. The 311 migration below is not rerun as a new migration, while `ensureHotPathIndexes` still runs idempotently during migration.
 

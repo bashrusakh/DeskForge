@@ -263,6 +263,47 @@ func jsonNumber(v uint) string {
 	return string(data)
 }
 
+func TestStage4GlobalStaffWebShareCapability(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	h := newOrgStage4WebClientHarness(t)
+	admin := h.createUser("global-share-admin", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+	h.grantToken(admin, "api-global-share-admin")
+	if err := h.db.Create(&model.AddressBook{
+		Id: "admin-peer", UserId: admin.Id, Username: "admin-host", Hostname: "host", Platform: "Linux",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	status, env, raw := h.request("api-global-share-admin", http.MethodPost,
+		"/api/admin/address_book/shareByWebClient",
+		`{"id":"admin-peer","password_type":"fixed","credential_format":"password","password":"admin-secret","expire":0}`, nil)
+	if status != http.StatusOK || env.Code != 0 {
+		t.Fatalf("global staff share creation status=%d code=%d raw=%s", status, env.Code, raw)
+	}
+	var created struct {
+		ShareToken string `json:"share_token"`
+	}
+	if err := json.Unmarshal(env.Data, &created); err != nil || created.ShareToken == "" {
+		t.Fatalf("decode global staff share token = %q err=%v data=%s", created.ShareToken, err, env.Data)
+	}
+	status, env, raw = h.request("", http.MethodPost, "/api/shared-peer",
+		`{"share_token":"`+created.ShareToken+`"}`, nil)
+	if status != http.StatusOK || env.Code != 0 {
+		t.Fatalf("global staff shared-peer status=%d code=%d raw=%s", status, env.Code, raw)
+	}
+	var shared struct {
+		Peer struct {
+			Info struct {
+				Id string `json:"id"`
+			} `json:"info"`
+			DevicePassword string `json:"device_password"`
+		} `json:"peer"`
+	}
+	if err := json.Unmarshal(env.Data, &shared); err != nil ||
+		shared.Peer.Info.Id != "admin-peer" || shared.Peer.DevicePassword != "admin-secret" {
+		t.Fatalf("global staff shared-peer payload = %+v err=%v raw=%s", shared, err, raw)
+	}
+}
+
 func TestStage4WebClientDeletedPeerScopeConsistency(t *testing.T) {
 	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
 	h := newOrgStage4WebClientHarness(t)
@@ -353,6 +394,36 @@ func TestStage4WebClientDeletedPeerScopeConsistency(t *testing.T) {
 	}
 	if deleted, ok := deletedByID["live-a"]; !ok || deleted {
 		t.Fatalf("ab peers live-a deleted=%v present=%v, want live: %s", deleted, ok, raw)
+	}
+
+	// The admin/my personal list uses the same scoped deleted marker: a foreign
+	// matched duplicate cannot mask an own-organization gone registration.
+	h.grantToken(userA, "api-user-a")
+	status, myEnv, raw := h.request("api-user-a", http.MethodGet,
+		"/api/admin/my/address_book/list?page=1&page_size=10", "", nil)
+	if status != http.StatusOK || myEnv.Code != 0 {
+		t.Fatalf("my address book list status=%d code=%d raw=%s", status, myEnv.Code, raw)
+	}
+	var myList struct {
+		List []struct {
+			Id      string `json:"id"`
+			Deleted bool   `json:"deleted"`
+		} `json:"list"`
+	}
+	if err := json.Unmarshal(myEnv.Data, &myList); err != nil {
+		t.Fatalf("decode my address book list: %v (%s)", err, myEnv.Data)
+	}
+	myDeleted := map[string]bool{}
+	for _, row := range myList.List {
+		myDeleted[row.Id] = row.Deleted
+	}
+	for _, id := range []string{"cross-deleted", "own-deleted"} {
+		if deleted, ok := myDeleted[id]; !ok || !deleted {
+			t.Fatalf("my list %s deleted=%v present=%v, want scoped deleted=true: %s", id, deleted, ok, raw)
+		}
+	}
+	if deleted, ok := myDeleted["live-a"]; !ok || deleted {
+		t.Fatalf("my list live-a deleted=%v present=%v, want live: %s", deleted, ok, raw)
 	}
 
 	for _, id := range []string{"cross-deleted", "own-deleted"} {

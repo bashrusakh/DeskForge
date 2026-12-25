@@ -393,19 +393,38 @@ func TestAuditOrganizationAttribution(t *testing.T) {
 		t.Fatalf("duplicate changed row: %+v err=%v", storedSame, err)
 	}
 
-	// Update and close never recompute or overwrite the stored organization.
-	update := &model.AuditConn{
-		Action: "", ConnId: 100, Uuid: connUUID, FromPeer: "source-b", FromName: "renamed",
+	// An update without a source preserves the stored organization, and a
+	// same-organization source keeps it as well.
+	if err := audits.RecordAuditConn(&model.AuditConn{
+		Action: "", ConnId: 100, Uuid: connUUID, FromName: "renamed",
 		RegistrationGuid: &guidA, OrganizationId: orgB.Id,
-	}
-	if err := audits.RecordAuditConn(update); err != nil {
-		t.Fatalf("update audit conn: %v", err)
+	}); err != nil {
+		t.Fatalf("update audit conn without source: %v", err)
 	}
 	if err := env.db.First(&storedSame, sameOrgID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if storedSame.OrganizationId != orgA.Id || storedSame.FromPeer != "source-b" || storedSame.FromName != "renamed" {
-		t.Fatalf("updated row = %+v, want org A preserved and fields updated", storedSame)
+	if storedSame.OrganizationId != orgA.Id || storedSame.FromPeer != "" || storedSame.FromName != "renamed" {
+		t.Fatalf("source-less updated row = %+v, want org A preserved and name updated", storedSame)
+	}
+	sameSourceUpdate := &model.AuditConn{
+		Action: "", ConnId: 100, Uuid: connUUID, FromPeer: "source-a", FromName: "same-source",
+		RegistrationGuid: &guidA, OrganizationId: orgB.Id,
+	}
+	if err := audits.RecordAuditConn(sameSourceUpdate); err != nil {
+		t.Fatalf("update audit conn same-org source: %v", err)
+	}
+	if err := env.db.First(&storedSame, sameOrgID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedSame.OrganizationId != orgA.Id || storedSame.FromPeer != "source-a" || storedSame.FromName != "same-source" {
+		t.Fatalf("same-org source updated row = %+v, want org A preserved and fields updated", storedSame)
+	}
+	if err := audits.RecordAuditConn(sameSourceUpdate); err != nil {
+		t.Fatalf("repeat same-org update: %v", err)
+	}
+	if err := env.db.First(&storedSame, sameOrgID).Error; err != nil || storedSame.OrganizationId != orgA.Id {
+		t.Fatalf("repeated same-org update row = %+v err=%v", storedSame, err)
 	}
 	if err := audits.RecordAuditConn(&model.AuditConn{
 		Action: model.AuditActionClose, ConnId: 100, Uuid: connUUID,
@@ -415,6 +434,59 @@ func TestAuditOrganizationAttribution(t *testing.T) {
 	}
 	if err := env.db.First(&storedSame, sameOrgID).Error; err != nil || storedSame.OrganizationId != orgA.Id || storedSame.CloseTime == 0 {
 		t.Fatalf("closed row = %+v err=%v, want org A preserved", storedSame, err)
+	}
+
+	// Updating an organization-A row with a foreign, unknown, ambiguous or
+	// disabled-org source degrades the stored organization to 0 in the same
+	// guarded update. A stored 0 is never promoted back.
+	foreignSources := []struct {
+		name   string
+		source string
+	}{
+		{"cross org", "source-b"},
+		{"unknown", "missing-source"},
+		{"ambiguous", "source-dup"},
+		{"disabled", "source-disabled"},
+	}
+	var degradedID uint
+	for i, tc := range foreignSources {
+		connId := int64(110 + i)
+		event := &model.AuditConn{
+			Action: model.AuditActionNew, ConnId: connId, PeerId: "target", Uuid: connUUID,
+			Nonce: fmt.Sprintf("degrade-%d", i), RegistrationGuid: &guidA,
+			Source: model.AuditSourceClient, OrganizationId: orgB.Id,
+		}
+		if err := audits.RecordAuditConn(event); err != nil {
+			t.Fatalf("%s: create empty-source row: %v", tc.name, err)
+		}
+		if err := env.db.First(event, event.Id).Error; err != nil || event.OrganizationId != orgA.Id {
+			t.Fatalf("%s: new row = %+v err=%v, want org A", tc.name, event, err)
+		}
+		if err := audits.RecordAuditConn(&model.AuditConn{
+			Action: "", ConnId: connId, Uuid: connUUID, FromPeer: tc.source, FromName: "degraded",
+			RegistrationGuid: &guidA, OrganizationId: orgB.Id,
+		}); err != nil {
+			t.Fatalf("%s: degrade update: %v", tc.name, err)
+		}
+		var stored model.AuditConn
+		if err := env.db.First(&stored, event.Id).Error; err != nil ||
+			stored.OrganizationId != 0 || stored.FromPeer != tc.source || stored.FromName != "degraded" {
+			t.Fatalf("%s: degraded row = %+v err=%v, want org 0 and fields updated", tc.name, stored, err)
+		}
+		if i == 0 {
+			degradedID = event.Id
+		}
+	}
+	if err := audits.RecordAuditConn(&model.AuditConn{
+		Action: "", ConnId: 110, Uuid: connUUID, FromPeer: "source-a", FromName: "no-promote",
+		RegistrationGuid: &guidA, OrganizationId: orgA.Id,
+	}); err != nil {
+		t.Fatalf("update degraded row with same-org source: %v", err)
+	}
+	var degraded model.AuditConn
+	if err := env.db.First(&degraded, degradedID).Error; err != nil ||
+		degraded.OrganizationId != 0 || degraded.FromPeer != "source-a" || degraded.FromName != "no-promote" {
+		t.Fatalf("degraded row after same-org source = %+v err=%v, want org 0 unchanged", degraded, err)
 	}
 	crossID := connIDs["cross org source"]
 	if err := audits.RecordAuditConn(&model.AuditConn{

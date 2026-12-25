@@ -113,12 +113,26 @@ func (ds *DeviceDeploymentService) Deploy(id, uuid, pk string, token *model.Devi
 		tokenId = token.Id
 		if organizationsFeatureEnabled() {
 			tokenOrg = token.OrganizationId
-			if tokenOrg == 0 && tokenId > 0 && DB != nil {
-				var stored model.DeviceApiToken
-				if err := DB.Select("id", "organization_id").Where("id = ?", tokenId).
-					Limit(1).Find(&stored).Error; err == nil && stored.Id != 0 {
-					tokenOrg = stored.OrganizationId
+			if tokenId > 0 {
+				if DB == nil {
+					tokenOrg = 0
+					recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultServerError))
+					return DeviceDeployResultServerError
 				}
+				var stored model.DeviceApiToken
+				err := DB.Select("id", "organization_id").Where("id = ?", tokenId).
+					Limit(1).Find(&stored).Error
+				if err != nil || stored.Id == 0 {
+					tokenOrg = 0
+					recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultServerError))
+					return DeviceDeployResultServerError
+				}
+				if token.OrganizationId != 0 && token.OrganizationId != stored.OrganizationId {
+					tokenOrg = stored.OrganizationId
+					recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultServerError))
+					return DeviceDeployResultServerError
+				}
+				tokenOrg = stored.OrganizationId
 			}
 		}
 	}
@@ -171,6 +185,18 @@ func (ds *DeviceDeploymentService) Deploy(id, uuid, pk string, token *model.Devi
 		return DeviceDeployResultServerError
 	}
 
+	if organizationsFeatureEnabled() {
+		conflict, err := existingDeployPeerOrgConflict(DB, id, tokenOrg)
+		if err != nil {
+			recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultServerError))
+			return DeviceDeployResultServerError
+		}
+		if conflict {
+			recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultIDTaken))
+			return DeviceDeployResultIDTaken
+		}
+	}
+
 	require, err := requireDeploymentEnabled(DB)
 	if err != nil {
 		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultServerError))
@@ -221,6 +247,30 @@ func registrationPeerOrgAllowed(db *gorm.DB, id string, tokenOrg uint) (bool, er
 		}
 	}
 	return true, nil
+}
+
+// existingDeployPeerOrgConflict reports whether any existing projection peer
+// row for id is attributed to an organization other than tokenOrg. Unowned and
+// own-organization rows continue through the existing registration policy.
+func existingDeployPeerOrgConflict(db *gorm.DB, id string, tokenOrg uint) (bool, error) {
+	if db == nil {
+		return false, errors.New("device deploy: database is nil")
+	}
+	var peers []model.Peer
+	if err := db.Select("row_id", "id", "user_id", "group_id", "assignment_state").
+		Where("id = ?", id).Find(&peers).Error; err != nil {
+		return false, err
+	}
+	for i := range peers {
+		org, err := PeerOrganizationID(db, &peers[i])
+		if err != nil {
+			return false, err
+		}
+		if org > 0 && org != tokenOrg {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // hasConsumedDeploymentOrg reports whether the id has a consumed deployment
@@ -348,10 +398,8 @@ func requireDeployTokenActive(tx *gorm.DB, tokenId, tokenOrg uint, now int64) er
 	case token.ExpiresAt > 0 && token.ExpiresAt <= now:
 		return ErrDeviceTokenExpired
 	}
-	if organizationsFeatureEnabled() && token.OrganizationId > 0 && token.OrganizationId != tokenOrg {
-		if err := requireDeviceDeployOrgEnabled(tx, token.OrganizationId); err != nil {
-			return err
-		}
+	if organizationsFeatureEnabled() && token.OrganizationId != tokenOrg {
+		return ErrDeviceTokenInvalid
 	}
 	return nil
 }

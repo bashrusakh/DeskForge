@@ -263,6 +263,23 @@ never include usernames, organization names, email, tokens, IPs, request
 bodies, query strings or raw URLs; the default single-tenant baseline has zero
 unexpected divergences.
 
+### Before enabling the flag on an existing installation
+
+An organization-zero non-global self-service account (`organization_id = 0`,
+empty or invalid `org_role`) is a server-level legacy account, not a member of
+any organization. While the flag is off it keeps legacy behavior; with the flag
+on, organization-scoped native and admin middleware reject it fail-closed until
+the account is re-provisioned or recreated in an organization. Global staff
+with `organization_id = 0` remain global and allowed.
+
+Stage 4 has no in-product organization assignment for organization-zero
+accounts. Before enabling `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true` on an
+installation that ran with the flag off (or after a downgrade or an older
+binary), identify organization-zero self-service accounts through the legacy
+global-admin account directory or a backup, then delete and recreate them as
+organization members (or plan a data migration with a backup). Public
+self-service registration stays closed while the flag is on.
+
 When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
 
 - **Global organization CRUD (global administrator only):**
@@ -293,20 +310,33 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   `/api/server-config`, `simpleData`, ACL rules/grants/evaluation,
   login logs and audit rows apply the persisted-principal organization scope;
   global staff keep the global legacy view. User-owned rows derive through
-  their owner account; peers derive through a verified non-global owner, else
-  the device group, else 0. Login log writes derive organization from the
-  persisted user's enabled membership; client audit reports write organization
-  0 when reporter or source organizations are cross-organization, unknown,
-  ambiguous or disabled. With the flag off, new login log and client audit rows
-  keep their legacy `organization_id` (caller/default value, typically 0).
-  Organization scope requires an enabled organization, excludes
-  organization-zero rows and returns the same not-found result for foreign and
-  missing objects; mixed-organization batches are rejected whole. The global
-  singleton access policy remains server-level configuration. The web-client
-  share token is an anonymous one-peer capability tied to the owner's
-  organization, exposes no peer list and cannot authenticate admin, native,
-  server-config or device routes; expired, revoked, unknown or disabled-owner
-  shares fail without credentials.
+  their owner account; peers derive through a verified non-global owner even
+  when the device group differs, else the device group, else 0. Flag-on
+  assignment requires newly assigned owner and group organizations to agree;
+  organization-isolated ACL evaluation fails closed with `organization_denied`
+  on missing, zero or inconsistent attribution. Collection ownership is
+  immutable (updates rename only, deletes scope child rows by collection id and
+  owner); organization-member collection rules stay strictly same-organization,
+  while global staff keep legacy personal collections/rules and server-level
+  share capabilities (non-global share owners still require a valid enabled
+  organization, and share creation validates the owner). Login log writes derive
+  organization from the persisted user's enabled membership; client audit
+  reports write organization 0 when reporter or source organizations are
+  cross-organization, unknown, ambiguous or disabled. A client audit update
+  with a non-empty `from_peer` recomputes the event organization: a non-zero
+  stored organization degrades to 0 when the result differs, a matching result
+  preserves it, and a stored 0 is never promoted; close events, updates
+  without a source and duplicate-new dedup preserve the stored organization.
+  With the flag off, new login log and client audit rows keep their legacy
+  `organization_id` (caller/default value, typically 0). Organization scope
+  requires an enabled organization, excludes organization-zero rows and returns
+  the same not-found result for foreign and missing objects; mixed-organization
+  batches are rejected whole. The global singleton access policy remains
+  server-level configuration. The web-client share token is an anonymous
+  one-peer capability tied to the owner's organization (server-level for
+  global-staff owners), exposes no peer list and cannot authenticate admin,
+  native, server-config or device routes; expired, revoked, unknown or
+  disabled-owner/organization shares fail without credentials.
 - **Device tokens and deployments after upgrade:** device API tokens created
   with the flag on bind to the persisted operator's enabled organization;
   global staff and the legacy `/api/admin/device_token/create` route create
@@ -318,6 +348,14 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   deployment whose organization matches the token; a deployment is consumed
   once and remains history. Cross-organization deploy/CLI operations answer the
   unchanged `ID_TAKEN`/plain-text shapes and write no peer or deployment row.
+  With the flag on, `Deploy` loads the persisted token row first: a missing or
+  unreadable token, or a caller-supplied non-zero token organization differing
+  from the persisted row, fails closed as `SERVER_ERROR` with a failure audit and
+  no write, and the persisted organization is authoritative. An existing
+  projection peer attributed to a foreign organization answers `ID_TAKEN` with
+  no deployment write even when HBBS reports the id not found; unowned and
+  own-organization rows keep existing rules, and the deploy transaction rejects
+  any stored token organization differing from the deployment organization.
   Assignment, CLI assignment and permanent account deletion lock the account
   row before peer rows, serializing delete-versus-assign. To enable a second
   organization, a global administrator creates it, provisions its members, and
@@ -341,8 +379,10 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
 - **Organization-scoped routes later:** scoped service helpers for login logs,
   client and server audit history and other data-plane surfaces are the Stage
   5 wiring contract; no Stage 5 organization UI or organization-scoped log/audit
-  routes are exposed yet. Existing global admin and personal routes keep their
-  current behavior. No new environment variable or schema migration is added.
+  routes are exposed yet. Existing global-admin and personal routes keep their
+  guards and shapes under the organization scope and fail-closed
+  organization-zero behavior above. No new environment variable or schema
+  migration is added.
 - **Organization portal reads:** `GET /api/admin/org/current`,
   `/api/admin/org/license`, `/api/admin/org/users` and
   `/api/admin/org/dashboard`. An `org_admin` addresses only the organization
