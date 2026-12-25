@@ -38,8 +38,8 @@
             { prop: 'created_at', label: T('CreatedAt'), type: 'date', minWidth: 330, slot: 'createdAt' },
             { prop: 'close_time', label: T('CloseTime'), type: 'date', minWidth: 190, slot: 'closeTime' },
             { prop: 'ip', label: T('Ip'), type: 'text' },
-            { prop: 'uuid', label: 'uuid', type: 'text' },
-            { prop: 'id', label: 'ID', type: 'text' }
+            { prop: 'uuid', label: T('Uuid'), type: 'text' },
+            { prop: 'id', label: T('Id'), type: 'text' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">

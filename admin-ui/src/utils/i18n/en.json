@@ -3391,6 +3391,9 @@
   "DeviceTokenLastUsed": {
     "One": "Last used"
   },
+  "DeviceTokenNewestFirst": {
+    "One": "Newest first"
+  },
   "DeviceTokenActive": {
     "One": "Active"
   },

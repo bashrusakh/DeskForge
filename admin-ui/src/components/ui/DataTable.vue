@@ -1,5 +1,5 @@
 <template>
-  <div class="data-table">
+  <div ref="rootRef" class="data-table">
     <span v-if="loading" class="visually-hidden" role="status">{{ T('TableLoading') }}</span>
     <div class="data-table__scroller" :inert="loading">
       <el-table
@@ -12,7 +12,7 @@
           :default-sort="defaultSort"
           :size="tableSize"
           @selection-change="$emit('selection-change', $event)"
-          @sort-change="$emit('sort-change', $event)"
+          @sort-change="handleSortChange"
           @row-click="$emit('row-click', $event)"
           @row-dblclick="$emit('row-dblclick', $event)"
       >
@@ -89,10 +89,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, provide, useSlots, type PropType } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, provide, ref, useSlots, watch, type PropType } from 'vue'
 import EmptyState from './EmptyState.vue'
 import CellText from './CellText.vue'
 import { T } from '@/utils/i18n'
+import { isFocusable, restoreFocusWhenLost } from '@/utils/focus.ts'
 import { useAppStore } from '@/store/app'
 import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { formatDateTime } from '@/utils/displayTime.ts'
@@ -193,7 +194,7 @@ const props = defineProps({
   },
 })
 
-defineEmits<{
+const emit = defineEmits<{
   'selection-change': [selection: TableRow[]]
   'sort-change': [sort: TableSort]
   'row-click': [row: TableRow]
@@ -253,6 +254,120 @@ const formatDefaultCell = (row: TableRow, column: TableColumn): string | number 
   if (formatter) return formatter(row, null, value, 0)
   return value
 }
+
+const rootRef = ref<HTMLElement | null>(null)
+let pendingSortFocus: { trigger: HTMLElement; header: HTMLElement } | null = null
+let bodyScrollWrap: HTMLElement | null = null
+let tableObserver: MutationObserver | null = null
+
+const findSortableHeader = (target: HTMLElement | null): { trigger: HTMLElement; header: HTMLElement } | null => {
+  const root = rootRef.value
+  if (!root || !target || target === document.body || !root.contains(target)) return null
+  const header = target.closest<HTMLElement>('th.is-sortable')
+  if (!header || !header.closest('.el-table__header-wrapper')) return null
+  const trigger = target.closest<HTMLElement>('.caret-wrapper') ?? header.querySelector<HTMLElement>('.caret-wrapper')
+  return trigger ? { trigger, header } : null
+}
+
+const normalizeAriaSort = (): void => {
+  const root = rootRef.value
+  if (!root) return
+  for (const header of root.querySelectorAll<HTMLElement>('.el-table__header-wrapper th.is-sortable')) {
+    const sort = header.getAttribute('aria-sort')
+    if (sort !== null && sort !== 'ascending' && sort !== 'descending') header.removeAttribute('aria-sort')
+  }
+}
+
+const restoreSortFocus = (): void => {
+  const pending = pendingSortFocus
+  pendingSortFocus = null
+  if (!pending) return
+  const root = rootRef.value
+  if (!root || !root.contains(pending.header) || !pending.header.isConnected) return
+  const trigger = pending.trigger.isConnected
+    ? pending.trigger
+    : pending.header.querySelector<HTMLElement>('.caret-wrapper')
+  if (!trigger || !trigger.isConnected || trigger.closest('th.is-sortable') !== pending.header) return
+  if (!isFocusable(trigger)) return
+  restoreFocusWhenLost(pending.header, [trigger])
+}
+
+const handleSortChange = (sort: TableSort): void => {
+  pendingSortFocus = findSortableHeader(document.activeElement as HTMLElement | null)
+  emit('sort-change', sort)
+  nextTick(() => {
+    normalizeAriaSort()
+    if (!props.loading) restoreSortFocus()
+  })
+}
+
+const handleBodyScroll = (event: Event): void => {
+  const root = rootRef.value
+  const wrap = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  if (!root || !wrap) return
+  const header = root.querySelector<HTMLElement>('.el-table__header-wrapper')
+  if (header) header.scrollLeft = wrap.scrollLeft
+}
+
+const unbindBodyScroll = (): void => {
+  bodyScrollWrap?.removeEventListener('scroll', handleBodyScroll)
+  bodyScrollWrap = null
+}
+
+// Element Plus can replace or remount its internal scroll wrappers; bind to the
+// current inner wrapper and remove the previous listener before rebinding.
+const bindBodyScroll = (): void => {
+  const wrap = rootRef.value?.querySelector<HTMLElement>('.el-table__body-wrapper .el-scrollbar__wrap') ?? null
+  if (wrap === bodyScrollWrap) return
+  unbindBodyScroll()
+  bodyScrollWrap = wrap
+  bodyScrollWrap?.addEventListener('scroll', handleBodyScroll, { passive: true })
+}
+
+const observeTable = (): void => {
+  const root = rootRef.value
+  if (!root || tableObserver || typeof MutationObserver === 'undefined') return
+  tableObserver = new MutationObserver(() => {
+    bindBodyScroll()
+    normalizeAriaSort()
+  })
+  tableObserver.observe(root, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['aria-sort'],
+  })
+}
+
+watch(() => props.loading, (loading) => {
+  if (loading || !pendingSortFocus) return
+  nextTick(() => {
+    normalizeAriaSort()
+    restoreSortFocus()
+  })
+})
+
+onMounted(() => {
+  bindBodyScroll()
+  normalizeAriaSort()
+  observeTable()
+  nextTick(() => {
+    bindBodyScroll()
+    normalizeAriaSort()
+  })
+})
+
+onUpdated(() => {
+  bindBodyScroll()
+  normalizeAriaSort()
+})
+
+onBeforeUnmount(() => {
+  tableObserver?.disconnect()
+  tableObserver = null
+  unbindBodyScroll()
+  pendingSortFocus = null
+})
 </script>
 
 <style scoped lang="scss">

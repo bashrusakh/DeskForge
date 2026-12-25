@@ -32,7 +32,7 @@
             { prop: 'pkce_method', label: T('PkceMethod'), type: 'text', slot: 'pkceMethod' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
-            { prop: 'id', label: 'ID', type: 'text' },
+            { prop: 'id', label: T('Id'), type: 'text' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ]"
           @selection-change="selectedRows = $event"
@@ -44,11 +44,11 @@
         </template>
         <template #pkce="{ row }">
           <el-tag :type="row.pkce_enable ? 'success' : 'info'">
-            <cell-text :text="row.pkce_enable ? (row.pkce_method || '—') : T('NotAvailable')" />
+            <cell-text :text="T(row.pkce_enable ? 'Available' : 'NotAvailable')" />
           </el-tag>
         </template>
         <template #pkceMethod="{ row }">
-          <cell-text :text="row.pkce_method || '—'" />
+          <cell-text :text="row.pkce_enable ? (row.pkce_method || '—') : '—'" />
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[

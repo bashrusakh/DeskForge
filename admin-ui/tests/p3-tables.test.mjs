@@ -75,12 +75,20 @@ test('tag and collection tables use CellText cells with em dash fallbacks and ke
       /import CellText from '@\/components\/ui\/CellText\.vue'/,
       /\{ prop: 'name', label: T\('Name'\), type: 'text' \}/,
       /\{ label: T\('Color'\), type: 'text', slot: 'color' \}/,
+      /\{ prop: 'id', label: T\('Id'\), type: 'text' \}/,
       /<row-actions :actions="\[\s*\{ id: 'toEdit', label: T\('Edit'\), run: \(\) => toEdit\(row\) \}/,
       /<el-color-picker[^>]*v-model="formData\.color"/,
+      /<span class="visually-hidden">\{\{ T\('Color'\) \+ ': ' \+ \(currentColor \|\| '—'\) \}\}<\/span>/,
     ], path)
     assert.match(slotText(view, 'collection'),
       /<cell-text :text="row\.collection_id === 0 \? T\('MyAddressBook'\) : \([^\n]*\|\| '—'\)" \/>/, path)
-    assert.match(slotText(view, 'color'), /class="colors"[\s\S]*?class="colorbox"[\s\S]*?row\.color/, path)
+    const color = slotText(view, 'color')
+    assert.match(color, /class="colors"[\s\S]*?class="colorbox"/, path)
+    assert.match(color,
+      /<span class="visually-hidden">\{\{ T\('Color'\) \+ ': ' \+ \(row\.color \|\| '—'\) \}\}<\/span>/, path)
+    assert.match(color, /<div :style="\{backgroundColor: row\.color\}" class="dot" aria-hidden="true"><\/div>/, path)
+    assert.equal((view.match(/class="dot" aria-hidden="true"/g) || []).length, 2, path)
+    assert.match(view, /\.colorbox\s*\{[\s\S]*?width:\s*50px;[\s\S]*?height:\s*30px;[\s\S]*?\.dot\s*\{[\s\S]*?width:\s*10px;[\s\S]*?height:\s*10px;/, path)
   }
   const adminTag = src('views/tag/index.vue')
   matches(slotText(adminTag, 'owner'), [

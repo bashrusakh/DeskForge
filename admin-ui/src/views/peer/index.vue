@@ -141,14 +141,6 @@
         <template #lastSysinfoAt="{ row }">
           <cell-text :text="inventoryLabel(row) || '—'" />
         </template>
-        <template #group="{ row }">
-          <div class="data-table__cell-inline">
-            <el-tag v-if="row.group_id">
-              <cell-text :text="peerGroupLabel(row.group_id, groupListRes.list) || '—'" />
-            </el-tag>
-            <span v-else class="data-table__cell-meta">—</span>
-          </div>
-        </template>
         <template #ownerGroup="{ row }">
           <div class="data-table__cell-stack">
             <div class="data-table__cell-inline">
@@ -1155,15 +1147,14 @@
   const columnDraft = ref<ColumnSetting[]>([])
 
   const columnProps: Record<string, { prop: string; label?: string; type?: string; slot?: string }> = {
-    id: { prop: 'id', label: 'ID', type: 'text', slot: 'id' },
-    cpu: { prop: 'cpu', label: 'CPU', type: 'text' },
+    id: { prop: 'id', label: T('Id'), type: 'text', slot: 'id' },
+    cpu: { prop: 'cpu', label: T('Cpu'), type: 'text' },
     hostname: { prop: 'hostname', label: T('Hostname'), type: 'text' },
     memory: { prop: 'memory', label: T('Memory'), type: 'size' },
     os: { prop: 'os', label: T('Os'), type: 'text' },
     last_online_time: { prop: 'last_online_time', label: T('LastOnlineTime'), type: 'date', slot: 'lastOnlineTime' },
     last_online_ip: { prop: 'last_online_ip', label: T('LastOnlineIp'), type: 'text' },
     username: { prop: 'username', label: T('Username'), type: 'text' },
-    group_id: { prop: 'group_id', label: T('Group'), type: 'tag', slot: 'group' },
     owner_group: { prop: 'owner_group', label: T('OwnerGroup'), type: 'tag', slot: 'ownerGroup' },
     uuid: { prop: 'uuid', label: T('Uuid'), type: 'text' },
     version: { prop: 'version', label: T('Version'), type: 'text' },
@@ -1188,7 +1179,7 @@
   })
   const importFailureColumns = computed(() => [
     { prop: 'index', label: T('Index'), width: 80, preserveWidth: true },
-    { prop: 'id', label: 'ID', minWidth: 140 },
+    { prop: 'id', label: T('Id'), minWidth: 140 },
     { prop: 'result', label: T('Result'), width: 110, preserveWidth: true },
     { prop: 'reason', label: T('Reason'), minWidth: 160 },
   ])

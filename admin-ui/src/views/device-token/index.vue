@@ -8,6 +8,7 @@
     </page-header>
 
     <page-section :subtitle="listRes.error ? T('RecordCountUnknown') : T('RecordCount', { count: listRes.total })">
+      <p class="device-token-order-note">{{ T('DeviceTokenNewestFirst') }}</p>
       <data-table
           :data="listRes.list"
           :loading="listRes.loading"
@@ -255,6 +256,13 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: var(--space-3);
+}
+
+.device-token-order-note {
+  margin: 0 0 var(--space-2);
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-secondary);
 }
 
 .field-hint {

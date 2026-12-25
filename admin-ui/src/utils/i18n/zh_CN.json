@@ -3377,6 +3377,9 @@
   "DeviceTokenLastUsed": {
     "One": "最后使用"
   },
+  "DeviceTokenNewestFirst": {
+    "One": "最新优先"
+  },
   "DeviceTokenActive": {
     "One": "有效"
   },

@@ -36,7 +36,7 @@
           :columns="[
             { prop: 'alias', label: T('Alias'), type: 'text' },
             { label: T('Status'), type: 'status', slot: 'status' },
-            { prop: 'id', label: 'ID', type: 'text', slot: 'id', minWidth: 170 },
+            { prop: 'id', label: T('Id'), type: 'text', slot: 'id', minWidth: 170 },
             { label: T('Owner'), type: 'tag', slot: 'owner' },
             { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'username', label: T('Username'), type: 'text' },
@@ -250,7 +250,7 @@
     },
     {
       key: 'collection_id',
-      label: T('Name'),
+      label: T('AddressBook'),
       component: 'el-select',
       props: {
         filterable: true,

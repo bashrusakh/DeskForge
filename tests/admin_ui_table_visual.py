@@ -15,9 +15,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
-from admin_ui_browser import BASE, require
-from admin_ui_fixtures import (RICH_DEVICE_GROUPS, RICH_PEER_USERS, metrics_fixture,
-                               mock_table_api, rich_peer_fixture)
+from admin_ui_browser import BASE, check_focus_ring, contrast, require, require_contrast
+from admin_ui_fixtures import (RICH_DEVICE_GROUPS, RICH_PEER_USERS, doctor_report_fixture,
+                               metrics_fixture, mock_table_api, rich_peer_fixture)
 from admin_ui_server_visual import CATALOG, LOCALES, NARROW, VIEWPORTS
 
 
@@ -27,7 +27,7 @@ DEFAULT_TIMEOUT_MS = 15000
 expect.set_options(timeout=DEFAULT_TIMEOUT_MS)
 
 ALL_COLUMNS = (
-    "id", "hostname", "alias", "owner_group", "group_id", "username", "os",
+    "id", "hostname", "alias", "owner_group", "username", "os",
     "last_online_time", "last_online_ip", "version", "cpu", "memory", "uuid",
     "created_at", "updated_at", "match_state", "hbbs_status", "last_hbbs_seen",
     "last_sysinfo_at", "guid", "note",
@@ -35,10 +35,10 @@ ALL_COLUMNS = (
 COLUMN_INDEX = {"status": 1, **{name: 2 + index for index, name in enumerate(ALL_COLUMNS)},
                 "actions": 2 + len(ALL_COLUMNS)}
 HEADER_LABELS = (
-    ("literal", ""), ("key", "Status"), ("literal", "ID"), ("key", "Hostname"),
-    ("key", "Alias"), ("key", "OwnerGroup"), ("key", "Group"), ("key", "Username"),
+    ("literal", ""), ("key", "Status"), ("key", "Id"), ("key", "Hostname"),
+    ("key", "Alias"), ("key", "OwnerGroup"), ("key", "Username"),
     ("key", "Os"), ("key", "LastOnlineTime"), ("key", "LastOnlineIp"), ("key", "Version"),
-    ("literal", "CPU"), ("key", "Memory"), ("key", "Uuid"), ("key", "CreatedAt"),
+    ("key", "Cpu"), ("key", "Memory"), ("key", "Uuid"), ("key", "CreatedAt"),
     ("key", "UpdatedAt"), ("key", "DeviceRegistrationState"), ("key", "DeviceStatus"),
     ("key", "DeviceHbbsSeen"), ("key", "DeviceInventoryUpdated"), ("key", "DeviceGuid"),
     ("key", "Note"), ("key", "Actions"),
@@ -79,7 +79,9 @@ def translator(lang):
 
 
 def columns_init_script(lang, theme):
-    columns = json.dumps([{"name": name, "visible": True} for name in ALL_COLUMNS],
+    # Keep the obsolete group_id preference to prove saved preferences are
+    # sanitized by readColumnSettings and do not reintroduce a duplicate column.
+    columns = json.dumps([{"name": name, "visible": True} for name in (*ALL_COLUMNS, "group_id")],
                          separators=(",", ":"))
     return f"localStorage.setItem('peer_visible_columns', {json.dumps(columns)});"
 
@@ -179,6 +181,7 @@ GEOMETRY_JS = r"""() => {
       label: label ? { text: label.innerText.trim(), rect: box(label), height: label.getBoundingClientRect().height } : null,
       caret: box(caret),
       sortable: th.classList.contains('is-sortable'),
+      ariaSort: th.getAttribute('aria-sort'),
       titles: th.querySelectorAll('[title]').length,
     };
   });
@@ -384,6 +387,11 @@ def check_head_devices(page, translate, lang, width, theme, output, report, labe
         page.screenshot(path=str(output / f"head-{label}-devices.png"),
                         full_page=True, animations="disabled")
 
+    if lang == "en":
+        online_presence = page.locator(".devices-page .peer-presence.is-online").first
+        expect(online_presence).to_be_visible()
+        require_contrast(contrast(online_presence), f"{label}: online presence contrast")
+
     require(geometry["pageOverflow"] <= 1 and geometry["mainOverflow"] <= 1,
             f"{label}: page/main horizontal overflow {geometry['pageOverflow']}/{geometry['mainOverflow']}")
     require(abs(geometry["pageWidth"] - geometry["contentWidth"]) <= 2 and
@@ -430,6 +438,12 @@ def check_head_devices(page, translate, lang, width, theme, output, report, labe
             headers[COLUMN_INDEX["memory"]]["align"] == "right" and
             headers[COLUMN_INDEX["hbbs_status"]]["align"] == "left",
             f"{label}: selection/actions/size/status header alignment changed")
+    require(all(h["ariaSort"] in (None, "ascending", "descending") for h in headers),
+            f"{label}: invalid aria-sort: {[(h['text'], h['ariaSort']) for h in headers if h['ariaSort'] not in (None, 'ascending', 'descending')]}")
+    require(all(h["ariaSort"] is None for h in headers if not h["sortable"]),
+            f"{label}: non-sortable header has aria-sort")
+    require(all(h["ariaSort"] is None for h in headers),
+            f"{label}: initial unsorted headers carry aria-sort")
     require(geometry["headerTitles"] == 0, f"{label}: native title attribute on table header")
     require(geometry["overflowTooltipCells"] == 0,
             f"{label}: table cells use native/overflow tooltip wrappers")
@@ -504,7 +518,6 @@ def check_head_devices(page, translate, lang, width, theme, output, report, labe
                     f"{label}: owner+group row {row_index + 1} height {row['height']} expected ~45px")
 
         owner_cell = row["cells"][COLUMN_INDEX["owner_group"]]
-        group_cell = row["cells"][COLUMN_INDEX["group_id"]]
         registration_cell = row["cells"][COLUMN_INDEX["match_state"]]
         hbbs_cell = row["cells"][COLUMN_INDEX["hbbs_status"]]
         expected_owner = owner_label(fixture)
@@ -528,11 +541,9 @@ def check_head_devices(page, translate, lang, width, theme, output, report, labe
         if expected_group:
             require(expected_group in owner_cell["text"],
                     f"{label}: owner/group row {row_index + 1} lost group {expected_group!r}")
-            require(group_cell["text"] == expected_group,
-                    f"{label}: group cell row {row_index + 1} {group_cell['text']!r} != {expected_group!r}")
         else:
-            require(group_cell["text"] == "—",
-                    f"{label}: empty group is not em dash row {row_index + 1}: {group_cell['text']!r}")
+            require("—" in owner_cell["text"],
+                    f"{label}: empty group is not an em dash row {row_index + 1}: {owner_cell['text']!r}")
 
         tags = owner_cell["tags"]
         expected_owner_tags = (1 if expected_owner else 0) + (1 if expected_group else 0)
@@ -607,7 +618,7 @@ def check_head_devices(page, translate, lang, width, theme, output, report, labe
                     f"{label}: empty GUID is not an em dash row {row_index + 1}")
 
     long_cells = [
-        (0, "hostname"), (0, "os"), (0, "username"), (0, "owner_group"), (0, "group_id"),
+        (0, "hostname"), (0, "os"), (0, "username"), (0, "owner_group"),
         (4, "match_state"), (5, "hostname"), (5, "os"), (5, "match_state"),
         (6, "match_state"),
     ]
@@ -979,6 +990,11 @@ def check_default_columns_actions(browser, width, height, lang, theme, output, r
         page, pageerrors, console_errors = open_page(context, "/admin/devices", ".devices-page")
         try:
             wait_for_devices(page, translate, time_text=display_datetime(1000, lang))
+            expected_headers = ["", translate("Status"), translate("Id"), translate("Hostname"),
+                                translate("OwnerGroup"), translate("Username"), translate("Os"),
+                                translate("LastOnlineTime"), translate("Actions")]
+            headers = [text.strip() for text in page.locator(".devices-page .el-table__header-wrapper thead th .cell").all_inner_texts()]
+            require(headers == expected_headers, f"{label}: default columns changed: {headers} != {expected_headers}")
             geometry = page.evaluate(GEOMETRY_JS)
             require(geometry["pageOverflow"] <= 1 and geometry["mainOverflow"] <= 1,
                     f"{label}: page/main overflow {geometry['pageOverflow']}/{geometry['mainOverflow']}")
@@ -1162,6 +1178,199 @@ def check_clock_guard(browser, output, report):
                 page.close()
 
 
+def check_table_accessibility(browser, output, report):
+    width, height, lang, theme = 1280, 800, "en", "light"
+    label = f"{width}x{height}-{lang}-{theme}-table-a11y"
+    translate = translator(lang)
+    pending, hold = [], [False]
+
+    def handler(route):
+        path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
+        if path == "peer/list" and hold[0]:
+            pending.append(route)
+            return
+        mock_table_api(route)
+
+    with new_context(browser, width, height, lang, theme, handler=handler) as context:
+        page, pageerrors, console_errors = open_page(context, "/admin/devices", ".devices-page")
+        try:
+            wait_for_devices(page, translate, time_text=display_datetime(1000, lang))
+            sync = page.evaluate("""() => {
+                const root = document.querySelector('.devices-page')
+                const wrap = root?.querySelector('.el-table__body-wrapper .el-scrollbar__wrap')
+                const header = root?.querySelector('.el-table__header-wrapper')
+                if (!wrap || !header) return null
+                wrap.scrollLeft = 180
+                wrap.dispatchEvent(new Event('scroll'))
+                const result = { wrap: wrap.scrollLeft, header: header.scrollLeft, windowX: window.scrollX }
+                wrap.scrollLeft = 0
+                wrap.dispatchEvent(new Event('scroll'))
+                return result
+            }""")
+            require(sync is not None and sync["wrap"] > 0 and
+                    abs(sync["wrap"] - sync["header"]) <= 1 and sync["windowX"] == 0,
+                    f"{label}: header did not mirror body scrollLeft in the scroll event: {sync}")
+            sorts = page.evaluate("""() => [...document.querySelectorAll(
+                '.devices-page .el-table__header-wrapper th.is-sortable')].map(th => th.getAttribute('aria-sort'))""")
+            require(sorts and all(value is None for value in sorts),
+                    f"{label}: unsorted headers carry aria-sort: {sorts}")
+            trigger = page.locator(".devices-page .el-table__header-wrapper th.is-sortable").filter(
+                has_text=translate("Hostname")).first.locator(".caret-wrapper")
+            expect(trigger).to_have_count(1)
+            hold[0] = True
+            trigger.focus()
+            page.keyboard.press("Enter")
+            for _ in range(200):
+                if pending:
+                    break
+                page.wait_for_timeout(10)
+            require(len(pending) == 1, f"{label}: sort request was not held")
+            expect(page.locator(".devices-page .el-table")).to_have_attribute("aria-busy", "true")
+            require(page.locator(".devices-page .data-table__scroller").evaluate("el => el.hasAttribute('inert')"),
+                    f"{label}: loading table was not inert")
+            page.evaluate("document.activeElement?.blur()")
+            require(page.evaluate("document.activeElement === document.body"),
+                    f"{label}: focus did not move to body while loading")
+            pending.pop().fulfill(json={"code": 0, "data": rich_peer_fixture()})
+            hold[0] = False
+            expect(page.locator(".devices-page .el-table")).to_have_attribute("aria-busy", "false")
+            expect(page.locator(".devices-page .el-table__body-wrapper tbody tr")).to_have_count(8)
+            focus = page.evaluate("""() => {
+                const active = document.activeElement, header = active?.closest('th.is-sortable')
+                return { caret: active?.classList.contains('caret-wrapper') === true,
+                         header: header?.querySelector('.cell')?.innerText.trim() || null,
+                         ariaSort: header?.getAttribute('aria-sort') || null,
+                         sorts: [...document.querySelectorAll('.devices-page .el-table__header-wrapper th.is-sortable')].map(th => th.getAttribute('aria-sort')) }
+            }""")
+            require(focus["caret"] and translate("Hostname") in (focus["header"] or "") and focus["ariaSort"] == "ascending",
+                    f"{label}: focus was not restored to the sorted header caret: {focus}")
+            require(focus["sorts"].count("ascending") == 1 and all(value in (None, "ascending") for value in focus["sorts"]),
+                    f"{label}: sorted header aria-sort changed: {focus['sorts']}")
+            if output:
+                page.screenshot(path=str(output / f"head-{label}.png"), full_page=True, animations="disabled")
+            require(not pageerrors, f"{label}: pageerror: {pageerrors}")
+            require(not [text for text in console_errors if "Illegal invocation" in text],
+                    f"{label}: Illegal invocation")
+            report.append(dict(kind="table-accessibility", label=label,
+                               checked=["scroll-sync", "aria-sort", "loading-focus-restore"]))
+        finally:
+            hold[0] = False
+            pending.clear()
+            page.close()
+
+
+def check_relay_activity_narrow(browser, output, report):
+    width, height, lang, theme = 390, 844, "en", "light"
+    label = f"{width}x{height}-{lang}-{theme}-relay"
+    translate = translator(lang)
+    health = {"active_connections": 3, "total_bandwidth": 100, "single_bandwidth": 100,
+              "limit_speed": 100, "current_total_kbps": 10, "current_peak_kbps": 10,
+              "id_server": {"online": True, "port": 21116}, "relay_server": {"online": True, "port": 21117},
+              "database": {"online": True},
+              "usage": [{"ip": "2001:0db8:85a3:0000:0000:8a2e:0370:7334", "time": 30, "total": 12, "speed": 100},
+                        {"ip": "192.0.2.10", "time": 60, "total": 24, "speed": 50}]}
+    with new_context(browser, width, height, lang, theme,
+                     override={"dashboard/health": health}) as context:
+        page, pageerrors, console_errors = open_page(context, "/dashboard", ".dashboard")
+        try:
+            expect(page.locator(".health-card .top-table")).to_be_visible()
+            scroller = page.locator(".health-card .top-table-scroll")
+            expect(scroller).to_have_count(1)
+            expect(scroller.locator("table.top-table")).to_have_count(1)
+            for name, value in (("role", "region"), ("aria-label", translate("DashboardTopConnections")), ("tabindex", "0")):
+                expect(scroller).to_have_attribute(name, value)
+            expect(page.locator(".health-card .top-connections-header .top-table-scroll")).to_have_count(0)
+            expect(page.locator(".health-card .top-table-scroll .top-more")).to_have_count(0)
+            expect(page.locator(".health-card .top-connections > .top-more")).to_have_count(1)
+            geometry = page.evaluate("""() => {
+                const root = document.documentElement, main = document.querySelector('.app-main')
+                const card = document.querySelector('.health-card'), body = card?.querySelector('.el-card__body')
+                const scroller = card?.querySelector('.top-table-scroll')
+                if (!main || !card || !body || !scroller) return null
+                return { pageOverflow: root.scrollWidth - root.clientWidth, mainOverflow: main.scrollWidth - main.clientWidth,
+                         cardOverflow: card.scrollWidth - card.clientWidth, bodyOverflow: body.scrollWidth - body.clientWidth,
+                         scrollerOverflow: scroller.scrollWidth - scroller.clientWidth }
+            }""")
+            require(geometry is not None and geometry["pageOverflow"] <= 1 and geometry["mainOverflow"] <= 1 and
+                    geometry["cardOverflow"] <= 1 and geometry["bodyOverflow"] <= 1 and geometry["scrollerOverflow"] > 1,
+                    f"{label}: long IPv6 did not stay in a local scroller without page/card/body overflow: {geometry}")
+            scroller.focus()
+            expect(scroller).to_be_focused()
+            check_focus_ring(scroller, f"{label}: local scroller focus", {})
+            page.keyboard.press("ArrowRight")
+            scrolled = page.wait_for_function(
+                "() => document.querySelector('.health-card .top-table-scroll').scrollLeft > 0").json_value()
+            require(scrolled, f"{label}: focused region did not scroll with keyboard")
+            if output:
+                page.screenshot(path=str(output / f"head-{label}.png"), full_page=True, animations="disabled")
+            require(not pageerrors, f"{label}: pageerror: {pageerrors}")
+            require(not [text for text in console_errors if "Illegal invocation" in text],
+                    f"{label}: Illegal invocation")
+            report.append(dict(kind="relay-activity-scroll", label=label,
+                               checked=["region-name", "focus", "keyboard-scroll", "no-page-overflow"]))
+        finally:
+            page.close()
+
+
+def check_upgrade_environment(browser, output, report):
+    width, height, lang, theme = 1280, 800, "en", "light"
+    label = f"{width}x{height}-{lang}-{theme}-upgrade"
+    translate = translator(lang)
+    with new_context(browser, width, height, lang, theme) as context:
+        page, pageerrors, console_errors = open_page(context, "/admin/server/upgrade", ".upgrade-page")
+        try:
+            table = page.locator(".upgrade-page .data-table")
+            expect(table).to_be_visible()
+            rendered_table = table.locator(".el-table")
+            expect(rendered_table).to_have_class(re.compile(r"\bel-table--border\b"))
+            expect(rendered_table).to_have_class(re.compile(r"\bdata-table__table--compact\b"))
+            expect(rendered_table.locator(".el-table__header-wrapper th .cell")).to_have_text([
+                translate("UpgradeEnvironmentName"), translate("UpgradeEnvironmentPurpose"),
+                translate("UpgradeEnvironmentState")])
+            rows = rendered_table.locator(".el-table__body-wrapper tbody tr")
+            expect(rows).to_have_count(2)
+            expect(rows.nth(0)).to_contain_text("SECRET_ENCRYPTION_KEY")
+            expect(rows.nth(0)).to_contain_text("Encrypts stored credentials at rest")
+            expect(rows.nth(0).locator(".el-tag")).to_have_text(translate("UpgradeEnvironmentSet"))
+            expect(rows.nth(1)).to_contain_text("STUN")
+            expect(rows.nth(1).locator(".el-tag")).to_have_text(translate("UpgradeEnvironmentNotSet"))
+            geometry = page.evaluate("""() => {
+                const root = document.documentElement, main = document.querySelector('.app-main')
+                const table = document.querySelector('.upgrade-page .data-table')
+                if (!main || !table) return null
+                return { pageOverflow: root.scrollWidth - root.clientWidth, mainOverflow: main.scrollWidth - main.clientWidth,
+                         headerWidths: [...table.querySelectorAll('.el-table__header-wrapper th .cell')].map(el => el.getBoundingClientRect().width) }
+            }""")
+            require(geometry is not None and geometry["pageOverflow"] <= 1 and geometry["mainOverflow"] <= 1 and
+                    len(geometry["headerWidths"]) == 3 and 100 <= geometry["headerWidths"][2] <= 140,
+                    f"{label}: upgrade environment table geometry changed: {geometry}")
+            if output:
+                page.screenshot(path=str(output / f"head-{label}.png"), full_page=True, animations="disabled")
+            require(not pageerrors, f"{label}: pageerror: {pageerrors}")
+            require(not [text for text in console_errors if "Illegal invocation" in text],
+                    f"{label}: Illegal invocation")
+            report.append(dict(kind="upgrade-environment", label=label, checked=["columns", "rows", "state-tags", "widths"]))
+        finally:
+            page.close()
+
+    empty_report = doctor_report_fixture()
+    empty_report["environment"] = []
+    with new_context(browser, width, height, lang, theme,
+                     override={"config/doctor": empty_report}) as context:
+        page, pageerrors, console_errors = open_page(context, "/admin/server/upgrade", ".upgrade-page")
+        try:
+            empty = page.locator(".upgrade-page .data-table__empty")
+            expect(empty).to_be_visible()
+            expect(empty).to_contain_text(translate("UpgradeEnvironmentEmpty"))
+            expect(page.locator(".upgrade-page .el-table__body-wrapper tbody tr")).to_have_count(0)
+            require(not pageerrors, f"{label} empty: pageerror: {pageerrors}")
+            require(not [text for text in console_errors if "Illegal invocation" in text],
+                    f"{label} empty: Illegal invocation")
+            report.append(dict(kind="upgrade-environment-empty", label=label, checked=["empty-title"]))
+        finally:
+            page.close()
+
+
 def main():
     raw = os.environ.get("DESKFORGE_VISUAL_OUTPUT")
     output = Path(raw) / "table" if raw else None
@@ -1219,6 +1428,12 @@ def main():
             checked("head dashboard", lambda: check_dashboard(browser, output, report))
             checked("head display timezone", lambda: check_display_timezone(browser, output, report))
             print("PASS table UI head metrics/dashboard/display-timezone", flush=True)
+            checked("head table accessibility", lambda: check_table_accessibility(browser, output, report))
+            print("PASS table UI head table accessibility (scroll sync/aria-sort/focus)", flush=True)
+            checked("head relay activity narrow", lambda: check_relay_activity_narrow(browser, output, report))
+            print("PASS table UI head relay activity narrow local scroller", flush=True)
+            checked("head upgrade environment", lambda: check_upgrade_environment(browser, output, report))
+            print("PASS table UI head upgrade environment DataTable", flush=True)
             checked("head clock guard", lambda: check_clock_guard(browser, output, report))
             print("PASS table UI head clock guard routes", flush=True)
     finally:

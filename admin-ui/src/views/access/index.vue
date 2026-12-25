@@ -789,7 +789,7 @@ onMounted(() => {
 }
 
 .consequence--after {
-  color: var(--color-warning);
+  color: var(--semantic-warning-ink);
   font-weight: 600;
 }
 </style>

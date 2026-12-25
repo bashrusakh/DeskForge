@@ -48,7 +48,7 @@
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
             { prop: 'remark', label: T('Remark'), type: 'text' },
-            { prop: 'id', label: 'ID', type: 'text', width: 100 },
+            { prop: 'id', label: T('Id'), type: 'text', width: 100 },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"

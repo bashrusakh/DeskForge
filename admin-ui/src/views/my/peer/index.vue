@@ -62,7 +62,7 @@
           row-key="id"
           :columns="[
             { label: T('Status'), type: 'status', slot: 'status' },
-            { prop: 'id', label: 'ID', type: 'text', slot: 'id' },
+            { prop: 'id', label: T('Id'), type: 'text', slot: 'id' },
             { prop: 'hostname', label: T('Hostname'), type: 'text' },
             { prop: 'alias', label: T('Alias'), type: 'text' },
             { prop: 'username', label: T('Username'), type: 'text' },
@@ -70,7 +70,7 @@
             { prop: 'last_online_time', label: T('LastOnlineTime'), type: 'date', slot: 'lastOnlineTime' },
             { prop: 'last_online_ip', label: T('LastOnlineIp'), type: 'text' },
             { prop: 'version', label: T('Version'), type: 'text' },
-            { prop: 'cpu', label: 'CPU', type: 'text' },
+            { prop: 'cpu', label: T('Cpu'), type: 'text' },
             { prop: 'memory', label: T('Memory'), type: 'size' },
             { prop: 'uuid', label: T('Uuid'), type: 'text' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },

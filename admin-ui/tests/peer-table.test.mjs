@@ -29,6 +29,9 @@ test('peer views use shared table density, displayTime dates and no local date/o
   assert.match(admin, /import DisclosureTooltip from '@\/components\/ui\/DisclosureTooltip\.vue'/)
   const myView = my()
   assert.match(myView, /import CellText from '@\/components\/ui\/CellText\.vue'/)
+  for (const [name, text] of [['All Devices', admin], ['My Devices', myView]]) {
+    assert.ok(text.includes("label: T('Id')") && text.includes("label: T('Cpu')"), name)
+  }
 })
 
 test('All Devices date slots and snapshot use the shared display-time layer', () => {
@@ -84,7 +87,7 @@ test('HBBS status uses one accessible disclosure and the registration stack stay
   assert.doesNotMatch(registration, /el-tooltip|disclosure-tooltip/)
 })
 
-test('owner and group tags use CellText, explicit state text and em dash empties', () => {
+test('owner and group tags use one combined CellText slot, explicit state text and em dash empties', () => {
   const admin = peer()
   const owner = slotText(admin, 'ownerGroup')
   assert.match(owner, /class="data-table__cell-stack"/)
@@ -96,12 +99,9 @@ test('owner and group tags use CellText, explicit state text and em dash empties
   assert.match(owner, /<span v-else class="data-table__cell-meta">—<\/span>/)
   assert.doesNotMatch(owner, /assignment_state !== 2/)
   assert.doesNotMatch(owner, />\s*-\s*</)
-
-  const group = slotText(admin, 'group')
-  assert.match(group, /class="data-table__cell-inline"/)
-  assert.match(group, /<el-tag v-if="row\.group_id">\s*<cell-text :text="peerGroupLabel\(row\.group_id, groupListRes\.list\) \|\| '—'"/)
-  assert.match(group, /<span v-else class="data-table__cell-meta">—<\/span>/)
-  assert.doesNotMatch(group, />\s*-\s*</)
+  assert.match(owner, /<el-tag v-if="row\.group_id">\s*<cell-text :text="peerGroupLabel\(row\.group_id, groupListRes\.list\) \|\| '—'"/)
+  assert.equal(admin.includes('#group="{ row }"'), false)
+  assert.doesNotMatch(admin, /group_id:\s*\{\s*prop:\s*'group_id'/)
 })
 
 test('peer CSV export and table columns keep displayTime formatting and compact geometry', () => {

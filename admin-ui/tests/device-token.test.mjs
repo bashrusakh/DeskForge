@@ -80,6 +80,12 @@ test('the token page keeps one title, an honest count and shared row actions', (
   assert.equal((view.match(/T\('DeviceTokens'\)/g) || []).length, 1)
   // A failed load reports the count as unavailable, never as zero.
   assert.match(view, /listRes\.error \? T\('RecordCountUnknown'\) : T\('RecordCount'/)
+  // The fixed newest-first order is a separate non-interactive note, not a
+  // change to the count/error subtitle or an interactive sort.
+  assert.match(view, /<page-section[\s\S]*?<p class="device-token-order-note">\{\{ T\('DeviceTokenNewestFirst'\) \}\}<\/p>\s*<data-table/)
+  const columns = view.slice(view.indexOf('const columns'), view.indexOf('const createDialog'))
+  assert.doesNotMatch(columns, /\bsortable\b/)
+  assert.doesNotMatch(columns, /prop:\s*'id'/)
   // Revoke is a shared row action, and a revoked row hides it instead of
   // repeating the state tag as a disabled control.
   assert.match(view, /<row-actions :actions=/)
@@ -90,4 +96,6 @@ test('the token page keeps one title, an honest count and shared row actions', (
   // The one-time secret cannot be dismissed by Escape or the header X.
   assert.match(view, /:close-on-press-escape="false"/)
   assert.match(view, /:show-close="false"/)
+  const copy = Object.fromEntries(['en', 'ru', 'zh_CN'].map(lang => [lang, JSON.parse(readFileSync(new URL(`../src/utils/i18n/${lang}.json`, import.meta.url), 'utf8')).DeviceTokenNewestFirst.One]))
+  assert.deepEqual([copy.en, Boolean(copy.ru.trim()), Boolean(copy.zh_CN.trim())], ['Newest first', true, true])
 })
