@@ -322,21 +322,29 @@ batches are rejected as a whole before any mutation.
 - **Collections, rules and ACL:** collection ownership is immutable: an update
   changes only the collection name, and a delete removes only child rules,
   address books and tags matching both the collection id and the collection
-  owner. Address-book collection/rule creation and update for an organization
-  member require the collection owner, collection, target user/group and device
-  group to belong to the same enabled organization; organization-zero, foreign,
-  missing or disabled values fail as not-found/invalid. Global staff keep legacy
-  personal collections and rules: a rule owned by a persisted global-staff
-  account requires only that the collection exists and belongs to that owner and
-  that a personal target user or group exists, skipping organization equality;
-  an organization member still cannot access a global-staff collection through
-  rules or grants. Rule and grant reads/deletes are scope-filtered, manual
-  cross-organization rows are ignored during evaluation, and
-  organization-isolated ACL evaluation fails closed with `organization_denied`
-  when subject, target, owner, owner group or device group organizations are
-  missing, zero or inconsistent. The singleton `AccessPolicy` remains global
-  server-level configuration; access requires both endpoints in the same
-  enabled organization (unassigned devices still follow the global policy).
+  owner. Address-book collection-rule creation and update for an
+  organization-member owner require the rule owner and target user/group to
+  belong to the same enabled organization and the collection to belong to that
+  owner; organization-zero, foreign, missing or disabled-organization values
+  fail as not-found/invalid. Global staff keep legacy personal collections and
+  rules: a rule owned by a persisted global-staff account requires only that the
+  collection exists and belongs to that owner and that the target user or group
+  exists, skipping organization equality; an organization member still cannot
+  access a global-staff collection through rules. ACL user-group rule creation
+  requires both groups to belong to the same enabled organization, and ACL
+  device-group grant creation requires the device group and user or group
+  grantee to belong to the same enabled organization; organization-zero,
+  foreign, missing or disabled-organization values fail as not-found.
+  Organization-scoped ACL rule and grant list/delete helpers require an enabled
+  organization and filter to it; manual cross-organization rows are ignored
+  during evaluation, and organization-isolated ACL evaluation fails closed with
+  `organization_denied` when subject, subject group, target, owner, owner group
+  or device group organizations are missing, zero or inconsistent. Flag-on
+  assignment rejects a resulting verified owner and nonzero device-group
+  organization with differing, missing or invalid organizations as not-found.
+  The singleton `AccessPolicy` remains global server-level configuration; access
+  requires both endpoints in the same enabled organization (unassigned devices
+  still follow the global policy).
 - **Device credentials and assignments:** device API tokens created with the
   flag on bind to the persisted operator's enabled organization; global staff
   and nil operators create legacy organization-zero server tokens.
