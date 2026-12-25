@@ -590,6 +590,37 @@ func deviceCliPeerOrgAttribution(db *gorm.DB, peer *model.Peer) (uint, uint, uin
 	return groupOrg, 0, groupOrg, nil
 }
 
+// deviceCliVerifiedOwnerOrg applies assignment-time membership validation to a
+// preserved verified owner. Global staff and organization-zero legacy owners
+// yield 0; a non-global owner with a nonzero organization must hold a valid
+// enabled membership, otherwise the assignment is denied. A missing owner row
+// keeps the attribution helper's unowned behavior.
+func deviceCliVerifiedOwnerOrg(db *gorm.DB, userID uint) (uint, error) {
+	var owner model.User
+	err := scopeSubqueryDB(db).Select("id", "role", "organization_id", "org_role").
+		First(&owner, userID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if isGlobalStaffRole(effectiveUserRole(&owner)) || owner.OrganizationId == 0 {
+		return 0, nil
+	}
+	if !validOrganizationRole(owner.OrgRole) {
+		return 0, errDeviceCliOrgDenied
+	}
+	orgID, err := orgMembershipOrgID(db, &owner)
+	if err != nil {
+		return 0, err
+	}
+	if orgID == 0 {
+		return 0, errDeviceCliOrgDenied
+	}
+	return orgID, nil
+}
+
 // deviceCliPeerAllowed applies the flag-on peer boundary: every nonzero owner
 // or group attribution must match tokenOrg, and a peer with zero derived
 // attribution can be claimed only through a consumed deployment of tokenOrg.
@@ -729,12 +760,14 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 				}
 			}
 			if orgIsolation {
+				verifiedOwner := target.UserId > 0 &&
+					target.AssignmentState == model.PeerAssignmentStateVerified
 				finalOwnerOrg := uint(0)
-				if target.UserId > 0 && target.AssignmentState == model.PeerAssignmentStateVerified {
+				if verifiedOwner {
 					if a.UserName != nil && *a.UserName != "" {
 						finalOwnerOrg = targetUserOrg
 					} else {
-						_, ownerOrg, _, err := deviceCliPeerOrgAttribution(tx, &before)
+						ownerOrg, err := deviceCliVerifiedOwnerOrg(tx, target.UserId)
 						if err != nil {
 							return err
 						}
@@ -749,7 +782,8 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 					}
 					finalGroupOrg = groupOrg
 				}
-				if finalOwnerOrg > 0 && finalGroupOrg > 0 && finalOwnerOrg != finalGroupOrg {
+				if verifiedOwner && finalGroupOrg > 0 &&
+					(finalOwnerOrg == 0 || finalOwnerOrg != finalGroupOrg) {
 					return errDeviceCliOrgDenied
 				}
 				if finalOwnerOrg > 0 && finalOwnerOrg != tokenOrg {

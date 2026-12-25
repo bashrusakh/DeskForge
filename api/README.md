@@ -306,19 +306,22 @@ batches are rejected as a whole before any mutation.
   organization is its verified non-global owner's organization even when the
   device group belongs to another organization, otherwise its device group's
   organization, otherwise 0; a verified global-staff owner yields 0 and does
-  not fall back to the device group. Flag-on assignment requires newly assigned
-  verified owner and device group organizations to agree. Stored inconsistent
-  rows still derive through the verified owner for scope reads, while
-  organization-isolated ACL grants fail closed.
+  not fall back to the device group. Flag-on assignment requires a verified
+  non-global owner with a nonzero organization to hold a valid enabled
+  membership, and requires newly assigned verified owner and device group
+  organizations to agree. Stored inconsistent rows still derive through the
+  verified owner for scope reads, while organization-isolated ACL grants fail
+  closed.
 - **Native directory and address book:** `/api/users`, `/api/peers`,
   `/api/device-group/accessible`, `/api/ab/shared/profiles`, `/api/ab/peers`,
   `/api/ab/peer/add` metadata, `/api/server-config`, `/api/admin/peer/simpleData`
   and the share pickers (`/api/admin/user/groupUsers`,
   `/api/admin/my/groupUsers`) apply the organization scope. Injected
   `org_id`/`organization_id` fields and headers never change scope; foreign
-  peer metadata is not filled. SimpleData for an organization caller returns
-  only requested ids present in its own address book and attributed to its
-  organization; global staff keep arbitrary-id lookup.
+  peer metadata is not filled. SimpleData returns only requested ids present in
+  the caller's own address book and, for an organization caller, attributed to
+  its organization; only admin and operator callers keep arbitrary-id lookup,
+  while global auditors and other callers follow address-book filtering.
 - **Collections, rules and ACL:** collection ownership is immutable: an update
   changes only the collection name, and a delete removes only child rules,
   address books and tags matching both the collection id and the collection
@@ -340,8 +343,10 @@ batches are rejected as a whole before any mutation.
   during evaluation, and organization-isolated ACL evaluation fails closed with
   `organization_denied` when subject, subject group, target, owner, owner group
   or device group organizations are missing, zero or inconsistent. Flag-on
-  assignment rejects a resulting verified owner and nonzero device-group
-  organization with differing, missing or invalid organizations as not-found.
+  assignment rejects a verified non-global owner with a disabled, missing or
+  invalid nonzero organization, and rejects a resulting verified owner and
+  nonzero device-group organization with differing, missing or invalid
+  organizations as not-found.
   The singleton `AccessPolicy` remains global server-level configuration; access
   requires both endpoints in the same enabled organization (unassigned devices
   still follow the global policy).
@@ -365,9 +370,10 @@ batches are rejected as a whole before any mutation.
   rows keep existing rules. The deploy transaction also rejects any stored token
   organization differing from the deployment organization. CLI user and group
   targets must belong to the token organization (or organization 0 for legacy
-  tokens). Disabling an organization revokes its device tokens and deletes its
-  unconsumed deployments; re-enabling does not restore revoked tokens or
-  deleted deployments. Assignment, CLI assignment and permanent account
+  tokens); a preserved verified owner must hold a valid enabled membership and
+  agree with a nonzero group organization. Disabling an organization revokes
+  its device tokens and deletes its unconsumed deployments; re-enabling does
+  not restore revoked tokens or deleted deployments. Assignment, CLI assignment and permanent account
   deletion share the lock order account row then peer row, so concurrent
   delete-versus-assign serializes without lock inversion.
 - **Login logs and audit:** with the flag enabled, login log rows written by

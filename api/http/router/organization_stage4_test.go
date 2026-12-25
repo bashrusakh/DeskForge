@@ -906,3 +906,86 @@ func TestStage4GlobalStaffAddressBookLegacyAndScopedMembers(t *testing.T) {
 		t.Fatalf("org member own ab peers status=%d", status)
 	}
 }
+
+// TestStage4SimpleDataGlobalAuditorAddressBook pins the flag-on SimpleData
+// caller boundary: only admin and operator keep arbitrary-id lookup, while a
+// global auditor is limited to its own address book and organization members
+// stay restricted to their own organization.
+func TestStage4SimpleDataGlobalAuditorAddressBook(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	h := newOrgStage4Harness(t, true)
+	orgA := h.createOrg("SimpleData Org A", 0)
+	orgB := h.createOrg("SimpleData Org B", 0)
+	defaultA, _ := h.orgGroups(orgA.Id)
+	defaultB, _ := h.orgGroups(orgB.Id)
+	admin := h.createUserInGroup("sd-global-admin", model.RoleAdmin, 0, "", defaultA.Id)
+	operator := h.createUserInGroup("sd-global-operator", model.RoleOperator, 0, "", defaultA.Id)
+	auditor := h.createUserInGroup("sd-global-auditor", model.RoleAuditor, 0, "", defaultA.Id)
+	memberA := h.createUserInGroup("sd-member-a", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+	memberB := h.createUserInGroup("sd-member-b", model.RoleSelfService, orgB.Id, model.OrgRoleMember, defaultB.Id)
+	for _, user := range []*model.User{admin, operator, auditor, memberA, memberB} {
+		h.grantToken(user, "api-"+user.Username)
+	}
+	if err := h.db.Create(&model.PresenceSnapshot{
+		Id: model.PresenceSnapshotID, SyncedAt: time.Now().Unix(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	h.addScopedPeer("sd-a-peer", memberA.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, false)
+	h.addScopedPeer("sd-b-booked", memberB.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, false)
+	h.addScopedPeer("sd-b-unbooked", memberB.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, false)
+	h.addScopedPeer("sd-zero-peer", 0, 0, model.PeerAssignmentStateNone, model.PeerMatchStateMatched, false)
+	for _, book := range []model.AddressBook{
+		{Id: "sd-a-peer", UserId: auditor.Id},
+		{Id: "sd-b-booked", UserId: auditor.Id},
+		{Id: "sd-a-peer", UserId: memberA.Id},
+		{Id: "sd-b-booked", UserId: memberA.Id},
+		{Id: "sd-zero-peer", UserId: memberA.Id},
+	} {
+		if err := h.db.Create(&book).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	requested := `{"ids":["sd-a-peer","sd-b-booked","sd-b-unbooked","sd-zero-peer","sd-missing"]}`
+	simpleDataIDs := func(username string) map[string]bool {
+		t.Helper()
+		env := h.mustOK("api-"+username, http.MethodPost, "/api/admin/peer/simpleData", requested, nil)
+		var payload struct {
+			List []struct {
+				Id string `json:"id"`
+			} `json:"list"`
+			Total int `json:"total"`
+		}
+		if err := json.Unmarshal(env.Data, &payload); err != nil {
+			t.Fatalf("decode %s simpleData: %v (%s)", username, err, string(env.Data))
+		}
+		if payload.Total != len(payload.List) {
+			t.Fatalf("%s simpleData total=%d rows=%d", username, payload.Total, len(payload.List))
+		}
+		ids := make(map[string]bool, len(payload.List))
+		for _, row := range payload.List {
+			ids[row.Id] = true
+		}
+		return ids
+	}
+	for _, tc := range []struct {
+		username string
+		want     []string
+	}{
+		{"sd-global-admin", []string{"sd-a-peer", "sd-b-booked", "sd-b-unbooked", "sd-zero-peer"}},
+		{"sd-global-operator", []string{"sd-a-peer", "sd-b-booked", "sd-b-unbooked", "sd-zero-peer"}},
+		{"sd-global-auditor", []string{"sd-a-peer", "sd-b-booked"}},
+		{"sd-member-a", []string{"sd-a-peer"}},
+	} {
+		got := simpleDataIDs(tc.username)
+		if len(got) != len(tc.want) {
+			t.Fatalf("%s simpleData ids = %v, want %v", tc.username, got, tc.want)
+		}
+		for _, id := range tc.want {
+			if !got[id] {
+				t.Fatalf("%s simpleData missing %q: %v", tc.username, id, got)
+			}
+		}
+	}
+}

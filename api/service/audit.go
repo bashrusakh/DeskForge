@@ -80,23 +80,49 @@ func auditGuid(guid *string) string {
 	return *guid
 }
 
-// auditPeerOrganizations returns the derived organization of every matched
-// peer row selected by query. Compact fixtures without the peer/user/device
-// group tables yield no attribution.
-func auditPeerOrganizations(db *gorm.DB, query string, args ...any) ([]uint, error) {
-	if db == nil {
-		return nil, nil
+// auditOrganizationLookup caches schema probes and enabled-organization results
+// for one client audit event, so reporter and optional source attribution share
+// them without querying missing tables or repeating organization loads.
+type auditOrganizationLookup struct {
+	db          *gorm.DB
+	peerChecked bool
+	peerReady   bool
+	orgChecked  bool
+	orgReady    bool
+	enabledOrgs map[uint]uint
+}
+
+func (l *auditOrganizationLookup) peerAttributionReady() bool {
+	if !l.peerChecked {
+		l.peerChecked = true
+		l.peerReady = l.db != nil &&
+			l.db.Migrator().HasTable(&model.Peer{}) &&
+			l.db.Migrator().HasTable(&model.User{}) &&
+			l.db.Migrator().HasTable(&model.DeviceGroup{})
 	}
-	for _, table := range []any{&model.Peer{}, &model.User{}, &model.DeviceGroup{}} {
-		if !db.Migrator().HasTable(table) {
-			return nil, nil
-		}
+	return l.peerReady
+}
+
+func (l *auditOrganizationLookup) organizationTableReady() bool {
+	if !l.orgChecked {
+		l.orgChecked = true
+		l.orgReady = l.db != nil && l.db.Migrator().HasTable(&model.Organization{})
+	}
+	return l.orgReady
+}
+
+// peerOrganizations returns the derived organization of every matched peer row
+// selected by query. Compact fixtures without the peer/user/device group tables
+// yield no attribution.
+func (l *auditOrganizationLookup) peerOrganizations(query string, args ...any) ([]uint, error) {
+	if !l.peerAttributionReady() {
+		return nil, nil
 	}
 	expr := PeerAttributionExpr("peers", "audit_peer_owner", "audit_peer_dg")
 	var rows []struct {
 		OrganizationId uint `gorm:"column:organization_id"`
 	}
-	err := db.Model(&model.Peer{}).
+	err := l.db.Model(&model.Peer{}).
 		Joins("LEFT JOIN users AS audit_peer_owner ON audit_peer_owner.id = peers.user_id").
 		Joins("LEFT JOIN device_groups AS audit_peer_dg ON audit_peer_dg.id = peers.group_id").
 		Where("peers.match_state = ?", model.PeerMatchStateMatched).
@@ -113,38 +139,44 @@ func auditPeerOrganizations(db *gorm.DB, query string, args ...any) ([]uint, err
 	return orgs, nil
 }
 
-// enabledAuditOrganization returns orgID only when it is an existing enabled
+// enabledOrganization returns orgID only when it is an existing enabled
 // organization. Missing, disabled or absent organization tables yield 0.
-func enabledAuditOrganization(db *gorm.DB, orgID uint) (uint, error) {
-	if db == nil || orgID == 0 {
+func (l *auditOrganizationLookup) enabledOrganization(orgID uint) (uint, error) {
+	if l.db == nil || orgID == 0 {
 		return 0, nil
 	}
-	if !db.Migrator().HasTable(&model.Organization{}) {
+	if enabled, ok := l.enabledOrgs[orgID]; ok {
+		return enabled, nil
+	}
+	if !l.organizationTableReady() {
+		l.enabledOrgs[orgID] = 0
 		return 0, nil
 	}
-	_, err := loadEnabledOrganization(scopeSubqueryDB(db), orgID)
+	_, err := loadEnabledOrganization(scopeSubqueryDB(l.db), orgID)
 	if err != nil {
 		if errors.Is(err, ErrOrgContextDenied) {
+			l.enabledOrgs[orgID] = 0
 			return 0, nil
 		}
 		return 0, err
 	}
+	l.enabledOrgs[orgID] = orgID
 	return orgID, nil
 }
 
-// auditReporterOrganization derives the reporter's organization from the
-// matched peer projection carrying its resolved registration GUID. Missing or
+// reporterOrganization derives the reporter's organization from the matched
+// peer projection carrying its resolved registration GUID. Missing or
 // ambiguous rows and non-enabled organizations yield 0.
-func auditReporterOrganization(db *gorm.DB, guid *string) (uint, error) {
+func (l *auditOrganizationLookup) reporterOrganization(guid *string) (uint, error) {
 	value := auditGuid(guid)
 	if value == "" {
 		return 0, nil
 	}
-	orgs, err := auditPeerOrganizations(db, "peers.guid = ?", value)
+	orgs, err := l.peerOrganizations("peers.guid = ?", value)
 	if err != nil || len(orgs) != 1 {
 		return 0, err
 	}
-	return enabledAuditOrganization(db, orgs[0])
+	return l.enabledOrganization(orgs[0])
 }
 
 // auditEventOrganization derives the organization of one client audit event.
@@ -152,19 +184,20 @@ func auditReporterOrganization(db *gorm.DB, guid *string) (uint, error) {
 // resolve unambiguously to the same enabled reporter organization, otherwise
 // the row is server-level (0).
 func auditEventOrganization(db *gorm.DB, guid *string, fromPeer string) (uint, error) {
-	reporterOrg, err := auditReporterOrganization(db, guid)
+	lookup := &auditOrganizationLookup{db: db, enabledOrgs: make(map[uint]uint)}
+	reporterOrg, err := lookup.reporterOrganization(guid)
 	if err != nil || reporterOrg == 0 {
 		return 0, err
 	}
 	if fromPeer == "" {
 		return reporterOrg, nil
 	}
-	sourceOrgs, err := auditPeerOrganizations(db, "peers.id = ?", fromPeer)
+	sourceOrgs, err := lookup.peerOrganizations("peers.id = ?", fromPeer)
 	if err != nil || len(sourceOrgs) == 0 {
 		return 0, err
 	}
 	for _, sourceOrg := range sourceOrgs {
-		enabledOrg, err := enabledAuditOrganization(db, sourceOrg)
+		enabledOrg, err := lookup.enabledOrganization(sourceOrg)
 		if err != nil {
 			return 0, err
 		}

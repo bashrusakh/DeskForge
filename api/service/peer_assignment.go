@@ -212,14 +212,19 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 					ownerOrg := uint(0)
 					if targetUserId > 0 && targetAssignment == model.PeerAssignmentStateVerified {
 						if !isGlobalStaffRole(effectiveUserRole(lockedUser)) &&
-							lockedUser.OrganizationId > 0 && !validOrganizationRole(lockedUser.OrgRole) {
-							return ErrPeerAssignOrgInvalid
+							lockedUser.OrganizationId > 0 {
+							if !validOrganizationRole(lockedUser.OrgRole) {
+								return ErrPeerAssignOrgInvalid
+							}
+							orgID, err := orgMembershipOrgID(tx, lockedUser)
+							if err != nil {
+								return err
+							}
+							if orgID == 0 {
+								return ErrPeerAssignOrgInvalid
+							}
+							ownerOrg = orgID
 						}
-						orgID, err := orgMembershipOrgID(tx, lockedUser)
-						if err != nil {
-							return err
-						}
-						ownerOrg = orgID
 						if groupOrg > 0 && (ownerOrg == 0 || ownerOrg != groupOrg) {
 							return ErrPeerAssignOrgInvalid
 						}

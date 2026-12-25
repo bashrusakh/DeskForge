@@ -516,9 +516,9 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 }
 
 // simpleDataScoped applies the stage-4 organization boundary to SimpleData.
-// Global staff keep arbitrary-id lookup; organization principals only receive
-// requested ids present in their own address book and attributed to their
-// organization.
+// Administrators and operators keep arbitrary-id lookup; every other caller,
+// including global auditors, receives only requested ids present in its own
+// address book and attributed within its organization scope.
 func (ct *Peer) simpleDataScoped(c *gin.Context, f *admin.SimpleDataQuery) {
 	caller := service.AllService.UserService.CurUser(c)
 	principal, err := service.RequestScopedPrincipal(c, caller)
@@ -532,7 +532,7 @@ func (ct *Peer) simpleDataScoped(c *gin.Context, f *admin.SimpleDataQuery) {
 		return
 	}
 	ids := f.Ids
-	if !principal.Scope.Global {
+	if !service.AllService.UserService.HasRole(principal.User, model.RoleAdmin, model.RoleOperator) {
 		owned, err := service.AllService.AddressBookService.AllowedPeerIdsForUser(principal.User.Id, f.Ids)
 		if err != nil {
 			response.FailStatus(c, 500, 500, "failed to load device")

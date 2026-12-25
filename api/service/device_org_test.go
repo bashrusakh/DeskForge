@@ -906,6 +906,18 @@ func TestAssignDeviceOrgValidationAndUserDeleteAudit(t *testing.T) {
 	group0 := mustCreateDeviceGroupInOrg(t, env.db, "assign-group-zero", 0)
 	peer := managedPeer(0x51)
 	mustCreatePeer(t, env.db, peer)
+	assertAuditMatchesPeerOrg := func(rowID uint) {
+		t.Helper()
+		saved := loadPeer(t, env.db, rowID)
+		peerOrg, err := PeerOrganizationID(env.db, &saved)
+		if err != nil {
+			t.Fatalf("PeerOrganizationID: %v", err)
+		}
+		audit := latestAudit(t, env.db, model.ServerAuditActionPeerAssign)
+		if audit.OrganizationId != peerOrg {
+			t.Fatalf("peer %d audit org = %d, PeerOrganizationID = %d", rowID, audit.OrganizationId, peerOrg)
+		}
+	}
 
 	if _, err := AllService.PeerService.AssignDevice(peer.RowId, assignUint(userA.Id), assignUint(groupA.Id), admin); err != nil {
 		t.Fatalf("valid org assignment: %v", err)
@@ -913,6 +925,7 @@ func TestAssignDeviceOrgValidationAndUserDeleteAudit(t *testing.T) {
 	if audit := latestAudit(t, env.db, model.ServerAuditActionPeerAssign); audit.OrganizationId != orgA.Id {
 		t.Fatalf("peer assign audit org = %d, want %d", audit.OrganizationId, orgA.Id)
 	}
+	assertAuditMatchesPeerOrg(peer.RowId)
 	beforeAuditCount := int64(0)
 	if err := env.db.Model(&model.ServerAudit{}).Where("action = ?", model.ServerAuditActionPeerAssign).
 		Count(&beforeAuditCount).Error; err != nil {
@@ -938,12 +951,14 @@ func TestAssignDeviceOrgValidationAndUserDeleteAudit(t *testing.T) {
 	if audit := latestAudit(t, env.db, model.ServerAuditActionPeerAssign); audit.OrganizationId != orgA.Id {
 		t.Fatalf("org owner org0 group audit org = %d, want %d", audit.OrganizationId, orgA.Id)
 	}
+	assertAuditMatchesPeerOrg(peer.RowId)
 	if _, err := AllService.PeerService.AssignDevice(peer.RowId, assignUint(0), assignUint(groupB.Id), admin); err != nil {
 		t.Fatalf("no-owner org group assignment: %v", err)
 	}
 	if audit := latestAudit(t, env.db, model.ServerAuditActionPeerAssign); audit.OrganizationId != orgB.Id {
 		t.Fatalf("no-owner org group audit org = %d, want %d", audit.OrganizationId, orgB.Id)
 	}
+	assertAuditMatchesPeerOrg(peer.RowId)
 	if _, err := AllService.PeerService.AssignDevice(peer.RowId, assignUint(userA.Id), nil, admin); !errors.Is(err, ErrPeerAssignOrgInvalid) {
 		t.Fatalf("org owner over foreign group error = %v, want ErrPeerAssignOrgInvalid", err)
 	}
@@ -953,12 +968,59 @@ func TestAssignDeviceOrgValidationAndUserDeleteAudit(t *testing.T) {
 	if audit := latestAudit(t, env.db, model.ServerAuditActionPeerAssign); audit.OrganizationId != orgB.Id {
 		t.Fatalf("org B peer assign audit org = %d, want %d", audit.OrganizationId, orgB.Id)
 	}
+	assertAuditMatchesPeerOrg(peer.RowId)
+
+	disabledOrg := env.createOrg("Assign Disabled Org", 0)
+	disabledOwner := env.createUser("assign-disabled-owner", model.RoleSelfService, disabledOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+	setTestOrgDisabled(t, env, disabledOrg.Id)
+	missingOrgOwner := env.createUser("assign-missing-org-owner", model.RoleSelfService, 999999, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+	zeroOwner := env.createUser("assign-zero-owner", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+	peerDisabledOwner := managedPeer(0x54)
+	peerDisabledOwner.UserId = disabledOwner.Id
+	peerDisabledOwner.AssignmentState = model.PeerAssignmentStateVerified
+	mustCreatePeer(t, env.db, peerDisabledOwner)
+	peerMissingOrgOwner := managedPeer(0x55)
+	mustCreatePeer(t, env.db, peerMissingOrgOwner)
+	var rejectedAuditsBefore int64
+	if err := env.db.Model(&model.ServerAudit{}).Where("action = ?", model.ServerAuditActionPeerAssign).
+		Count(&rejectedAuditsBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AllService.PeerService.AssignDevice(peerDisabledOwner.RowId, nil, assignUint(group0.Id), admin); !errors.Is(err, ErrPeerAssignOrgInvalid) {
+		t.Fatalf("disabled-org verified owner error = %v, want ErrPeerAssignOrgInvalid", err)
+	}
+	if _, err := AllService.PeerService.AssignDevice(peerMissingOrgOwner.RowId, assignUint(missingOrgOwner.Id), nil, admin); !errors.Is(err, ErrPeerAssignOrgInvalid) {
+		t.Fatalf("missing-org verified owner error = %v, want ErrPeerAssignOrgInvalid", err)
+	}
+	var rejectedAuditsAfter int64
+	if err := env.db.Model(&model.ServerAudit{}).Where("action = ?", model.ServerAuditActionPeerAssign).
+		Count(&rejectedAuditsAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rejectedAuditsAfter != rejectedAuditsBefore {
+		t.Fatalf("rejected org assignments wrote audits: %d -> %d", rejectedAuditsBefore, rejectedAuditsAfter)
+	}
+	if saved := loadPeer(t, env.db, peerDisabledOwner.RowId); saved.UserId != disabledOwner.Id ||
+		saved.GroupId != 0 || saved.AssignmentState != model.PeerAssignmentStateVerified {
+		t.Fatalf("rejected disabled-org assignment changed peer: %+v", saved)
+	}
+	if saved := loadPeer(t, env.db, peerMissingOrgOwner.RowId); saved.UserId != 0 ||
+		saved.GroupId != 0 || saved.AssignmentState != model.PeerAssignmentStateNone {
+		t.Fatalf("rejected missing-org assignment changed peer: %+v", saved)
+	}
+	peerZeroOwner := managedPeer(0x56)
+	mustCreatePeer(t, env.db, peerZeroOwner)
+	if _, err := AllService.PeerService.AssignDevice(peerZeroOwner.RowId, assignUint(zeroOwner.Id), assignUint(group0.Id), admin); err != nil {
+		t.Fatalf("org-zero legacy owner assignment: %v", err)
+	}
+	assertAuditMatchesPeerOrg(peerZeroOwner.RowId)
 
 	peerStaff := managedPeer(0x52)
 	mustCreatePeer(t, env.db, peerStaff)
 	if _, err := AllService.PeerService.AssignDevice(peerStaff.RowId, assignUint(admin.Id), assignUint(group0.Id), admin); err != nil {
 		t.Fatalf("global staff owner with org0 group: %v", err)
 	}
+	assertAuditMatchesPeerOrg(peerStaff.RowId)
 
 	env.cfg.App.OrganizationsEnabled = false
 	peerOff := managedPeer(0x53)
@@ -978,4 +1040,149 @@ func TestAssignDeviceOrgValidationAndUserDeleteAudit(t *testing.T) {
 	if audit := latestAudit(t, env.db, model.ServerAuditActionUserDelete); audit.OrganizationId != orgA.Id {
 		t.Fatalf("user delete audit org = %d, want %d", audit.OrganizationId, orgA.Id)
 	}
+}
+
+func TestDeviceCliOrgOwnerGroupConsistency(t *testing.T) {
+	env := newDeviceOrgTestEnv(t)
+	orgA := env.createOrg("Cli Consistency Org A", 0)
+	userA := deviceOrgMemberUser(env, "cli-consistency-user-a", orgA.Id)
+	staff := env.createUser("cli-consistency-staff", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+	zeroOwner := env.createUser("cli-consistency-zero", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+	invalidRoleOwner := env.createUser("cli-consistency-invalid", model.RoleSelfService, orgA.Id, "", model.COMMON_STATUS_ENABLE)
+	groupA := mustCreateDeviceGroupInOrg(t, env.db, "cli-consistency-group-a", orgA.Id)
+	group0 := mustCreateDeviceGroupInOrg(t, env.db, "cli-consistency-group-zero", 0)
+	tokenA, _ := orgAccessToken(t, env, orgA.Id, "cli-consistency-a")
+	lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{}}
+	AllService.PeerService.ClaimLookup = lookup
+	consume := func(t *testing.T, peer model.Peer, orgID uint) {
+		t.Helper()
+		if err := env.db.Create(&model.DeviceDeployment{
+			Id: peer.Id, OrganizationId: orgID, ConsumedAt: time.Now().Unix(),
+			ExpiresAt: time.Now().Add(time.Hour).Unix(),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	deviceCliAuditCount := func(t *testing.T) int64 {
+		t.Helper()
+		var count int64
+		if err := env.db.Model(&model.ServerAudit{}).
+			Where("action = ?", model.ServerAuditActionDeviceCli).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	assertFailureAudit := func(t *testing.T, before int64) {
+		t.Helper()
+		if got := deviceCliAuditCount(t); got != before+1 {
+			t.Fatalf("device_cli audits = %d, want %d", got, before+1)
+		}
+		audit := latestAudit(t, env.db, model.ServerAuditActionDeviceCli)
+		if audit.OrganizationId != orgA.Id || audit.Result != model.ServerAuditResultFailure ||
+			!strings.Contains(audit.Context, "cause=org_denied") ||
+			!strings.Contains(audit.Context, "cli_result=failed") {
+			t.Fatalf("denial audit = %+v", audit)
+		}
+	}
+
+	peerValid := createCliOrgPeer(t, env, lookup, 0x61, func(p *model.Peer) {
+		p.UserId = userA.Id
+		p.GroupId = groupA.Id
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
+	result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+		Id: peerValid.Id, Uuid: peerValid.Uuid, Note: cliString("valid"),
+	}, tokenA.Id)
+	assertDeviceCliLines(t, result, []string{"note: applied"})
+	if saved := loadPeer(t, env.db, peerValid.RowId); saved.Note != "valid" {
+		t.Fatalf("valid owner/group assignment = %+v", saved)
+	}
+	if audit := latestAudit(t, env.db, model.ServerAuditActionDeviceCli); audit.OrganizationId != orgA.Id ||
+		audit.Result != model.ServerAuditResultSuccess {
+		t.Fatalf("valid owner/group audit = %+v", audit)
+	}
+
+	peerOwnerOrg0Group := createCliOrgPeer(t, env, lookup, 0x62, func(p *model.Peer) {
+		p.UserId = userA.Id
+		p.GroupId = group0.Id
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
+	result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+		Id: peerOwnerOrg0Group.Id, Uuid: peerOwnerOrg0Group.Uuid, Note: cliString("org0-group"),
+	}, tokenA.Id)
+	assertDeviceCliLines(t, result, []string{"note: applied"})
+	if saved := loadPeer(t, env.db, peerOwnerOrg0Group.RowId); saved.Note != "org0-group" {
+		t.Fatalf("org owner with org0 group assignment = %+v", saved)
+	}
+
+	peerUnowned := createCliOrgPeer(t, env, lookup, 0x63, nil)
+	consume(t, peerUnowned, orgA.Id)
+	result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+		Id: peerUnowned.Id, Uuid: peerUnowned.Uuid, DeviceGroupName: cliString(groupA.Name),
+	}, tokenA.Id)
+	assertDeviceCliLines(t, result, []string{"device_group_name: assigned"})
+	if saved := loadPeer(t, env.db, peerUnowned.RowId); saved.GroupId != groupA.Id {
+		t.Fatalf("unowned device org group assignment = %+v", saved)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		ownerID uint
+		seed    byte
+	}{
+		{"global staff owner with org group", staff.Id, 0x64},
+		{"org-zero owner with org group", zeroOwner.Id, 0x65},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			peer := createCliOrgPeer(t, env, lookup, tc.seed, func(p *model.Peer) {
+				p.UserId = tc.ownerID
+				p.GroupId = groupA.Id
+				p.AssignmentState = model.PeerAssignmentStateVerified
+			})
+			consume(t, peer, orgA.Id)
+			beforeAudits := deviceCliAuditCount(t)
+			result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+				Id: peer.Id, Uuid: peer.Uuid, Note: cliString("rejected"),
+			}, tokenA.Id)
+			assertDeviceCliLines(t, result, []string{"device: assignment failed", "note: aborted"})
+			if saved := loadPeer(t, env.db, peer.RowId); saved.Note != "" ||
+				saved.UserId != tc.ownerID || saved.GroupId != groupA.Id {
+				t.Fatalf("rejected assignment changed peer: %+v", saved)
+			}
+			assertFailureAudit(t, beforeAudits)
+		})
+	}
+
+	peerInvalidRole := createCliOrgPeer(t, env, lookup, 0x66, func(p *model.Peer) {
+		p.UserId = invalidRoleOwner.Id
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
+	beforeAudits := deviceCliAuditCount(t)
+	result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+		Id: peerInvalidRole.Id, Uuid: peerInvalidRole.Uuid, Note: cliString("invalid-role"),
+	}, tokenA.Id)
+	assertDeviceCliLines(t, result, []string{"device: assignment failed", "note: aborted"})
+	if saved := loadPeer(t, env.db, peerInvalidRole.RowId); saved.Note != "" {
+		t.Fatalf("invalid-role owner assignment changed peer: %+v", saved)
+	}
+	assertFailureAudit(t, beforeAudits)
+
+	env.cfg.App.OrganizationsEnabled = false
+	peerOff := createCliOrgPeer(t, env, lookup, 0x67, func(p *model.Peer) {
+		p.UserId = staff.Id
+		p.GroupId = groupA.Id
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
+	result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+		Id: peerOff.Id, Uuid: peerOff.Uuid, Note: cliString("flagoff"),
+	}, tokenA.Id)
+	assertDeviceCliLines(t, result, []string{"note: applied"})
+	if saved := loadPeer(t, env.db, peerOff.RowId); saved.Note != "flagoff" {
+		t.Fatalf("flag-off legacy assignment = %+v", saved)
+	}
+	if audit := latestAudit(t, env.db, model.ServerAuditActionDeviceCli); audit.OrganizationId != 0 ||
+		audit.Result != model.ServerAuditResultSuccess {
+		t.Fatalf("flag-off legacy audit = %+v", audit)
+	}
+	env.cfg.App.OrganizationsEnabled = true
 }
