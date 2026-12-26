@@ -32,7 +32,7 @@
             { label: T('Token'), type: 'text', slot: 'token' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'expired_at', label: T('ExpireTime'), type: 'date', slot: 'expire', minWidth: 200 },
-            { prop: 'id', label: 'ID', type: 'text' },
+            { prop: 'id', label: T('Id'), type: 'text' },
             { label: T('Actions'), type: 'actions', slot: 'actions' }
           ].map(column => sortableColumn(column, sortFields))"
       >

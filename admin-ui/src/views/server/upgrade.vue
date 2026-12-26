@@ -174,27 +174,23 @@
       </page-section>
 
       <page-section :title="T('UpgradeEnvironmentTitle')" :subtitle="T('UpgradeEnvironmentHelp')">
-        <el-table
+        <data-table
             :data="report.environment"
             row-key="name"
-            size="small"
+            density="compact"
             border
-            :empty-text="T('UpgradeEnvironmentEmpty')"
+            :empty-title="T('UpgradeEnvironmentEmpty')"
+            :columns="environmentColumns"
         >
-          <el-table-column :label="T('UpgradeEnvironmentName')" min-width="280">
-            <template #default="{ row }">
-              <code class="upgrade-env-name">{{ row.name || '—' }}</code>
-            </template>
-          </el-table-column>
-          <el-table-column prop="purpose" :label="T('UpgradeEnvironmentPurpose')" min-width="260" />
-          <el-table-column :label="T('UpgradeEnvironmentState')" width="120">
-            <template #default="{ row }">
-              <el-tag size="small" :type="row.set ? 'success' : 'info'">
-                {{ row.set ? T('UpgradeEnvironmentSet') : T('UpgradeEnvironmentNotSet') }}
-              </el-tag>
-            </template>
-          </el-table-column>
-        </el-table>
+          <template #environmentName="{ row }">
+            <code class="upgrade-env-name">{{ row.name || '—' }}</code>
+          </template>
+          <template #environmentState="{ row }">
+            <el-tag size="small" :type="row.set ? 'success' : 'info'">
+              {{ row.set ? T('UpgradeEnvironmentSet') : T('UpgradeEnvironmentNotSet') }}
+            </el-tag>
+          </template>
+        </data-table>
       </page-section>
 
       <page-section :title="T('UpgradeFindingsTitle')" :subtitle="T('UpgradeFindingsHelp')">
@@ -245,6 +241,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
 import LoadingState from '@/components/ui/LoadingState.vue'
 import CopyableText from '@/components/ui/CopyableText.vue'
+import DataTable from '@/components/ui/DataTable.vue'
 import {
   doctorSeverity,
   normalizeDoctorReport,
@@ -305,6 +302,12 @@ const findingGroups = computed(() => report.value
       { key: 'deployment', label: 'UpgradeDeploymentGroup', findings: report.value.deployment },
     ]
   : [])
+
+const environmentColumns = computed(() => [
+  { label: T('UpgradeEnvironmentName'), slot: 'environmentName', minWidth: 280 },
+  { prop: 'purpose', label: T('UpgradeEnvironmentPurpose'), minWidth: 260 },
+  { label: T('UpgradeEnvironmentState'), slot: 'environmentState', width: 120, preserveWidth: true },
+])
 
 const unavailableText = computed(() => checkResult.value?.message
   || (checkResult.value?.status === 'unknown' ? T('UpgradeUnknownFallback') : T('UpgradeUnavailableFallback')))

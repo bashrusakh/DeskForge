@@ -741,7 +741,7 @@
             { label: T('Platform'), prop: 'platform', type: 'text' },
             { label: T('Version'), prop: 'version', type: 'text' },
             { label: T('PresetTemplate'), minWidth: 140, slot: 'preset' },
-            { prop: 'id', label: 'ID', type: 'text' },
+            { prop: 'id', label: T('Id'), type: 'text' },
             { label: T('Actions'), type: 'actions', slot: 'actions' }
           ]"
       >

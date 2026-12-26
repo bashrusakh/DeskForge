@@ -41,9 +41,9 @@
             { prop: 'type', label: T('LoginMethod'), type: 'text' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'platform', label: T('LoginPlatform'), type: 'text' },
-            { prop: 'ip', label: 'IP', type: 'text' },
-            { prop: 'uuid', label: 'uuid', type: 'text' },
-            { prop: 'id', label: 'ID', type: 'text' }
+            { prop: 'ip', label: T('Ip'), type: 'text' },
+            { prop: 'uuid', label: T('Uuid'), type: 'text' },
+            { prop: 'id', label: T('Id'), type: 'text' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">

@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
-from admin_ui_browser import BASE, require
+from admin_ui_browser import BASE, contrast, require, require_contrast
 from admin_ui_fixtures import (ACCESS_GROUPS, ACCESS_REPORT, ACCESS_RULES, ACCESS_USERS,
                               DEVICE_TOKENS, mock_access_api)
 from admin_ui_server_visual import CATALOG, LOCALES, NARROW, VIEWPORTS
@@ -181,6 +181,9 @@ def check_access(page, translate, revision, label, output, report):
                 "el => ({ whiteSpace: getComputedStyle(el).whiteSpace })")
             require(style["whiteSpace"] == "normal",
                     f"{label}: unverified consequence does not wrap: {style}")
+        after = unverified.locator(".consequence--after").first
+        expect(after).to_be_visible()
+        require_contrast(contrast(after), f"{label}: unverified consequence contrast")
         expect(switches.nth(0)).to_be_enabled()
         require(policy.locator(".el-form-item__label").all_inner_texts() == [
             translate("UnassignedMode"), translate("RequireDeployment"), translate("SwitchBypass"),
@@ -204,6 +207,14 @@ def check_tokens(page, translate, revision, label, output, report):
     expect(tokens.locator(".page-header h1")).to_have_text(translate("DeviceTokens"))
     expect(tokens.locator(".page-section__subtitle")).to_have_text(
         format_message(translate("RecordCount"), count=len(DEVICE_TOKENS["list"])))
+    if revision == "head":
+        order_note = tokens.locator(".device-token-order-note")
+        expect(order_note).to_be_visible()
+        expect(order_note).to_have_text(translate("DeviceTokenNewestFirst"))
+        expect(tokens.locator(".page-section__header .device-token-order-note")).to_have_count(0)
+        require(order_note.evaluate("el => el.matches('p.device-token-order-note') && !el.hasAttribute('tabindex') && !el.closest('button, a, input, select, textarea')"),
+                f"{label}: device token order note is interactive")
+        require_contrast(contrast(order_note), f"{label}: device token order note contrast")
     table = tokens.locator(".data-table")
     header_cells = table.locator("th .cell")
     if revision == "head":
@@ -378,6 +389,9 @@ def check_exceptional(browser, revision, output, report):
         def token_unavailable(page):
             page_root = page.locator(".device-token-page")
             expect(page_root.locator(".page-section__subtitle")).to_have_text(say("RecordCountUnknown"))
+            if revision == "head":
+                expect(page_root.locator(".device-token-order-note")).to_be_visible()
+                expect(page_root.locator(".device-token-order-note")).to_have_text(say("DeviceTokenNewestFirst"))
             expect(page_root.locator(".data-table__empty")).to_contain_text(say("FailedToLoad"))
             expect(page_root.locator(".el-table__body-wrapper tbody tr")).to_have_count(0)
             require(page_root.locator(".page-section__subtitle").inner_text() !=
@@ -393,6 +407,9 @@ def check_exceptional(browser, revision, output, report):
             page_root = page.locator(".device-token-page")
             expect(page_root.locator(".page-section__subtitle")).to_have_text(
                 format_message(say("RecordCount"), count=0))
+            if revision == "head":
+                expect(page_root.locator(".device-token-order-note")).to_be_visible()
+                expect(page_root.locator(".device-token-order-note")).to_have_text(say("DeviceTokenNewestFirst"))
             expect(page_root.locator(".data-table__empty")).to_contain_text(say("TableNoRecords"))
 
         exercise("/admin/device-tokens", ".device-token-page", "device-tokens-empty", token_empty)

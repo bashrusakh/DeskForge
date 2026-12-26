@@ -192,7 +192,7 @@ test('table styles enforce cell density, composite helpers, headers and scroll p
   assert.match(cssBlock(':deep(.data-table__table th.el-table__cell.is-sortable.is-center > .cell)'), /justify-content:\s*center/)
   assert.match(cssBlock(':deep(.data-table__table th.el-table__cell.is-sortable.is-right > .cell)'), /justify-content:\s*flex-end/)
   assert.match(table, /<template #header>\s*<span class="data-table__header-label">\{\{ column\.label \}\}<\/span>\s*<\/template>/)
-  assert.match(table, /@sort-change="\$emit\('sort-change', \$event\)"/)
+  assert.match(table, /@sort-change="handleSortChange"/)
 
   const tagRule = cssBlock(':deep(.data-table__table .el-tag)')
   assert.match(tagRule, /height:\s*var\(--table-tag-height/)
@@ -281,4 +281,15 @@ test('views no longer pass manual column align values', () => {
     const text = readFileSync(file, 'utf8')
     assert.doesNotMatch(text, /\balign:\s*['"](?:left|center|right)['"]/, file)
   }
+})
+
+test('DataTable wires sort focus restoration, header scroll sync and aria-sort normalization', () => {
+  const table = src('components/ui/DataTable.vue')
+  assert.match(table, /@sort-change="handleSortChange"/)
+  assert.match(table, /pendingSortFocus = findSortableHeader\(document\.activeElement as HTMLElement \| null\)/)
+  assert.match(table, /restoreFocusWhenLost\(pending\.header, \[trigger\]\)/)
+  assert.match(table, /addEventListener\('scroll', handleBodyScroll, \{ passive: true \}\)/)
+  assert.match(table, /removeEventListener\('scroll', handleBodyScroll\)/)
+  assert.match(table, /normalizeAriaSort = \(\): void => \{[\s\S]*?sort !== null && sort !== 'ascending' && sort !== 'descending'\) header\.removeAttribute\('aria-sort'\)/)
+  assert.match(table, /new MutationObserver\(\(\) => \{[\s\S]*?bindBodyScroll\(\)[\s\S]*?normalizeAriaSort\(\)[\s\S]*?tableObserver\?\.disconnect\(\)[\s\S]*?unbindBodyScroll\(\)/)
 })

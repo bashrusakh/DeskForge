@@ -10,6 +10,7 @@ import {
   summarizeChecks,
   updateCheckStatus,
 } from '../src/views/server/upgradeDoctor.ts'
+import { getColumnProps } from '../src/components/ui/dataTableColumns.ts'
 
 test('severity maps the documented levels and shows an unknown one as info', () => {
   assert.equal(doctorSeverity('error'), 'error')
@@ -188,4 +189,18 @@ test('a successful check renders the server message as data, not only when unava
   // One rendering in each positive branch (up to date and update available);
   // the unavailable alert keeps showing it as its description.
   assert.equal((view.match(/\{\{ checkResult\.message \}\}/g) || []).length, 2)
+})
+
+test('the environment table uses the shared compact DataTable with preserved widths and empty title', () => {
+  const view = readFileSync(new URL('../src/views/server/upgrade.vue', import.meta.url), 'utf8')
+  assert.doesNotMatch(view, /<el-table\b/)
+  const section = view.slice(view.indexOf(":title=\"T('UpgradeEnvironmentTitle')\""), view.indexOf(":title=\"T('UpgradeFindingsTitle')\""))
+  assert.match(section, /<data-table[\s\S]*?:data="report\.environment"[\s\S]*?row-key="name"[\s\S]*?density="compact"[\s\S]*?\bborder\b[\s\S]*?:empty-title="T\('UpgradeEnvironmentEmpty'\)"[\s\S]*?:columns="environmentColumns"[\s\S]*?#environmentName="\{ row \}"[\s\S]*?<code class="upgrade-env-name">[\s\S]*?#environmentState="\{ row \}"[\s\S]*?UpgradeEnvironmentSet[\s\S]*?UpgradeEnvironmentNotSet/)
+  assert.match(view, /const environmentColumns = computed\(\(\) => \[[\s\S]*?minWidth: 280[\s\S]*?minWidth: 260[\s\S]*?width: 120, preserveWidth: true/)
+  const state = getColumnProps({ label: 'State', slot: 'environmentState', width: 120, preserveWidth: true })
+  assert.deepEqual([
+    getColumnProps({ label: 'Name', slot: 'environmentName', minWidth: 280 }).minWidth,
+    getColumnProps({ prop: 'purpose', label: 'Purpose', minWidth: 260 }).minWidth,
+    state.width, state.minWidth,
+  ], [280, 260, 120, undefined])
 })

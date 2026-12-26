@@ -7,7 +7,7 @@ const defaults = [{ name: 'id', visible: true, label: 'Id' }, { name: 'alias', v
 
 test('new device defaults keep the standard columns visible and the rest available in settings', () => {
   assert.deepEqual(defaultPeerColumnSettings.filter(c => c.visible).map(c => c.name), ['id', 'hostname', 'owner_group', 'username', 'os', 'last_online_time'])
-  assert.deepEqual(defaultPeerColumnSettings.filter(c => !c.visible).map(c => c.name), ['alias', 'group_id', 'last_online_ip', 'version', 'cpu', 'memory', 'uuid', 'created_at', 'updated_at'])
+  assert.deepEqual(defaultPeerColumnSettings.filter(c => !c.visible).map(c => c.name), ['alias', 'last_online_ip', 'version', 'cpu', 'memory', 'uuid', 'created_at', 'updated_at'])
   assert.deepEqual(readColumnSettings(() => null, defaultPeerColumnSettings), cloneColumnSettings(defaultPeerColumnSettings))
 })
 
@@ -42,6 +42,16 @@ test('corrupted preferences and invalid or obsolete columns are recovered', () =
   assert.deepEqual(readColumnSettings(() => { throw Error('storage') }, defaults), defaults)
   const stored = JSON.stringify([{ name: 'alias', visible: false, label: 'untrusted' }, { name: 'alias', visible: true }, { name: 'unknown', visible: true }, { name: 'id', visible: 'false' }])
   assert.deepEqual(readColumnSettings(() => stored, defaults), [{ ...defaults[1], visible: false }, defaults[0]])
+})
+
+test('saved preferences with the obsolete group_id column are ignored without losing valid settings', () => {
+  const stored = JSON.stringify([{ name: 'alias', visible: true }, { name: 'group_id', visible: true }, { name: 'id', visible: false }])
+  const result = readColumnSettings(() => stored, defaultPeerColumnSettings)
+  const visible = Object.fromEntries(result.map(column => [column.name, column.visible]))
+  assert.deepEqual(result.map(column => column.name).slice(0, 2), ['alias', 'id'])
+  assert.deepEqual([visible.alias, visible.id], [true, false])
+  assert.equal(result.some(column => column.name === 'group_id'), false)
+  assert.equal(result.length, defaultPeerColumnSettings.length)
 })
 
 test('storage failure does not mutate live settings', () => {

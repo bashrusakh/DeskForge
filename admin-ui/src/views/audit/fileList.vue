@@ -41,8 +41,8 @@
             { label: T('FileInfo'), type: 'text', slot: 'fileInfo', wrap: true, minWidth: 300 },
             { label: T('Path'), prop: 'path', type: 'text' },
             { label: T('Ip'), prop: 'ip', type: 'text' },
-            { label: 'uuid', prop: 'uuid', type: 'text' },
-            { label: 'ID', prop: 'id', type: 'text' }
+            { label: T('Uuid'), prop: 'uuid', type: 'text' },
+            { label: T('Id'), prop: 'id', type: 'text' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">

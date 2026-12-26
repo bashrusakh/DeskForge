@@ -9,7 +9,6 @@ export const defaultPeerColumnSettings: readonly ColumnSetting[] = Object.freeze
   { name: 'hostname', visible: true, label: 'Hostname' },
   { name: 'alias', visible: false, label: 'Alias' },
   { name: 'owner_group', visible: true, label: 'OwnerGroup' },
-  { name: 'group_id', visible: false, label: 'Group' },
   { name: 'username', visible: true, label: 'Username' },
   { name: 'os', visible: true, label: 'Os' },
   { name: 'last_online_time', visible: true, label: 'LastOnlineTime' },

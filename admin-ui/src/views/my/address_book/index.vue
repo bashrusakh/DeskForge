@@ -40,7 +40,7 @@
           :columns="[
             { prop: 'alias', label: T('Alias'), type: 'text' },
             { label: T('Status'), type: 'status', slot: 'status' },
-            { prop: 'id', label: 'ID', type: 'text', slot: 'id', minWidth: 170 },
+            { prop: 'id', label: T('Id'), type: 'text', slot: 'id', minWidth: 170 },
             { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'username', label: T('Username'), type: 'text' },
             { prop: 'hostname', label: T('Hostname'), type: 'text' },
@@ -276,7 +276,7 @@
   const filterFields = computed(() => [
     {
       key: 'collection_id',
-      label: T('Name'),
+      label: T('AddressBook'),
       component: 'el-select',
       props: {
         filterable: true,
