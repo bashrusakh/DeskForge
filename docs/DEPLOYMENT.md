@@ -307,12 +307,13 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   scope; global staff keep the global legacy view. Organization scope requires
   an enabled organization; foreign and missing objects share the not-found
   result, mixed-organization batches are rejected whole, and organization-zero
-  non-global self-service accounts are denied on scoped surfaces. Handlers and
-  services reuse the stored request principal; unexpected request-path database
-  failures return bounded 5xx availability responses instead of
-  auth/`ParamsError` denials, with no raw error text. The authoritative scope,
-  attribution, availability, collection/ACL, login-log, client-audit and
-  share-capability contract is
+  non-global self-service accounts are denied on scoped surfaces. The documented
+  scope-resolution failure responses apply to the scope middleware; after it
+  passes, handlers and services reuse the stored request principal, while
+  endpoint-specific database failures retain their handler response behavior.
+  There is no universal bounded-5xx mapping for request-path database failures.
+  The authoritative scope, attribution, availability, collection/ACL, login-log,
+  client-audit and share-capability contract is
   [data-plane isolation and attribution](../api/README.md#data-plane-isolation-and-attribution).
   Collection ownership immutability/owner-scoped child deletes, the
   personal-tag collection-ownership rule and caller-owned collection preloads

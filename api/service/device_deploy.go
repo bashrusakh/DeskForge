@@ -37,8 +37,9 @@ const (
 	// DeviceDeployResultIDTaken means the peer id is already bound to a
 	// different identity (an HBBS registration or an unconsumed deployment).
 	DeviceDeployResultIDTaken DeviceDeployResult = "ID_TAKEN"
-	// DeviceDeployResultServerError means the answer could not be decided: a
-	// transport failure talking to HBBS or a database failure.
+	// DeviceDeployResultServerError means the server could not complete the
+	// request, including an organization-bound retry after its deployment token
+	// has expired.
 	DeviceDeployResultServerError DeviceDeployResult = "SERVER_ERROR"
 )
 
@@ -398,8 +399,9 @@ func loadDeviceDeployment(tx *gorm.DB, id string) (*model.DeviceDeployment, erro
 }
 
 // decideDeviceDeployment answers one deploy request against the stored row:
-// the same live tuple is an idempotent OK, a different live tuple is ID_TAKEN,
-// and a consumed or expired row is replaced with the new tuple.
+// the same live tuple is an idempotent OK unless its organization-bound token
+// has expired, a different live tuple is ID_TAKEN, and a consumed or expired
+// row is replaced with the new tuple.
 //
 // The replacement is a compare-and-swap on the state that was read (row id,
 // consumption instant and expiry): a concurrent deploy that already replaced
@@ -417,6 +419,16 @@ func decideDeviceDeployment(tx *gorm.DB, row *model.DeviceDeployment, id, uuidHe
 		}
 		if row.ConsumedAt == 0 && row.ExpiresAt > now {
 			if row.UuidHex == uuidHex && row.PkHex == pkHex {
+				if organizationsFeatureEnabled() && row.TokenId != tokenId {
+					var boundToken model.DeviceApiToken
+					if err := tx.Select("id", "expires_at").
+						Where("id = ?", row.TokenId).Limit(1).Find(&boundToken).Error; err != nil {
+						return DeviceDeployResultServerError, err
+					}
+					if boundToken.Id != 0 && boundToken.ExpiresAt > 0 && boundToken.ExpiresAt <= now {
+						return DeviceDeployResultServerError, nil
+					}
+				}
 				return DeviceDeployResultOK, nil
 			}
 			return DeviceDeployResultIDTaken, nil

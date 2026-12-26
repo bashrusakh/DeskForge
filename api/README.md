@@ -265,11 +265,11 @@ expected persisted-principal denials with HTTP `401`
 (`{"error":"Unauthorized"}`) and transient scope-database failures with HTTP
 `503` (`{"error":"AuthDatabaseUnavailable"}`); `OrgScopeAdmin` returns the admin
 `403` `NoAccess` envelope for expected denials and `500` on unexpected
-scope-database failures. With the flag on, handlers and services reuse the
-stored request principal; unexpected request-path database failures return
-bounded 5xx availability responses instead of `401`/`403` or `ParamsError`
-denials, with no raw database error text. Expected handler/service denials keep
-their bounded denial responses (for example `ParamsError` or `NoAccess`).
+scope-database failures. These mappings cover scope resolution in the
+middleware. After the middleware passes the request, handlers and services
+reuse the stored request principal, but endpoint-specific database failures
+retain their handler response behavior; there is no universal bounded-5xx
+mapping for request-path database failures.
 
 For those organization routes and provisioning paths, seats count only enabled
 self-service members with `org_role` `org_admin` or `org_member`; disabled
@@ -1091,18 +1091,26 @@ answer is exactly `{"result":"<CODE>"}`:
 | `NOT_ENABLED` | `require_deployment` is off; no deployment row is needed or written. |
 | `INVALID_INPUT` | The id, UUID or public key is malformed; nothing is written. |
 | `ID_TAKEN` | The id is bound to another identity: an HBBS registration with a different UUID or key, or a different unconsumed deployment. |
-| `SERVER_ERROR` | The answer could not be decided: an HBBS transport failure, a database failure, or a flag-on token validation failure (missing, unreadable, revoked/expired after authentication, disabled organization, caller-supplied non-zero token organization mismatch, or a non-nil token with id `0`). |
+| `SERVER_ERROR` | The request could not be completed or was refused: an HBBS transport failure, a database failure, a flag-on token validation failure (missing, unreadable, revoked/expired after authentication, disabled organization, caller-supplied non-zero token organization mismatch, or a non-nil token with id `0`), or a same-organization retry of a live deployment whose bound token has expired. |
 
 When HBBS answers `RegisterPkResponse::NOT_DEPLOYED`, the client deploys and
 retries registration. Deployment never creates or changes an HBBS
 registration; it only records the pending identity. One row per peer id is
-kept: the same tuple is idempotent, a different unconsumed tuple is
-`ID_TAKEN`, and consumed or expired rows are unusable and retained until the
-next deployment of that id replaces the row with a fresh tuple and 24-hour TTL
-(expired rows are also removed by the retention maintenance pass). Token revoke
-or organization disable deletes unconsumed rows. A consumed row followed by a
-failed HBBS registration cannot be reused, so the client re-runs deploy before
-retrying. Each answer writes a `device_deploy` server-observed audit entry;
+kept: a different unconsumed tuple is `ID_TAKEN`, and consumed or expired rows
+are unusable and retained until the next deployment of that id replaces the
+row with a fresh tuple and 24-hour TTL (expired rows are also removed by the
+retention maintenance pass). With organizations enabled, an unconsumed,
+unexpired row remains bound to its original token. A same-org retry with the
+same tuple remains idempotent while that stored token is valid. If the stored
+token has expired, a different active token of that organization receives
+`SERVER_ERROR`; the row is not rebound or renewed and its token, organization,
+tuple, unconsumed state and expiry remain unchanged. Revoke the original token
+and retry with the new token, or wait for the deployment row to expire or be
+cleaned up. Cross-organization retries remain denied without changing the row.
+Token revoke or organization disable deletes unconsumed rows. A consumed
+row followed by a failed HBBS registration cannot be reused, so the client
+re-runs deploy before retrying. Each answer writes a `device_deploy`
+server-observed audit entry;
 answers decided before the deployment transaction and entries committed by it
 carry the token id and the `deploy_result` code, while a failed transaction
 writes a best-effort ambiguous entry (`result=unknown` with

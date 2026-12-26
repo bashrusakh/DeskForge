@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
@@ -213,5 +214,116 @@ func TestDeviceDeployRouteCredentialClass(t *testing.T) {
 	matchingBody := `{"id":"peer-2","uuid":"` + deployTestUuid(3) + `","pk":"` + deployTestPk(3) + `"}`
 	if _, result, _ := call("Authorization", "Bearer "+writeSecret, matchingBody); result != string(service.DeviceDeployResultOK) {
 		t.Fatalf("matching registration result = %q, want OK", result)
+	}
+}
+
+func TestDeviceDeployRouteExpiredBoundTokenRetry(t *testing.T) {
+	db, err := gorm.Open(
+		sqlite.Open(filepath.Join(t.TempDir(), "device-deploy-expired-bound-token.db")+"?_txlock=immediate&_busy_timeout=5000"),
+		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+	)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("get sqlite handle: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(
+		&model.Organization{}, &model.DeviceApiToken{}, &model.AccessPolicy{},
+		&model.DeviceDeployment{}, &model.ServerAudit{}, &model.Peer{},
+	); err != nil {
+		t.Fatalf("migrate tables: %v", err)
+	}
+
+	oldDB, oldServices, oldConfig, oldLogger := service.DB, service.AllService, service.Config, service.Logger
+	oldGlobalDB, oldGlobalConfig, oldGlobalLogger := global.DB, global.Config, global.Logger
+	t.Cleanup(func() {
+		service.DB, service.AllService, service.Config, service.Logger = oldDB, oldServices, oldConfig, oldLogger
+		global.DB, global.Config, global.Logger = oldGlobalDB, oldGlobalConfig, oldGlobalLogger
+	})
+	logger := slog.New(slog.DiscardHandler)
+	global.Config = config.Config{App: config.App{OrganizationsEnabled: true}}
+	global.DB = db
+	global.Logger = logger
+	service.DB = db
+	service.Config = &global.Config
+	service.Logger = logger
+	service.AllService = &service.Service{
+		DeviceTokenService:      &service.DeviceTokenService{},
+		DeviceDeploymentService: &service.DeviceDeploymentService{},
+		PeerService:             &service.PeerService{ClaimLookup: &deployRouterLookup{registrations: map[string]service.PeerRegistration{}}},
+	}
+
+	org := model.Organization{Name: "deploy-expired-bound-token", Status: model.OrganizationStatusEnabled}
+	if err := db.Create(&org).Error; err != nil {
+		t.Fatalf("create organization: %v", err)
+	}
+	scope, err := service.OrgScope(org.Id)
+	if err != nil {
+		t.Fatalf("organization scope: %v", err)
+	}
+	tokenA, secretA, err := service.AllService.DeviceTokenService.CreateForScope(
+		scope, "deploy-expired-bound-token-a", []string{model.DeviceTokenScopeDevicesWrite}, 0, nil,
+	)
+	if err != nil {
+		t.Fatalf("create original token: %v", err)
+	}
+	_, secretB, err := service.AllService.DeviceTokenService.CreateForScope(
+		scope, "deploy-expired-bound-token-b", []string{model.DeviceTokenScopeDevicesWrite}, 0, nil,
+	)
+	if err != nil {
+		t.Fatalf("create retry token: %v", err)
+	}
+	if err := db.Create(&model.AccessPolicy{
+		Id: model.AccessPolicyID, Unassigned: model.AccessUnassignedAny, RequireDeployment: true,
+	}).Error; err != nil {
+		t.Fatalf("enable deployment gate: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	DeviceBind(engine.Group("/api"))
+	body := `{"id":"expired-bound-token-peer","uuid":"` + deployTestUuid(9) + `","pk":"` + deployTestPk(9) + `"}`
+	call := func(secret string) (int, string) {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, "/api/devices/deploy", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+secret)
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		return recorder.Code, recorder.Body.String()
+	}
+
+	if status, response := call(secretA); status != http.StatusOK || response != `{"result":"OK"}` {
+		t.Fatalf("initial deployment = HTTP %d %q, want 200 {\"result\":\"OK\"}", status, response)
+	}
+	if status, response := call(secretB); status != http.StatusOK || response != `{"result":"OK"}` {
+		t.Fatalf("active same-org retry = HTTP %d %q, want 200 {\"result\":\"OK\"}", status, response)
+	}
+	var before model.DeviceDeployment
+	if err := db.Where("id = ?", "expired-bound-token-peer").First(&before).Error; err != nil {
+		t.Fatalf("load live deployment: %v", err)
+	}
+	if before.TokenId != tokenA.Id || before.ConsumedAt != 0 || before.ExpiresAt <= time.Now().Unix() {
+		t.Fatalf("initial deployment state = %+v, want live unconsumed row bound to token A", before)
+	}
+	if err := db.Model(&model.DeviceApiToken{}).Where("id = ?", tokenA.Id).
+		Update("expires_at", time.Now().Add(-time.Hour).Unix()).Error; err != nil {
+		t.Fatalf("expire bound token: %v", err)
+	}
+	if status, response := call(secretB); status != http.StatusOK || response != `{"result":"SERVER_ERROR"}` {
+		t.Fatalf("expired-bound-token retry = HTTP %d %q, want 200 {\"result\":\"SERVER_ERROR\"}", status, response)
+	}
+	var after model.DeviceDeployment
+	if err := db.Where("id = ?", before.Id).First(&after).Error; err != nil {
+		t.Fatalf("reload deployment: %v", err)
+	}
+	if after.TokenId != before.TokenId || after.OrganizationId != before.OrganizationId ||
+		after.UuidHex != before.UuidHex || after.PkHex != before.PkHex ||
+		after.ConsumedAt != before.ConsumedAt || after.ExpiresAt != before.ExpiresAt {
+		t.Fatalf("expired-token retry changed deployment: before %+v after %+v", before, after)
 	}
 }

@@ -863,6 +863,88 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				}
 			})
 
+			t.Run("deploy_live_retry_with_expired_bound_token", func(t *testing.T) {
+				reset(t)
+				env := stage4PortabilityEnv(t, db)
+				orgA := env.createOrg("Stage4 Deploy Expired Binding A", 0)
+				orgB := env.createOrg("Stage4 Deploy Expired Binding B", 0)
+				tokenA, _, err := AllService.DeviceTokenService.CreateForScope(
+					env.scope(orgA.Id), "stage4-deploy-expired-binding-a",
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+				if err != nil {
+					t.Fatalf("create original deploy token: %v", err)
+				}
+				tokenB, _, err := AllService.DeviceTokenService.CreateForScope(
+					env.scope(orgA.Id), "stage4-deploy-expired-binding-b",
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+				if err != nil {
+					t.Fatalf("create same-org retry token: %v", err)
+				}
+				foreignToken, _, err := AllService.DeviceTokenService.CreateForScope(
+					env.scope(orgB.Id), "stage4-deploy-expired-binding-foreign",
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+				if err != nil {
+					t.Fatalf("create foreign deploy token: %v", err)
+				}
+				if err := db.Create(&model.AccessPolicy{
+					Id: model.AccessPolicyID, Unassigned: model.AccessUnassignedAny, RequireDeployment: true,
+				}).Error; err != nil {
+					t.Fatal(err)
+				}
+				lookup := &fakeDeployLookup{registrations: map[string]PeerRegistration{}}
+				const peerID = "stage4-deploy-expired-binding-peer"
+				uuid, pk := deployUuidBase64(0x56), deployPkBase64(0x56)
+				if got := AllService.DeviceDeploymentService.Deploy(peerID, uuid, pk, tokenA, lookup); got != DeviceDeployResultOK {
+					t.Fatalf("initial deployment = %q, want OK", got)
+				}
+				before := loadDeployment(t, db, peerID)
+				if got := AllService.DeviceDeploymentService.Deploy(peerID, uuid, pk, tokenB, lookup); got != DeviceDeployResultOK {
+					t.Fatalf("same-org retry with active bound token = %q, want OK", got)
+				}
+				afterValidRetry := loadDeployment(t, db, peerID)
+				if afterValidRetry.TokenId != tokenA.Id || afterValidRetry.OrganizationId != orgA.Id ||
+					afterValidRetry.UuidHex != before.UuidHex || afterValidRetry.PkHex != before.PkHex ||
+					afterValidRetry.ExpiresAt != before.ExpiresAt || afterValidRetry.ConsumedAt != before.ConsumedAt {
+					t.Fatalf("valid same-org retry changed binding: before %+v after %+v", before, afterValidRetry)
+				}
+
+				if err := db.Model(&model.DeviceApiToken{}).Where("id = ?", tokenA.Id).
+					Update("expires_at", time.Now().Add(-time.Hour).Unix()).Error; err != nil {
+					t.Fatalf("expire original token: %v", err)
+				}
+				if got := AllService.DeviceDeploymentService.Deploy(peerID, uuid, pk, tokenB, lookup); got != DeviceDeployResultServerError {
+					t.Fatalf("same-org retry with expired bound token = %q, want SERVER_ERROR", got)
+				}
+				afterExpiredRetry := loadDeployment(t, db, peerID)
+				if afterExpiredRetry.RowId != before.RowId || afterExpiredRetry.TokenId != tokenA.Id ||
+					afterExpiredRetry.OrganizationId != orgA.Id || afterExpiredRetry.UuidHex != before.UuidHex ||
+					afterExpiredRetry.PkHex != before.PkHex || afterExpiredRetry.ExpiresAt != before.ExpiresAt ||
+					afterExpiredRetry.ConsumedAt != before.ConsumedAt {
+					t.Fatalf("expired-token retry changed deployment: before %+v after %+v", before, afterExpiredRetry)
+				}
+				lastAudit := latestAudit(t, db, model.ServerAuditActionDeviceDeploy)
+				wantContext := fmt.Sprintf("token_id=%d deploy_result=SERVER_ERROR", tokenB.Id)
+				if lastAudit.OrganizationId != orgA.Id || lastAudit.Result != model.ServerAuditResultFailure ||
+					lastAudit.ObjectId != peerID || lastAudit.Context != wantContext {
+					t.Fatalf("expired-token retry audit = %+v, want org %d failure %q", lastAudit, orgA.Id, wantContext)
+				}
+				var successAudits int64
+				if err := db.Model(&model.ServerAudit{}).
+					Where("action = ? AND result = ?", model.ServerAuditActionDeviceDeploy, model.ServerAuditResultSuccess).
+					Count(&successAudits).Error; err != nil || successAudits != 2 {
+					t.Fatalf("deploy success audits = %d err=%v, want only the initial and valid retry", successAudits, err)
+				}
+				if got := AllService.DeviceDeploymentService.Deploy(peerID, uuid, pk, foreignToken, lookup); got != DeviceDeployResultIDTaken {
+					t.Fatalf("cross-org retry = %q, want ID_TAKEN", got)
+				}
+				afterForeignRetry := loadDeployment(t, db, peerID)
+				if afterForeignRetry.TokenId != tokenA.Id || afterForeignRetry.OrganizationId != orgA.Id ||
+					afterForeignRetry.UuidHex != before.UuidHex || afterForeignRetry.PkHex != before.PkHex ||
+					afterForeignRetry.ExpiresAt != before.ExpiresAt || afterForeignRetry.ConsumedAt != before.ConsumedAt {
+					t.Fatalf("cross-org retry changed deployment: before %+v after %+v", before, afterForeignRetry)
+				}
+			})
+
 			t.Run("deploy_revoke_race", func(t *testing.T) {
 				reset(t)
 				env := stage4PortabilityEnv(t, db)
