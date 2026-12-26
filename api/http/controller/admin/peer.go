@@ -277,6 +277,7 @@ func (ct *Peer) Assign(c *gin.Context) {
 		case errors.Is(err, service.ErrPeerNotMatched),
 			errors.Is(err, service.ErrPeerAssignUserNotFound),
 			errors.Is(err, service.ErrPeerAssignGroupNotFound),
+			errors.Is(err, service.ErrPeerAssignOrgInvalid),
 			errors.Is(err, gorm.ErrRecordNotFound):
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		case service.IsEntitlementError(err):
@@ -477,6 +478,10 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
+	if service.OrganizationsFeatureEnabled() {
+		ct.simpleDataScoped(c, f)
+		return
+	}
 	snapshot, err := model.PresenceSyncedAt(global.DB)
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load device")
@@ -506,6 +511,72 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load device")
 		return
+	}
+	response.Success(c, res)
+}
+
+// simpleDataScoped applies the stage-4 organization boundary to SimpleData.
+// Administrators and operators keep arbitrary-id lookup; every other caller,
+// including global auditors, receives only requested ids present in its own
+// address book and attributed within its organization scope.
+func (ct *Peer) simpleDataScoped(c *gin.Context, f *admin.SimpleDataQuery) {
+	caller := service.AllService.UserService.CurUser(c)
+	principal, err := service.RequestScopedPrincipal(c, caller)
+	if err != nil {
+		response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
+	snapshot, err := model.PresenceSyncedAt(global.DB)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load device")
+		return
+	}
+	ids := f.Ids
+	if !service.AllService.UserService.HasRole(principal.User, model.RoleAdmin, model.RoleOperator) {
+		owned, err := service.AllService.AddressBookService.AllowedPeerIdsForUser(principal.User.Id, f.Ids)
+		if err != nil {
+			response.FailStatus(c, 500, 500, "failed to load device")
+			return
+		}
+		if len(owned) == 0 {
+			res := &model.PeerList{Peers: []*model.Peer{}}
+			res.SetRequest(1, admin.MaxBatchIDs)
+			response.Success(c, res)
+			return
+		}
+		present, err := service.AllService.PeerService.PeerIDsInScope(principal.Scope, owned)
+		if err != nil {
+			response.FailStatus(c, 500, 500, "failed to load device")
+			return
+		}
+		filtered := make([]string, 0, len(owned))
+		for _, id := range owned {
+			if present[id] {
+				filtered = append(filtered, id)
+			}
+		}
+		if len(filtered) == 0 {
+			res := &model.PeerList{Peers: []*model.Peer{}}
+			res.SetRequest(1, admin.MaxBatchIDs)
+			response.Success(c, res)
+			return
+		}
+		ids = filtered
+	}
+	res, err := service.AllService.PeerService.ListPresenceRowsChecked(
+		principal.Scope, ids, admin.MaxBatchIDs)
+	if err != nil {
+		response.FailStatus(c, 500, 500, "failed to load device")
+		return
+	}
+	if err := service.AllService.PeerService.ApplyUniqueMatchedPresenceInScope(
+		principal.Scope, res.Peers, snapshot, model.PeerPresenceNow()); err != nil {
+		response.FailStatus(c, 500, 500, "failed to load device")
+		return
+	}
+	for _, peer := range res.Peers {
+		peer.MatchState = model.PeerMatchStateUnreconciled
+		peer.HbbsOnline = false
 	}
 	response.Success(c, res)
 }

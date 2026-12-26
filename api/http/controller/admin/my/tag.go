@@ -1,6 +1,9 @@
 package my
 
 import (
+	"errors"
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -43,7 +46,7 @@ func (ct *Tag) List(c *gin.Context) {
 	}
 	res, err := service.AllService.TagService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
-			return txc.Select("id,name")
+			return txc.Select("id,name").Where("user_id = ?", query.UserId)
 		})
 		tx.Where("user_id = ?", query.UserId)
 		if query.CollectionId != nil && *query.CollectionId >= 0 {
@@ -83,12 +86,45 @@ func (ct *Tag) Create(c *gin.Context) {
 	t := f.ToTag()
 	u := service.AllService.UserService.CurUser(c)
 	t.UserId = u.Id
+	if t.CollectionId > 0 {
+		owner, err := service.AllService.AddressBookService.CheckCollectionOwnerChecked(t.UserId, t.CollectionId)
+		if err != nil {
+			if service.OrganizationsFeatureEnabled() {
+				response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+				return
+			}
+			owner = false
+		}
+		if !owner {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+	}
 	err := service.AllService.TagService.Create(t)
 	if err != nil {
+		if msg := tagMutationDenial(err); msg != "" {
+			response.Fail(c, 101, response.TranslateMsg(c, msg))
+			return
+		}
+		if service.OrganizationsFeatureEnabled() {
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
 	response.Success(c, nil)
+}
+
+func tagMutationDenial(err error) string {
+	switch {
+	case errors.Is(err, service.ErrTagCollectionOwnerInvalid), errors.Is(err, gorm.ErrInvalidData):
+		return "ParamsError"
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return "ItemNotFound"
+	default:
+		return ""
+	}
 }
 
 // Update
@@ -123,8 +159,15 @@ func (ct *Tag) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
-	ex := service.AllService.TagService.InfoById(f.Id)
-	if ex.Id == 0 {
+	ex, lookupErr := service.AllService.TagService.InfoByIdChecked(f.Id)
+	if lookupErr != nil {
+		if service.OrganizationsFeatureEnabled() {
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			return
+		}
+		ex = nil
+	}
+	if ex == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -134,12 +177,30 @@ func (ct *Tag) Update(c *gin.Context) {
 	}
 
 	t := f.ToTag()
-	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
-		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
-		return
+	if t.CollectionId > 0 {
+		owner, err := service.AllService.AddressBookService.CheckCollectionOwnerChecked(t.UserId, t.CollectionId)
+		if err != nil {
+			if service.OrganizationsFeatureEnabled() {
+				response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+				return
+			}
+			owner = false
+		}
+		if !owner {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
 	}
 	err := service.AllService.TagService.Update(t)
 	if err != nil {
+		if msg := tagMutationDenial(err); msg != "" {
+			response.Fail(c, 101, response.TranslateMsg(c, msg))
+			return
+		}
+		if service.OrganizationsFeatureEnabled() {
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -169,8 +230,15 @@ func (ct *Tag) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	ex := service.AllService.TagService.InfoById(f.Id)
-	if ex.Id == 0 {
+	ex, lookupErr := service.AllService.TagService.InfoByIdChecked(f.Id)
+	if lookupErr != nil {
+		if service.OrganizationsFeatureEnabled() {
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			return
+		}
+		ex = nil
+	}
+	if ex == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -180,10 +248,17 @@ func (ct *Tag) Delete(c *gin.Context) {
 		return
 	}
 	err := service.AllService.TagService.Delete(ex)
-	if err == nil {
-		response.Success(c, nil)
+	if err != nil {
+		if msg := tagMutationDenial(err); msg != "" {
+			response.Fail(c, 101, response.TranslateMsg(c, msg))
+			return
+		}
+		if service.OrganizationsFeatureEnabled() {
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			return
+		}
+		response.Fail(c, 101, err.Error())
 		return
 	}
-	response.Fail(c, 101, err.Error())
-	return
+	response.Success(c, nil)
 }

@@ -30,6 +30,11 @@ var (
 	ErrOrgUserVerifiedAssignment = errors.New("account still has verified device assignments")
 )
 
+// deleteOrgUserAfterTargetLockTestHook runs after DeleteOrgUserAudited has
+// locked the target user row and before any peer row is written. Tests use it
+// to schedule concurrent assignment; production leaves it nil.
+var deleteOrgUserAfterTargetLockTestHook func()
+
 type orgEntitlementError struct {
 	code    string
 	message string
@@ -203,13 +208,28 @@ func lockOrgAndActorForMutation(tx *gorm.DB, actorID, orgID uint) (*model.Organi
 	return nil, nil, ErrOrgContextDenied
 }
 
+// lockOrgUserTarget locks one member of orgID by primary key before any peer
+// rows are read or written. A non-locking membership precheck rejects foreign
+// or missing ids without locking another organization's account row; after the
+// primary-key lock the membership is re-verified to close a concurrent
+// membership change or delete. Shared lock order with AssignDevice,
+// AssignDeviceCli and account deletion: primary-key account row first, then
+// peer rows, so verified assignment and permanent deletion serialize without
+// lock inversion.
 func lockOrgUserTarget(tx *gorm.DB, orgID, id uint) (*model.User, error) {
-	var target model.User
-	err := orgMemberQuery(tx.Model(&model.User{}), orgID).
-		Clauses(clause.Locking{Strength: "UPDATE"}).
-		First(&target, id).Error
-	if err != nil {
+	var precheck model.User
+	if err := tx.Select("id", "role", "organization_id", "org_role").First(&precheck, id).Error; err != nil {
 		return nil, err
+	}
+	if !orgMemberInOrg(&precheck, orgID) {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var target model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&target, id).Error; err != nil {
+		return nil, err
+	}
+	if !orgMemberInOrg(&target, orgID) {
+		return nil, gorm.ErrRecordNotFound
 	}
 	return &target, nil
 }
@@ -705,6 +725,9 @@ func DeleteOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserD
 			return ErrOrgUserLastAdmin
 		}
 		if input.Permanent {
+			if deleteOrgUserAfterTargetLockTestHook != nil {
+				deleteOrgUserAfterTargetLockTestHook()
+			}
 			var verified int64
 			if err := tx.Model(&model.Peer{}).
 				Where("user_id = ? AND assignment_state = ?", target.Id, model.PeerAssignmentStateVerified).

@@ -84,3 +84,57 @@ func TestOrganizationShadowUnclassifiedRouteDivergesWithoutRawURL(t *testing.T) 
 		}
 	}
 }
+
+func TestOrganizationShadowDeviceTokenScopeKind(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previousConfig, previousLogger := global.Config, global.Logger
+	previousDB, previousServices := service.DB, service.AllService
+	t.Cleanup(func() {
+		global.Config, global.Logger = previousConfig, previousLogger
+		service.DB, service.AllService = previousDB, previousServices
+	})
+	global.Config = config.Config{App: config.App{OrganizationsEnabled: false}}
+	global.Logger = nil
+	service.DB = nil
+	service.AllService = &service.Service{DeviceTokenService: &service.DeviceTokenService{}}
+	ResetOrganizationShadow()
+	t.Cleanup(ResetOrganizationShadow)
+
+	engine := gin.New()
+	engine.GET("/api/users",
+		func(c *gin.Context) {
+			token := &model.DeviceApiToken{}
+			if c.GetHeader("X-Org-Bound") == "1" {
+				token.OrganizationId = 7
+			}
+			c.Set(service.DeviceTokenContextKey, token)
+			c.Next()
+		},
+		OrgShadow(),
+		func(c *gin.Context) { c.Status(http.StatusNoContent) },
+	)
+	call := func(orgBound bool) {
+		request := httptest.NewRequest(http.MethodGet, "/api/users", nil)
+		if orgBound {
+			request.Header.Set("X-Org-Bound", "1")
+		}
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusNoContent {
+			t.Fatalf("shadow route status = %d", recorder.Code)
+		}
+	}
+	call(true)
+	call(false)
+	snapshot := OrganizationShadowSnapshot()
+	if snapshot.Requests != 2 || snapshot.RowsWouldFilter != 0 || snapshot.UnexpectedDivergences != 0 {
+		t.Fatalf("shadow snapshot = %+v", snapshot)
+	}
+	kinds := map[string]uint64{}
+	for _, cell := range snapshot.Cells {
+		kinds[cell.ScopeKind] += cell.Requests
+	}
+	if kinds[service.ScopeKindOrg] != 1 || kinds[service.ScopeKindNone] != 1 {
+		t.Fatalf("device-token shadow scope kinds = %v, want one org and one none", kinds)
+	}
+}

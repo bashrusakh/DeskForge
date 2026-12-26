@@ -72,13 +72,14 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 	if db == nil {
 		return accessDecisionError(errors.New("access decision: no database"))
 	}
+	orgIsolation := organizationsFeatureEnabled()
 	accessSubject := model.AccessSubject{
 		Anonymous:        anonymous,
 		SwitchAuthorized: switchGrantAuthorized(switchCode, switchNow()),
 	}
 	if !anonymous {
 		var operator model.User
-		err := db.Select("id", "group_id", "role", "status").
+		err := db.Select("id", "group_id", "role", "status", "organization_id", "org_role").
 			Where("id = ?", operatorId).First(&operator).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return model.AccessDecision{Reason: model.AccessReasonOperatorMissing}, nil
@@ -92,6 +93,20 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 		accessSubject.UserId = operator.Id
 		accessSubject.GroupId = operator.GroupId
 		accessSubject.IsAdmin = operator.Role.IsAdmin()
+		if orgIsolation {
+			subjectOrg, err := orgMembershipOrgID(db, &operator)
+			if err != nil {
+				return accessDecisionError(fmt.Errorf("access decision: load operator organization: %w", err))
+			}
+			accessSubject.OrganizationId = subjectOrg
+			if operator.GroupId != 0 {
+				groupOrg, err := groupOrganizationID(db, operator.GroupId)
+				if err != nil {
+					return accessDecisionError(fmt.Errorf("access decision: load operator group organization: %w", err))
+				}
+				accessSubject.GroupOrganizationId = groupOrg
+			}
+		}
 	}
 
 	var peer model.Peer
@@ -128,7 +143,8 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 	assigned := peer.UserId > 0 && peer.AssignmentState == model.PeerAssignmentStateVerified
 	if assigned {
 		var owner model.User
-		err := db.Select("id", "group_id", "status").Where("id = ?", peer.UserId).First(&owner).Error
+		err := db.Select("id", "group_id", "status", "role", "organization_id", "org_role").
+			Where("id = ?", peer.UserId).First(&owner).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// A verified assignment whose account no longer exists is not a
 			// permission.
@@ -138,6 +154,33 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 		} else {
 			target.AssignedUserGroupId = owner.GroupId
 			target.AssignedUserBlocked = owner.Status != model.COMMON_STATUS_ENABLE
+			if orgIsolation {
+				ownerOrg, err := orgMembershipOrgID(db, &owner)
+				if err != nil {
+					return accessDecisionError(fmt.Errorf("access decision: load assigned user organization: %w", err))
+				}
+				target.OwnerOrganizationId = ownerOrg
+				ownerGroupOrg, err := groupOrganizationID(db, owner.GroupId)
+				if err != nil {
+					return accessDecisionError(fmt.Errorf("access decision: load assigned user group organization: %w", err))
+				}
+				target.OwnerGroupOrganizationId = ownerGroupOrg
+				if isGlobalStaffRole(effectiveUserRole(&owner)) {
+					target.OrganizationId = 0
+				} else {
+					target.OrganizationId = ownerOrg
+				}
+			}
+		}
+	}
+	if orgIsolation && peer.GroupId > 0 {
+		deviceGroupOrg, err := deviceGroupOrganizationID(db, peer.GroupId)
+		if err != nil {
+			return accessDecisionError(fmt.Errorf("access decision: load device group organization: %w", err))
+		}
+		target.DeviceGroupOrganizationId = deviceGroupOrg
+		if !assigned {
+			target.OrganizationId = deviceGroupOrg
 		}
 	}
 
@@ -151,7 +194,21 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 	}
 	var userRules []model.UserGroupRule
 	if assigned && !accessSubject.Anonymous && accessSubject.GroupId != 0 && target.AssignedUserGroupId != 0 {
-		if err := db.Select("from_group_id", "to_group_id").
+		if orgIsolation {
+			if accessSubject.OrganizationId != 0 &&
+				target.OrganizationId == accessSubject.OrganizationId &&
+				accessSubject.GroupOrganizationId == accessSubject.OrganizationId &&
+				target.OwnerGroupOrganizationId == accessSubject.OrganizationId {
+				if err := db.Select("from_group_id", "to_group_id").
+					Where("from_group_id = ? AND to_group_id = ? AND from_group_id IN (?) AND to_group_id IN (?)",
+						accessSubject.GroupId, target.AssignedUserGroupId,
+						orgGroupIDSubquery(db, accessSubject.OrganizationId),
+						orgGroupIDSubquery(db, accessSubject.OrganizationId)).
+					Find(&userRules).Error; err != nil {
+					return accessDecisionError(fmt.Errorf("access decision: load user group rules: %w", err))
+				}
+			}
+		} else if err := db.Select("from_group_id", "to_group_id").
 			Where("from_group_id = ? AND to_group_id = ?", accessSubject.GroupId, target.AssignedUserGroupId).
 			Find(&userRules).Error; err != nil {
 			return accessDecisionError(fmt.Errorf("access decision: load user group rules: %w", err))
@@ -163,8 +220,63 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 			Where("device_group_id = ?", peer.GroupId).Find(&grants).Error; err != nil {
 			return accessDecisionError(fmt.Errorf("access decision: load device group grants: %w", err))
 		}
+		if orgIsolation {
+			filtered, err := filterDeviceGroupGrantsForOrg(db, grants, target.OrganizationId, target.DeviceGroupOrganizationId, accessSubject.OrganizationId)
+			if err != nil {
+				return accessDecisionError(fmt.Errorf("access decision: validate device group grants: %w", err))
+			}
+			grants = filtered
+		}
 	}
-	return model.EvaluateAccess(accessSubject, target, model.NewAccessRules(policy, userRules, grants)), nil
+	rules := model.NewAccessRules(policy, userRules, grants)
+	if orgIsolation {
+		rules.OrganizationIsolation = true
+	}
+	return model.EvaluateAccess(accessSubject, target, rules), nil
+}
+
+func filterDeviceGroupGrantsForOrg(db *gorm.DB, grants []model.DeviceGroupGrant, targetOrg, deviceGroupOrg, subjectOrg uint) ([]model.DeviceGroupGrant, error) {
+	if targetOrg == 0 || targetOrg != subjectOrg || deviceGroupOrg != targetOrg {
+		return nil, nil
+	}
+	validUsers := make(map[uint]bool)
+	validGroups := make(map[uint]bool)
+	filtered := make([]model.DeviceGroupGrant, 0, len(grants))
+	for _, grant := range grants {
+		switch grant.GranteeType {
+		case model.GranteeTypeUser:
+			valid, ok := validUsers[grant.GranteeId]
+			if !ok {
+				var user model.User
+				err := scopeSubqueryDB(db).Select("id", "role", "organization_id", "org_role").
+					First(&user, grant.GranteeId).Error
+				if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil, err
+				}
+				valid = err == nil && orgMemberInOrg(&user, targetOrg)
+				validUsers[grant.GranteeId] = valid
+			}
+			if valid {
+				filtered = append(filtered, grant)
+			}
+		case model.GranteeTypeGroup:
+			valid, ok := validGroups[grant.GranteeId]
+			if !ok {
+				var group model.Group
+				err := scopeSubqueryDB(db).Select("id", "organization_id").
+					First(&group, grant.GranteeId).Error
+				if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil, err
+				}
+				valid = err == nil && group.OrganizationId == targetOrg
+				validGroups[grant.GranteeId] = valid
+			}
+			if valid {
+				filtered = append(filtered, grant)
+			}
+		}
+	}
+	return filtered, nil
 }
 
 // accessDecisionError keeps the returned decision fail-closed when the

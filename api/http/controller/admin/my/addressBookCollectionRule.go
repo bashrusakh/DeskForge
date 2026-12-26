@@ -1,6 +1,9 @@
 package my
 
 import (
+	"errors"
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -80,35 +83,103 @@ func (abcr *AddressBookCollectionRule) Create(c *gin.Context) {
 	t := f
 	u := service.AllService.UserService.CurUser(c)
 	t.UserId = u.Id
-	msg, res := abcr.CheckForm(u, t)
+	msg, res, checkErr := abcr.checkForm(u, t)
+	if checkErr != nil {
+		response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+		return
+	}
 	if !res {
 		response.Fail(c, 101, response.TranslateMsg(c, msg))
 		return
 	}
 	err := service.AllService.AddressBookService.CreateRule(t)
 	if err != nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		respondRuleMutationError(c, err)
 		return
 	}
 	response.Success(c, nil)
 }
 
-func (abcr *AddressBookCollectionRule) CheckForm(u *model.User, t *model.AddressBookCollectionRule) (string, bool) {
-	if t.UserId != u.Id {
-		return "NoAccess", false
+func respondRuleMutationError(c *gin.Context, err error) {
+	flagOn := service.OrganizationsFeatureEnabled()
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	case errors.Is(err, service.ErrAddressBookCollectionRuleInvalid), errors.Is(err, gorm.ErrInvalidData):
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+	case service.IsOrgScopeDenial(err):
+		if flagOn {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		} else {
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		}
+	case flagOn:
+		response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+	default:
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 	}
-	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
+}
+
+func (abcr *AddressBookCollectionRule) CheckForm(u *model.User, t *model.AddressBookCollectionRule) (string, bool) {
+	msg, res, err := abcr.checkForm(u, t)
+	if err != nil {
 		return "ParamsError", false
+	}
+	return msg, res
+}
+
+func (abcr *AddressBookCollectionRule) checkForm(u *model.User, t *model.AddressBookCollectionRule) (string, bool, error) {
+	if t.UserId != u.Id {
+		return "NoAccess", false, nil
+	}
+	flagOn := service.OrganizationsFeatureEnabled()
+	if flagOn {
+		if service.DB == nil {
+			return "", false, errors.New("validate address book collection rule: database is nil")
+		}
+		if err := service.ValidateAddressBookCollectionRuleWrite(service.DB, t); err != nil {
+			switch {
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				return "ItemNotFound", false, nil
+			case errors.Is(err, service.ErrAddressBookCollectionRuleInvalid), service.IsOrgScopeDenial(err):
+				return "ParamsError", false, nil
+			default:
+				return "", false, err
+			}
+		}
+	}
+	if t.CollectionId > 0 {
+		if flagOn {
+			owner, err := service.AllService.AddressBookService.CheckCollectionOwnerChecked(t.UserId, t.CollectionId)
+			if err != nil {
+				return "", false, err
+			}
+			if !owner {
+				return "ParamsError", false, nil
+			}
+		} else if !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
+			return "ParamsError", false, nil
+		}
 	}
 
 	//check to_id
 	if t.Type == model.ShareAddressBookRuleTypePersonal {
 		if t.ToId == t.UserId {
-			return "CannotShareToSelf", false
+			return "CannotShareToSelf", false, nil
 		}
-		tou := service.AllService.UserService.InfoById(t.ToId)
-		if tou.Id == 0 {
-			return "ItemNotFound", false
+		if flagOn {
+			tou, err := service.AllService.UserService.InfoByIdChecked(t.ToId)
+			if err != nil {
+				return "", false, err
+			}
+			if tou == nil {
+				return "ItemNotFound", false, nil
+			}
+		} else {
+			tou := service.AllService.UserService.InfoById(t.ToId)
+			if tou.Id == 0 {
+				return "ItemNotFound", false, nil
+			}
 		}
 
 		//if tou.GroupId != u.GroupId {
@@ -120,22 +191,45 @@ func (abcr *AddressBookCollectionRule) CheckForm(u *model.User, t *model.Address
 		//	return "NoAccess", false
 		//}
 
-		tog := service.AllService.GroupService.InfoById(t.ToId)
-		if tog.Id == 0 {
-			return "ItemNotFound", false
+		if flagOn {
+			tog, err := service.AllService.GroupService.InfoByIdChecked(t.ToId)
+			if err != nil {
+				return "", false, err
+			}
+			if tog == nil {
+				return "ItemNotFound", false, nil
+			}
+		} else {
+			tog := service.AllService.GroupService.InfoById(t.ToId)
+			if tog.Id == 0 {
+				return "ItemNotFound", false, nil
+			}
 		}
 	} else {
-		return "ParamsError", false
+		return "ParamsError", false, nil
 	}
 
-	ex := service.AllService.AddressBookService.RuleInfoByToIdAndCid(t.Type, t.ToId, t.CollectionId)
-	if t.Id == 0 && ex.Id > 0 {
-		return "ItemExists", false
+	if flagOn {
+		ex, err := service.AllService.AddressBookService.RuleInfoByToIdAndCidChecked(t.Type, t.ToId, t.CollectionId)
+		if err != nil {
+			return "", false, err
+		}
+		if t.Id == 0 && ex != nil {
+			return "ItemExists", false, nil
+		}
+		if t.Id > 0 && ex != nil && t.Id != ex.Id {
+			return "ItemExists", false, nil
+		}
+	} else {
+		ex := service.AllService.AddressBookService.RuleInfoByToIdAndCid(t.Type, t.ToId, t.CollectionId)
+		if t.Id == 0 && ex.Id > 0 {
+			return "ItemExists", false, nil
+		}
+		if t.Id > 0 && ex.Id > 0 && t.Id != ex.Id {
+			return "ItemExists", false, nil
+		}
 	}
-	if t.Id > 0 && ex.Id > 0 && t.Id != ex.Id {
-		return "ItemExists", false
-	}
-	return "", true
+	return "", true, nil
 }
 
 // Update
@@ -166,8 +260,15 @@ func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 
-	ex := service.AllService.AddressBookService.RuleInfoById(f.Id)
-	if ex.Id == 0 {
+	ex, lookupErr := service.AllService.AddressBookService.RuleInfoByIdChecked(f.Id)
+	if lookupErr != nil {
+		if service.OrganizationsFeatureEnabled() {
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			return
+		}
+		ex = nil
+	}
+	if ex == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -176,14 +277,18 @@ func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
 		return
 	}
 	t := f
-	msg, res := abcr.CheckForm(u, t)
+	msg, res, checkErr := abcr.checkForm(u, t)
+	if checkErr != nil {
+		response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+		return
+	}
 	if !res {
 		response.Fail(c, 101, response.TranslateMsg(c, msg))
 		return
 	}
 	err := service.AllService.AddressBookService.UpdateRule(t)
 	if err != nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		respondRuleMutationError(c, err)
 		return
 	}
 	response.Success(c, nil)
@@ -212,8 +317,15 @@ func (abcr *AddressBookCollectionRule) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	ex := service.AllService.AddressBookService.RuleInfoById(f.Id)
-	if ex.Id == 0 {
+	ex, lookupErr := service.AllService.AddressBookService.RuleInfoByIdChecked(f.Id)
+	if lookupErr != nil {
+		if service.OrganizationsFeatureEnabled() {
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			return
+		}
+		ex = nil
+	}
+	if ex == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -228,5 +340,5 @@ func (abcr *AddressBookCollectionRule) Delete(c *gin.Context) {
 		response.Success(c, nil)
 		return
 	}
-	response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+	respondRuleMutationError(c, err)
 }

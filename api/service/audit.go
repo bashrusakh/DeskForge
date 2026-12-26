@@ -80,6 +80,134 @@ func auditGuid(guid *string) string {
 	return *guid
 }
 
+// auditOrganizationLookup caches schema probes and enabled-organization results
+// for one client audit event, so reporter and optional source attribution share
+// them without querying missing tables or repeating organization loads.
+type auditOrganizationLookup struct {
+	db          *gorm.DB
+	peerChecked bool
+	peerReady   bool
+	orgChecked  bool
+	orgReady    bool
+	enabledOrgs map[uint]uint
+}
+
+func (l *auditOrganizationLookup) peerAttributionReady() bool {
+	if !l.peerChecked {
+		l.peerChecked = true
+		l.peerReady = l.db != nil &&
+			l.db.Migrator().HasTable(&model.Peer{}) &&
+			l.db.Migrator().HasTable(&model.User{}) &&
+			l.db.Migrator().HasTable(&model.DeviceGroup{})
+	}
+	return l.peerReady
+}
+
+func (l *auditOrganizationLookup) organizationTableReady() bool {
+	if !l.orgChecked {
+		l.orgChecked = true
+		l.orgReady = l.db != nil && l.db.Migrator().HasTable(&model.Organization{})
+	}
+	return l.orgReady
+}
+
+// peerOrganizations returns the derived organization of every matched peer row
+// selected by query. Compact fixtures without the peer/user/device group tables
+// yield no attribution.
+func (l *auditOrganizationLookup) peerOrganizations(query string, args ...any) ([]uint, error) {
+	if !l.peerAttributionReady() {
+		return nil, nil
+	}
+	expr := PeerAttributionExpr("peers", "audit_peer_owner", "audit_peer_dg")
+	var rows []struct {
+		OrganizationId uint `gorm:"column:organization_id"`
+	}
+	err := l.db.Model(&model.Peer{}).
+		Joins("LEFT JOIN users AS audit_peer_owner ON audit_peer_owner.id = peers.user_id").
+		Joins("LEFT JOIN device_groups AS audit_peer_dg ON audit_peer_dg.id = peers.group_id").
+		Where("peers.match_state = ?", model.PeerMatchStateMatched).
+		Where(query, args...).
+		Select(expr+" AS organization_id", PeerAttributionArgs(0)[:4]...).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	orgs := make([]uint, 0, len(rows))
+	for _, row := range rows {
+		orgs = append(orgs, row.OrganizationId)
+	}
+	return orgs, nil
+}
+
+// enabledOrganization returns orgID only when it is an existing enabled
+// organization. Missing, disabled or absent organization tables yield 0.
+func (l *auditOrganizationLookup) enabledOrganization(orgID uint) (uint, error) {
+	if l.db == nil || orgID == 0 {
+		return 0, nil
+	}
+	if enabled, ok := l.enabledOrgs[orgID]; ok {
+		return enabled, nil
+	}
+	if !l.organizationTableReady() {
+		l.enabledOrgs[orgID] = 0
+		return 0, nil
+	}
+	_, err := loadEnabledOrganization(scopeSubqueryDB(l.db), orgID)
+	if err != nil {
+		if errors.Is(err, ErrOrgContextDenied) {
+			l.enabledOrgs[orgID] = 0
+			return 0, nil
+		}
+		return 0, err
+	}
+	l.enabledOrgs[orgID] = orgID
+	return orgID, nil
+}
+
+// reporterOrganization derives the reporter's organization from the matched
+// peer projection carrying its resolved registration GUID. Missing or
+// ambiguous rows and non-enabled organizations yield 0.
+func (l *auditOrganizationLookup) reporterOrganization(guid *string) (uint, error) {
+	value := auditGuid(guid)
+	if value == "" {
+		return 0, nil
+	}
+	orgs, err := l.peerOrganizations("peers.guid = ?", value)
+	if err != nil || len(orgs) != 1 {
+		return 0, err
+	}
+	return l.enabledOrganization(orgs[0])
+}
+
+// auditEventOrganization derives the organization of one client audit event.
+// An empty source keeps the reporter organization; a present source must
+// resolve unambiguously to the same enabled reporter organization, otherwise
+// the row is server-level (0).
+func auditEventOrganization(db *gorm.DB, guid *string, fromPeer string) (uint, error) {
+	lookup := &auditOrganizationLookup{db: db, enabledOrgs: make(map[uint]uint)}
+	reporterOrg, err := lookup.reporterOrganization(guid)
+	if err != nil || reporterOrg == 0 {
+		return 0, err
+	}
+	if fromPeer == "" {
+		return reporterOrg, nil
+	}
+	sourceOrgs, err := lookup.peerOrganizations("peers.id = ?", fromPeer)
+	if err != nil || len(sourceOrgs) == 0 {
+		return 0, err
+	}
+	for _, sourceOrg := range sourceOrgs {
+		enabledOrg, err := lookup.enabledOrganization(sourceOrg)
+		if err != nil {
+			return 0, err
+		}
+		if enabledOrg != reporterOrg {
+			return 0, nil
+		}
+	}
+	return reporterOrg, nil
+}
+
 // auditConnDedupKey is the stable identity of one client connection event:
 // registration GUID, connection id and nonce. It is NULL when the event has no
 // stable key, so no deduplication is claimed for it.
@@ -151,6 +279,13 @@ func (as *AuditService) RecordAuditConn(u *model.AuditConn) error {
 // insertAuditConnOnce inserts a new event. The unique dedup key makes a
 // retried report idempotent: the losing insert is already recorded.
 func insertAuditConnOnce(u *model.AuditConn) error {
+	if organizationsFeatureEnabled() {
+		organizationID, err := auditEventOrganization(DB, u.RegistrationGuid, u.FromPeer)
+		if err != nil {
+			return err
+		}
+		u.OrganizationId = organizationID
+	}
 	u.DedupKey = auditConnDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
 	err := DB.Create(u).Error
 	if err != nil && isDuplicateKeyError(err) {
@@ -189,7 +324,7 @@ func matchingAuditConns(db *gorm.DB, u *model.AuditConn) ([]model.AuditConn, err
 	var lastId uint
 	for {
 		var rows []model.AuditConn
-		if err := db.Select("id", "uuid", "session_id", "from_peer", "from_name", "type").
+		if err := db.Select("id", "uuid", "session_id", "from_peer", "from_name", "type", "organization_id").
 			Where(
 				"registration_guid = ? AND conn_id = ? AND close_time = 0 AND id > ?",
 				auditGuid(u.RegistrationGuid), u.ConnId, lastId,
@@ -264,6 +399,10 @@ func auditConnUpdateStored(fields map[string]any, row model.AuditConn) bool {
 			if row.Type != value.(int) {
 				return false
 			}
+		case "organization_id":
+			if row.OrganizationId != value.(uint) {
+				return false
+			}
 		default:
 			return false
 		}
@@ -308,6 +447,35 @@ func closeAuditConn(u *model.AuditConn) error {
 	})
 }
 
+// auditConnUpdateFields copies the payload fields for one stored row and, when
+// organizations are enabled and the payload supplies a non-empty from_peer,
+// recomputes the event organization from the reporter and that source. A stored
+// non-zero organization degrades to 0 when the recomputed result disagrees
+// (including 0 for cross-organization, unknown, ambiguous or disabled
+// attribution); a matching result preserves it and a stored 0 is never promoted.
+func auditConnUpdateFields(fields map[string]any, row *model.AuditConn, db *gorm.DB, u *model.AuditConn) (map[string]any, error) {
+	next := make(map[string]any, len(fields)+1)
+	for column, value := range fields {
+		next[column] = value
+	}
+	fromPeer, hasFromPeer := next["from_peer"]
+	if !hasFromPeer || !organizationsFeatureEnabled() {
+		return next, nil
+	}
+	source := fromPeer.(string)
+	if source == "" {
+		return next, nil
+	}
+	organizationID, err := auditEventOrganization(db, u.RegistrationGuid, source)
+	if err != nil {
+		return nil, err
+	}
+	if row.OrganizationId > 0 && organizationID != row.OrganizationId {
+		next["organization_id"] = uint(0)
+	}
+	return next, nil
+}
+
 // updateAuditConnFields writes only non-empty payload fields to the single
 // correlated open row. Empty payload values are never written, so a stored
 // non-empty value cannot be overwritten by an empty one. The candidate read and
@@ -336,7 +504,14 @@ func updateAuditConnFields(u *model.AuditConn) error {
 	if err != nil {
 		return err
 	}
-	if len(fields) == 0 || auditConnUpdateStored(fields, *row) {
+	if len(fields) == 0 {
+		return nil
+	}
+	update, err := auditConnUpdateFields(fields, row, DB, u)
+	if err != nil {
+		return err
+	}
+	if auditConnUpdateStored(update, *row) {
 		return nil
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
@@ -344,7 +519,11 @@ func updateAuditConnFields(u *model.AuditConn) error {
 		if err != nil {
 			return err
 		}
-		if auditConnUpdateStored(fields, *row) {
+		update, err := auditConnUpdateFields(fields, row, tx, u)
+		if err != nil {
+			return err
+		}
+		if auditConnUpdateStored(update, *row) {
 			return nil
 		}
 		query := tx.Model(&model.AuditConn{}).
@@ -355,7 +534,7 @@ func updateAuditConnFields(u *model.AuditConn) error {
 		if u.SessionId != "" {
 			query = query.Where("(session_id = ? OR session_id = '')", u.SessionId)
 		}
-		res := query.Updates(fields)
+		res := query.Updates(update)
 		if res.Error != nil {
 			return res.Error
 		}
@@ -388,6 +567,54 @@ func (as *AuditService) AuditConnListChecked(page, pageSize uint, where func(tx 
 
 func (as *AuditService) DeleteAuditConn(u *model.AuditConn) error {
 	return DB.Delete(u).Error
+}
+
+// AuditConnListCheckedInScope pages connection audit rows inside scope.
+func (as *AuditService) AuditConnListCheckedInScope(scope Scope, page, pageSize uint, where func(tx *gorm.DB)) (*model.AuditConnList, error) {
+	res := &model.AuditConnList{AuditConns: []*model.AuditConn{}}
+	res.SetRequest(page, pageSize)
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return res, err
+	}
+	tx, err := ScopeQuery(DB.Model(&model.AuditConn{}), scope)
+	if err != nil {
+		return res, err
+	}
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.AuditConns).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// ConnInfoByIdInScope loads one connection audit row inside scope. A foreign
+// or absent id returns gorm.ErrRecordNotFound.
+func (as *AuditService) ConnInfoByIdInScope(scope Scope, id uint) (*model.AuditConn, error) {
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return nil, err
+	}
+	row := &model.AuditConn{}
+	if err := FirstInScope(DB.Model(&model.AuditConn{}), scope, row, "id = ?", id); err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// DeleteAuditConnInScope deletes one connection audit row inside scope.
+func (as *AuditService) DeleteAuditConnInScope(scope Scope, id uint) error {
+	return deleteModelInScope(DB, scope, &model.AuditConn{}, id)
+}
+
+// BatchDeleteAuditConnInScope deletes a connection audit batch inside scope
+// and rejects the whole batch before mutating anything on a foreign or absent
+// id.
+func (as *AuditService) BatchDeleteAuditConnInScope(scope Scope, ids []uint) error {
+	return batchDeleteModelsInScope[model.AuditConn](DB, scope, ids)
 }
 
 // ConnInfoById
@@ -436,6 +663,13 @@ func (as *AuditService) RecordAuditFile(u *model.AuditFile) error {
 	if err := ValidateAuditConnId(u.ConnId); err != nil {
 		return err
 	}
+	if organizationsFeatureEnabled() {
+		organizationID, err := auditEventOrganization(DB, u.RegistrationGuid, u.FromPeer)
+		if err != nil {
+			return err
+		}
+		u.OrganizationId = organizationID
+	}
 	u.DedupKey = auditFileDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
 	err := DB.Create(u).Error
 	if err != nil && isDuplicateKeyError(err) {
@@ -454,4 +688,51 @@ func (as *AuditService) BatchDeleteAuditConn(ids []uint) error {
 
 func (as *AuditService) BatchDeleteAuditFile(ids []uint) error {
 	return DB.Where("id in (?)", ids).Delete(&model.AuditFile{}).Error
+}
+
+// AuditFileListCheckedInScope pages file audit rows inside scope.
+func (as *AuditService) AuditFileListCheckedInScope(scope Scope, page, pageSize uint, where func(tx *gorm.DB)) (*model.AuditFileList, error) {
+	res := &model.AuditFileList{AuditFiles: []*model.AuditFile{}}
+	res.SetRequest(page, pageSize)
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return res, err
+	}
+	tx, err := ScopeQuery(DB.Model(&model.AuditFile{}), scope)
+	if err != nil {
+		return res, err
+	}
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.AuditFiles).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// FileInfoByIdInScope loads one file audit row inside scope. A foreign or
+// absent id returns gorm.ErrRecordNotFound.
+func (as *AuditService) FileInfoByIdInScope(scope Scope, id uint) (*model.AuditFile, error) {
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return nil, err
+	}
+	row := &model.AuditFile{}
+	if err := FirstInScope(DB.Model(&model.AuditFile{}), scope, row, "id = ?", id); err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// DeleteAuditFileInScope deletes one file audit row inside scope.
+func (as *AuditService) DeleteAuditFileInScope(scope Scope, id uint) error {
+	return deleteModelInScope(DB, scope, &model.AuditFile{}, id)
+}
+
+// BatchDeleteAuditFileInScope deletes a file audit batch inside scope and
+// rejects the whole batch before mutating anything on a foreign or absent id.
+func (as *AuditService) BatchDeleteAuditFileInScope(scope Scope, ids []uint) error {
+	return batchDeleteModelsInScope[model.AuditFile](DB, scope, ids)
 }

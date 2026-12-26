@@ -103,3 +103,36 @@ func TestDeleteCollectionRemovesChildrenTagsAndRollsBackFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteCollectionScopesChildrenByOwner(t *testing.T) {
+	db, target, _ := setupCollectionDeleteTest(t)
+	foreignRows := []any{
+		&model.AddressBookCollectionRule{UserId: 8, CollectionId: target.Id, ToId: 9, Rule: 1, Type: 1},
+		&model.AddressBook{Id: "foreign-entry", UserId: 8, CollectionId: target.Id},
+		&model.Tag{UserId: 8, CollectionId: target.Id, Name: "foreign-tag"},
+	}
+	for _, row := range foreignRows {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatalf("create foreign-owned row: %v", err)
+		}
+	}
+	if err := AllService.AddressBookService.DeleteCollection(target); err != nil {
+		t.Fatalf("delete collection: %v", err)
+	}
+	for name, modelValue := range map[string]any{
+		"rules": &model.AddressBookCollectionRule{},
+		"books": &model.AddressBook{},
+		"tags":  &model.Tag{},
+	} {
+		var own, foreign int64
+		if err := db.Model(modelValue).Where("collection_id = ? AND user_id = ?", target.Id, uint(7)).Count(&own).Error; err != nil {
+			t.Fatalf("count own %s: %v", name, err)
+		}
+		if err := db.Model(modelValue).Where("collection_id = ? AND user_id = ?", target.Id, uint(8)).Count(&foreign).Error; err != nil {
+			t.Fatalf("count foreign %s: %v", name, err)
+		}
+		if own != 0 || foreign != 1 {
+			t.Fatalf("%s rows after delete: own=%d foreign=%d, want 0/1", name, own, foreign)
+		}
+	}
+}

@@ -62,7 +62,7 @@ func newOrgHarness(t *testing.T, enabled bool) *orgHarness {
 		&model.Peer{}, &model.PresenceSnapshot{}, &model.AddressBook{},
 		&model.AddressBookCollection{}, &model.AddressBookCollectionRule{},
 		&model.Tag{}, &model.ShareRecord{}, &model.License{}, &model.LicenseActivation{},
-		&model.MFAChallenge{},
+		&model.MFAChallenge{}, &model.DeviceApiToken{}, &model.DeviceDeployment{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}

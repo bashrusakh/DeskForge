@@ -163,3 +163,39 @@ func AllByIDsInScope[T any](db *gorm.DB, scope Scope, ids []uint) ([]T, error) {
 	}
 	return rows, nil
 }
+
+// deleteModelInScope deletes one row inside an enabled scope. A foreign or
+// absent id returns gorm.ErrRecordNotFound without deleting anything.
+func deleteModelInScope(db *gorm.DB, scope Scope, row any, id uint) error {
+	if _, err := RequireEnabledOrganizationForScope(db, scope); err != nil {
+		return err
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := FirstInScope(tx, scope, row, "id = ?", id); err != nil {
+			return err
+		}
+		return tx.Delete(row).Error
+	})
+}
+
+// batchDeleteModelsInScope deletes a batch inside an enabled scope and rejects
+// the whole batch before mutating anything when any id is foreign or absent.
+func batchDeleteModelsInScope[T any](db *gorm.DB, scope Scope, ids []uint) error {
+	if _, err := RequireEnabledOrganizationForScope(db, scope); err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if _, err := AllByIDsInScope[T](tx, scope, ids); err != nil {
+			return err
+		}
+		var modelValue T
+		query, err := ScopeQuery(tx.Model(&modelValue), scope)
+		if err != nil {
+			return err
+		}
+		return query.Where("id IN ?", ids).Delete(&modelValue).Error
+	})
+}

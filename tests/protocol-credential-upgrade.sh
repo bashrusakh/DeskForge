@@ -130,6 +130,32 @@ export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres p
 export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_organization?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
 go test -p 1 -count=1 -v ./cmd -run '^TestOrganizationMigration(FreshInstall|Upgrade312To313|FailureRollsBackDataAndMarker)$'
 
+# Stage 4 organization fixtures drop and recreate their tables, so they get
+# their own disposable database and run sequentially.
+docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_stage4_org'
+docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_stage4_org; GRANT ALL PRIVILEGES ON deskforge_stage4_org.* TO 'fixture'@'%';"
+run_stage4_org_tests() {
+  local output status=0
+  output=$(go test -p 1 -count=1 -v ./service -run '^(TestStage4CrossEnginePortability|TestOrgUserAssignDeleteRaceAcrossEngines|TestOrgUserCliAssignDeleteRaceAcrossEngines|TestOrgUserConcurrencyAcrossEngines|TestOrgUserProvisioningConcurrencyAcrossEngines)$' 2>&1) || status=$?
+  printf '%s\n' "$output"
+  if ((status != 0)); then
+    return "$status"
+  fi
+  # The disposable databases are provisioned here, so a skipped suite is a
+  # broken phase, not a missing engine.
+  if grep -q -- '--- SKIP' <<<"$output"; then
+    echo "Stage 4 organization cross-engine tests skipped although their disposable databases are provisioned" >&2
+    return 1
+  fi
+}
+# The Stage 4 DSNs live only in this subshell; later phases keep their own
+# databases.
+(
+  export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_stage4_org sslmode=disable TimeZone=UTC"
+  export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_stage4_org?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
+  run_stage4_org_tests
+)
+
 # The UTC timestamp matrix drops and recreates every table it uses, so it gets
 # its own disposable database.
 docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_utc'

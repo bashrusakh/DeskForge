@@ -25,25 +25,14 @@ func orgMemberQuery(db *gorm.DB, orgID uint) *gorm.DB {
 	return db.Where(orgMemberFilter, orgMemberArgs(orgID)...)
 }
 
-// orgDeviceAttributionExpr is the single v1 device-to-organization rule:
-// a verified owner's organization wins, otherwise the device group's
-// organization, otherwise 0. Unverified owners and global staff never grant
-// an organization attribution.
-const orgDeviceAttributionExpr = "CASE WHEN peers.user_id > 0 AND peers.assignment_state = ? AND owner.id IS NOT NULL THEN CASE WHEN owner.role NOT IN (?, ?, ?) THEN owner.organization_id ELSE 0 END ELSE COALESCE(dg.organization_id, 0) END"
-
-func orgDeviceAttributionArgs(orgID uint) []any {
-	return []any{
-		model.PeerAssignmentStateVerified,
-		model.RoleAdmin, model.RoleOperator, model.RoleAuditor,
-		orgID,
-	}
-}
-
+// orgAttributedPeerQuery preserves the organization dashboard's derived device
+// attribution rule using the shared alias-aware SQL expression.
 func orgAttributedPeerQuery(db *gorm.DB, orgID uint, catalogOnly bool) *gorm.DB {
+	expr := PeerAttributionExpr("peers", "owner", "dg")
 	tx := db.Model(&model.Peer{}).
 		Joins("LEFT JOIN users AS owner ON owner.id = peers.user_id").
 		Joins("LEFT JOIN device_groups AS dg ON dg.id = peers.group_id").
-		Where(orgDeviceAttributionExpr+" = ?", orgDeviceAttributionArgs(orgID)...)
+		Where(expr+" = ?", PeerAttributionArgs(orgID)...)
 	if catalogOnly {
 		tx = tx.Scopes(model.PeerCatalogScope())
 	} else {

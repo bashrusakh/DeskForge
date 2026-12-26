@@ -39,6 +39,14 @@ against disposable MySQL 8.4 (`mysql:8.4`) and PostgreSQL 16
   expiry and restart);
 - the schema-310 software-release, schema-311 hot-path index, schema-312
   uniqueness and schema-313 organization migration suites;
+- the Stage 4 organization-portal cross-engine suites on SQLite, MySQL 8.4 and
+  PostgreSQL 16: scoped data-plane, ACL, OAuth, audit, deployment and CLI
+  portability including deploy/revoke and deploy/disable races
+  (`TestStage4CrossEnginePortability`), org-user assign/delete and CLI
+  assign/delete races (`TestOrgUserAssignDeleteRaceAcrossEngines`,
+  `TestOrgUserCliAssignDeleteRaceAcrossEngines`), and seat, provisioning and
+  login/disable concurrency (`TestOrgUserConcurrencyAcrossEngines`,
+  `TestOrgUserProvisioningConcurrencyAcrossEngines`);
 - the UTC timestamp matrix across SQLite, MySQL and PostgreSQL and the legacy
   timestamp procedure on MySQL and PostgreSQL (see
   [Automated tests](#automated-tests));
@@ -52,9 +60,10 @@ against disposable MySQL 8.4 (`mysql:8.4`) and PostgreSQL 16
   (`TestMySQLDumpRestoreIntegration`,
   `TestPostgresDumpRestoreIntegration`).
 
-SQLite runs the general Go suite, and the protocol credential upgrade test also
-includes a SQLite subtest. This targeted CI coverage does not replace the full
-runtime matrix or general CRUD tests on external engines.
+SQLite runs the general Go suite; the protocol credential upgrade test and the
+Stage 4 organization-portal suites also include SQLite subtests. This targeted
+CI coverage does not replace the full runtime matrix or general CRUD tests on
+external engines.
 
 ## Migration mechanism
 
@@ -99,8 +108,18 @@ runtime matrix or general CRUD tests on external engines.
   default/share groups and the global admin (`organization_id = 0`,
   `org_role = ''`); `DefaultGroupIdFor` never falls back to org 1. Downgrade is
   additive; an older binary ignores the new schema, and rows it creates stay
-  `organization_id = 0` on re-upgrade because the marker exists, until a global
-  admin assigns them explicitly (or a backup is restored).
+  `organization_id = 0` on re-upgrade because the marker exists. With the flag
+  off those accounts keep legacy behavior; with the flag on, an
+  organization-zero non-global self-service account is a server-level legacy
+  account rejected fail-closed by organization-scoped native and admin
+  middleware until re-provisioned or recreated in an organization (global
+  staff with `organization_id = 0` remain global and allowed). Stage 4 has no
+  in-product organization-assignment path for organization-zero accounts:
+  before enabling `app.organizations-enabled` on an installation that ran with
+  it off (or after a downgrade or older binary), identify them through the
+  legacy global-admin directory or a backup, then delete and recreate them as
+  organization members or plan a data migration with a backup; see the
+  [rollout runbook](DEPLOYMENT.md#before-enabling-the-flag-on-an-existing-installation).
 - Schema 312 enforces the existing uniqueness invariants in the database.
   `AddressBookCollectionRule` is unique on `(type, collection_id, to_id)` via
   `idx_ab_rules_type_coll_to`; `UserToken.Token` and
@@ -547,9 +566,10 @@ The script provisions its disposable databases in `postgres:16-alpine`
 (PostgreSQL 16.16) and `mysql:8.4` (MySQL 8.4.13) containers and runs there
 in the Go CI job. It exercises the affected schema-292 tables,
 the current schema and startup data migration, rollback, key rejection, exact
-credential round-trip, share expiry, restart and the schema-310 software-release,
+credential round-trip, share expiry, restart, the schema-310 software-release,
 schema-311 hot-path index, schema-312 uniqueness and schema-313 organization
-migration suites. It does
+migration suites, and the Stage 4 organization-portal cross-engine portability,
+org-user race and concurrency suites on SQLite, MySQL and PostgreSQL. It does
 not replace the full runtime matrix or general CRUD tests on external engines.
 The targeted suites are summarized under
 [Current CI coverage](#current-ci-coverage).
@@ -608,10 +628,10 @@ conversion, because the driver stored the value together with its offset.
 - General automated CRUD tests on MySQL/PostgreSQL beyond the targeted suites
   in
   [`tests/protocol-credential-upgrade.sh`](../tests/protocol-credential-upgrade.sh)
-  (including the credential upgrade, timestamp matrix and timestamp
-  procedure). The timestamp coverage on the external engines is deliberately
-  narrow: the procedure test proves the published statements, not every table
-  of the schema.
+  (including the credential upgrade, timestamp matrix, timestamp procedure and
+  Stage 4 organization-portal suites). The timestamp coverage on the external
+  engines is deliberately narrow: the procedure test proves the published
+  statements, not every table of the schema.
 - The legacy procedure's id boundary is not exercised against a real
   pre-upgrade database: the test writes its own rows with known ids, and the
   boundary an operator takes from the pre-upgrade backup is a manual step.
@@ -622,8 +642,9 @@ conversion, because the driver stored the value together with its offset.
 - Other server versions (the historical runtime matrix used PostgreSQL 16.16
   and MySQL 8.4.13), other architectures/OSes, runtime TLS
   (`sslmode=require/verify-*`, `mysql.tls=true`; DSN construction is
-  unit-tested), replication, failover, concurrency and load/performance. CI
-  covers external database logical dump/restore on MySQL 8.4 and PostgreSQL 16;
+  unit-tested), replication, failover, general concurrency and load/performance
+  (beyond the targeted Stage 4 organization-portal race and concurrency tests).
+  CI covers external database logical dump/restore on MySQL 8.4 and PostgreSQL 16;
   full server archive export, offline `apimain restore` on external engines and
   S3 artifact storage remain untested; custom local artifact roots are covered
   by the Go service tests.

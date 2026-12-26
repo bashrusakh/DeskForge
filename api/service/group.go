@@ -1,33 +1,52 @@
-﻿package service
+package service
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 
-	"rustdesk-server/api/model"
 	"gorm.io/gorm"
+	"rustdesk-server/api/model"
 )
 
 type GroupService struct {
 }
 
+// InfoByIdChecked distinguishes an absent group from a database failure.
+func (us *GroupService) InfoByIdChecked(id uint) (*model.Group, error) {
+	if DB == nil {
+		return nil, errors.New("load group: database is nil")
+	}
+	var u model.Group
+	err := DB.Where("id = ?", id).First(&u).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
 // InfoById id
 func (us *GroupService) InfoById(id uint) *model.Group {
-	u := &model.Group{}
-	DB.Where("id = ?", id).First(u)
+	u, err := us.InfoByIdChecked(id)
+	if err != nil || u == nil {
+		return &model.Group{}
+	}
 	return u
 }
 
-// DefaultGroupId возвращает id системной группы по умолчанию (Type=GroupTypeDefault),
-// в которую попадают новорегистрируемые пользователи. Раньше id=1 был зашит в коде
-// — это ломается, если порядок создания групп иной. Фолбэк на 1
-// сохраняет прежнее поведение, если группа почему-то не найдена.
+// DefaultGroupId returns the default group of the lowest-id organization for
+// legacy callers. It returns 0 when the organization schema or default
+// organization is unavailable in legacy fixtures and never falls back to
+// group 1 or another organization's group.
 func (us *GroupService) DefaultGroupId() uint {
-	g := &model.Group{}
-	if err := DB.Where("type = ?", model.GroupTypeDefault).Order("id asc").First(g).Error; err == nil && g.Id > 0 {
-		return g.Id
+	id, err := legacyDefaultGroupID(DB)
+	if err != nil {
+		return 0
 	}
-	return 1
+	return id
 }
 
 func (us *GroupService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.GroupList, error) {
@@ -46,11 +65,71 @@ func (us *GroupService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)
 	return res, nil
 }
 
-// Create 
+// ListCheckedInScope pages groups inside scope. Organization scope requires
+// an enabled organization and never matches org-zero rows.
+func (us *GroupService) ListCheckedInScope(scope Scope, page, pageSize uint, where func(tx *gorm.DB)) (*model.GroupList, error) {
+	res := &model.GroupList{Groups: []*model.Group{}}
+	res.SetRequest(page, pageSize)
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return res, err
+	}
+	tx, err := ScopeQuery(DB.Model(&model.Group{}), scope)
+	if err != nil {
+		return res, err
+	}
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Groups).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// InfoByIdInScopeChecked loads one group inside scope. A foreign or missing row
+// returns (nil, nil); scope and database failures are returned as errors.
+func (us *GroupService) InfoByIdInScopeChecked(scope Scope, id uint) (*model.Group, error) {
+	if DB == nil {
+		return nil, fmt.Errorf("%w: database is nil", ErrScopeInvalid)
+	}
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return nil, err
+	}
+	tx, err := ScopeQuery(scopeSubqueryDB(DB).Model(&model.Group{}), scope)
+	if err != nil {
+		return nil, err
+	}
+	var group model.Group
+	err = tx.First(&group, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &group, nil
+}
+
+// InfoByIdInScope loads one group inside scope, returning a zero group for a
+// foreign or missing row. Callers that must distinguish database failures use
+// InfoByIdInScopeChecked.
+func (us *GroupService) InfoByIdInScope(scope Scope, id uint) *model.Group {
+	group, err := us.InfoByIdInScopeChecked(scope, id)
+	if err != nil || group == nil {
+		return &model.Group{}
+	}
+	return group
+}
+
+// Create
 func (us *GroupService) Create(u *model.Group) error {
 	res := DB.Create(u).Error
 	return res
 }
+
 // Delete removes a Group and nulls out user.group_id references in a transaction.
 // It also removes every directional user-group rule that names the group in
 // either direction and every device-group grant that names it as the group
@@ -66,6 +145,7 @@ func (us *GroupService) Delete(u *model.Group, operator *model.User) error {
 		return errors.New("invalid group")
 	}
 	var clearedUsers, removedRules, removedGrants int64
+	auditOrgID := featureAuditOrganization(u.OrganizationId)
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		res := tx.Model(&model.User{}).Where("group_id = ?", u.Id).Update("group_id", 0)
 		if res.Error != nil {
@@ -92,11 +172,12 @@ func (us *GroupService) Delete(u *model.Group, operator *model.User) error {
 		context.Count("removed_rules", removedRules)
 		context.Count("removed_grants", removedGrants)
 		return recordServerAudit(tx, ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionAccessGroupDelete,
-			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
-			Context:  context,
+			OrganizationId: auditOrgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionAccessGroupDelete,
+			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
+			Context:        context,
 		})
 	})
 	if outcome.txErr == nil {
@@ -104,16 +185,17 @@ func (us *GroupService) Delete(u *model.Group, operator *model.User) error {
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionAccessGroupDelete,
-			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
+			OrganizationId: auditOrgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionAccessGroupDelete,
+			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
 		},
 		outcome, serverAuditFailureReason(outcome.closureErr), rowRollbackVerified(&model.Group{}, u.Id),
 	))
 	return outcome.txErr
 }
 
-// Update 
+// Update
 func (us *GroupService) Update(u *model.Group) error {
 	return DB.Model(u).Updates(u).Error
 }
@@ -142,10 +224,34 @@ func (us *GroupService) DeviceGroupListChecked(page, pageSize uint, where func(t
 	return res, nil
 }
 
+// DeviceGroupListCheckedInScope pages device groups inside scope.
+func (us *GroupService) DeviceGroupListCheckedInScope(scope Scope, page, pageSize uint, where func(tx *gorm.DB)) (*model.DeviceGroupList, error) {
+	res := &model.DeviceGroupList{DeviceGroups: []*model.DeviceGroup{}}
+	res.SetRequest(page, pageSize)
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return res, err
+	}
+	tx, err := ScopeQuery(DB.Model(&model.DeviceGroup{}), scope)
+	if err != nil {
+		return res, err
+	}
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return res, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.DeviceGroups).Error; err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
 func (us *GroupService) DeviceGroupCreate(u *model.DeviceGroup) error {
 	res := DB.Create(u).Error
 	return res
 }
+
 // DeviceGroupDelete removes a DeviceGroup, nulls out peer.group_id references
 // and removes its device-group grants in a transaction. peer.group_id stores
 // DeviceGroup IDs (the peer admin UI populates the group dropdown from
@@ -159,6 +265,7 @@ func (us *GroupService) DeviceGroupDelete(u *model.DeviceGroup, operator *model.
 		return errors.New("invalid device group")
 	}
 	var clearedPeers, removedGrants int64
+	auditOrgID := featureAuditOrganization(u.OrganizationId)
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		res := tx.Model(&model.Peer{}).Where("group_id = ?", u.Id).Update("group_id", 0)
 		if res.Error != nil {
@@ -177,11 +284,12 @@ func (us *GroupService) DeviceGroupDelete(u *model.DeviceGroup, operator *model.
 		context.Count("cleared_peers", clearedPeers)
 		context.Count("removed_grants", removedGrants)
 		return recordServerAudit(tx, ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionDeviceGroupDelete,
-			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
-			Context:  context,
+			OrganizationId: auditOrgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceGroupDelete,
+			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
+			Context:        context,
 		})
 	})
 	if outcome.txErr == nil {
@@ -189,9 +297,10 @@ func (us *GroupService) DeviceGroupDelete(u *model.DeviceGroup, operator *model.
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionDeviceGroupDelete,
-			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
+			OrganizationId: auditOrgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceGroupDelete,
+			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
 		},
 		outcome, serverAuditFailureReason(outcome.closureErr), rowRollbackVerified(&model.DeviceGroup{}, u.Id),
 	))

@@ -26,10 +26,14 @@ type fakeDeployLookup struct {
 	registrations map[string]PeerRegistration
 	err           error
 	calls         int
+	before        func()
 }
 
 func (f *fakeDeployLookup) GetRegistrationById(id string) (*PeerRegistration, error) {
 	f.calls++
+	if f.before != nil {
+		f.before()
+	}
 	if f.err != nil {
 		return nil, f.err
 	}

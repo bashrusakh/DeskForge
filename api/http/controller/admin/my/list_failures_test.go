@@ -87,6 +87,7 @@ func failMyListFind(t *testing.T, db *gorm.DB, dest any) {
 
 type myListCase struct {
 	name        string
+	enabled     bool
 	prepare     func(t *testing.T, db *gorm.DB, caller *model.User) string
 	verify      func(t *testing.T, db *gorm.DB)
 	wantStatus  int
@@ -99,6 +100,9 @@ func runMyListCases(t *testing.T, handler gin.HandlerFunc, cases []myListCase) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			db, caller := newMyListTest(t)
+			if tc.enabled {
+				enableMyPeerOrgFlag(t)
+			}
 			body := tc.prepare(t, db, caller)
 			res := callMyListHandler(t, caller, handler, body)
 			if res.Status != tc.wantStatus || res.Code != tc.wantCode || res.Message != tc.wantMessage {
@@ -167,6 +171,99 @@ func TestMyAddressBookBatchUpdateTagsReportsListErrors(t *testing.T) {
 			},
 			wantStatus: http.StatusInternalServerError, wantCode: 500, wantMessage: "failed to load directory",
 		},
+	})
+}
+
+func failMyListUpdates(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	const name = "test:my_list_update_failure"
+	if err := db.Callback().Update().Before("gorm:update").Register(name, func(tx *gorm.DB) {
+		_ = tx.AddError(errors.New("injected update failure"))
+	}); err != nil {
+		t.Fatalf("register update failure: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Update().Remove(name) })
+}
+
+func TestMyAddressBookBatchUpdateTagsAvailability(t *testing.T) {
+	seed := func(t *testing.T, db *gorm.DB, caller *model.User) *model.AddressBook {
+		t.Helper()
+		ab := &model.AddressBook{Id: "peer-1", UserId: caller.Id, Tags: custom_types.AutoJson(`["old"]`)}
+		if err := db.Create(ab).Error; err != nil {
+			t.Fatal(err)
+		}
+		return ab
+	}
+	verifyUnchanged := func(t *testing.T, db *gorm.DB) {
+		t.Helper()
+		var saved model.AddressBook
+		if err := db.First(&saved).Error; err != nil {
+			t.Fatalf("load address book: %v", err)
+		}
+		if string(saved.Tags) != `["old"]` {
+			t.Fatalf("tags = %s, want unchanged [\"old\"]", saved.Tags)
+		}
+	}
+
+	t.Run("flag on", func(t *testing.T) {
+		runMyListCases(t, (&AddressBook{}).BatchUpdateTags, []myListCase{
+			{
+				name: "count failure is unavailable", enabled: true,
+				prepare: func(t *testing.T, db *gorm.DB, caller *model.User) string {
+					ab := seed(t, db, caller)
+					failMyListFind(t, db, (*int64)(nil))
+					return fmt.Sprintf(`{"row_ids":[%d],"tags":["new"]}`, ab.RowId)
+				},
+				verify:     verifyUnchanged,
+				wantStatus: http.StatusServiceUnavailable, wantCode: http.StatusServiceUnavailable,
+				wantMessage: "AuthDatabaseUnavailable",
+			},
+			{
+				name: "find failure is unavailable", enabled: true,
+				prepare: func(t *testing.T, db *gorm.DB, caller *model.User) string {
+					ab := seed(t, db, caller)
+					failMyListFind(t, db, (*[]*model.AddressBook)(nil))
+					return fmt.Sprintf(`{"row_ids":[%d],"tags":["new"]}`, ab.RowId)
+				},
+				verify:     verifyUnchanged,
+				wantStatus: http.StatusServiceUnavailable, wantCode: http.StatusServiceUnavailable,
+				wantMessage: "AuthDatabaseUnavailable",
+			},
+			{
+				name: "post-list update failure is unavailable", enabled: true,
+				prepare: func(t *testing.T, db *gorm.DB, caller *model.User) string {
+					ab := seed(t, db, caller)
+					failMyListUpdates(t, db)
+					return fmt.Sprintf(`{"row_ids":[%d],"tags":["new"]}`, ab.RowId)
+				},
+				verify:     verifyUnchanged,
+				wantStatus: http.StatusServiceUnavailable, wantCode: http.StatusServiceUnavailable,
+				wantMessage: "AuthDatabaseUnavailable",
+			},
+			{
+				name: "zero rows keeps not found", enabled: true,
+				prepare: func(t *testing.T, db *gorm.DB, _ *model.User) string {
+					return `{"row_ids":[999999],"tags":["new"]}`
+				},
+				wantStatus: http.StatusOK, wantCode: 101, wantMessage: "Item not found",
+			},
+		})
+	})
+
+	t.Run("flag off update failure keeps legacy error", func(t *testing.T) {
+		runMyListCases(t, (&AddressBook{}).BatchUpdateTags, []myListCase{
+			{
+				name: "update failure keeps operation error",
+				prepare: func(t *testing.T, db *gorm.DB, caller *model.User) string {
+					ab := seed(t, db, caller)
+					failMyListUpdates(t, db)
+					return fmt.Sprintf(`{"row_ids":[%d],"tags":["new"]}`, ab.RowId)
+				},
+				verify:     verifyUnchanged,
+				wantStatus: http.StatusOK, wantCode: 101,
+				wantMessage: "Operation failedinjected update failure",
+			},
+		})
 	})
 }
 

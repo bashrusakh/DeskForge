@@ -19,7 +19,19 @@ var (
 	// ErrPeerAssignGroupNotFound rejects a requested device group that does
 	// not exist.
 	ErrPeerAssignGroupNotFound = errors.New("peer assign: device group not found")
+	// ErrPeerAssignOrgInvalid rejects a flag-on final assignment whose owner
+	// and group organizations are inconsistent. It never carries identifiers.
+	ErrPeerAssignOrgInvalid = errors.New("peer assign: organization assignment is invalid")
+	// errPeerAssignUserLockRetry re-runs the transaction when the existing
+	// owner changed between the pre-read used to choose the user lock and the
+	// locked peer read.
+	errPeerAssignUserLockRetry = errors.New("peer assign: owner changed during lock")
 )
+
+// assignDeviceAfterUserLockTestHook runs after AssignDevice has locked the
+// final user row and before it locks the peer row. Tests use it to schedule a
+// concurrent permanent deletion; production leaves it nil.
+var assignDeviceAfterUserLockTestHook func()
 
 // PeerAssignResult is the updated assignment projection of one device row.
 // AssignmentState is the stored state after the request: an explicit non-zero
@@ -38,6 +50,7 @@ func peerAssignRejected(err error) bool {
 	return errors.Is(err, ErrPeerNotMatched) ||
 		errors.Is(err, ErrPeerAssignUserNotFound) ||
 		errors.Is(err, ErrPeerAssignGroupNotFound) ||
+		errors.Is(err, ErrPeerAssignOrgInvalid) ||
 		errors.Is(err, gorm.ErrRecordNotFound)
 }
 
@@ -79,6 +92,8 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 	// (nothing to roll back) from one that may have written the row.
 	writeAttempted := false
 	var outcome serverAuditTxResult
+	var finalOrgID uint
+	finalOrgKnown := false
 	// The quota lock is held across the check and the transaction: no other
 	// quota-consuming operation can interleave between them. The pre-read and
 	// the check run before the transaction so counting through the global
@@ -101,90 +116,173 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 				return err
 			}
 		}
-		outcome = serverAuditTransaction(func(tx *gorm.DB) error {
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-				Where("row_id = ?", rowId).First(&before).Error; err != nil {
-				return err
-			}
-			if before.Guid == nil || *before.Guid == "" || before.MatchState != model.PeerMatchStateMatched {
-				return ErrPeerNotMatched
-			}
-			targetUserId, targetGroupId := before.UserId, before.GroupId
+		for attempt := 0; attempt < 2; attempt++ {
+			before = model.Peer{}
+			result = PeerAssignResult{}
+			writeAttempted = false
+			finalOrgID = 0
+			finalOrgKnown = false
+			candidateUserID := uint(0)
 			if userId != nil {
-				targetUserId = *userId
-			}
-			if groupId != nil {
-				targetGroupId = *groupId
-			}
-			if targetUserId > 0 {
-				var count int64
-				if err := tx.Model(&model.User{}).Where("id = ?", targetUserId).Count(&count).Error; err != nil {
+				if *userId > 0 {
+					candidateUserID = *userId
+				}
+			} else if attempt == 0 {
+				candidateUserID = current.UserId
+			} else {
+				var fresh model.Peer
+				if err := DB.Select("row_id", "user_id").Where("row_id = ?", rowId).
+					First(&fresh).Error; err != nil {
 					return err
 				}
-				if count == 0 {
+				candidateUserID = fresh.UserId
+			}
+			pendingUserNotFound := false
+			var lockedUser *model.User
+			outcome = serverAuditTransaction(func(tx *gorm.DB) error {
+				// Shared lock order: account row before peer row, so permanent
+				// account deletion and assignment serialize on the same lock.
+				if candidateUserID > 0 {
+					var user model.User
+					err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, candidateUserID).Error
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						pendingUserNotFound = true
+					} else if err != nil {
+						return err
+					} else {
+						lockedUser = &user
+					}
+				}
+				if lockedUser != nil && assignDeviceAfterUserLockTestHook != nil {
+					assignDeviceAfterUserLockTestHook()
+				}
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+					Where("row_id = ?", rowId).First(&before).Error; err != nil {
+					return err
+				}
+				if before.Guid == nil || *before.Guid == "" || before.MatchState != model.PeerMatchStateMatched {
+					return ErrPeerNotMatched
+				}
+				if userId == nil && before.UserId != candidateUserID {
+					return errPeerAssignUserLockRetry
+				}
+				if pendingUserNotFound {
 					return ErrPeerAssignUserNotFound
 				}
-			}
-			if targetGroupId > 0 {
-				var count int64
-				if err := tx.Model(&model.DeviceGroup{}).Where("id = ?", targetGroupId).Count(&count).Error; err != nil {
-					return err
+				targetUserId, targetGroupId := before.UserId, before.GroupId
+				if userId != nil {
+					targetUserId = *userId
 				}
-				if count == 0 {
-					return ErrPeerAssignGroupNotFound
+				if groupId != nil {
+					targetGroupId = *groupId
 				}
-			}
-			// An omitted user_id preserves the stored assignment state exactly:
-			// deriving it from the resulting owner would silently promote a legacy
-			// unverified assignment. Only naming an owner (non-zero) verifies it,
-			// and an explicit 0 unassigns it.
-			targetAssignment := before.AssignmentState
-			if userId != nil {
-				if targetUserId > 0 {
-					targetAssignment = model.PeerAssignmentStateVerified
-				} else {
-					targetAssignment = model.PeerAssignmentStateNone
+				if targetUserId > 0 && (lockedUser == nil || lockedUser.Id != targetUserId) {
+					return errPeerAssignUserLockRetry
 				}
-			}
-			result = PeerAssignResult{
-				RowId:           before.RowId,
-				UserId:          targetUserId,
-				GroupId:         targetGroupId,
-				AssignmentState: targetAssignment,
-			}
-			if targetUserId == before.UserId && targetGroupId == before.GroupId &&
-				targetAssignment == before.AssignmentState {
-				return nil
-			}
-			writeAttempted = true
-			res := tx.Model(&model.Peer{}).Where("row_id = ?", before.RowId).UpdateColumns(map[string]any{
-				"user_id":          targetUserId,
-				"group_id":         targetGroupId,
-				"assignment_state": targetAssignment,
+				if targetGroupId > 0 {
+					var count int64
+					if err := tx.Model(&model.DeviceGroup{}).Where("id = ?", targetGroupId).Count(&count).Error; err != nil {
+						return err
+					}
+					if count == 0 {
+						return ErrPeerAssignGroupNotFound
+					}
+				}
+				// An omitted user_id preserves the stored assignment state exactly:
+				// deriving it from the resulting owner would silently promote a legacy
+				// unverified assignment. Only naming an owner (non-zero) verifies it,
+				// and an explicit 0 unassigns it.
+				targetAssignment := before.AssignmentState
+				if userId != nil {
+					if targetUserId > 0 {
+						targetAssignment = model.PeerAssignmentStateVerified
+					} else {
+						targetAssignment = model.PeerAssignmentStateNone
+					}
+				}
+				if organizationsFeatureEnabled() {
+					groupOrg := uint(0)
+					if targetGroupId > 0 {
+						var group model.DeviceGroup
+						if err := tx.Select("id", "organization_id").First(&group, targetGroupId).Error; err != nil {
+							return err
+						}
+						groupOrg = group.OrganizationId
+					}
+					ownerOrg := uint(0)
+					if targetUserId > 0 && targetAssignment == model.PeerAssignmentStateVerified {
+						if !isGlobalStaffRole(effectiveUserRole(lockedUser)) &&
+							lockedUser.OrganizationId > 0 {
+							if !validOrganizationRole(lockedUser.OrgRole) {
+								return ErrPeerAssignOrgInvalid
+							}
+							orgID, err := orgMembershipOrgID(tx, lockedUser)
+							if err != nil {
+								return err
+							}
+							if orgID == 0 {
+								return ErrPeerAssignOrgInvalid
+							}
+							ownerOrg = orgID
+						}
+						if groupOrg > 0 && (ownerOrg == 0 || ownerOrg != groupOrg) {
+							return ErrPeerAssignOrgInvalid
+						}
+					}
+					if targetUserId > 0 && targetAssignment == model.PeerAssignmentStateVerified && ownerOrg > 0 {
+						finalOrgID = ownerOrg
+					} else {
+						finalOrgID = groupOrg
+					}
+					finalOrgKnown = true
+				}
+				result = PeerAssignResult{
+					RowId:           before.RowId,
+					UserId:          targetUserId,
+					GroupId:         targetGroupId,
+					AssignmentState: targetAssignment,
+				}
+				if targetUserId == before.UserId && targetGroupId == before.GroupId &&
+					targetAssignment == before.AssignmentState {
+					return nil
+				}
+				writeAttempted = true
+				res := tx.Model(&model.Peer{}).Where("row_id = ?", before.RowId).UpdateColumns(map[string]any{
+					"user_id":          targetUserId,
+					"group_id":         targetGroupId,
+					"assignment_state": targetAssignment,
+				})
+				if res.Error != nil {
+					return res.Error
+				}
+				if res.RowsAffected == 0 {
+					return gorm.ErrRecordNotFound
+				}
+				entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerAssign, &before)
+				if organizationsFeatureEnabled() && finalOrgKnown {
+					entry.OrganizationId = featureAuditOrganization(finalOrgID)
+				}
+				if targetUserId != before.UserId {
+					entry.Context.Ids("user_id", before.UserId, targetUserId)
+				}
+				if targetGroupId != before.GroupId {
+					entry.Context.Ids("group_id", before.GroupId, targetGroupId)
+				}
+				if targetAssignment != before.AssignmentState {
+					entry.Context.Ids("assignment_state", uint(before.AssignmentState), uint(targetAssignment))
+				}
+				return recordServerAudit(tx, entry)
 			})
-			if res.Error != nil {
-				return res.Error
+			if errors.Is(outcome.closureErr, errPeerAssignUserLockRetry) && attempt == 0 {
+				continue
 			}
-			if res.RowsAffected == 0 {
-				return gorm.ErrRecordNotFound
+			if outcome.txErr != nil {
+				if outcome.closureErr != nil && peerAssignRejected(outcome.closureErr) {
+					return outcome.closureErr
+				}
+				return outcome.txErr
 			}
-			entry := peerAuditEntry(operator, model.ServerAuditActionPeerAssign, &before)
-			if targetUserId != before.UserId {
-				entry.Context.Ids("user_id", before.UserId, targetUserId)
-			}
-			if targetGroupId != before.GroupId {
-				entry.Context.Ids("group_id", before.GroupId, targetGroupId)
-			}
-			if targetAssignment != before.AssignmentState {
-				entry.Context.Ids("assignment_state", uint(before.AssignmentState), uint(targetAssignment))
-			}
-			return recordServerAudit(tx, entry)
-		})
-		if outcome.txErr != nil {
-			if outcome.closureErr != nil && peerAssignRejected(outcome.closureErr) {
-				return outcome.closureErr
-			}
-			return outcome.txErr
+			return nil
 		}
 		return nil
 	})
@@ -212,6 +310,9 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 	entry := peerAuditEntry(operator, model.ServerAuditActionPeerAssign, &before)
 	if before.RowId == 0 {
 		entry = peerAuditRequested(operator, model.ServerAuditActionPeerAssign, rowId)
+	}
+	if organizationsFeatureEnabled() && finalOrgKnown {
+		entry.OrganizationId = featureAuditOrganization(finalOrgID)
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		entry, outcome, serverAuditFailureReason(outcome.closureErr), rollbackVerified,

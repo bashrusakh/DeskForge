@@ -42,6 +42,7 @@ func orgUsersTestModels() []any {
 		&model.ServerAudit{}, &model.Peer{}, &model.MFAChallenge{}, &model.UserThird{},
 		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{},
 		&model.DeviceGroupGrant{}, &model.License{}, &model.LicenseActivation{}, &model.Oauth{},
+		&model.DeviceGroup{}, &model.DeviceApiToken{}, &model.DeviceDeployment{}, &model.AccessPolicy{},
 	}
 }
 
@@ -51,6 +52,7 @@ func dropOrgUsersTestTables(t *testing.T, db *gorm.DB) {
 		&model.DeviceGroupGrant{}, &model.AddressBookCollectionRule{},
 		&model.AddressBookCollection{}, &model.AddressBook{}, &model.UserThird{},
 		&model.MFAChallenge{}, &model.UserToken{}, &model.Peer{}, &model.ServerAudit{},
+		&model.DeviceDeployment{}, &model.DeviceApiToken{}, &model.DeviceGroup{}, &model.AccessPolicy{},
 		&model.User{}, &model.Group{}, &model.Organization{}, &model.License{},
 		&model.LicenseActivation{}, &model.Oauth{},
 	} {
@@ -554,6 +556,45 @@ func TestOrgUserValidationSeatQuotaAndAudit(t *testing.T) {
 	}
 	if _, err := CreateOrgUserAudited(env.db, globalAdmin.Id, authScope, OrgUserCreateInput{Username: "quota-fits"}); err != nil {
 		t.Fatalf("create within global quota: %v", err)
+	}
+}
+
+func TestLockOrgUserTargetForeignPrecheck(t *testing.T) {
+	env := newOrgUsersMemoryEnv(t)
+	orgA := env.createOrg("Lock Org A", 0)
+	orgB := env.createOrg("Lock Org B", 0)
+	foreign := env.createUser("lock-foreign-b", model.RoleSelfService, orgB.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+	staff := env.createUser("lock-global-staff", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+	var before model.User
+	if err := env.db.First(&before, foreign.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	var foreignErr, missingErr, staffErr error
+	if err := env.db.Transaction(func(tx *gorm.DB) error {
+		_, foreignErr = lockOrgUserTarget(tx, orgA.Id, foreign.Id)
+		_, missingErr = lockOrgUserTarget(tx, orgA.Id, 999999)
+		_, staffErr = lockOrgUserTarget(tx, orgA.Id, staff.Id)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{
+		"foreign organization target": foreignErr,
+		"missing target":              missingErr,
+		"global staff target":         staffErr,
+	} {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Fatalf("%s error = %v, want ErrRecordNotFound", name, err)
+		}
+	}
+	var after model.User
+	if err := env.db.First(&after, foreign.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.Username != before.Username || after.Email != before.Email || after.Status != before.Status ||
+		after.OrganizationId != before.OrganizationId || after.OrgRole != before.OrgRole ||
+		after.Role != before.Role {
+		t.Fatalf("foreign target changed: before=%+v after=%+v", before, after)
 	}
 }
 

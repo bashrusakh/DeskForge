@@ -97,6 +97,7 @@ func ApiInit(g *gin.Engine) {
 	frg.Use(middleware.RustAuth())
 	frg.Use(middleware.OrgShadow())
 	frg.Use(middleware.RateLimit(utils.RateClassUser))
+	frg.Use(middleware.OrgScopeNative())
 	{
 		u := &api.User{}
 		frg.POST("/currentUser", u.Info)
@@ -175,5 +176,6 @@ func WebClientRoutes(frg *gin.RouterGroup) {
 	// outside the guarded group so an unauthenticated request fails as an auth
 	// error instead of a license rejection.
 	frg.POST("/server-config",
-		middleware.RustAuth(), middleware.OrgShadow(), featureGuardNative(model.LicenseFeatureWebClient), w.ServerConfig)
+		middleware.RustAuth(), middleware.OrgShadow(), middleware.OrgScopeNative(),
+		featureGuardNative(model.LicenseFeatureWebClient), w.ServerConfig)
 }

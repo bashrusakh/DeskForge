@@ -357,10 +357,23 @@ func serverAuditText(value string, max int) string {
 // ListChecked returns one page of server audit rows with the requested filters
 // and a deterministic order (created_at then id in the same direction).
 func (s *ServerAuditService) ListChecked(page, pageSize uint, f ServerAuditFilter) (*model.ServerAuditList, error) {
+	return s.ListCheckedInScope(GlobalScope(), page, pageSize, f)
+}
+
+// ListCheckedInScope returns one page of server audit rows inside scope.
+// Organization scope filters organization_id to its own organization (org-zero
+// server rows stay global-only); global scope preserves the legacy list.
+func (s *ServerAuditService) ListCheckedInScope(scope Scope, page, pageSize uint, f ServerAuditFilter) (*model.ServerAuditList, error) {
 	res := &model.ServerAuditList{ServerAudits: []*model.ServerAudit{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
-	tx := DB.Model(&model.ServerAudit{})
+	if _, err := RequireEnabledOrganizationForScope(DB, scope); err != nil {
+		return res, err
+	}
+	tx, err := ScopeQuery(DB.Model(&model.ServerAudit{}), scope)
+	if err != nil {
+		return res, err
+	}
 	if f.OperatorUserId != nil {
 		tx.Where("operator_user_id = ?", *f.OperatorUserId)
 	}
@@ -424,4 +437,23 @@ func (s *ServerAuditService) BatchDelete(ids []uint) error {
 		return nil
 	}
 	return DB.Where("id in (?)", ids).Delete(&model.ServerAudit{}).Error
+}
+
+// DeleteInScope removes one audit row inside scope. Global scope keeps the
+// legacy Delete behavior; a foreign or absent id in organization scope returns
+// gorm.ErrRecordNotFound.
+func (s *ServerAuditService) DeleteInScope(scope Scope, id uint) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if scope.Global {
+		return s.Delete(id)
+	}
+	return deleteModelInScope(DB, scope, &model.ServerAudit{}, id)
+}
+
+// BatchDeleteInScope removes the batch inside scope and rejects the whole
+// batch before mutating anything when any id is foreign or absent.
+func (s *ServerAuditService) BatchDeleteInScope(scope Scope, ids []uint) error {
+	return batchDeleteModelsInScope[model.ServerAudit](DB, scope, ids)
 }

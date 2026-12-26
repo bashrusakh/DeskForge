@@ -31,6 +31,7 @@ var (
 	ErrLdapBindFailed           = errors.New("LdapBindFailed")
 	ErrLdapToLocalUserFailed    = errors.New("LdapToLocalUserFailed")
 	ErrLdapCreateUserFailed     = errors.New("LdapCreateUserFailed")
+	ErrLdapProfileSyncFailed    = errors.New("LdapProfileSyncFailed")
 	ErrLdapPasswordNotMatch     = errors.New("PasswordNotMatch")
 	ErrLdapLocalAccountConflict = errors.New("LDAP identity conflicts with a local-password account")
 )
@@ -250,12 +251,16 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 		if isAdmin {
 			newUser.Role = model.RoleAdmin
 		}
-		newUser.GroupId = 1
+		groupID, err := legacyDefaultGroupID(DB)
+		if err != nil {
+			return nil, errors.Join(ErrLdapCreateUserFailed, err)
+		}
+		newUser.GroupId = groupID
 		// A first-time LDAP sign-in provisions an account: it is a new
 		// operation subject to the users quota. Existing LDAP users are
 		// never blocked. The check and the insert share the quota lock so
 		// two concurrent first logins cannot both pass it.
-		err := license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
+		err = license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
 			return DB.Create(newUser).Error
 		})
 		if IsEntitlementError(err) {
@@ -270,15 +275,18 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 	// If the user already exists and sync is enabled, update local info
 	if cfg.User.Sync {
 		if organizationsFeatureEnabled() {
-			// Organization-mode sync refreshes profile fields only; local
-			// status, role and organization membership stay with the locked
-			// account/organization workflows (block, seat, audit).
+			// Organization-mode sync refreshes only directory-owned profile
+			// fields; local status, role and organization membership stay with
+			// the locked account/organization workflows (block, seat, audit).
+			// Profile fields are last-writer-wins under concurrent admin edits,
+			// while membership state is never written by sync.
 			nickname := lu.Name()
-			if err := userService.UpdateLdapProfile(localUser.Id, lu.Username, lu.Email, nickname); err == nil {
-				localUser.Username = lu.Username
-				localUser.Email = lu.Email
-				localUser.Nickname = nickname
+			if err := userService.UpdateLdapProfile(localUser.Id, lu.Username, lu.Email, nickname); err != nil {
+				return nil, errors.Join(ErrLdapProfileSyncFailed, err)
 			}
+			localUser.Username = lu.Username
+			localUser.Email = lu.Email
+			localUser.Nickname = nickname
 		} else {
 			originalEmail := localUser.Email
 			originalNickname := localUser.Nickname
