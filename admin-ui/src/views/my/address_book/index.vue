@@ -34,11 +34,12 @@
           :default-sort="{ prop: 'alias', order: 'ascending' }"
           :data="listRes.list"
           :loading="listRes.loading"
+          table-id="contacts.personal"
           selectable
           @selection-change="handleSelectionChange"
           row-key="row_id"
           :columns="[
-            { prop: 'alias', label: T('Alias'), type: 'text' },
+            { prop: 'alias', label: T('Alias'), type: 'text', slot: 'alias' },
             { label: T('Status'), type: 'status', slot: 'status' },
             { prop: 'id', label: T('Id'), type: 'text', slot: 'id', minWidth: 170 },
             { label: T('AddressBook'), type: 'text', slot: 'collection' },
@@ -46,7 +47,6 @@
             { prop: 'hostname', label: T('Hostname'), type: 'text' },
             { prop: 'tags', label: T('Tags'), type: 'tag' },
             { prop: 'peer.version', label: T('Version'), type: 'text' },
-            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #id="{ row }">
@@ -55,20 +55,23 @@
             <copyable-text :text="row.id" />
           </div>
         </template>
+        <template #alias="{ row }">
+          <div class="data-table__cell-inline">
+            <cell-text :text="row.alias || '—'" />
+            <row-actions :actions="[
+              { id: 'connectByClient', label: T('RowConnect'), context: row.alias || row.id, icon: Connection, disabled: row.deleted, run: () => connectByClient(row.id) },
+              { id: 'toShowShare', label: T('ShareByWebClient'), disabled: row.deleted, run: () => toShowShare(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
+              { id: 'toWebClientLink', label: T('RowWebClient'), disabled: row.deleted, run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
+              { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
+            ]" />
+          </div>
+        </template>
         <template #status="{ row }">
           <el-tag v-if="row.deleted" type="warning">{{ T('AddressBookDeviceDeleted') }}</el-tag>
           <peer-presence v-else :status="presence(row)"/>
         </template>
         <template #collection="{ row }">
           <cell-text :text="row.collection_id === 0 ? T('MyAddressBook') : (collectionListRes.list.find(c => c.id === row.collection_id)?.name || '—')" />
-        </template>
-        <template #rowActions="{ row }">
-          <row-actions :actions="[
-            { id: 'connectByClient', label: T('RowConnect'), disabled: row.deleted, run: () => connectByClient(row.id) },
-            { id: 'toShowShare', label: T('ShareByWebClient'), disabled: row.deleted, run: () => toShowShare(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
-            { id: 'toWebClientLink', label: T('RowWebClient'), disabled: row.deleted, run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
-            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
-          ]" />
         </template>
       </data-table>
       <template #footer>
@@ -180,6 +183,7 @@
   import { useBatchUpdateTagsRepositories, useRepositories } from '@/views/address_book'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
+  import { Connection } from '@element-plus/icons-vue'
   import shareByWebClient from '@/views/address_book/components/shareByWebClient.vue'
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'

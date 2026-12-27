@@ -1260,6 +1260,24 @@
   "TableNoRecords": {
     "One": "Нет записей"
   },
+  "ResizeTableColumn": {
+    "One": "Изменить ширину столбца «{column}»"
+  },
+  "ResizeTableColumnHelp": {
+    "One": "Перетащите границу или активируйте её, чтобы открыть настройку ширины. Используйте стрелки влево и вправо; клавиша Home возвращает ширину по умолчанию."
+  },
+  "NarrowTableColumn": {
+    "One": "Сузить столбец «{column}»"
+  },
+  "WidenTableColumn": {
+    "One": "Расширить столбец «{column}»"
+  },
+  "ResetTableColumnWidth": {
+    "One": "Сбросить ширину"
+  },
+  "TableColumnWidthNotSaved": {
+    "One": "Ширина столбца изменена только для этого посещения: сохранить её не удалось."
+  },
   "RowConnect": {
     "One": "Подключиться"
   },

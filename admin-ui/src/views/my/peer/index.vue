@@ -53,6 +53,7 @@
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="devices.personal"
           v-show="!listRes.error"
           @sort-change="changeSort"
           :data="listRes.list"

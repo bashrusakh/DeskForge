@@ -63,6 +63,7 @@
         <el-button text @click="loadGroups">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="access.user-group-rules"
           :data="ruleListRes.list"
           :loading="ruleListRes.loading"
           :error="ruleListRes.error"
@@ -105,6 +106,7 @@
         <el-button text @click="loadDeviceGroups">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="access.device-group-grants"
           :data="grantListRes.list"
           :loading="grantListRes.loading"
           :error="grantListRes.error"
@@ -174,6 +176,7 @@
             <span class="field-hint">{{ T('RecordCount', { count: reportState.data.unverified?.total || 0 }) }}</span>
           </div>
           <data-table
+              table-id="access.unverified-report"
               :data="reportState.data.unverified?.list || []"
               row-key="row_id"
               :empty-title="T('AccessNoUnverified')"

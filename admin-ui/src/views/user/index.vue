@@ -31,6 +31,7 @@
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="users.admin"
           v-show="!listRes.error"
           @sort-change="changeSort"
           :default-sort="defaultSort"

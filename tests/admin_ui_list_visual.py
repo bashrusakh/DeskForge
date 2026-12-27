@@ -35,7 +35,24 @@ def list_api(route):
     path = route.request.url.split("?", 1)[0].split("/api/admin/", 1)[-1]
     fixtures = {
         "my/address_book/list": {"list": CONTACTS, "total": len(CONTACTS)},
+        "address_book_collection/list": {"list": COLLECTIONS, "total": len(COLLECTIONS)},
         "my/address_book_collection/list": {"list": COLLECTIONS, "total": len(COLLECTIONS)},
+        "address_book_collection_rule/list": {
+            "list": [{
+                "id": 11, "collection_id": 1, "user_id": 1, "type": 1, "rule": 1,
+                "to_id": 2, "created_at": "2026-01-10 09:00:00",
+            }],
+            "total": 1,
+        },
+        "my/address_book_collection_rule/list": {
+            "list": [{
+                "id": 11, "collection_id": 1, "user_id": 1, "type": 1, "rule": 1,
+                "to_id": 2, "created_at": "2026-01-10 09:00:00",
+            }],
+            "total": 1,
+        },
+        "user/groupUsers": {"groups": [{"id": 10, "name": "Operations"}], "users": USERS},
+        "my/groupUsers": {"groups": [{"id": 10, "name": "Operations"}], "users": USERS},
         "my/tag/list": {"list": [], "total": 0},
         "peer/simpleData": peer_fixture(),
         "user/list": {"list": USERS, "total": len(USERS)},
@@ -45,6 +62,69 @@ def list_api(route):
         route.fulfill(json={"code": 0, "data": fixtures[path]})
     else:
         mock_sidebar_api(route, web_client=1)
+
+
+def check_shared_rule_dialogs(browser, output, report):
+    locale, filename = LOCALES["en"]
+    catalog = json.loads((CATALOG / filename).read_text(encoding="utf-8"))
+    translate = lambda key: catalog[key]["One"]
+    expected_columns = {"slot:shareTo", "slot:type", "slot:rule", "prop:created_at"}
+    scopes = (
+        ("admin", "admin/address-book/collections", "address-book.collections.admin",
+         "address-book.rules.admin", 0, 4),
+        ("personal", "my/address-book-collections", "address-book.collections.personal",
+         "address-book.rules.personal", 1, 2),
+    )
+    with browser.new_context(locale=locale, viewport={"width": 1280, "height": 800},
+                             color_scheme="light", timezone_id="UTC") as context:
+        context.set_default_timeout(15000)
+        context.route("**/api/admin/**", list_api)
+        context.add_init_script(
+            "localStorage.setItem('access_token', 'sidebar-test-token');"
+            "localStorage.setItem('lang', 'en');"
+            "localStorage.setItem('theme-mode', 'light');")
+        for scope, route, collection_table_id, rules_table_id, first_row, expected_collection_columns in scopes:
+            page = context.new_page()
+            try:
+                page.goto(BASE + "/admin/#/" + route, wait_until="domcontentloaded")
+                collection_table = page.locator(".data-table").first
+                expect(collection_table.locator(".el-table")).to_have_attribute("aria-busy", "false")
+                outer_resizers = collection_table.locator(
+                    f'.data-table__resize[data-resize-table="{collection_table_id}"]')
+                expect(outer_resizers).to_have_count(expected_collection_columns)
+
+                for collection_index in range(2):
+                    row = collection_table.locator(".el-table__body-wrapper tbody tr").nth(
+                        first_row + collection_index)
+                    row.locator(".row-actions__trigger").click()
+                    menu = page.locator(".row-actions-menu:visible")
+                    expect(menu).to_contain_text(translate("ShareRules"))
+                    menu.locator(".el-dropdown-menu__item").filter(
+                        has_text=translate("ShareRules")).click()
+
+                    dialog = page.locator(".el-dialog:visible").last
+                    rules_table = dialog.locator(".data-table")
+                    expect(rules_table.locator(".el-table")).to_have_attribute("aria-busy", "false")
+                    expect(rules_table.locator(".el-table__body-wrapper tbody tr")).to_have_count(1)
+                    expect(rules_table).to_contain_text("b-other-user")
+                    resizers = rules_table.locator(
+                        f'.data-table__resize[data-resize-table="{rules_table_id}"]')
+                    actual_columns = {button.get_attribute("data-column-resize") for button in resizers.all()}
+                    require(actual_columns == expected_columns,
+                            f"{scope} Rules for collection {collection_index + 1}: "
+                            f"resizable columns {actual_columns} != {expected_columns}")
+                    if output and collection_index == 0:
+                        page.screenshot(
+                            path=str(output / f"head-1280x800-en-light-{rules_table_id}.png"),
+                            full_page=True, animations="disabled")
+                    dialog.locator(".el-dialog__headerbtn").click()
+                    expect(page.locator(".el-dialog:visible")).to_have_count(0)
+                report.append(dict(label=f"{scope}-shared-rules", revision="head",
+                                   collection_table_id=collection_table_id,
+                                   rules_table_id=rules_table_id, record_scopes=2,
+                                   resizable_columns=sorted(expected_columns)))
+            finally:
+                page.close()
 
 
 def geometry(section):
@@ -248,6 +328,9 @@ def main():
             for width, height, lang, theme in matrix:
                 check_context(browser, width, height, lang, theme, revision, output, report)
                 print(f"PASS list UI {revision} {width}x{height} {lang} {theme}", flush=True)
+        if "head" in revisions:
+            check_shared_rule_dialogs(browser, output, report)
+            print("PASS shared address-book Rules dialog table IDs (admin/personal, two records each)", flush=True)
     if output:
         (output / "geometry.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"PASS list UI selection matrix: {len(report)} rendered lists, mock API only", flush=True)

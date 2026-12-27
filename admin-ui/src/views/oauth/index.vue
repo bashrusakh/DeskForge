@@ -18,6 +18,7 @@
         </template>
       </actions-toolbar>
       <data-table
+          table-id="oauth.providers.admin"
           :data="listRes.list"
           :loading="listRes.loading"
           :error="listRes.error"

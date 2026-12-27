@@ -152,7 +152,7 @@ test('store and date surfaces use the central reactive formatter', () => {
   assert.match(composable, /formatDateTime/)
   const table = src('components/ui/DataTable.vue')
   assert.match(table, /useDisplayTime\(\)/)
-  assert.match(table, /getColumnProps\(column, \{ fixedActions \}\)/)
+  assert.match(table, /getColumnProps\(column, \{ fixedActions: fixedActions\.value \}\)/)
   assert.match(table, /getColumnFormatter\(column\)/)
   assert.match(table, /resolveColumnType\(column\) !== 'date'/)
   assert.match(table, /hasRenderedSlot\(column\)/)

@@ -147,8 +147,25 @@ test('address book views use shared inline/CopyableText/CellText slots and keep 
     /<cell-text :text="allUsers\?\.find\(u => u\.id === row\.user_id\)\?\.username \|\| '—'" \/>/,
     /<span v-else class="data-table__cell-meta">—<\/span>/,
   ])
-  assert.match(admin, /<row-actions :actions="\[[\s\S]*?connectByClient[\s\S]*?toEdit/)
-  assert.match(src('views/my/address_book/index.vue'), /<row-actions :actions="\[[\s\S]*?toShowShare[\s\S]*?toEdit/)
+  for (const [path, view, expectedActions] of [
+    ['views/address_book/index.vue', admin, ['toWebClientLink', 'toEdit']],
+    ['views/my/address_book/index.vue', src('views/my/address_book/index.vue'), ['toShowShare', 'toWebClientLink', 'toEdit']],
+  ]) {
+    const alias = slotText(view, 'alias')
+    matches(alias, [
+      /<cell-text :text="row\.alias \|\| '—'" \/>/,
+      /id: 'connectByClient', label: T\('RowConnect'\), context: row\.alias \|\| row\.id, icon: Connection/,
+      /disabled: row\.deleted/,
+      /visible: Number\(appStore\.setting\.appConfig\.web_client\) === 1/,
+    ], path)
+    for (const action of expectedActions) assert.ok(alias.includes(`id: '${action}'`), `${path}: ${action}`)
+    assert.doesNotMatch(view, /label: T\('Actions'\), type: 'actions'/, path)
+    assert.doesNotMatch(view, /#rowActions/, path)
+    assert.match(view, /prop: 'alias', label: T\('Alias'\), type: 'text', slot: 'alias'/, path)
+    assert.match(view, /prop: 'id', label: T\('Id'\), type: 'text', slot: 'id', minWidth: 170/, path)
+    assert.match(view, /applyServerSort\(listQuery, event, sortFields, handlerQuery, 'alias'\)/, path)
+    assert.match(view, /key: 'collection_id',\s*label: T\('AddressBook'\),/, path)
+  }
 })
 
 test('P2 views avoid native titles/local date formatting and keep localized keys in parity', () => {

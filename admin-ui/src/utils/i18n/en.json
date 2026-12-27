@@ -1573,6 +1573,24 @@
   "TableNoRecords": {
     "One": "No records"
   },
+  "ResizeTableColumn": {
+    "One": "Resize {column} column"
+  },
+  "ResizeTableColumnHelp": {
+    "One": "Drag to resize, or activate to use the width controls. Use the left and right arrow keys; Home restores the default width."
+  },
+  "NarrowTableColumn": {
+    "One": "Make {column} column narrower"
+  },
+  "WidenTableColumn": {
+    "One": "Make {column} column wider"
+  },
+  "ResetTableColumnWidth": {
+    "One": "Reset width"
+  },
+  "TableColumnWidthNotSaved": {
+    "One": "Column width changed for this visit, but could not be saved."
+  },
   "RowConnect": {
     "One": "Connect"
   },

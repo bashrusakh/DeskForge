@@ -18,6 +18,7 @@
         </template>
       </actions-toolbar>
       <data-table
+          table-id="users.sessions"
           :error="listRes.error"
           @retry="getList"
           @sort-change="changeSort"
