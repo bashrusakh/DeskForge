@@ -84,6 +84,7 @@ const (
 	deviceCliCauseStore                = "store"
 	deviceCliCauseQuota                = "quota"
 	deviceCliCauseOrgDenied            = "org_denied"
+	deviceCliCauseLicenseExpired       = "license_expired"
 	deviceCliCauseUnknown              = "unknown"
 )
 
@@ -823,6 +824,15 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 			if a.DeviceUsername != nil {
 				target.Username = *a.DeviceUsername
 			}
+			// The positive quota delta comes from the locked before/target rows,
+			// not the pre-transaction quota read.
+			if orgIsolation && tokenOrg > 0 {
+				if delta := PeerQuotaDeltaNames(&before, target.UserId, target.GroupId); len(delta) > 0 {
+					if _, err := orgMutationEntitlements(tx); err != nil {
+						return err
+					}
+				}
+			}
 
 			if a.UserName != nil {
 				switch {
@@ -958,6 +968,8 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 			errors.Is(outcome.closureErr, ErrDeviceCliUserNotFound),
 			errors.Is(outcome.closureErr, ErrDeviceCliGroupNotFound):
 			entry.Context.State("cause", deviceCliCauseOrgDenied)
+		case errors.Is(outcome.closureErr, ErrOrgLicenseExpired):
+			entry.Context.State("cause", deviceCliCauseLicenseExpired)
 		}
 	}
 	recordServerAuditBestEffort(entry)

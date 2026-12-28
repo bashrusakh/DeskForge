@@ -398,6 +398,17 @@ func loadDeviceDeployment(tx *gorm.DB, id string) (*model.DeviceDeployment, erro
 	return &row, nil
 }
 
+// requireOrgDeploymentMutationEntitled rejects an organization-bound
+// deployment row create or replace when commercial enforcement is active and
+// the effective license is expired.
+func requireOrgDeploymentMutationEntitled(tx *gorm.DB, tokenOrg uint) error {
+	if !organizationsFeatureEnabled() || tokenOrg == 0 {
+		return nil
+	}
+	_, err := orgMutationEntitlements(tx)
+	return err
+}
+
 // decideDeviceDeployment answers one deploy request against the stored row:
 // the same live tuple is an idempotent OK unless its organization-bound token
 // has expired, a different live tuple is ID_TAKEN, and a consumed or expired
@@ -432,6 +443,9 @@ func decideDeviceDeployment(tx *gorm.DB, row *model.DeviceDeployment, id, uuidHe
 				return DeviceDeployResultOK, nil
 			}
 			return DeviceDeployResultIDTaken, nil
+		}
+		if err := requireOrgDeploymentMutationEntitled(tx, tokenOrg); err != nil {
+			return DeviceDeployResultServerError, err
 		}
 		updates := map[string]any{
 			"uuid_hex":    uuidHex,
@@ -583,6 +597,9 @@ func decideDeviceDeploymentTx(tx *gorm.DB, id, uuidHex, pkHex string, tokenId, t
 		return DeviceDeployResultServerError, err
 	}
 	if row == nil {
+		if err := requireOrgDeploymentMutationEntitled(tx, tokenOrg); err != nil {
+			return DeviceDeployResultServerError, err
+		}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.DeviceDeployment{
 			Id: id, UuidHex: uuidHex, PkHex: pkHex, TokenId: tokenId,
 			OrganizationId: tokenOrg, ExpiresAt: expiresAt,
@@ -791,6 +808,14 @@ func deployPolicyDecisionOrgOnce(ctx context.Context, db *gorm.DB, id, uuidHex, 
 			}
 			if peerOrg > 0 && peerOrg != row.OrganizationId {
 				return nil
+			}
+		}
+		if row.OrganizationId > 0 {
+			if _, err := orgMutationEntitlements(tx); err != nil {
+				if errors.Is(err, ErrOrgLicenseExpired) {
+					return nil
+				}
+				return err
 			}
 		}
 		res := tx.Model(&model.DeviceDeployment{}).
