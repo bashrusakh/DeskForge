@@ -114,9 +114,11 @@ const (
 // switch code with a live registered verifier; it is only an input to the
 // SwitchBypass rule and never grants access on its own.
 type AccessSubject struct {
-	UserId           uint
-	GroupId          uint
-	IsAdmin          bool
+	UserId  uint
+	GroupId uint
+	IsAdmin bool
+	// IsGlobalStaff is derived from the persisted role, not the organization id.
+	IsGlobalStaff    bool
 	Anonymous        bool
 	SwitchAuthorized bool
 	// OrganizationId is the requester's validated organization when
@@ -143,18 +145,22 @@ type AccessTarget struct {
 	AssignedUserId      uint
 	AssignedUserGroupId uint
 	AssignedUserBlocked bool
-	AssignedGroupId     uint
-	AssignmentState     int
+	// AssignedUserGlobalStaff is derived from the persisted owner's role.
+	AssignedUserGlobalStaff bool
+	AssignedGroupId         uint
+	AssignmentState         int
 	// OrganizationId is the peer's derived organization when organization
 	// isolation is enabled; 0 for unowned/server-level rows.
 	OrganizationId uint
-	// OwnerOrganizationId and OwnerGroupOrganizationId validate the verified
-	// owner and the owner's user group against OrganizationId.
+	// OwnerOrganizationId validates the verified owner. OwnerGroupOrganizationId
+	// validates its group for organization-member ACL paths.
 	OwnerOrganizationId      uint
 	OwnerGroupOrganizationId uint
 	// DeviceGroupOrganizationId validates AssignedGroupId against
 	// OrganizationId.
 	DeviceGroupOrganizationId uint
+	// DeviceGroupOrganizationKnown is true only when AssignedGroupId resolved.
+	DeviceGroupOrganizationKnown bool
 }
 
 // AccessRules is the policy configuration one decision reads. The zero value
@@ -315,7 +321,11 @@ type AccessDecision struct {
 //     subject organization equal to the target's derived organization, and
 //     the target owner, owner group and device group organizations must be
 //     consistent; missing, zero or cross-organization values deny with
-//     organization_denied. Unassigned devices keep the global policy above.
+//     organization_denied, except for a global-staff subject's direct
+//     own-device access to its own live verified org-zero peer when the device
+//     group is absent or resolved as org-zero. The owner user group does not
+//     provide access or gate that direct identity check. Unassigned devices
+//     keep the global policy above.
 //  8. A verified owner allows its own user (own_device) and a member of a
 //     group with a directional allow rule into the owner's group
 //     (user_group_rule).
@@ -385,6 +395,9 @@ func evaluateAccess(subject AccessSubject, target AccessTarget, rules AccessRule
 		return evaluateUnassignedAccess(subject, rules.Unassigned)
 	}
 
+	if rules.OrganizationIsolation && globalStaffOwnsDevice(subject, target) {
+		return allow(AccessReasonOwnDevice)
+	}
 	if rules.OrganizationIsolation {
 		if subject.OrganizationId == 0 ||
 			target.OrganizationId == 0 ||
@@ -451,4 +464,20 @@ func evaluateUnassignedAccess(subject AccessSubject, mode string) AccessDecision
 	default:
 		return AccessDecision{Reason: AccessReasonUnassignedPolicyUninitialized}
 	}
+}
+
+// globalStaffOwnsDevice is the narrow organization-isolation exception for a
+// persisted global staff member's direct ownership of a verified device.
+// It ignores the owner's user group, but only accepts an absent or confirmed
+// org-zero device group; no group-based permission reaches this path.
+func globalStaffOwnsDevice(subject AccessSubject, target AccessTarget) bool {
+	if subject.Anonymous || !subject.IsGlobalStaff || !target.AssignedUserGlobalStaff ||
+		subject.UserId == 0 || subject.UserId != target.AssignedUserId {
+		return false
+	}
+	if subject.OrganizationId != 0 || target.OrganizationId != 0 || target.OwnerOrganizationId != 0 {
+		return false
+	}
+	return target.AssignedGroupId == 0 ||
+		(target.DeviceGroupOrganizationKnown && target.DeviceGroupOrganizationId == 0)
 }

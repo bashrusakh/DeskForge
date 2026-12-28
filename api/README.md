@@ -368,8 +368,16 @@ batches are rejected as a whole before any mutation.
   organization and filter to it; manual cross-organization rows are ignored
   during evaluation, and organization-isolated ACL evaluation fails closed with
   `organization_denied` when subject, subject group, target, owner, owner group
-  or device group organizations are missing, zero or inconsistent. Flag-on
-  assignment rejects a verified non-global owner with a disabled, missing or
+  or device group organizations are missing, zero or inconsistent. A narrow
+  direct-owner exception lets an authenticated global-staff subject use
+  `own_device` only for that same persisted global-staff account's live,
+  verified peer derived as organization 0, with no device group or a resolved
+  organization-0 device group. The owner's user GroupId, including its default-
+  organization group, neither grants nor blocks this direct identity check;
+  an unresolved referenced group or a resolved nonzero-organization device group
+  still fails closed.
+  This exception never grants through a group ACL. Flag-on assignment rejects a
+  verified non-global owner with a disabled, missing or
   invalid nonzero organization, and rejects a resulting verified owner and
   nonzero device-group organization with differing, missing or invalid
   organizations as not-found.

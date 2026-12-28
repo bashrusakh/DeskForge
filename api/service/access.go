@@ -94,6 +94,7 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 		accessSubject.GroupId = operator.GroupId
 		accessSubject.IsAdmin = operator.Role.IsAdmin()
 		if orgIsolation {
+			accessSubject.IsGlobalStaff = isGlobalStaffRole(effectiveUserRole(&operator))
 			subjectOrg, err := orgMembershipOrgID(db, &operator)
 			if err != nil {
 				return accessDecisionError(fmt.Errorf("access decision: load operator organization: %w", err))
@@ -166,6 +167,7 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 				}
 				target.OwnerGroupOrganizationId = ownerGroupOrg
 				if isGlobalStaffRole(effectiveUserRole(&owner)) {
+					target.AssignedUserGlobalStaff = true
 					target.OrganizationId = 0
 				} else {
 					target.OrganizationId = ownerOrg
@@ -174,13 +176,17 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 		}
 	}
 	if orgIsolation && peer.GroupId > 0 {
-		deviceGroupOrg, err := deviceGroupOrganizationID(db, peer.GroupId)
-		if err != nil {
+		var deviceGroup model.DeviceGroup
+		err := scopeSubqueryDB(db).Select("id", "organization_id").First(&deviceGroup, peer.GroupId).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return accessDecisionError(fmt.Errorf("access decision: load device group organization: %w", err))
 		}
-		target.DeviceGroupOrganizationId = deviceGroupOrg
-		if !assigned {
-			target.OrganizationId = deviceGroupOrg
+		if err == nil {
+			target.DeviceGroupOrganizationId = deviceGroup.OrganizationId
+			target.DeviceGroupOrganizationKnown = true
+			if !assigned {
+				target.OrganizationId = deviceGroup.OrganizationId
+			}
 		}
 	}
 
