@@ -725,7 +725,8 @@ def check_head_context(browser, width, height, lang, theme, output, report):
             page.close()
 
 
-def check_header_target(page, trigger, translate, column_label, label, *, force_alignment=None):
+def check_header_target(page, trigger, translate, column_label, label, *, force_alignment=None,
+                        scroll=True):
     expect(trigger).to_have_count(1)
     if force_alignment:
         trigger.evaluate("""(button, alignment) => {
@@ -735,7 +736,8 @@ def check_header_target(page, trigger, translate, column_label, label, *, force_
         }""", force_alignment)
     # Hit-testing needs the browser to bring narrow/off-screen table targets
     # into view through their normal scroll containers first.
-    trigger.scroll_into_view_if_needed()
+    if scroll:
+        trigger.scroll_into_view_if_needed()
 
     name = translate("ResizeTableColumn", column=column_label)
     description = translate("ResizeTableColumnHelp")
@@ -1508,6 +1510,104 @@ def check_upgrade_environment(browser, output, report):
             page.close()
 
 
+def wait_for_hostname_header_settled(page):
+    table = page.locator(".devices-page .data-table .el-table").first
+    expect(table).to_have_attribute("aria-busy", "false")
+    expect(table.locator(".el-loading-mask")).to_have_count(0)
+    page.wait_for_function("""() => {
+      const button = document.querySelector(
+        '.devices-page .data-table__resize[data-resize-table="devices.all"]' +
+        '[data-column-resize="prop:hostname"]')
+      const area = button?.closest('.el-table__header-wrapper')
+      return area && ![...document.getAnimations()].some(animation => {
+        const target = animation.effect?.target
+        return animation.playState === 'running' && target instanceof Element && area.contains(target)
+      })
+    }""")
+    page.evaluate("new Promise(resolve => requestAnimationFrame(() => "
+                  "requestAnimationFrame(resolve)))")
+
+
+def activate_resize_with_diagnostics(page, trigger, controls, target_geometry, expected, label,
+                                     requests, timeout_ms=DEFAULT_TIMEOUT_MS):
+    page.evaluate("""() => {
+      const describe = element => {
+        if (!(element instanceof Element)) return null
+        const resize = element.closest('.data-table__resize')
+        return {tag:element.tagName.toLowerCase(), classes:element.className || null,
+          resize:resize ? [resize.dataset.resizeTable, resize.dataset.columnResize] : null}
+      }
+      const capture = {events: [], describe, listener:null}
+      capture.listener = event => capture.events.push({
+        type:event.type, point:{x:event.clientX, y:event.clientY},
+        target:describe(event.target),
+        hit:describe(document.elementFromPoint(event.clientX, event.clientY)),
+      })
+      document.addEventListener('pointerdown', capture.listener, true)
+      document.addEventListener('click', capture.listener, true)
+      window.__widthPilotResizeCapture = capture
+    }""")
+
+    def finish_capture():
+        return page.evaluate("""() => {
+          const capture = window.__widthPilotResizeCapture
+          if (!capture) return []
+          document.removeEventListener('pointerdown', capture.listener, true)
+          document.removeEventListener('click', capture.listener, true)
+          delete window.__widthPilotResizeCapture
+          return capture.events
+        }""")
+
+    point = target_geometry["center"]
+    page.mouse.click(point["x"], point["y"])
+    try:
+        expect(controls).to_be_visible(timeout=timeout_ms)
+    except (AssertionError, PlaywrightTimeoutError) as error:
+        after_click = trigger.evaluate("""button => {
+          const header = button.closest('th'), rect = button.getBoundingClientRect()
+          const page = button.closest('.devices-page')
+          const table = button.closest('.data-table')?.querySelector('.el-table')
+          return {
+            alignment:['is-left', 'is-center', 'is-right']
+              .find(value => header?.classList.contains(value))?.slice(3) ?? null,
+            rect:{left:rect.left, top:rect.top, width:rect.width, height:rect.height},
+            ariaSort:header?.getAttribute('aria-sort') ?? null,
+            tableBusy:table?.getAttribute('aria-busy') ?? null,
+            loading:[...(page?.querySelectorAll('.el-loading-mask') ?? [])].some(mask =>
+              getComputedStyle(mask).display !== 'none' && getComputedStyle(mask).visibility === 'visible'),
+            popoverVisible:[...document.querySelectorAll('.data-table__resize-popover')].some(popover =>
+              getComputedStyle(popover).display !== 'none' && getComputedStyle(popover).visibility === 'visible'),
+          }
+        }""")
+        pointer_events = finish_capture()
+        click_event = next((event for event in pointer_events if event["type"] == "click"), None)
+        actual_target = click_event["target"] if click_event else None
+        actual_hit = click_event["hit"] if click_event else None
+        expected_id = [expected["table"], expected["column"]]
+        if click_event is None:
+            classification = "no-click"
+        elif actual_target and actual_target.get("resize") == expected_id and \
+                actual_hit and actual_hit.get("resize") == expected_id:
+            classification = "own-click-not-open"
+        else:
+            classification = "wrong-target"
+        raise AssertionError(
+            f"{label}: {classification}; expected={expected}; actualTarget={actual_target}; "
+            f"actualHit={actual_hit}; pointerEvents={pointer_events}; "
+            f"preClick={target_geometry}; afterClick={after_click}; requests={requests}; "
+            f"visibilityFailure={type(error).__name__}"
+        ) from None
+    pointer_events = finish_capture()
+    click_event = next((event for event in pointer_events if event["type"] == "click"), None)
+    expected_id = [expected["table"], expected["column"]]
+    require(click_event is not None and click_event["target"] is not None and
+            click_event["target"].get("resize") == expected_id and click_event["hit"] is not None and
+            click_event["hit"].get("resize") == expected_id,
+            f"{label}: exact-center click missed expected target {expected}; "
+            f"actualClick={click_event}; pointerEvents={pointer_events}")
+    return pointer_events
+
+
 def check_column_width_pilot(browser, output=None):
     contact_rows = [{
         "row_id": 1, "id": "123456780", "user_id": 1, "collection_id": 0,
@@ -1560,21 +1660,27 @@ def check_column_width_pilot(browser, output=None):
         expect(column).to_have_count(1)
         return column
 
-    def check_target(trigger, label):
-        trigger.scroll_into_view_if_needed()
-        geometry = trigger.evaluate("""el => {
-          const r = el.getBoundingClientRect(), style = getComputedStyle(el);
-          let hits = 0;
+    def check_target(target, label, *, scroll=True):
+        if scroll:
+            target.scroll_into_view_if_needed()
+        geometry = target.evaluate("""button => {
+          const r = button.getBoundingClientRect(), style = getComputedStyle(button)
+          let hits = 0
           for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) {
             const hit = document.elementFromPoint(r.left + r.width * (x + .5) / 5,
-              r.top + r.height * (y + .5) / 5);
-            if (hit === el || el.contains(hit)) hits++;
+              r.top + r.height * (y + .5) / 5)
+            if (hit === button || button.contains(hit)) hits++
           }
-          return {width:r.width, height:r.height, hits, display:style.display, visibility:style.visibility};
+          return {width:r.width, height:r.height, hits,
+            center:{x:r.left + r.width / 2, y:r.top + r.height / 2},
+            inViewport:r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+            display:style.display, visibility:style.visibility}
         }""")
         require(geometry["width"] >= 24 and geometry["height"] >= 24 and geometry["hits"] == 25 and
-                geometry["display"] != "none" and geometry["visibility"] == "visible",
-                f"{label}: resize target lacks an un-clipped 24px hit area: {geometry}")
+                geometry["display"] != "none" and geometry["visibility"] == "visible" and
+                (scroll or geometry["inViewport"]),
+                f"{label}: resize target lacks an un-clipped 24px independent hit area: {geometry}")
+        return geometry
 
     pilots = (
         ("/admin/address-book/books", "contacts.admin"),
@@ -1769,6 +1875,28 @@ def check_column_width_pilot(browser, output=None):
         page.close()
         context.close()
 
+    context, page, table, trigger, _calls = opened(
+        "/admin/devices", "devices.all", width_seed={})
+    try:
+        right_header = table.locator(".el-table__header-wrapper th.is-sortable").filter(
+            has_text=translator("en")("Hostname")).first
+        right_trigger = right_header.locator(".data-table__resize")
+        # This explicit class fixture proves right-aligned geometry only; it is
+        # not a natural post-sort state or evidence for the native click below.
+        right_alignment = check_header_target(
+            page, right_trigger, translator("en"), "Hostname",
+            "devices.all forced-right diagnostic fixture (geometry only; not post-sort)",
+            force_alignment="right")
+        require(right_alignment["alignment"] == "right",
+                f"devices.all: forced-right diagnostic fixture did not render right alignment: "
+                f"{right_alignment}")
+        check_target(
+            right_trigger, "devices.all forced-right diagnostic fixture (geometry only)",
+            scroll=False)
+    finally:
+        page.close()
+        context.close()
+
     context, page, table, trigger, calls = opened(
         "/admin/devices", "devices.all", width_seed={})
     try:
@@ -1786,9 +1914,6 @@ def check_column_width_pilot(browser, output=None):
         hostname_header = table.locator(".el-table__header-wrapper th.is-sortable").filter(
             has_text=translator("en")("Hostname")).first
         hostname_trigger = hostname_header.locator(".data-table__resize")
-        check_header_target(
-            page, hostname_trigger, translator("en"), "Hostname",
-            "devices.all right-aligned sortable header", force_alignment="right")
         sort_trigger = hostname_header.locator(".caret-wrapper")
         expect(sort_trigger).to_have_count(1)
         sort_trigger.focus()
@@ -1805,8 +1930,8 @@ def check_column_width_pilot(browser, output=None):
           const value = button?.closest('th')?.getAttribute('aria-sort')
           return value === 'ascending' || value === 'descending'
         }""")
+        wait_for_hostname_header_settled(page)
         current_sort = hostname_header.get_attribute("aria-sort")
-        expect(table.locator(".el-table")).to_have_attribute("aria-busy", "false")
         sort_requests = [request for request in calls
                          if urlparse(request).path.rstrip("/").endswith("/peer/list")]
         require(previous_sort is None and current_sort in ("ascending", "descending") and
@@ -1817,12 +1942,37 @@ def check_column_width_pilot(browser, output=None):
         expect(page.locator(".data-table__resize-popover:visible")).to_have_count(0)
 
         calls.clear()
-        resize_bounds = hostname_trigger.bounding_box()
-        require(resize_bounds is not None, "devices.all: resize target has no pointer bounds")
-        page.mouse.click(resize_bounds["x"] + resize_bounds["width"] / 2,
-                         resize_bounds["y"] + resize_bounds["height"] / 2)
+        post_sort_geometry = check_target(
+            hostname_trigger, "devices.all natural Hostname header after sort", scroll=False)
+        post_sort_header = hostname_trigger.evaluate("""button => {
+          const header = button.closest('th'), sort = header?.querySelector('.caret-wrapper')
+          const r = sort?.getBoundingClientRect()
+          const center = r && {x:r.left + r.width / 2, y:r.top + r.height / 2}
+          const hit = center && document.elementFromPoint(center.x, center.y)
+          const resize = button.getBoundingClientRect()
+          return {
+            alignment:['is-left', 'is-center', 'is-right']
+              .find(value => header?.classList.contains(value))?.slice(3) ?? null,
+            sort:r && {width:r.width, height:r.height,
+              inViewport:r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight},
+            sortCenterHit:Boolean(sort && (sort === hit || sort.contains(hit))),
+            overlap:Boolean(r && Math.min(resize.right, r.right) > Math.max(resize.left, r.left) &&
+              Math.min(resize.bottom, r.bottom) > Math.max(resize.top, r.top)),
+            resizerFocused:document.activeElement === button,
+          }
+        }""")
+        post_sort_geometry.update(post_sort_header)
+        sort_geometry = post_sort_geometry["sort"]
+        require(post_sort_geometry["alignment"] == "left" and not post_sort_geometry["resizerFocused"] and
+                sort_geometry is not None and sort_geometry["width"] >= 24 and
+                sort_geometry["height"] >= 24 and sort_geometry["inViewport"] and
+                post_sort_geometry["sortCenterHit"] and not post_sort_geometry["overlap"],
+                f"devices.all: natural post-sort Hostname header geometry changed: {post_sort_geometry}")
         controls = page.locator(".data-table__resize-popover:visible")
-        expect(controls).to_be_visible()
+        activate_resize_with_diagnostics(
+            page, hostname_trigger, controls, post_sort_geometry,
+            {"table": "devices.all", "column": "prop:hostname"},
+            "devices.all Hostname post-sort resize", calls)
         require(not calls and hostname_header.get_attribute("aria-sort") == current_sort,
                 f"devices.all: resize-center click sorted instead of opening width controls: {calls}")
         page.keyboard.press("Escape")
