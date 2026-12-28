@@ -9,6 +9,7 @@ is not required: without it the script runs the head matrix alone.
 """
 import datetime
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -26,6 +27,12 @@ DEFAULT_TIMEOUT_MS = 15000
 # Playwright expect() assertions default to 5000ms independently of
 # context.set_default_timeout(), so align them with the context timeout.
 expect.set_options(timeout=DEFAULT_TIMEOUT_MS)
+
+
+def rounded_column_width(width: float) -> int:
+    """Match Math.round for the nonnegative widths accepted by DataTable."""
+    return math.floor(width + 0.5)
+
 
 ALL_COLUMNS = (
     "id", "hostname", "alias", "owner_group", "username", "os",
@@ -1628,8 +1635,11 @@ def check_column_width_pilot(browser, output=None):
             after = col.evaluate("el => el.getBoundingClientRect().width")
             saved_raw = page.evaluate("localStorage.getItem('deskforge_table_widths_v1')")
             saved = json.loads(saved_raw) if saved_raw else {}
-            require(after > start + 1 and saved.get(table_id, {}).get("prop:alias") == round(after),
-                    f"{table_id}: click adjustment did not widen/persist Alias ({start} -> {after}, {saved})")
+            require(abs(after - start - 10) <= 1.5,
+                    f"{table_id}: click did not widen Alias by 10px ({start} -> {after})")
+            require(saved.get(table_id, {}).get("prop:alias") == rounded_column_width(start + 10),
+                    f"{table_id}: wider click did not store its requested width "
+                    f"({start} -> {after}, {saved})")
             require(not calls and col.get_attribute("aria-sort") == sort,
                     f"{table_id}: resize click changed sort or sent a table request: {calls}")
             page.get_by_role("button", name="Reset width").click()
@@ -1697,12 +1707,15 @@ def check_column_width_pilot(browser, output=None):
         trigger.click()
         page.get_by_role("button", name="Make Alias column wider").click()
         wider = col.evaluate("el => el.getBoundingClientRect().width")
+        requested_wider = rounded_column_width(automatic + 10)
         stored = json.loads(page.evaluate(
             "localStorage.getItem('deskforge_table_widths_v1')") or "{}")
-        require(abs(wider - automatic - 10) <= 1.5 and
-                stored.get("contacts.admin", {}).get("prop:alias") == round(wider),
+        require(abs(wider - automatic - 10) <= 1.5,
                 f"contacts.admin: first wider action was not relative to rendered "
-                f"Alias width ({automatic} -> {wider}, {stored})")
+                f"Alias width ({automatic} -> {wider})")
+        require(stored.get("contacts.admin", {}).get("prop:alias") == requested_wider,
+                f"contacts.admin: first wider action did not store its requested width "
+                f"({automatic} -> {wider}, requested {requested_wider}, {stored})")
         page.get_by_role("button", name="Reset width").click()
         expect(controls).to_have_count(0)
         reset_width = col.evaluate("el => el.getBoundingClientRect().width")
@@ -1716,12 +1729,34 @@ def check_column_width_pilot(browser, output=None):
         trigger.click()
         page.get_by_role("button", name="Make Alias column narrower").click()
         narrower = col.evaluate("el => el.getBoundingClientRect().width")
+        requested_narrower = rounded_column_width(automatic - 10)
         stored = json.loads(page.evaluate(
             "localStorage.getItem('deskforge_table_widths_v1')") or "{}")
-        require(abs(narrower - automatic + 10) <= 1.5 and
-                stored.get("contacts.admin", {}).get("prop:alias") == round(narrower),
+        require(abs(narrower - automatic + 10) <= 1.5,
                 f"contacts.admin: first narrower action was not relative to rendered "
-                f"Alias width ({automatic} -> {narrower}, {stored})")
+                f"Alias width ({automatic} -> {narrower})")
+        require(stored.get("contacts.admin", {}).get("prop:alias") == requested_narrower,
+                f"contacts.admin: first narrower action did not store its requested width "
+                f"({automatic} -> {narrower}, requested {requested_narrower}, {stored})")
+        require(not calls,
+                f"contacts.admin: narrowing Alias sent a table request: {calls}")
+
+        page.reload(wait_until="domcontentloaded")
+        table = page.locator(".data-table").first
+        expect(table.locator(".el-table")).to_have_attribute("aria-busy", "false")
+        col = column_width(table)
+        restored_narrower = col.evaluate("el => el.getBoundingClientRect().width")
+        restored = json.loads(page.evaluate(
+            "localStorage.getItem('deskforge_table_widths_v1')") or "{}")
+        require(abs(restored_narrower - narrower) <= 1.5,
+                f"contacts.admin: visible narrower width did not restore at 1920 "
+                f"({narrower} -> {restored_narrower})")
+        require(restored.get("contacts.admin", {}).get("prop:alias") == requested_narrower,
+                f"contacts.admin: requested narrower width changed during reload "
+                f"({requested_narrower}, {restored})")
+        calls.clear()
+        trigger.click()
+        expect(controls).to_be_visible()
         page.get_by_role("button", name="Reset width").click()
         expect(controls).to_have_count(0)
         stored = json.loads(page.evaluate(
@@ -1846,8 +1881,12 @@ def check_column_width_pilot(browser, output=None):
         page.mouse.up()
         committed = col.evaluate("el => el.getBoundingClientRect().width")
         stored = json.loads(page.evaluate("localStorage.getItem('deskforge_table_widths_v1')"))
-        require(committed > start + 20 and stored["devices.all"]["prop:alias"] == round(committed),
-                f"devices.all: drag did not commit width ({start} -> {committed}, {stored})")
+        requested = rounded_column_width(start + 48)
+        require(committed > start + 20,
+                f"devices.all: drag did not visibly widen Alias ({start} -> {committed})")
+        require(stored["devices.all"]["prop:alias"] == requested,
+                f"devices.all: drag did not commit width "
+                f"({start} -> {committed}, requested {requested}, {stored})")
         expect(page.locator(".data-table__resize-popover:visible")).to_have_count(0)
         selector = '[data-column-resize="prop:alias"][data-resize-table="devices.all"]'
         resize_trigger = page.locator(selector)
