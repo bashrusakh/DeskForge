@@ -388,7 +388,23 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   CLI peer denial renders as a missing projection (`device: registration not
   found` with a rejected `registration_not_found` audit). CLI username lookup
   follows database equality/collation on the locked account (MySQL
-  case-insensitive; SQLite/PostgreSQL exact). To enable a second organization, a
+  case-insensitive; SQLite/PostgreSQL exact). With organizations enabled and
+  commercial enforcement active, an enforced `expired` license after grace
+  blocks new and replacing organization-bound deployments (`SERVER_ERROR`
+  without writing a row or a successful `device_deploy` audit; a live
+  same-tuple repeat and a matching HBBS registration still answer `OK`, and
+  Auto mode with `require_deployment` off answers `NOT_ENABLED` without
+  writing), organization-owned `deploy-policy` consumption (denied without
+  consuming or writing a `device_deploy_consume` audit; Auto mode with
+  `require_deployment` off stays allow and writes nothing), and CLI changes
+  that add `managed_devices` or `assignments` (rejected without changing the
+  peer or writing a success audit, the failure audit carrying
+  `cause=license_expired`). Metadata-only CLI changes, clears/unassigns and
+  repeats with no positive delta stay allowed; active, grace, profile-off,
+  flag-off and organization-zero legacy cases are unchanged, and existing
+  devices, assignments and sessions are not revoked. The CLI is bound to the
+  token organization and does not consult `require_deployment`. To enable a
+  second organization, a
   global administrator creates it, provisions its members, and issues
   organization-bound device tokens through the service-level `CreateForScope`
   path using an enabled global administrator or that organization's enabled
@@ -1035,12 +1051,29 @@ from configuration:
 ### Downgrade
 
 After expiry, revocation or a lower license, nothing is deleted and no ACL is
-reset. Existing rows stay listable, readable, updatable and deletable; only
-new over-quota operations are blocked. Protected devices are never opened by a
-license: ACL enforcement is always authoritative and is never gated by a
-tariff. A Pro license with no ACL still cannot reach a device. The admin
-console and license management stay accessible, and the license page shows
-which quotas are over their limit.
+reset. Existing rows stay listable, readable, updatable and deletable; new
+over-quota operations are blocked, and an enforced `expired` license after
+grace additionally blocks the organization-bound device mutations below.
+Protected devices are never opened by a license: ACL enforcement is always
+authoritative and is never gated by a tariff. A Pro license with no ACL still
+cannot reach a device. The admin console and license management stay
+accessible, and the license page shows which quotas are over their limit.
+
+With organizations enabled, an enforced `expired` license after grace blocks
+new and replacing organization-bound device deployments (`SERVER_ERROR` without
+writing a row or a successful `device_deploy` audit), organization-owned
+`deploy-policy` consumption (denied without consuming or writing a
+`device_deploy_consume` audit), and CLI changes that add `managed_devices` or
+`assignments` (rejected with `cause=license_expired`, no peer change and no
+success audit). Metadata-only CLI changes, clears/unassigns and repeats with no
+positive delta stay allowed; active, grace, profile-off, flag-off and
+organization-zero legacy cases are unchanged, and Auto mode
+(`require_deployment` off) is outside the organization-bound boundary for
+deployment and consumption. Existing devices, assignments and sessions are
+never revoked by this check; the CLI is bound to the token organization and
+does not consult `require_deployment`. See
+[Organization portal](#organization-portal) and
+[Device deployment](../api/README.md#device-deployment).
 
 ### Admin API
 

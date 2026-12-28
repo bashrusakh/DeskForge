@@ -101,7 +101,7 @@ func seedCliConsumedDeployment(t *testing.T, db *gorm.DB, peerID string, orgID u
 
 func TestDeviceOrgLicenseExpiryDeploy(t *testing.T) {
 	base := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	t.Run("expired blocks create and replace, preserves reads and repeat", func(t *testing.T) {
+	t.Run("expired blocks create and replace, allows repeat, registration and Auto mode", func(t *testing.T) {
 		env, org, token, expires := newExpiryEnv(t, base, false)
 		seedDeployPolicy(t, env.db, true)
 		lookup := &fakeDeployLookup{}
@@ -241,6 +241,24 @@ func TestDeviceOrgLicenseExpiryConsume(t *testing.T) {
 		if err != nil || allow || loadDeployment(t, env.db, "consume-expired").ConsumedAt != 0 ||
 			countAudit(t, env.db, model.ServerAuditActionDeviceDeployConsume, "") != 0 {
 			t.Fatalf("expired consume = %v, %v", allow, err)
+		}
+	})
+	t.Run("auto mode allows without writing", func(t *testing.T) {
+		env, org, token, expires := newExpiryEnv(t, base, false)
+		seedDeployPolicy(t, env.db, false)
+		env.now = expiryAfterGrace(expires)
+		if err := env.db.Create(&model.DeviceDeployment{
+			Id: "auto-consume", UuidHex: deployUuidHex(0x41), PkHex: deployPkHex(0x41),
+			TokenId: token.Id, OrganizationId: org.Id, ExpiresAt: env.now.Add(time.Hour).Unix(),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		before := loadDeployment(t, env.db, "auto-consume")
+		auditsBefore := len(env.auditRows(0, ""))
+		allow, err := DeployPolicyDecision(context.Background(), env.db, "auto-consume", deployUuidHex(0x41), deployPkHex(0x41))
+		if err != nil || !allow || !reflect.DeepEqual(loadDeployment(t, env.db, "auto-consume"), before) ||
+			len(env.auditRows(0, "")) != auditsBefore {
+			t.Fatalf("auto mode consume = %v, %v", allow, err)
 		}
 	})
 	t.Run("grace deployment consumed after expiry denied", func(t *testing.T) {
@@ -394,6 +412,105 @@ func TestDeviceOrgLicenseExpiryCli(t *testing.T) {
 					t.Fatalf("CLI in %s group = %d, want %d", state, after.GroupId, group.Id)
 				}
 			})
+		}
+	})
+}
+
+func TestDeviceOrgLicenseReadErrorFailsClosed(t *testing.T) {
+	base := time.Date(2026, 4, 4, 0, 0, 0, 0, time.UTC)
+	dropLicenseTable := func(t *testing.T, db *gorm.DB) {
+		t.Helper()
+		if err := db.Migrator().DropTable(&model.License{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("deploy", func(t *testing.T) {
+		env, org, token, _ := newExpiryEnv(t, base, false)
+		seedDeployPolicy(t, env.db, true)
+		if state := env.svc.Entitlements().State; state != model.LicenseStateValid {
+			t.Fatalf("fixture license state = %q, want valid", state)
+		}
+		dropLicenseTable(t, env.db)
+		lookup := &fakeDeployLookup{}
+		successBefore := countAudit(t, env.db, model.ServerAuditActionDeviceDeploy, model.ServerAuditResultSuccess)
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"license-error-new", deployUuidBase64(0x11), deployPkBase64(0x11), token, lookup,
+		); got != DeviceDeployResultServerError {
+			t.Fatalf("license read error new deployment = %q, want SERVER_ERROR", got)
+		}
+		if countDeployRows(t, env.db, "license-error-new") != 0 ||
+			countAudit(t, env.db, model.ServerAuditActionDeviceDeploy, model.ServerAuditResultSuccess) != successBefore ||
+			latestAudit(t, env.db, model.ServerAuditActionDeviceDeploy).Result != model.ServerAuditResultUnknown {
+			t.Fatal("license read error new deployment wrote a row or was refused before the transaction")
+		}
+		if err := env.db.Create(&model.DeviceDeployment{
+			Id: "license-error-replace", UuidHex: deployUuidHex(0x12), PkHex: deployPkHex(0x12),
+			TokenId: token.Id, OrganizationId: org.Id,
+			ExpiresAt: base.Add(time.Hour).Unix(), ConsumedAt: base.Add(-time.Hour).Unix(),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		before := loadDeployment(t, env.db, "license-error-replace")
+		if got := AllService.DeviceDeploymentService.Deploy(
+			"license-error-replace", deployUuidBase64(0x13), deployPkBase64(0x13), token, lookup,
+		); got != DeviceDeployResultServerError {
+			t.Fatalf("license read error replacement = %q, want SERVER_ERROR", got)
+		}
+		if !reflect.DeepEqual(loadDeployment(t, env.db, "license-error-replace"), before) ||
+			countAudit(t, env.db, model.ServerAuditActionDeviceDeploy, model.ServerAuditResultSuccess) != successBefore ||
+			latestAudit(t, env.db, model.ServerAuditActionDeviceDeploy).Result != model.ServerAuditResultUnknown {
+			t.Fatal("license read error replacement changed the row or was refused before the transaction")
+		}
+	})
+
+	t.Run("consume", func(t *testing.T) {
+		env, org, token, _ := newExpiryEnv(t, base, false)
+		seedDeployPolicy(t, env.db, true)
+		if state := env.svc.Entitlements().State; state != model.LicenseStateValid {
+			t.Fatalf("fixture license state = %q, want valid", state)
+		}
+		if err := env.db.Create(&model.DeviceDeployment{
+			Id: "license-error-consume", UuidHex: deployUuidHex(0x21), PkHex: deployPkHex(0x21),
+			TokenId: token.Id, OrganizationId: org.Id, ExpiresAt: base.Add(time.Hour).Unix(),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		before := loadDeployment(t, env.db, "license-error-consume")
+		dropLicenseTable(t, env.db)
+		allow, err := DeployPolicyDecision(context.Background(), env.db, "license-error-consume", deployUuidHex(0x21), deployPkHex(0x21))
+		if err == nil || allow ||
+			!reflect.DeepEqual(loadDeployment(t, env.db, "license-error-consume"), before) ||
+			countAudit(t, env.db, model.ServerAuditActionDeviceDeployConsume, "") != 0 {
+			t.Fatalf("license read error consume = allow %v, err %v", allow, err)
+		}
+	})
+
+	t.Run("cli", func(t *testing.T) {
+		env, org, token, _ := newExpiryEnv(t, base, true)
+		if state := env.svc.Entitlements().State; state != model.LicenseStateValid {
+			t.Fatalf("fixture license state = %q, want valid", state)
+		}
+		lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{}}
+		AllService.PeerService.ClaimLookup = lookup
+		group := mustCreateDeviceGroupInOrg(t, env.db, "license-error-group", org.Id)
+		peer := createCliOrgPeer(t, env, lookup, 0x31, nil)
+		seedCliConsumedDeployment(t, env.db, peer.Id, org.Id, env.now)
+		dropLicenseTable(t, env.db)
+		before := loadPeer(t, env.db, peer.RowId)
+		successBefore := countAudit(t, env.db, model.ServerAuditActionDeviceCli, model.ServerAuditResultSuccess)
+		result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+			Id: peer.Id, Uuid: peer.Uuid, DeviceGroupName: cliString(group.Name),
+		}, token.Id)
+		assertDeviceCliLines(t, result, []string{"device: assignment failed", "device_group_name: aborted"})
+		if !reflect.DeepEqual(loadPeer(t, env.db, peer.RowId), before) ||
+			countAudit(t, env.db, model.ServerAuditActionDeviceCli, model.ServerAuditResultSuccess) != successBefore {
+			t.Fatal("license read error CLI changed peer or wrote success audit")
+		}
+		if audit := latestAudit(t, env.db, model.ServerAuditActionDeviceCli); audit.Result != model.ServerAuditResultFailure ||
+			!strings.Contains(audit.Context, "reason="+ServerAuditReasonMutationFailed) ||
+			strings.Contains(audit.Context, "cause=") {
+			t.Fatalf("license read error CLI audit = %+v", audit)
 		}
 	})
 }

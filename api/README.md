@@ -468,6 +468,17 @@ batches are likewise rejected whole.
   follows database equality/collation on the locked account (case-insensitive
   on MySQL, exact on SQLite and PostgreSQL); a preserved verified owner must
   hold a valid enabled membership and agree with a nonzero group organization.
+  A CLI change that actually adds `managed_devices` or `assignments` (a
+  positive `PeerQuotaDeltaNames` on the locked before/target rows) is rejected
+  with no peer change and no success audit when organizations are enabled and
+  the effective license is enforced `expired` after grace; its failure audit
+  carries `cause=license_expired`. Metadata-only changes, clear/unassign
+  operations and repeats with no positive delta remain allowed; active, grace,
+  profile-off, flag-off and organization-zero legacy cases are unchanged, and
+  existing devices, assignments and sessions are not revoked. Auto mode
+  (`require_deployment` off) is outside the organization-bound boundary for
+  deployment and consumption; the CLI check is bound to the token organization
+  and does not consult `require_deployment`.
   Disabling an organization serializes with concurrent login, deploy and CLI
   requests and atomically revokes its device tokens and non-global member
   sessions/tokens in the same transaction, deleting unconsumed deployments;
@@ -726,9 +737,12 @@ The same listener accepts
 answer is exactly `{"allow":true}` or `{"allow":false}`, or `ERROR` when the
 decision is unavailable (database failure or the 2-second deadline; HBBS
 fails closed). With `AccessPolicy.RequireDeployment` off the answer is always
-allow (Auto mode) and nothing is written. With it on, one unconsumed
-unexpired deployment row for the id must match both the UUID and the public
-key; a single guarded update consumes it and only that update allows the
+allow (Auto mode) and nothing is written. Auto mode is outside the
+organization-bound boundary: the deployment row, token and organization-bound
+binding do not participate, so it remains allow even with organizations enabled
+and the effective license enforced `expired` after grace. With it on, one
+unconsumed unexpired deployment row for the id must match both the UUID and the
+public key; a single guarded update consumes it and only that update allows the
 registration. With organizations enabled, the consume transaction reads the
 candidate row to identify its persisted token, validates and locks that token,
 then locks and re-reads the deployment row (token row before deployment row,
@@ -738,9 +752,13 @@ organization, belong to an enabled organization; a missing/deleted, revoked,
 expired, mismatched or disabled-organization token denies without consuming or
 writing a `device_deploy_consume` audit entry. An organization-owned row with
 `token_id = 0` fails closed; legacy organization-zero rows with `token_id = 0`
-and flag-off behavior are unchanged. A mismatching, missing, expired or already
-consumed row denies, and concurrent queries for one row yield exactly one
-allow. A consumed row followed by a failed HBBS registration is unusable:
+and flag-off behavior are unchanged. With organizations enabled and the
+effective license enforced `expired` after grace, an organization-owned row
+also denies (`{"allow":false}`) without consuming (`consumed_at` is not
+written) and without writing a `device_deploy_consume` audit; active, grace,
+profile-off, flag-off and organization-zero legacy rows are unchanged. A
+mismatching, missing, expired or already consumed row denies, and concurrent
+queries for one row yield exactly one allow. A consumed row followed by a failed HBBS registration is unusable:
 re-run `POST /api/devices/deploy` to replace it before retrying.
 
 HBBS verifies a presented session token with `RUSTDESK_API_JWT_KEY`. If that
@@ -1139,7 +1157,7 @@ answer is exactly `{"result":"<CODE>"}`:
 | `NOT_ENABLED` | `require_deployment` is off; no deployment row is needed or written. |
 | `INVALID_INPUT` | The id, UUID or public key is malformed; nothing is written. |
 | `ID_TAKEN` | The id is bound to another identity: an HBBS registration with a different UUID or key, or a different unconsumed deployment. |
-| `SERVER_ERROR` | The request could not be completed or was refused: an HBBS transport failure, a database failure, a flag-on token validation failure (missing, unreadable, revoked/expired after authentication, disabled organization, caller-supplied non-zero token organization mismatch, or a non-nil token with id `0`), or a same-organization retry of a live deployment whose bound token has expired. |
+| `SERVER_ERROR` | The request could not be completed or was refused: an HBBS transport failure, a database failure, a flag-on token validation failure (missing, unreadable, revoked/expired after authentication, disabled organization, caller-supplied non-zero token organization mismatch, or a non-nil token with id `0`), a same-organization retry of a live deployment whose bound token has expired, or a flag-on organization-bound deployment create (new id) or replacement of a consumed/expired row while the effective license is enforced `expired` after grace (no row is written and no successful `device_deploy` audit is recorded). |
 
 When HBBS answers `RegisterPkResponse::NOT_DEPLOYED`, the client deploys and
 retries registration. Deployment never creates or changes an HBBS
@@ -1147,7 +1165,14 @@ registration; it only records the pending identity. One row per peer id is
 kept: a different unconsumed tuple is `ID_TAKEN`, and consumed or expired rows
 are unusable and retained until the next deployment of that id replaces the
 row with a fresh tuple and 24-hour TTL (expired rows are also removed by the
-retention maintenance pass). With organizations enabled, an unconsumed,
+retention maintenance pass). With organizations enabled and the effective
+license enforced `expired` after grace, a new organization-bound deployment
+and the replacement of a consumed or expired row are refused as `SERVER_ERROR`
+without writing a row and without a successful `device_deploy` audit; a live
+same-tuple repeat and a matching HBBS-registration answer remain `OK`, and Auto
+mode (`require_deployment` off) answers `NOT_ENABLED` without writing a row.
+Active, grace, profile-off, flag-off and organization-zero legacy cases are
+unchanged. With organizations enabled, an unconsumed,
 unexpired row remains bound to its original token. A same-org retry with the
 same tuple remains idempotent while that stored token is valid. If the stored
 token has expired, a different active token of that organization receives

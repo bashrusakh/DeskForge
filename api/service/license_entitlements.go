@@ -20,8 +20,10 @@ const (
 	// EntitlementCodeQuota rejects a new operation that would exceed an
 	// effective quota. Existing rows are never affected.
 	EntitlementCodeQuota = "quota_exceeded"
-	// EntitlementCodeLicenseExpired rejects new organization user operations
-	// after the license has passed its grace period.
+	// EntitlementCodeLicenseExpired rejects organization-bound mutations after
+	// the license has passed its grace period: new organization user
+	// operations, organization-bound device deployment and consumption, and
+	// CLI changes that add managed_devices or assignments.
 	EntitlementCodeLicenseExpired = "license_expired"
 )
 
