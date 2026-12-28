@@ -316,9 +316,11 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   flag on, the personal mutation handlers listed in the
   [data-plane contract](../api/README.md#data-plane-isolation-and-attribution)
   return bounded `503` `AuthDatabaseUnavailable` admin envelopes for
-  request-path database failures without raw driver or SQL text; other list and
-  legacy handlers retain their handler-specific responses, and there is no
-  universal bounded-5xx mapping for request-path database failures.
+  request-path database failures without raw driver or SQL text, except that
+  the address-book batch-from-peers quota pre-check keeps its pre-existing
+  bounded `500` internal entitlement-check response; other list and legacy
+  handlers retain their handler-specific responses, and there is no universal
+  bounded-5xx mapping for request-path database failures.
   The authoritative scope, attribution, availability, collection/ACL, login-log,
   client-audit and share-capability contract is
   [data-plane isolation and attribution](../api/README.md#data-plane-isolation-and-attribution).

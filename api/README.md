@@ -274,10 +274,12 @@ bounded admin `101`/`503` envelopes: expected foreign/missing denials keep their
 `101` not-found result (the personal peer revocation routes use their shared
 `101` `Operation failed` result), and database failures return HTTP `503` with
 code `503` and message `AuthDatabaseUnavailable`, without raw driver or SQL
-text. Failed personal collection, share-record, login-log and peer session
-mutations leave no partial change. Other list and legacy handlers retain their
-handler-specific responses; there is no universal bounded-5xx mapping for every
-request-path database failure.
+text, except that the address-book batch-from-peers quota pre-check keeps its
+pre-existing bounded `500` internal entitlement-check response. Failed personal
+collection, share-record, login-log and peer session mutations leave no partial
+change. Other list and legacy handlers retain their handler-specific responses;
+there is no universal bounded-5xx mapping for every request-path database
+failure.
 
 For those organization routes and provisioning paths, seats count only enabled
 self-service members with `org_role` `org_admin` or `org_member`; disabled
