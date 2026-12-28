@@ -197,6 +197,148 @@ func TestDeployExistingRegistrationOrgReceiptProof(t *testing.T) {
 	env.cfg.App.OrganizationsEnabled = true
 }
 
+func TestDeviceCliOrgZeroAttributionAccess(t *testing.T) {
+	env := newDeviceOrgTestEnv(t)
+	orgA := env.createOrg("Zero Access Cli A", 0)
+	orgB := env.createOrg("Zero Access Cli B", 0)
+	userA := deviceOrgMemberUser(env, "zero-access-user-a", orgA.Id)
+	zeroOwner := env.createUser("zero-access-owner", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+	staffOwner := env.createUser("zero-access-staff", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+	groupZero := mustCreateDeviceGroupInOrg(t, env.db, "zero-access-group-zero", 0)
+	groupA := mustCreateDeviceGroupInOrg(t, env.db, "zero-access-group-a", orgA.Id)
+	tokenZero, _ := orgAccessToken(t, env, 0, "zero-access-token-zero")
+	tokenA, _ := orgAccessToken(t, env, orgA.Id, "zero-access-token-a")
+	tokenB, _ := orgAccessToken(t, env, orgB.Id, "zero-access-token-b")
+	lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{}}
+	AllService.PeerService.ClaimLookup = lookup
+
+	assertDenied := func(t *testing.T, peer model.Peer, tokenID, wantOrgID uint) {
+		t.Helper()
+		before := loadPeer(t, env.db, peer.RowId)
+		result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+			Id: peer.Id, Uuid: peer.Uuid, Note: cliString("denied"),
+		}, tokenID)
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "note: aborted"})
+		if after := loadPeer(t, env.db, peer.RowId); !reflect.DeepEqual(after, before) {
+			t.Fatalf("denied CLI changed peer: %+v, before %+v", after, before)
+		}
+		audit := latestAudit(t, env.db, model.ServerAuditActionDeviceCli)
+		wantContext := fmt.Sprintf("token_id=%d cli_result=rejected cause=registration_not_found", tokenID)
+		if audit.OrganizationId != wantOrgID || audit.Result != model.ServerAuditResultFailure ||
+			audit.ObjectGuid != nil || audit.ObjectId != peer.Id || audit.Context != wantContext {
+			t.Fatalf("denied CLI audit = %+v, want org %d context %q", audit, wantOrgID, wantContext)
+		}
+	}
+	assertZeroNoteApplied := func(t *testing.T, peer model.Peer, note string) {
+		t.Helper()
+		result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+			Id: peer.Id, Uuid: peer.Uuid, Note: cliString(note),
+		}, tokenZero.Id)
+		assertDeviceCliLines(t, result, []string{"note: applied"})
+		if saved := loadPeer(t, env.db, peer.RowId); saved.Note != note {
+			t.Fatalf("org-zero CLI note = %+v, want %q", saved, note)
+		}
+		audit := latestAudit(t, env.db, model.ServerAuditActionDeviceCli)
+		wantContext := fmt.Sprintf("token_id=%d cli_result=applied applied=note", tokenZero.Id)
+		if audit.OrganizationId != 0 || audit.Result != model.ServerAuditResultSuccess ||
+			audit.ObjectGuid == nil || *audit.ObjectGuid != *peer.Guid ||
+			audit.ObjectId != peer.Id || audit.Context != wantContext {
+			t.Fatalf("org-zero CLI audit = %+v, want org 0 context %q", audit, wantContext)
+		}
+	}
+	assertNoReceiptLookup := func(t *testing.T, label string) {
+		t.Helper()
+		if lookup.receiptCalls != 0 {
+			t.Fatalf("%s looked up receipts %d times, want 0", label, lookup.receiptCalls)
+		}
+	}
+
+	zeroOwned := createCliOrgPeer(t, env, lookup, 0x81, func(p *model.Peer) {
+		p.UserId = zeroOwner.Id
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
+	lookup.receiptCalls = 0
+	assertZeroNoteApplied(t, zeroOwned, "zero-owner-note")
+	assertNoReceiptLookup(t, "org-zero owner CLI")
+	result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+		Id: zeroOwned.Id, Uuid: zeroOwned.Uuid, Note: cliString("zero-owner-note"),
+	}, tokenZero.Id)
+	assertDeviceCliLines(t, result, []string{"note: unchanged"})
+	audit := latestAudit(t, env.db, model.ServerAuditActionDeviceCli)
+	wantNoop := fmt.Sprintf("token_id=%d cli_result=noop", tokenZero.Id)
+	if audit.OrganizationId != 0 || audit.Result != model.ServerAuditResultSuccess ||
+		audit.ObjectGuid == nil || *audit.ObjectGuid != *zeroOwned.Guid ||
+		audit.ObjectId != zeroOwned.Id || audit.Context != wantNoop {
+		t.Fatalf("org-zero no-op audit = %+v, want org 0 context %q", audit, wantNoop)
+	}
+	if saved := loadPeer(t, env.db, zeroOwned.RowId); saved.Note != "zero-owner-note" ||
+		saved.UserId != zeroOwner.Id || saved.AssignmentState != model.PeerAssignmentStateVerified {
+		t.Fatalf("org-zero no-op peer = %+v", saved)
+	}
+
+	staffOwned := createCliOrgPeer(t, env, lookup, 0x82, func(p *model.Peer) {
+		p.UserId = staffOwner.Id
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
+	lookup.receiptCalls = 0
+	assertZeroNoteApplied(t, staffOwned, "staff-owner-note")
+	assertNoReceiptLookup(t, "global-staff owner CLI")
+	if saved := loadPeer(t, env.db, staffOwned.RowId); saved.Note != "staff-owner-note" ||
+		saved.UserId != staffOwner.Id || saved.AssignmentState != model.PeerAssignmentStateVerified {
+		t.Fatalf("global-staff owner peer = %+v", saved)
+	}
+
+	zeroGroupPeer := createCliOrgPeer(t, env, lookup, 0x83, func(p *model.Peer) {
+		p.GroupId = groupZero.Id
+	})
+	lookup.receiptCalls = 0
+	assertZeroNoteApplied(t, zeroGroupPeer, "zero-group-note")
+	assertNoReceiptLookup(t, "org-zero group CLI")
+	if saved := loadPeer(t, env.db, zeroGroupPeer.RowId); saved.Note != "zero-group-note" ||
+		saved.UserId != 0 || saved.GroupId != groupZero.Id {
+		t.Fatalf("org-zero group peer = %+v", saved)
+	}
+
+	unowned := createCliOrgPeer(t, env, lookup, 0x84, nil)
+	assertDenied(t, unowned, tokenZero.Id, 0)
+	if err := env.db.Create(&model.DeviceDeployment{
+		Id: unowned.Id, OrganizationId: 0, TokenId: tokenZero.Id,
+		ConsumedAt: time.Now().Unix(), ExpiresAt: time.Now().Add(time.Hour).Unix(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	assertDenied(t, unowned, tokenZero.Id, 0)
+	assertNoReceiptLookup(t, "org-zero unowned CLI")
+
+	missingOwner := createCliOrgPeer(t, env, lookup, 0x85, func(p *model.Peer) {
+		p.UserId = 999999
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
+	assertDenied(t, missingOwner, tokenZero.Id, 0)
+	missingGroup := createCliOrgPeer(t, env, lookup, 0x86, func(p *model.Peer) {
+		p.GroupId = 999999
+	})
+	assertDenied(t, missingGroup, tokenZero.Id, 0)
+
+	orgOwned := createCliOrgPeer(t, env, lookup, 0x87, func(p *model.Peer) {
+		p.UserId = userA.Id
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
+	assertDenied(t, orgOwned, tokenZero.Id, 0)
+	assertDenied(t, orgOwned, tokenB.Id, orgB.Id)
+	mixed := createCliOrgPeer(t, env, lookup, 0x88, func(p *model.Peer) {
+		p.UserId = zeroOwner.Id
+		p.GroupId = groupA.Id
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
+	assertDenied(t, mixed, tokenZero.Id, 0)
+	lookup.receiptCalls = 0
+	assertDenied(t, zeroOwned, tokenA.Id, orgA.Id)
+	if lookup.receiptCalls == 0 {
+		t.Fatal("org token on org-zero peer did not require receipt proof")
+	}
+}
+
 func TestDeviceCliOrgUnownedReceiptProof(t *testing.T) {
 	env := newDeviceOrgTestEnv(t)
 	orgA := env.createOrg("Receipt Cli A", 0)

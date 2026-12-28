@@ -400,11 +400,13 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   mismatched or old-HBBS proof fails closed (`ID_TAKEN`, or CLI
   `device: registration not found` with a rejected `registration_not_found`
   audit and NULL `object_guid`). Owned/group-attributed peers and existing
-  assignments/access remain valid; old consumed rows without a receipt grant no
-  claim right (a new deployment/receipt or an administrator is needed), and
-  legacy organization-zero tokens cannot claim or assign unowned peers by
-  deployment. The receipt lives while its registration GUID lives (surviving
-  rename, key change, deployment row replacement/deletion) and disappears on
+  assignments/access remain valid; legacy organization-zero tokens retain CLI
+  access without a receipt only to explicitly organization-zero owned or
+  device-group-attributed peers but cannot claim or assign unowned peers by
+  deployment or CLI; old consumed rows without a receipt grant no claim right
+  (a new deployment/receipt or an administrator is needed). The receipt lives
+  while its registration GUID lives (surviving rename, key change, deployment
+  row replacement/deletion) and disappears on
   registration deletion or field loss (downgrade/corruption). Organization
   claim/assignment by deployment requires HBBS and API updated together: old
   HBBS handles legacy `deploy-policy` byte-compatibly but issues no receipt;

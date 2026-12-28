@@ -580,31 +580,35 @@ func resolveDeviceCliTargetUser(tx *gorm.DB, username string, tokenOrg uint, org
 // the locked row: a verified non-global owner's organization, zero for a
 // verified global-staff owner, otherwise the device group's organization. A
 // missing verified owner row is treated as unowned (0) rather than falling back
-// to the group.
-func deviceCliPeerOrgAttribution(db *gorm.DB, peer *model.Peer) (uint, uint, uint, error) {
+// to the group. explicitZero reports whether an existing verified zero or
+// global-staff owner row, or an existing zero device group, confirms
+// organization-zero attribution; missing references do not.
+func deviceCliPeerOrgAttribution(db *gorm.DB, peer *model.Peer) (uint, uint, uint, bool, error) {
 	if peer == nil {
-		return 0, 0, 0, nil
+		return 0, 0, 0, false, nil
 	}
-	groupOrg, err := deviceGroupOrganizationID(db, peer.GroupId)
+	groupOrg, groupExists, err := deviceGroupOrganization(db, peer.GroupId)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, false, err
 	}
+	explicitZero := groupExists && groupOrg == 0
 	if peer.UserId > 0 && peer.AssignmentState == model.PeerAssignmentStateVerified {
 		var owner model.User
 		err := scopeSubqueryDB(db).Select("id", "role", "organization_id", "org_role").
 			First(&owner, peer.UserId).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return 0, 0, groupOrg, nil
+			return 0, 0, groupOrg, explicitZero, nil
 		}
 		if err != nil {
-			return 0, 0, 0, err
+			return 0, 0, 0, false, err
 		}
 		if isGlobalStaffRole(effectiveUserRole(&owner)) {
-			return 0, 0, groupOrg, nil
+			return 0, 0, groupOrg, true, nil
 		}
-		return owner.OrganizationId, owner.OrganizationId, groupOrg, nil
+		return owner.OrganizationId, owner.OrganizationId, groupOrg,
+			explicitZero || owner.OrganizationId == 0, nil
 	}
-	return groupOrg, 0, groupOrg, nil
+	return groupOrg, 0, groupOrg, explicitZero, nil
 }
 
 // deviceCliVerifiedOwnerOrg applies assignment-time membership validation to a
@@ -639,11 +643,12 @@ func deviceCliVerifiedOwnerOrg(db *gorm.DB, userID uint) (uint, error) {
 }
 
 // deviceCliPeerAllowed applies the flag-on peer boundary: every nonzero owner
-// or group attribution must match tokenOrg, and a peer with zero derived
-// attribution can be claimed only through a valid deployment receipt binding
-// its matched GUID to tokenOrg.
+// or group attribution must match tokenOrg, an explicitly organization-zero
+// peer is allowed for an organization-zero token without a receipt, and any
+// other zero-derived peer can be claimed only through a valid deployment
+// receipt binding its matched GUID to a nonzero tokenOrg.
 func deviceCliPeerAllowed(db *gorm.DB, lookup PeerClaimLookup, peer *model.Peer, tokenOrg uint) (bool, error) {
-	derived, ownerOrg, groupOrg, err := deviceCliPeerOrgAttribution(db, peer)
+	derived, ownerOrg, groupOrg, explicitZero, err := deviceCliPeerOrgAttribution(db, peer)
 	if err != nil {
 		return false, err
 	}
@@ -658,6 +663,9 @@ func deviceCliPeerAllowed(db *gorm.DB, lookup PeerClaimLookup, peer *model.Peer,
 	}
 	if derived > 0 {
 		return derived == tokenOrg, nil
+	}
+	if tokenOrg == 0 {
+		return explicitZero, nil
 	}
 	if peer == nil || peer.Guid == nil {
 		return false, nil

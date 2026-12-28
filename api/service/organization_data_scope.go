@@ -243,19 +243,27 @@ func groupOrganizationID(db *gorm.DB, groupID uint) (uint, error) {
 	return group.OrganizationId, nil
 }
 
-func deviceGroupOrganizationID(db *gorm.DB, deviceGroupID uint) (uint, error) {
+// deviceGroupOrganization returns the device group's organization and whether
+// the row exists, so callers can distinguish organization zero from a missing
+// group.
+func deviceGroupOrganization(db *gorm.DB, deviceGroupID uint) (uint, bool, error) {
 	if db == nil || deviceGroupID == 0 {
-		return 0, nil
+		return 0, false, nil
 	}
 	var group model.DeviceGroup
 	err := scopeSubqueryDB(db).Select("id", "organization_id").First(&group, deviceGroupID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return group.OrganizationId, nil
+	return group.OrganizationId, true, nil
+}
+
+func deviceGroupOrganizationID(db *gorm.DB, deviceGroupID uint) (uint, error) {
+	orgID, _, err := deviceGroupOrganization(db, deviceGroupID)
+	return orgID, err
 }
 
 // orgMembershipOrgID returns the validated organization of a non-global

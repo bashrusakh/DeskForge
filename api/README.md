@@ -496,9 +496,15 @@ batches are likewise rejected whole.
   missing or invalid deployment-receipt proof) answers as a
   missing projection (`device: registration not found`) with no peer write and
   a rejected audit entry carrying a NULL `object_guid` and
-  `cause=registration_not_found`. CLI user and group targets must belong to the
-  token organization (or organization 0 for legacy tokens); username lookup
-  follows database equality/collation on the locked account (case-insensitive
+  `cause=registration_not_found`. Legacy organization-zero tokens retain CLI
+  access without a receipt only to peers with explicit organization-zero
+  attribution: an existing verified organization-zero non-global or global-staff
+  owner row, or an existing organization-zero device group; truly unowned peers,
+  missing or dangling references that do not establish explicit attribution,
+  foreign-organization attribution and mixed or inconsistent attribution remain
+  denied. CLI user and group targets must belong to the token organization (or
+  organization 0 for legacy tokens); username lookup follows database
+  equality/collation on the locked account (case-insensitive
   on MySQL, exact on SQLite and PostgreSQL); a preserved verified owner must
   hold a valid enabled membership and agree with a nonzero group organization.
   A CLI change that actually adds `managed_devices` or `assignments` (a
@@ -1349,7 +1355,10 @@ or an unavailable/unknown answer from an older HBBS, fails closed as an ordinary
 denial: Deploy answers `ID_TAKEN`; the CLI answers
 `device: registration not found` with a rejected `registration_not_found`
 audit carrying a NULL `object_guid`. Owned and group-attributed peers, and
-already assigned devices and access, are preserved without a receipt. No
+already assigned devices and access, are preserved without a receipt; legacy
+organization-zero tokens keep CLI access only to explicitly organization-zero
+owned or device-group-attributed peers, while truly unowned peers remain
+receipt-gated for nonzero tokens and denied to organization-zero tokens. No
 organization claim or assignment path falls back to consumed deployment rows.
 
 Receipts are issued only by a `deploy-consume` allow carrying a grant after a
@@ -1368,9 +1377,10 @@ without a receipt grant no organization right to claim or assign a peer by
 textual peer id. Already assigned devices and access are preserved; a new
 deployment-based assignment needs a new deployment request (new consume and
 receipt) or an administrator. Legacy organization-zero device tokens cannot
-claim or assign unowned peers by deployment in flag-on organization mode (their
-existing server-scoped Deploy answer for an unowned registration grants no
-receipt or ownership, and their already owned/assigned access is preserved).
+claim or assign unowned peers by deployment or CLI in flag-on organization
+mode (their existing server-scoped Deploy answer for an unowned registration
+grants no receipt or ownership, and their already owned/assigned access and
+explicitly organization-zero CLI peer access are preserved without a receipt).
 Organization claim and deployment-based assignment require both HBBS and API
 updated: an old HBBS with the new API still consumes legacy `deploy-policy`
 byte-compatibly but issues no receipt, so verification denies (`ID_TAKEN` /
