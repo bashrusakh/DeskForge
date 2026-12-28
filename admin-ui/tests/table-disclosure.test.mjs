@@ -99,7 +99,7 @@ test('DataTable uses CellText for plain columns without replacing built-ins, slo
   assert.match(table, /getColumnFormatter\(column\)/)
   assert.match(table, /formatDateTime\(cellValue, \{/)
   assert.match(table, /:row-key="rowKey \|\| undefined"/)
-  assert.match(table, /getColumnProps\(column, \{ fixedActions \}\)/)
+  assert.match(table, /getColumnProps\(column, \{ fixedActions: fixedActions\.value \}\)/)
   assert.equal('showOverflowTooltip' in getColumnProps({ prop: 'email', showOverflowTooltip: true }), false)
   assert.equal('showOverflowTooltip' in getColumnProps({ slot: 'fileInfo', wrap: true, showOverflowTooltip: false }), false)
 })

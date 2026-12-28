@@ -1247,6 +1247,27 @@
   "TableNoRecords": {
     "One": "没有记录"
   },
+  "ResizeTableColumn": {
+    "One": "调整“{column}”列宽"
+  },
+  "ResizeTableColumnHelp": {
+    "One": "拖动以调整列宽，或点击以打开宽度控件。使用向左和向右箭头键；按 Home 恢复默认宽度。"
+  },
+  "NarrowTableColumn": {
+    "One": "缩窄“{column}”列"
+  },
+  "WidenTableColumn": {
+    "One": "加宽“{column}”列"
+  },
+  "ResetTableColumnWidth": {
+    "One": "重置宽度"
+  },
+  "TableColumnWidthLoadFailed": {
+    "One": "无法加载已保存的列宽。"
+  },
+  "TableColumnWidthNotSaved": {
+    "One": "列宽仅在本次访问中更改，无法保存。"
+  },
   "RowConnect": {
     "One": "连接"
   },

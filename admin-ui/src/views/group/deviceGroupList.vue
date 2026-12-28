@@ -23,6 +23,7 @@
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="groups.devices"
           v-show="!listRes.error"
           @sort-change="changeSort"
           :default-sort="{ prop: 'name', order: 'ascending' }"

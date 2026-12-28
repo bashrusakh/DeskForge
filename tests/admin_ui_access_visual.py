@@ -174,6 +174,19 @@ def check_access(page, translate, revision, label, output, report):
     expect(unverified).to_contain_text(ACCESS_REPORT["unverified"]["list"][0]["after"])
 
     if revision == "head":
+        expected_resize_columns = (
+            (rules.locator(".data-table"), "access.user-group-rules",
+             {"slot:from", "slot:to", "prop:created_at"}),
+            (grants.locator(".data-table"), "access.device-group-grants",
+             {"slot:deviceGroup", "slot:granteeType", "slot:grantee", "prop:created_at"}),
+            (unverified.locator(".data-table"), "access.unverified-report",
+             {"prop:id", "prop:user_id", "slot:before", "slot:after", "slot:guid"}),
+        )
+        for table, table_id, expected_columns in expected_resize_columns:
+            resizers = table.locator(f'.data-table__resize[data-resize-table="{table_id}"]')
+            actual_columns = {button.get_attribute("data-column-resize") for button in resizers.all()}
+            require(actual_columns == expected_columns,
+                    f"{label}: {table_id} resizable data columns {actual_columns} != {expected_columns}")
         wrapped = unverified.locator(".el-table__body td.data-table__cell--wrap")
         expect(wrapped).to_have_count(2)
         for cell in wrapped.all():

@@ -97,6 +97,7 @@
           :data="listRes.list"
           :loading="listRes.loading"
           border
+          table-id="devices.all"
           selectable
           @selection-change="handleSelectionChange"
           row-key="row_id"
@@ -354,6 +355,7 @@
       <template v-if="importResult.failures.length">
         <p class="dialog-hint">{{ T('PeerImportErrorsHelp') }}</p>
         <data-table
+            table-id="devices.import-errors"
             density="compact"
             border
             :data="importResult.failures"
@@ -1178,7 +1180,7 @@
     return [statusCol, ...dynamicCols, { label: T('Actions'), type: 'actions', slot: 'rowActions' }].map(deviceColumnWidth)
   })
   const importFailureColumns = computed(() => [
-    { prop: 'index', label: T('Index'), width: 80, preserveWidth: true },
+    { type: 'index', index: (index: number) => importResult.failures[index]?.index ?? index, label: T('Index'), width: 80 },
     { prop: 'id', label: T('Id'), minWidth: 140 },
     { prop: 'result', label: T('Result'), width: 110, preserveWidth: true },
     { prop: 'reason', label: T('Reason'), minWidth: 160 },

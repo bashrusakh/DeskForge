@@ -55,6 +55,7 @@
         <div class="metrics-block">
           <div class="metrics-subtitle">{{ T('MetricsRateLimitDenials') }}</div>
           <data-table
+              table-id="server.metrics.rate-limit-denials"
               v-if="api.rate_limit_denials.length"
               :data="api.rate_limit_denials"
               :columns="denialColumns"

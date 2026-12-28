@@ -153,7 +153,7 @@ test('profile sign-in table uses compact CellText status and RowActions with pro
 test('usage duration stays text and server control keeps RowActions plus compact capability tags', () => {
   const usage = src('views/rustdesk/usage.vue')
   matches(usage, [
-    /<data-table[\s\S]*?:columns="columns"/,
+    /<data-table[\s\S]*?:columns="tableColumns"/,
     /const columns = computed\(\(\) => usageColumns\(T\)\.map/,
     /const tableMinWidth = computed\(\(\) => columns\.value\.reduce/,
     /:empty-title="T\('TableNoRecords'\)"/,
@@ -163,7 +163,7 @@ test('usage duration stays text and server control keeps RowActions plus compact
   assert.doesNotMatch(usage, /size="small"|\stitle=/)
 
   const columns = usageColumns(key => key)
-  assert.deepEqual(columns[1], { prop: '1', label: 'CommandUsageTime', type: 'text' })
+  assert.deepEqual(columns[1], { prop: '1', slot: 'usageTime', label: 'CommandUsageTime', type: 'text' })
   assert.equal(resolveColumnType(columns[1]), 'text')
   const props = getColumnProps(columns[1])
   assert.equal(props.align, 'left')

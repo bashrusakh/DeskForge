@@ -62,12 +62,16 @@ test('import failures use the compact DataTable only when failures exist', () =>
   assert.doesNotMatch(dialog, /<el-table/)
   const columnsStart = admin.indexOf('const importFailureColumns')
   const columns = admin.slice(columnsStart, admin.indexOf('watch(', columnsStart))
-  for (const prop of ['index', 'id', 'result', 'reason']) {
+  assert.match(columns, /type: 'index', index: \(index: number\) => importResult\.failures\[index\]\?\.index \?\? index, label: T\('Index'\)/)
+  assert.doesNotMatch(columns, /prop: 'index'/)
+  for (const prop of ['id', 'result', 'reason']) {
     assert.match(columns, new RegExp(`prop: '${prop}'`), prop)
   }
-  assert.match(columns, /\{ prop: 'index', label: T\('Index'\), width: 80, preserveWidth: true \}/)
   assert.match(columns, /\{ prop: 'result', label: T\('Result'\), width: 110, preserveWidth: true \}/)
-  assert.equal(getColumnProps({ prop: 'index', width: 80, preserveWidth: true }).width, 80)
+  const ordinal = getColumnProps({ type: 'index', index: index => index, label: 'Index', width: 80 })
+  assert.equal(ordinal.type, 'index')
+  assert.equal(ordinal.width, 80)
+  assert.equal(ordinal.index(3), 3)
 })
 
 test('HBBS status uses one accessible disclosure and the registration stack stays single-popper', () => {

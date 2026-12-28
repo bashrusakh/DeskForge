@@ -114,7 +114,7 @@ test('narrow mobile tables opt out of fixed actions through the shared table pol
   const table = src('components/ui/DataTable.vue')
   assert.match(table, /useAppStore/)
   assert.match(table, /fixedActions\s*=\s*computed\(\(\)\s*=>\s*!appStore\.setting\.isMobile\)/)
-  assert.match(table, /getColumnProps\(column, \{ fixedActions \}\)/)
+  assert.match(table, /getColumnProps\(column, \{ fixedActions: fixedActions\.value \}\)/)
   for (const path of [
     'views/peer/index.vue', 'views/user/index.vue', 'views/address_book/index.vue',
     'views/my/address_book/index.vue', 'views/my/peer/index.vue',

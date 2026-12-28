@@ -1,5 +1,6 @@
 export interface RowAction {
   id?: string
+  context?: string
   visible?: boolean
   danger?: boolean
   disabled?: boolean

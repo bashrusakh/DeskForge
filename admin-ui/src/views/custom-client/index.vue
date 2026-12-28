@@ -727,6 +727,7 @@
 
     <page-section class="build-history" :title="T('BuildHistory')" :subtitle="buildHistoryError || loading ? '—' : T('RecordCount', { count: total })">
       <data-table
+          table-id="custom-client.build-history"
           :data="loading ? [] : builds"
           :loading="loading"
           :error="buildHistoryError"

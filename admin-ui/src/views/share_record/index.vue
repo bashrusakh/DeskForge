@@ -22,6 +22,7 @@
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="share-records.admin"
           v-show="!listRes.error"
           @sort-change="changeSort"
           :default-sort="{ prop: 'created_at', order: 'descending' }"

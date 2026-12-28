@@ -22,6 +22,7 @@
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="audit.files"
           v-show="!listRes.error"
           @sort-change="changeSort"
           :default-sort="{ prop: 'created_at', order: 'descending' }"
@@ -102,15 +103,19 @@
         :hide-footer="true"
     >
       <data-table
+          table-id="audit.file-details"
           :data="showFiles"
           maxHeight="800"
           row-key="0"
           :columns="[
             { type: 'index', label: T('IndexNum'), width: 120 },
-            { prop: '0', label: T('FileName'), type: 'text' },
-            { prop: '1', label: T('Size'), type: 'size', slot: 'size' }
+            { label: T('FileName'), type: 'text', slot: 'fileName' },
+            { label: T('Size'), type: 'size', slot: 'size' }
           ]"
       >
+        <template #fileName="{ row: _row }">
+          <cell-text :text="_row[0]" />
+        </template>
         <template #size="{ row: _row }">
           {{ sizeFormat(_row[1]) }}
         </template>

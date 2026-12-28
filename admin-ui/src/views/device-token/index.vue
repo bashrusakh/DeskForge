@@ -10,6 +10,7 @@
     <page-section :subtitle="listRes.error ? T('RecordCountUnknown') : T('RecordCount', { count: listRes.total })">
       <p class="device-token-order-note">{{ T('DeviceTokenNewestFirst') }}</p>
       <data-table
+          table-id="device-tokens.admin"
           :data="listRes.list"
           :loading="listRes.loading"
           :error="listRes.error"

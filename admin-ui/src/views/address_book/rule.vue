@@ -13,6 +13,7 @@
         </template>
       </actions-toolbar>
       <data-table
+          :table-id="props.is_my ? 'address-book.rules.personal' : 'address-book.rules.admin'"
           :data="listRes.list"
           :loading="listRes.loading"
           :error="listRes.error"

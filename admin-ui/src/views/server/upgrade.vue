@@ -175,6 +175,7 @@
 
       <page-section :title="T('UpgradeEnvironmentTitle')" :subtitle="T('UpgradeEnvironmentHelp')">
         <data-table
+            table-id="server.upgrade.environment"
             :data="report.environment"
             row-key="name"
             density="compact"

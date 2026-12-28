@@ -46,6 +46,7 @@
             <el-button type="primary" @click="toAdd">{{ T('CommandCreate') }}</el-button>
           </template>
           <data-table
+              table-id="server.commands.catalog"
               :data="listRes.list"
               :loading="listRes.loading"
               :error="listRes.error"
