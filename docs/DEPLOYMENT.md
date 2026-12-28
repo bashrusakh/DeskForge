@@ -305,13 +305,20 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   personal `/my/*`, address-book, ACL, device-token, share-capability,
   login-log and audit surfaces apply the persisted-principal organization
   scope; global staff keep the global legacy view. Organization scope requires
-  an enabled organization; foreign and missing objects share the not-found
-  result, mixed-organization batches are rejected whole, and organization-zero
-  non-global self-service accounts are denied on scoped surfaces. The documented
+  an enabled organization; foreign and missing objects share each operation's
+  response (the admin not-found/invalid denial, or the shared `Operation failed`
+  on personal peer session revocation), flag-on personal batches containing any
+  foreign or missing id are rejected whole before mutation, mixed-organization
+  service batches are rejected whole, and organization-zero non-global
+  self-service accounts are denied on scoped surfaces. The documented
   scope-resolution failure responses apply to the scope middleware; after it
-  passes, handlers and services reuse the stored request principal, while
-  endpoint-specific database failures retain their handler response behavior.
-  There is no universal bounded-5xx mapping for request-path database failures.
+  passes, handlers and services reuse the stored request principal. With the
+  flag on, the personal mutation handlers listed in the
+  [data-plane contract](../api/README.md#data-plane-isolation-and-attribution)
+  return bounded `503` `AuthDatabaseUnavailable` admin envelopes for
+  request-path database failures without raw driver or SQL text; other list and
+  legacy handlers retain their handler-specific responses, and there is no
+  universal bounded-5xx mapping for request-path database failures.
   The authoritative scope, attribution, availability, collection/ACL, login-log,
   client-audit and share-capability contract is
   [data-plane isolation and attribution](../api/README.md#data-plane-isolation-and-attribution).
@@ -322,22 +329,35 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   [native address books](../api/README.md#native-address-books).
   Personal My Devices session revoke routes
   (`/api/admin/my/peer/delete` and `/batchDelete`) address only caller-owned
-  peer rows regardless of the flag; foreign and missing rows share the
-  not-found result, mixed batches roll back as a whole, and audit entries carry
-  no foreign peer GUID.
+  peer rows regardless of the flag; foreign and missing rows share the bounded
+  `101` `Operation failed` response (not a distinct not-found response), mixed
+  batches roll back as a whole, and audit entries carry no foreign peer GUID.
 - **Device tokens and deployments after upgrade:** existing device API tokens
   and deployments stay `organization_id = 0` after upgrade and are legacy
   server-scoped credentials, not wildcards: they cannot operate on an
-  organization-owned peer, user or group. Device API tokens created with the
-  flag on bind to the persisted operator's enabled organization; global staff
-  and the legacy `/api/admin/device_token/create` route create organization-zero
-  server tokens. Token creation validates and locks the organization (and, for
-  `Create`, the persisted non-global operator's active membership/status)
-  inside the write transaction: a missing or disabled target rejects before any
-  token row or creation audit, and concurrent disable serializes (a committed
-  token is revoked by disable; a disable-first create rejects); flag-off,
-  global-scope and nil-operator behavior is unchanged. Organization-bound
-  deployments carry the token organization. Deployments keep one row per peer
+  organization-owned peer, user or group. With the flag on, every device token
+  creation path validates and locks the persisted enabled operator inside the
+  write transaction and uses that locked row for `CreatedByUserId` and audit
+  attribution; caller-supplied role, status, username, organization and
+  organization-role fields are never trusted. Global-scope creation
+  (`CreateForScope(Global)` and legacy `Create` for global staff) requires an
+  enabled global administrator or operator and creates an organization-zero
+  token; legacy `Create` for a non-global organization administrator creates a
+  token bound to its enabled organization. Organization-scoped `CreateForScope`
+  requires an enabled target organization and either an enabled global
+  administrator or that organization's enabled self-service `org_admin`;
+  auditors, organization members, global operators on organization scope,
+  foreign-organization, disabled, missing, demoted, deleted and invalid-role
+  accounts reject before any token row or creation audit. Organization-bound
+  creation locks the organization row before the operator account row and
+  revalidates both; global creation locks only the operator row. These locks
+  serialize with organization disable (which locks the organization row before
+  its device-token and member rows) and with account disable, demotion and
+  deletion on the target account row; a create that commits first is revoked by
+  disable, while a disable or account mutation that commits first makes the
+  create reject. Flag-off behavior, including legacy nil/unpersisted operator
+  attribution, is unchanged. Organization-bound deployments carry the token
+  organization. Deployments keep one row per peer
   id: consumed or expired rows are unusable and retained until the next
   deployment of that id replaces the row with a fresh tuple and 24-hour TTL
   (expired rows are also removed by the retention maintenance pass); token
@@ -369,7 +389,8 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   case-insensitive; SQLite/PostgreSQL exact). To enable a second organization, a
   global administrator creates it, provisions its members, and issues
   organization-bound device tokens through the service-level `CreateForScope`
-  path; no HTTP route exposes `CreateForScope` yet. Full token creation,
+  path using an enabled global administrator or that organization's enabled
+  `org_admin`; no HTTP route exposes `CreateForScope` yet. Full token creation,
   deployment, loopback consume, CLI and serialization behavior is in
   [device credentials and assignments](../api/README.md#data-plane-isolation-and-attribution),
   [Device deployment](../api/README.md#device-deployment) and

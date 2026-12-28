@@ -29,6 +29,19 @@ func newDeviceOrgTestEnv(t *testing.T) *orgUsersServiceEnv {
 	return env
 }
 
+func deviceTokenTestIssuer(t *testing.T, env *orgUsersServiceEnv) *model.User {
+	t.Helper()
+	var issuer model.User
+	err := env.db.Where("username = ?", "device-token-test-issuer").First(&issuer).Error
+	if err == nil {
+		return &issuer
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("load device token test issuer: %v", err)
+	}
+	return env.createUser("device-token-test-issuer", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+}
+
 func orgAccessToken(t *testing.T, env *orgUsersServiceEnv, orgID uint, name string) (*model.DeviceApiToken, string) {
 	t.Helper()
 	scope := GlobalScope()
@@ -36,7 +49,7 @@ func orgAccessToken(t *testing.T, env *orgUsersServiceEnv, orgID uint, name stri
 		scope = env.scope(orgID)
 	}
 	token, secret, err := AllService.DeviceTokenService.CreateForScope(
-		scope, name, []string{model.DeviceTokenScopeDevicesWrite}, 0, nil,
+		scope, name, []string{model.DeviceTokenScopeDevicesWrite}, 0, deviceTokenTestIssuer(t, env),
 	)
 	if err != nil {
 		t.Fatalf("create scope token %q: %v", name, err)
@@ -135,15 +148,22 @@ func TestDeviceTokenOrgBindingScopeAndDisableCleanup(t *testing.T) {
 	if legacyGlobal.OrganizationId != 0 {
 		t.Fatalf("global legacy token org = %d, want 0", legacyGlobal.OrganizationId)
 	}
-	legacyNil, _, _ := AllService.DeviceTokenService.Create("legacy-nil", []string{model.DeviceTokenScopeDevicesRead}, 0, nil)
-	if legacyNil.OrganizationId != 0 {
-		t.Fatalf("nil operator token org = %d, want 0", legacyNil.OrganizationId)
+	if legacy, _, err := AllService.DeviceTokenService.Create(
+		"legacy-nil", []string{model.DeviceTokenScopeDevicesRead}, 0, nil,
+	); !errors.Is(err, ErrOrgContextDenied) || legacy != nil {
+		t.Fatalf("flag-on nil operator create = %+v err=%v, want ErrOrgContextDenied", legacy, err)
 	}
 	env.cfg.App.OrganizationsEnabled = false
 	legacyOff, _, _ := AllService.DeviceTokenService.Create("legacy-off", []string{model.DeviceTokenScopeDevicesRead}, 0, opA)
+	legacyOffNil, _, err := AllService.DeviceTokenService.Create(
+		"legacy-off-nil", []string{model.DeviceTokenScopeDevicesRead}, 0, nil,
+	)
+	if err != nil {
+		t.Fatalf("flag-off nil operator create: %v", err)
+	}
 	env.cfg.App.OrganizationsEnabled = true
-	if legacyOff.OrganizationId != 0 {
-		t.Fatalf("flag-off token org = %d, want 0", legacyOff.OrganizationId)
+	if legacyOff.OrganizationId != 0 || legacyOffNil.OrganizationId != 0 {
+		t.Fatalf("flag-off token orgs = %d/%d, want 0", legacyOff.OrganizationId, legacyOffNil.OrganizationId)
 	}
 
 	listA, err := AllService.DeviceTokenService.ListInScope(env.scope(orgA.Id), 0, 0)

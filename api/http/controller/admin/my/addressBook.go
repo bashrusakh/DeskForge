@@ -194,21 +194,31 @@ func (ct *AddressBook) Update(c *gin.Context) {
 		return
 	}
 
-	ex, lookupErr := service.AllService.AddressBookService.InfoByRowIdChecked(f.RowId)
-	if lookupErr != nil {
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+	var ex *model.AddressBook
+	var lookupErr error
+	if service.OrganizationsFeatureEnabled() {
+		ex, lookupErr = service.AllService.AddressBookService.InfoByRowIdAndOwnerChecked(u.Id, f.RowId)
+		if lookupErr != nil {
+			respondMyDatabaseUnavailable(c)
 			return
 		}
-		ex = nil
-	}
-	if ex == nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-		return
-	}
-	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-		return
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+	} else {
+		ex, lookupErr = service.AllService.AddressBookService.InfoByRowIdChecked(f.RowId)
+		if lookupErr != nil {
+			ex = nil
+		}
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if ex.UserId != u.Id {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
 	}
 	t := f.ToAddressBook()
 	if t.CollectionId > 0 {
@@ -260,22 +270,32 @@ func (ct *AddressBook) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	ex, lookupErr := service.AllService.AddressBookService.InfoByRowIdChecked(f.RowId)
-	if lookupErr != nil {
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+	u := service.AllService.UserService.CurUser(c)
+	var ex *model.AddressBook
+	var lookupErr error
+	if service.OrganizationsFeatureEnabled() {
+		ex, lookupErr = service.AllService.AddressBookService.InfoByRowIdAndOwnerChecked(u.Id, f.RowId)
+		if lookupErr != nil {
+			respondMyDatabaseUnavailable(c)
 			return
 		}
-		ex = nil
-	}
-	if ex == nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-		return
-	}
-	u := service.AllService.UserService.CurUser(c)
-	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-		return
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+	} else {
+		ex, lookupErr = service.AllService.AddressBookService.InfoByRowIdChecked(f.RowId)
+		if lookupErr != nil {
+			ex = nil
+		}
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if ex.UserId != u.Id {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
 	}
 	err := service.AllService.AddressBookService.Delete(ex)
 	if err == nil {
@@ -310,21 +330,31 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 
 	if f.CollectionId != 0 {
-		collection, lookupErr := service.AllService.AddressBookService.CollectionInfoByIdChecked(f.CollectionId)
-		if lookupErr != nil {
-			if service.OrganizationsFeatureEnabled() {
-				response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+		var collection *model.AddressBookCollection
+		var lookupErr error
+		if service.OrganizationsFeatureEnabled() {
+			collection, lookupErr = service.AllService.AddressBookService.CollectionInfoByIdAndOwnerChecked(u.Id, f.CollectionId)
+			if lookupErr != nil {
+				respondMyDatabaseUnavailable(c)
 				return
 			}
-			collection = nil
-		}
-		if collection == nil {
-			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-			return
-		}
-		if collection.UserId != u.Id {
-			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-			return
+			if collection == nil {
+				response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+				return
+			}
+		} else {
+			collection, lookupErr = service.AllService.AddressBookService.CollectionInfoByIdChecked(f.CollectionId)
+			if lookupErr != nil {
+				collection = nil
+			}
+			if collection == nil {
+				response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+				return
+			}
+			if collection.UserId != u.Id {
+				response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+				return
+			}
 		}
 	}
 	if len(f.PeerIds) == 0 {
@@ -418,15 +448,19 @@ func (ct *AddressBook) BatchUpdateTags(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
+	if service.OrganizationsFeatureEnabled() {
+		if err := service.AllService.AddressBookService.BatchUpdateTagsOwned(u.Id, f.RowIds, f.Tags); err != nil {
+			respondMyOwnedMutationError(c, err)
+			return
+		}
+		response.Success(c, nil)
+		return
+	}
 	abs, err := service.AllService.AddressBookService.ListChecked(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
 		tx.Where("row_id in ?", f.RowIds)
 		tx.Where("user_id = ?", u.Id)
 	})
 	if err != nil {
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
-			return
-		}
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
@@ -436,10 +470,6 @@ func (ct *AddressBook) BatchUpdateTags(c *gin.Context) {
 	}
 	err = service.AllService.AddressBookService.BatchUpdateTags(abs.AddressBooks, f.Tags)
 	if err != nil {
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
-			return
-		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}

@@ -41,16 +41,18 @@ func installStage4AvailabilityLocalizer(t *testing.T) {
 }
 
 type stage4AvailabilityFixture struct {
-	orgA, orgB             *model.Organization
-	owner, reader, reader2 *model.User
-	foreign, admin         *model.User
-	ownerColl, foreignColl *model.AddressBookCollection
-	existingRule           *model.AddressBookCollectionRule
-	secondRule             *model.AddressBookCollectionRule
-	foreignOwnedRule       *model.AddressBookCollectionRule
-	tag, foreignTag        *model.Tag
-	book, foreignBook      *model.AddressBook
-	ownerToken, adminToken string
+	orgA, orgB                *model.Organization
+	owner, reader, reader2    *model.User
+	foreign, admin            *model.User
+	ownerColl, foreignColl    *model.AddressBookCollection
+	existingRule              *model.AddressBookCollectionRule
+	secondRule                *model.AddressBookCollectionRule
+	foreignOwnedRule          *model.AddressBookCollectionRule
+	tag, foreignTag           *model.Tag
+	book, foreignBook         *model.AddressBook
+	share, foreignShare       *model.ShareRecord
+	loginLog, foreignLoginLog *model.LoginLog
+	ownerToken, adminToken    string
 }
 
 func seedStage4AvailabilityFixture(t *testing.T, h *orgHarness) *stage4AvailabilityFixture {
@@ -91,6 +93,20 @@ func seedStage4AvailabilityFixture(t *testing.T, h *orgHarness) *stage4Availabil
 		foreignBook: &model.AddressBook{
 			Id: "availability-foreign-peer", UserId: reader.Id,
 		},
+		share: &model.ShareRecord{
+			UserId: owner.Id, PeerId: "availability-share-peer",
+			ShareToken: "availability-share-token", Password: "secret", Expire: 60,
+		},
+		foreignShare: &model.ShareRecord{
+			UserId: reader.Id, PeerId: "availability-foreign-share-peer",
+			ShareToken: "availability-foreign-share-token", Password: "secret", Expire: 60,
+		},
+		loginLog: &model.LoginLog{
+			UserId: owner.Id, Client: model.LoginLogClientWeb, Ip: "192.0.2.1",
+		},
+		foreignLoginLog: &model.LoginLog{
+			UserId: reader.Id, Client: model.LoginLogClientWeb, Ip: "192.0.2.2",
+		},
 		ownerToken: ownerToken, adminToken: adminToken,
 	}
 	for _, collection := range []*model.AddressBookCollection{f.ownerColl, f.foreignColl} {
@@ -107,6 +123,7 @@ func seedStage4AvailabilityFixture(t *testing.T, h *orgHarness) *stage4Availabil
 	f.foreignBook.CollectionId = f.ownerColl.Id
 	for _, row := range []any{
 		f.existingRule, f.secondRule, f.foreignOwnedRule, f.tag, f.foreignTag, f.book, f.foreignBook,
+		f.share, f.foreignShare, f.loginLog, f.foreignLoginLog,
 	} {
 		if err := h.db.Create(row).Error; err != nil {
 			t.Fatalf("seed availability fixture %T: %v", row, err)
@@ -117,6 +134,18 @@ func seedStage4AvailabilityFixture(t *testing.T, h *orgHarness) *stage4Availabil
 
 type stage4AvailabilityDenial struct {
 	name, token, path, body, want string
+}
+
+var stage4AvailabilityFlagOffDenials = map[string]string{
+	"my rule update foreign owner":                            "No access",
+	"my rule delete foreign owner":                            "No access",
+	"my tag update foreign tag":                               "No access",
+	"my tag delete foreign tag":                               "No access",
+	"my address book update foreign row":                      "No access",
+	"my address book delete foreign row":                      "No access",
+	"my address book batchCreateFromPeers foreign collection": "No access",
+	"my collection update foreign":                            "No access",
+	"my collection delete foreign":                            "No access",
 }
 
 func (f *stage4AvailabilityFixture) denialCases() []stage4AvailabilityDenial {
@@ -152,10 +181,12 @@ func (f *stage4AvailabilityFixture) denialCases() []stage4AvailabilityDenial {
 			ruleBody(f.secondRule.Id, f.owner.Id, f.foreignColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader2.Id), "Params error"},
 		{"my rule update missing", f.ownerToken, "/api/admin/my/address_book_collection_rule/update",
 			ruleBody(999999, f.owner.Id, f.ownerColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader2.Id), "Item not found"},
+		{"my rule update foreign owner", f.ownerToken, "/api/admin/my/address_book_collection_rule/update",
+			ruleBody(f.foreignOwnedRule.Id, f.owner.Id, f.ownerColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader2.Id), "Item not found"},
 		{"my rule delete missing", f.ownerToken, "/api/admin/my/address_book_collection_rule/delete",
 			`{"id":999999}`, "Item not found"},
 		{"my rule delete foreign owner", f.ownerToken, "/api/admin/my/address_book_collection_rule/delete",
-			fmt.Sprintf(`{"id":%d}`, f.foreignOwnedRule.Id), "No access"},
+			fmt.Sprintf(`{"id":%d}`, f.foreignOwnedRule.Id), "Item not found"},
 		{"admin rule create foreign collection", f.adminToken, "/api/admin/address_book_collection_rule/create",
 			ruleBody(0, f.owner.Id, f.foreignColl.Id, model.ShareAddressBookRuleTypePersonal, f.reader.Id), "Params error"},
 		{"admin rule create missing target", f.adminToken, "/api/admin/address_book_collection_rule/create",
@@ -177,12 +208,12 @@ func (f *stage4AvailabilityFixture) denialCases() []stage4AvailabilityDenial {
 		{"my tag update missing", f.ownerToken, "/api/admin/my/tag/update",
 			fmt.Sprintf(`{"id":999999,"user_id":%d,"name":"denied-tag","color":1,"collection_id":%d}`, f.owner.Id, f.ownerColl.Id), "Item not found"},
 		{"my tag update foreign tag", f.ownerToken, "/api/admin/my/tag/update",
-			fmt.Sprintf(`{"id":%d,"user_id":%d,"name":"denied-tag","color":1}`, f.foreignTag.Id, f.owner.Id), "No access"},
+			fmt.Sprintf(`{"id":%d,"user_id":%d,"name":"denied-tag","color":1}`, f.foreignTag.Id, f.owner.Id), "Item not found"},
 		{"my tag update foreign collection", f.ownerToken, "/api/admin/my/tag/update",
 			fmt.Sprintf(`{"id":%d,"user_id":%d,"name":"denied-tag","color":1,"collection_id":%d}`, f.tag.Id, f.owner.Id, f.foreignColl.Id), "Params error"},
 		{"my tag delete missing", f.ownerToken, "/api/admin/my/tag/delete", `{"id":999999}`, "Item not found"},
 		{"my tag delete foreign tag", f.ownerToken, "/api/admin/my/tag/delete",
-			fmt.Sprintf(`{"id":%d}`, f.foreignTag.Id), "No access"},
+			fmt.Sprintf(`{"id":%d}`, f.foreignTag.Id), "Item not found"},
 		{"my address book create foreign collection", f.ownerToken, "/api/admin/my/address_book/create",
 			abBody(0, "denied-peer", f.owner.Id, f.foreignColl.Id), "Params error"},
 		{"my address book create duplicate", f.ownerToken, "/api/admin/my/address_book/create",
@@ -190,11 +221,39 @@ func (f *stage4AvailabilityFixture) denialCases() []stage4AvailabilityDenial {
 		{"my address book update missing", f.ownerToken, "/api/admin/my/address_book/update",
 			abBody(999999, f.book.Id, f.owner.Id, f.ownerColl.Id), "Item not found"},
 		{"my address book update foreign row", f.ownerToken, "/api/admin/my/address_book/update",
-			abBody(f.foreignBook.RowId, f.foreignBook.Id, f.owner.Id, 0), "No access"},
+			abBody(f.foreignBook.RowId, f.foreignBook.Id, f.owner.Id, 0), "Item not found"},
 		{"my address book update foreign collection", f.ownerToken, "/api/admin/my/address_book/update",
 			abBody(f.book.RowId, f.book.Id, f.owner.Id, f.foreignColl.Id), "Params error"},
 		{"my address book delete missing", f.ownerToken, "/api/admin/my/address_book/delete",
 			`{"row_id":999999}`, "Item not found"},
+		{"my address book delete foreign row", f.ownerToken, "/api/admin/my/address_book/delete",
+			fmt.Sprintf(`{"row_id":%d}`, f.foreignBook.RowId), "Item not found"},
+		{"my address book batchCreateFromPeers missing collection", f.ownerToken,
+			"/api/admin/my/address_book/batchCreateFromPeers",
+			`{"peer_ids":[1],"collection_id":999999}`, "Item not found"},
+		{"my address book batchCreateFromPeers foreign collection", f.ownerToken,
+			"/api/admin/my/address_book/batchCreateFromPeers",
+			fmt.Sprintf(`{"peer_ids":[1],"collection_id":%d}`, f.foreignColl.Id), "Item not found"},
+		{"my collection update missing", f.ownerToken, "/api/admin/my/address_book_collection/update",
+			`{"id":999999,"name":"renamed"}`, "Item not found"},
+		{"my collection update foreign", f.ownerToken, "/api/admin/my/address_book_collection/update",
+			fmt.Sprintf(`{"id":%d,"name":"renamed"}`, f.foreignColl.Id), "Item not found"},
+		{"my collection delete missing", f.ownerToken, "/api/admin/my/address_book_collection/delete",
+			`{"id":999999}`, "Item not found"},
+		{"my collection delete foreign", f.ownerToken, "/api/admin/my/address_book_collection/delete",
+			fmt.Sprintf(`{"id":%d}`, f.foreignColl.Id), "Item not found"},
+		{"my share record delete missing", f.ownerToken, "/api/admin/my/share_record/delete",
+			`{"id":999999}`, "Item not found"},
+		{"my share record delete foreign", f.ownerToken, "/api/admin/my/share_record/delete",
+			fmt.Sprintf(`{"id":%d}`, f.foreignShare.Id), "Item not found"},
+		{"my share record batchDelete missing", f.ownerToken, "/api/admin/my/share_record/batchDelete",
+			`{"ids":[999999]}`, "Item not found"},
+		{"my share record batchDelete foreign", f.ownerToken, "/api/admin/my/share_record/batchDelete",
+			fmt.Sprintf(`{"ids":[%d]}`, f.foreignShare.Id), "Item not found"},
+		{"my login log delete missing", f.ownerToken, "/api/admin/my/login_log/delete",
+			`{"id":999999}`, "Item not found"},
+		{"my login log delete foreign", f.ownerToken, "/api/admin/my/login_log/delete",
+			fmt.Sprintf(`{"id":%d}`, f.foreignLoginLog.Id), "Item not found"},
 		{"admin address book create foreign collection", f.adminToken, "/api/admin/address_book/create",
 			abBody(0, "denied-peer", f.owner.Id, f.foreignColl.Id), "Params error"},
 		{"admin address book update missing", f.adminToken, "/api/admin/address_book/update",
@@ -220,11 +279,17 @@ func TestStage4RuleTagAddressBookDenialClassifications(t *testing.T) {
 			f := seedStage4AvailabilityFixture(t, h)
 			for _, tc := range f.denialCases() {
 				tc := tc
+				want := tc.want
+				if !enabled {
+					if off, ok := stage4AvailabilityFlagOffDenials[tc.name]; ok {
+						want = off
+					}
+				}
 				t.Run(tc.name, func(t *testing.T) {
 					status, env, raw := h.request(tc.token, http.MethodPost, tc.path, tc.body, nil)
-					if status != http.StatusOK || env.Code != 101 || env.Message != tc.want {
+					if status != http.StatusOK || env.Code != 101 || env.Message != want {
 						t.Fatalf("status=%d code=%d message=%q want 101 %q raw=%s",
-							status, env.Code, env.Message, tc.want, raw)
+							status, env.Code, env.Message, want, raw)
 					}
 				})
 			}
@@ -360,6 +425,287 @@ func TestStage4RuleTagAddressBookDatabaseFailures(t *testing.T) {
 		if after[i] != before[i] {
 			t.Fatalf("failed request %d mutated rows: before=%d after=%d", i, before[i], after[i])
 		}
+	}
+}
+
+type stage4PersonalState struct {
+	Collections []model.AddressBookCollection
+	Rules       []model.AddressBookCollectionRule
+	Books       []model.AddressBook
+	Tags        []model.Tag
+	Shares      []model.ShareRecord
+	Logs        []model.LoginLog
+}
+
+func captureStage4PersonalState(t *testing.T, h *orgHarness) stage4PersonalState {
+	t.Helper()
+	var state stage4PersonalState
+	for table, dest := range map[string]any{
+		"address_book_collections":      &state.Collections,
+		"address_book_collection_rules": &state.Rules,
+		"address_books":                 &state.Books,
+		"tags":                          &state.Tags,
+		"share_records":                 &state.Shares,
+		"login_logs":                    &state.Logs,
+	} {
+		order := "id asc"
+		if table == "address_books" {
+			order = "row_id asc"
+		}
+		if err := h.db.Order(order).Find(dest).Error; err != nil {
+			t.Fatalf("capture %s: %v", table, err)
+		}
+	}
+	return state
+}
+
+func TestStage4PersonalMissingForeignResponseParity(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	h := newOrgStage4Harness(t, true)
+	installStage4AvailabilityLocalizer(t)
+	f := seedStage4AvailabilityFixture(t, h)
+	before := captureStage4PersonalState(t, h)
+	ruleBody := func(id, collID, toID uint) string {
+		return fmt.Sprintf(`{"id":%d,"user_id":%d,"collection_id":%d,"rule":1,"type":1,"to_id":%d}`, id, f.owner.Id, collID, toID)
+	}
+	abBody := func(rowID uint, id string, collID uint) string {
+		return fmt.Sprintf(`{"row_id":%d,"id":%q,"user_id":%d,"collection_id":%d}`, rowID, id, f.owner.Id, collID)
+	}
+	pairs := []struct {
+		name, path, missing, foreign string
+	}{
+		{"tag update", "/api/admin/my/tag/update", fmt.Sprintf(`{"id":999999,"user_id":%d,"name":"parity-tag","color":1}`, f.owner.Id), fmt.Sprintf(`{"id":%d,"user_id":%d,"name":"parity-tag","color":1}`, f.foreignTag.Id, f.owner.Id)},
+		{"tag delete", "/api/admin/my/tag/delete", `{"id":999999}`, fmt.Sprintf(`{"id":%d}`, f.foreignTag.Id)},
+		{"address book update", "/api/admin/my/address_book/update", abBody(999999, f.book.Id, f.ownerColl.Id), abBody(f.foreignBook.RowId, f.foreignBook.Id, f.ownerColl.Id)},
+		{"address book delete", "/api/admin/my/address_book/delete", `{"row_id":999999}`, fmt.Sprintf(`{"row_id":%d}`, f.foreignBook.RowId)},
+		{"address book batchCreateFromPeers collection", "/api/admin/my/address_book/batchCreateFromPeers", `{"peer_ids":[1],"collection_id":999999}`, fmt.Sprintf(`{"peer_ids":[1],"collection_id":%d}`, f.foreignColl.Id)},
+		{"address book batchUpdateTags missing/foreign", "/api/admin/my/address_book/batchUpdateTags", `{"row_ids":[999999],"tags":["parity"]}`, fmt.Sprintf(`{"row_ids":[%d],"tags":["parity"]}`, f.foreignBook.RowId)},
+		{"address book batchUpdateTags mixed", "/api/admin/my/address_book/batchUpdateTags", fmt.Sprintf(`{"row_ids":[%d,999999],"tags":["parity"]}`, f.book.RowId), fmt.Sprintf(`{"row_ids":[%d,%d],"tags":["parity"]}`, f.book.RowId, f.foreignBook.RowId)},
+		{"collection update", "/api/admin/my/address_book_collection/update", `{"id":999999,"name":"renamed"}`, fmt.Sprintf(`{"id":%d,"name":"renamed"}`, f.foreignColl.Id)},
+		{"collection delete", "/api/admin/my/address_book_collection/delete", `{"id":999999}`, fmt.Sprintf(`{"id":%d}`, f.foreignColl.Id)},
+		{"rule create foreign target", "/api/admin/my/address_book_collection_rule/create", ruleBody(0, f.ownerColl.Id, 999999), ruleBody(0, f.ownerColl.Id, f.foreign.Id)},
+		{"rule update", "/api/admin/my/address_book_collection_rule/update", ruleBody(999999, f.ownerColl.Id, f.reader2.Id), ruleBody(f.foreignOwnedRule.Id, f.ownerColl.Id, f.reader2.Id)},
+		{"rule delete", "/api/admin/my/address_book_collection_rule/delete", `{"id":999999}`, fmt.Sprintf(`{"id":%d}`, f.foreignOwnedRule.Id)},
+		{"share record delete", "/api/admin/my/share_record/delete", `{"id":999999}`, fmt.Sprintf(`{"id":%d}`, f.foreignShare.Id)},
+		{"share record batchDelete missing/foreign", "/api/admin/my/share_record/batchDelete", `{"ids":[999999]}`, fmt.Sprintf(`{"ids":[%d]}`, f.foreignShare.Id)},
+		{"share record batchDelete mixed", "/api/admin/my/share_record/batchDelete", fmt.Sprintf(`{"ids":[%d,999999]}`, f.share.Id), fmt.Sprintf(`{"ids":[%d,%d]}`, f.share.Id, f.foreignShare.Id)},
+		{"login log delete", "/api/admin/my/login_log/delete", `{"id":999999}`, fmt.Sprintf(`{"id":%d}`, f.foreignLoginLog.Id)},
+		{"login log batchDelete missing/foreign", "/api/admin/my/login_log/batchDelete", `{"ids":[999999]}`, fmt.Sprintf(`{"ids":[%d]}`, f.foreignLoginLog.Id)},
+		{"login log batchDelete mixed", "/api/admin/my/login_log/batchDelete", fmt.Sprintf(`{"ids":[%d,999999]}`, f.loginLog.Id), fmt.Sprintf(`{"ids":[%d,%d]}`, f.loginLog.Id, f.foreignLoginLog.Id)},
+	}
+	for _, tc := range pairs {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			ms, me, mr := h.request(f.ownerToken, http.MethodPost, tc.path, tc.missing, nil)
+			fs, fe, fr := h.request(f.ownerToken, http.MethodPost, tc.path, tc.foreign, nil)
+			if ms != http.StatusOK || me.Code != 101 || me.Message != "Item not found" ||
+				fs != http.StatusOK || fe.Code != 101 || fe.Message != "Item not found" ||
+				mr != fr {
+				t.Fatalf("missing=%d/%d/%q %s foreign=%d/%d/%q %s, want identical not-found",
+					ms, me.Code, me.Message, mr, fs, fe.Code, fe.Message, fr)
+			}
+		})
+	}
+	if after := captureStage4PersonalState(t, h); !reflect.DeepEqual(before, after) {
+		t.Fatalf("denied personal mutations changed state: before=%+v after=%+v", before, after)
+	}
+}
+
+func TestStage4PersonalBatchLegacyFlagOffBehavior(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	h := newOrgStage4Harness(t, false)
+	installStage4AvailabilityLocalizer(t)
+	f := seedStage4AvailabilityFixture(t, h)
+	var foreignBookBefore model.AddressBook
+	if err := h.db.First(&foreignBookBefore, f.foreignBook.RowId).Error; err != nil {
+		t.Fatal(err)
+	}
+	status, env, raw := h.request(f.ownerToken, http.MethodPost, "/api/admin/my/address_book/batchUpdateTags",
+		fmt.Sprintf(`{"row_ids":[%d,%d],"tags":["legacy-partial"]}`, f.book.RowId, f.foreignBook.RowId), nil)
+	if status != http.StatusOK || env.Code != 0 {
+		t.Fatalf("flag-off mixed tag batch status=%d code=%d raw=%s", status, env.Code, raw)
+	}
+	var ownBook, foreignBook model.AddressBook
+	if err := h.db.First(&ownBook, f.book.RowId).Error; err != nil || string(ownBook.Tags) != `["legacy-partial"]` {
+		t.Fatalf("flag-off mixed tag batch own tags = %s err=%v", ownBook.Tags, err)
+	}
+	if err := h.db.First(&foreignBook, f.foreignBook.RowId).Error; err != nil ||
+		string(foreignBook.Tags) != string(foreignBookBefore.Tags) {
+		t.Fatalf("flag-off mixed tag batch foreign tags = %s err=%v, want unchanged %s",
+			foreignBook.Tags, err, foreignBookBefore.Tags)
+	}
+	status, env, raw = h.request(f.ownerToken, http.MethodPost, "/api/admin/my/login_log/batchDelete",
+		fmt.Sprintf(`{"ids":[%d,%d,999999]}`, f.loginLog.Id, f.foreignLoginLog.Id), nil)
+	if status != http.StatusOK || env.Code != 0 {
+		t.Fatalf("flag-off login batch status=%d code=%d raw=%s", status, env.Code, raw)
+	}
+	var ownLog, foreignLog model.LoginLog
+	if err := h.db.First(&ownLog, f.loginLog.Id).Error; err != nil || ownLog.IsDeleted != model.IsDeletedYes {
+		t.Fatalf("flag-off login batch own deleted=%d err=%v", ownLog.IsDeleted, err)
+	}
+	if err := h.db.First(&foreignLog, f.foreignLoginLog.Id).Error; err != nil || foreignLog.IsDeleted != model.IsDeletedNo {
+		t.Fatalf("flag-off login batch foreign deleted=%d err=%v", foreignLog.IsDeleted, err)
+	}
+	status, env, raw = h.request(f.ownerToken, http.MethodPost, "/api/admin/my/share_record/batchDelete",
+		fmt.Sprintf(`{"ids":[%d,%d]}`, f.share.Id, f.foreignShare.Id), nil)
+	if status != http.StatusOK || env.Code != 101 || env.Message != "Item not found" {
+		t.Fatalf("flag-off mixed share batch status=%d code=%d message=%q raw=%s",
+			status, env.Code, env.Message, raw)
+	}
+	for _, record := range []*model.ShareRecord{f.share, f.foreignShare} {
+		var count int64
+		if err := h.db.Model(&model.ShareRecord{}).Where("id = ?", record.Id).Count(&count).Error; err != nil || count != 1 {
+			t.Fatalf("flag-off mixed share batch removed row %d: count=%d err=%v", record.Id, count, err)
+		}
+	}
+}
+
+func stage4FailTableOperation(t *testing.T, db *gorm.DB, operation, table, message string) func() {
+	t.Helper()
+	name := fmt.Sprintf("test:stage4_personal_failure_%s_%s", operation, table)
+	matches := func(tx *gorm.DB) bool {
+		current := tx.Statement.Table
+		if tx.Statement.Schema != nil {
+			current = tx.Statement.Schema.Table
+		}
+		return current == table
+	}
+	addError := func(tx *gorm.DB) {
+		if matches(tx) {
+			_ = tx.AddError(errors.New(message))
+		}
+	}
+	switch operation {
+	case "query":
+		if err := db.Callback().Query().Before("gorm:query").Register(name, addError); err != nil {
+			t.Fatal(err)
+		}
+		return func() { _ = db.Callback().Query().Remove(name) }
+	case "create":
+		if err := db.Callback().Create().Before("gorm:create").Register(name, addError); err != nil {
+			t.Fatal(err)
+		}
+		return func() { _ = db.Callback().Create().Remove(name) }
+	case "update":
+		if err := db.Callback().Update().Before("gorm:update").Register(name, addError); err != nil {
+			t.Fatal(err)
+		}
+		return func() { _ = db.Callback().Update().Remove(name) }
+	case "delete":
+		if err := db.Callback().Delete().Before("gorm:delete").Register(name, addError); err != nil {
+			t.Fatal(err)
+		}
+		return func() { _ = db.Callback().Delete().Remove(name) }
+	default:
+		t.Fatalf("unknown failure operation %q", operation)
+		return nil
+	}
+}
+
+func TestStage4PersonalCollectionShareLoginDatabaseFailures(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	type failureCase struct {
+		name, path, body, operation, table, injected string
+		wantStatusOff, wantCodeOff                   int
+		wantMessageOff                               string
+		mutatesOff                                   bool
+	}
+	cases := []failureCase{
+		{"collection create insert failure", "/api/admin/my/address_book_collection/create",
+			`{"name":"failure-collection"}`, "create", "address_book_collections", "injected create failure",
+			http.StatusOK, 101, "Operation failedinjected create failure", false},
+		{"collection update lookup failure", "/api/admin/my/address_book_collection/update",
+			fmt.Sprintf(`{"id":%d,"name":"changed-collection"}`, 3), "query", "address_book_collections", "injected query failure",
+			http.StatusOK, 101, "Item not found", false},
+		{"collection update persist failure", "/api/admin/my/address_book_collection/update",
+			fmt.Sprintf(`{"id":%d,"name":"changed-collection"}`, 3), "update", "address_book_collections", "injected update failure",
+			http.StatusOK, 101, "Operation failedinjected update failure", false},
+		{"collection delete lookup failure", "/api/admin/my/address_book_collection/delete",
+			fmt.Sprintf(`{"id":%d}`, 3), "query", "address_book_collections", "injected query failure",
+			http.StatusOK, 101, "Item not found", false},
+		{"collection delete persist failure", "/api/admin/my/address_book_collection/delete",
+			fmt.Sprintf(`{"id":%d}`, 3), "delete", "address_book_collections", "injected delete failure",
+			http.StatusOK, 101, "Operation failedinjected delete failure", false},
+		{"share delete lookup failure", "/api/admin/my/share_record/delete",
+			fmt.Sprintf(`{"id":%d}`, 1), "query", "share_records", "injected query failure",
+			http.StatusOK, 101, "Item not found", false},
+		{"share delete delete failure", "/api/admin/my/share_record/delete",
+			fmt.Sprintf(`{"id":%d}`, 1), "delete", "share_records", "injected delete failure",
+			http.StatusOK, 101, "Operation failedinjected delete failure", false},
+		{"share batchDelete list failure", "/api/admin/my/share_record/batchDelete",
+			fmt.Sprintf(`{"ids":[%d]}`, 1), "query", "share_records", "injected query failure",
+			http.StatusInternalServerError, 500, "failed to load history", false},
+		{"share batchDelete delete failure", "/api/admin/my/share_record/batchDelete",
+			fmt.Sprintf(`{"ids":[%d]}`, 1), "delete", "share_records", "injected delete failure",
+			http.StatusOK, 101, "Operation failedinjected delete failure", false},
+		{"login delete lookup failure", "/api/admin/my/login_log/delete",
+			fmt.Sprintf(`{"id":%d}`, 1), "query", "login_logs", "injected query failure",
+			http.StatusOK, 101, "Item not found", false},
+		{"login delete update failure", "/api/admin/my/login_log/delete",
+			fmt.Sprintf(`{"id":%d}`, 1), "update", "login_logs", "injected update failure",
+			http.StatusOK, 101, "injected update failure", false},
+		{"login batchDelete list failure", "/api/admin/my/login_log/batchDelete",
+			fmt.Sprintf(`{"ids":[%d]}`, 1), "query", "login_logs", "injected query failure",
+			http.StatusOK, 0, "success", true},
+		{"login batchDelete update failure", "/api/admin/my/login_log/batchDelete",
+			fmt.Sprintf(`{"ids":[%d]}`, 1), "update", "login_logs", "injected update failure",
+			http.StatusOK, 101, "injected update failure", false},
+	}
+	for _, enabled := range []bool{true, false} {
+		enabled := enabled
+		flagName := "flag_off"
+		if enabled {
+			flagName = "flag_on"
+		}
+		t.Run(flagName, func(t *testing.T) {
+			for _, tc := range cases {
+				tc := tc
+				t.Run(tc.name, func(t *testing.T) {
+					h := newOrgStage4Harness(t, enabled)
+					installStage4AvailabilityLocalizer(t)
+					f := seedStage4AvailabilityFixture(t, h)
+					body := tc.body
+					if tc.path == "/api/admin/my/address_book_collection/update" {
+						body = fmt.Sprintf(`{"id":%d,"name":"changed-collection"}`, f.ownerColl.Id)
+					} else if tc.path == "/api/admin/my/address_book_collection/delete" {
+						body = fmt.Sprintf(`{"id":%d}`, f.ownerColl.Id)
+					} else if tc.path == "/api/admin/my/share_record/delete" {
+						body = fmt.Sprintf(`{"id":%d}`, f.share.Id)
+					} else if tc.path == "/api/admin/my/share_record/batchDelete" {
+						body = fmt.Sprintf(`{"ids":[%d]}`, f.share.Id)
+					} else if tc.path == "/api/admin/my/login_log/delete" {
+						body = fmt.Sprintf(`{"id":%d}`, f.loginLog.Id)
+					} else if tc.path == "/api/admin/my/login_log/batchDelete" {
+						body = fmt.Sprintf(`{"ids":[%d]}`, f.loginLog.Id)
+					}
+					before := captureStage4PersonalState(t, h)
+					remove := stage4FailTableOperation(t, h.db, tc.operation, tc.table, tc.injected)
+					status, env, raw := h.request(f.ownerToken, http.MethodPost, tc.path, body, nil)
+					remove()
+					after := captureStage4PersonalState(t, h)
+					if enabled {
+						if status != http.StatusServiceUnavailable || env.Code != http.StatusServiceUnavailable ||
+							env.Message != "AuthDatabaseUnavailable" ||
+							raw != `{"code":503,"message":"AuthDatabaseUnavailable","data":null}` {
+							t.Fatalf("flag-on failure = status %d code %d message %q raw=%s",
+								status, env.Code, env.Message, raw)
+						}
+						if !reflect.DeepEqual(before, after) {
+							t.Fatalf("flag-on failed request mutated state")
+						}
+						return
+					}
+					if status != tc.wantStatusOff || env.Code != tc.wantCodeOff || env.Message != tc.wantMessageOff {
+						t.Fatalf("flag-off failure = status %d code %d message %q raw=%s, want %d/%d/%q",
+							status, env.Code, env.Message, raw, tc.wantStatusOff, tc.wantCodeOff, tc.wantMessageOff)
+					}
+					changed := !reflect.DeepEqual(before, after)
+					if changed != tc.mutatesOff {
+						t.Fatalf("flag-off mutation = %v, want %v", changed, tc.mutatesOff)
+					}
+				})
+			}
+		})
 	}
 }
 

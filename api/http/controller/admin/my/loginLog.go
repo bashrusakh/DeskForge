@@ -1,22 +1,22 @@
-﻿package my
+package my
 
 import (
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
-	"gorm.io/gorm"
 )
 
 type LoginLog struct {
 }
 
-// List 
-// @Tags 
-// @Summary 
-// @Description 
+// List
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number for the personal login-log list"
@@ -51,10 +51,10 @@ func (ct *LoginLog) List(c *gin.Context) {
 	response.Success(c, res)
 }
 
-// Delete 
-// @Tags 
-// @Summary 
-// @Description 
+// Delete
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body model.LoginLog true "Personal login-log deletion form payload"
@@ -74,12 +74,20 @@ func (ct *LoginLog) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
+	u := service.AllService.UserService.CurUser(c)
+	if service.OrganizationsFeatureEnabled() {
+		if err := service.AllService.LoginLogService.SoftDeleteOwned(u.Id, f.Id); err != nil {
+			respondMyOwnedMutationError(c, err)
+			return
+		}
+		response.Success(c, nil)
+		return
+	}
 	l := service.AllService.LoginLogService.InfoById(f.Id)
 	if l.Id == 0 || l.IsDeleted == model.IsDeletedYes {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	u := service.AllService.UserService.CurUser(c)
 	if l.UserId != u.Id {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
@@ -92,10 +100,10 @@ func (ct *LoginLog) Delete(c *gin.Context) {
 	response.Fail(c, 101, err.Error())
 }
 
-// BatchDelete 
-// @Tags 
-// @Summary 
-// @Description 
+// BatchDelete
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body admin.LoginLogIds true "Personal login-log ID batch deletion payload"
@@ -118,6 +126,14 @@ func (ct *LoginLog) BatchDelete(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	if service.OrganizationsFeatureEnabled() {
+		if err := service.AllService.LoginLogService.BatchSoftDeleteOwned(u.Id, f.Ids); err != nil {
+			respondMyOwnedMutationError(c, err)
+			return
+		}
+		response.Success(c, nil)
+		return
+	}
 	err := service.AllService.LoginLogService.BatchSoftDelete(u.Id, f.Ids)
 	if err == nil {
 		response.Success(c, nil)

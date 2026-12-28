@@ -233,7 +233,7 @@ func TestDeviceDeployRouteExpiredBoundTokenRetry(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(
 		&model.Organization{}, &model.DeviceApiToken{}, &model.AccessPolicy{},
-		&model.DeviceDeployment{}, &model.ServerAudit{}, &model.Peer{},
+		&model.DeviceDeployment{}, &model.ServerAudit{}, &model.Peer{}, &model.User{},
 	); err != nil {
 		t.Fatalf("migrate tables: %v", err)
 	}
@@ -261,18 +261,25 @@ func TestDeviceDeployRouteExpiredBoundTokenRetry(t *testing.T) {
 	if err := db.Create(&org).Error; err != nil {
 		t.Fatalf("create organization: %v", err)
 	}
+	tokenAdmin := &model.User{
+		Username: "deploy-expired-bound-token-admin", Role: model.RoleAdmin,
+		Status: model.COMMON_STATUS_ENABLE,
+	}
+	if err := db.Create(tokenAdmin).Error; err != nil {
+		t.Fatalf("create token administrator: %v", err)
+	}
 	scope, err := service.OrgScope(org.Id)
 	if err != nil {
 		t.Fatalf("organization scope: %v", err)
 	}
 	tokenA, secretA, err := service.AllService.DeviceTokenService.CreateForScope(
-		scope, "deploy-expired-bound-token-a", []string{model.DeviceTokenScopeDevicesWrite}, 0, nil,
+		scope, "deploy-expired-bound-token-a", []string{model.DeviceTokenScopeDevicesWrite}, 0, tokenAdmin,
 	)
 	if err != nil {
 		t.Fatalf("create original token: %v", err)
 	}
 	_, secretB, err := service.AllService.DeviceTokenService.CreateForScope(
-		scope, "deploy-expired-bound-token-b", []string{model.DeviceTokenScopeDevicesWrite}, 0, nil,
+		scope, "deploy-expired-bound-token-b", []string{model.DeviceTokenScopeDevicesWrite}, 0, tokenAdmin,
 	)
 	if err != nil {
 		t.Fatalf("create retry token: %v", err)

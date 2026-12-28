@@ -1,7 +1,10 @@
 package service
 
 import (
+	"errors"
+
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"rustdesk-server/api/model"
 )
 
@@ -105,6 +108,84 @@ func (us *LoginLogService) SoftDelete(l *model.LoginLog) error {
 	return us.Update(l)
 }
 
+// SoftDeleteOwned marks one active login log owned by ownerID deleted. A
+// foreign, missing or already deleted id returns gorm.ErrRecordNotFound without
+// mutating anything.
+func (us *LoginLogService) SoftDeleteOwned(ownerID, id uint) error {
+	if DB == nil {
+		return errors.New("delete login log: database is nil")
+	}
+	if ownerID == 0 || id == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var row model.LoginLog
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
+			Where("id = ? AND user_id = ? AND is_deleted = ?", id, ownerID, model.IsDeletedNo).
+			First(&row).Error
+		if err != nil {
+			return err
+		}
+		res := tx.Model(&model.LoginLog{}).
+			Where("id = ? AND user_id = ? AND is_deleted = ?", id, ownerID, model.IsDeletedNo).
+			Update("is_deleted", model.IsDeletedYes)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
+}
+
 func (us *LoginLogService) BatchSoftDelete(uid uint, ids []uint) error {
 	return DB.Model(&model.LoginLog{}).Where("user_id = ? and id in (?)", uid, ids).Update("is_deleted", model.IsDeletedYes).Error
+}
+
+// BatchSoftDeleteOwned marks every requested live login log of userID deleted
+// inside one transaction. A missing, foreign or already-deleted id rejects the
+// whole batch with gorm.ErrRecordNotFound without changing any row.
+func (us *LoginLogService) BatchSoftDeleteOwned(uid uint, ids []uint) error {
+	if DB == nil {
+		return errors.New("delete login logs: database is nil")
+	}
+	if uid == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	unique := make([]uint, 0, len(ids))
+	seen := make(map[uint]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return nil
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var rows []model.LoginLog
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
+			Where("user_id = ? AND is_deleted = ? AND id IN ?", uid, model.IsDeletedNo, unique).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) != len(unique) {
+			return gorm.ErrRecordNotFound
+		}
+		res := tx.Model(&model.LoginLog{}).
+			Where("user_id = ? AND is_deleted = ? AND id IN ?", uid, model.IsDeletedNo, unique).
+			Update("is_deleted", model.IsDeletedYes)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != int64(len(unique)) {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
 }

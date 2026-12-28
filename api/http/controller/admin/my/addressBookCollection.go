@@ -39,6 +39,10 @@ func (abc *AddressBookCollection) Create(c *gin.Context) {
 	f.UserId = u.Id
 	err := service.AllService.AddressBookService.CreateCollection(f)
 	if err != nil {
+		if service.OrganizationsFeatureEnabled() {
+			respondMyDatabaseUnavailable(c)
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -114,6 +118,23 @@ func (abc *AddressBookCollection) Update(c *gin.Context) {
 	//	response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 	//	return
 	//}
+	if service.OrganizationsFeatureEnabled() {
+		ex, lookupErr := service.AllService.AddressBookService.CollectionInfoByIdAndOwnerChecked(u.Id, f.Id)
+		if lookupErr != nil {
+			respondMyDatabaseUnavailable(c)
+			return
+		}
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if err := service.AllService.AddressBookService.UpdateCollection(f); err != nil {
+			respondMyDatabaseUnavailable(c)
+			return
+		}
+		response.Success(c, nil)
+		return
+	}
 	ex := service.AllService.AddressBookService.CollectionInfoById(f.Id)
 	if ex.Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
@@ -155,12 +176,29 @@ func (abc *AddressBookCollection) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
+	u := service.AllService.UserService.CurUser(c)
+	if service.OrganizationsFeatureEnabled() {
+		ex, lookupErr := service.AllService.AddressBookService.CollectionInfoByIdAndOwnerChecked(u.Id, f.Id)
+		if lookupErr != nil {
+			respondMyDatabaseUnavailable(c)
+			return
+		}
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if err := service.AllService.AddressBookService.DeleteCollection(ex); err != nil {
+			respondMyDatabaseUnavailable(c)
+			return
+		}
+		response.Success(c, nil)
+		return
+	}
 	ex := service.AllService.AddressBookService.CollectionInfoById(f.Id)
 	if ex.Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	u := service.AllService.UserService.CurUser(c)
 	if ex.UserId != u.Id {
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return

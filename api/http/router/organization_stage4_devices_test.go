@@ -27,6 +27,7 @@ func TestStage4DeviceRoutesOrgBoundary(t *testing.T) {
 	ownerA2 := h.createUserInGroup("a-owner-2", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
 	ownerB := h.createUserInGroup("b-owner", model.RoleSelfService, orgB.Id, model.OrgRoleMember, defaultB.Id)
 	user0 := h.createUserInGroup("zero-user", model.RoleSelfService, 0, "", 0)
+	tokenAdmin := h.createUserInGroup("device-token-admin", model.RoleAdmin, 0, "", 0)
 	groupA1 := h.addDeviceGroup(orgA.Id, "A One")
 	groupA2 := h.addDeviceGroup(orgA.Id, "A Two")
 	groupB := h.addDeviceGroup(orgB.Id, "B Devices")
@@ -35,7 +36,7 @@ func TestStage4DeviceRoutesOrgBoundary(t *testing.T) {
 
 	tokenFor := func(scope service.Scope, name string) (uint, string) {
 		token, secret, err := service.AllService.DeviceTokenService.CreateForScope(
-			scope, name, []string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+			scope, name, []string{model.DeviceTokenScopeDevicesWrite}, 0, tokenAdmin)
 		if err != nil {
 			t.Fatalf("create token %s: %v", name, err)
 		}
@@ -224,15 +225,16 @@ func TestStage4OrgBoundDeviceTokenShadow(t *testing.T) {
 	h := newOrgStage4Harness(t, true)
 	service.AllService.DeviceDeploymentService = &service.DeviceDeploymentService{}
 	org := h.createOrg("Shadow Org", 0)
+	admin := h.createUserInGroup("shadow-token-admin", model.RoleAdmin, 0, "", 0)
 	_, orgSecret, err := service.AllService.DeviceTokenService.CreateForScope(
 		service.Scope{OrgId: org.Id}, "shadow-org",
-		[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+		[]string{model.DeviceTokenScopeDevicesWrite}, 0, admin)
 	if err != nil {
 		t.Fatalf("create org token: %v", err)
 	}
 	_, zeroSecret, err := service.AllService.DeviceTokenService.CreateForScope(
 		service.GlobalScope(), "shadow-zero",
-		[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+		[]string{model.DeviceTokenScopeDevicesWrite}, 0, admin)
 	if err != nil {
 		t.Fatalf("create zero token: %v", err)
 	}

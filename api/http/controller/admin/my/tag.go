@@ -9,6 +9,7 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
 
@@ -159,21 +160,31 @@ func (ct *Tag) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
-	ex, lookupErr := service.AllService.TagService.InfoByIdChecked(f.Id)
-	if lookupErr != nil {
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+	var ex *model.Tag
+	var lookupErr error
+	if service.OrganizationsFeatureEnabled() {
+		ex, lookupErr = service.AllService.TagService.InfoByIdAndOwnerChecked(u.Id, f.Id)
+		if lookupErr != nil {
+			respondMyDatabaseUnavailable(c)
 			return
 		}
-		ex = nil
-	}
-	if ex == nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-		return
-	}
-	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-		return
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+	} else {
+		ex, lookupErr = service.AllService.TagService.InfoByIdChecked(f.Id)
+		if lookupErr != nil {
+			ex = nil
+		}
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if ex.UserId != u.Id {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
 	}
 
 	t := f.ToTag()
@@ -230,22 +241,32 @@ func (ct *Tag) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	ex, lookupErr := service.AllService.TagService.InfoByIdChecked(f.Id)
-	if lookupErr != nil {
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+	u := service.AllService.UserService.CurUser(c)
+	var ex *model.Tag
+	var lookupErr error
+	if service.OrganizationsFeatureEnabled() {
+		ex, lookupErr = service.AllService.TagService.InfoByIdAndOwnerChecked(u.Id, f.Id)
+		if lookupErr != nil {
+			respondMyDatabaseUnavailable(c)
 			return
 		}
-		ex = nil
-	}
-	if ex == nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-		return
-	}
-	u := service.AllService.UserService.CurUser(c)
-	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-		return
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+	} else {
+		ex, lookupErr = service.AllService.TagService.InfoByIdChecked(f.Id)
+		if lookupErr != nil {
+			ex = nil
+		}
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if ex.UserId != u.Id {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
 	}
 	err := service.AllService.TagService.Delete(ex)
 	if err != nil {

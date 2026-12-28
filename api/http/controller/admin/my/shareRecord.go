@@ -72,6 +72,14 @@ func (sr *ShareRecord) Delete(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	if service.OrganizationsFeatureEnabled() {
+		if err := service.AllService.ShareRecordService.DeleteOwned(u.Id, f.Id); err != nil {
+			respondMyOwnedMutationError(c, err)
+			return
+		}
+		response.Success(c, nil)
+		return
+	}
 	i := service.AllService.ShareRecordService.InfoById(f.Id)
 	if i.UserId != u.Id {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
@@ -115,6 +123,14 @@ func (sr *ShareRecord) BatchDelete(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	if service.OrganizationsFeatureEnabled() {
+		if err := service.AllService.ShareRecordService.BatchDeleteOwned(u.Id, f.Ids); err != nil {
+			respondMyOwnedMutationError(c, err)
+			return
+		}
+		response.Success(c, nil)
+		return
+	}
 	var l int64
 	l = int64(len(f.Ids))
 	res, err := service.AllService.ShareRecordService.ListChecked(1, uint(l), func(tx *gorm.DB) {

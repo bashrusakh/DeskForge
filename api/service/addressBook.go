@@ -61,6 +61,24 @@ func (s *AddressBookService) InfoByRowIdChecked(id uint) (*model.AddressBook, er
 	return &p, nil
 }
 
+// InfoByRowIdAndOwnerChecked loads one address-book row owned by ownerID and
+// distinguishes an absent or foreign-owned row (nil, nil) from a database
+// failure.
+func (s *AddressBookService) InfoByRowIdAndOwnerChecked(ownerID, id uint) (*model.AddressBook, error) {
+	if DB == nil {
+		return nil, errors.New("load address book entry: database is nil")
+	}
+	var p model.AddressBook
+	err := DB.Where("row_id = ? AND user_id = ?", id, ownerID).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 func (s *AddressBookService) InfoByRowId(id uint) *model.AddressBook {
 	p, err := s.InfoByRowIdChecked(id)
 	if err != nil || p == nil {
@@ -607,6 +625,24 @@ func (s *AddressBookService) CollectionInfoByIdChecked(id uint) (*model.AddressB
 	return &p, nil
 }
 
+// CollectionInfoByIdAndOwnerChecked loads one collection owned by ownerID and
+// distinguishes an absent or foreign-owned row (nil, nil) from a database
+// failure.
+func (s *AddressBookService) CollectionInfoByIdAndOwnerChecked(ownerID, id uint) (*model.AddressBookCollection, error) {
+	if DB == nil {
+		return nil, errors.New("load address book collection: database is nil")
+	}
+	var p model.AddressBookCollection
+	err := DB.Where("id = ? AND user_id = ?", id, ownerID).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 func (s *AddressBookService) CollectionInfoById(id uint) *model.AddressBookCollection {
 	p, err := s.CollectionInfoByIdChecked(id)
 	if err != nil || p == nil {
@@ -960,6 +996,24 @@ func (s *AddressBookService) RuleInfoByIdChecked(id uint) (*model.AddressBookCol
 	return &p, nil
 }
 
+// RuleInfoByIdAndOwnerChecked loads one collection rule owned by ownerID and
+// distinguishes an absent or foreign-owned row (nil, nil) from a database
+// failure.
+func (s *AddressBookService) RuleInfoByIdAndOwnerChecked(ownerID, id uint) (*model.AddressBookCollectionRule, error) {
+	if DB == nil {
+		return nil, errors.New("load address book collection rule: database is nil")
+	}
+	var p model.AddressBookCollectionRule
+	err := DB.Where("id = ? AND user_id = ?", id, ownerID).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 func (s *AddressBookService) RuleInfoById(u uint) *model.AddressBookCollectionRule {
 	p, err := s.RuleInfoByIdChecked(u)
 	if err != nil || p == nil {
@@ -1296,6 +1350,46 @@ func (s *AddressBookService) BatchUpdateTags(abs []*model.AddressBook, tags []st
 	}
 	tagsv, _ := json.Marshal(tags)
 	return DB.Model(&model.AddressBook{}).Where("row_id in ?", ids).Update("tags", tagsv).Error
+}
+
+// BatchUpdateTagsOwned updates tags for the caller's owned rows and rejects the
+// whole batch without mutating anything when any distinct requested row is
+// foreign or missing.
+func (s *AddressBookService) BatchUpdateTagsOwned(ownerID uint, rowIds []uint, tags []string) error {
+	if DB == nil {
+		return errors.New("update address book tags: database is nil")
+	}
+	unique := make([]uint, 0, len(rowIds))
+	seen := make(map[uint]struct{}, len(rowIds))
+	for _, id := range rowIds {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	tagsv, err := json.Marshal(tags)
+	if err != nil {
+		return err
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var rows []model.AddressBook
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("row_id").
+			Where("user_id = ? AND row_id IN ?", ownerID, unique).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) != len(unique) {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Model(&model.AddressBook{}).
+			Where("user_id = ? AND row_id IN ?", ownerID, unique).
+			Update("tags", tagsv).Error
+	})
 }
 
 // JoinCollectionSortOwner is used only for the admin collection owner sort.

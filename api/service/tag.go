@@ -67,6 +67,23 @@ func (s *TagService) InfoByIdChecked(id uint) (*model.Tag, error) {
 	return &u, nil
 }
 
+// InfoByIdAndOwnerChecked loads a tag owned by ownerID and distinguishes an
+// absent or foreign-owned row (nil, nil) from a database failure.
+func (s *TagService) InfoByIdAndOwnerChecked(ownerID, id uint) (*model.Tag, error) {
+	if DB == nil {
+		return nil, errors.New("load tag: database is nil")
+	}
+	var u model.Tag
+	err := DB.Where("id = ? AND user_id = ?", id, ownerID).First(&u).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
 // InfoById id
 func (s *TagService) InfoById(id uint) *model.Tag {
 	u, err := s.InfoByIdChecked(id)

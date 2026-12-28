@@ -24,11 +24,100 @@ func (e *shareRecordCreateError) Error() string { return "failed to create share
 
 func (e *shareRecordCreateError) Unwrap() error { return e.cause }
 
+// InfoByIdChecked distinguishes an absent share record from a database
+// failure.
+func (srs *ShareRecordService) InfoByIdChecked(id uint) (*model.ShareRecord, error) {
+	if DB == nil {
+		return nil, errors.New("load share record: database is nil")
+	}
+	var u model.ShareRecord
+	err := DB.Where("id = ?", id).First(&u).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
 // InfoById id
 func (srs *ShareRecordService) InfoById(id uint) *model.ShareRecord {
-	u := &model.ShareRecord{}
-	DB.Where("id = ?", id).First(u)
+	u, err := srs.InfoByIdChecked(id)
+	if err != nil || u == nil {
+		return &model.ShareRecord{}
+	}
 	return u
+}
+
+// InfoByIdAndOwnerChecked loads one share record owned by ownerID and
+// distinguishes an absent or foreign-owned row (nil, nil) from a database
+// failure.
+func (srs *ShareRecordService) InfoByIdAndOwnerChecked(ownerID, id uint) (*model.ShareRecord, error) {
+	if DB == nil {
+		return nil, errors.New("load share record: database is nil")
+	}
+	var record model.ShareRecord
+	err := DB.Where("id = ? AND user_id = ?", id, ownerID).First(&record).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &record, nil
+}
+
+// DeleteOwned removes one share record owned by ownerID. A foreign or absent
+// id returns gorm.ErrRecordNotFound without deleting anything.
+func (srs *ShareRecordService) DeleteOwned(ownerID, id uint) error {
+	if DB == nil {
+		return errors.New("delete share record: database is nil")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var record model.ShareRecord
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND user_id = ?", id, ownerID).
+			First(&record).Error
+		if err != nil {
+			return err
+		}
+		return tx.Where("id = ? AND user_id = ?", id, ownerID).Delete(&model.ShareRecord{}).Error
+	})
+}
+
+// BatchDeleteOwned removes the whole batch of owned share records and rejects
+// the batch without deleting anything if any distinct id is foreign or absent.
+func (srs *ShareRecordService) BatchDeleteOwned(ownerID uint, ids []uint) error {
+	if DB == nil {
+		return errors.New("delete share records: database is nil")
+	}
+	unique := make([]uint, 0, len(ids))
+	seen := make(map[uint]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return nil
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var rows []model.ShareRecord
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
+			Where("user_id = ? AND id IN ?", ownerID, unique).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) != len(unique) {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Where("user_id = ? AND id IN ?", ownerID, unique).
+			Delete(&model.ShareRecord{}).Error
+	})
 }
 
 // ListChecked reports database failures to the history UI.

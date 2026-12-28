@@ -267,9 +267,17 @@ expected persisted-principal denials with HTTP `401`
 `403` `NoAccess` envelope for expected denials and `500` on unexpected
 scope-database failures. These mappings cover scope resolution in the
 middleware. After the middleware passes the request, handlers and services
-reuse the stored request principal, but endpoint-specific database failures
-retain their handler response behavior; there is no universal bounded-5xx
-mapping for request-path database failures.
+reuse the stored request principal. With the flag on, the personal tag,
+address-book, collection, collection-rule, share-record, login-log and peer
+session-revocation mutation handlers map request-path database failures to the
+bounded admin `101`/`503` envelopes: expected foreign/missing denials keep their
+`101` not-found result (the personal peer revocation routes use their shared
+`101` `Operation failed` result), and database failures return HTTP `503` with
+code `503` and message `AuthDatabaseUnavailable`, without raw driver or SQL
+text. Failed personal collection, share-record, login-log and peer session
+mutations leave no partial change. Other list and legacy handlers retain their
+handler-specific responses; there is no universal bounded-5xx mapping for every
+request-path database failure.
 
 For those organization routes and provisioning paths, seats count only enabled
 self-service members with `org_role` `org_admin` or `org_member`; disabled
@@ -312,8 +320,12 @@ surfaces use the persisted-principal scope; global staff keep the global
 legacy view. Organization scope requires an enabled organization and an
 organization member or group explicitly owned by it; organization-zero,
 foreign and global-staff rows are outside organization scope. Hidden foreign
-objects use the same not-found result as missing ones, and mixed-organization
-batches are rejected as a whole before any mutation.
+objects use the same response as missing ones for each operation: the admin
+`101` not-found/invalid denial on personal forms and mutations (and the shared
+`101` `Operation failed` on personal peer session revocation), never a distinct
+existence oracle. Flag-on personal batches that include any foreign or missing
+id are rejected as a whole before any mutation; mixed-organization service
+batches are likewise rejected whole.
 
 - **User-owned and peer attribution:** Address books, collections, collection
   rules, tags, share records, user tokens and third-party links derive their
@@ -341,7 +353,8 @@ batches are rejected as a whole before any mutation.
 - **Personal My Devices session revocation:** the personal
   `/api/admin/my/peer/delete` and `/batchDelete` routes address only peer rows
   owned by the caller (`peers.user_id = operator.Id`) regardless of the
-  organization flag. A missing or foreign row gets the same not-found result; a
+  organization flag. A missing or foreign row gets the same bounded
+  `101` `Operation failed` response (not a distinct not-found response); a
   mixed batch rolls back as a whole, and failure audits never carry a foreign
   peer GUID.
 - **Collections, rules and ACL:** collection ownership immutability and
@@ -384,17 +397,35 @@ batches are rejected as a whole before any mutation.
   The singleton `AccessPolicy` remains global server-level configuration; access
   requires both endpoints in the same enabled organization (unassigned devices
   still follow the global policy).
-- **Device credentials and assignments:** with the flag on, organization-bound
-  device API token `Create` and `CreateForScope` validate and lock the target
-  organization's existence and enabled state inside the token write
-  transaction; `Create` also validates and locks the persisted non-global
-  operator's active membership and status. A missing or disabled organization,
-  or an inactive or invalid-membership operator for `Create`, rejects before
-  writing any token row or creation audit. Concurrent organization disable
-  serializes on the organization row: a create that commits first is revoked by
-  the disable, while a disable that commits first makes the create reject.
-  `CreateForScope` with global scope, and `Create` with a global-staff or nil
-  operator, keep organization-zero tokens; flag-off behavior is unchanged.
+- **Device credentials and assignments:** with the flag on, every device API
+  token creation path (`Create` and `CreateForScope`) validates and locks the
+  persisted enabled operator inside the token write transaction and uses that
+  locked persisted row for `CreatedByUserId` and creation audit attribution;
+  caller-supplied role, status, username, organization and organization-role
+  fields are never trusted. `CreateForScope` with global scope requires an
+  enabled persisted global administrator or operator (`admin`/`operator`;
+  auditors are read-only and denied) and creates an organization-zero token;
+  organization-scoped, disabled, missing and nonexistent pointers are
+  rejected. `CreateForScope` with an organization scope requires an existing
+  enabled target organization and an operator who is either an enabled global
+  administrator (`admin`, matching the selected-organization behavior) or an
+  enabled non-global self-service organization administrator
+  (`org_role = org_admin`) of that same organization; global operators,
+  auditors, organization members, foreign-organization, disabled, missing and
+  nonexistent accounts are rejected. Legacy `Create` requires an enabled
+  persisted global administrator or operator (creating an organization-zero
+  token) or an enabled non-global self-service organization administrator of an
+  enabled organization (creating a token bound to that organization); auditors,
+  organization members, disabled, missing, demoted, deleted and invalid-role
+  accounts are rejected. Every rejection writes no token row and no creation
+  audit. Organization-bound creation locks the organization row first, then the
+  operator account row, and revalidates both before inserting the token; global
+  creation locks only the operator row. These locks serialize with organization
+  disable (organization row first) and with account disable, demotion and
+  deletion on the target account row without lock inversion; a create that
+  commits first is revoked by an organization disable, while a disable or
+  account mutation that commits first makes the create reject. Flag-off behavior
+  is unchanged, including its legacy nil/unpersisted operator attribution.
   `CreateForScope` is a service-level path for a future organization
   administrator surface and is not exposed over HTTP yet. Organization-zero
   tokens are legacy server-scoped credentials, not wildcards: they cannot
@@ -468,9 +499,11 @@ batches are rejected as a whole before any mutation.
   organization scope, filter `organization_id`, keep global scope legacy
   all-row behavior, return `gorm.ErrRecordNotFound` for foreign/absent direct
   ids, and reject a mixed batch without mutating anything. Existing global
-  service methods and the existing global-admin audit/log and personal
-  login-log routes are unchanged; no Stage 5 organization routes for these
-  surfaces are exposed yet.
+  service methods and the existing global-admin audit/log routes are unchanged;
+  personal login-log listing keeps its legacy owner filter, while flag-on
+  personal login-log delete and batchDelete use owner-scoped checked helpers
+  that reject foreign/missing/already-deleted ids as a whole. No Stage 5
+  organization routes for these surfaces are exposed yet.
 - **Web-client share capability:** a share record has no organization column
   and the share token is an anonymous capability, not a user or device
   credential. With the flag on share creation validates the owner: an active

@@ -208,21 +208,10 @@ func TestMyAddressBookBatchUpdateTagsAvailability(t *testing.T) {
 	t.Run("flag on", func(t *testing.T) {
 		runMyListCases(t, (&AddressBook{}).BatchUpdateTags, []myListCase{
 			{
-				name: "count failure is unavailable", enabled: true,
+				name: "lookup failure is unavailable", enabled: true,
 				prepare: func(t *testing.T, db *gorm.DB, caller *model.User) string {
 					ab := seed(t, db, caller)
-					failMyListFind(t, db, (*int64)(nil))
-					return fmt.Sprintf(`{"row_ids":[%d],"tags":["new"]}`, ab.RowId)
-				},
-				verify:     verifyUnchanged,
-				wantStatus: http.StatusServiceUnavailable, wantCode: http.StatusServiceUnavailable,
-				wantMessage: "AuthDatabaseUnavailable",
-			},
-			{
-				name: "find failure is unavailable", enabled: true,
-				prepare: func(t *testing.T, db *gorm.DB, caller *model.User) string {
-					ab := seed(t, db, caller)
-					failMyListFind(t, db, (*[]*model.AddressBook)(nil))
+					failMyListFind(t, db, (*[]model.AddressBook)(nil))
 					return fmt.Sprintf(`{"row_ids":[%d],"tags":["new"]}`, ab.RowId)
 				},
 				verify:     verifyUnchanged,

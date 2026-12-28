@@ -110,6 +110,47 @@ func stage4PauseDeviceTokenCreate(t *testing.T, db *gorm.DB) (<-chan struct{}, f
 	return entered, func() { releaseOnce.Do(func() { close(releaseCh) }) }
 }
 
+func stage4PauseUserWrite(t *testing.T, db *gorm.DB, operation string) (<-chan struct{}, func()) {
+	t.Helper()
+	entered := make(chan struct{})
+	releaseCh := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	name := "test:stage4_pause_user_" + operation
+	callback := func(tx *gorm.DB) {
+		table := tx.Statement.Table
+		if tx.Statement.Schema != nil {
+			table = tx.Statement.Schema.Table
+		}
+		if table != "users" {
+			return
+		}
+		enteredOnce.Do(func() {
+			close(entered)
+			<-releaseCh
+		})
+	}
+	var err error
+	switch operation {
+	case "update":
+		err = db.Callback().Update().Before("gorm:update").Register(name, callback)
+	case "delete":
+		err = db.Callback().Delete().Before("gorm:delete").Register(name, callback)
+	default:
+		t.Fatalf("unknown user write pause operation %q", operation)
+	}
+	if err != nil {
+		t.Fatalf("register user write pause: %v", err)
+	}
+	t.Cleanup(func() {
+		if operation == "update" {
+			_ = db.Callback().Update().Remove(name)
+		} else {
+			_ = db.Callback().Delete().Remove(name)
+		}
+	})
+	return entered, func() { releaseOnce.Do(func() { close(releaseCh) }) }
+}
+
 func stage4PauseOrganizationStatusUpdate(t *testing.T, db *gorm.DB) (<-chan struct{}, func()) {
 	t.Helper()
 	entered := make(chan struct{})
@@ -825,13 +866,14 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				env := stage4PortabilityEnv(t, db)
 				orgA := env.createOrg("Stage4 Deploy A", 0)
 				orgB := env.createOrg("Stage4 Deploy B", 0)
+				issuer := deviceTokenTestIssuer(t, env)
 				tokenA, _, err := AllService.DeviceTokenService.CreateForScope(
-					env.scope(orgA.Id), "stage4-deploy-a", []string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+					env.scope(orgA.Id), "stage4-deploy-a", []string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 				if err != nil {
 					t.Fatalf("create org A deploy token: %v", err)
 				}
 				tokenB, _, err := AllService.DeviceTokenService.CreateForScope(
-					env.scope(orgB.Id), "stage4-deploy-b", []string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+					env.scope(orgB.Id), "stage4-deploy-b", []string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 				if err != nil {
 					t.Fatalf("create org B deploy token: %v", err)
 				}
@@ -868,21 +910,22 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				env := stage4PortabilityEnv(t, db)
 				orgA := env.createOrg("Stage4 Deploy Expired Binding A", 0)
 				orgB := env.createOrg("Stage4 Deploy Expired Binding B", 0)
+				issuer := deviceTokenTestIssuer(t, env)
 				tokenA, _, err := AllService.DeviceTokenService.CreateForScope(
 					env.scope(orgA.Id), "stage4-deploy-expired-binding-a",
-					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 				if err != nil {
 					t.Fatalf("create original deploy token: %v", err)
 				}
 				tokenB, _, err := AllService.DeviceTokenService.CreateForScope(
 					env.scope(orgA.Id), "stage4-deploy-expired-binding-b",
-					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 				if err != nil {
 					t.Fatalf("create same-org retry token: %v", err)
 				}
 				foreignToken, _, err := AllService.DeviceTokenService.CreateForScope(
 					env.scope(orgB.Id), "stage4-deploy-expired-binding-foreign",
-					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 				if err != nil {
 					t.Fatalf("create foreign deploy token: %v", err)
 				}
@@ -949,9 +992,10 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				reset(t)
 				env := stage4PortabilityEnv(t, db)
 				orgA := env.createOrg("Stage4 Deploy Revoke A", 0)
+				issuer := deviceTokenTestIssuer(t, env)
 				token, _, err := AllService.DeviceTokenService.CreateForScope(
 					env.scope(orgA.Id), "stage4-deploy-revoke",
-					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 				if err != nil {
 					t.Fatalf("create deploy token: %v", err)
 				}
@@ -994,7 +1038,7 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 
 				staleToken, _, err := AllService.DeviceTokenService.CreateForScope(
 					env.scope(orgA.Id), "stage4-deploy-revoke-stale",
-					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 				if err != nil {
 					t.Fatalf("create stale deploy token: %v", err)
 				}
@@ -1021,7 +1065,7 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				admin := env.createUser("stage4-deploy-disable-admin", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
 				token, _, err := AllService.DeviceTokenService.CreateForScope(
 					env.scope(orgA.Id), "stage4-deploy-disable",
-					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, admin)
 				if err != nil {
 					t.Fatalf("create deploy token: %v", err)
 				}
@@ -1261,9 +1305,10 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 					t.Helper()
 					reset(t)
 					org := env.createOrg(name, 0)
+					issuer := deviceTokenTestIssuer(t, env)
 					token, _, err := AllService.DeviceTokenService.CreateForScope(
 						env.scope(org.Id), name+"-token",
-						[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+						[]string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 					if err != nil {
 						t.Fatalf("create policy token %q: %v", name, err)
 					}
@@ -1386,9 +1431,10 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 						reset(t)
 						orgA := env.createOrg("Stage4 Policy Mismatch A", 0)
 						orgB := env.createOrg("Stage4 Policy Mismatch B", 0)
+						issuer := deviceTokenTestIssuer(t, env)
 						tokenB, _, err := AllService.DeviceTokenService.CreateForScope(
 							env.scope(orgB.Id), "stage4-policy-mismatch-b",
-							[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+							[]string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 						if err != nil {
 							t.Fatalf("create mismatch token: %v", err)
 						}
@@ -1427,9 +1473,10 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				t.Run("policy consumes before revoke", func(t *testing.T) {
 					reset(t)
 					org := env.createOrg("Stage4 Policy Race A", 0)
+					issuer := deviceTokenTestIssuer(t, env)
 					token, _, err := AllService.DeviceTokenService.CreateForScope(
 						env.scope(org.Id), "stage4-policy-race-a",
-						[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+						[]string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 					if err != nil {
 						t.Fatalf("create race token: %v", err)
 					}
@@ -1506,9 +1553,10 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				t.Run("revoke commits before policy locks token", func(t *testing.T) {
 					reset(t)
 					org := env.createOrg("Stage4 Policy Race B", 0)
+					issuer := deviceTokenTestIssuer(t, env)
 					token, _, err := AllService.DeviceTokenService.CreateForScope(
 						env.scope(org.Id), "stage4-policy-race-b",
-						[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+						[]string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 					if err != nil {
 						t.Fatalf("create race token: %v", err)
 					}
@@ -1732,15 +1780,241 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				}
 			})
 
+			t.Run("device_token_account_races", func(t *testing.T) {
+				env := stage4PortabilityEnv(t, db)
+				type mutation struct {
+					name   string
+					kind   string
+					apply  func(org *model.Organization, actor, target *model.User) error
+					verify func(t *testing.T, target *model.User)
+				}
+				targetStatus := func(t *testing.T, target *model.User) model.StatusCode {
+					t.Helper()
+					var stored model.User
+					if err := db.First(&stored, target.Id).Error; err != nil {
+						t.Fatalf("load target account: %v", err)
+					}
+					return stored.Status
+				}
+				targetGone := func(t *testing.T, target *model.User) {
+					t.Helper()
+					var count int64
+					if err := db.Model(&model.User{}).Where("id = ?", target.Id).Count(&count).Error; err != nil || count != 0 {
+						t.Fatalf("target account rows = %d err=%v, want deleted", count, err)
+					}
+				}
+				orgRoleMember := model.OrgRoleMember
+				orgMutations := []mutation{
+					{"disable", "update", func(org *model.Organization, actor, target *model.User) error {
+						_, err := UpdateOrgUserStatusAudited(db, actor.Id, env.scope(org.Id), OrgUserStatusInput{
+							Id: target.Id, Status: model.COMMON_STATUS_DISABLED,
+						})
+						return err
+					}, func(t *testing.T, target *model.User) {
+						if got := targetStatus(t, target); got != model.COMMON_STATUS_DISABLED {
+							t.Fatalf("disabled target status = %d", got)
+						}
+					}},
+					{"demote", "update", func(org *model.Organization, actor, target *model.User) error {
+						_, err := UpdateOrgUserAudited(db, actor.Id, env.scope(org.Id), OrgUserUpdateInput{
+							Id: target.Id, OrgRole: &orgRoleMember,
+						})
+						return err
+					}, func(t *testing.T, target *model.User) {
+						var stored model.User
+						if err := db.First(&stored, target.Id).Error; err != nil || stored.OrgRole != model.OrgRoleMember {
+							t.Fatalf("demoted target = %+v err=%v, want org_member", stored, err)
+						}
+					}},
+					{"delete", "delete", func(org *model.Organization, actor, target *model.User) error {
+						return DeleteOrgUserAudited(db, actor.Id, env.scope(org.Id), OrgUserDeleteInput{
+							Id: target.Id, Permanent: true,
+						})
+					}, targetGone},
+				}
+				globalMutations := []mutation{
+					{"disable", "update", func(_ *model.Organization, _, target *model.User) error {
+						return AllService.UserService.UpdateStatus(target.Id, model.COMMON_STATUS_DISABLED)
+					}, func(t *testing.T, target *model.User) {
+						if got := targetStatus(t, target); got != model.COMMON_STATUS_DISABLED {
+							t.Fatalf("disabled target status = %d", got)
+						}
+					}},
+					{"demote", "update", func(_ *model.Organization, _, target *model.User) error {
+						u := *target
+						u.Role = model.RoleSelfService
+						return AllService.UserService.UpdateAdmin(&u, nil, nil, nil)
+					}, func(t *testing.T, target *model.User) {
+						var stored model.User
+						if err := db.First(&stored, target.Id).Error; err != nil || stored.Role != model.RoleSelfService {
+							t.Fatalf("demoted target = %+v err=%v, want self-service", stored, err)
+						}
+					}},
+					{"delete", "delete", func(_ *model.Organization, actor, target *model.User) error {
+						return AllService.UserService.Delete(target, actor)
+					}, targetGone},
+				}
+				type creationMode struct {
+					name      string
+					create    func(org *model.Organization, target *model.User, name string) (*model.DeviceApiToken, string, error)
+					orgTarget bool
+				}
+				legacyCreate := creationMode{"Create", func(org *model.Organization, target *model.User, name string) (*model.DeviceApiToken, string, error) {
+					return AllService.DeviceTokenService.Create(name, []string{model.DeviceTokenScopeDevicesWrite}, 0, target)
+				}, true}
+				scopeCreate := creationMode{"CreateForScope", func(org *model.Organization, target *model.User, name string) (*model.DeviceApiToken, string, error) {
+					if org == nil {
+						return AllService.DeviceTokenService.CreateForScope(
+							GlobalScope(), name, []string{model.DeviceTokenScopeDevicesWrite}, 0, target)
+					}
+					return AllService.DeviceTokenService.CreateForScope(
+						env.scope(org.Id), name, []string{model.DeviceTokenScopeDevicesWrite}, 0, target)
+				}, true}
+				globalCreate := creationMode{"Create global staff", legacyCreate.create, false}
+				globalScopeCreate := creationMode{"CreateForScope global", scopeCreate.create, false}
+				type scenario struct {
+					name     string
+					orgBound bool
+					create   func(org *model.Organization, target *model.User, name string) (*model.DeviceApiToken, string, error)
+					mutation mutation
+				}
+				scenarios := make([]scenario, 0, 15)
+				for _, create := range []creationMode{legacyCreate, scopeCreate} {
+					for _, mut := range orgMutations {
+						scenarios = append(scenarios, scenario{
+							name: "organization " + create.name + " " + mut.name, orgBound: true,
+							create: create.create, mutation: mut,
+						})
+					}
+				}
+				for _, create := range []creationMode{globalCreate, globalScopeCreate} {
+					for _, mut := range globalMutations {
+						scenarios = append(scenarios, scenario{
+							name: "global " + create.name + " " + mut.name, orgBound: false,
+							create: create.create, mutation: mut,
+						})
+					}
+				}
+				scenarios = append(scenarios, scenario{
+					name: "organization CreateForScope global account disable", orgBound: true,
+					create: scopeCreate.create, mutation: globalMutations[0],
+				})
+				for _, sc := range scenarios {
+					sc := sc
+					t.Run(sc.name, func(t *testing.T) {
+						for _, winner := range []string{"mutation_wins", "create_wins"} {
+							winner := winner
+							t.Run(winner, func(t *testing.T) {
+								reset(t)
+								setup := func(t *testing.T) (*model.Organization, *model.User, *model.User) {
+									t.Helper()
+									if sc.orgBound {
+										org := env.createOrg("Stage4 Token Account Race", 0)
+										actor := env.createUser("stage4-token-race-actor", model.RoleSelfService,
+											org.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
+										target := env.createUser("stage4-token-race-target", model.RoleSelfService,
+											org.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
+										return org, actor, target
+									}
+									actor := env.createUser("stage4-token-race-global-actor", model.RoleAdmin,
+										0, "", model.COMMON_STATUS_ENABLE)
+									target := env.createUser("stage4-token-race-global-target", model.RoleOperator,
+										0, "", model.COMMON_STATUS_ENABLE)
+									return nil, actor, target
+								}
+								org, actor, target := setup(t)
+								wantOrg := uint(0)
+								if sc.orgBound {
+									wantOrg = org.Id
+								}
+								if winner == "mutation_wins" {
+									entered, release := stage4PauseUserWrite(t, db, sc.mutation.kind)
+									defer release()
+									mutateDone := make(chan error, 1)
+									go func() {
+										mutateDone <- sc.mutation.apply(org, actor, target)
+									}()
+									waitRaceClosed(t, entered, "account mutation pause")
+									createDone := make(chan stage4DeviceTokenOutcome, 1)
+									go func() {
+										token, secret, err := sc.create(org, target, "stage4-token-race-denied")
+										createDone <- stage4DeviceTokenOutcome{token: token, secret: secret, err: err}
+									}()
+									stage4AssertBlocked(t, createDone, "token create on account mutation")
+									release()
+									if err := waitRaceDone(t, mutateDone, "account mutation"); err != nil {
+										t.Fatalf("account mutation failed: %v", err)
+									}
+									outcome := stage4WaitValue(t, createDone, "token create")
+									if !errors.Is(outcome.err, ErrOrgContextDenied) || outcome.token != nil || outcome.secret != "" {
+										t.Fatalf("mutation-first create = %+v, want ErrOrgContextDenied", outcome)
+									}
+									sc.mutation.verify(t, target)
+									var tokenCount, auditCount int64
+									if err := db.Model(&model.DeviceApiToken{}).Count(&tokenCount).Error; err != nil || tokenCount != 0 {
+										t.Fatalf("mutation-first tokens = %d err=%v, want 0", tokenCount, err)
+									}
+									if err := db.Model(&model.ServerAudit{}).
+										Where("action = ?", model.ServerAuditActionDeviceTokenCreate).
+										Count(&auditCount).Error; err != nil || auditCount != 0 {
+										t.Fatalf("mutation-first create audits = %d err=%v, want 0", auditCount, err)
+									}
+									return
+								}
+								entered, release := stage4PauseDeviceTokenCreate(t, db)
+								defer release()
+								createDone := make(chan stage4DeviceTokenOutcome, 1)
+								go func() {
+									token, secret, err := sc.create(org, target, "stage4-token-race-created")
+									createDone <- stage4DeviceTokenOutcome{token: token, secret: secret, err: err}
+								}()
+								waitRaceClosed(t, entered, "device token insert pause")
+								mutateDone := make(chan error, 1)
+								go func() {
+									mutateDone <- sc.mutation.apply(org, actor, target)
+								}()
+								stage4AssertBlocked(t, mutateDone, "account mutation on token create")
+								release()
+								outcome := stage4WaitValue(t, createDone, "token create")
+								if outcome.err != nil || outcome.token == nil || outcome.token.Id == 0 {
+									t.Fatalf("create-first token = %+v", outcome)
+								}
+								if outcome.token.OrganizationId != wantOrg || outcome.token.CreatedByUserId != target.Id {
+									t.Fatalf("create-first token org=%d creator=%d, want %d/%d",
+										outcome.token.OrganizationId, outcome.token.CreatedByUserId, wantOrg, target.Id)
+								}
+								if err := waitRaceDone(t, mutateDone, "account mutation"); err != nil {
+									t.Fatalf("account mutation after token commit: %v", err)
+								}
+								sc.mutation.verify(t, target)
+								var stored model.DeviceApiToken
+								if err := db.First(&stored, outcome.token.Id).Error; err != nil ||
+									stored.CreatedByUserId != target.Id || stored.OrganizationId != wantOrg {
+									t.Fatalf("stored token = %+v err=%v", stored, err)
+								}
+								var audit model.ServerAudit
+								if err := db.Where("action = ? AND object_id = ?", model.ServerAuditActionDeviceTokenCreate,
+									fmt.Sprint(outcome.token.Id)).First(&audit).Error; err != nil ||
+									audit.OrganizationId != wantOrg || audit.OperatorUserId != target.Id ||
+									audit.OperatorName != target.Username {
+									t.Fatalf("create-first audit = %+v err=%v", audit, err)
+								}
+							})
+						}
+					})
+				}
+			})
+
 			t.Run("cli_audit_boundary", func(t *testing.T) {
 				reset(t)
 				env := stage4PortabilityEnv(t, db)
 				orgA := env.createOrg("Stage4 CLI Audit A", 0)
 				orgB := env.createOrg("Stage4 CLI Audit B", 0)
 				userB := env.createUser("stage4-cli-audit-user-b", model.RoleSelfService, orgB.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+				issuer := deviceTokenTestIssuer(t, env)
 				tokenA, _, err := AllService.DeviceTokenService.CreateForScope(
 					env.scope(orgA.Id), "stage4-cli-audit-a",
-					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 				if err != nil {
 					t.Fatalf("create CLI audit token: %v", err)
 				}
@@ -1854,9 +2128,10 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				if err := db.Create(mixedUser).Error; err != nil {
 					t.Fatalf("seed mixed-case user: %v", err)
 				}
+				issuer := deviceTokenTestIssuer(t, env)
 				tokenA, _, err := AllService.DeviceTokenService.CreateForScope(
 					env.scope(orgA.Id), "stage4-cli-collation-a",
-					[]string{model.DeviceTokenScopeDevicesWrite}, 0, nil)
+					[]string{model.DeviceTokenScopeDevicesWrite}, 0, issuer)
 				if err != nil {
 					t.Fatalf("create CLI collation token: %v", err)
 				}

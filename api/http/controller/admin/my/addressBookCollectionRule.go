@@ -260,21 +260,31 @@ func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 
-	ex, lookupErr := service.AllService.AddressBookService.RuleInfoByIdChecked(f.Id)
-	if lookupErr != nil {
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+	var ex *model.AddressBookCollectionRule
+	var lookupErr error
+	if service.OrganizationsFeatureEnabled() {
+		ex, lookupErr = service.AllService.AddressBookService.RuleInfoByIdAndOwnerChecked(u.Id, f.Id)
+		if lookupErr != nil {
+			respondMyDatabaseUnavailable(c)
 			return
 		}
-		ex = nil
-	}
-	if ex == nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-		return
-	}
-	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-		return
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+	} else {
+		ex, lookupErr = service.AllService.AddressBookService.RuleInfoByIdChecked(f.Id)
+		if lookupErr != nil {
+			ex = nil
+		}
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if ex.UserId != u.Id {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
 	}
 	t := f
 	msg, res, checkErr := abcr.checkForm(u, t)
@@ -317,22 +327,32 @@ func (abcr *AddressBookCollectionRule) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	ex, lookupErr := service.AllService.AddressBookService.RuleInfoByIdChecked(f.Id)
-	if lookupErr != nil {
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+	u := service.AllService.UserService.CurUser(c)
+	var ex *model.AddressBookCollectionRule
+	var lookupErr error
+	if service.OrganizationsFeatureEnabled() {
+		ex, lookupErr = service.AllService.AddressBookService.RuleInfoByIdAndOwnerChecked(u.Id, f.Id)
+		if lookupErr != nil {
+			respondMyDatabaseUnavailable(c)
 			return
 		}
-		ex = nil
-	}
-	if ex == nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-		return
-	}
-	u := service.AllService.UserService.CurUser(c)
-	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-		return
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+	} else {
+		ex, lookupErr = service.AllService.AddressBookService.RuleInfoByIdChecked(f.Id)
+		if lookupErr != nil {
+			ex = nil
+		}
+		if ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if ex.UserId != u.Id {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
 	}
 
 	err := service.AllService.AddressBookService.DeleteRule(ex)

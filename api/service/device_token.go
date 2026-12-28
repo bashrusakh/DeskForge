@@ -97,53 +97,6 @@ func normalizeDeviceTokenCreateInput(name string, scopes []string, expiresAt int
 	return name, canonicalScopes, nil
 }
 
-// lockDeviceTokenCreatorOrganization derives the persisted organization of an
-// operator creating a token through the legacy Create path inside the token
-// write transaction. Global staff and nil operators are server-scoped (0); a
-// non-global account must be an enabled member of an enabled organization. For
-// an organization-bound operator the organization row is locked before the
-// operator row, matching the organization-disable lock order.
-func lockDeviceTokenCreatorOrganization(tx *gorm.DB, operatorID uint) (uint, error) {
-	if tx == nil || operatorID == 0 {
-		return 0, ErrOrgContextDenied
-	}
-	var candidate model.User
-	err := tx.Select("id", "role", "status", "organization_id", "org_role").
-		First(&candidate, operatorID).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, ErrOrgContextDenied
-	}
-	if err != nil {
-		return 0, err
-	}
-	if isGlobalStaffRole(effectiveUserRole(&candidate)) {
-		return 0, nil
-	}
-	if candidate.Status != model.COMMON_STATUS_ENABLE ||
-		candidate.OrganizationId == 0 || !validOrganizationRole(candidate.OrgRole) {
-		return 0, ErrOrgContextDenied
-	}
-	orgID := candidate.OrganizationId
-	if _, err := lockEnabledOrganizationForTokenCreation(tx, orgID); err != nil {
-		return 0, err
-	}
-	var locked model.User
-	err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Select("id", "role", "status", "organization_id", "org_role").
-		First(&locked, operatorID).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, ErrOrgContextDenied
-	}
-	if err != nil {
-		return 0, err
-	}
-	if isGlobalStaffRole(effectiveUserRole(&locked)) || locked.Status != model.COMMON_STATUS_ENABLE ||
-		!validOrganizationRole(locked.OrgRole) || locked.OrganizationId != orgID {
-		return 0, ErrOrgContextDenied
-	}
-	return orgID, nil
-}
-
 // lockEnabledOrganizationForTokenCreation locks and validates one enabled
 // organization for organization-bound token insertion.
 func lockEnabledOrganizationForTokenCreation(tx *gorm.DB, orgID uint) (*model.Organization, error) {
@@ -164,29 +117,163 @@ func lockEnabledOrganizationForTokenCreation(tx *gorm.DB, orgID uint) (*model.Or
 	return &org, nil
 }
 
-// deviceTokenBinder validates and resolves one token's organization binding
-// inside the token write transaction. Organization-bound inserts lock the
-// organization row (and, for legacy Create, the operator row) before any token
-// row is inserted.
-type deviceTokenBinder func(tx *gorm.DB) (uint, error)
+// lockDeviceTokenOperator locks the persisted operator row inside the token
+// write transaction and returns the locked snapshot used for validation,
+// CreatedByUserId and audit attribution.
+func lockDeviceTokenOperator(tx *gorm.DB, operatorID uint) (*model.User, error) {
+	if tx == nil || operatorID == 0 {
+		return nil, ErrOrgContextDenied
+	}
+	var operator model.User
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id", "username", "role", "status", "organization_id", "org_role").
+		First(&operator, operatorID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrOrgContextDenied
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &operator, nil
+}
+
+// persistedDeviceTokenGlobalOperator reports whether a locked persisted account
+// may create server-scoped tokens: an enabled global administrator or operator.
+// Auditors are read-only and organization accounts are not global staff.
+func persistedDeviceTokenGlobalOperator(operator *model.User) bool {
+	return operator != nil && operator.Status == model.COMMON_STATUS_ENABLE &&
+		(operator.Role == model.RoleAdmin || operator.Role == model.RoleOperator)
+}
+
+// persistedDeviceTokenOrgOperator reports whether a locked persisted account
+// may create tokens for orgID: a global administrator (matching OrgGuard
+// selected-organization behavior) or an enabled organization administrator of
+// that same enabled organization. Global operators, auditors, foreign-org and
+// organization member accounts are rejected.
+func persistedDeviceTokenOrgOperator(operator *model.User, orgID uint) bool {
+	if operator == nil || operator.Status != model.COMMON_STATUS_ENABLE || orgID == 0 {
+		return false
+	}
+	switch operator.Role {
+	case model.RoleAdmin:
+		return true
+	case model.RoleSelfService:
+		return operator.OrganizationId == orgID && operator.OrgRole == model.OrgRoleAdmin
+	default:
+		return false
+	}
+}
+
+// bindDeviceTokenCreate locks and validates the persisted operator for the
+// legacy Create path. Global staff create organization-zero tokens; a
+// non-global organization administrator creates a token bound to its enabled
+// organization after locking that organization row first.
+func bindDeviceTokenCreate(tx *gorm.DB, operatorID uint) (uint, *model.User, error) {
+	if tx == nil || operatorID == 0 {
+		return 0, nil, ErrOrgContextDenied
+	}
+	var candidate model.User
+	err := tx.Select("id", "role", "organization_id").First(&candidate, operatorID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil, ErrOrgContextDenied
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	if isGlobalStaffRole(candidate.Role) {
+		locked, err := lockDeviceTokenOperator(tx, operatorID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !persistedDeviceTokenGlobalOperator(locked) {
+			return 0, nil, ErrOrgContextDenied
+		}
+		return 0, locked, nil
+	}
+	if candidate.OrganizationId == 0 {
+		locked, err := lockDeviceTokenOperator(tx, operatorID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if persistedDeviceTokenGlobalOperator(locked) {
+			return 0, locked, nil
+		}
+		return 0, nil, ErrOrgContextDenied
+	}
+	org, err := lockEnabledOrganizationForTokenCreation(tx, candidate.OrganizationId)
+	if err != nil {
+		return 0, nil, err
+	}
+	locked, err := lockDeviceTokenOperator(tx, operatorID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if org.Status != model.OrganizationStatusEnabled ||
+		locked.Status != model.COMMON_STATUS_ENABLE ||
+		locked.Role != model.RoleSelfService ||
+		locked.OrgRole != model.OrgRoleAdmin ||
+		locked.OrganizationId != org.Id {
+		return 0, nil, ErrOrgContextDenied
+	}
+	return org.Id, locked, nil
+}
+
+// bindDeviceTokenCreateForScope locks and validates the target organization
+// (for an organization scope) and persisted operator. Organization-bound
+// creation locks the organization row before the operator row, then revalidates
+// both locked rows before any token row is written.
+func bindDeviceTokenCreateForScope(tx *gorm.DB, scope Scope, operatorID uint) (uint, *model.User, error) {
+	if tx == nil || operatorID == 0 {
+		return 0, nil, ErrOrgContextDenied
+	}
+	if scope.Global {
+		locked, err := lockDeviceTokenOperator(tx, operatorID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !persistedDeviceTokenGlobalOperator(locked) {
+			return 0, nil, ErrOrgContextDenied
+		}
+		return 0, locked, nil
+	}
+	org, err := lockEnabledOrganizationForTokenCreation(tx, scope.OrgId)
+	if err != nil {
+		return 0, nil, err
+	}
+	locked, err := lockDeviceTokenOperator(tx, operatorID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if org.Status != model.OrganizationStatusEnabled ||
+		!persistedDeviceTokenOrgOperator(locked, scope.OrgId) {
+		return 0, nil, ErrOrgContextDenied
+	}
+	return org.Id, locked, nil
+}
+
+// deviceTokenBinder validates and resolves one token's organization binding and
+// persisted operator attribution inside the token write transaction.
+type deviceTokenBinder func(tx *gorm.DB) (uint, *model.User, error)
 
 // storeDeviceToken inserts one token bound to the organization returned by
 // bind and audits the creation in the same transaction. Expected binding
 // rejections write no token row and no creation audit; flag-off callers bind
 // organization 0 without extra queries so their behavior is unchanged.
-func (ds *DeviceTokenService) storeDeviceToken(name, canonicalScopes string, expiresAt int64, operator *model.User, bind deviceTokenBinder) (*model.DeviceApiToken, string, error) {
+func (ds *DeviceTokenService) storeDeviceToken(name, canonicalScopes string, expiresAt int64, bind deviceTokenBinder) (*model.DeviceApiToken, string, error) {
 	secret, hash, err := newDeviceTokenSecret()
 	if err != nil {
 		return nil, "", err
 	}
 	var token *model.DeviceApiToken
 	var auditOrgID uint
+	var resolvedOperator *model.User
 	writeAttempted := false
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		organizationID, err := bind(tx)
+		organizationID, boundOperator, err := bind(tx)
 		if err != nil {
 			return err
 		}
+		resolvedOperator = boundOperator
 		auditOrgID = featureAuditOrganization(organizationID)
 		token = &model.DeviceApiToken{
 			OrganizationId: organizationID,
@@ -195,8 +282,8 @@ func (ds *DeviceTokenService) storeDeviceToken(name, canonicalScopes string, exp
 			Scopes:         canonicalScopes,
 			ExpiresAt:      expiresAt,
 		}
-		if operator != nil {
-			token.CreatedByUserId = operator.Id
+		if resolvedOperator != nil {
+			token.CreatedByUserId = resolvedOperator.Id
 		}
 		writeAttempted = true
 		if err := tx.Create(token).Error; err != nil {
@@ -204,7 +291,7 @@ func (ds *DeviceTokenService) storeDeviceToken(name, canonicalScopes string, exp
 		}
 		entry := ServerAuditEntry{
 			OrganizationId: auditOrgID,
-			Operator:       operator,
+			Operator:       resolvedOperator,
 			Action:         model.ServerAuditActionDeviceTokenCreate,
 			ObjectId:       strconv.FormatUint(uint64(token.Id), 10),
 			Result:         model.ServerAuditResultSuccess,
@@ -232,7 +319,7 @@ func (ds *DeviceTokenService) storeDeviceToken(name, canonicalScopes string, exp
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		ServerAuditEntry{
 			OrganizationId: auditOrgID,
-			Operator:       operator,
+			Operator:       resolvedOperator,
 			Action:         model.ServerAuditActionDeviceTokenCreate,
 		},
 		outcome, serverAuditFailureReason(outcome.closureErr), false,
@@ -244,29 +331,38 @@ func (ds *DeviceTokenService) storeDeviceToken(name, canonicalScopes string, exp
 // entry in the same transaction. The plaintext secret is returned exactly once
 // and is never stored; only its hash is persisted.
 //
-// With the organization feature enabled, the token is bound to the persisted
-// operator's enabled organization inside the write transaction when the
-// operator is a non-global org member; global staff and nil operators create a
-// server-scoped token (organization 0).
+// With the organization feature enabled, the persisted enabled operator is
+// validated and locked inside the write transaction and its locked snapshot is
+// used for CreatedByUserId and audit attribution. Enabled global administrators
+// and operators create server-scoped tokens (organization 0); an enabled
+// non-global organization administrator creates a token bound to its enabled
+// organization after the organization row is locked. Flag-off behavior is
+// unchanged.
 func (ds *DeviceTokenService) Create(name string, scopes []string, expiresAt int64, operator *model.User) (*model.DeviceApiToken, string, error) {
 	name, canonicalScopes, err := normalizeDeviceTokenCreateInput(name, scopes, expiresAt)
 	if err != nil {
 		return nil, "", err
 	}
-	bind := func(tx *gorm.DB) (uint, error) {
-		if !organizationsFeatureEnabled() || operator == nil || operator.Id == 0 {
-			return 0, nil
+	bind := func(tx *gorm.DB) (uint, *model.User, error) {
+		if !organizationsFeatureEnabled() {
+			return 0, operator, nil
 		}
-		return lockDeviceTokenCreatorOrganization(tx, operator.Id)
+		if operator == nil || operator.Id == 0 {
+			return 0, nil, ErrOrgContextDenied
+		}
+		return bindDeviceTokenCreate(tx, operator.Id)
 	}
-	return ds.storeDeviceToken(name, canonicalScopes, expiresAt, operator, bind)
+	return ds.storeDeviceToken(name, canonicalScopes, expiresAt, bind)
 }
 
 // CreateForScope stores a device API token explicitly scoped to scope. A global
 // scope creates a server-scoped token (organization 0); an organization scope
 // requires an existing enabled organization, locked inside the write
-// transaction, and binds the token to it. No HTTP route exposes this yet; it is
-// the service-level path for an org-scoped administrator surface.
+// transaction, and binds the token to it. With the flag on, every creation path
+// validates and locks the persisted operator inside the write transaction and
+// uses its locked snapshot for CreatedByUserId and audit attribution. No HTTP
+// route exposes this yet; it is the service-level path for an org-scoped
+// administrator surface.
 func (ds *DeviceTokenService) CreateForScope(scope Scope, name string, scopes []string, expiresAt int64, operator *model.User) (*model.DeviceApiToken, string, error) {
 	if err := scope.Validate(); err != nil {
 		return nil, "", err
@@ -275,17 +371,23 @@ func (ds *DeviceTokenService) CreateForScope(scope Scope, name string, scopes []
 	if err != nil {
 		return nil, "", err
 	}
-	bind := func(tx *gorm.DB) (uint, error) {
-		if scope.Global {
-			return 0, nil
+	bind := func(tx *gorm.DB) (uint, *model.User, error) {
+		if !organizationsFeatureEnabled() {
+			if scope.Global {
+				return 0, operator, nil
+			}
+			org, err := lockEnabledOrganizationForTokenCreation(tx, scope.OrgId)
+			if err != nil {
+				return 0, nil, err
+			}
+			return org.Id, operator, nil
 		}
-		org, err := lockEnabledOrganizationForTokenCreation(tx, scope.OrgId)
-		if err != nil {
-			return 0, err
+		if operator == nil || operator.Id == 0 {
+			return 0, nil, ErrOrgContextDenied
 		}
-		return org.Id, nil
+		return bindDeviceTokenCreateForScope(tx, scope, operator.Id)
 	}
-	return ds.storeDeviceToken(name, canonicalScopes, expiresAt, operator, bind)
+	return ds.storeDeviceToken(name, canonicalScopes, expiresAt, bind)
 }
 
 // Authenticate resolves a plaintext secret by its hash and returns the token
