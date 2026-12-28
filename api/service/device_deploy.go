@@ -52,6 +52,12 @@ const DeviceDeployTTL = 24 * time.Hour
 // deviceDeployNow is the clock seam for deployment expiry and consumption.
 var deviceDeployNow = time.Now
 
+// deployPolicyTransaction runs one deployment policy transaction. Tests
+// replace it to inject a lost commit acknowledgement.
+var deployPolicyTransaction = func(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) error {
+	return db.WithContext(ctx).Transaction(fn)
+}
+
 // NormalizeDeviceDeployTuple validates one stock deploy body and returns the
 // stored forms: the UUID as canonical lower-case hex and the 32-byte public key
 // as lower-case hex. The id uses the peer-id grammar, the UUID accepts the same
@@ -192,7 +198,7 @@ func (ds *DeviceDeploymentService) Deploy(id, uuid, pk string, token *model.Devi
 		tupleMismatch := normalizeErr != nil || registrationUuid != normalizedUuid ||
 			!strings.EqualFold(registration.Pk, pkHex)
 		if organizationsFeatureEnabled() {
-			return deployRegisteredPeerForOrg(id, tokenId, tokenOrg, tupleMismatch)
+			return deployRegisteredPeerForOrg(id, registration.Guid, tokenId, tokenOrg, tupleMismatch, lookup)
 		}
 		if tupleMismatch {
 			recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, tokenOrg, id, DeviceDeployResultIDTaken))
@@ -227,7 +233,7 @@ func (ds *DeviceDeploymentService) Deploy(id, uuid, pk string, token *model.Devi
 // organizations enabled. It locks and re-checks the persisted token before
 // deciding the peer attribution and writes the answer audit in the same
 // transaction, serializing with token revoke and organization disable cleanup.
-func deployRegisteredPeerForOrg(id string, tokenId, tokenOrg uint, tupleMismatch bool) DeviceDeployResult {
+func deployRegisteredPeerForOrg(id, registrationGuid string, tokenId, tokenOrg uint, tupleMismatch bool, lookup PeerClaimLookup) DeviceDeployResult {
 	result := DeviceDeployResultServerError
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		now := deviceDeployNow().Unix()
@@ -237,7 +243,7 @@ func deployRegisteredPeerForOrg(id string, tokenId, tokenOrg uint, tupleMismatch
 		if tupleMismatch {
 			result = DeviceDeployResultIDTaken
 		} else {
-			allowed, err := registrationPeerOrgAllowed(tx, id, tokenOrg)
+			allowed, err := registrationPeerOrgAllowed(tx, id, registrationGuid, tokenOrg, lookup)
 			if err != nil {
 				return err
 			}
@@ -312,12 +318,14 @@ func auditedNewDeviceDeployment(id, uuidHex, pkHex string, tokenId, tokenOrg uin
 // registrationPeerOrgAllowed checks an existing HBBS registration's projection
 // attribution against the presenting token organization. With organizations
 // enabled, a token may reuse an already attributed peer only for the same
-// organization; an unowned/org-zero projection row requires a consumed
-// deployment belonging to the token organization. Server-scoped legacy tokens
-// (org 0) keep accepting unowned rows but never an org-attributed row.
-func registrationPeerOrgAllowed(db *gorm.DB, id string, tokenOrg uint) (bool, error) {
+// organization; an unowned/org-zero projection row requires a matched
+// projection row whose GUID equals the captured registration GUID and a valid
+// receipt binding that GUID to the token organization. A missing projection row
+// grants no right. Server-scoped legacy tokens (org 0) keep accepting unowned
+// rows but never an org-attributed row.
+func registrationPeerOrgAllowed(db *gorm.DB, id, registrationGuid string, tokenOrg uint, lookup PeerClaimLookup) (bool, error) {
 	var peers []model.Peer
-	if err := db.Select("row_id", "id", "user_id", "group_id", "assignment_state").
+	if err := db.Select("row_id", "id", "user_id", "group_id", "assignment_state", "guid", "match_state").
 		Where("id = ?", id).Find(&peers).Error; err != nil {
 		return false, err
 	}
@@ -325,7 +333,7 @@ func registrationPeerOrgAllowed(db *gorm.DB, id string, tokenOrg uint) (bool, er
 		if tokenOrg == 0 {
 			return true, nil
 		}
-		return hasConsumedDeploymentOrg(db, id, tokenOrg)
+		return false, nil
 	}
 	for i := range peers {
 		org, err := PeerOrganizationID(db, &peers[i])
@@ -341,9 +349,8 @@ func registrationPeerOrgAllowed(db *gorm.DB, id string, tokenOrg uint) (bool, er
 		if tokenOrg == 0 {
 			continue
 		}
-		allowed, err := hasConsumedDeploymentOrg(db, id, tokenOrg)
-		if err != nil || !allowed {
-			return allowed, err
+		if !hasValidDeployReceiptProof(&peers[i], registrationGuid, tokenOrg, lookup) {
+			return false, nil
 		}
 	}
 	return true, nil
@@ -371,16 +378,6 @@ func existingDeployPeerOrgConflict(db *gorm.DB, id string, tokenOrg uint) (bool,
 		}
 	}
 	return false, nil
-}
-
-// hasConsumedDeploymentOrg reports whether the id has a consumed deployment
-// attributed to orgID.
-func hasConsumedDeploymentOrg(db *gorm.DB, id string, orgID uint) (bool, error) {
-	var count int64
-	err := db.Model(&model.DeviceDeployment{}).
-		Where("id = ? AND consumed_at > 0 AND organization_id = ?", id, orgID).
-		Count(&count).Error
-	return count > 0, err
 }
 
 // loadDeviceDeployment returns the one deployment row for the peer id, or nil
@@ -692,33 +689,84 @@ func validateDeployPolicyTuple(id, uuidHex, pkHex string) error {
 // The guarded update is the concurrency control: concurrent queries for one
 // record serialize on the row and exactly one observes consumed_at = 0.
 func DeployPolicyDecision(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex string) (bool, error) {
+	decision, err := deployPolicyDecisionCore(ctx, db, id, uuidHex, pkHex)
+	return decision.allow, err
+}
+
+// DeployConsumeDecision answers one v1 deploy-consume query. It shares the
+// deploy-policy transaction rules and returns a grant only for a confirmed
+// committed consume of an organization-owned row while organizations are
+// enabled.
+func DeployConsumeDecision(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex string) (model.DeployConsumeAnswer, error) {
+	deny := model.DeployConsumeAnswer{Version: 1}
+	decision, err := deployPolicyDecisionCore(ctx, db, id, uuidHex, pkHex)
+	if err != nil {
+		return deny, err
+	}
+	answer := model.DeployConsumeAnswer{Version: 1, Allow: decision.allow}
+	if !decision.allow || !decision.consumed || !decision.orgScoped ||
+		decision.row.OrganizationId == 0 {
+		return answer, nil
+	}
+	guid, err := newDeployConsumeGuid()
+	if err != nil {
+		return deny, fmt.Errorf("deploy policy: generate grant guid: %w", err)
+	}
+	receipt, err := buildDeployReceipt(guid, decision.row, decision.consumedAt)
+	if err != nil {
+		return deny, fmt.Errorf("deploy policy: build grant receipt: %w", err)
+	}
+	answer.Guid = guid
+	answer.Receipt = receipt
+	return answer, nil
+}
+
+// deployConsumeDecision is the internal outcome of one deploy decision shared
+// by the old deploy-policy and v1 deploy-consume entry points.
+type deployConsumeDecision struct {
+	allow      bool
+	consumed   bool
+	orgScoped  bool
+	row        model.DeviceDeployment
+	consumedAt int64
+}
+
+func deployPolicyDecisionCore(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex string) (deployConsumeDecision, error) {
 	if db == nil {
-		return false, errors.New("deploy policy: no database")
+		return deployConsumeDecision{}, errors.New("deploy policy: no database")
 	}
 	if err := validateDeployPolicyTuple(id, uuidHex, pkHex); err != nil {
-		return false, err
+		return deployConsumeDecision{}, err
 	}
 	require, err := requireDeploymentEnabled(db.WithContext(ctx))
 	if err != nil {
-		return false, fmt.Errorf("deploy policy: read policy: %w", err)
+		return deployConsumeDecision{}, fmt.Errorf("deploy policy: read policy: %w", err)
 	}
 	if !require {
-		return true, nil
+		return deployConsumeDecision{allow: true}, nil
 	}
 	if organizationsFeatureEnabled() {
 		for attempt := 0; attempt < 2; attempt++ {
-			allow, retry, err := deployPolicyDecisionOrgOnce(ctx, db, id, uuidHex, pkHex)
+			decision, retry, err := deployPolicyDecisionOrgOnce(ctx, db, id, uuidHex, pkHex)
 			if err != nil {
-				return false, fmt.Errorf("deploy policy: consume deployment: %w", err)
+				return deployConsumeDecision{}, fmt.Errorf("deploy policy: consume deployment: %w", err)
 			}
 			if !retry {
-				return allow, nil
+				return decision, nil
 			}
 		}
-		return false, nil
+		return deployConsumeDecision{}, nil
 	}
-	allow := false
-	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	decision, err := deployPolicyDecisionNonOrgOnce(ctx, db, id, uuidHex, pkHex)
+	if err != nil {
+		return deployConsumeDecision{}, fmt.Errorf("deploy policy: consume deployment: %w", err)
+	}
+	return decision, nil
+}
+
+func deployPolicyDecisionNonOrgOnce(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex string) (deployConsumeDecision, error) {
+	decision := deployConsumeDecision{}
+	err := deployPolicyTransaction(ctx, db, func(tx *gorm.DB) error {
 		now := deviceDeployNow().Unix()
 		guarded := tx.Model(&model.DeviceDeployment{}).
 			Where(
@@ -746,13 +794,16 @@ func DeployPolicyDecision(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex s
 		if err := recordServerAudit(tx, entry); err != nil {
 			return err
 		}
-		allow = true
+		decision.allow = true
+		decision.consumed = true
+		decision.row = row
+		decision.consumedAt = now
 		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("deploy policy: consume deployment: %w", err)
+		return deployConsumeDecision{}, err
 	}
-	return allow, nil
+	return decision, nil
 }
 
 // errDeployPolicyCandidateChanged asks for one retry with a fresh transaction
@@ -765,9 +816,9 @@ var errDeployPolicyCandidateChanged = errors.New("deploy policy: deployment cand
 // then locked before the deployment row (the shared token -> deployment lock
 // order), and the deployment candidate is re-read under its row lock so a
 // concurrent replacement is retried instead of consuming a mismatched row.
-func deployPolicyDecisionOrgOnce(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex string) (bool, bool, error) {
-	allow := false
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func deployPolicyDecisionOrgOnce(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex string) (deployConsumeDecision, bool, error) {
+	decision := deployConsumeDecision{}
+	err := deployPolicyTransaction(ctx, db, func(tx *gorm.DB) error {
 		now := deviceDeployNow().Unix()
 		var candidate model.DeviceDeployment
 		if err := tx.Select("row_id", "id", "token_id", "organization_id", "consumed_at", "expires_at", "uuid_hex", "pk_hex").
@@ -840,16 +891,20 @@ func deployPolicyDecisionOrgOnce(ctx context.Context, db *gorm.DB, id, uuidHex, 
 		if err := recordServerAudit(tx, entry); err != nil {
 			return err
 		}
-		allow = true
+		decision.allow = true
+		decision.consumed = true
+		decision.orgScoped = true
+		decision.row = row
+		decision.consumedAt = now
 		return nil
 	})
 	if err != nil {
 		if errors.Is(err, errDeployPolicyCandidateChanged) {
-			return false, true, nil
+			return deployConsumeDecision{}, true, nil
 		}
-		return false, false, err
+		return deployConsumeDecision{}, false, err
 	}
-	return allow, false, nil
+	return decision, false, nil
 }
 
 // validateDeployPolicyTokenBinding locks and validates the token persisted on
@@ -884,4 +939,10 @@ func validateDeployPolicyTokenBinding(tx *gorm.DB, row *model.DeviceDeployment, 
 // DeployPolicyDecision, bounded by the caller's context deadline.
 func (ds *DeviceDeploymentService) DeployPolicy(ctx context.Context, id, uuidHex, pkHex string) (bool, error) {
 	return DeployPolicyDecision(ctx, DB, id, uuidHex, pkHex)
+}
+
+// DeployConsume is the v1 loopback handler entry point: the same decision as
+// DeployConsumeDecision, bounded by the caller's context deadline.
+func (ds *DeviceDeploymentService) DeployConsume(ctx context.Context, id, uuidHex, pkHex string) (model.DeployConsumeAnswer, error) {
+	return DeployConsumeDecision(ctx, DB, id, uuidHex, pkHex)
 }

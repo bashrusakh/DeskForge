@@ -34,3 +34,17 @@ type DeviceDeployment struct {
 type DeviceDeployAnswer struct {
 	Result string `json:"result"`
 }
+
+// DeployReceiptV1MaxBytes is the maximum encoded length of one v1 deployment
+// receipt.
+const DeployReceiptV1MaxBytes = 142
+
+// DeployConsumeAnswer is the exact v1 loopback answer of one deploy-consume
+// request. Version must be 1. A grant carries only guid and receipt beside the
+// allow flag.
+type DeployConsumeAnswer struct {
+	Version int    `json:"v"`
+	Allow   bool   `json:"allow"`
+	Guid    string `json:"guid,omitempty"`
+	Receipt string `json:"receipt,omitempty"`
+}

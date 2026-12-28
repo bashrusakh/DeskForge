@@ -4016,6 +4016,9 @@ impl RendezvousServer {
             IdCommand::PeerDelete(guid) => {
                 res = self.peer_delete(&guid).await;
             }
+            IdCommand::PeerDeployReceipt(guid) => {
+                res = self.peer_deploy_receipt(&guid).await;
+            }
             IdCommand::MustLogin(Some(value)) => {
                 MUST_LOGIN.store(value, Ordering::SeqCst);
             }
@@ -4152,6 +4155,34 @@ impl RendezvousServer {
             };
         }
         "SERVER_ERROR".to_owned()
+    }
+
+    /// Read one persisted deployment receipt by registration GUID. Only the
+    /// exact v1 JSON answer is returned; the stored IP and any other peer
+    /// info never leave this command.
+    async fn peer_deploy_receipt(&self, guid: &[u8; 16]) -> String {
+        let info = match self.pm.db.get_peer_info_by_guid(guid).await {
+            Ok(Some(info)) => info,
+            Ok(None) => return "NOT_FOUND".to_owned(),
+            Err(_) => {
+                log::error!("peer-deploy-receipt: database read failed");
+                return "SERVER_ERROR".to_owned();
+            }
+        };
+        let parsed = parse_peer_info(&info);
+        let Some(receipt) = parsed.deploy_receipt.as_deref() else {
+            return "NOT_FOUND".to_owned();
+        };
+        if !crate::api_policy::valid_deploy_receipt_for_guid(receipt, guid) {
+            return "NOT_FOUND".to_owned();
+        }
+        match serde_json::to_string(&PeerDeployReceiptJson { v: 1, receipt }) {
+            Ok(json) => json,
+            Err(_) => {
+                log::error!("peer-deploy-receipt: serialization failed");
+                "SERVER_ERROR".to_owned()
+            }
+        }
     }
 
     async fn peer_get(&self, result: ResultType<Option<PeerRecord>>) -> String {
@@ -4857,6 +4888,14 @@ struct PeerRegistrationJson {
     last_seen: i64,
 }
 
+/// The `peer-deploy-receipt` answer: the v1 marker and the stored receipt
+/// only, never the stored peer info or IP.
+#[derive(serde_derive::Serialize)]
+struct PeerDeployReceiptJson<'a> {
+    v: u8,
+    receipt: &'a str,
+}
+
 /// One `peer-get` registration item: the shared projection plus the
 /// registration public key as lower-case hex. The key is public material,
 /// never a private key; `peer-list` stays without it.
@@ -5123,6 +5162,7 @@ async fn next_or_pending(
 mod tests {
     use super::*;
     use crate::api_policy::test_support::{AdmissionCall, FakePolicy, GuidPolicy};
+    use crate::api_policy::DeployDecision;
     use crate::database::Database;
     use hbb_common::tokio;
     use once_cell::sync::Lazy;
@@ -5728,7 +5768,7 @@ mod tests {
         let uuid = Bytes::from_static(b"uuid-a");
         let pk = Bytes::from(vec![0xab; 32]);
         // The API denies while no deployment record matches the identity.
-        ts.policy.set_deploy(Some(false));
+        ts.policy.set_deploy(Some(DeployDecision::Deny));
         assert_eq!(
             register(
                 &mut ts.server,
@@ -5755,7 +5795,7 @@ mod tests {
         );
 
         // After a successful deploy the same registration is accepted.
-        ts.policy.set_deploy(Some(true));
+        ts.policy.set_deploy(Some(DeployDecision::Allow));
         assert_eq!(
             register(
                 &mut ts.server,
@@ -5777,7 +5817,7 @@ mod tests {
 
         // A refresh of the existing registration never asks again, even
         // while the API would deny.
-        ts.policy.set_deploy(Some(false));
+        ts.policy.set_deploy(Some(DeployDecision::Deny));
         assert_eq!(
             register(
                 &mut ts.server,
@@ -5808,7 +5848,7 @@ mod tests {
             OK
         );
         assert_eq!(ts.policy.deploy_calls().len(), 1);
-        ts.policy.set_deploy(Some(false));
+        ts.policy.set_deploy(Some(DeployDecision::Deny));
         // A rename moves an existing registration; it consumes nothing.
         assert_eq!(
             register(
@@ -6594,7 +6634,7 @@ mod tests {
         };
         // The deployment was already consumed; a resurrection must not get a
         // second consult.
-        ts.policy.set_deploy(Some(false));
+        ts.policy.set_deploy(Some(DeployDecision::Deny));
 
         let (reached_tx, mut reached_rx) = mpsc::unbounded_channel();
         let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
@@ -6712,6 +6752,296 @@ mod tests {
                 .check_cmd(format!("peer-delete {unknown}").as_bytes())
                 .await,
             "SERVER_ERROR"
+        );
+    }
+
+    #[tokio::test]
+    async fn peer_deploy_receipt_command_reports_only_valid_stored_receipts() {
+        use crate::database::InsertPeerOutcome;
+        use register_pk_response::Result::OK;
+
+        let mut ts = test_server_policy().await;
+        let addr: SocketAddr = "127.0.0.40:5000".parse().unwrap();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from(vec![0xab; 32]);
+        let guid = [0x41u8; 16];
+        let guid_hex = bin2hex(&guid);
+        let receipt = format!("v1:{guid_hex}:9:77:{}", "b".repeat(64));
+        ts.policy.set_deploy(Some(DeployDecision::Grant {
+            guid,
+            receipt: receipt.clone(),
+        }));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-deploy-receipt 1 {guid_hex}").as_bytes())
+                .await,
+            format!(r#"{{"v":1,"receipt":"{receipt}"}}"#)
+        );
+
+        // peer-get/peer-list output is unchanged and never exposes the
+        // receipt or the info field.
+        for command in [
+            "peer-get id 123456789".to_owned(),
+            format!("peer-get guid {guid_hex}"),
+            "peer-list 0 10".to_owned(),
+            "peer-list-lean 0 10".to_owned(),
+        ] {
+            let answer = ts.server.check_cmd(command.as_bytes()).await;
+            assert!(
+                !answer.contains(&receipt) && !answer.contains("deploy_receipt"),
+                "{command} exposed the receipt: {answer}"
+            );
+        }
+
+        // A row without a receipt and a missing row are NOT_FOUND.
+        ts.policy.set_deploy(Some(DeployDecision::Allow));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("987654321", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        let no_receipt_guid = ts
+            .server
+            .pm
+            .db
+            .get_peer("987654321")
+            .await
+            .unwrap()
+            .unwrap()
+            .guid;
+        assert_eq!(
+            ts.server
+                .check_cmd(
+                    format!("peer-deploy-receipt 1 {}", bin2hex(&no_receipt_guid)).as_bytes()
+                )
+                .await,
+            "NOT_FOUND"
+        );
+        assert_eq!(
+            ts.server
+                .check_cmd(b"peer-deploy-receipt 1 00000000000000000000000000000000")
+                .await,
+            "NOT_FOUND"
+        );
+
+        // Legacy, corrupt, invalid, wrongly bound and oversized stored info
+        // all fail closed as NOT_FOUND.
+        let other_receipt = format!("v1:{}:9:77:{}", "0a".repeat(16), "c".repeat(64));
+        let rows: Vec<([u8; 16], String)> = vec![
+            ([0x42; 16], r#"{"ip":"127.0.0.1"}"#.to_owned()),
+            ([0x43; 16], "not json".to_owned()),
+            (
+                [0x44; 16],
+                r#"{"ip":"127.0.0.1","deploy_receipt":7}"#.to_owned(),
+            ),
+            (
+                [0x45; 16],
+                r#"{"ip":"127.0.0.1","deploy_receipt":"v1:bad"}"#.to_owned(),
+            ),
+            (
+                [0x46; 16],
+                format!(r#"{{"ip":"127.0.0.1","deploy_receipt":"{other_receipt}"}}"#),
+            ),
+            (
+                [0x47; 16],
+                format!(
+                    r#"{{"ip":"127.0.0.1","deploy_receipt":"{other_receipt}","pad":"{}"}}"#,
+                    "x".repeat(crate::peer::MAX_PEER_INFO_BYTES)
+                ),
+            ),
+        ];
+        for (index, (bad_guid, info)) in rows.iter().enumerate() {
+            let id = format!("bad-peer-{index}");
+            assert!(matches!(
+                ts.server
+                    .pm
+                    .db
+                    .insert_peer_bounded_with_guid(bad_guid, &id, &uuid, &pk, info, 0)
+                    .await
+                    .unwrap(),
+                InsertPeerOutcome::Inserted(_)
+            ));
+            assert_eq!(
+                ts.server
+                    .check_cmd(format!("peer-deploy-receipt 1 {}", bin2hex(bad_guid)).as_bytes())
+                    .await,
+                "NOT_FOUND",
+                "{info}"
+            );
+        }
+
+        // Malformed and unknown-version commands keep the historical empty
+        // response.
+        for line in [
+            "peer-deploy-receipt",
+            "peer-deploy-receipt 1",
+            "peer-deploy-receipt 2 0123456789abcdef0123456789abcdef",
+            "peer-deploy-receipt 01 0123456789abcdef0123456789abcdef",
+            "peer-deploy-receipt 1 short",
+            "peer-deploy-receipt 1 0123456789abcdef0123456789abcdef extra",
+            "peer-deploy-receipt 1  0123456789abcdef0123456789abcdef",
+        ] {
+            assert_eq!(ts.server.check_cmd(line.as_bytes()).await, "", "{line}");
+        }
+
+        // A database failure is SERVER_ERROR for the Go client.
+        ts.server.pm.db.close_for_test();
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-deploy-receipt 1 {guid_hex}").as_bytes())
+                .await,
+            "SERVER_ERROR"
+        );
+    }
+
+    #[tokio::test]
+    async fn peer_delete_command_clears_receipt_and_reregistration_consumes_again() {
+        use register_pk_response::Result::{NOT_DEPLOYED, OK};
+
+        let mut ts = test_server_policy().await;
+        let addr: SocketAddr = "127.0.0.41:5000".parse().unwrap();
+        let ip = addr.ip().to_string();
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from(vec![0xab; 32]);
+        let first_guid = [0x51u8; 16];
+        let first_receipt = format!("v1:{}:9:1:{}", bin2hex(&first_guid), "b".repeat(64));
+        ts.policy.set_deploy(Some(DeployDecision::Grant {
+            guid: first_guid,
+            receipt: first_receipt.clone(),
+        }));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(ts.policy.deploy_calls().len(), 1);
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-delete {}", bin2hex(&first_guid)).as_bytes())
+                .await,
+            "OK"
+        );
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-deploy-receipt 1 {}", bin2hex(&first_guid)).as_bytes())
+                .await,
+            "NOT_FOUND"
+        );
+
+        // Re-registration consults deployment again; a deny creates nothing.
+        ts.policy.set_deploy(Some(DeployDecision::Deny));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            NOT_DEPLOYED
+        );
+        assert_eq!(ts.policy.deploy_calls().len(), 2);
+        // An allow without grant gets a new GUID and no inherited receipt.
+        ts.policy.set_deploy(Some(DeployDecision::Allow));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg("123456789", "", &uuid, &pk)
+            )
+            .await,
+            OK
+        );
+        assert_eq!(ts.policy.deploy_calls().len(), 3);
+        let row = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(row.guid, first_guid);
+        assert_eq!(row.info, format!(r#"{{"ip":"{ip}"}}"#));
+        let second_guid = row.guid.clone();
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-deploy-receipt 1 {}", bin2hex(&second_guid)).as_bytes())
+                .await,
+            "NOT_FOUND"
+        );
+
+        // Delete again and re-register with a different tuple under a fresh
+        // grant: only the new GUID and receipt persist.
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-delete {}", bin2hex(&second_guid)).as_bytes())
+                .await,
+            "OK"
+        );
+        let third_guid = [0x52u8; 16];
+        let third_receipt = format!("v1:{}:9:3:{}", bin2hex(&third_guid), "d".repeat(64));
+        ts.policy.set_deploy(Some(DeployDecision::Grant {
+            guid: third_guid,
+            receipt: third_receipt.clone(),
+        }));
+        assert_eq!(
+            register(
+                &mut ts.server,
+                addr,
+                register_pk_msg(
+                    "123456789",
+                    "",
+                    &Bytes::from_static(b"uuid-b"),
+                    &Bytes::from_static(b"pk2"),
+                )
+            )
+            .await,
+            OK
+        );
+        assert_eq!(ts.policy.deploy_calls().len(), 4);
+        let row = ts
+            .server
+            .pm
+            .db
+            .get_peer("123456789")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.guid, third_guid);
+        assert_eq!(
+            crate::peer::parse_peer_info(&row.info)
+                .deploy_receipt
+                .as_deref(),
+            Some(third_receipt.as_str())
+        );
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-deploy-receipt 1 {}", bin2hex(&third_guid)).as_bytes())
+                .await,
+            format!(r#"{{"v":1,"receipt":"{third_receipt}"}}"#)
+        );
+        assert_eq!(
+            ts.server
+                .check_cmd(format!("peer-deploy-receipt 1 {}", bin2hex(&first_guid)).as_bytes())
+                .await,
+            "NOT_FOUND"
         );
     }
 

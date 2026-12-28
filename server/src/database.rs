@@ -253,6 +253,17 @@ impl Database {
         Ok(row.map(peer_record))
     }
 
+    /// Read the raw `peer.info` JSON for one 16-byte GUID. A missing row is
+    /// `None` and a NULL column is treated as missing info; callers parse and
+    /// validate the deployment receipt themselves.
+    pub async fn get_peer_info_by_guid(&self, guid: &[u8]) -> ResultType<Option<String>> {
+        let info = sqlx::query_scalar::<_, Option<String>>("select info from peer where guid = ?")
+            .bind(guid)
+            .fetch_optional(&mut *self.pool.acquire().await?)
+            .await?;
+        Ok(info.map(|info| info.unwrap_or_default()))
+    }
+
     /// Read one stable page of registration projections ordered by GUID.
     pub async fn list_peer_records(&self, offset: u32, limit: u32) -> ResultType<Vec<PeerRecord>> {
         let rows = sqlx::query_as::<_, PeerRecordRow>(
@@ -337,7 +348,25 @@ impl Database {
         info: &str,
         cap: usize,
     ) -> ResultType<InsertPeerOutcome> {
-        let guid = uuid::Uuid::new_v4().as_bytes().to_vec();
+        let guid = uuid::Uuid::new_v4();
+        self.insert_peer_bounded_with_guid(guid.as_bytes(), id, uuid, pk, info, cap)
+            .await
+    }
+
+    /// [`Database::insert_peer_bounded`] under an explicit 16-byte GUID, with
+    /// the same cap and unique-conflict semantics. Any unique violation (the
+    /// `peer.id` index or the `peer.guid` primary key) is reported as
+    /// [`InsertPeerOutcome::IdExists`]; the caller resolves it against the
+    /// persisted row and must never substitute another row or GUID.
+    pub async fn insert_peer_bounded_with_guid(
+        &self,
+        guid: &[u8],
+        id: &str,
+        uuid: &[u8],
+        pk: &[u8],
+        info: &str,
+        cap: usize,
+    ) -> ResultType<InsertPeerOutcome> {
         // The cap is a usize operator policy; the SQL comparison is signed.
         // Saturate instead of wrapping a very large cap into a negative bound.
         let cap = i64::try_from(cap).unwrap_or(i64::MAX);
@@ -348,7 +377,7 @@ impl Database {
              where ? = 0 or (select count(*) from peer) < ? \
                 or exists(select 1 from peer where id = ?)",
         )
-        .bind(&guid)
+        .bind(guid)
         .bind(id)
         .bind(uuid)
         .bind(pk)
@@ -360,7 +389,7 @@ impl Database {
         .await;
         match done {
             Ok(done) if done.rows_affected() == 0 => Ok(InsertPeerOutcome::Full),
-            Ok(_) => Ok(InsertPeerOutcome::Inserted(guid)),
+            Ok(_) => Ok(InsertPeerOutcome::Inserted(guid.to_vec())),
             Err(err) if is_unique_violation(&err) => Ok(InsertPeerOutcome::IdExists),
             Err(err) => Err(err.into()),
         }
@@ -914,6 +943,66 @@ mod tests {
                 .unwrap(),
             super::InsertPeerOutcome::Inserted(_)
         ));
+        db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn explicit_guid_insert_and_info_read_by_guid() {
+        let path = std::env::temp_dir().join(format!(
+            "deskforge-db-guid-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = super::Database::new(path.to_str().unwrap()).await.unwrap();
+        let guid = [0x0au8; 16];
+        let receipt = format!("v1:{}:9:77:{}", "0a".repeat(16), "b".repeat(64));
+        let info = format!(r#"{{"ip":"127.0.0.1","deploy_receipt":"{receipt}"}}"#);
+        let super::InsertPeerOutcome::Inserted(inserted) = db
+            .insert_peer_bounded_with_guid(&guid, "123456789", b"uuid", b"pk", &info, 0)
+            .await
+            .unwrap()
+        else {
+            panic!("unexpected insert outcome");
+        };
+        assert_eq!(inserted, guid);
+        let peer = db.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(peer.guid, guid);
+        assert_eq!(peer.info, info);
+        assert_eq!(
+            db.get_peer_info_by_guid(&guid).await.unwrap().as_deref(),
+            Some(info.as_str())
+        );
+        assert!(db
+            .get_peer_info_by_guid(&[0x0b; 16])
+            .await
+            .unwrap()
+            .is_none());
+
+        // A GUID collision under another id is a unique conflict and leaves
+        // the existing row untouched.
+        assert!(matches!(
+            db.insert_peer_bounded_with_guid(&guid, "987654321", b"uuid2", b"pk2", "{}", 0)
+                .await
+                .unwrap(),
+            super::InsertPeerOutcome::IdExists
+        ));
+        assert!(db.get_peer("987654321").await.unwrap().is_none());
+        assert_eq!(db.get_peer("123456789").await.unwrap().unwrap().info, info);
+        // A duplicate id with a fresh GUID is also IdExists.
+        assert!(matches!(
+            db.insert_peer_bounded_with_guid(&[0x0c; 16], "123456789", b"uuid", b"pk", "{}", 0)
+                .await
+                .unwrap(),
+            super::InsertPeerOutcome::IdExists
+        ));
+        // The cap still refuses a new id without writing it.
+        assert!(matches!(
+            db.insert_peer_bounded_with_guid(&[0x0d; 16], "987654321", b"uuid", b"pk", "{}", 1)
+                .await
+                .unwrap(),
+            super::InsertPeerOutcome::Full
+        ));
+        assert_eq!(db.count_peers().await.unwrap(), 1);
         db.pool.close().await;
         let _ = std::fs::remove_file(path);
     }

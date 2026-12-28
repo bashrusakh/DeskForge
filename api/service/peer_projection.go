@@ -95,6 +95,17 @@ func (s ServerCmdRegistrationSource) GetRegistrationById(id string) (*PeerRegist
 	return s.Cmd.PeerGetById(id)
 }
 
+// GetDeployReceiptByGuid reads one stored deployment receipt by registration
+// GUID for the organization claim/assignment verification.
+func (s ServerCmdRegistrationSource) GetDeployReceiptByGuid(guid string) (string, error) {
+	if s.Cmd == nil {
+		return "", errors.New("peer registration source: server command service is not configured")
+	}
+	return s.Cmd.GetPeerDeployReceipt(guid)
+}
+
+var _ DeployReceiptLookup = ServerCmdRegistrationSource{}
+
 // collectRegistrationSnapshot returns the complete registration snapshot for
 // source. A pageable source goes through collectPeerRegistrations; any other
 // source must honor the RegistrationSource completeness contract.

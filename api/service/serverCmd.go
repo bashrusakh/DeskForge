@@ -347,6 +347,7 @@ const (
 // peer-get id <peer-id> | peer-get guid <guid> |
 // peer-list|peer-list-lean <offset> <limit> |
 // peer-status <guid> <status> | peer-delete <guid> |
+// peer-deploy-receipt 1 <guid> |
 // relay-servers|rs [host-list] | ip-blocker|ib [index|IP] [-] |
 // ip-changes|ic [index|peer-id] [-] | always-use-relay|aur [Y|N] |
 // must-login|ml [Y|N] | test-geo|tg IP [IP]
@@ -479,6 +480,12 @@ func PeerStatusCommand(guid string, disabled bool) (ServerCommand, error) {
 // PeerDeleteCommand removes one HBBS registration by GUID.
 func PeerDeleteCommand(guid string) (ServerCommand, error) {
 	return ParseServerCommand(model.ServerCmdTargetIdServer, "peer-delete", guid)
+}
+
+// PeerDeployReceiptCommand reads the stored v1 deployment receipt for one
+// registration GUID.
+func PeerDeployReceiptCommand(guid string) (ServerCommand, error) {
+	return ParseServerCommand(model.ServerCmdTargetIdServer, "peer-deploy-receipt", "1 "+guid)
 }
 
 // IdHelpCommand lists the hbbs control commands.
@@ -703,6 +710,11 @@ var idServerCommandRules = map[string]commandRule{
 		maxArgs: 1,
 		rules:   []argumentRule{ruleServerPeerGuid},
 	},
+	"peer-deploy-receipt": {
+		minArgs: 2,
+		maxArgs: 2,
+		rules:   []argumentRule{ruleServerDeployReceiptVersion, ruleServerPeerGuid},
+	},
 	"relay-servers":    {maxArgs: 1, rules: []argumentRule{ruleServerHostList}},
 	"rs":               {maxArgs: 1, rules: []argumentRule{ruleServerHostList}},
 	"ip-blocker":       {maxArgs: 2, rules: []argumentRule{ruleServerIndexOrIP, ruleServerDash}},
@@ -905,6 +917,13 @@ func ruleServerPeerGuid(arg string) error {
 func ruleServerPeerStatus(arg string) error {
 	if arg != "0" && arg != "1" {
 		return fmt.Errorf("expected status 0 or 1, got %q", arg)
+	}
+	return nil
+}
+
+func ruleServerDeployReceiptVersion(arg string) error {
+	if arg != "1" {
+		return fmt.Errorf("expected receipt version 1, got %q", arg)
 	}
 	return nil
 }
@@ -1346,6 +1365,55 @@ func parsePeerMutationResponse(raw string) (PeerMutationResult, error) {
 	default:
 		return "", fmt.Errorf("%w: unexpected mutation response", ErrPeerResponseMalformed)
 	}
+}
+
+// GetPeerDeployReceipt reads the stored v1 deployment receipt for one GUID.
+func (is *ServerCmdService) GetPeerDeployReceipt(guid string) (string, error) {
+	command, err := PeerDeployReceiptCommand(guid)
+	if err != nil {
+		return "", err
+	}
+	raw, err := is.SendCmd(idServerCommandPort(), command)
+	if err != nil {
+		return "", peerCommandError(err)
+	}
+	return parsePeerDeployReceiptResponse(raw)
+}
+
+type peerDeployReceiptWire struct {
+	V       *int    `json:"v"`
+	Receipt *string `json:"receipt"`
+}
+
+// parsePeerDeployReceiptResponse accepts exactly the v1 receipt JSON answer.
+// NOT_FOUND is returned as ErrPeerNotFound, SERVER_ERROR as
+// ErrPeerCommandFailed, and every empty, malformed, oversized or unknown
+// answer as ErrPeerResponseMalformed.
+func parsePeerDeployReceiptResponse(raw string) (string, error) {
+	const maxResponseBytes = 256
+	trimmed := strings.TrimSpace(raw)
+	switch trimmed {
+	case "NOT_FOUND":
+		return "", ErrPeerNotFound
+	case "SERVER_ERROR":
+		return "", fmt.Errorf("%w: server returned SERVER_ERROR", ErrPeerCommandFailed)
+	case "":
+		return "", fmt.Errorf("%w: empty response", ErrPeerResponseMalformed)
+	}
+	if len(trimmed) > maxResponseBytes {
+		return "", fmt.Errorf("%w: oversized receipt response", ErrPeerResponseMalformed)
+	}
+	var wire peerDeployReceiptWire
+	if err := decodePeerJSON([]byte(trimmed), &wire); err != nil {
+		return "", err
+	}
+	if wire.V == nil || wire.Receipt == nil || *wire.V != 1 {
+		return "", fmt.Errorf("%w: invalid receipt version or fields", ErrPeerResponseMalformed)
+	}
+	if len(*wire.Receipt) == 0 || len(*wire.Receipt) > deployReceiptMaxBytes {
+		return "", fmt.Errorf("%w: invalid receipt length", ErrPeerResponseMalformed)
+	}
+	return *wire.Receipt, nil
 }
 
 // peerCommandError classifies an oversized answer as a response problem; a

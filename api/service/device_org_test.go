@@ -422,29 +422,32 @@ func TestDeviceDeployOrgBoundaryAndPolicy(t *testing.T) {
 			t.Fatalf("server token on org peer registration = %q, want ID_TAKEN", got)
 		}
 		if got := deploy("reg-unowned", 0x22, tokenA); got != DeviceDeployResultIDTaken {
-			t.Fatalf("unowned registration without consumed deployment = %q, want ID_TAKEN", got)
+			t.Fatalf("unowned registration without receipt = %q, want ID_TAKEN", got)
 		}
 		if got := deploy("reg-unowned", 0x22, token0); got != DeviceDeployResultOK {
 			t.Fatalf("legacy org0 registration on unowned peer = %q, want OK", got)
 		}
+		// An old consumed deployment row without a receipt grants no org right.
 		if err := env.db.Create(&model.DeviceDeployment{
-			Id: "reg-unowned", OrganizationId: orgB.Id, ConsumedAt: time.Now().Unix(),
+			Id: "reg-unowned", OrganizationId: orgA.Id, ConsumedAt: time.Now().Unix(),
 			ExpiresAt: time.Now().Add(time.Hour).Unix(),
 		}).Error; err != nil {
 			t.Fatal(err)
 		}
 		if got := deploy("reg-unowned", 0x22, tokenA); got != DeviceDeployResultIDTaken {
-			t.Fatalf("wrong-org consumed deployment = %q, want ID_TAKEN", got)
+			t.Fatalf("consumed deployment without receipt = %q, want ID_TAKEN", got)
 		}
-		if err := env.db.Model(&model.DeviceDeployment{}).Where("id = ?", "reg-unowned").
-			Update("organization_id", orgA.Id).Error; err != nil {
-			t.Fatal(err)
+		unownedGuid := lookup.registrations["reg-unowned"].Guid
+		lookup.grantDeployReceipt(t, unownedGuid, orgB.Id)
+		if got := deploy("reg-unowned", 0x22, tokenA); got != DeviceDeployResultIDTaken {
+			t.Fatalf("wrong-org receipt = %q, want ID_TAKEN", got)
 		}
+		lookup.grantDeployReceipt(t, unownedGuid, orgA.Id)
 		if got := deploy("reg-unowned", 0x22, tokenA); got != DeviceDeployResultOK {
-			t.Fatalf("matching-org consumed deployment = %q, want OK", got)
+			t.Fatalf("matching-org receipt = %q, want OK", got)
 		}
 		if got := deploy("reg-missing-projection", 0x23, tokenA); got != DeviceDeployResultIDTaken {
-			t.Fatalf("unprojected registration without deployment = %q, want ID_TAKEN", got)
+			t.Fatalf("unprojected registration without projection = %q, want ID_TAKEN", got)
 		}
 		if err := env.db.Create(&model.DeviceDeployment{
 			Id: "reg-missing-projection", OrganizationId: orgA.Id, ConsumedAt: time.Now().Unix(),
@@ -452,8 +455,9 @@ func TestDeviceDeployOrgBoundaryAndPolicy(t *testing.T) {
 		}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if got := deploy("reg-missing-projection", 0x23, tokenA); got != DeviceDeployResultOK {
-			t.Fatalf("unprojected registration with matching consumed deployment = %q, want OK", got)
+		lookup.grantDeployReceipt(t, lookup.registrations["reg-missing-projection"].Guid, orgA.Id)
+		if got := deploy("reg-missing-projection", 0x23, tokenA); got != DeviceDeployResultIDTaken {
+			t.Fatalf("unprojected registration with receipt = %q, want ID_TAKEN", got)
 		}
 	})
 
@@ -861,6 +865,17 @@ func TestDeviceCliOrgBoundary(t *testing.T) {
 			Update("organization_id", orgA.Id).Error; err != nil {
 			t.Fatal(err)
 		}
+		// The old consumed row still grants no right without a receipt.
+		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+			Id: peerUnowned.Id, Uuid: peerUnowned.Uuid, UserName: cliString(userA.Username),
+		}, tokenA.Id)
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "user_name: aborted"})
+		lookup.grantDeployReceipt(t, *peerUnowned.Guid, orgB.Id)
+		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+			Id: peerUnowned.Id, Uuid: peerUnowned.Uuid, UserName: cliString(userA.Username),
+		}, tokenA.Id)
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "user_name: aborted"})
+		lookup.grantDeployReceipt(t, *peerUnowned.Guid, orgA.Id)
 		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: peerUnowned.Id, Uuid: peerUnowned.Uuid, UserName: cliString(userA.Username),
 		}, tokenA.Id)
@@ -885,13 +900,14 @@ func TestDeviceCliOrgBoundary(t *testing.T) {
 		}).Error; err != nil {
 			t.Fatal(err)
 		}
+		lookup.grantDeployReceipt(t, *peerZero.Guid, orgA.Id)
 		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: peerZero.Id, Uuid: peerZero.Uuid, UserName: cliString(user0.Username),
 		}, token0.Id)
-		assertDeviceCliLines(t, result, []string{"user_name: assigned"})
-		if saved := loadPeer(t, env.db, peerZero.RowId); saved.UserId != user0.Id ||
-			saved.AssignmentState != model.PeerAssignmentStateVerified {
-			t.Fatalf("server-scoped claim = %+v", saved)
+		assertDeviceCliLines(t, result, []string{"device: registration not found", "user_name: aborted"})
+		if saved := loadPeer(t, env.db, peerZero.RowId); saved.UserId != 0 ||
+			saved.AssignmentState != model.PeerAssignmentStateNone {
+			t.Fatalf("server-scoped claim changed peer = %+v", saved)
 		}
 		result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: peerUnowned.Id, Uuid: peerUnowned.Uuid, Note: cliString("zero crosses"),
@@ -1144,14 +1160,12 @@ func TestDeviceCliOrgOwnerGroupConsistency(t *testing.T) {
 	tokenA, _ := orgAccessToken(t, env, orgA.Id, "cli-consistency-a")
 	lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{}}
 	AllService.PeerService.ClaimLookup = lookup
-	consume := func(t *testing.T, peer model.Peer, orgID uint) {
+	grantReceipt := func(t *testing.T, peer model.Peer, orgID uint) {
 		t.Helper()
-		if err := env.db.Create(&model.DeviceDeployment{
-			Id: peer.Id, OrganizationId: orgID, ConsumedAt: time.Now().Unix(),
-			ExpiresAt: time.Now().Add(time.Hour).Unix(),
-		}).Error; err != nil {
-			t.Fatal(err)
+		if peer.Guid == nil {
+			t.Fatal("receipt fixture peer has no guid")
 		}
+		lookup.grantDeployReceipt(t, *peer.Guid, orgID)
 	}
 	deviceCliAuditCount := func(t *testing.T) int64 {
 		t.Helper()
@@ -1207,7 +1221,7 @@ func TestDeviceCliOrgOwnerGroupConsistency(t *testing.T) {
 	}
 
 	peerUnowned := createCliOrgPeer(t, env, lookup, 0x63, nil)
-	consume(t, peerUnowned, orgA.Id)
+	grantReceipt(t, peerUnowned, orgA.Id)
 	result = AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 		Id: peerUnowned.Id, Uuid: peerUnowned.Uuid, DeviceGroupName: cliString(groupA.Name),
 	}, tokenA.Id)
@@ -1230,7 +1244,7 @@ func TestDeviceCliOrgOwnerGroupConsistency(t *testing.T) {
 				p.GroupId = groupA.Id
 				p.AssignmentState = model.PeerAssignmentStateVerified
 			})
-			consume(t, peer, orgA.Id)
+			grantReceipt(t, peer, orgA.Id)
 			beforeAudits := deviceCliAuditCount(t)
 			result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 				Id: peer.Id, Uuid: peer.Uuid, Note: cliString("rejected"),

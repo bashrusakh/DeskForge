@@ -31,8 +31,8 @@ var (
 	// consistency check.
 	errDeviceCliOrgDenied = errors.New("device cli: organization denied")
 	// errDeviceCliPeerNotFound is an internal denial class for a peer outside
-	// the presenting token organization, or an unowned peer without a matching
-	// consumed deployment. It renders like a missing projection row.
+	// the presenting token organization, or an unowned peer without a valid
+	// deployment receipt. It renders like a missing projection row.
 	errDeviceCliPeerNotFound = errors.New("device cli: peer not found")
 )
 
@@ -346,7 +346,7 @@ func (ps *PeerService) AssignDeviceCli(a DeviceCliAssignment, tokenId uint) Devi
 		}
 		return DeviceCliResult{Lines: a.responseLines([]string{errorLine}, nil, true)}
 	}
-	return assignResolvedDeviceCli(a, tokenId, claim)
+	return assignResolvedDeviceCli(a, tokenId, claim, ps.claimLookup())
 }
 
 // deviceCliRejectionCause classifies a request rejected before any write for
@@ -640,8 +640,9 @@ func deviceCliVerifiedOwnerOrg(db *gorm.DB, userID uint) (uint, error) {
 
 // deviceCliPeerAllowed applies the flag-on peer boundary: every nonzero owner
 // or group attribution must match tokenOrg, and a peer with zero derived
-// attribution can be claimed only through a consumed deployment of tokenOrg.
-func deviceCliPeerAllowed(db *gorm.DB, peer *model.Peer, tokenOrg uint) (bool, error) {
+// attribution can be claimed only through a valid deployment receipt binding
+// its matched GUID to tokenOrg.
+func deviceCliPeerAllowed(db *gorm.DB, lookup PeerClaimLookup, peer *model.Peer, tokenOrg uint) (bool, error) {
 	derived, ownerOrg, groupOrg, err := deviceCliPeerOrgAttribution(db, peer)
 	if err != nil {
 		return false, err
@@ -658,12 +659,15 @@ func deviceCliPeerAllowed(db *gorm.DB, peer *model.Peer, tokenOrg uint) (bool, e
 	if derived > 0 {
 		return derived == tokenOrg, nil
 	}
-	return hasConsumedDeploymentOrg(db, peer.Id, tokenOrg)
+	if peer == nil || peer.Guid == nil {
+		return false, nil
+	}
+	return hasValidDeployReceiptProof(peer, *peer.Guid, tokenOrg, lookup), nil
 }
 
 // assignResolvedDeviceCli applies one resolved claim in a single audited
 // transaction and renders the answer.
-func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerClaim) DeviceCliResult {
+func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerClaim, lookup PeerClaimLookup) DeviceCliResult {
 	var before model.Peer
 	fieldLines := make(map[string]string, len(a.supportedFields()))
 	var applied []string
@@ -729,7 +733,7 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 				return ErrDeviceCliNotMatched
 			}
 			if orgIsolation {
-				allowed, err := deviceCliPeerAllowed(tx, &before, tokenOrg)
+				allowed, err := deviceCliPeerAllowed(tx, lookup, &before, tokenOrg)
 				if err != nil {
 					return err
 				}

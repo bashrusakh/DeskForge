@@ -209,6 +209,10 @@ func (f *fakeAdmissionHandler) DeployPolicy(_ context.Context, _, _, _ string) (
 	return false, nil
 }
 
+func (f *fakeAdmissionHandler) DeployConsume(_ context.Context, _, _, _ string) (model.DeployConsumeAnswer, error) {
+	return model.DeployConsumeAnswer{Version: 1, Allow: false}, nil
+}
+
 func (f *fakeAdmissionHandler) set(decision model.AccessDecision, err error, block bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

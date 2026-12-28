@@ -1,4 +1,4 @@
-use crate::api_policy::{registration_allowed, RegistrationPolicy};
+use crate::api_policy::{registration_allowed, DeployDecision, RegistrationPolicy};
 use crate::common::*;
 use crate::database;
 use hbb_common::{
@@ -60,7 +60,8 @@ pub(crate) const MAX_UUID_BYTES: usize = 64;
 /// alternate key encoding while refusing unbounded blobs.
 pub(crate) const MAX_PK_BYTES: usize = 64;
 /// `PeerInfo` is written by the server itself and holds only the source IP
-/// (at most 45 bytes of text); 256 bounds it against a corrupted database row.
+/// (at most 45 bytes of text) and the optional canonical v1 deployment receipt
+/// (at most 142 bytes); 256 bounds it against a corrupted database row.
 pub(crate) const MAX_PEER_INFO_BYTES: usize = 256;
 
 /// Default cap on `IP_BLOCKER`/`IP_CHANGES` entries. Each entry is one source
@@ -255,6 +256,11 @@ pub(crate) async fn record_ip_change(id: &str, ip: &str) {
 pub(crate) struct PeerInfo {
     #[serde(default)]
     pub(crate) ip: String,
+    /// Canonical v1 deployment receipt binding the registration GUID to its
+    /// organization claim/assignment grant. Serialized only when present so a
+    /// registration without a grant keeps the historical `{"ip":"..."}` shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) deploy_receipt: Option<String>,
 }
 
 pub(crate) struct Peer {
@@ -1165,20 +1171,26 @@ impl PeerMap {
         addr: SocketAddr,
         uuid: Bytes,
         pk: Bytes,
-        info: PeerInfo,
-        info_str: String,
+        mut info: PeerInfo,
         policy: &dyn RegistrationPolicy,
     ) -> register_pk_response::Result {
         use register_pk_response::Result::{
-            ID_EXISTS, NOT_DEPLOYED, NOT_SUPPORT, OK, SERVER_ERROR, UUID_MISMATCH,
+            ID_EXISTS, INVALID_ID_FORMAT, NOT_DEPLOYED, NOT_SUPPORT, OK, SERVER_ERROR,
+            UUID_MISMATCH,
         };
+
+        enum NewRegistration {
+            Existing,
+            Allow,
+            Grant { guid: [u8; 16], receipt: String },
+        }
 
         // Only a genuinely new registration consumes a deployment
         // authorization. A persisted row means this request updates or adopts
         // an existing identity, which the continuity checks below decide and
         // which never queries the deployment policy. Same-id registrations are
         // serialized by the caller's registration guard, so at most one asks.
-        match self.db.get_peer(id).await {
+        let new_registration = match self.db.get_peer(id).await {
             Ok(None) => {
                 let uuid_hex = if uuid.is_empty() {
                     "-".to_owned()
@@ -1186,20 +1198,27 @@ impl PeerMap {
                     bin2hex(&uuid)
                 };
                 let pk_hex = bin2hex(&pk);
-                if policy.deploy_policy(id, &uuid_hex, &pk_hex).await != Some(true) {
-                    // A deny and an undetermined answer are the same refusal:
-                    // nothing is inserted and the in-memory peer stays a
-                    // placeholder. The client re-runs deployment and retries.
-                    log::info!("registration of {} is not deployed", id);
-                    return NOT_DEPLOYED;
+                match policy.deploy_consume(id, &uuid_hex, &pk_hex).await {
+                    Some(DeployDecision::Allow) => NewRegistration::Allow,
+                    Some(DeployDecision::Grant { guid, receipt }) => {
+                        NewRegistration::Grant { guid, receipt }
+                    }
+                    Some(DeployDecision::Deny) | None => {
+                        // A deny and an undetermined answer are the same
+                        // refusal: nothing is inserted and the in-memory peer
+                        // stays a placeholder. The client re-runs deployment
+                        // and retries.
+                        log::info!("registration of {} is not deployed", id);
+                        return NOT_DEPLOYED;
+                    }
                 }
             }
-            Ok(Some(_)) => {}
+            Ok(Some(_)) => NewRegistration::Existing,
             Err(err) => {
                 log::error!("db.get_peer failed: {}", err);
                 return SERVER_ERROR;
             }
-        }
+        };
 
         // Test-only: let a test interleave an administrative lifecycle command
         // between the pre-read and the insert.
@@ -1212,11 +1231,35 @@ impl PeerMap {
             }
         }
 
-        match self
-            .db
-            .insert_peer_bounded(id, &uuid, &pk, &info_str, self.max_registered_peers)
-            .await
-        {
+        let insert_outcome = match &new_registration {
+            NewRegistration::Grant { guid, receipt } => {
+                info.deploy_receipt = Some(receipt.clone());
+                let Some(info_str) = peer_info_str(&info, id) else {
+                    return INVALID_ID_FORMAT;
+                };
+                self.db
+                    .insert_peer_bounded_with_guid(
+                        guid,
+                        id,
+                        &uuid,
+                        &pk,
+                        &info_str,
+                        self.max_registered_peers,
+                    )
+                    .await
+            }
+            NewRegistration::Allow | NewRegistration::Existing => {
+                info.deploy_receipt = None;
+                let Some(info_str) = peer_info_str(&info, id) else {
+                    return INVALID_ID_FORMAT;
+                };
+                self.db
+                    .insert_peer_bounded(id, &uuid, &pk, &info_str, self.max_registered_peers)
+                    .await
+            }
+        };
+
+        match insert_outcome {
             Ok(database::InsertPeerOutcome::Inserted(guid)) => {
                 {
                     let mut w = peer.write().await;
@@ -1234,8 +1277,11 @@ impl PeerMap {
                 OK
             }
             Ok(database::InsertPeerOutcome::IdExists) => {
-                // Another request won the insert: adopt its persisted row
-                // only when it carries the same identity.
+                // Another request won the insert, or the generated/grant GUID
+                // collided. Adopt the persisted row for this id only when it
+                // carries the same identity; a GUID collision under another id
+                // has no row here and is a server error, never a substituted
+                // identity or receipt.
                 let persisted = match self.db.get_peer(id).await {
                     Ok(Some(row)) => row,
                     Ok(None) => {
@@ -1271,7 +1317,18 @@ impl PeerMap {
                 if persisted_info.ip != info.ip && key_change {
                     return UUID_MISMATCH;
                 }
-                match self.db.update_pk(&persisted.guid, id, &pk, &info_str).await {
+                // The persisted row's info (including its deployment receipt)
+                // wins over the losing request; only the accepted IP changes.
+                let mut adopted_info = persisted_info.clone();
+                adopted_info.ip = info.ip.clone();
+                let Some(adopted_info_str) = peer_info_str(&adopted_info, id) else {
+                    return INVALID_ID_FORMAT;
+                };
+                match self
+                    .db
+                    .update_pk(&persisted.guid, id, &pk, &adopted_info_str)
+                    .await
+                {
                     Ok(database::UpdatePkOutcome::Updated(status)) => {
                         if key_change && !registration_allowed(policy, &persisted.guid, &uuid).await
                         {
@@ -1283,7 +1340,7 @@ impl PeerMap {
                                     &old_pk,
                                     &persisted_info,
                                     &pk,
-                                    &info,
+                                    &adopted_info,
                                     peer,
                                 )
                                 .await;
@@ -1298,7 +1355,7 @@ impl PeerMap {
                             w.pk = pk;
                             w.status = status;
                             w.status_checked = Instant::now();
-                            w.info = info;
+                            w.info = adopted_info;
                             w.socket_addr = addr;
                             w.last_reg_time = Instant::now();
                             w.stamp.touch_access();
@@ -1362,22 +1419,21 @@ impl PeerMap {
             let w = peer.read().await;
             (w.guid.clone(), w.uuid.clone(), w.pk.clone(), w.info.clone())
         };
-        let mut info = cur_info.clone();
-        info.ip = ip.clone();
-        let info_str = serde_json::to_string(&info).unwrap_or_default();
-        if info_str.len() > MAX_PEER_INFO_BYTES {
-            log::warn!(
-                "Peer {} registration info is too large ({} bytes)",
-                id,
-                info_str.len()
-            );
-            return INVALID_ID_FORMAT;
-        }
         if guid.is_empty() {
+            // A placeholder registration never carries a previous receipt.
+            let info = PeerInfo {
+                ip: ip.clone(),
+                deploy_receipt: None,
+            };
             return self
-                .insert_registration(&id, peer, addr, uuid, pk, info, info_str, policy)
+                .insert_registration(&id, peer, addr, uuid, pk, info, policy)
                 .await;
         }
+        let mut info = cur_info.clone();
+        info.ip = ip.clone();
+        let Some(info_str) = peer_info_str(&info, &id) else {
+            return INVALID_ID_FORMAT;
+        };
         // A changed key for an existing identity is a continuity decision
         // first. HBBS-local registration mutations are serialized by the
         // registration guard, but API-side assignment changes are not
@@ -1446,7 +1502,7 @@ impl PeerMap {
                     Ok(None) => {
                         // The registration was deleted: follow the
                         // new-registration path with a new GUID and no
-                        // inherited assignments.
+                        // inherited assignments, info or deployment receipt.
                         log::warn!("update_pk {}: registration deleted, re-inserting", id);
                         {
                             let mut w = peer.write().await;
@@ -1455,9 +1511,14 @@ impl PeerMap {
                             w.pk.clear();
                             w.status = None;
                             w.status_checked = get_expired_time();
+                            w.info = PeerInfo::default();
                             w.stamp.mark_changed();
                         }
-                        self.insert_registration(&id, peer, addr, uuid, pk, info, info_str, policy)
+                        let fresh_info = PeerInfo {
+                            ip: ip.clone(),
+                            deploy_receipt: None,
+                        };
+                        self.insert_registration(&id, peer, addr, uuid, pk, fresh_info, policy)
                             .await
                     }
                     Err(err) => {
@@ -1523,7 +1584,7 @@ impl PeerMap {
                         w.pk = row.pk.into();
                         w.status = row.status;
                         w.status_checked = Instant::now();
-                        w.info = serde_json::from_str(&row.info).unwrap_or_default();
+                        w.info = parse_peer_info(&row.info);
                         w.stamp.mark_changed();
                     }
                     None => {
@@ -1929,12 +1990,36 @@ pub(crate) fn is_online(peer: &Peer, timeout_ms: u128) -> bool {
         && peer.last_reg_time.elapsed().as_millis() < timeout_ms
 }
 
-fn parse_peer_info(info: &str) -> PeerInfo {
+/// Serialize one [`PeerInfo`] and enforce the shared size bound. A value over
+/// the bound is refused with the caller's existing failure path.
+fn peer_info_str(info: &PeerInfo, id: &str) -> Option<String> {
+    let info_str = serde_json::to_string(info).unwrap_or_default();
+    if info_str.len() > MAX_PEER_INFO_BYTES {
+        log::warn!(
+            "Peer {} registration info is too large ({} bytes)",
+            id,
+            info_str.len()
+        );
+        return None;
+    }
+    Some(info_str)
+}
+
+/// Parse one persisted `peer.info` JSON value. Oversized or malformed values
+/// yield the empty default; a structurally invalid deployment receipt is
+/// dropped so no corrupt field can ever become a claim proof.
+pub(crate) fn parse_peer_info(info: &str) -> PeerInfo {
     if info.len() > MAX_PEER_INFO_BYTES {
         log::warn!("Ignoring oversized peer info ({} bytes)", info.len());
         return Default::default();
     }
-    serde_json::from_str::<PeerInfo>(info).unwrap_or_default()
+    let mut parsed = serde_json::from_str::<PeerInfo>(info).unwrap_or_default();
+    if let Some(receipt) = parsed.deploy_receipt.as_deref() {
+        if crate::api_policy::parse_deploy_receipt_guid(receipt).is_none() {
+            parsed.deploy_receipt = None;
+        }
+    }
+    parsed
 }
 
 #[cfg(test)]
@@ -2061,6 +2146,17 @@ mod tests {
             prev_socket_addr,
         )
         .await
+    }
+
+    fn receipt_for(guid: &[u8; 16], org: u64, row: u64) -> String {
+        format!("v1:{}:{org}:{row}:{}", bin2hex(guid), "b".repeat(64))
+    }
+
+    fn grant_for(guid: [u8; 16], org: u64, row: u64) -> DeployDecision {
+        DeployDecision::Grant {
+            guid,
+            receipt: receipt_for(&guid, org, row),
+        }
     }
 
     #[tokio::test]
@@ -3601,7 +3697,7 @@ mod tests {
         use register_pk_response::Result::NOT_DEPLOYED;
         let (pm, path) = test_peer_map().await;
         let policy = FakePolicy::unmanaged();
-        policy.set_deploy(Some(false));
+        policy.set_deploy(Some(DeployDecision::Deny));
         assert_eq!(
             register_with(
                 &pm,
@@ -3675,7 +3771,7 @@ mod tests {
         // A later deny cannot affect a registration that already exists. A
         // changed key reaches the real update path instead of an unchanged
         // tuple.
-        policy.set_deploy(Some(false));
+        policy.set_deploy(Some(DeployDecision::Deny));
         let pk2 = Bytes::from_static(b"pk2");
         assert_eq!(
             register_with(
@@ -3707,7 +3803,7 @@ mod tests {
         let pk = Bytes::from_static(b"pk");
         let policy = FakePolicy::unmanaged();
         // One deny, then an allow: the retry after deployment succeeds.
-        policy.script_deploy(&[Some(false), Some(true)]);
+        policy.script_deploy(&[Some(DeployDecision::Deny), Some(DeployDecision::Allow)]);
         assert_eq!(
             register_with(
                 &pm,
@@ -3759,7 +3855,7 @@ mod tests {
         )
         .await;
         assert_eq!(policy.deploy_calls().len(), 1);
-        policy.set_deploy(Some(false));
+        policy.set_deploy(Some(DeployDecision::Deny));
         assert_eq!(
             pm.rename("123456789", "987654321", &uuid, &policy).await,
             OK
@@ -3788,7 +3884,7 @@ mod tests {
             OK
         );
         assert_eq!(policy.deploy_calls().len(), 1);
-        policy.set_deploy(Some(false));
+        policy.set_deploy(Some(DeployDecision::Deny));
         assert_eq!(
             register_with(
                 &pm,
@@ -3821,7 +3917,7 @@ mod tests {
             .await
             .unwrap();
         let policy = FakePolicy::unmanaged();
-        policy.set_deploy(Some(false));
+        policy.set_deploy(Some(DeployDecision::Deny));
         assert_eq!(
             pm.update_pk(
                 "123456789".to_owned(),
@@ -3845,7 +3941,10 @@ mod tests {
     async fn concurrent_new_registrations_query_deployment_once() {
         use register_pk_response::Result::OK;
         let (pm, path) = test_peer_map().await;
+        let guid = [0x44u8; 16];
+        let receipt = receipt_for(&guid, 9, 77);
         let policy = std::sync::Arc::new(FakePolicy::unmanaged());
+        policy.set_deploy(Some(grant_for(guid, 9, 77)));
         let uuid = Bytes::from_static(b"same-uuid");
         let pk = Bytes::from(vec![0xab; 32]);
         let mut tasks = Vec::new();
@@ -3877,10 +3976,716 @@ mod tests {
         assert!(results.iter().all(|r| *r == OK), "{results:?}");
         assert_eq!(pm.db.count_peers().await.unwrap(), 1);
         // The peer write lock serializes first registrations: only the one
-        // that inserted consumed a deployment authorization.
+        // that inserted consumed a deployment authorization, and its grant
+        // (GUID + receipt) is what persisted.
+        assert_eq!(policy.deploy_calls().len(), 1);
+        let row = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(row.guid, guid);
+        assert_eq!(
+            parse_peer_info(&row.info).deploy_receipt.as_deref(),
+            Some(receipt.as_str())
+        );
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn granted_registration_persists_exact_guid_and_receipt_across_reload() {
+        use register_pk_response::Result::OK;
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from(vec![0xab; 32]);
+        let guid = [0x42u8; 16];
+        let receipt = receipt_for(&guid, 9, 77);
+        let policy = FakePolicy::unmanaged();
+        policy.set_deploy(Some(grant_for(guid, 9, 77)));
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.1:1000",
+                "127.0.0.1",
+            )
+            .await,
+            OK
+        );
+        let row = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(row.guid, guid);
+        let stored = parse_peer_info(&row.info);
+        assert_eq!(stored.ip, "127.0.0.1");
+        assert_eq!(stored.deploy_receipt.as_deref(), Some(receipt.as_str()));
+        {
+            let cached = pm.get_in_memory("123456789").await.unwrap();
+            let p = cached.read().await;
+            assert_eq!(p.guid, guid);
+            assert_eq!(p.info.deploy_receipt.as_deref(), Some(receipt.as_str()));
+        }
+        assert_map_matches_db(&pm).await;
+        pm.db.pool.close().await;
+        drop(pm);
+
+        // A restart loads the same GUID and receipt from SQLite.
+        let db = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        let restarted = PeerMap::with_database(db);
+        let loaded = restarted.get("123456789").await.unwrap().unwrap();
+        {
+            let p = loaded.read().await;
+            assert_eq!(p.guid, guid);
+            assert_eq!(p.info.deploy_receipt.as_deref(), Some(receipt.as_str()));
+        }
+        restarted.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn max_length_receipt_and_ipv6_fit_peer_info() {
+        use register_pk_response::Result::OK;
+        let (pm, path) = test_peer_map().await;
+        let guid = [0x7fu8; 16];
+        // The longest canonical v1 receipt is 142 bytes: "v1:" + 32-hex GUID
+        // + ":" + 20-digit u64 org + ":" + 20-digit u64 row + ":" + 64-hex
+        // fingerprint.
+        let receipt = format!(
+            "v1:{}:18446744073709551615:18446744073709551615:{}",
+            bin2hex(&guid),
+            "f".repeat(64)
+        );
+        assert_eq!(receipt.len(), 142);
+        assert_eq!(
+            crate::api_policy::parse_deploy_receipt_guid(&receipt),
+            Some(guid)
+        );
+        let ip = "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255";
+        assert_eq!(ip.len(), 45);
+        let policy = FakePolicy::unmanaged();
+        policy.set_deploy(Some(DeployDecision::Grant {
+            guid,
+            receipt: receipt.clone(),
+        }));
+        let uuid = Bytes::from_static(b"uuid-max-info");
+        let pk = Bytes::from(vec![0xab; 32]);
+        assert_eq!(
+            register_with(&pm, &policy, "123456789", &uuid, &pk, "127.0.0.1:1000", ip).await,
+            OK
+        );
+        let row = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(row.guid, guid);
+        assert!(row.info.len() <= MAX_PEER_INFO_BYTES);
+        let parsed = parse_peer_info(&row.info);
+        assert_eq!(parsed.ip, ip);
+        assert_eq!(parsed.deploy_receipt.as_deref(), Some(receipt.as_str()));
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn allow_without_grant_keeps_the_legacy_info_shape() {
+        use register_pk_response::Result::OK;
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        let policy = FakePolicy::unmanaged();
+        policy.set_deploy(Some(DeployDecision::Allow));
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.1:1000",
+                "127.0.0.1",
+            )
+            .await,
+            OK
+        );
+        let row = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(row.guid.len(), 16);
+        // A random UUID v4 GUID.
+        assert_eq!(row.guid[6] & 0xf0, 0x40);
+        assert_eq!(row.guid[8] & 0xc0, 0x80);
+        assert_eq!(row.info, r#"{"ip":"127.0.0.1"}"#);
+        assert_eq!(parse_peer_info(&row.info).deploy_receipt, None);
+        assert_eq!(
+            pm.get_in_memory("123456789")
+                .await
+                .unwrap()
+                .read()
+                .await
+                .info
+                .deploy_receipt,
+            None
+        );
         assert_eq!(policy.deploy_calls().len(), 1);
         drop(pm);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn existing_updates_and_rename_preserve_receipt_without_consume() {
+        use register_pk_response::Result::OK;
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        let guid = [0x33u8; 16];
+        let receipt = receipt_for(&guid, 9, 77);
+        let policy = FakePolicy::unmanaged();
+        policy.set_deploy(Some(grant_for(guid, 9, 77)));
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.1:1000",
+                "127.0.0.1",
+            )
+            .await,
+            OK
+        );
+        assert_eq!(policy.deploy_calls().len(), 1);
+
+        policy.set_deploy(Some(DeployDecision::Deny));
+        // An IP-only update keeps the receipt.
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.2:1001",
+                "127.0.0.2",
+            )
+            .await,
+            OK
+        );
+        // A key-only update on the accepted IP keeps the receipt too.
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.2:1002",
+                "127.0.0.2",
+            )
+            .await,
+            OK
+        );
+        let row = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(row.guid, guid);
+        assert_eq!(row.pk, b"pk2".to_vec());
+        let stored = parse_peer_info(&row.info);
+        assert_eq!(stored.ip, "127.0.0.2");
+        assert_eq!(stored.deploy_receipt.as_deref(), Some(receipt.as_str()));
+        let cached = pm.get_in_memory("123456789").await.unwrap();
+        {
+            let p = cached.read().await;
+            assert_eq!(p.info.ip, "127.0.0.2");
+            assert_eq!(p.info.deploy_receipt.as_deref(), Some(receipt.as_str()));
+        }
+        assert_eq!(policy.deploy_calls().len(), 1);
+
+        // Rename keeps the same GUID and receipt without another consume.
+        assert_eq!(
+            pm.rename("123456789", "987654321", &uuid, &policy).await,
+            OK
+        );
+        let renamed = pm.db.get_peer("987654321").await.unwrap().unwrap();
+        assert_eq!(renamed.guid, guid);
+        assert_eq!(
+            parse_peer_info(&renamed.info).deploy_receipt.as_deref(),
+            Some(receipt.as_str())
+        );
+        {
+            let p = cached.read().await;
+            assert_eq!(p.guid, guid);
+            assert_eq!(p.info.deploy_receipt.as_deref(), Some(receipt.as_str()));
+        }
+        assert_eq!(policy.deploy_calls().len(), 1);
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn revalidate_rollback_and_failed_revert_preserve_receipt() {
+        use register_pk_response::Result::{NOT_SUPPORT, OK, SERVER_ERROR};
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        let guid = [0x34u8; 16];
+        let receipt = receipt_for(&guid, 9, 77);
+        let grant_policy = FakePolicy::unmanaged();
+        grant_policy.set_deploy(Some(grant_for(guid, 9, 77)));
+        assert_eq!(
+            register_with(
+                &pm,
+                &grant_policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.1:1000",
+                "127.0.0.1",
+            )
+            .await,
+            OK
+        );
+
+        // Post-write managed answer: the old key and info, including the
+        // receipt, are restored and published.
+        let rollback = FakePolicy::unmanaged();
+        rollback.script(&[Some(false), Some(true)]);
+        assert_eq!(
+            register_with(
+                &pm,
+                &rollback,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk2"),
+                "127.0.0.1:1001",
+                "127.0.0.1",
+            )
+            .await,
+            NOT_SUPPORT
+        );
+        let row = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(row.pk, pk.to_vec());
+        assert_eq!(
+            parse_peer_info(&row.info).deploy_receipt.as_deref(),
+            Some(receipt.as_str())
+        );
+        {
+            let cached = pm.get_in_memory("123456789").await.unwrap();
+            let p = cached.read().await;
+            assert_eq!(p.pk, pk);
+            assert_eq!(p.info.deploy_receipt.as_deref(), Some(receipt.as_str()));
+        }
+
+        // A failed revert mirrors the persisted new info, receipt included.
+        let failed_revert = CloseOnSecondQuery {
+            db: pm.db.clone(),
+            calls: AtomicUsize::new(0),
+        };
+        assert_eq!(
+            register_with(
+                &pm,
+                &failed_revert,
+                "123456789",
+                &uuid,
+                &Bytes::from_static(b"pk3"),
+                "127.0.0.1:1002",
+                "127.0.0.1",
+            )
+            .await,
+            SERVER_ERROR
+        );
+        {
+            let cached = pm.get_in_memory("123456789").await.unwrap();
+            let p = cached.read().await;
+            assert_eq!(p.pk, Bytes::from_static(b"pk3"));
+            assert_eq!(p.info.deploy_receipt.as_deref(), Some(receipt.as_str()));
+        }
+        let check = database::Database::new(path.to_str().unwrap())
+            .await
+            .unwrap();
+        let row = check.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(row.pk, b"pk3".to_vec());
+        assert_eq!(
+            parse_peer_info(&row.info).deploy_receipt.as_deref(),
+            Some(receipt.as_str())
+        );
+        check.pool.close().await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn id_exists_adopts_the_persisted_receipt_and_rejects_uuid_mismatch() {
+        use hbb_common::tokio::sync::{mpsc, oneshot};
+        use register_pk_response::Result::{ID_EXISTS, OK};
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from(vec![0xab; 32]);
+        let winner_guid = [0x51u8; 16];
+        let winner_receipt = receipt_for(&winner_guid, 9, 1);
+        let loser_guid = [0x52u8; 16];
+        let loser_receipt = receipt_for(&loser_guid, 9, 2);
+        let policy = std::sync::Arc::new(FakePolicy::unmanaged());
+        policy.set_deploy(Some(DeployDecision::Grant {
+            guid: loser_guid,
+            receipt: loser_receipt.clone(),
+        }));
+
+        let (reached_tx, mut reached_rx) = mpsc::unbounded_channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        pm.install_pre_read_pause(PreReadPause {
+            reached: reached_tx,
+            resume: resume_rx,
+        });
+        let pm_reg = pm.clone();
+        let uuid_reg = uuid.clone();
+        let pk_reg = pk.clone();
+        let policy_reg = policy.clone();
+        let registration = tokio::spawn(async move {
+            register_with(
+                &pm_reg,
+                policy_reg.as_ref(),
+                "123456789",
+                &uuid_reg,
+                &pk_reg,
+                "127.0.0.1:1000",
+                "127.0.0.1",
+            )
+            .await
+        });
+        reached_rx.recv().await.unwrap();
+        let winner_info = format!(r#"{{"ip":"127.0.0.1","deploy_receipt":"{winner_receipt}"}}"#);
+        assert!(matches!(
+            pm.db
+                .insert_peer_bounded_with_guid(
+                    &winner_guid,
+                    "123456789",
+                    &uuid,
+                    &pk,
+                    &winner_info,
+                    0,
+                )
+                .await
+                .unwrap(),
+            database::InsertPeerOutcome::Inserted(_)
+        ));
+        resume_tx.send(()).unwrap();
+        assert_eq!(registration.await.unwrap(), OK);
+        assert_eq!(policy.deploy_calls().len(), 1);
+        let row = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(row.guid, winner_guid);
+        let stored = parse_peer_info(&row.info);
+        assert_eq!(
+            stored.deploy_receipt.as_deref(),
+            Some(winner_receipt.as_str())
+        );
+        assert!(!row.info.contains(&loser_receipt));
+        {
+            let cached = pm.get_in_memory("123456789").await.unwrap();
+            let p = cached.read().await;
+            assert_eq!(p.guid, winner_guid);
+            assert_eq!(
+                p.info.deploy_receipt.as_deref(),
+                Some(winner_receipt.as_str())
+            );
+        }
+        assert_map_matches_db(&pm).await;
+
+        // A persisted row with a different UUID is ID_EXISTS and keeps its own
+        // info; the losing grant is never written.
+        let other_uuid = Bytes::from_static(b"uuid-b");
+        let (reached_tx, mut reached_rx) = mpsc::unbounded_channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        pm.install_pre_read_pause(PreReadPause {
+            reached: reached_tx,
+            resume: resume_rx,
+        });
+        let pm_reg = pm.clone();
+        let other_uuid_reg = other_uuid.clone();
+        let pk_reg = pk.clone();
+        let policy_reg = policy.clone();
+        let registration = tokio::spawn(async move {
+            register_with(
+                &pm_reg,
+                policy_reg.as_ref(),
+                "222222222",
+                &other_uuid_reg,
+                &pk_reg,
+                "127.0.0.2:1000",
+                "127.0.0.2",
+            )
+            .await
+        });
+        reached_rx.recv().await.unwrap();
+        let mismatch_guid = [0x53u8; 16];
+        let mismatch_receipt = receipt_for(&mismatch_guid, 9, 3);
+        let mismatch_info =
+            format!(r#"{{"ip":"127.0.0.2","deploy_receipt":"{mismatch_receipt}"}}"#);
+        assert!(matches!(
+            pm.db
+                .insert_peer_bounded_with_guid(
+                    &mismatch_guid,
+                    "222222222",
+                    &uuid,
+                    &pk,
+                    &mismatch_info,
+                    0,
+                )
+                .await
+                .unwrap(),
+            database::InsertPeerOutcome::Inserted(_)
+        ));
+        resume_tx.send(()).unwrap();
+        assert_eq!(registration.await.unwrap(), ID_EXISTS);
+        assert_eq!(policy.deploy_calls().len(), 2);
+        let row = pm.db.get_peer("222222222").await.unwrap().unwrap();
+        assert_eq!(row.guid, mismatch_guid);
+        assert_eq!(row.info, mismatch_info);
+        assert!(!row.info.contains(&loser_receipt));
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn grant_guid_collision_is_server_error_without_substitution() {
+        use register_pk_response::Result::SERVER_ERROR;
+        let (pm, path) = test_peer_map().await;
+        let uuid_a = Bytes::from_static(b"uuid-a");
+        let uuid_b = Bytes::from_static(b"uuid-b");
+        let pk = Bytes::from_static(b"pk");
+        let existing_guid = [0x61u8; 16];
+        let existing_receipt = receipt_for(&existing_guid, 9, 1);
+        let existing_info = format!(r#"{{"ip":"10.0.0.1","deploy_receipt":"{existing_receipt}"}}"#);
+        assert!(matches!(
+            pm.db
+                .insert_peer_bounded_with_guid(
+                    &existing_guid,
+                    "111111111",
+                    &uuid_a,
+                    &pk,
+                    &existing_info,
+                    0,
+                )
+                .await
+                .unwrap(),
+            database::InsertPeerOutcome::Inserted(_)
+        ));
+        let policy = FakePolicy::unmanaged();
+        let collision_receipt = receipt_for(&existing_guid, 9, 2);
+        policy.set_deploy(Some(DeployDecision::Grant {
+            guid: existing_guid,
+            receipt: collision_receipt.clone(),
+        }));
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "222222222",
+                &uuid_b,
+                &pk,
+                "10.0.0.2:1000",
+                "10.0.0.2",
+            )
+            .await,
+            SERVER_ERROR
+        );
+        assert_eq!(policy.deploy_calls().len(), 1);
+        assert!(pm.db.get_peer("222222222").await.unwrap().is_none());
+        let row = pm.db.get_peer("111111111").await.unwrap().unwrap();
+        assert_eq!(row.guid, existing_guid);
+        assert_eq!(row.info, existing_info);
+        assert!(!row.info.contains(&collision_receipt));
+        if let Some(peer) = pm.get_in_memory("222222222").await {
+            let p = peer.read().await;
+            assert!(p.guid.is_empty());
+            assert!(p.info.deploy_receipt.is_none());
+        }
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn deleted_registration_reinsertion_consumes_fresh_and_drops_old_receipt() {
+        use register_pk_response::Result::{NOT_DEPLOYED, OK};
+        let (pm, path) = test_peer_map().await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        let old_guid = [0x71u8; 16];
+        let old_receipt = receipt_for(&old_guid, 9, 1);
+        let policy = FakePolicy::unmanaged();
+        policy.set_deploy(Some(grant_for(old_guid, 9, 1)));
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.1:1000",
+                "127.0.0.1",
+            )
+            .await,
+            OK
+        );
+        assert!(matches!(
+            pm.db.delete_peer_by_guid(&old_guid).await.unwrap(),
+            database::PeerLifecycleOutcome::Applied
+        ));
+        let peer = pm.get_in_memory("123456789").await.unwrap();
+        {
+            let p = peer.read().await;
+            assert_eq!(p.guid, old_guid);
+            assert_eq!(p.info.deploy_receipt.as_deref(), Some(old_receipt.as_str()));
+        }
+
+        // Deny: the deleted registration is not re-inserted and the cached
+        // old info/receipt is cleared.
+        policy.set_deploy(Some(DeployDecision::Deny));
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.2:1001",
+                "127.0.0.2",
+            )
+            .await,
+            NOT_DEPLOYED
+        );
+        assert_eq!(policy.deploy_calls().len(), 2);
+        assert!(pm.db.get_peer("123456789").await.unwrap().is_none());
+        {
+            let p = peer.read().await;
+            assert!(p.guid.is_empty());
+            assert!(p.info.ip.is_empty());
+            assert_eq!(p.info.deploy_receipt, None);
+        }
+
+        // Allow without grant: a new random GUID and no receipt.
+        policy.set_deploy(Some(DeployDecision::Allow));
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.2:1001",
+                "127.0.0.2",
+            )
+            .await,
+            OK
+        );
+        assert_eq!(policy.deploy_calls().len(), 3);
+        let row = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_ne!(row.guid, old_guid);
+        assert_eq!(row.info, r#"{"ip":"127.0.0.2"}"#);
+        assert!(!row.info.contains(&old_receipt));
+
+        // A fresh grant binds a new GUID and receipt, never the old pair.
+        let new_guid = [0x72u8; 16];
+        let new_receipt = receipt_for(&new_guid, 9, 2);
+        assert!(matches!(
+            pm.db.delete_peer_by_guid(&row.guid).await.unwrap(),
+            database::PeerLifecycleOutcome::Applied
+        ));
+        policy.set_deploy(Some(DeployDecision::Grant {
+            guid: new_guid,
+            receipt: new_receipt.clone(),
+        }));
+        assert_eq!(
+            register_with(
+                &pm,
+                &policy,
+                "123456789",
+                &uuid,
+                &pk,
+                "127.0.0.3:1002",
+                "127.0.0.3",
+            )
+            .await,
+            OK
+        );
+        assert_eq!(policy.deploy_calls().len(), 4);
+        let row = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(row.guid, new_guid);
+        let stored = parse_peer_info(&row.info);
+        assert_eq!(stored.ip, "127.0.0.3");
+        assert_eq!(stored.deploy_receipt.as_deref(), Some(new_receipt.as_str()));
+        assert!(!row.info.contains(&old_receipt));
+        {
+            let p = peer.read().await;
+            assert_eq!(p.guid, new_guid);
+            assert_eq!(p.info.deploy_receipt.as_deref(), Some(new_receipt.as_str()));
+        }
+        assert_map_matches_db(&pm).await;
+        drop(pm);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn eviction_and_reload_keep_the_receipt() {
+        let (pm, path) = capped_peer_map(1, 0).await;
+        let uuid = Bytes::from_static(b"uuid-a");
+        let pk = Bytes::from_static(b"pk");
+        let guid = [0x22u8; 16];
+        let receipt = receipt_for(&guid, 9, 77);
+        let info = format!(r#"{{"ip":"127.0.0.1","deploy_receipt":"{receipt}"}}"#);
+        assert!(matches!(
+            pm.db
+                .insert_peer_bounded_with_guid(&guid, "111111111", &uuid, &pk, &info, 0)
+                .await
+                .unwrap(),
+            database::InsertPeerOutcome::Inserted(_)
+        ));
+        let cached = pm.get("111111111").await.unwrap().unwrap();
+        assert_eq!(
+            cached.read().await.info.deploy_receipt.as_deref(),
+            Some(receipt.as_str())
+        );
+        // Another placeholder evicts the cached offline peer.
+        assert!(pm.get_or("222222").await.is_ok());
+        assert!(!pm.is_in_memory("111111111").await);
+        let reloaded = pm.get("111111111").await.unwrap().unwrap();
+        assert_eq!(
+            reloaded.read().await.info.deploy_receipt.as_deref(),
+            Some(receipt.as_str())
+        );
+        pm.db.pool.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn parse_peer_info_keeps_only_a_structurally_valid_receipt() {
+        let guid = [0x81u8; 16];
+        let receipt = receipt_for(&guid, 9, 77);
+        let legacy = parse_peer_info(r#"{"ip":"127.0.0.1"}"#);
+        assert_eq!(legacy.ip, "127.0.0.1");
+        assert_eq!(legacy.deploy_receipt, None);
+        let valid = parse_peer_info(&format!(
+            r#"{{"ip":"127.0.0.1","deploy_receipt":"{receipt}"}}"#
+        ));
+        assert_eq!(valid.ip, "127.0.0.1");
+        assert_eq!(valid.deploy_receipt.as_deref(), Some(receipt.as_str()));
+        // A syntactically valid object with a malformed receipt drops only
+        // the receipt field.
+        let bad_receipt = parse_peer_info(r#"{"ip":"127.0.0.1","deploy_receipt":"v1:bad"}"#);
+        assert_eq!(bad_receipt.ip, "127.0.0.1");
+        assert_eq!(bad_receipt.deploy_receipt, None);
+        // Corrupt JSON, wrong field types and oversized values yield no proof
+        // and never panic.
+        for bad in [
+            "not json".to_owned(),
+            r#"{"ip":"127.0.0.1","deploy_receipt":123}"#.to_owned(),
+            r#"{"ip":"127.0.0.1","deploy_receipt":{"v":1}}"#.to_owned(),
+            format!(
+                r#"{{"ip":"127.0.0.1","deploy_receipt":"{receipt}"}}{}"#,
+                " ".repeat(MAX_PEER_INFO_BYTES)
+            ),
+        ] {
+            let parsed = parse_peer_info(&bad);
+            assert_eq!(parsed.deploy_receipt, None, "{bad:?}");
+        }
+        let corrupt = parse_peer_info("not json");
+        assert!(corrupt.ip.is_empty() && corrupt.deploy_receipt.is_none());
+        let oversized = parse_peer_info(&"x".repeat(MAX_PEER_INFO_BYTES + 1));
+        assert!(oversized.ip.is_empty() && oversized.deploy_receipt.is_none());
     }
 
     #[tokio::test]
@@ -4071,8 +4876,13 @@ mod tests {
         }
 
         // Deployment is not modeled by this double.
-        async fn deploy_policy(&self, _id: &str, _uuid_hex: &str, _pk_hex: &str) -> Option<bool> {
-            Some(true)
+        async fn deploy_consume(
+            &self,
+            _id: &str,
+            _uuid_hex: &str,
+            _pk_hex: &str,
+        ) -> Option<DeployDecision> {
+            Some(DeployDecision::Allow)
         }
     }
 
@@ -4139,14 +4949,26 @@ mod tests {
             pm.db.delete_peer_by_guid(&stale_guid).await.unwrap(),
             database::PeerLifecycleOutcome::Applied
         ));
+        let refreshed_guid = [0x91u8; 16];
+        let refreshed_receipt = receipt_for(&refreshed_guid, 9, 3);
+        let refreshed_info =
+            format!(r#"{{"ip":"10.0.0.1","deploy_receipt":"{refreshed_receipt}"}}"#);
         assert!(matches!(
             pm.db
-                .insert_peer("123456789", b"uuid-b", b"pk-b", "{\"ip\":\"10.0.0.1\"}")
+                .insert_peer_bounded_with_guid(
+                    &refreshed_guid,
+                    "123456789",
+                    b"uuid-b",
+                    b"pk-b",
+                    &refreshed_info,
+                    0,
+                )
                 .await
                 .unwrap(),
             database::InsertPeerOutcome::Inserted(_)
         ));
         let persisted = pm.db.get_peer("123456789").await.unwrap().unwrap();
+        assert_eq!(persisted.guid, refreshed_guid);
         assert_ne!(persisted.guid, stale_guid);
 
         let before = Instant::now();
@@ -4172,6 +4994,10 @@ mod tests {
         assert_eq!(w.status, persisted.status);
         assert!(w.status_checked >= before);
         assert_eq!(w.info.ip, "10.0.0.1");
+        assert_eq!(
+            w.info.deploy_receipt.as_deref(),
+            Some(refreshed_receipt.as_str())
+        );
         drop(w);
         assert_map_matches_db(&pm).await;
         drop(pm);
@@ -4248,8 +5074,13 @@ mod tests {
         }
 
         // Deployment is not modeled by this double.
-        async fn deploy_policy(&self, _id: &str, _uuid_hex: &str, _pk_hex: &str) -> Option<bool> {
-            Some(true)
+        async fn deploy_consume(
+            &self,
+            _id: &str,
+            _uuid_hex: &str,
+            _pk_hex: &str,
+        ) -> Option<DeployDecision> {
+            Some(DeployDecision::Allow)
         }
     }
 
@@ -4356,8 +5187,13 @@ mod tests {
         }
 
         // Deployment is not modeled by this double.
-        async fn deploy_policy(&self, _id: &str, _uuid_hex: &str, _pk_hex: &str) -> Option<bool> {
-            Some(true)
+        async fn deploy_consume(
+            &self,
+            _id: &str,
+            _uuid_hex: &str,
+            _pk_hex: &str,
+        ) -> Option<DeployDecision> {
+            Some(DeployDecision::Allow)
         }
     }
 

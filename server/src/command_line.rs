@@ -48,6 +48,7 @@
 //! peer-list-lean <offset> <limit>
 //! peer-status <guid> <0|1>
 //! peer-delete <guid>
+//! peer-deploy-receipt 1 <guid>
 //! relay-servers | rs                     [host-list]
 //! ip-blocker | ib                        [selector] ["-"]
 //! ip-changes | ic                        [selector] ["-"]
@@ -493,6 +494,8 @@ pub enum IdCommand<'a> {
     },
     /// Remove one persisted registration by GUID.
     PeerDelete([u8; 16]),
+    /// Read the stored v1 deployment receipt for one registration GUID.
+    PeerDeployReceipt([u8; 16]),
 }
 
 /// Parsed `peer-get` selector and value.
@@ -582,6 +585,13 @@ pub fn parse_id_command(line: &str) -> Result<IdCommand<'_>, ParseError> {
         "peer-delete" => {
             let args = line.expect_args(1, 1)?;
             IdCommand::PeerDelete(parse_peer_guid(args[0])?)
+        }
+        "peer-deploy-receipt" => {
+            let args = line.expect_args(2, 2)?;
+            if args[0] != "1" {
+                return Err(ParseError::InvalidArgument);
+            }
+            IdCommand::PeerDeployReceipt(parse_peer_guid(args[1])?)
         }
         "relay-config" | "rsc" => {
             line.expect_args(0, 0)?;
@@ -1320,6 +1330,39 @@ mod tests {
             parse_id_command(&long_id).unwrap_err(),
             ParseError::InvalidPeerId
         );
+    }
+
+    #[test]
+    fn parses_peer_deploy_receipt_command_strictly() {
+        let guid = [
+            0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+            0xcd, 0xef,
+        ];
+        for line in [
+            "peer-deploy-receipt 1 0123456789abcdef0123456789abcdef",
+            "peer-deploy-receipt 1 0123456789ABCDEF0123456789ABCDEF",
+        ] {
+            assert_eq!(
+                parse_id_command(line).unwrap(),
+                IdCommand::PeerDeployReceipt(guid),
+                "{line:?}"
+            );
+        }
+        for line in [
+            "peer-deploy-receipt",
+            "peer-deploy-receipt 1",
+            "peer-deploy-receipt 2 0123456789abcdef0123456789abcdef",
+            "peer-deploy-receipt 01 0123456789abcdef0123456789abcdef",
+            "peer-deploy-receipt 1 0123456789abcdef0123456789abcde",
+            "peer-deploy-receipt 1 0123456789abcdef0123456789abcdef0",
+            "peer-deploy-receipt 1 0123456789abcdef0123456789abcdeg",
+            "peer-deploy-receipt 1 0123456789abcdef 0123456789abcdef",
+            "peer-deploy-receipt 1 0123456789abcdef0123456789abcdef extra",
+            "peer-deploy-receipt 1  0123456789abcdef0123456789abcdef",
+            "peer-deploy-receipt\t1 0123456789abcdef0123456789abcdef",
+        ] {
+            assert!(parse_id_command(line).is_err(), "{line:?} accepted");
+        }
     }
 
     #[test]

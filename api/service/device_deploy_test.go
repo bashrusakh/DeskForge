@@ -24,8 +24,11 @@ import (
 // never needs a real HBBS process.
 type fakeDeployLookup struct {
 	registrations map[string]PeerRegistration
+	receipts      map[string]string
 	err           error
+	receiptErr    error
 	calls         int
+	receiptCalls  int
 	before        func()
 }
 
@@ -42,6 +45,50 @@ func (f *fakeDeployLookup) GetRegistrationById(id string) (*PeerRegistration, er
 		return nil, ErrPeerNotFound
 	}
 	return &registration, nil
+}
+
+func (f *fakeDeployLookup) GetDeployReceiptByGuid(guid string) (string, error) {
+	f.receiptCalls++
+	if f.receiptErr != nil {
+		return "", f.receiptErr
+	}
+	receipt, ok := f.receipts[guid]
+	if !ok {
+		return "", ErrPeerNotFound
+	}
+	return receipt, nil
+}
+
+func testDeployReceipt(t *testing.T, guid string, orgID uint) string {
+	t.Helper()
+	receipt, err := buildDeployReceipt(guid, model.DeviceDeployment{
+		RowId: 1, Id: "receipt-fixture", UuidHex: deployUuidHex(0x40), PkHex: deployPkHex(0x40),
+		TokenId: 1, OrganizationId: orgID, ExpiresAt: 1,
+	}, 1)
+	if err != nil {
+		t.Fatalf("build test deploy receipt: %v", err)
+	}
+	return receipt
+}
+
+func (f *fakeDeployLookup) grantDeployReceipt(t *testing.T, guid string, orgID uint) string {
+	t.Helper()
+	if f.receipts == nil {
+		f.receipts = map[string]string{}
+	}
+	receipt := testDeployReceipt(t, guid, orgID)
+	f.receipts[guid] = receipt
+	return receipt
+}
+
+func (f *fakePeerClaimLookup) grantDeployReceipt(t *testing.T, guid string, orgID uint) string {
+	t.Helper()
+	if f.receipts == nil {
+		f.receipts = map[string]string{}
+	}
+	receipt := testDeployReceipt(t, guid, orgID)
+	f.receipts[guid] = receipt
+	return receipt
 }
 
 // newDeviceDeployTestDB opens an isolated SQLite database and wires the service

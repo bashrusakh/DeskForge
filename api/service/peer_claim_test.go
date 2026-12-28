@@ -17,8 +17,11 @@ import (
 // real HBBS process and records whether a registration was created or mutated.
 type fakePeerClaimLookup struct {
 	registrations map[string]PeerRegistration
+	receipts      map[string]string
 	err           error
+	receiptErr    error
 	calls         int
+	receiptCalls  int
 }
 
 func (f *fakePeerClaimLookup) GetRegistrationById(id string) (*PeerRegistration, error) {
@@ -31,6 +34,18 @@ func (f *fakePeerClaimLookup) GetRegistrationById(id string) (*PeerRegistration,
 		return nil, ErrPeerNotFound
 	}
 	return &registration, nil
+}
+
+func (f *fakePeerClaimLookup) GetDeployReceiptByGuid(guid string) (string, error) {
+	f.receiptCalls++
+	if f.receiptErr != nil {
+		return "", f.receiptErr
+	}
+	receipt, ok := f.receipts[guid]
+	if !ok {
+		return "", ErrPeerNotFound
+	}
+	return receipt, nil
 }
 
 func usePeerClaimDB(t *testing.T, db *gorm.DB) {

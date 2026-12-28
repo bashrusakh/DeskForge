@@ -186,6 +186,7 @@ func TestOrgUserCliAssignDeleteRaceAcrossEngines(t *testing.T) {
 			lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{
 				peer.Id: {Guid: *peer.Guid, Id: peer.Id, Uuid: projectionHexUuid(0x73), Status: 1},
 			}}
+			lookup.grantDeployReceipt(t, *peer.Guid, org.Id)
 			AllService.PeerService.ClaimLookup = lookup
 			token := &model.DeviceApiToken{
 				Name: "cli-race-token", TokenHash: strings.Repeat("7", 64),
@@ -270,6 +271,7 @@ func TestOrgUserCliAssignDeleteRaceAcrossEngines(t *testing.T) {
 				lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{
 					peer.Id: {Guid: *peer.Guid, Id: peer.Id, Uuid: projectionHexUuid(0x74), Status: 1},
 				}}
+				lookup.grantDeployReceipt(t, *peer.Guid, org.Id)
 				AllService.PeerService.ClaimLookup = lookup
 				token := &model.DeviceApiToken{
 					Name: "cli-delete-race-token", TokenHash: strings.Repeat("9", 64),

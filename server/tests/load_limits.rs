@@ -950,8 +950,8 @@ async fn fake_policy_api(channels: Option<u32>) -> (u16, JoinHandle<()>) {
                     "{\"managed\":false}"
                 } else if request.starts_with("admission") {
                     admission.as_str()
-                } else if request.starts_with("deploy-policy") {
-                    "{\"allow\":true}"
+                } else if request.starts_with("deploy-consume") {
+                    "{\"v\":1,\"allow\":true}"
                 } else {
                     "ERROR"
                 };

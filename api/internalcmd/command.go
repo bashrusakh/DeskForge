@@ -14,6 +14,7 @@ import (
 //	line       := peer-policy SP guid SP uuid    ; at most 1024 bytes
 //	           /  admission SP guid SP operator-id SP route SP token SP switch-code
 //	           /  deploy-policy SP peer-id SP uuid-hex SP pk-hex
+//	           /  deploy-consume SP "1" SP peer-id SP uuid-hex SP pk-hex
 //	guid       := 32 * lower-hex
 //	uuid       := "-" / 1*128 lower-hex
 //	operator-id := 1*10 decimal 0..4294967295
@@ -43,6 +44,9 @@ const (
 	admissionCommand = "admission"
 	// deployPolicyCommand is the registration deployment command word.
 	deployPolicyCommand = "deploy-policy"
+	// deployConsumeCommand is the receipt-granting deployment consume command
+	// word.
+	deployConsumeCommand = "deploy-consume"
 	// guidHexChars is the fixed GUID length: 16 bytes as lower-case hex.
 	guidHexChars = 32
 	// maxPeerUuidHexChars bounds the UUID argument: 64 bytes as lower-case hex.
@@ -186,35 +190,76 @@ type DeployPolicy struct {
 	PkHex   string
 }
 
+// DeployConsume is one parsed deploy-consume v1 request. UuidHex is the empty
+// string when the request carried "-".
+type DeployConsume struct {
+	Id      string
+	UuidHex string
+	PkHex   string
+}
+
 // ParseDeployPolicy parses exactly "deploy-policy <peer-id> <uuid-hex> <pk-hex>".
 // The peer id uses the HBBS peer-id grammar, the UUID is either "-" or 1..128
 // lower-case hex characters and the public key is exactly 64 lower-case hex
 // characters. Exactly one ASCII space separates tokens and no control character
 // is accepted.
 func ParseDeployPolicy(line string) (DeployPolicy, bool) {
-	if len(line) == 0 || len(line) > MaxRequestBytes {
+	tokens, ok := splitDeployLine(line, 4)
+	if !ok || tokens[0] != deployPolicyCommand {
 		return DeployPolicy{}, false
+	}
+	request, ok := parseDeployTuple(tokens[1], tokens[2], tokens[3])
+	if !ok {
+		return DeployPolicy{}, false
+	}
+	return request, true
+}
+
+// ParseDeployConsume parses exactly
+// "deploy-consume 1 <peer-id> <uuid-hex> <pk-hex>". The version token must be
+// exactly "1"; the peer id, UUID and public key use the deploy-policy grammar.
+func ParseDeployConsume(line string) (DeployConsume, bool) {
+	tokens, ok := splitDeployLine(line, 5)
+	if !ok || tokens[0] != deployConsumeCommand || tokens[1] != "1" {
+		return DeployConsume{}, false
+	}
+	request, ok := parseDeployTuple(tokens[2], tokens[3], tokens[4])
+	if !ok {
+		return DeployConsume{}, false
+	}
+	return DeployConsume{Id: request.Id, UuidHex: request.UuidHex, PkHex: request.PkHex}, true
+}
+
+// splitDeployLine applies the shared framing and token split of the deploy
+// commands.
+func splitDeployLine(line string, tokenCount int) ([]string, bool) {
+	if len(line) == 0 || len(line) > MaxRequestBytes {
+		return nil, false
 	}
 	for i := 0; i < len(line); i++ {
 		if line[i] < 0x20 || line[i] == 0x7f {
-			return DeployPolicy{}, false
+			return nil, false
 		}
 	}
 	tokens := strings.Split(line, " ")
-	if len(tokens) != 4 || tokens[0] != deployPolicyCommand {
-		return DeployPolicy{}, false
+	if len(tokens) != tokenCount {
+		return nil, false
 	}
-	id := tokens[1]
+	return tokens, true
+}
+
+func parseDeployTuple(idToken, uuidToken, pkToken string) (DeployPolicy, bool) {
+	id := idToken
 	if len(id) == 0 || len(id) > maxPeerIdBytes || !validPeerId(id) {
 		return DeployPolicy{}, false
 	}
-	uuid := tokens[2]
+	uuid := uuidToken
 	if uuid == "-" {
 		uuid = ""
 	} else if len(uuid) == 0 || len(uuid) > maxPeerUuidHexChars || len(uuid)%2 != 0 || !isLowerHex(uuid) {
 		return DeployPolicy{}, false
 	}
-	pk := tokens[3]
+	pk := pkToken
 	if len(pk) != deployPkHexChars || !isLowerHex(pk) {
 		return DeployPolicy{}, false
 	}
@@ -227,6 +272,13 @@ func ParseDeployPolicy(line string) (DeployPolicy, bool) {
 func isDeployPolicyCommand(line string) bool {
 	command, _, _ := strings.Cut(line, " ")
 	return command == deployPolicyCommand
+}
+
+// isDeployConsumeCommand reports whether line starts with the deploy-consume
+// command word, separated by a space or ending the line.
+func isDeployConsumeCommand(line string) bool {
+	command, _, _ := strings.Cut(line, " ")
+	return command == deployConsumeCommand
 }
 
 // validPeerId accepts the peer-id grammar shared with the HBBS command port:

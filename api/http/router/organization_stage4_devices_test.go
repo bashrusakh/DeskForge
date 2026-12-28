@@ -150,17 +150,17 @@ func TestStage4DeviceRoutesOrgBoundary(t *testing.T) {
 		t.Fatalf("foreign user/group target changed peer: %+v, before %+v", after, peerABefore)
 	}
 
-	// Legacy org0 tokens can claim an org0 device through a consumed org0
-	// deployment but are not wildcards over an organization peer.
+	// An unowned device (including an old consumed org0 deployment row) needs
+	// a nonzero-organization receipt; an org0 token grants no org claim right.
 	peerZero := &model.Peer{}
 	if err := h.db.Where("id = ?", "peer-zero").First(peerZero).Error; err != nil {
 		t.Fatal(err)
 	}
 	expectCLI(post(secret0, "/api/devices/cli",
-		`{"id":"peer-zero","uuid":"`+deployTestUuid(0x43)+`","user_name":"zero-user"}`),
-		"user_name: assigned\n")
-	if after := loadPeer("peer-zero", peerZero.RowId); after.UserId != user0.Id ||
-		after.AssignmentState != model.PeerAssignmentStateVerified {
+		fmt.Sprintf(`{"id":"peer-zero","uuid":%q,"user_name":%q}`, deployTestUuid(0x43), user0.Username)),
+		"device: registration not found\nuser_name: aborted\n")
+	if after := loadPeer("peer-zero", peerZero.RowId); after.UserId != 0 ||
+		after.AssignmentState != model.PeerAssignmentStateNone {
 		t.Fatalf("legacy org0 CLI peer = %+v", after)
 	}
 	expectCLI(post(secret0, "/api/devices/cli",

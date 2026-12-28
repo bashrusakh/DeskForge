@@ -48,6 +48,8 @@ const (
 	// answers: HBBS may accept the registration only on an allow.
 	responseDeployAllow = `{"allow":true}`
 	responseDeployDeny  = `{"allow":false}`
+	// maxDeployConsumeResponseBytes bounds one deploy-consume answer.
+	maxDeployConsumeResponseBytes = 256
 	// responseError tells HBBS that policy is unavailable; it must fail
 	// closed rather than treat the device as unmanaged or admitted.
 	responseError = "ERROR"
@@ -77,6 +79,9 @@ type Handler interface {
 	// once. A non-nil error means the decision is unavailable and is reported
 	// to HBBS as ERROR.
 	DeployPolicy(ctx context.Context, id, uuidHex, pkHex string) (allow bool, err error)
+	// DeployConsume is the v1 receipt-aware deployment check: an allow may
+	// carry a fresh organization claim grant for the consumed registration.
+	DeployConsume(ctx context.Context, id, uuidHex, pkHex string) (model.DeployConsumeAnswer, error)
 }
 
 // Logger is the subset of the application logger used here. Every message is
@@ -197,7 +202,14 @@ func (s *Server) handle(conn net.Conn) {
 		s.respond(conn, s.answerDeployPolicy(ctx, deploy))
 		return
 	}
-	if isPeerPolicyCommand(line) || isAdmissionCommand(line) || isDeployPolicyCommand(line) {
+	if consume, ok := ParseDeployConsume(line); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), s.handlerDeadline())
+		defer cancel()
+		s.respond(conn, s.answerDeployConsume(ctx, consume))
+		return
+	}
+	if isPeerPolicyCommand(line) || isAdmissionCommand(line) || isDeployPolicyCommand(line) ||
+		isDeployConsumeCommand(line) {
 		// The command is recognized but its identifiers are not: policy is
 		// undetermined, so HBBS must fail closed instead of reading silence
 		// as an empty answer.
@@ -384,6 +396,67 @@ func (s *Server) answerDeployPolicy(ctx context.Context, request DeployPolicy) s
 func admissionResponse(answer model.AdmissionAnswer) string {
 	data, err := json.Marshal(answer)
 	if err != nil || len(data) > maxAdmissionResponseBytes {
+		return responseError
+	}
+	return string(data)
+}
+
+// answerDeployConsume maps one valid deploy-consume request to its exact answer
+// with the same bounded handler behavior as answerDeployPolicy: the handler
+// runs in its own goroutine and a deadline frees the connection slot even when
+// the handler ignores cancellation. A handler error or a late result answers
+// ERROR so HBBS fails closed.
+func (s *Server) answerDeployConsume(ctx context.Context, request DeployConsume) string {
+	if s.handler == nil {
+		s.warn("internal command: policy handler unavailable")
+		return responseError
+	}
+	type result struct {
+		answer model.DeployConsumeAnswer
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		answer, err := s.handler.DeployConsume(ctx, request.Id, request.UuidHex, request.PkHex)
+		done <- result{answer: answer, err: err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			s.warn("internal command: deployment consume failed")
+			return responseError
+		}
+		if ctx.Err() != nil {
+			s.warn("internal command: deployment consume timed out")
+			return responseError
+		}
+		return deployConsumeResponse(r.answer)
+	case <-ctx.Done():
+		s.warn("internal command: deployment consume timed out")
+		return responseError
+	}
+}
+
+// deployConsumeResponse renders one typed answer as its exact v1 JSON shape.
+// Malformed grants, a marshal failure or an overlong answer is ERROR so HBBS
+// fails closed.
+func deployConsumeResponse(answer model.DeployConsumeAnswer) string {
+	if answer.Version != 1 {
+		return responseError
+	}
+	hasGrant := answer.Guid != "" || answer.Receipt != ""
+	if !answer.Allow {
+		if hasGrant {
+			return responseError
+		}
+	} else if hasGrant {
+		if len(answer.Guid) != guidHexChars || !isLowerHex(answer.Guid) ||
+			len(answer.Receipt) == 0 || len(answer.Receipt) > model.DeployReceiptV1MaxBytes {
+			return responseError
+		}
+	}
+	data, err := json.Marshal(answer)
+	if err != nil || len(data) > maxDeployConsumeResponseBytes {
 		return responseError
 	}
 	return string(data)

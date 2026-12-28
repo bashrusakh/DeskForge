@@ -467,8 +467,13 @@ batches are likewise rejected whole.
   of that id replaces the row with a fresh tuple and 24-hour TTL (expired rows
   are also removed by the retention maintenance pass); token revoke or
   organization disable deletes unconsumed rows. An unowned or organization-zero
-  peer can be claimed only through a consumed deployment whose organization
-  matches the token. With the flag on, `Deploy` loads the persisted token row
+  peer can be claimed by deployment only through a valid v1 deployment receipt
+  bound to its captured registration GUID and the token organization, never
+  from a consumed deployment row alone; see
+  [Device deployment](#device-deployment) and the
+  [Internal policy channel](#internal-policy-channel) for the receipt contract,
+  lifetime, legacy consumed rows and mixed-version rules. With the flag on,
+  `Deploy` loads the persisted token row
   and locks it inside its transaction, serializing with token revoke and
   organization disable cleanup; a missing or unreadable token, a
   revoked/expired token or a token of a disabled organization, a non-nil token
@@ -483,9 +488,12 @@ batches are likewise rejected whole.
   semantics. The persisted organization is authoritative. An
   existing projection peer already attributed to a foreign organization answers
   `ID_TAKEN` with no deployment write even when HBBS reports the id not found;
-  unowned and own-organization rows keep existing rules. The deploy transaction
+  own-organization rows keep existing rules, while claiming an existing unowned
+  HBBS registration requires valid deployment-receipt proof as described under
+  [Device deployment](#device-deployment). The deploy transaction
   also rejects any stored token organization differing from the deployment
-  organization. For the CLI, an organization-boundary peer denial answers as a
+  organization. For the CLI, an organization-boundary peer denial (including
+  missing or invalid deployment-receipt proof) answers as a
   missing projection (`device: registration not found`) with no peer write and
   a rejected audit entry carrying a NULL `object_guid` and
   `cause=registration_not_found`. CLI user and group targets must belong to the
@@ -748,14 +756,14 @@ deletes stay admin-only, and device tokens are admin/operator.
 
 ## Internal policy channel
 
-HBBS asks the API for `peer-policy` (registration continuity), `admission` and
-`deploy-policy` decisions over a loopback-only command listener bound to
-`127.0.0.1:21120` (`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default `21120`). It is
-internal to the same container/host: never publish it, add a Compose port
-mapping, or proxy it. The port is deployment-env-only for both processes, with
-one representation and no config-file setting: an unset or empty value means
-the default, a malformed or out-of-range value stops the API at startup, and
-HBBS treats the same value as unavailable and fails closed.
+HBBS asks the API for `peer-policy` (registration continuity), `admission`,
+`deploy-policy` and `deploy-consume` decisions over a loopback-only command
+listener bound to `127.0.0.1:21120` (`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default
+`21120`). It is internal to the same container/host: never publish it, add a
+Compose port mapping, or proxy it. The port is deployment-env-only for both
+processes, with one representation and no config-file setting: an unset or
+empty value means the default, a malformed or out-of-range value stops the API
+at startup, and HBBS treats the same value as unavailable and fails closed.
 One request per connection is `peer-policy <guid> <uuid>`: a 32-character
 lower-case hex GUID and a UUID of 1–128 lower-case hex characters, or `-` for
 an empty UUID. Framing: the client writes the request line and either
@@ -830,8 +838,71 @@ also denies (`{"allow":false}`) without consuming (`consumed_at` is not
 written) and without writing a `device_deploy_consume` audit; active, grace,
 profile-off, flag-off and organization-zero legacy rows are unchanged. A
 mismatching, missing, expired or already consumed row denies, and concurrent
-queries for one row yield exactly one allow. A consumed row followed by a failed HBBS registration is unusable:
-re-run `POST /api/devices/deploy` to replace it before retrying.
+queries for one row yield exactly one allow. A consumed row followed by a failed
+HBBS registration is unusable: re-run `POST /api/devices/deploy` to replace it
+before retrying.
+
+The same listener accepts the versioned receipt-granting command
+`deploy-consume 1 <peer-id> <uuid-hex> <pk-hex>`. The version token must be
+exactly `1`; the peer id, UUID and public key use the `deploy-policy` grammar
+and the same framing. The answer is exactly `{"v":1,"allow":false}`,
+`{"v":1,"allow":true}` (allow without a grant), or
+`{"v":1,"allow":true,"guid":"<32 lower-case hex>","receipt":"<receipt>"}`. A
+recognized `deploy-consume` request with a malformed version or identifiers, a
+handler failure, the 2-second timeout or a marshal failure answers `ERROR`
+(HBBS fails closed); an unknown command (an older API) gets no response.
+Consume rules and token/row locking are unchanged from `deploy-policy`: Auto
+mode allows without writing, flag-off consumes and audits exactly as before,
+and organization-enabled consumption locks and validates the token before the
+deployment row with the same checks, license expiry and consume-once semantics.
+A grant (fresh 16-byte GUID as 32 lower-case hex plus a v1 receipt) is issued
+only after a confirmed committed consume of an organization-bound row
+(`organization_id > 0`), never for Auto mode, flag-off or organization-zero
+rows, and never on denial, rollback or an unconfirmed commit. `deploy-policy`
+itself remains byte-for-byte compatible in format and behavior and never issues
+a receipt.
+
+A v1 receipt is the canonical printable-ASCII string
+`v1:<guid32lowerhex>:<org>:<row-id>:<sha256-fingerprint64lowerhex>` of at most
+142 bytes. Its fields bind the grant GUID, nonzero decimal organization id,
+deployment row id and a SHA-256 fingerprint of the consumed deployment snapshot
+(`id`, UUID/public-key tuple, token id, `expires_at`, `consumed_at`; the
+receipt's organization and row id are not part of the hashed snapshot). It is
+self-contained and does not depend on the deployment row surviving replacement
+or cleanup.
+
+The updated HBBS consults `deploy-consume` only for a genuinely new
+registration. On an allow carrying a grant, it inserts the registration with
+the exact grant GUID and stores the receipt in the persistent `peer.info` JSON
+field `deploy_receipt`; this adds no schema 313 change and no public
+HTTP/native/`peer-get`/`peer-list` wire change. PK/IP updates, revalidate
+rollback and rename preserve the stored receipt; deletion removes it. A
+re-registration after deletion requires a new consume and a new GUID;
+old info or receipt is never reused on re-insert. The loser of an `IdExists` or
+concurrent registration race never overwrites the winner's persisted receipt,
+GUID collisions or unique conflicts fail closed without substituting proof,
+and downgrade, loss or corruption of the field means no proof (fail closed).
+
+The API reads claim proof with `peer-deploy-receipt 1 <guid>` (version token
+exactly `1`, 32-character lower-case hex GUID) over the HBBS command port, the
+same local command port as `peer-get`/`peer-list`. HBBS answers exactly
+`{"v":1,"receipt":"<receipt>"}` when the live registration row for that GUID
+has a valid stored v1 receipt, `NOT_FOUND` when the row or receipt is absent,
+missing or corrupt (including after a downgrade), and `SERVER_ERROR` on a
+database failure. An older HBBS treats the command as unknown and answers
+empty; the API treats that as unavailable and fails closed. `peer-get` and
+`peer-list` wire formats are unchanged.
+
+Organization claim and deployment-based assignment require both HBBS and API
+updated. Mixed versions fail closed: an old HBBS with the new API still gets
+byte-compatible `deploy-policy` handling but produces no receipt, so receipt
+verification denies; a new HBBS calls `deploy-consume` for every genuinely new
+registration, so a new-HBBS + old-API pair gets no answer and fails closed as
+`NOT_DEPLOYED` for all new registrations, including Auto mode
+(`require_deployment` off) and flag-off, until both sides are updated; and a
+new API reading receipts from an old HBBS gets an empty/unknown answer and
+denies. Ordinary registration and flag-off behavior on the updated pair are
+unchanged, and there is no fallback to consumed deployment rows.
 
 HBBS verifies a presented session token with `RUSTDESK_API_JWT_KEY`. If that
 key is empty, no presented token can be verified and every one is refused (fail
@@ -1225,10 +1296,10 @@ answer is exactly `{"result":"<CODE>"}`:
 
 | Code | Meaning |
 | --- | --- |
-| `OK` | The identity is deployed: HBBS already has a matching registration, or the deployment row now carries this tuple. |
+| `OK` | The identity is deployed: HBBS already has a matching registration (with organizations enabled, an unowned registration also needs valid receipt proof for the presenting organization-bound token), or the deployment row now carries this tuple. |
 | `NOT_ENABLED` | `require_deployment` is off; no deployment row is needed or written. |
 | `INVALID_INPUT` | The id, UUID or public key is malformed; nothing is written. |
-| `ID_TAKEN` | The id is bound to another identity: an HBBS registration with a different UUID or key, or a different unconsumed deployment. |
+| `ID_TAKEN` | The id is bound to another identity: an HBBS registration with a different UUID or key, a different unconsumed deployment, or (organizations enabled) an existing unowned HBBS registration without valid deployment-receipt proof for the presenting token's organization. |
 | `SERVER_ERROR` | The request could not be completed or was refused: an HBBS transport failure, a database failure, a flag-on token validation failure (missing, unreadable, revoked/expired after authentication, disabled organization, caller-supplied non-zero token organization mismatch, or a non-nil token with id `0`), a same-organization retry of a live deployment whose bound token has expired, or a flag-on organization-bound deployment create (new id) or replacement of a consumed/expired row while the effective license is enforced `expired` after grace (no row is written and no successful `device_deploy` audit is recorded). |
 
 When HBBS answers `RegisterPkResponse::NOT_DEPLOYED`, the client deploys and
@@ -1261,20 +1332,76 @@ carry the token id and the `deploy_result` code, while a failed transaction
 writes a best-effort ambiguous entry (`result=unknown` with
 `reason=rollback_unconfirmed`, or `reason=commit_unconfirmed` when only the
 commit acknowledgement was lost) without the token id or result code. A
-successful deploy-policy consumption writes a `device_deploy_consume` entry in
-the same transaction, naming the peer id and the announcing token id. The UUID,
-public key and token secret are never part of an audit row.
+successful deployment consumption through `deploy-policy` or `deploy-consume`
+writes a `device_deploy_consume` entry in the same transaction, naming the peer
+id and the announcing token id. The UUID, public key, token secret and receipt
+are never part of an audit row.
+
+**Deployment receipts and organization claim.** With organizations enabled,
+claiming an existing unowned HBBS registration through `POST /api/devices/deploy`
+(a matching existing registration) or claiming an unowned peer through the
+device CLI with an organization-bound (nonzero-organization) token requires a
+valid v1 deployment receipt: its GUID must equal the captured current
+registration GUID and its organization must equal the active device token's
+nonzero organization, and the API peer projection row must have the same GUID
+with `match_state=matched`. A missing, invalid, mismatched or malformed receipt,
+or an unavailable/unknown answer from an older HBBS, fails closed as an ordinary
+denial: Deploy answers `ID_TAKEN`; the CLI answers
+`device: registration not found` with a rejected `registration_not_found`
+audit carrying a NULL `object_guid`. Owned and group-attributed peers, and
+already assigned devices and access, are preserved without a receipt. No
+organization claim or assignment path falls back to consumed deployment rows.
+
+Receipts are issued only by a `deploy-consume` allow carrying a grant after a
+confirmed committed consume of an organization-bound row
+(`organization_id > 0`); Auto mode, flag-off and organization-zero rows issue
+no receipt. A receipt lives while its registration GUID row lives: it survives
+peer rename, public key change, deployment row replacement or deletion, and
+disappears when the registration is deleted or the HBBS `peer.info` field
+`deploy_receipt` is lost to downgrade or corruption, after which every
+organization claim or assignment by deployment denies. A deleted registration
+re-registered later needs a new consume and a new GUID; old info or receipts
+are never reused.
+
+**Old consumed rows and mixed versions.** Existing consumed deployment rows
+without a receipt grant no organization right to claim or assign a peer by
+textual peer id. Already assigned devices and access are preserved; a new
+deployment-based assignment needs a new deployment request (new consume and
+receipt) or an administrator. Legacy organization-zero device tokens cannot
+claim or assign unowned peers by deployment in flag-on organization mode (their
+existing server-scoped Deploy answer for an unowned registration grants no
+receipt or ownership, and their already owned/assigned access is preserved).
+Organization claim and deployment-based assignment require both HBBS and API
+updated: an old HBBS with the new API still consumes legacy `deploy-policy`
+byte-compatibly but issues no receipt, so verification denies (`ID_TAKEN` /
+`device: registration not found`); a new HBBS calls `deploy-consume` for every
+genuinely new registration, so a new-HBBS + old-API pair leaves it unanswered
+and fails closed as `NOT_DEPLOYED` for all new registrations, including Auto
+mode (`require_deployment` off) and flag-off, until both sides are updated;
+and a new API reading receipts from an old HBBS gets an empty/unknown answer
+and denies. Ordinary registration and flag-off behavior on the updated pair
+are unchanged, and there is no fallback to old consumed-row checks. See the
+[Internal policy channel](#internal-policy-channel) for exact command and
+receipt formats.
+
+Failure and expiry behavior is unchanged: an expired bound deployment token
+retry in Deploy remains `SERVER_ERROR` with the row and TTL unchanged;
+expired, revoked, disabled-organization or organization-mismatched token
+consumption denies unchanged; license-expired organization-bound consumption
+denies without consuming or issuing a receipt; and no receipt is issued on
+denial, rollback or an unconfirmed commit.
 
 Known limits of the P1 deployment check:
 
 - **Consume-once depends on HBBS asking only for a genuinely new
-  registration.** deploy-policy must be consulted only when HBBS is about to
-  register a peer id it does not already have; a re-registration of an existing
-  identity must not consume a record. The Rust integration pins this.
+  registration.** `deploy-consume` (or legacy `deploy-policy`) must be
+  consulted only when HBBS is about to register a peer id it does not already
+  have; a re-registration of an existing identity must not consume a record.
+  The Rust integration pins this.
 - **A failed registration after a consume needs a new deploy.** Once
-  deploy-policy has consumed a record and the following HBBS registration
-  fails, the row is unusable: re-run `POST /api/devices/deploy` to replace it
-  before retrying.
+  `deploy-consume` or `deploy-policy` has consumed a record and the following
+  HBBS registration fails, the row is unusable: re-run
+  `POST /api/devices/deploy` to replace it before retrying.
 - **Old clients cannot deploy.** A client that cannot call deploy is denied
   while `require_deployment` is on and keeps retrying registration; an
   administrator must turn the mode off or use a supported client.

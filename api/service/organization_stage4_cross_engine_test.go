@@ -190,6 +190,10 @@ func (l *stage4BlockingPeerClaimLookup) GetRegistrationById(id string) (*PeerReg
 	return l.lookup.GetRegistrationById(id)
 }
 
+func (l *stage4BlockingPeerClaimLookup) GetDeployReceiptByGuid(guid string) (string, error) {
+	return l.lookup.GetDeployReceiptByGuid(guid)
+}
+
 func stage4PauseCliTokenLock(t *testing.T, db *gorm.DB) (<-chan struct{}, func()) {
 	t.Helper()
 	entered := make(chan struct{})

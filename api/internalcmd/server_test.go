@@ -15,12 +15,15 @@ import (
 )
 
 type fakeHandler struct {
-	mu          sync.Mutex
-	managed     bool
-	deployAllow bool
-	err         error
-	guids       []string
-	deployCalls []DeployPolicy
+	mu            sync.Mutex
+	managed       bool
+	deployAllow   bool
+	err           error
+	guids         []string
+	deployCalls   []DeployPolicy
+	consumeAnswer model.DeployConsumeAnswer
+	consumeErr    error
+	consumeCalls  []DeployConsume
 }
 
 func (f *fakeHandler) ManagedRegistration(_ context.Context, guid string) (bool, error) {
@@ -43,6 +46,13 @@ func (f *fakeHandler) DeployPolicy(_ context.Context, id, uuidHex, pkHex string)
 	defer f.mu.Unlock()
 	f.deployCalls = append(f.deployCalls, DeployPolicy{Id: id, UuidHex: uuidHex, PkHex: pkHex})
 	return f.deployAllow, f.err
+}
+
+func (f *fakeHandler) DeployConsume(_ context.Context, id, uuidHex, pkHex string) (model.DeployConsumeAnswer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.consumeCalls = append(f.consumeCalls, DeployConsume{Id: id, UuidHex: uuidHex, PkHex: pkHex})
+	return f.consumeAnswer, f.consumeErr
 }
 
 func (f *fakeHandler) set(managed bool, err error) {
@@ -88,6 +98,12 @@ func (h *stubbornHandler) DeployPolicy(_ context.Context, _, _, _ string) (bool,
 	h.started <- struct{}{}
 	<-h.release
 	return true, nil
+}
+
+func (h *stubbornHandler) DeployConsume(_ context.Context, _, _, _ string) (model.DeployConsumeAnswer, error) {
+	h.started <- struct{}{}
+	<-h.release
+	return model.DeployConsumeAnswer{Version: 1, Allow: false}, nil
 }
 
 type recordingLogger struct {
@@ -359,6 +375,10 @@ func (h *switchHandler) Admission(_ context.Context, _ string, _ uint, _ model.A
 
 func (h *switchHandler) DeployPolicy(_ context.Context, _, _, _ string) (bool, error) {
 	return true, nil
+}
+
+func (h *switchHandler) DeployConsume(_ context.Context, _, _, _ string) (model.DeployConsumeAnswer, error) {
+	return model.DeployConsumeAnswer{Version: 1, Allow: true}, nil
 }
 
 // TestServerHandlerTimeout proves the handler runs under a context deadline

@@ -377,13 +377,46 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   best-effort entry (`result=unknown` with `reason=rollback_unconfirmed`, or
   `reason=commit_unconfirmed` when only the commit acknowledgement was lost),
   following server-audit failure-result semantics, and the persisted
-  organization is authoritative. With the flag on, loopback `deploy-policy`
-  consumption validates and locks the deployment row's persisted token before
-  locking the deployment row (serialized with token revoke and organization
-  disable): a missing/deleted, revoked/expired, organization-mismatched or
+  organization is authoritative. With the flag on, loopback `deploy-policy` and
+  v1 `deploy-consume` share consume rules and token locking: consumption
+  validates and locks the deployment row's persisted token before locking the
+  deployment row (serialized with token revoke and organization disable); a
+  missing/deleted, revoked/expired, organization-mismatched or
   disabled-organization token, or an organization-owned row with `token_id = 0`,
-  denies without consuming the row or writing a consume audit; legacy
-  organization-zero `token_id = 0` rows and flag-off behavior are unchanged.
+  denies without consuming the row, writing a consume audit or issuing a
+  receipt; legacy organization-zero `token_id = 0` rows and flag-off behavior
+  are unchanged. Only `deploy-consume` may issue a grant (16-byte GUID plus v1
+  receipt) after a confirmed committed consume of an organization-bound row
+  (`organization_id > 0`, not Auto mode, flag-off or organization-zero); no
+  receipt is issued on denial, rollback or an unconfirmed commit. The updated
+  HBBS stores the receipt in `peer.info` JSON field `deploy_receipt` with the
+  exact grant GUID on a new registration and serves it through
+  `peer-deploy-receipt 1 <guid>`; no schema 313 change and no public
+  HTTP/native/`peer-get`/`peer-list` wire change. Deploying an existing unowned
+  registration with an organization-bound token or claiming an unowned peer by
+  CLI requires a valid receipt whose GUID matches the captured registration,
+  whose organization matches the token's nonzero organization and whose
+  projection row has the same GUID and `match_state=matched`; missing, invalid,
+  mismatched or old-HBBS proof fails closed (`ID_TAKEN`, or CLI
+  `device: registration not found` with a rejected `registration_not_found`
+  audit and NULL `object_guid`). Owned/group-attributed peers and existing
+  assignments/access remain valid; old consumed rows without a receipt grant no
+  claim right (a new deployment/receipt or an administrator is needed), and
+  legacy organization-zero tokens cannot claim or assign unowned peers by
+  deployment. The receipt lives while its registration GUID lives (surviving
+  rename, key change, deployment row replacement/deletion) and disappears on
+  registration deletion or field loss (downgrade/corruption). Organization
+  claim/assignment by deployment requires HBBS and API updated together: old
+  HBBS handles legacy `deploy-policy` byte-compatibly but issues no receipt;
+  new HBBS calls `deploy-consume` for every genuinely new registration, so new
+  HBBS with old API leaves it unanswered and fails closed as `NOT_DEPLOYED` for
+  all new registrations, including Auto mode (`require_deployment` off) and
+  flag-off, until both sides are updated; new API reading old HBBS receipts
+  fails closed. Ordinary registration and flag-off behavior on the updated pair
+  are unchanged, with no consumed-row fallback. See the
+  [device deployment](../api/README.md#device-deployment) and
+  [Internal policy channel](../api/README.md#internal-policy-channel)
+  contracts.
   Cross-organization deploy and CLI actions write no peer or deployment row;
   deploy answers `ID_TAKEN` or `SERVER_ERROR` as specified in the API contract,
   and organization-boundary
@@ -396,9 +429,10 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   without writing a row or a successful `device_deploy` audit; a live
   same-tuple repeat and a matching HBBS registration still answer `OK`, and
   Auto mode with `require_deployment` off answers `NOT_ENABLED` without
-  writing), organization-owned `deploy-policy` consumption (denied without
-  consuming or writing a `device_deploy_consume` audit; Auto mode with
-  `require_deployment` off stays allow and writes nothing), and CLI changes
+  writing), organization-owned deployment consumption (`deploy-policy` /
+  `deploy-consume`; denied without consuming, writing a `device_deploy_consume`
+  audit or issuing a receipt; Auto mode with `require_deployment` off stays
+  allow and writes nothing), and CLI changes
   that add `managed_devices` or `assignments` (rejected without changing the
   peer or writing a success audit, the failure audit carrying
   `cause=license_expired`). Metadata-only CLI changes, clears/unassigns and
@@ -1086,8 +1120,9 @@ accessible, and the license page shows which quotas are over their limit.
 With organizations enabled, an enforced `expired` license after grace blocks
 new and replacing organization-bound device deployments (`SERVER_ERROR` without
 writing a row or a successful `device_deploy` audit), organization-owned
-`deploy-policy` consumption (denied without consuming or writing a
-`device_deploy_consume` audit), and CLI changes that add `managed_devices` or
+deployment consumption (`deploy-policy` / `deploy-consume`; denied without
+consuming, writing a `device_deploy_consume` audit or issuing a receipt), and
+CLI changes that add `managed_devices` or
 `assignments` (rejected with `cause=license_expired`, no peer change and no
 success audit). Metadata-only CLI changes, clears/unassigns and repeats with no
 positive delta stay allowed; active, grace, profile-off, flag-off and
@@ -1503,13 +1538,13 @@ Bundled native launchers require the server key (`-k _`); raw `KEY` and `ENCRYPT
 
 - `RUSTDESK_API_ADMIN_INTERNAL_PORT` (default `21120`): loopback-only internal
   command channel between hbbs and the API in the same container/host, used for
-  the `peer-policy`, `admission` and `deploy-policy` queries from hbbs (not only
-  registration continuity). It binds `127.0.0.1` only; never publish or
-  port-map it. This setting is deployment-env-only for both processes: it has
-  no config-file representation. A malformed or out-of-range value stops the
-  API at startup; hbbs treats the same value as unavailable, logs it and fails
-  closed. If the port cannot be bound, the API keeps running and HBBS policy
-  queries fail closed.
+  the `peer-policy`, `admission`, `deploy-policy` and `deploy-consume` queries
+  from hbbs (not only registration continuity). It binds `127.0.0.1` only;
+  never publish or port-map it. This setting is deployment-env-only for both
+  processes: it has no config-file representation. A malformed or out-of-range
+  value stops the API at startup; hbbs treats the same value as unavailable,
+  logs it and fails closed. If the port cannot be bound, the API keeps running
+  and HBBS policy queries fail closed.
 - `HBBR_PORT` (default `21117`): single owner of HBBR's local port. hbbr
   listens on it, HBBS delivers relay grants to `127.0.0.1:HBBR_PORT`, and the
   API resolves its local relay command/WebSocket port from it with precedence

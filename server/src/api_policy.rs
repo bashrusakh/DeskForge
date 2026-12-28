@@ -109,8 +109,14 @@ const DEPLOY_PK_HEX_CHARS: usize = 64;
 
 const RESPONSE_MANAGED: &[u8] = br#"{"managed":true}"#;
 const RESPONSE_UNMANAGED: &[u8] = br#"{"managed":false}"#;
-const RESPONSE_DEPLOY_ALLOW: &[u8] = br#"{"allow":true}"#;
-const RESPONSE_DEPLOY_DENY: &[u8] = br#"{"allow":false}"#;
+const RESPONSE_DEPLOY_V1_ALLOW: &[u8] = br#"{"v":1,"allow":true}"#;
+const RESPONSE_DEPLOY_V1_DENY: &[u8] = br#"{"v":1,"allow":false}"#;
+
+/// Maximum encoded length of one canonical v1 deployment receipt.
+pub(crate) const DEPLOY_RECEIPT_V1_MAX_BYTES: usize = 142;
+const DEPLOY_RECEIPT_GUID_HEX_CHARS: usize = GUID_BYTES * 2;
+const DEPLOY_RECEIPT_FINGERPRINT_HEX_CHARS: usize = 64;
+const DEPLOY_RECEIPT_MAX_DECIMAL_DIGITS: usize = 20;
 
 /// Connection path of one admission request. Mirrors `model.AccessRoute` in
 /// the Go API: the route is typed and reserved, and today's access matrix does
@@ -179,6 +185,17 @@ impl AdmissionDecision {
     }
 }
 
+/// Outcome of one deployment consume query on the loopback policy channel.
+///
+/// `Deny` and `Allow` carry no grant. `Grant` binds a genuinely new
+/// registration to the API-chosen GUID and its canonical v1 receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DeployDecision {
+    Deny,
+    Allow,
+    Grant { guid: [u8; 16], receipt: String },
+}
+
 /// Policy for one persisted registration and one connection request.
 ///
 /// `Some(managed)` / `Some(allow)` is returned only for a confirmed answer.
@@ -203,14 +220,21 @@ pub(crate) trait RegistrationPolicy: Send + Sync {
         switch_code: Option<&str>,
     ) -> Option<AdmissionDecision>;
 
-    /// Decide whether a genuinely new registration of `id` may be created.
-    /// `uuid_hex` is the canonical lower-case hex UUID or `-` when empty;
-    /// `pk_hex` is the registration public key as lower-case hex.
+    /// Consume one deployment authorization for a genuinely new registration
+    /// of `id`. `uuid_hex` is the canonical lower-case hex UUID or `-` when
+    /// empty; `pk_hex` is the registration public key as lower-case hex.
     ///
-    /// `Some(true)` is a confirmed allow. `Some(false)` is a confirmed deny and
-    /// `None` is undetermined (channel unavailable, timeout, `ERROR`,
-    /// malformed answer); both refuse the registration.
-    async fn deploy_policy(&self, id: &str, uuid_hex: &str, pk_hex: &str) -> Option<bool>;
+    /// `Some(Deny)` is a confirmed refusal, `Some(Allow)` is a confirmed allow
+    /// without a grant, and `Some(Grant { guid, receipt })` is a confirmed
+    /// allow bound to the API-chosen GUID and canonical receipt. `None` is
+    /// undetermined (channel unavailable, timeout, `ERROR`, malformed or
+    /// legacy answer); every non-allow outcome refuses the registration.
+    async fn deploy_consume(
+        &self,
+        id: &str,
+        uuid_hex: &str,
+        pk_hex: &str,
+    ) -> Option<DeployDecision>;
 }
 
 /// Whether a registration mutation is allowed by `policy`.
@@ -317,13 +341,13 @@ impl TcpRegistrationPolicy {
         ))
     }
 
-    /// Build the exact deployment request line, or `None` when the arguments
-    /// cannot be represented by the API grammar (then the policy is
+    /// Build the exact v1 deployment consume request line, or `None` when the
+    /// arguments cannot be represented by the API grammar (then the policy is
     /// undetermined and the registration is refused). Every token is
     /// validated before it is concatenated: the id uses the peer-id grammar,
     /// the UUID is `-` or an even number of lower-case hex characters and the
     /// public key is exactly 64 lower-case hex characters.
-    fn deploy_request(id: &str, uuid_hex: &str, pk_hex: &str) -> Option<String> {
+    fn deploy_consume_request(id: &str, uuid_hex: &str, pk_hex: &str) -> Option<String> {
         crate::command_line::parse_peer_id(id).ok()?;
         if uuid_hex != "-"
             && (uuid_hex.is_empty()
@@ -336,7 +360,7 @@ impl TcpRegistrationPolicy {
         if pk_hex.len() != DEPLOY_PK_HEX_CHARS || !is_lower_hex(pk_hex) {
             return None;
         }
-        Some(format!("deploy-policy {} {} {}\n", id, uuid_hex, pk_hex))
+        Some(format!("deploy-consume 1 {} {} {}\n", id, uuid_hex, pk_hex))
     }
 
     /// One bounded exchange with the API listener. Returns the raw answer on
@@ -493,15 +517,129 @@ fn admission_answer(response: &[u8]) -> Option<AdmissionDecision> {
         })
 }
 
-/// One deployment answer. The wire contract is exact: only the two literal
-/// answers are accepted, so `ERROR`, whitespace variants, extra fields or any
-/// other body leave the policy undetermined.
-fn deploy_answer(response: &[u8]) -> Option<bool> {
-    match response {
-        RESPONSE_DEPLOY_ALLOW => Some(true),
-        RESPONSE_DEPLOY_DENY => Some(false),
+/// A JSON object member that distinguishes an absent key from a present
+/// `null` value, so a partial or null grant field is never accepted.
+#[derive(Default)]
+struct PresentValue(Option<serde_json::Value>);
+
+impl<'de> serde::Deserialize<'de> for PresentValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+        Ok(Self(Some(value)))
+    }
+}
+
+/// One v1 deployment consume answer. Unknown and duplicate fields are
+/// rejected; every field is kept as raw JSON so strict value and shape checks
+/// run in [`deploy_consume_answer`].
+#[derive(serde_derive::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeployConsumeAnswer {
+    v: serde_json::Value,
+    allow: serde_json::Value,
+    #[serde(default)]
+    guid: PresentValue,
+    #[serde(default)]
+    receipt: PresentValue,
+}
+
+/// One v1 deployment consume answer. The wire contract is exact: only the
+/// deny, allow-without-grant and complete grant objects are accepted, and
+/// only in their canonical byte form. The legacy `{"allow":...}` answer,
+/// `ERROR`, malformed JSON, unknown/extra fields, a wrong version, partial or
+/// malformed grant fields and any whitespace variant leave the policy
+/// undetermined.
+fn deploy_consume_answer(response: &[u8]) -> Option<DeployDecision> {
+    if response.len() > MAX_RESPONSE_BYTES {
+        return None;
+    }
+    let answer: DeployConsumeAnswer = serde_json::from_slice(response).ok()?;
+    if answer.v.as_u64() != Some(1) {
+        return None;
+    }
+    let allow = answer.allow.as_bool()?;
+    match (allow, answer.guid.0.as_ref(), answer.receipt.0.as_ref()) {
+        (false, None, None) if response == RESPONSE_DEPLOY_V1_DENY => Some(DeployDecision::Deny),
+        (true, None, None) if response == RESPONSE_DEPLOY_V1_ALLOW => Some(DeployDecision::Allow),
+        (true, Some(guid_value), Some(receipt_value)) => {
+            let guid_hex = guid_value.as_str()?;
+            let receipt = receipt_value.as_str()?;
+            if guid_hex.len() != DEPLOY_RECEIPT_GUID_HEX_CHARS || !is_lower_hex(guid_hex) {
+                return None;
+            }
+            let guid: [u8; 16] = crate::command_line::parse_peer_guid(guid_hex).ok()?;
+            if !valid_deploy_receipt_for_guid(receipt, &guid) {
+                return None;
+            }
+            let canonical = format!(
+                "{{\"v\":1,\"allow\":true,\"guid\":\"{}\",\"receipt\":\"{}\"}}",
+                guid_hex, receipt
+            );
+            if response != canonical.as_bytes() {
+                return None;
+            }
+            Some(DeployDecision::Grant {
+                guid,
+                receipt: receipt.to_owned(),
+            })
+        }
         _ => None,
     }
+}
+
+/// Validate one canonical v1 deployment receipt and return the GUID it binds,
+/// or `None` when any grammar or bound is violated. The receipt grammar is
+/// `v1:<guid32lowerhex>:<org>:<row>:<fingerprint64lowerhex>` with canonical
+/// positive decimals for the org and row ids.
+pub(crate) fn parse_deploy_receipt_guid(raw: &str) -> Option<[u8; 16]> {
+    if raw.is_empty() || raw.len() > DEPLOY_RECEIPT_V1_MAX_BYTES {
+        return None;
+    }
+    if !raw.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+        return None;
+    }
+    let mut fields = raw.split(':');
+    let version = fields.next()?;
+    let guid_hex = fields.next()?;
+    let org = fields.next()?;
+    let row = fields.next()?;
+    let fingerprint = fields.next()?;
+    if fields.next().is_some() {
+        return None;
+    }
+    if version != "v1"
+        || guid_hex.len() != DEPLOY_RECEIPT_GUID_HEX_CHARS
+        || !is_lower_hex(guid_hex)
+        || !is_canonical_positive_decimal(org)
+        || !is_canonical_positive_decimal(row)
+        || fingerprint.len() != DEPLOY_RECEIPT_FINGERPRINT_HEX_CHARS
+        || !is_lower_hex(fingerprint)
+    {
+        return None;
+    }
+    crate::command_line::parse_peer_guid(guid_hex).ok()
+}
+
+/// Whether `raw` is a valid v1 deployment receipt bound to `guid`.
+pub(crate) fn valid_deploy_receipt_for_guid(raw: &str, guid: &[u8; 16]) -> bool {
+    parse_deploy_receipt_guid(raw) == Some(*guid)
+}
+
+/// Whether `value` is a canonical positive decimal: 1..=20 digits, no leading
+/// zero, and within the unsigned 64-bit range (the Go receipt grammar's
+/// bound).
+fn is_canonical_positive_decimal(value: &str) -> bool {
+    if value.is_empty()
+        || value.len() > DEPLOY_RECEIPT_MAX_DECIMAL_DIGITS
+        || value.starts_with('0')
+        || !value.bytes().all(|b| b.is_ascii_digit())
+    {
+        return false;
+    }
+    value.parse::<u64>().is_ok()
 }
 
 #[async_trait]
@@ -565,26 +703,31 @@ impl RegistrationPolicy for TcpRegistrationPolicy {
         }
     }
 
-    async fn deploy_policy(&self, id: &str, uuid_hex: &str, pk_hex: &str) -> Option<bool> {
-        let request = Self::deploy_request(id, uuid_hex, pk_hex)?;
+    async fn deploy_consume(
+        &self,
+        id: &str,
+        uuid_hex: &str,
+        pk_hex: &str,
+    ) -> Option<DeployDecision> {
+        let request = Self::deploy_consume_request(id, uuid_hex, pk_hex)?;
         // Same saturation rule as the other policy queries: a deployment
         // decision never waits for a slot.
         let _permit = match self.permits.try_acquire() {
             Ok(permit) => permit,
             Err(_) => {
-                log::debug!("deploy-policy query saturated");
+                log::debug!("deploy-consume query saturated");
                 return None;
             }
         };
         let exchange_timeout = self.exchange_timeout.min(DEPLOY_EXCHANGE_TIMEOUT);
         let Some(response) = self.exchange_with_timeout(&request, exchange_timeout).await else {
-            log::debug!("deploy-policy query failed");
+            log::debug!("deploy-consume query failed");
             return None;
         };
-        match deploy_answer(&response) {
-            Some(allow) => Some(allow),
+        match deploy_consume_answer(&response) {
+            Some(decision) => Some(decision),
             None => {
-                log::debug!("deploy-policy answer rejected");
+                log::debug!("deploy-consume answer rejected");
                 None
             }
         }
@@ -665,9 +808,9 @@ pub(crate) mod test_support {
         /// Commercial context attached to every admission answer.
         admission_commercial: Mutex<Option<RelayCommercial>>,
         admission_calls: Mutex<Vec<AdmissionCall>>,
-        deploy_answer: AtomicU8,
+        deploy_answer: Mutex<Option<DeployDecision>>,
         /// One answer per call, consumed before `deploy_answer`.
-        deploy_script: Mutex<VecDeque<u8>>,
+        deploy_script: Mutex<VecDeque<Option<DeployDecision>>>,
         deploy_calls: Mutex<Vec<DeployCall>>,
     }
 
@@ -684,7 +827,7 @@ pub(crate) mod test_support {
                 // A deployment is allowed unless a test scripts another
                 // answer: the tests that do not exercise the deployment gate
                 // still create registrations.
-                deploy_answer: AtomicU8::new(answer_byte(Some(true))),
+                deploy_answer: Mutex::new(Some(DeployDecision::Allow)),
                 deploy_script: Mutex::new(VecDeque::new()),
                 deploy_calls: Mutex::new(Vec::new()),
             }
@@ -751,18 +894,17 @@ pub(crate) mod test_support {
         }
 
         /// Set the constant deployment answer and drop any queued script.
-        pub(crate) fn set_deploy(&self, answer: Option<bool>) {
-            self.deploy_answer
-                .store(answer_byte(answer), Ordering::SeqCst);
+        pub(crate) fn set_deploy(&self, answer: Option<DeployDecision>) {
+            *self.deploy_answer.lock().unwrap() = answer;
             self.deploy_script.lock().unwrap().clear();
         }
 
         /// Queue one deployment answer per call, consumed before the constant
         /// deployment answer.
-        pub(crate) fn script_deploy(&self, answers: &[Option<bool>]) {
+        pub(crate) fn script_deploy(&self, answers: &[Option<DeployDecision>]) {
             let mut script = self.deploy_script.lock().unwrap();
             script.clear();
-            script.extend(answers.iter().map(|answer| answer_byte(*answer)));
+            script.extend(answers.iter().cloned());
         }
 
         /// Every deployment query received, in call order.
@@ -811,19 +953,21 @@ pub(crate) mod test_support {
             })
         }
 
-        async fn deploy_policy(&self, id: &str, uuid_hex: &str, pk_hex: &str) -> Option<bool> {
+        async fn deploy_consume(
+            &self,
+            id: &str,
+            uuid_hex: &str,
+            pk_hex: &str,
+        ) -> Option<DeployDecision> {
             self.deploy_calls.lock().unwrap().push(DeployCall {
                 id: id.to_owned(),
                 uuid_hex: uuid_hex.to_owned(),
                 pk_hex: pk_hex.to_owned(),
             });
-            let value = self
-                .deploy_script
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or_else(|| self.deploy_answer.load(Ordering::SeqCst));
-            byte_answer(value)
+            if let Some(answer) = self.deploy_script.lock().unwrap().pop_front() {
+                return answer;
+            }
+            self.deploy_answer.lock().unwrap().clone()
         }
     }
 
@@ -870,8 +1014,13 @@ pub(crate) mod test_support {
         }
 
         // Deployment is not modeled: a new registration is admitted.
-        async fn deploy_policy(&self, _id: &str, _uuid_hex: &str, _pk_hex: &str) -> Option<bool> {
-            Some(true)
+        async fn deploy_consume(
+            &self,
+            _id: &str,
+            _uuid_hex: &str,
+            _pk_hex: &str,
+        ) -> Option<DeployDecision> {
+            Some(DeployDecision::Allow)
         }
     }
 }
@@ -891,9 +1040,9 @@ mod tests {
 
     /// Serve exactly one connection: assert the complete request bytes, then
     /// write `response` (if any) and close.
-    async fn serve_once(
+    async fn serve_once_with(
         expected: Vec<u8>,
-        response: Option<&'static [u8]>,
+        response: Option<Vec<u8>>,
     ) -> (u16, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -910,10 +1059,17 @@ mod tests {
             }
             assert_eq!(request, expected);
             if let Some(response) = response {
-                stream.write_all(response).await.unwrap();
+                stream.write_all(&response).await.unwrap();
             }
         });
         (port, handle)
+    }
+
+    async fn serve_once(
+        expected: Vec<u8>,
+        response: Option<&'static [u8]>,
+    ) -> (u16, tokio::task::JoinHandle<()>) {
+        serve_once_with(expected, response.map(|response| response.to_vec())).await
     }
 
     async fn query(port: u16, uuid: &Bytes) -> Option<bool> {
@@ -1368,74 +1524,232 @@ mod tests {
         );
     }
 
-    async fn deploy_query(port: u16, id: &str, uuid_hex: &str, pk_hex: &str) -> Option<bool> {
+    async fn deploy_consume_query(
+        port: u16,
+        id: &str,
+        uuid_hex: &str,
+        pk_hex: &str,
+    ) -> Option<DeployDecision> {
         TcpRegistrationPolicy::with_timeout(port, Duration::from_millis(500))
-            .deploy_policy(id, uuid_hex, pk_hex)
+            .deploy_consume(id, uuid_hex, pk_hex)
             .await
     }
 
+    fn grant_receipt(guid_hex: &str) -> String {
+        format!("v1:{guid_hex}:9:77:{}", "b".repeat(64))
+    }
+
+    fn grant_response(guid_hex: &str, receipt: &str) -> Vec<u8> {
+        format!(r#"{{"v":1,"allow":true,"guid":"{guid_hex}","receipt":"{receipt}"}}"#).into_bytes()
+    }
+
     #[tokio::test]
-    async fn sends_the_exact_deploy_request_line_and_accepts_the_exact_answers() {
+    async fn sends_the_exact_deploy_consume_request_line_and_accepts_the_exact_answers() {
         let pk = "cd".repeat(32);
         // Canonical UUID hex, and "-" for the empty UUID.
         for uuid_hex in ["01fe", "-"] {
-            let expected = format!("deploy-policy 123456789 {uuid_hex} {pk}\n").into_bytes();
-            let (port, server) = serve_once(expected, Some(RESPONSE_DEPLOY_ALLOW)).await;
+            let expected = format!("deploy-consume 1 123456789 {uuid_hex} {pk}\n").into_bytes();
+            let (port, server) = serve_once(expected, Some(RESPONSE_DEPLOY_V1_ALLOW)).await;
             assert_eq!(
-                deploy_query(port, "123456789", uuid_hex, &pk).await,
-                Some(true)
+                deploy_consume_query(port, "123456789", uuid_hex, &pk).await,
+                Some(DeployDecision::Allow)
             );
             server.await.unwrap();
         }
         // The full peer-id character set is passed through verbatim.
-        let expected = format!("deploy-policy A.b_c-9 - {pk}\n").into_bytes();
-        let (port, server) = serve_once(expected, Some(RESPONSE_DEPLOY_DENY)).await;
-        assert_eq!(deploy_query(port, "A.b_c-9", "-", &pk).await, Some(false));
+        let expected = format!("deploy-consume 1 A.b_c-9 - {pk}\n").into_bytes();
+        let (port, server) = serve_once(expected, Some(RESPONSE_DEPLOY_V1_DENY)).await;
+        assert_eq!(
+            deploy_consume_query(port, "A.b_c-9", "-", &pk).await,
+            Some(DeployDecision::Deny)
+        );
+        server.await.unwrap();
+
+        // A grant binds the response GUID and receipt; the longest canonical
+        // receipt (142 bytes) still fits the bounded response.
+        let guid = [0x0au8; 16];
+        let guid_hex = bin2hex(&guid);
+        let receipt = format!(
+            "v1:{guid_hex}:18446744073709551615:18446744073709551615:{}",
+            "b".repeat(64)
+        );
+        assert_eq!(receipt.len(), DEPLOY_RECEIPT_V1_MAX_BYTES);
+        let expected = format!("deploy-consume 1 123456789 01fe {pk}\n").into_bytes();
+        let response = grant_response(&guid_hex, &receipt);
+        assert!(response.len() <= MAX_RESPONSE_BYTES);
+        let (port, server) = serve_once_with(expected, Some(response)).await;
+        assert_eq!(
+            deploy_consume_query(port, "123456789", "01fe", &pk).await,
+            Some(DeployDecision::Grant { guid, receipt })
+        );
         server.await.unwrap();
     }
 
     #[tokio::test]
-    async fn undetermined_deploy_answers_map_to_none() {
+    async fn undetermined_deploy_consume_answers_map_to_none() {
         let pk = "cd".repeat(32);
-        for response in [
-            b"ERROR".as_slice(),
-            b"".as_slice(),
-            br#"{"allow":true }"#.as_slice(),
-            br#"{"allow":true}
+        let guid_hex = "0a".repeat(16);
+        let receipt = grant_receipt(&guid_hex);
+        let mut cases: Vec<Vec<u8>> = vec![
+            // Empty answer (old API without the command) and API error.
+            b"".to_vec(),
+            b"ERROR".to_vec(),
+            // The legacy deploy-policy answers are never accepted as a
+            // fallback.
+            br#"{"allow":true}"#.to_vec(),
+            br#"{"allow":false}"#.to_vec(),
+            br#"{"allow":true,"reason":"x"}"#.to_vec(),
+            // Malformed envelope, version or field types/shapes.
+            br#"{"v":1,"allow":true"#.to_vec(),
+            b"{\"v\":1,\"allow\":true} trailing".to_vec(),
+            br#"{"v":1,"allow":true}
 "#
-            .as_slice(),
-            br#"{"allow":"true"}"#.as_slice(),
-            br#"{"allow":false,"reason":"x"}"#.as_slice(),
+            .to_vec(),
+            br#"{"v":1,"allow":true }"#.to_vec(),
+            br#"{"v":2,"allow":true}"#.to_vec(),
+            br#"{"v":"1","allow":true}"#.to_vec(),
+            br#"{"v":1,"allow":"true"}"#.to_vec(),
+            br#"{"v":1,"allow":true,"extra":1}"#.to_vec(),
+            br#"{"v":1,"allow":false,"reason":"x"}"#.to_vec(),
+            br#"{"v":1,"allow":true,"guid":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"}"#.to_vec(),
+            br#"{"v":1,"allow":true,"receipt":"v1:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a:9:77:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#.to_vec(),
+            br#"{"v":1,"allow":true,"guid":null,"receipt":null}"#.to_vec(),
+            format!(
+                r#"{{"v":1,"allow":false,"guid":"{guid_hex}","receipt":"{receipt}"}}"#
+            )
+            .into_bytes(),
+            format!(
+                r#"{{"v":1,"allow":true,"guid":null,"receipt":"{receipt}"}}"#
+            )
+            .into_bytes(),
+            // Invalid grant GUID shapes.
+            grant_response("short", &receipt),
+            grant_response(&guid_hex.to_uppercase(), &receipt),
+            grant_response(&"g".repeat(32), &receipt),
+            grant_response(&format!("{guid_hex}0"), &receipt),
+            // A structurally valid receipt bound to another GUID.
+            grant_response(&guid_hex, &grant_receipt(&"0b".repeat(16))),
+        ];
+        // Malformed receipts.
+        let fingerprint = "b".repeat(64);
+        for bad_receipt in [
+            String::new(),
+            "garbage".to_owned(),
+            format!("v2:{guid_hex}:9:77:{fingerprint}"),
+            format!("v1:{guid_hex}:0:77:{fingerprint}"),
+            format!("v1:{guid_hex}:09:77:{fingerprint}"),
+            format!("v1:{guid_hex}:99999999999999999999:77:{fingerprint}"),
+            format!("v1:{guid_hex}:9:077:{fingerprint}"),
+            format!("v1:{guid_hex}:9:77:{}", &fingerprint[..63]),
+            format!("v1:{guid_hex}:9:77:{}", fingerprint.to_uppercase()),
+            format!("v1:{guid_hex}:9:77:{fingerprint}:0"),
+            format!("v1:{guid_hex}:9:77:{fingerprint} "),
+            format!("v1:{guid_hex}:9:77:{fingerprint}{}", "0".repeat(38)),
         ] {
-            let expected = format!("deploy-policy 123456789 - {pk}\n").into_bytes();
-            let (port, server) = serve_once(expected, Some(response)).await;
-            let got = deploy_query(port, "123456789", "-", &pk).await;
-            server.await.unwrap();
-            assert_eq!(got, None, "{response:?}");
+            cases.push(grant_response(&guid_hex, &bad_receipt));
         }
+        for response in cases {
+            let expected = format!("deploy-consume 1 123456789 - {pk}\n").into_bytes();
+            let (port, server) = serve_once_with(expected, Some(response.clone())).await;
+            let got = deploy_consume_query(port, "123456789", "-", &pk).await;
+            server.await.unwrap();
+            assert_eq!(got, None, "{:?}", String::from_utf8_lossy(&response));
+        }
+    }
+
+    #[test]
+    fn deploy_receipt_grammar_is_canonical_and_bound_to_the_guid() {
+        let guid_hex = "0123456789abcdef0123456789abcdef";
+        let guid = crate::command_line::parse_peer_guid(guid_hex).unwrap();
+        let other_guid =
+            crate::command_line::parse_peer_guid("fedcba9876543210fedcba9876543210").unwrap();
+        let fingerprint = "b".repeat(64);
+        let valid = format!("v1:{guid_hex}:9:77:{fingerprint}");
+        assert_eq!(parse_deploy_receipt_guid(&valid), Some(guid));
+        assert!(valid_deploy_receipt_for_guid(&valid, &guid));
+        assert!(!valid_deploy_receipt_for_guid(&valid, &other_guid));
+
+        // The longest valid receipt is exactly 142 bytes.
+        let longest =
+            format!("v1:{guid_hex}:18446744073709551615:18446744073709551615:{fingerprint}");
+        assert_eq!(longest.len(), DEPLOY_RECEIPT_V1_MAX_BYTES);
+        assert!(valid_deploy_receipt_for_guid(&longest, &guid));
+
+        let fields: Vec<&str> = valid.split(':').collect();
+        let mutate = |index: usize, value: &str| {
+            let mut copy: Vec<String> = fields.iter().map(|s| (*s).to_owned()).collect();
+            copy[index] = value.to_owned();
+            copy.join(":")
+        };
+        let invalid = vec![
+            String::new(),
+            "not-a-receipt".to_owned(),
+            mutate(0, "v2"),
+            fields[1..].join(":"),
+            format!("{valid}:0"),
+            fields[..4].join(":"),
+            mutate(1, &guid_hex[..31]),
+            mutate(1, &guid_hex.to_uppercase()),
+            mutate(1, &"g".repeat(32)),
+            mutate(2, "0"),
+            mutate(2, "09"),
+            mutate(2, "0x9"),
+            mutate(2, &"1".repeat(21)),
+            mutate(2, "99999999999999999999"),
+            mutate(3, "0"),
+            mutate(3, "077"),
+            mutate(4, &fingerprint[..63]),
+            mutate(4, &fingerprint.to_uppercase()),
+            mutate(4, &"z".repeat(64)),
+            format!(" {valid}"),
+            format!("{valid} "),
+            mutate(2, " 9"),
+            mutate(4, &format!("{}é", &fingerprint[..63])),
+            format!("{valid}{}", "0".repeat(38)),
+        ];
+        for case in invalid {
+            assert_eq!(parse_deploy_receipt_guid(&case), None, "{case:?}");
+            assert!(!valid_deploy_receipt_for_guid(&case, &guid), "{case:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_oversize_deploy_consume_response_is_rejected() {
+        let pk = "cd".repeat(32);
+        let guid_hex = "0a".repeat(16);
+        let receipt = format!("v1:{guid_hex}:9:77:{}", "b".repeat(MAX_RESPONSE_BYTES));
+        let response = grant_response(&guid_hex, &receipt);
+        assert!(response.len() > MAX_RESPONSE_BYTES);
+        let expected = format!("deploy-consume 1 123456789 - {pk}\n").into_bytes();
+        let (port, server) = serve_once_with(expected, Some(response)).await;
+        assert_eq!(
+            deploy_consume_query(port, "123456789", "-", &pk).await,
+            None
+        );
+        server.await.unwrap();
     }
 
     #[test]
     fn unrepresentable_deploy_arguments_are_not_queried() {
         let pk = "cd".repeat(32);
-        assert!(TcpRegistrationPolicy::deploy_request("123456789", "-", &pk).is_some());
+        assert!(TcpRegistrationPolicy::deploy_consume_request("123456789", "-", &pk).is_some());
         let long_id = "a".repeat(crate::command_line::MAX_PEER_ID_BYTES + 1);
         for id in ["", "peer/1", "a b", long_id.as_str()] {
             assert!(
-                TcpRegistrationPolicy::deploy_request(id, "-", &pk).is_none(),
+                TcpRegistrationPolicy::deploy_consume_request(id, "-", &pk).is_none(),
                 "{id:?}"
             );
         }
         let long_uuid = "ab".repeat(MAX_UUID_BYTES + 1);
         for uuid in ["", "abc", "ABC", "abzz", long_uuid.as_str()] {
             assert!(
-                TcpRegistrationPolicy::deploy_request("123456789", uuid, &pk).is_none(),
+                TcpRegistrationPolicy::deploy_consume_request("123456789", uuid, &pk).is_none(),
                 "{uuid:?}"
             );
         }
         // The full 16-byte UUID, 128 lower-case hex characters, is the
         // accepted boundary.
-        assert!(TcpRegistrationPolicy::deploy_request(
+        assert!(TcpRegistrationPolicy::deploy_consume_request(
             "123456789",
             &"ab".repeat(MAX_UUID_BYTES),
             &pk
@@ -1444,7 +1758,7 @@ mod tests {
         let upper_pk = "CD".repeat(32);
         for pk in ["", "cd", upper_pk.as_str()] {
             assert!(
-                TcpRegistrationPolicy::deploy_request("123456789", "-", pk).is_none(),
+                TcpRegistrationPolicy::deploy_consume_request("123456789", "-", pk).is_none(),
                 "{pk:?}"
             );
         }
@@ -1461,7 +1775,7 @@ mod tests {
         };
         assert_eq!(
             policy
-                .deploy_policy("123456789", "-", &"cd".repeat(32))
+                .deploy_consume("123456789", "-", &"cd".repeat(32))
                 .await,
             None
         );
@@ -1482,7 +1796,7 @@ mod tests {
         let policy = TcpRegistrationPolicy::with_timeout(port, Duration::from_millis(50));
         assert_eq!(
             policy
-                .deploy_policy("123456789", "-", &"cd".repeat(32))
+                .deploy_consume("123456789", "-", &"cd".repeat(32))
                 .await,
             None
         );

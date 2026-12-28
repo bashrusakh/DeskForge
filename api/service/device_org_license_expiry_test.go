@@ -312,6 +312,7 @@ func TestDeviceOrgLicenseExpiryCli(t *testing.T) {
 
 		unowned := createCliOrgPeer(t, env, lookup, 0x11, nil)
 		seedCliConsumedDeployment(t, env.db, unowned.Id, org.Id, env.now)
+		lookup.grantDeployReceipt(t, *unowned.Guid, org.Id)
 		before := loadPeer(t, env.db, unowned.RowId)
 		result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 			Id: unowned.Id, Uuid: unowned.Uuid, DeviceGroupName: cliString(group.Name),
@@ -379,6 +380,7 @@ func TestDeviceOrgLicenseExpiryCli(t *testing.T) {
 		owner := deviceOrgMemberUser(env, "race-owner", org.Id)
 		peer := createCliOrgPeer(t, env, lookup, 0x21, nil)
 		seedCliConsumedDeployment(t, env.db, peer.Id, org.Id, expiryAfterGrace(expires))
+		lookup.grantDeployReceipt(t, *peer.Guid, org.Id)
 		env.now = expires.Add(-time.Hour)
 		prevHook := deviceCliAfterTargetUserLockTestHook
 		deviceCliAfterTargetUserLockTestHook = func() { env.now = expiryAfterGrace(expires) }
@@ -404,9 +406,19 @@ func TestDeviceOrgLicenseExpiryCli(t *testing.T) {
 				AllService.PeerService.ClaimLookup = lookup
 				peer := createCliOrgPeer(t, env, lookup, 0x31, nil)
 				seedCliConsumedDeployment(t, env.db, peer.Id, orgID, env.now)
+				if orgID > 0 {
+					lookup.grantDeployReceipt(t, *peer.Guid, orgID)
+				}
 				result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 					Id: peer.Id, Uuid: peer.Uuid, DeviceGroupName: cliString(group.Name),
 				}, token.Id)
+				if state == "org-zero" {
+					assertDeviceCliLines(t, result, []string{"device: registration not found", "device_group_name: aborted"})
+					if after := loadPeer(t, env.db, peer.RowId); after.GroupId != 0 {
+						t.Fatalf("org-zero CLI claim changed group to %d", after.GroupId)
+					}
+					return
+				}
 				assertDeviceCliLines(t, result, []string{"device_group_name: assigned"})
 				if after := loadPeer(t, env.db, peer.RowId); after.GroupId != group.Id {
 					t.Fatalf("CLI in %s group = %d, want %d", state, after.GroupId, group.Id)
@@ -496,6 +508,7 @@ func TestDeviceOrgLicenseReadErrorFailsClosed(t *testing.T) {
 		group := mustCreateDeviceGroupInOrg(t, env.db, "license-error-group", org.Id)
 		peer := createCliOrgPeer(t, env, lookup, 0x31, nil)
 		seedCliConsumedDeployment(t, env.db, peer.Id, org.Id, env.now)
+		lookup.grantDeployReceipt(t, *peer.Guid, org.Id)
 		dropLicenseTable(t, env.db)
 		before := loadPeer(t, env.db, peer.RowId)
 		successBefore := countAudit(t, env.db, model.ServerAuditActionDeviceCli, model.ServerAuditResultSuccess)
