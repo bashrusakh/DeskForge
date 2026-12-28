@@ -21,6 +21,13 @@ import (
 type UserService struct {
 }
 
+// ErrInvalidRole and ErrUsernameExists preserve the legacy account-creation
+// validation errors while giving callers a sentinel to map bounded responses.
+var (
+	ErrInvalidRole    = errors.New("InvalidRole")
+	ErrUsernameExists = errors.New("UsernameExists")
+)
+
 // InfoByIdChecked distinguishes an absent user from a database failure.
 func (us *UserService) InfoByIdChecked(id uint) (*model.User, error) {
 	if DB == nil {
@@ -330,11 +337,23 @@ func (us *UserService) Create(u *model.User) error {
 	if u.Role == "" {
 		u.Role = model.RoleSelfService
 	} else if !u.Role.Valid() {
-		return errors.New("InvalidRole")
+		return ErrInvalidRole
 	}
+	if organizationsFeatureEnabled() && u.Role == model.RoleSelfService {
+		// LdapService.IsUsernameExists does not dereference its receiver, so
+		// production's embedded nil LdapService must still perform the query.
+		if AllService != nil && Config != nil && AllService.LdapService.IsUsernameExists(u.Username) {
+			return ErrUsernameExists
+		}
+		return provisionLegacyOrgUserByGroup(DB, u)
+	}
+	// Legacy self-service (flag off) and global staff accounts carry no
+	// organization membership, regardless of caller-supplied values.
+	u.OrganizationId = 0
+	u.OrgRole = ""
 	// The initial username should be formatted, and the username should be unique
 	if us.IsUsernameExists(u.Username) {
-		return errors.New("UsernameExists")
+		return ErrUsernameExists
 	}
 	u.Username = us.formatUsername(u.Username)
 	// An account without a local password (e.g. pre-provisioned for SSO)
@@ -1064,7 +1083,7 @@ func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
 func (us *UserService) RegisterChecked(username string, email string, password string, status model.StatusCode) (*model.User, error) {
 	if organizationsFeatureEnabled() {
 		if us.IsUsernameExists(username) {
-			return nil, errors.New("UsernameExists")
+			return nil, ErrUsernameExists
 		}
 		return ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
 			Username: us.formatUsername(username),

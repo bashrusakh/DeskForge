@@ -276,7 +276,9 @@ organization-zero accounts. Before enabling
 the flag off (or after a downgrade or an older binary), identify
 organization-zero self-service accounts through the legacy global-admin
 directory or a backup, then delete and recreate them as organization members
-(or plan a data migration with a backup). Public self-service registration
+(with the flag on, a new account created through the legacy global-admin route
+takes its membership from its selected organization-owned group), or plan a
+data migration with a backup. Public self-service registration
 stays closed while the flag is on. Schema 313 is additive: an older binary
 ignores the new tables and columns, and rows it creates remain
 `organization_id = 0` on re-upgrade.
@@ -432,6 +434,28 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   single-tenant behavior. Exact provisioning, rejection and transaction rules
   are in the
   [organization portal contract](../api/README.md#organization-portal).
+- **Legacy global-admin user creation:** with the flag on,
+  `POST /api/admin/user/create` (and `UserService.Create` for self-service
+  accounts) derives membership from the selected group. The group must exist
+  and belong to an existing enabled organization; the account keeps `group_id`
+  and submitted profile fields, is stored with `organization_id` from the
+  group, `org_role = org_member` and `role = self-service`, and ignores injected
+  `organization_id`/`org_role` values. The quota-locked transaction locks the
+  organization row, revalidates the group and checks the enabled status,
+  enforced license expiry (grace and profile `off` allowed), seat limit and
+  global `users` quota before insert. An enforced expired license causes the
+  HTTP `multi_user` feature guard on `/api/admin/user/create` to reject earlier
+  with bounded `402 feature_not_included`; a direct service call or a request
+  that reaches provisioning is rejected by the transaction with
+  `402 license_expired`. In both cases no account is created. Any rejection
+  uses bounded responses (`402`/`409` entitlement envelopes for
+  license/quota, validation code `101` for invalid groups or fields). Global
+  staff roles (`admin`, `operator`,
+  `auditor`) created through the legacy route remain global
+  (`organization_id = 0`, empty `org_role`), keep `group_id`, are not subject to
+  seat or organization-expiry limits and keep the existing global `users` quota
+  path. With the flag off, legacy creation including absent organization fields
+  is unchanged. Schema 313 and OpenAPI are unchanged.
 - **Organization portal reads and user administration:**
   `GET /api/admin/org/current`, `/api/admin/org/license`,
   `/api/admin/org/users` and `/api/admin/org/dashboard` provide read-only

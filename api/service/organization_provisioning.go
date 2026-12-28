@@ -109,3 +109,104 @@ func ProvisionDefaultOrgUser(db *gorm.DB, input DefaultOrgUserProvisionInput) (*
 	}
 	return created, nil
 }
+
+// provisionLegacyOrgUserByGroup creates a self-service organization member
+// from the legacy admin create path when the organization flag is enabled. The
+// selected group is authoritative for membership; caller-supplied organization
+// and organization-role values are overwritten. The group is revalidated after
+// the organization row lock inside the quota-locked transaction before expiry,
+// seat, global users quota and insert.
+func provisionLegacyOrgUserByGroup(db *gorm.DB, u *model.User) error {
+	if db == nil {
+		return errors.New("legacy organization user provisioning: database is nil")
+	}
+	if u.GroupId == 0 {
+		return ErrOrgUserGroupInvalid
+	}
+	username, err := validateOrgUsername(u.Username)
+	if err != nil {
+		return err
+	}
+	status := u.Status
+	if status == 0 {
+		status = model.COMMON_STATUS_ENABLE
+	}
+	if status != model.COMMON_STATUS_ENABLE && status != model.COMMON_STATUS_DISABLED {
+		return ErrOrgUserStatusInvalid
+	}
+	passwordHash := ""
+	if u.Password != "" {
+		if err := validateOrgPassword(u.Password); err != nil {
+			return err
+		}
+		passwordHash, err = utils.EncryptPassword(u.Password)
+		if err != nil {
+			return err
+		}
+	}
+	var created model.User
+	err = license().WithQuotaLock(func(func(string, uint64) error) error {
+		var group model.Group
+		if err := db.First(&group, u.GroupId).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrOrgUserGroupInvalid
+			}
+			return fmt.Errorf("load selected group: %w", err)
+		}
+		if group.OrganizationId == 0 {
+			return ErrOrgUserGroupInvalid
+		}
+		return db.Transaction(func(tx *gorm.DB) error {
+			var org model.Organization
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&org, group.OrganizationId).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrOrgUserGroupInvalid
+				}
+				return fmt.Errorf("load group organization: %w", err)
+			}
+			if org.Status != model.OrganizationStatusEnabled {
+				return ErrOrganizationDisabled
+			}
+			groupID, err := resolveOrgUserGroup(tx, org.Id, group.Id, false)
+			if err != nil {
+				return err
+			}
+			if err := checkOrgUsernameAvailable(tx, username, 0); err != nil {
+				return err
+			}
+			ent, err := orgMutationEntitlements(tx)
+			if err != nil {
+				return err
+			}
+			occupies := orgUserOccupiesSeat(model.RoleSelfService, model.OrgRoleMember, status)
+			if err := checkOrgSeatCapacityTx(tx, &org, false, occupies); err != nil {
+				return err
+			}
+			if err := checkGlobalUsersQuotaTx(tx, ent, 1); err != nil {
+				return err
+			}
+			row := *u
+			row.Id = 0
+			row.Username = username
+			row.Password = passwordHash
+			row.GroupId = groupID
+			row.Role = model.RoleSelfService
+			row.OrganizationId = org.Id
+			row.OrgRole = model.OrgRoleMember
+			row.Status = status
+			if err := tx.Create(&row).Error; err != nil {
+				return mapOrgUserDuplicateError(err)
+			}
+			if row.Id == 0 {
+				return errors.New("legacy organization user provisioning: missing generated id")
+			}
+			created = row
+			return nil
+		})
+	})
+	if err != nil {
+		return err
+	}
+	*u = created
+	return nil
+}

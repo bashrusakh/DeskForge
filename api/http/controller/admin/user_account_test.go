@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -228,4 +229,25 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 		}
 	}
 
+	if err := db.AutoMigrate(&model.Organization{}, &model.Group{}); err != nil {
+		t.Fatal(err)
+	}
+	service.Config.App.OrganizationsEnabled = true
+	org := &model.Organization{Name: "Controller Org", Status: model.OrganizationStatusEnabled, SeatLimit: 1}
+	if err := db.Create(org).Error; err != nil {
+		t.Fatal(err)
+	}
+	group := &model.Group{OrganizationId: org.Id, Name: "Controller Team", Type: model.GroupTypeShare}
+	if err := db.Create(group).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Username: "seat-occupant", Role: model.RoleSelfService, OrganizationId: org.Id, OrgRole: model.OrgRoleMember, Status: model.COMMON_STATUS_ENABLE, GroupId: group.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := call(ct.Create, `{"username":"missing-group","group_id":999999,"status":1}`, nil); code != 101 {
+		t.Fatalf("missing group code = %d, want 101", code)
+	}
+	if code := call(ct.Create, fmt.Sprintf(`{"username":"org-over-seat","group_id":%d,"status":1}`, group.Id), nil); code != 409 {
+		t.Fatalf("over seat code = %d, want 409", code)
+	}
 }

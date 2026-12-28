@@ -703,6 +703,50 @@ func TestOrgUserRoutesSeatQuotaFeatureAndExpiry(t *testing.T) {
 	})
 }
 
+func TestLegacyUserCreateOrganizationRoute(t *testing.T) {
+	h := newOrgStage4Harness(t, true)
+	orgA := h.createOrg("Legacy Route A", 0)
+	orgB := h.createOrg("Legacy Route B", 1)
+	_, groupB := h.orgGroups(orgB.Id)
+	admin := h.createUser("legacy-route-admin", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+	h.grantToken(admin, "legacy-route-admin-token")
+	body := fmt.Sprintf(`{"username":"legacy-route-member","email":"legacy-route@example.com","nickname":"Legacy","group_id":%d,"role":"self-service","status":1,"password":"legacy-pass","organization_id":%d,"org_role":"org_admin"}`, groupB.Id, orgA.Id)
+	h.mustOK("legacy-route-admin-token", http.MethodPost, "/api/admin/user/create", body, nil)
+	var stored model.User
+	if err := h.db.First(&stored, "username = ?", "legacy-route-member").Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.OrganizationId != orgB.Id || stored.OrgRole != model.OrgRoleMember || stored.Role != model.RoleSelfService ||
+		stored.GroupId != groupB.Id || stored.Email != "legacy-route@example.com" || stored.Nickname != "Legacy" {
+		t.Fatalf("legacy route member = %+v", stored)
+	}
+	h.grantToken(&stored, "legacy-route-member-token")
+	h.mustOK("legacy-route-member-token", http.MethodGet, "/api/admin/user/current", "", nil)
+	status, raw, _ := h.callNative(h.nativeToken(&stored), http.MethodGet, "/api/users?page=1&pageSize=10", "", nil)
+	if status != http.StatusOK || !nativeDataNames(t, raw)["legacy-route-member"] {
+		t.Fatalf("legacy route native admission status=%d raw=%s", status, raw)
+	}
+	staffBody := fmt.Sprintf(`{"username":"legacy-route-staff","group_id":%d,"role":"admin","status":1,"organization_id":%d,"org_role":"org_admin"}`, groupB.Id, orgB.Id)
+	h.mustOK("legacy-route-admin-token", http.MethodPost, "/api/admin/user/create", staffBody, nil)
+	var staff model.User
+	if err := h.db.First(&staff, "username = ?", "legacy-route-staff").Error; err != nil {
+		t.Fatal(err)
+	}
+	if staff.Role != model.RoleAdmin || staff.OrganizationId != 0 || staff.OrgRole != "" || staff.GroupId != groupB.Id {
+		t.Fatalf("legacy route staff = %+v", staff)
+	}
+	globalGroup := &model.Group{Name: "Legacy Route Global", OrganizationId: 0, Type: 3}
+	if err := h.db.Create(globalGroup).Error; err != nil {
+		t.Fatal(err)
+	}
+	status, env, raw := h.request("legacy-route-admin-token", http.MethodPost, "/api/admin/user/create",
+		fmt.Sprintf(`{"username":"legacy-route-bad","group_id":%d,"status":1}`, globalGroup.Id), nil)
+	if status != http.StatusOK || env.Code != 101 || env.Message != "group must belong to the organization" ||
+		h.db.First(&model.User{}, "username = ?", "legacy-route-bad").Error == nil {
+		t.Fatalf("legacy route org-zero group status=%d env=%+v raw=%s", status, env, raw)
+	}
+}
+
 func TestOrgUserRegisterRouteFlagOnOffAndQuotaEnvelope(t *testing.T) {
 	validRegister := `{"username":"public-user","email":"public@example.com","password":"public-pass","confirm_password":"public-pass"}`
 	t.Run("flag on closes public registration", func(t *testing.T) {

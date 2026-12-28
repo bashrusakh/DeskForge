@@ -1,6 +1,10 @@
 package admin
 
 import (
+	"errors"
+	"strconv"
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -10,8 +14,6 @@ import (
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 	"rustdesk-server/api/utils"
-	"strconv"
-	"strings"
 )
 
 type User struct {
@@ -68,7 +70,26 @@ func (ct *User) Create(c *gin.Context) {
 		if response.FailEntitlement(c, err) {
 			return
 		}
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		if !service.OrganizationsFeatureEnabled() {
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+			return
+		}
+		switch {
+		case errors.Is(err, service.ErrInvalidRole), errors.Is(err, service.ErrUsernameExists):
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		case errors.Is(err, service.ErrOrgUserGroupInvalid),
+			errors.Is(err, service.ErrOrganizationDisabled),
+			errors.Is(err, service.ErrOrgUserUsernameInvalid),
+			errors.Is(err, service.ErrOrgUserUsernameExists),
+			errors.Is(err, service.ErrOrgUserPasswordInvalid),
+			errors.Is(err, service.ErrOrgUserStatusInvalid):
+			response.Fail(c, 101, err.Error())
+		default:
+			if global.Logger != nil {
+				global.Logger.Error("user creation failed", "error", err)
+			}
+			response.FailStatus(c, 500, 500, "user creation failed")
+		}
 		return
 	}
 	response.Success(c, nil)

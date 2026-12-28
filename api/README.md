@@ -255,11 +255,36 @@ last-admin protections, together with the seat rules below, apply to the
 organization administration routes (`/api/admin/org/users/*`) and
 organization-mode provisioning paths. The unchanged legacy
 global-administrator account routes (`POST /api/admin/user/update`, `/status`,
-`/delete`) remain admin-only and outside these organization invariants; a global
+`/delete`) remain admin-only and outside these organization invariants;
+`POST /api/admin/user/create` keeps its admin-only route but derives
+organization membership from its selected group as described below. A global
 administrator acting through `/api/admin/org/users/*` is covered. The shared
 service scope requires a non-zero `OrgId` (or explicit global scope) and rejects
 zero/invalid scope instead of matching all rows; direct object reads and batch
 helpers return not-found for foreign ids and reject a mixed batch as a whole.
+
+With the flag on, the legacy `POST /api/admin/user/create` path (and
+`UserService.Create` for self-service accounts) derives membership from the
+selected group: the group must exist and belong to an existing enabled
+organization, and is revalidated inside the same quota-locked transaction that
+locks the organization row. The account keeps `group_id` and the submitted profile
+fields, sets `role = self-service`, `organization_id` to the group's
+organization and `org_role = org_member`, and ignores injected
+`organization_id`/`org_role` values. That transaction also enforces the seat
+limit and global `users` quota and rejects an enforced expired license after
+grace with `402 license_expired` (grace and profile `off` remain allowed). On
+the HTTP route, the existing `multi_user` feature guard can reject earlier
+with bounded `402 feature_not_included`; a direct service call or a request
+that reaches provisioning is rejected by the transaction with
+`402 license_expired`. In both cases no account is created, as with all other
+rejections. Missing, organization-zero, nonexistent-organization
+and disabled-organization groups are bounded validation failures. Global staff
+roles (`admin`, `operator`, `auditor`) created through the legacy route remain
+global (`organization_id = 0`, empty `org_role`), keep `group_id`, are not
+subject to seat or organization-expiry limits, and keep the existing global
+`users` quota path. With the flag off, legacy creation including absent
+organization fields is unchanged. Schema 313 and OpenAPI are unchanged.
+
 Scope availability is distinct from expected denials: `OrgScopeNative` rejects
 expected persisted-principal denials with HTTP `401`
 (`{"error":"Unauthorized"}`) and transient scope-database failures with HTTP
