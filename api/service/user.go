@@ -920,15 +920,13 @@ func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op,
 	oauthUser.Email = email
 	if email != "" {
 		var directoryUser *LdapUser
-		if AllService.LdapService != nil {
-			user, err := AllService.LdapService.GetUserInfoByEmailLdap(email)
-			switch {
-			case err == nil:
-				directoryUser = user
-			case errors.Is(err, ErrLdapNotEnabled), errors.Is(err, ErrLdapUserNotFound):
-			default:
-				return err, nil
-			}
+		user, err := AllService.LdapService.GetUserInfoByEmailLdap(email)
+		switch {
+		case err == nil:
+			directoryUser = user
+		case errors.Is(err, ErrLdapNotEnabled), errors.Is(err, ErrLdapUserNotFound):
+		default:
+			return err, nil
 		}
 		target, err := us.resolveOauthEmailTarget(DB, directoryUser, email)
 		if err != nil {
@@ -1012,7 +1010,7 @@ func (us *UserService) resolveOauthEmailTarget(db *gorm.DB, ldapUser *LdapUser, 
 		!linkableDefaultOrgMember(candidate, org.Id) {
 		return nil, ErrOauthEmailLinkRejected
 	}
-	if ldapUser != nil && candidate.Username == ldapUser.Username && AllService.LdapService != nil {
+	if ldapUser != nil && candidate.Username == ldapUser.Username {
 		synced, err := AllService.LdapService.mapToLocalUser(&Config.Ldap, ldapUser)
 		if err != nil {
 			return nil, err
