@@ -85,6 +85,9 @@
                     @click="noteResizeActivation($event)"
                     @keydown.esc.stop.prevent="closeResizeControl(column, true)"
                     @pointerdown="startColumnResize($event, column)"
+                    @pointermove="moveColumnResize($event)"
+                    @pointerup="finishColumnResize($event)"
+                    @pointercancel="cancelColumnResize($event)"
                     @keydown="resizeColumnWithKeyboard($event, column)"
                 >
                   <span aria-hidden="true"></span>
@@ -136,8 +139,8 @@
         </template>
       </el-table>
     </div>
-    <span v-if="resizeStorageFailed" class="data-table__resize-status" role="status" aria-live="polite">
-      {{ T('TableColumnWidthNotSaved') }}
+    <span v-if="resizeStorageFailure" class="data-table__resize-status" role="status" aria-live="polite">
+      {{ T(resizeStorageFailure === 'load' ? 'TableColumnWidthLoadFailed' : 'TableColumnWidthNotSaved') }}
     </span>
   </div>
 </template>
@@ -271,7 +274,7 @@ const tableSize = computed(() => props.density === 'compact' ? 'small' : 'defaul
 const fixedActions = computed(() => !appStore.setting.isMobile)
 const savedWidths = ref<Record<string, number>>({})
 const openResizeColumnId = ref('')
-const resizeStorageFailed = ref(false)
+const resizeStorageFailure = ref<'load' | 'save' | null>(null)
 const resizePopoverHides = new Map<string, () => void>()
 
 const columnIdentity = (column: TableColumn): string => resolveColumnWidthIdentity(column)
@@ -307,9 +310,16 @@ const getEffectiveColumnProps = (column: TableColumn) => {
   return result
 }
 
-const readStoredWidths = (): Record<string, number> => {
-  if (!props.tableId || typeof window === 'undefined') return {}
-  return readColumnWidths(() => window.localStorage.getItem(COLUMN_WIDTHS_STORAGE_KEY))[props.tableId] ?? {}
+const readStoredWidths = (): { widths: Record<string, number>; failed: boolean } => {
+  if (!props.tableId || typeof window === 'undefined') return { widths: {}, failed: false }
+  const result = readColumnWidths(() => window.localStorage.getItem(COLUMN_WIDTHS_STORAGE_KEY))
+  return { widths: result.widths[props.tableId] ?? {}, failed: result.failed }
+}
+
+const loadStoredWidths = (): void => {
+  const result = readStoredWidths()
+  savedWidths.value = result.widths
+  resizeStorageFailure.value = result.failed ? 'load' : null
 }
 
 const persistWidth = (column: TableColumn, width: number, tableId = props.tableId, id = columnIdentity(column)): void => {
@@ -323,7 +333,7 @@ const persistWidth = (column: TableColumn, width: number, tableId = props.tableI
     width,
     minWidth,
   )
-  resizeStorageFailed.value = !saved
+  resizeStorageFailure.value = saved ? null : 'save'
 }
 
 const clearStoredWidth = (column: TableColumn): boolean => {
@@ -340,7 +350,7 @@ const clearStoredWidth = (column: TableColumn): boolean => {
 }
 
 let activeResize: { column: TableColumn; tableId: string; columnId: string; pointerId: number; startX: number; startWidth: number; previousWidth?: number; moved: boolean } | null = null
-let suppressResizeClickUntil = 0
+let suppressResizeClick = false
 let keyboardResizeActivation = false
 
 const columnMinimum = (column: TableColumn): number => {
@@ -353,10 +363,19 @@ const applyColumnWidth = (column: TableColumn, width: number, id = columnIdentit
   savedWidths.value = { ...savedWidths.value, [id]: clampColumnWidth(width, columnMinimum(column)) }
 }
 
-const currentColumnWidth = (column: TableColumn, header?: HTMLElement | null): number => {
+const columnHeader = (column: TableColumn): HTMLElement | null => {
+  const id = columnIdentity(column)
+  const trigger = id
+    ? [...(rootRef.value?.querySelectorAll<HTMLButtonElement>('.data-table__resize') ?? [])]
+      .find(button => button.dataset.columnResize === id && button.dataset.resizeTable === props.tableId)
+    : undefined
+  return trigger?.closest('th') ?? null
+}
+
+const currentColumnWidth = (column: TableColumn): number => {
   const id = columnIdentity(column)
   const explicit = id ? savedWidths.value[id] : undefined
-  const measured = header?.getBoundingClientRect().width
+  const measured = columnHeader(column)?.getBoundingClientRect().width
   const configured = Number(getColumnProps(column, { fixedActions: fixedActions.value }).width)
   return explicit ?? (measured && measured > 0 ? measured : configured || columnMinimum(column))
 }
@@ -375,21 +394,19 @@ const resetColumnWidthFor = (column: TableColumn): void => {
   const next = { ...savedWidths.value }
   delete next[id]
   savedWidths.value = next
-  resizeStorageFailed.value = !clearStoredWidth(column)
+  resizeStorageFailure.value = clearStoredWidth(column) ? null : 'save'
   closeResizeControl(column, true)
 }
 
 const noteResizeActivation = (event: MouseEvent): void => {
   event.stopPropagation()
-  if (suppressResizeClickUntil > 0) {
-    const suppress = performance.now() <= suppressResizeClickUntil
-    suppressResizeClickUntil = 0
-    if (suppress) {
-      keyboardResizeActivation = false
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      return
-    }
+  const suppress = suppressResizeClick && event.detail > 0
+  suppressResizeClick = false
+  if (suppress) {
+    keyboardResizeActivation = false
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    return
   }
   keyboardResizeActivation = event.detail === 0
 }
@@ -404,12 +421,6 @@ const setResizePopoverVisibility = (visible: boolean, column: TableColumn): void
   if (!id || !isResizableColumn(column)) return
   const previousId = openResizeColumnId.value
   if (previousId && previousId !== id) resizePopoverHides.get(previousId)?.()
-  const trigger = [...(rootRef.value?.querySelectorAll<HTMLButtonElement>('.data-table__resize') ?? [])]
-    .find(button => button.dataset.columnResize === id && button.dataset.resizeTable === props.tableId)
-  if (savedWidths.value[id] === undefined) {
-    const header = trigger?.closest('th')
-    if (header) applyColumnWidth(column, header.getBoundingClientRect().width, id)
-  }
   openResizeColumnId.value = id
   if (keyboardResizeActivation) {
     nextTick(() => {
@@ -437,10 +448,7 @@ const finishColumnResize = (event: PointerEvent): void => {
   const resize = activeResize
   if (!resize || resize.pointerId !== event.pointerId) return
   activeResize = null
-  document.removeEventListener('pointermove', moveColumnResize)
-  document.removeEventListener('pointerup', finishColumnResize)
-  document.removeEventListener('pointercancel', cancelColumnResize)
-  suppressResizeClickUntil = resize.moved ? performance.now() + 500 : 0
+  suppressResizeClick = resize.moved
   if (resize.moved) {
     const width = savedWidths.value[resize.columnId]
     if (width !== undefined) persistWidth(resize.column, width, resize.tableId, resize.columnId)
@@ -451,10 +459,7 @@ const cancelColumnResize = (event: PointerEvent): void => {
   if (!activeResize || activeResize.pointerId !== event.pointerId) return
   const { column, columnId, previousWidth } = activeResize
   activeResize = null
-  document.removeEventListener('pointermove', moveColumnResize)
-  document.removeEventListener('pointerup', finishColumnResize)
-  document.removeEventListener('pointercancel', cancelColumnResize)
-  suppressResizeClickUntil = 0
+  suppressResizeClick = false
   if (!columnId) return
   const next = { ...savedWidths.value }
   if (previousWidth === undefined) delete next[columnId]
@@ -465,10 +470,12 @@ const cancelColumnResize = (event: PointerEvent): void => {
 const moveColumnResize = (event: PointerEvent): void => {
   if (!activeResize || activeResize.pointerId !== event.pointerId) return
   if (event.clientX !== activeResize.startX) activeResize.moved = true
+  if (!activeResize.moved) return
   applyColumnWidth(activeResize.column, activeResize.startWidth + event.clientX - activeResize.startX, activeResize.columnId)
 }
 
 const startColumnResize = (event: PointerEvent, column: TableColumn): void => {
+  suppressResizeClick = false
   if (event.button !== 0 || !isResizableColumn(column)) return
   const header = (event.currentTarget as HTMLElement).closest('th')
   if (!header) return
@@ -478,7 +485,6 @@ const startColumnResize = (event: PointerEvent, column: TableColumn): void => {
   if (!tableId || !id) return
   const current = id ? savedWidths.value[id] : undefined
   const startWidth = current ?? header.getBoundingClientRect().width
-  if (current === undefined) applyColumnWidth(column, startWidth, id)
   activeResize = {
     column,
     tableId,
@@ -489,9 +495,8 @@ const startColumnResize = (event: PointerEvent, column: TableColumn): void => {
     previousWidth: current,
     moved: false,
   }
-  document.addEventListener('pointermove', moveColumnResize)
-  document.addEventListener('pointerup', finishColumnResize)
-  document.addEventListener('pointercancel', cancelColumnResize)
+  const resizeHandle = event.currentTarget as HTMLElement
+  resizeHandle.setPointerCapture(event.pointerId)
 }
 
 const resizeColumnWithKeyboard = (event: KeyboardEvent, column: TableColumn): void => {
@@ -652,7 +657,7 @@ watch(() => props.loading, (loading) => {
 })
 
 onMounted(() => {
-  savedWidths.value = readStoredWidths()
+  loadStoredWidths()
   bindBodyScroll()
   normalizeAriaSort()
   observeTable()
@@ -664,13 +669,11 @@ onMounted(() => {
 
 watch(() => props.tableId, () => {
   for (const hide of resizePopoverHides.values()) hide()
-  document.removeEventListener('pointermove', moveColumnResize)
-  document.removeEventListener('pointerup', finishColumnResize)
-  document.removeEventListener('pointercancel', cancelColumnResize)
+  const cancelledActiveResize = activeResize !== null
   activeResize = null
-  suppressResizeClickUntil = 0
+  suppressResizeClick = cancelledActiveResize
   openResizeColumnId.value = ''
-  savedWidths.value = readStoredWidths()
+  loadStoredWidths()
 })
 
 onUpdated(() => {
@@ -679,9 +682,6 @@ onUpdated(() => {
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('pointermove', moveColumnResize)
-  document.removeEventListener('pointerup', finishColumnResize)
-  document.removeEventListener('pointercancel', cancelColumnResize)
   activeResize = null
   tableObserver?.disconnect()
   tableObserver = null

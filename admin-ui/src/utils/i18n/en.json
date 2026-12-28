@@ -1588,6 +1588,9 @@
   "ResetTableColumnWidth": {
     "One": "Reset width"
   },
+  "TableColumnWidthLoadFailed": {
+    "One": "Saved column widths could not be loaded."
+  },
   "TableColumnWidthNotSaved": {
     "One": "Column width changed for this visit, but could not be saved."
   },

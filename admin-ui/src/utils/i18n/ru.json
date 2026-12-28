@@ -1275,6 +1275,9 @@
   "ResetTableColumnWidth": {
     "One": "Сбросить ширину"
   },
+  "TableColumnWidthLoadFailed": {
+    "One": "Не удалось загрузить сохранённую ширину столбцов."
+  },
   "TableColumnWidthNotSaved": {
     "One": "Ширина столбца изменена только для этого посещения: сохранить её не удалось."
   },

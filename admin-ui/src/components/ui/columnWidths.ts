@@ -3,6 +3,7 @@ export const MIN_COLUMN_WIDTH = 64
 export const MAX_COLUMN_WIDTH = 1600
 
 export type TableColumnWidths = Record<string, Record<string, number>>
+export type ColumnWidthsReadResult = { widths: TableColumnWidths; failed: boolean }
 
 const validIdentity = (value: string): boolean =>
   value.length > 0 && value.length <= 120 && /^[a-zA-Z0-9._:-]+$/.test(value)
@@ -51,11 +52,14 @@ export function clampColumnWidth (value: number, minWidth = MIN_COLUMN_WIDTH): n
   return Math.min(MAX_COLUMN_WIDTH, Math.max(floor, Math.round(value)))
 }
 
-export function readColumnWidths (read: () => string | null): TableColumnWidths {
+export function readColumnWidths (read: () => string | null): ColumnWidthsReadResult {
   try {
-    return parseStoredWidths(read()) ?? {}
+    const raw = read()
+    if (raw === null) return { widths: {}, failed: false }
+    const widths = parseStoredWidths(raw)
+    return widths ? { widths, failed: false } : { widths: {}, failed: true }
   } catch {
-    return {}
+    return { widths: {}, failed: true }
   }
 }
 

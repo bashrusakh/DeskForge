@@ -1262,6 +1262,9 @@
   "ResetTableColumnWidth": {
     "One": "重置宽度"
   },
+  "TableColumnWidthLoadFailed": {
+    "One": "无法加载已保存的列宽。"
+  },
   "TableColumnWidthNotSaved": {
     "One": "列宽仅在本次访问中更改，无法保存。"
   },

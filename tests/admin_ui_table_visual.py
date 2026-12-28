@@ -1527,9 +1527,10 @@ def check_column_width_pilot(browser, output=None):
         else:
             mock_table_api(route)
 
-    def opened(route, table_id, *, touch=False, width_seed=None, storage_failure=None):
+    def opened(route, table_id, *, touch=False, width_seed=None, storage_failure=None,
+               viewport=(1280, 800)):
         context = new_context(
-            browser, 390 if touch else 1280, 844 if touch else 800, "en", "light",
+            browser, 390 if touch else viewport[0], 844 if touch else viewport[1], "en", "light",
             touch=touch, handler=api, width_seed=width_seed,
             storage_failure=storage_failure,
         )
@@ -1671,6 +1672,69 @@ def check_column_width_pilot(browser, output=None):
             context.close()
 
     context, page, table, trigger, calls = opened(
+        "/admin/address-book/books", "contacts.admin", width_seed={},
+        viewport=(1920, 1080))
+    try:
+        col = column_width(table)
+        automatic = col.evaluate("el => el.getBoundingClientRect().width")
+        require(automatic > 170,
+                f"contacts.admin: Alias must start flex-sized above its 160px floor: {automatic}")
+        calls.clear()
+
+        trigger.click()
+        controls = page.locator(".data-table__resize-popover:visible")
+        expect(controls).to_be_visible()
+        trigger.click()
+        expect(controls).to_have_count(0)
+        closed_width = col.evaluate("el => el.getBoundingClientRect().width")
+        stored_raw = page.evaluate("localStorage.getItem('deskforge_table_widths_v1')")
+        stored = json.loads(stored_raw) if stored_raw else {}
+        require(abs(closed_width - automatic) <= 1.5 and
+                "prop:alias" not in stored.get("contacts.admin", {}),
+                f"contacts.admin: open/close pinned automatic Alias width "
+                f"({automatic} -> {closed_width}, {stored})")
+
+        trigger.click()
+        page.get_by_role("button", name="Make Alias column wider").click()
+        wider = col.evaluate("el => el.getBoundingClientRect().width")
+        stored = json.loads(page.evaluate(
+            "localStorage.getItem('deskforge_table_widths_v1')") or "{}")
+        require(abs(wider - automatic - 10) <= 1.5 and
+                stored.get("contacts.admin", {}).get("prop:alias") == round(wider),
+                f"contacts.admin: first wider action was not relative to rendered "
+                f"Alias width ({automatic} -> {wider}, {stored})")
+        page.get_by_role("button", name="Reset width").click()
+        expect(controls).to_have_count(0)
+        reset_width = col.evaluate("el => el.getBoundingClientRect().width")
+        stored = json.loads(page.evaluate(
+            "localStorage.getItem('deskforge_table_widths_v1')") or "{}")
+        require(abs(reset_width - automatic) <= 1.5 and
+                "prop:alias" not in stored.get("contacts.admin", {}),
+                f"contacts.admin: reset did not restore automatic Alias width "
+                f"({automatic} -> {reset_width}, {stored})")
+
+        trigger.click()
+        page.get_by_role("button", name="Make Alias column narrower").click()
+        narrower = col.evaluate("el => el.getBoundingClientRect().width")
+        stored = json.loads(page.evaluate(
+            "localStorage.getItem('deskforge_table_widths_v1')") or "{}")
+        require(abs(narrower - automatic + 10) <= 1.5 and
+                stored.get("contacts.admin", {}).get("prop:alias") == round(narrower),
+                f"contacts.admin: first narrower action was not relative to rendered "
+                f"Alias width ({automatic} -> {narrower}, {stored})")
+        page.get_by_role("button", name="Reset width").click()
+        expect(controls).to_have_count(0)
+        stored = json.loads(page.evaluate(
+            "localStorage.getItem('deskforge_table_widths_v1')") or "{}")
+        require("prop:alias" not in stored.get("contacts.admin", {}) and
+                abs(col.evaluate("el => el.getBoundingClientRect().width") - automatic) <= 1.5 and
+                not calls,
+                f"contacts.admin: automatic width reset or no-request behavior changed: {stored}, {calls}")
+    finally:
+        page.close()
+        context.close()
+
+    context, page, table, trigger, calls = opened(
         "/admin/devices", "devices.all", width_seed={})
     try:
         default_id = page.locator(
@@ -1733,20 +1797,42 @@ def check_column_width_pilot(browser, output=None):
         start = hostname_header.evaluate("el => el.getBoundingClientRect().width")
         resize_bounds = hostname_trigger.bounding_box()
         require(resize_bounds is not None, "devices.all: resize target lost pointer bounds")
+        id_header = default_id.locator("xpath=ancestor::th[1]")
+        id_bounds = id_header.bounding_box()
+        require(id_bounds is not None and start > 0,
+                f"devices.all: Hostname/ID gesture headers have no pointer bounds "
+                f"({start}, {id_bounds})")
+        id_sort = id_header.get_attribute("aria-sort")
         calls.clear()
         page.mouse.move(resize_bounds["x"] + resize_bounds["width"] / 2,
                         resize_bounds["y"] + resize_bounds["height"] / 2)
         page.mouse.down()
-        page.mouse.move(resize_bounds["x"] + resize_bounds["width"] / 2 + 48,
-                        resize_bounds["y"] + resize_bounds["height"] / 2, steps=6)
+        end_x = id_bounds["x"] + id_bounds["width"] / 2
+        end_y = id_bounds["y"] + id_bounds["height"] / 2
+        page.mouse.move(end_x, end_y, steps=6)
+        over_id = id_header.evaluate(
+            "(el, point) => {const hit = document.elementFromPoint(point.x, point.y); "
+            "return hit === el || el.contains(hit)}",
+            {"x": end_x, "y": end_y})
+        require(over_id, f"devices.all: drag no longer ends over the ID header: {end_x}, {end_y}")
         page.mouse.up()
         hostname_width = hostname_header.evaluate("el => el.getBoundingClientRect().width")
         stored_hostname = json.loads(page.evaluate("localStorage.getItem('deskforge_table_widths_v1')"))
-        require(hostname_width > start + 20 and
-                stored_hostname["devices.all"]["prop:hostname"] == round(hostname_width) and
-                hostname_header.get_attribute("aria-sort") == current_sort and not calls,
-                f"devices.all: resize-center drag did not persist independently of sorting "
-                f"({start} -> {hostname_width}, sort={hostname_header.get_attribute('aria-sort')}, requests={calls})")
+        require(stored_hostname["devices.all"]["prop:hostname"] == round(hostname_width) and
+                hostname_header.get_attribute("aria-sort") == current_sort and
+                id_header.get_attribute("aria-sort") == id_sort and not calls,
+                f"devices.all: drag ending over ID did not persist independently of sorting "
+                f"({start} -> {hostname_width}, sort="
+                f"{hostname_header.get_attribute('aria-sort')}/{id_header.get_attribute('aria-sort')}, "
+                f"requests={calls})")
+        expect(page.locator(".data-table__resize-popover:visible")).to_have_count(0)
+        hostname_trigger.click()
+        expect(page.locator(".data-table__resize-popover:visible")).to_be_visible()
+        hostname_trigger.click()
+        expect(page.locator(".data-table__resize-popover:visible")).to_have_count(0)
+        require(hostname_header.get_attribute("aria-sort") == current_sort and
+                id_header.get_attribute("aria-sort") == id_sort and not calls,
+                f"devices.all: independent activation after drag did not remain isolated: {calls}")
 
         col = column_width(table)
         bounds = trigger.bounding_box()
@@ -1764,21 +1850,53 @@ def check_column_width_pilot(browser, output=None):
                 f"devices.all: drag did not commit width ({start} -> {committed}, {stored})")
         expect(page.locator(".data-table__resize-popover:visible")).to_have_count(0)
         selector = '[data-column-resize="prop:alias"][data-resize-table="devices.all"]'
-        page.evaluate("""({selector, x, y}) => {
-          document.querySelector(selector).dispatchEvent(new PointerEvent('pointerdown', {
-            bubbles:true, button:0, pointerId:71, clientX:x, clientY:y,
-          }));
-          document.dispatchEvent(new PointerEvent('pointermove', {
-            bubbles:true, pointerId:71, clientX:x+36, clientY:y,
-          }));
-        }""", {"selector": selector, "x": x, "y": y})
+        resize_trigger = page.locator(selector)
+        cancel_bounds = resize_trigger.bounding_box()
+        require(cancel_bounds is not None, "devices.all: cancel target lost pointer bounds")
+        cancel_x = cancel_bounds["x"] + cancel_bounds["width"] / 2
+        cancel_y = cancel_bounds["y"] + cancel_bounds["height"] / 2
+        page.evaluate("""selector => {
+          const record = event => {
+            if (!(event.target instanceof Element) || !event.target.closest(selector)) return;
+            window.__widthPilotPointerId = event.pointerId;
+            document.removeEventListener('pointerdown', record, true);
+          };
+          document.addEventListener('pointerdown', record, true);
+        }""", selector)
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Input.dispatchTouchEvent", {
+            "type": "touchStart",
+            "touchPoints": [{"x": cancel_x, "y": cancel_y, "id": 1}],
+        })
+        cdp.send("Input.dispatchTouchEvent", {
+            "type": "touchMove",
+            "touchPoints": [{"x": cancel_x + 36, "y": cancel_y, "id": 1}],
+        })
+        pointer_id = page.evaluate("window.__widthPilotPointerId")
+        require(isinstance(pointer_id, int) and
+                resize_trigger.evaluate("(el, id) => el.hasPointerCapture(id)", pointer_id),
+                f"devices.all: native drag did not capture its pointer: {pointer_id}")
         require(col.evaluate("el => el.getBoundingClientRect().width") > committed + 20,
-                "devices.all: pointer preview was not visible")
-        page.evaluate("document.dispatchEvent(new PointerEvent('pointercancel', {bubbles:true, pointerId:71}))")
+                "devices.all: native pointer preview was not visible")
+        # Chromium touchCancel emits a browser pointercancel and releases the
+        # capture, unlike a synthetic document-level pointer event.
+        cdp.send("Input.dispatchTouchEvent", {
+            "type": "touchCancel",
+            "touchPoints": [],
+        })
+        cdp.detach()
         require(abs(col.evaluate("el => el.getBoundingClientRect().width") - committed) <= 1.5 and
-                json.loads(page.evaluate("localStorage.getItem('deskforge_table_widths_v1')")) == stored,
-                "devices.all: pointercancel failed to roll back preview")
+                json.loads(page.evaluate("localStorage.getItem('deskforge_table_widths_v1')")) == stored and
+                not resize_trigger.evaluate("(el, id) => el.hasPointerCapture(id)", pointer_id),
+                "devices.all: captured pointercancel failed to roll back preview")
+        expect(page.locator(".data-table__resize-popover:visible")).to_have_count(0)
         trigger.focus()
+        trigger.press("Enter")
+        controls = page.locator(".data-table__resize-popover:visible")
+        expect(controls).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(controls).to_have_count(0)
+        expect(trigger).to_be_focused()
         page.keyboard.press("ArrowRight")
         require(col.evaluate("el => el.getBoundingClientRect().width") > committed + 1,
                 "devices.all: focused ArrowRight did not adjust width")

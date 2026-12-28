@@ -56,9 +56,24 @@ test('width values are bounded and non-finite persisted values are discarded', (
   assert.equal(clampColumnWidth(30, 120), 120)
   assert.deepEqual(readColumnWidths(() => JSON.stringify({
     devices: { 'prop:id': 90, invalid: 'wide', nan: null, broken: Infinity },
-  })), { devices: { 'prop:id': 90 } })
-  assert.deepEqual(readColumnWidths(() => '{broken'), {})
-  assert.deepEqual(readColumnWidths(() => { throw new Error('storage disabled') }), {})
+  })), { widths: { devices: { 'prop:id': 90 } }, failed: false })
+  assert.deepEqual(readColumnWidths(() => null), { widths: {}, failed: false })
+  assert.deepEqual(readColumnWidths(() => '{broken'), { widths: {}, failed: true })
+  assert.deepEqual(readColumnWidths(() => { throw new Error('storage disabled') }), { widths: {}, failed: true })
+})
+
+test('DataTable resize handle captures pointer completion on the same control', () => {
+  const table = source('../src/components/ui/DataTable.vue')
+  assert.match(table, /@pointerdown="startColumnResize\(\$event, column\)"/)
+  assert.match(table, /setPointerCapture\(event\.pointerId\)/)
+  for (const [event, handler] of [
+    ['pointermove', 'moveColumnResize'],
+    ['pointerup', 'finishColumnResize'],
+    ['pointercancel', 'cancelColumnResize'],
+  ]) {
+    assert.ok(table.includes(`@${event}="${handler}($event)"`), `${event} is handled by the resize control`)
+  }
+  assert.doesNotMatch(table, /document\.addEventListener\('pointer(?:move|up|cancel)'/)
 })
 
 test('table and stable column keys isolate preferences and survive sparse writes', () => {
@@ -66,10 +81,10 @@ test('table and stable column keys isolate preferences and survive sparse writes
   assert.equal(writeColumnWidth(storage.read, storage.write, 'devices.all', 'prop:id', 180), true)
   assert.equal(writeColumnWidth(storage.read, storage.write, 'contacts.admin', 'prop:id', 240), true)
   assert.equal(writeColumnWidth(storage.read, storage.write, 'devices.all', 'prop:alias', 320), true)
-  assert.deepEqual(readColumnWidths(storage.read), {
+  assert.deepEqual(readColumnWidths(storage.read), { failed: false, widths: {
     'devices.all': { 'prop:id': 180, 'prop:alias': 320 },
     'contacts.admin': { 'prop:id': 240 },
-  })
+  } })
   assert.equal(storage.value.includes('peer_visible_columns'), false)
   assert.equal(COLUMN_WIDTHS_STORAGE_KEY, 'deskforge_table_widths_v1')
 })
@@ -78,9 +93,12 @@ test('writes apply each column minimum; reset removes only its override and keep
   const storage = memoryStorage()
   writeColumnWidth(storage.read, storage.write, 'devices.all', 'prop:alias', 120, 160)
   writeColumnWidth(storage.read, storage.write, 'contacts.personal', 'prop:alias', 270)
-  assert.equal(readColumnWidths(storage.read)['devices.all']['prop:alias'], 160)
+  assert.equal(readColumnWidths(storage.read).widths['devices.all']['prop:alias'], 160)
   assert.equal(resetColumnWidth(storage.read, storage.write, 'devices.all', 'prop:alias'), true)
-  assert.deepEqual(readColumnWidths(storage.read), { 'contacts.personal': { 'prop:alias': 270 } })
+  assert.deepEqual(readColumnWidths(storage.read), {
+    failed: false,
+    widths: { 'contacts.personal': { 'prop:alias': 270 } },
+  })
   assert.equal(resetColumnWidth(storage.read, storage.write, 'contacts.personal', 'prop:alias'), true)
   assert.equal(storage.value, null)
 })
@@ -92,7 +110,7 @@ test('invalid identities and unavailable writes do not claim persistence', () =>
   assert.equal(writeColumnWidth(() => { throw new Error('blocked') }, storage.write, 'devices.all', 'prop:id', 120), false)
   assert.equal(resetColumnWidth(storage.read, () => { throw new Error('quota') }, 'devices.all', 'prop:id'), false)
   assert.equal(resetColumnWidth(() => { throw new Error('blocked') }, storage.write, 'devices.all', 'prop:id'), false)
-  assert.deepEqual(readColumnWidths(storage.read), {})
+  assert.deepEqual(readColumnWidths(storage.read), { failed: false, widths: {} })
 })
 
 test('malformed or unreadable preferences are never overwritten by a width operation', () => {
@@ -221,6 +239,7 @@ test('column-width controls remain localized in all supported locales', () => {
       assert.ok(messages[key].One.includes('{column}'), `${locale} ${key} column name placeholder`)
     }
     assert.ok(messages.ResetTableColumnWidth.One.trim(), `${locale} reset action`)
-    assert.ok(messages.TableColumnWidthNotSaved.One.trim(), `${locale} storage failure`)
+    assert.ok(messages.TableColumnWidthLoadFailed.One.trim(), `${locale} load failure`)
+    assert.ok(messages.TableColumnWidthNotSaved.One.trim(), `${locale} save failure`)
   }
 })
