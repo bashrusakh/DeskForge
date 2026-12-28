@@ -73,6 +73,19 @@ func abAddressBookEntry(uid uint, id string, cid uint) (*model.AddressBook, erro
 	return service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(uid, id, cid), nil
 }
 
+func abTagMutationFailed(c *gin.Context, err error) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if service.OrganizationsFeatureEnabled() &&
+		(errors.Is(err, service.ErrTagCollectionOwnerInvalid) || errors.Is(err, gorm.ErrInvalidData)) {
+		response.Error(c, response.TranslateMsg(c, "OperationFailed"))
+		return
+	}
+	abStoreFailed(c, "OperationFailed", err)
+}
+
 // PTags
 // @Tags [Personal]
 // @Summary
@@ -122,8 +135,8 @@ func (a *Ab) PTags(c *gin.Context) {
 // @Security BearerAuth
 func (a *Ab) TagAdd(c *gin.Context) {
 
-	t := &model.Tag{}
-	err := c.ShouldBindJSON(t)
+	f := &requstform.TagAddForm{}
+	err := c.ShouldBindJSON(f)
 	if err != nil {
 		response.Error(c, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
@@ -146,6 +159,9 @@ func (a *Ab) TagAdd(c *gin.Context) {
 		return
 	}
 
+	t := f.ToTag()
+	t.UserId = uid
+	t.CollectionId = cid
 	tag, err := abTagByName(uid, t.Name, cid)
 	if err != nil {
 		abAuthUnavailable(c)
@@ -155,16 +171,9 @@ func (a *Ab) TagAdd(c *gin.Context) {
 		response.Error(c, response.TranslateMsg(c, "ItemExists"))
 		return
 	}
-	t.UserId = uid
-	t.CollectionId = cid
 	err = service.AllService.TagService.Create(t)
 	if err != nil {
-		if service.OrganizationsFeatureEnabled() &&
-			(errors.Is(err, service.ErrTagCollectionOwnerInvalid) || errors.Is(err, gorm.ErrInvalidData)) {
-			response.Error(c, response.TranslateMsg(c, "OperationFailed"))
-			return
-		}
-		abStoreFailed(c, "OperationFailed", err)
+		abTagMutationFailed(c, err)
 		return
 	}
 	c.String(http.StatusOK, "")
@@ -225,9 +234,9 @@ func (a *Ab) TagRename(c *gin.Context) {
 		return
 	}
 	tag.Name = t.New
-	err = service.AllService.TagService.Update(tag)
+	err = service.AllService.TagService.UpdateOwnedInCollection(tag, uid, cid)
 	if err != nil {
-		abStoreFailed(c, "OperationFailed", err)
+		abTagMutationFailed(c, err)
 		return
 	}
 	c.String(http.StatusOK, "")
@@ -278,9 +287,9 @@ func (a *Ab) TagUpdate(c *gin.Context) {
 		return
 	}
 	tag.Color = t.Color
-	err = service.AllService.TagService.Update(tag)
+	err = service.AllService.TagService.UpdateOwnedInCollection(tag, uid, cid)
 	if err != nil {
-		abStoreFailed(c, "OperationFailed", err)
+		abTagMutationFailed(c, err)
 		return
 	}
 	c.String(http.StatusOK, "")
@@ -333,9 +342,9 @@ func (a *Ab) TagDel(c *gin.Context) {
 			response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
-		err = service.AllService.TagService.Delete(tag)
+		err = service.AllService.TagService.DeleteOwnedInCollection(uid, cid, tag.Id)
 		if err != nil {
-			abStoreFailed(c, "OperationFailed", err)
+			abTagMutationFailed(c, err)
 			return
 		}
 	}

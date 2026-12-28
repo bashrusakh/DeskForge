@@ -275,6 +275,9 @@ func revokeOrganizationDeviceCredentialsTx(tx *gorm.DB, orgID uint) (int64, int6
 	return revoked.RowsAffected, deletedByOrg.RowsAffected + deletedByToken.RowsAffected, nil
 }
 
+// organizationMemberTokenDeleteBatchSize bounds member ids per token delete.
+const organizationMemberTokenDeleteBatchSize = 500
+
 // revokeOrganizationMemberTokens deletes every session token of the
 // organization's non-global member accounts. It runs under the caller's
 // organization row lock; it first locks the member account rows in primary-key
@@ -284,6 +287,7 @@ func revokeOrganizationDeviceCredentialsTx(tx *gorm.DB, orgID uint) (int64, int6
 // reads the committed disabled organization. Organization disable runs this
 // after device-token revocation so the order stays organization row ->
 // device token rows -> member user rows, matching CLI token -> user locking.
+// Token deletions are issued in bounded id batches of the locked members.
 func revokeOrganizationMemberTokens(tx *gorm.DB, orgID uint) (int64, error) {
 	var members []model.User
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
@@ -299,8 +303,19 @@ func revokeOrganizationMemberTokens(tx *gorm.DB, orgID uint) (int64, error) {
 	for i := range members {
 		memberIDs[i] = members[i].Id
 	}
-	res := tx.Where("user_id IN ?", memberIDs).Delete(&model.UserToken{})
-	return res.RowsAffected, res.Error
+	var revoked int64
+	for start := 0; start < len(memberIDs); start += organizationMemberTokenDeleteBatchSize {
+		end := start + organizationMemberTokenDeleteBatchSize
+		if end > len(memberIDs) {
+			end = len(memberIDs)
+		}
+		res := tx.Where("user_id IN ?", memberIDs[start:end]).Delete(&model.UserToken{})
+		if res.Error != nil {
+			return 0, res.Error
+		}
+		revoked += res.RowsAffected
+	}
+	return revoked, nil
 }
 
 // UpdateOrganizationAudited updates allowed fields in one transaction with a

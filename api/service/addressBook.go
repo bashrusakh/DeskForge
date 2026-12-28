@@ -314,6 +314,36 @@ func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 	return a
 }
 
+// ErrAddressBookEntryExists reports a duplicate address-book identity conflict.
+var ErrAddressBookEntryExists = errors.New("address book entry exists")
+
+// ErrAddressBookCollectionRuleExists reports a duplicate collection-rule
+// conflict.
+var ErrAddressBookCollectionRuleExists = errors.New("address book collection rule exists")
+
+// ErrAddressBookCollectionInvalid rejects an invalid collection write input.
+var ErrAddressBookCollectionInvalid = errors.New("invalid address book collection")
+
+type addressBookConflictError struct {
+	sentinel error
+	cause    error
+}
+
+func (e *addressBookConflictError) Error() string { return e.sentinel.Error() }
+
+func (e *addressBookConflictError) Unwrap() error { return e.cause }
+
+func (e *addressBookConflictError) Is(target error) bool { return target == e.sentinel }
+
+// addressBookConflict preserves the driver error for callers that detect unique
+// violations while exposing one bounded typed conflict to controllers.
+func addressBookConflict(sentinel, err error) error {
+	if err == nil || !isDuplicateKeyError(err) {
+		return err
+	}
+	return &addressBookConflictError{sentinel: sentinel, cause: err}
+}
+
 // Create inserts one address-book entry under the address_book_entries quota.
 func (s *AddressBookService) Create(u *model.AddressBook) error {
 	return license().WithQuotas([]string{model.LicenseQuotaAddressBookEntries}, func() error {
@@ -322,11 +352,50 @@ func (s *AddressBookService) Create(u *model.AddressBook) error {
 			return err
 		}
 		if err := DB.Create(stored).Error; err != nil {
+			if isDuplicateKeyError(err) {
+				return addressBookConflict(ErrAddressBookEntryExists, err)
+			}
 			return errors.New("failed to create address book entry")
 		}
 		u.RowId = stored.RowId
 		u.TimeModel = stored.TimeModel
 		return nil
+	})
+}
+
+// CreateBatch creates all entries atomically under the address-book entry
+// quota. A failure in any row rolls back the whole batch.
+func (s *AddressBookService) CreateBatch(entries []*model.AddressBook) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	for _, entry := range entries {
+		if entry == nil {
+			return gorm.ErrInvalidData
+		}
+	}
+	units := map[string]uint64{model.LicenseQuotaAddressBookEntries: uint64(len(entries))}
+	return license().WithQuotasAdditional(units, func() error {
+		if DB == nil {
+			return errors.New("create address book entry: database is nil")
+		}
+		return DB.Transaction(func(tx *gorm.DB) error {
+			for _, u := range entries {
+				stored, err := encryptedAddressBook(u)
+				if err != nil {
+					return err
+				}
+				if err := tx.Create(stored).Error; err != nil {
+					if isDuplicateKeyError(err) {
+						return addressBookConflict(ErrAddressBookEntryExists, err)
+					}
+					return errors.New("failed to create address book entry")
+				}
+				u.RowId = stored.RowId
+				u.TimeModel = stored.TimeModel
+			}
+			return nil
+		})
 	})
 }
 
@@ -349,8 +418,39 @@ func encryptedAddressBook(u *model.AddressBook) (*model.AddressBook, error) {
 	}
 	return &stored, nil
 }
+
+// Delete removes one address-book row by primary key and owner. The owner
+// predicate is part of the DELETE statement itself so a concurrent ownership
+// change cannot delete another owner's row.
 func (s *AddressBookService) Delete(u *model.AddressBook) error {
-	return DB.Delete(u).Error
+	if u == nil || u.RowId == 0 || u.UserId == 0 {
+		return gorm.ErrInvalidData
+	}
+	return s.deleteOwnedRow(u.RowId, u.UserId)
+}
+
+// DeleteOwned removes one address-book row owned by ownerID.
+func (s *AddressBookService) DeleteOwned(u *model.AddressBook, owner uint) error {
+	if u == nil || u.RowId == 0 || owner == 0 {
+		return gorm.ErrInvalidData
+	}
+	return s.deleteOwnedRow(u.RowId, owner)
+}
+
+func (s *AddressBookService) deleteOwnedRow(rowID, owner uint) error {
+	if DB == nil {
+		return errors.New("delete address book entry: database is nil")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("row_id = ? AND user_id = ?", rowID, owner).Delete(&model.AddressBook{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
 }
 
 // UpdateByMap
@@ -387,8 +487,29 @@ func (s *AddressBookService) UpdateByMap(u *model.AddressBook, data map[string]i
 			return gorm.ErrInvalidData
 		}
 	}
-	if err := DB.Model(u).Where("id = ? AND user_id = ? AND collection_id = ?", u.Id, u.UserId, u.CollectionId).Updates(updates).Error; err != nil {
+	if len(updates) == 0 {
+		return nil
+	}
+	ownedRow := DB.Model(&model.AddressBook{}).
+		Where("row_id = ? AND id = ? AND user_id = ? AND collection_id = ?", u.RowId, u.Id, u.UserId, u.CollectionId)
+	res := DB.Model(u).Where("id = ? AND user_id = ? AND collection_id = ?", u.Id, u.UserId, u.CollectionId).Updates(updates)
+	if res.Error != nil {
 		return errors.New("failed to update address book entry")
+	}
+	if res.RowsAffected == 1 {
+		return nil
+	}
+	if res.RowsAffected > 1 {
+		return gorm.ErrRecordNotFound
+	}
+	// MySQL reports changed rows, not matched rows: verify the scoped row still
+	// exists before treating zero affected rows as a no-op.
+	var count int64
+	if err := ownedRow.Count(&count).Error; err != nil {
+		return errors.New("failed to update address book entry")
+	}
+	if count == 0 {
+		return gorm.ErrRecordNotFound
 	}
 	return nil
 }
@@ -407,6 +528,9 @@ func (s *AddressBookService) UpdateOwned(u *model.AddressBook, owner uint) error
 }
 
 func (s *AddressBookService) updateAll(u *model.AddressBook, owner uint) error {
+	if DB == nil {
+		return errors.New("update address book entry: database is nil")
+	}
 	if u == nil || u.RowId == 0 {
 		return gorm.ErrInvalidData
 	}
@@ -421,6 +545,9 @@ func (s *AddressBookService) updateAll(u *model.AddressBook, owner uint) error {
 			query = query.Where("user_id = ?", owner)
 		}
 		if err := query.First(&existing, "row_id = ?", u.RowId).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return gorm.ErrRecordNotFound
+			}
 			return errors.New("failed to find address book entry")
 		}
 		// Blank fields preserve credentials only within the original identity.
@@ -434,8 +561,32 @@ func (s *AddressBookService) updateAll(u *model.AddressBook, owner uint) error {
 				omit = append(omit, "hash")
 			}
 		}
-		if err := tx.Model(stored).Select("*").Omit(omit...).Updates(stored).Error; err != nil {
+		write := tx.Model(stored).Where("row_id = ?", u.RowId)
+		if owner != 0 {
+			write = write.Where("user_id = ?", owner)
+		}
+		res := write.Select("*").Omit(omit...).Updates(stored)
+		if res.Error != nil {
 			return errors.New("failed to update address book entry")
+		}
+		if res.RowsAffected == 1 {
+			return nil
+		}
+		if res.RowsAffected > 1 {
+			return gorm.ErrRecordNotFound
+		}
+		// MySQL reports changed rows, not matched rows: verify the scoped row
+		// still exists before treating zero affected rows as a no-op.
+		var count int64
+		check := tx.Model(&model.AddressBook{}).Where("row_id = ?", u.RowId)
+		if owner != 0 {
+			check = check.Where("user_id = ?", owner)
+		}
+		if err := check.Count(&count).Error; err != nil {
+			return errors.New("failed to update address book entry")
+		}
+		if count == 0 {
+			return gorm.ErrRecordNotFound
 		}
 		return nil
 	})
@@ -468,7 +619,10 @@ func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
 		return errors.New("invalid share duration")
 	}
 	if organizationsFeatureEnabled() {
-		scope, ok := shareOwnerScope(DB, m.UserId)
+		scope, ok, err := shareOwnerScope(DB, m.UserId)
+		if err != nil {
+			return ErrShareTargetLookupFailed
+		}
 		if !ok {
 			return ErrShareOwnerUnavailable
 		}
@@ -518,16 +672,23 @@ func (s *AddressBookService) SharedPeerScope(shareToken string) (*model.ShareRec
 func (s *AddressBookService) ResolveSharedPeerForExchange(shareToken string) (*model.ShareRecord, Scope, error) {
 	m := &model.ShareRecord{}
 	if DB == nil {
-		return nil, Scope{}, nil
+		return nil, Scope{}, ErrShareTargetLookupFailed
 	}
 	if err := DB.Where("share_token = ?", shareToken).First(m).Error; err != nil {
-		return nil, Scope{}, nil
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, Scope{}, nil
+		}
+		return nil, Scope{}, ErrShareTargetLookupFailed
 	}
 	featureOn := organizationsFeatureEnabled()
 	scope := GlobalScope()
 	if featureOn {
 		var ok bool
-		scope, ok = shareOwnerScope(DB, m.UserId)
+		var err error
+		scope, ok, err = shareOwnerScope(DB, m.UserId)
+		if err != nil {
+			return nil, Scope{}, ErrShareTargetLookupFailed
+		}
 		if !ok {
 			return nil, Scope{}, nil
 		}
@@ -652,28 +813,35 @@ func requirePeerDeviceGroupInOrg(db *gorm.DB, groupID, orgID uint) error {
 // feature enabled an active enabled global-staff account gets the legacy global
 // scope; a non-global owner must be a valid member of an existing enabled
 // organization.
-func shareOwnerScope(db *gorm.DB, userID uint) (Scope, bool) {
+func shareOwnerScope(db *gorm.DB, userID uint) (Scope, bool, error) {
 	if db == nil || userID == 0 {
-		return Scope{}, false
+		return Scope{}, false, nil
 	}
 	var user model.User
-	if err := db.Select("id", "role", "organization_id", "org_role", "status").
-		First(&user, userID).Error; err != nil {
-		return Scope{}, false
+	err := db.Select("id", "role", "organization_id", "org_role", "status").
+		First(&user, userID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Scope{}, false, nil
+	}
+	if err != nil {
+		return Scope{}, false, err
 	}
 	if user.Status != model.COMMON_STATUS_ENABLE {
-		return Scope{}, false
+		return Scope{}, false, nil
 	}
 	if isGlobalStaffRole(effectiveUserRole(&user)) {
-		return GlobalScope(), true
+		return GlobalScope(), true, nil
 	}
 	if user.OrganizationId == 0 || !validOrganizationRole(user.OrgRole) {
-		return Scope{}, false
+		return Scope{}, false, nil
 	}
 	if _, err := loadEnabledOrganization(scopeSubqueryDB(db), user.OrganizationId); err != nil {
-		return Scope{}, false
+		if errors.Is(err, ErrOrgContextDenied) {
+			return Scope{}, false, nil
+		}
+		return Scope{}, false, err
 	}
-	return Scope{OrgId: user.OrganizationId}, true
+	return Scope{OrgId: user.OrganizationId}, true, nil
 }
 
 // PlatformFromOs
@@ -892,11 +1060,16 @@ func (s *AddressBookService) collectionReadRulesCheckedInOrg(user *model.User) (
 	return s.CollectionReadRulesCheckedForPrincipal(principal)
 }
 
+func activeOrgMemberIDSubquery(db *gorm.DB, orgID uint) *gorm.DB {
+	return orgMemberQuery(scopeSubqueryDB(db).Model(&model.User{}).Select("id"), orgID).
+		Where("status = ?", model.COMMON_STATUS_ENABLE)
+}
+
 func orgValidAddressBookRuleQuery(db *gorm.DB, orgID uint) *gorm.DB {
 	ownerCollections := scopeSubqueryDB(db).Model(&model.AddressBookCollection{}).Select("id").
 		Where("user_id = address_book_collection_rules.user_id")
 	return scopeSubqueryDB(db).Model(&model.AddressBookCollectionRule{}).
-		Where("user_id IN (?)", orgMemberIDSubquery(db, orgID)).
+		Where("user_id IN (?)", activeOrgMemberIDSubquery(db, orgID)).
 		Where("collection_id IN (?)", ownerCollections).
 		Where("((type = ? AND to_id IN (?)) OR (type = ? AND to_id IN (?)))",
 			model.ShareAddressBookRuleTypePersonal, orgMemberIDSubquery(db, orgID),
@@ -1092,6 +1265,12 @@ func (s *AddressBookService) CheckUserFullControlPrivilegeForPrincipal(principal
 }
 
 func (s *AddressBookService) CreateCollection(t *model.AddressBookCollection) error {
+	if t == nil {
+		return gorm.ErrInvalidData
+	}
+	if organizationsFeatureEnabled() && t.Id != 0 {
+		return ErrAddressBookCollectionInvalid
+	}
 	return DB.Create(t).Error
 }
 
@@ -1102,29 +1281,110 @@ func (s *AddressBookService) UpdateCollection(t *model.AddressBookCollection) er
 	if t == nil || t.Id == 0 {
 		return gorm.ErrInvalidData
 	}
-	return DB.Model(&model.AddressBookCollection{}).
-		Where("id = ?", t.Id).
-		Update("name", t.Name).Error
+	return s.updateCollectionName(t, 0)
+}
+
+// UpdateCollectionOwned renames one collection owned by ownerID. The owner
+// predicate is part of both the locked read and the UPDATE statement.
+func (s *AddressBookService) UpdateCollectionOwned(t *model.AddressBookCollection, owner uint) error {
+	if t == nil || t.Id == 0 || owner == 0 {
+		return gorm.ErrInvalidData
+	}
+	return s.updateCollectionName(t, owner)
+}
+
+func (s *AddressBookService) updateCollectionName(t *model.AddressBookCollection, owner uint) error {
+	if DB == nil {
+		return errors.New("update address book collection: database is nil")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var existing model.AddressBookCollection
+		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "user_id", "name").Where("id = ?", t.Id)
+		if owner != 0 {
+			query = query.Where("user_id = ?", owner)
+		}
+		if err := query.First(&existing).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return gorm.ErrRecordNotFound
+			}
+			return err
+		}
+		write := tx.Model(&model.AddressBookCollection{}).Where("id = ?", t.Id)
+		if owner != 0 {
+			write = write.Where("user_id = ?", owner)
+		}
+		res := write.Update("name", t.Name)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			var current model.AddressBookCollection
+			if err := tx.Select("id", "user_id", "name").Where("id = ?", t.Id).
+				First(&current).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return gorm.ErrRecordNotFound
+				}
+				return err
+			}
+			if (owner != 0 && current.UserId != owner) || current.Name != t.Name {
+				return gorm.ErrRecordNotFound
+			}
+		}
+		return nil
+	})
 }
 
 func (s *AddressBookService) DeleteCollection(t *model.AddressBookCollection) error {
 	if t == nil || t.Id == 0 {
 		return gorm.ErrInvalidData
 	}
+	return s.deleteCollection(t.Id, t.UserId)
+}
+
+// DeleteCollectionOwned removes one collection and its owner-scoped children
+// for ownerID in one transaction. The collection owner predicate is part of
+// both the locked read and the final DELETE statement.
+func (s *AddressBookService) DeleteCollectionOwned(t *model.AddressBookCollection, owner uint) error {
+	if t == nil || t.Id == 0 || owner == 0 {
+		return gorm.ErrInvalidData
+	}
+	return s.deleteCollection(t.Id, owner)
+}
+
+func (s *AddressBookService) deleteCollection(id, owner uint) error {
+	if DB == nil {
+		return errors.New("delete address book collection: database is nil")
+	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("collection_id = ? AND user_id = ?", t.Id, t.UserId).
+		var existing model.AddressBookCollection
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "user_id").
+			Where("id = ? AND user_id = ?", id, owner).First(&existing).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return gorm.ErrRecordNotFound
+			}
+			return err
+		}
+		if err := tx.Where("collection_id = ? AND user_id = ?", id, owner).
 			Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("collection_id = ? AND user_id = ?", t.Id, t.UserId).
+		if err := tx.Where("collection_id = ? AND user_id = ?", id, owner).
 			Delete(&model.AddressBook{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("collection_id = ? AND user_id = ?", t.Id, t.UserId).
+		if err := tx.Where("collection_id = ? AND user_id = ?", id, owner).
 			Delete(&model.Tag{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(t).Error
+		res := tx.Where("id = ? AND user_id = ?", id, owner).Delete(&model.AddressBookCollection{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
 	})
 }
 
@@ -1417,14 +1677,17 @@ func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) erro
 	if DB == nil {
 		return errors.New("create address book collection rule: database is nil")
 	}
+	if t == nil || t.Id != 0 {
+		return ErrAddressBookCollectionRuleInvalid
+	}
 	if !organizationsFeatureEnabled() {
-		return DB.Create(t).Error
+		return addressBookConflict(ErrAddressBookCollectionRuleExists, DB.Create(t).Error)
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		if err := validateAddressBookCollectionRuleWrite(tx, t); err != nil {
 			return err
 		}
-		return tx.Create(t).Error
+		return addressBookConflict(ErrAddressBookCollectionRuleExists, tx.Create(t).Error)
 	})
 }
 
@@ -1448,17 +1711,20 @@ func (s *AddressBookService) UpdateRule(t *model.AddressBookCollectionRule) erro
 	if DB == nil {
 		return errors.New("update address book collection rule: database is nil")
 	}
-	if !organizationsFeatureEnabled() {
-		return DB.Model(t).Updates(t).Error
+	if t == nil {
+		return ErrAddressBookCollectionRuleInvalid
 	}
-	if t == nil || t.Id == 0 {
+	if !organizationsFeatureEnabled() {
+		return addressBookConflict(ErrAddressBookCollectionRuleExists, DB.Model(t).Updates(t).Error)
+	}
+	if t.Id == 0 {
 		return ErrAddressBookCollectionRuleInvalid
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		if err := validateAddressBookCollectionRuleWrite(tx, t); err != nil {
 			return err
 		}
-		return tx.Model(t).Updates(t).Error
+		return addressBookConflict(ErrAddressBookCollectionRuleExists, tx.Model(t).Updates(t).Error)
 	})
 }
 

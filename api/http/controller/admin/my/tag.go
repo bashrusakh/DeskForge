@@ -9,7 +9,6 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
-	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
 
@@ -87,20 +86,6 @@ func (ct *Tag) Create(c *gin.Context) {
 	t := f.ToTag()
 	u := service.AllService.UserService.CurUser(c)
 	t.UserId = u.Id
-	if t.CollectionId > 0 {
-		owner, err := service.AllService.AddressBookService.CheckCollectionOwnerChecked(t.UserId, t.CollectionId)
-		if err != nil {
-			if service.OrganizationsFeatureEnabled() {
-				response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
-				return
-			}
-			owner = false
-		}
-		if !owner {
-			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
-			return
-		}
-	}
 	err := service.AllService.TagService.Create(t)
 	if err != nil {
 		if msg := tagMutationDenial(err); msg != "" {
@@ -126,6 +111,55 @@ func tagMutationDenial(err error) string {
 	default:
 		return ""
 	}
+}
+
+// respondMyTagMutationError keeps flag-on database failures bounded while
+// retaining the legacy flag-off missing/foreign distinction. The classification
+// lookup runs only after a failed owner-scoped write and never authorizes one.
+func respondMyTagMutationError(c *gin.Context, err error, ownerID, id uint, operationFailedPrefix bool) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if service.OrganizationsFeatureEnabled() {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		respondMyTagLegacyDenial(c, ownerID, id)
+		return
+	}
+	if msg := tagMutationDenial(err); msg != "" {
+		response.Fail(c, 101, response.TranslateMsg(c, msg))
+		return
+	}
+	if service.OrganizationsFeatureEnabled() {
+		respondMyDatabaseUnavailable(c)
+		return
+	}
+	ex, lookupErr := service.AllService.TagService.InfoByIdChecked(id)
+	if lookupErr != nil || ex == nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if ex.UserId != ownerID {
+		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
+	if operationFailedPrefix {
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		return
+	}
+	response.Fail(c, 101, err.Error())
+}
+
+func respondMyTagLegacyDenial(c *gin.Context, ownerID, id uint) {
+	ex, lookupErr := service.AllService.TagService.InfoByIdChecked(id)
+	if lookupErr != nil || ex == nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if ex.UserId != ownerID {
+		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		return
+	}
+	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 }
 
 // Update
@@ -160,62 +194,13 @@ func (ct *Tag) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
-	var ex *model.Tag
-	var lookupErr error
-	if service.OrganizationsFeatureEnabled() {
-		ex, lookupErr = service.AllService.TagService.InfoByIdAndOwnerChecked(u.Id, f.Id)
-		if lookupErr != nil {
-			respondMyDatabaseUnavailable(c)
-			return
-		}
-		if ex == nil {
-			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-			return
-		}
-	} else {
-		ex, lookupErr = service.AllService.TagService.InfoByIdChecked(f.Id)
-		if lookupErr != nil {
-			ex = nil
-		}
-		if ex == nil {
-			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-			return
-		}
-		if ex.UserId != u.Id {
-			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-			return
-		}
-	}
-
 	t := f.ToTag()
-	if t.CollectionId > 0 {
-		owner, err := service.AllService.AddressBookService.CheckCollectionOwnerChecked(t.UserId, t.CollectionId)
-		if err != nil {
-			if service.OrganizationsFeatureEnabled() {
-				response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
-				return
-			}
-			owner = false
-		}
-		if !owner {
-			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
-			return
-		}
-	}
-	err := service.AllService.TagService.Update(t)
-	if err != nil {
-		if msg := tagMutationDenial(err); msg != "" {
-			response.Fail(c, 101, response.TranslateMsg(c, msg))
-			return
-		}
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
-			return
-		}
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+	err := service.AllService.TagService.UpdateOwned(t, u.Id)
+	if err == nil {
+		response.Success(c, nil)
 		return
 	}
-	response.Success(c, nil)
+	respondMyTagMutationError(c, err, u.Id, f.Id, true)
 }
 
 // Delete
@@ -242,44 +227,10 @@ func (ct *Tag) Delete(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
-	var ex *model.Tag
-	var lookupErr error
-	if service.OrganizationsFeatureEnabled() {
-		ex, lookupErr = service.AllService.TagService.InfoByIdAndOwnerChecked(u.Id, f.Id)
-		if lookupErr != nil {
-			respondMyDatabaseUnavailable(c)
-			return
-		}
-		if ex == nil {
-			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-			return
-		}
-	} else {
-		ex, lookupErr = service.AllService.TagService.InfoByIdChecked(f.Id)
-		if lookupErr != nil {
-			ex = nil
-		}
-		if ex == nil {
-			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-			return
-		}
-		if ex.UserId != u.Id {
-			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-			return
-		}
-	}
-	err := service.AllService.TagService.Delete(ex)
-	if err != nil {
-		if msg := tagMutationDenial(err); msg != "" {
-			response.Fail(c, 101, response.TranslateMsg(c, msg))
-			return
-		}
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
-			return
-		}
-		response.Fail(c, 101, err.Error())
+	err := service.AllService.TagService.DeleteOwned(u.Id, f.Id)
+	if err == nil {
+		response.Success(c, nil)
 		return
 	}
-	response.Success(c, nil)
+	respondMyTagMutationError(c, err, u.Id, f.Id, false)
 }

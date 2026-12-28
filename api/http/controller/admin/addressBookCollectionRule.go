@@ -93,6 +93,10 @@ func (abcr *AddressBookCollectionRule) Create(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	if f.Id != 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
 		response.Fail(c, 101, errList[0])
@@ -125,6 +129,8 @@ func respondRuleMutationError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	case errors.Is(err, service.ErrAddressBookCollectionRuleExists):
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
 	case errors.Is(err, service.ErrAddressBookCollectionRuleInvalid), errors.Is(err, gorm.ErrInvalidData):
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 	case service.IsOrgScopeDenial(err):

@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
 )
@@ -827,6 +828,48 @@ func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
 // without leaking account identifiers.
 var ErrOauthEmailLinkRejected = errors.New("OAuth account link rejected")
 
+// ErrOauthRegisterFailed is the fixed public failure for unexpected OAuth
+// provisioning or linking errors. Underlying causes stay wrapped for
+// server-side logging and errors.Is/As classification.
+var ErrOauthRegisterFailed = errors.New("OauthRegisterFailed")
+
+type oauthProvisioningError struct {
+	cause error
+}
+
+func (e *oauthProvisioningError) Error() string        { return ErrOauthRegisterFailed.Error() }
+func (e *oauthProvisioningError) Unwrap() error        { return e.cause }
+func (e *oauthProvisioningError) Is(target error) bool { return target == ErrOauthRegisterFailed }
+
+// boundOauthProvisioningError keeps documented bounded rejections and
+// entitlement errors intact while replacing unexpected internal details with a
+// fixed public failure and logging the cause server-side.
+func boundOauthProvisioningError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrOauthEmailLinkRejected) {
+		return ErrOauthEmailLinkRejected
+	}
+	if errors.Is(err, ErrOauthRegisterFailed) {
+		return err
+	}
+	if IsEntitlementError(err) ||
+		errors.Is(err, ErrOrganizationDisabled) ||
+		errors.Is(err, ErrOrgUserUsernameExists) ||
+		errors.Is(err, ErrLdapLocalAccountConflict) {
+		return err
+	}
+	logger := global.Logger
+	if logger == nil {
+		logger = Logger
+	}
+	if logger != nil {
+		logger.Error("OAuth provisioning failed", "error", err)
+	}
+	return &oauthProvisioningError{cause: err}
+}
+
 // RegisterByOauth
 func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (error, *model.User) {
 	Lock.Lock("registerByOauth")
@@ -837,7 +880,7 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 	}
 	err, oauthType := AllService.OauthService.GetTypeByOp(op)
 	if err != nil {
-		return err, nil
+		return boundOauthProvisioningError(err), nil
 	}
 	if organizationsFeatureEnabled() {
 		return us.registerByOauthDefaultOrg(oauthUser, op, oauthType)
@@ -853,7 +896,7 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		user, ldapErr := AllService.LdapService.GetUserInfoByEmailLocal(email)
 		// If we enable ldap, and the error is not ErrLdapUserNotFound, return the error because we could not sure if the user is not found in ldap
 		if !(errors.Is(ldapErr, ErrLdapNotEnabled) || errors.Is(ldapErr, ErrLdapUserNotFound) || ldapErr == nil) {
-			return ldapErr, user
+			return boundOauthProvisioningError(ldapErr), nil
 		}
 		if user.Id == 0 {
 			// this means the user is not found in ldap, maybe ldao is not enabled
@@ -862,7 +905,7 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		if user.Id != 0 {
 			ut.FromOauthUser(user.Id, oauthUser, oauthType, op)
 			if err := DB.Create(ut).Error; err != nil {
-				return err, nil
+				return boundOauthProvisioningError(err), nil
 			}
 			return nil, user
 		}
@@ -874,7 +917,7 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 	var user *model.User
 	groupID, groupErr := legacyDefaultGroupID(DB)
 	if groupErr != nil {
-		return groupErr, nil
+		return boundOauthProvisioningError(groupErr), nil
 	}
 	err = license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
 		tx := DB.Begin()
@@ -891,9 +934,13 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		if tx.Error != nil {
 			return tx.Error
 		}
-		if err := tx.Create(user).Error; err != nil || user.Id == 0 {
+		if err := tx.Create(user).Error; err != nil {
 			tx.Rollback()
-			return errors.New("OauthRegisterFailed")
+			return err
+		}
+		if user.Id == 0 {
+			tx.Rollback()
+			return ErrOauthRegisterFailed
 		}
 		ut.UserId = user.Id
 		if err := tx.Create(ut).Error; err != nil {
@@ -903,7 +950,7 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 		return tx.Commit().Error
 	})
 	if err != nil {
-		return err, nil
+		return boundOauthProvisioningError(err), nil
 	}
 	return nil, user
 }
@@ -926,19 +973,18 @@ func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op,
 			directoryUser = user
 		case errors.Is(err, ErrLdapNotEnabled), errors.Is(err, ErrLdapUserNotFound):
 		default:
-			return err, nil
+			return boundOauthProvisioningError(err), nil
 		}
 		target, err := us.resolveOauthEmailTarget(DB, directoryUser, email)
 		if err != nil {
-			return err, nil
+			return boundOauthProvisioningError(err), nil
 		}
 		if target != nil {
-			third := &model.UserThird{}
-			third.FromOauthUser(target.Id, oauthUser, oauthType, op)
-			if err := DB.Create(third).Error; err != nil {
-				return err, nil
+			linked, err := us.linkOauthEmailTarget(oauthUser, op, oauthType, email, directoryUser, target)
+			if err != nil {
+				return boundOauthProvisioningError(err), nil
 			}
-			return nil, target
+			return nil, linked
 		}
 	}
 	username := us.formatUsername(oauthUser.Username)
@@ -956,9 +1002,69 @@ func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op,
 		},
 	})
 	if err != nil {
-		return err, nil
+		return boundOauthProvisioningError(err), nil
 	}
 	return nil, created
+}
+
+// lockOauthEmailCandidates reads the current email/username candidates inside
+// a transaction and locks them in primary-key order, matching the shared
+// organization-row -> account-row lock order used by organization mutations.
+func lockOauthEmailCandidates(tx *gorm.DB, ldapUser *LdapUser, email string) ([]model.User, error) {
+	query := tx.Clauses(clause.Locking{Strength: "UPDATE"})
+	if ldapUser != nil && ldapUser.Username != "" {
+		query = query.Where("username = ? OR LOWER(email) = ?", ldapUser.Username, email)
+	} else {
+		query = query.Where("LOWER(email) = ?", email)
+	}
+	var rows []model.User
+	if err := query.Order("id asc").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// linkOauthEmailTarget locks the default organization and candidate account,
+// revalidates the current resolution and link criteria, and inserts UserThird
+// in one transaction. The LDAP profile refresh performed by
+// resolveOauthEmailTarget remains a separate committed transaction before this
+// link insert, not part of it.
+func (us *UserService) linkOauthEmailTarget(oauthUser *model.OauthUser, op, oauthType, email string, ldapUser *LdapUser, target *model.User) (*model.User, error) {
+	var linked *model.User
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var org model.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("id asc").First(&org).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrOauthEmailLinkRejected
+			}
+			return fmt.Errorf("load default organization: %w", err)
+		}
+		if org.Id == 0 || org.Status != model.OrganizationStatusEnabled {
+			return ErrOauthEmailLinkRejected
+		}
+		candidates, err := lockOauthEmailCandidates(tx, ldapUser, email)
+		if err != nil {
+			return err
+		}
+		if len(candidates) != 1 {
+			return ErrOauthEmailLinkRejected
+		}
+		candidate := &candidates[0]
+		if target == nil || candidate.Id != target.Id || !linkableDefaultOrgMember(candidate, org.Id) {
+			return ErrOauthEmailLinkRejected
+		}
+		third := &model.UserThird{}
+		third.FromOauthUser(candidate.Id, oauthUser, oauthType, op)
+		if err := tx.Create(third).Error; err != nil {
+			return err
+		}
+		linked = candidate
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return linked, nil
 }
 
 // resolveOauthEmailTarget resolves local email candidates read-only and returns
@@ -983,13 +1089,13 @@ func (us *UserService) resolveOauthEmailTarget(db *gorm.DB, ldapUser *LdapUser, 
 	if ldapUser != nil && ldapUser.Username != "" {
 		var rows []model.User
 		if err := db.Where("username = ?", ldapUser.Username).Find(&rows).Error; err != nil {
-			return nil, err
+			return nil, boundOauthProvisioningError(err)
 		}
 		add(rows)
 	}
 	var rows []model.User
 	if err := db.Where("LOWER(email) = ?", email).Find(&rows).Error; err != nil {
-		return nil, err
+		return nil, boundOauthProvisioningError(err)
 	}
 	add(rows)
 	if len(candidates) == 0 {
@@ -1004,7 +1110,7 @@ func (us *UserService) resolveOauthEmailTarget(db *gorm.DB, ldapUser *LdapUser, 
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrOauthEmailLinkRejected
 		}
-		return nil, fmt.Errorf("load default organization: %w", err)
+		return nil, boundOauthProvisioningError(fmt.Errorf("load default organization: %w", err))
 	}
 	if org.Id == 0 || org.Status != model.OrganizationStatusEnabled ||
 		!linkableDefaultOrgMember(candidate, org.Id) {
@@ -1013,7 +1119,7 @@ func (us *UserService) resolveOauthEmailTarget(db *gorm.DB, ldapUser *LdapUser, 
 	if ldapUser != nil && candidate.Username == ldapUser.Username {
 		synced, err := AllService.LdapService.mapToLocalUser(&Config.Ldap, ldapUser)
 		if err != nil {
-			return nil, err
+			return nil, boundOauthProvisioningError(err)
 		}
 		if synced == nil || synced.Id != candidate.Id || !linkableDefaultOrgMember(synced, org.Id) {
 			return nil, ErrOauthEmailLinkRejected

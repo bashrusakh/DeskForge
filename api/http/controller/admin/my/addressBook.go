@@ -2,6 +2,7 @@ package my
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -14,6 +15,37 @@ import (
 )
 
 type AddressBook struct{}
+
+// respondMyAddressBookMutationError keeps flag-on database failures bounded
+// while retaining the legacy flag-off missing/foreign distinction.
+func respondMyAddressBookMutationError(c *gin.Context, err error, ownerID, rowID uint) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if service.OrganizationsFeatureEnabled() {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		ex, lookupErr := service.AllService.AddressBookService.InfoByRowIdChecked(rowID)
+		if lookupErr != nil || ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if ex.UserId != ownerID {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if errors.Is(err, gorm.ErrInvalidData) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	if service.OrganizationsFeatureEnabled() {
+		respondMyDatabaseUnavailable(c)
+		return
+	}
+	response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+}
 
 // List
 // @Tags
@@ -152,6 +184,10 @@ func (ct *AddressBook) Create(c *gin.Context) {
 		if response.FailEntitlement(c, err) {
 			return
 		}
+		if errors.Is(err, service.ErrAddressBookEntryExists) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
+			return
+		}
 		if service.OrganizationsFeatureEnabled() {
 			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
 			return
@@ -237,11 +273,7 @@ func (ct *AddressBook) Update(c *gin.Context) {
 	}
 	err := service.AllService.AddressBookService.UpdateOwned(t, u.Id)
 	if err != nil {
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
-			return
-		}
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		respondMyAddressBookMutationError(c, err, u.Id, f.RowId)
 		return
 	}
 	response.Success(c, nil)
@@ -297,16 +329,12 @@ func (ct *AddressBook) Delete(c *gin.Context) {
 			return
 		}
 	}
-	err := service.AllService.AddressBookService.Delete(ex)
+	err := service.AllService.AddressBookService.DeleteOwned(ex, u.Id)
 	if err == nil {
 		response.Success(c, nil)
 		return
 	}
-	if service.OrganizationsFeatureEnabled() {
-		response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
-		return
-	}
-	response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+	respondMyAddressBookMutationError(c, err, u.Id, f.RowId)
 	return
 }
 
@@ -412,6 +440,10 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 	for _, ab := range candidates {
 		if err := service.AllService.AddressBookService.Create(ab); err != nil {
 			if response.FailEntitlement(c, err) {
+				return
+			}
+			if errors.Is(err, service.ErrAddressBookEntryExists) {
+				response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
 				return
 			}
 			if flagOn {

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -76,6 +77,10 @@ func (ct *AddressBook) Create(c *gin.Context) {
 		if response.FailEntitlement(c, err) {
 			return
 		}
+		if errors.Is(err, service.ErrAddressBookEntryExists) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
+			return
+		}
 		if service.OrganizationsFeatureEnabled() {
 			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
 			return
@@ -84,6 +89,20 @@ func (ct *AddressBook) Create(c *gin.Context) {
 		return
 	}
 	response.Success(c, nil)
+}
+
+// uniqueBatchUserIDs preserves first-seen order and one entry per owner.
+func uniqueBatchUserIDs(ids []uint) []uint {
+	seen := make(map[uint]struct{}, len(ids))
+	unique := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	return unique
 }
 
 // BatchCreate
@@ -124,6 +143,7 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 
 		f.CollectionId = 0
 	}
+	f.UserIds = uniqueBatchUserIDs(f.UserIds)
 
 	/*for _, fu := range f.UserIds {
 		if fu == 0 {
@@ -184,18 +204,29 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 		return
 	}
 	created := 0
-	for _, t := range candidates {
-		if err := service.AllService.AddressBookService.Create(t); err != nil {
+	if flagOn {
+		if err := service.AllService.AddressBookService.CreateBatch(candidates); err != nil {
 			if response.FailEntitlement(c, err) {
 				return
 			}
-			if flagOn {
-				response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			if errors.Is(err, service.ErrAddressBookEntryExists) {
+				response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
 				return
 			}
-			failed++
-		} else {
-			created++
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			return
+		}
+		created = len(candidates)
+	} else {
+		for _, t := range candidates {
+			if err := service.AllService.AddressBookService.Create(t); err != nil {
+				if response.FailEntitlement(c, err) {
+					return
+				}
+				failed++
+			} else {
+				created++
+			}
 		}
 	}
 
@@ -325,6 +356,10 @@ func (ct *AddressBook) Update(c *gin.Context) {
 	}
 	err := service.AllService.AddressBookService.UpdateAll(t)
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
 		if service.OrganizationsFeatureEnabled() {
 			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
 			return
@@ -373,6 +408,10 @@ func (ct *AddressBook) Delete(c *gin.Context) {
 	err := service.AllService.AddressBookService.Delete(t)
 	if err == nil {
 		response.Success(c, nil)
+		return
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
 	if service.OrganizationsFeatureEnabled() {
@@ -518,6 +557,14 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		if err := service.AllService.AddressBookService.Create(ab); err != nil {
 			if response.FailEntitlement(c, err) {
 				return
+			}
+			if errors.Is(err, service.ErrAddressBookEntryExists) {
+				if flagOn {
+					response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
+					return
+				}
+				failed++
+				continue
 			}
 			if flagOn {
 				response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")

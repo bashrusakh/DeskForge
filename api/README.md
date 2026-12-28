@@ -384,6 +384,18 @@ batches are likewise rejected whole.
   `101` `Operation failed` response (not a distinct not-found response); a
   mixed batch rolls back as a whole, and failure audits never carry a foreign
   peer GUID.
+- **Admin peer delete, status and assignment:** with the flag on, an
+  admin-confirmed peer delete keeps the `registration_gone` tombstone's owner,
+  group and assignment so the derived organization attribution and
+  organization-scoped deleted markers remain visible only to the former
+  organization under the existing attribution rules (organization-zero and
+  global-staff rows stay at 0); with the flag off, delete clears owner, group
+  and assignment. Status and delete projection writes and their success audit
+  entries derive from the peer row locked inside the write transaction, not an
+  earlier read. The assignment idempotent no-op check runs before flag-on
+  organization validation, so repeating an exact assignment, including a legacy
+  mixed row, succeeds without audit; new mixed assignments and promotion of
+  unverified legacy ownership remain rejected.
 - **Collections, rules and ACL:** collection ownership immutability and
   owner-scoped child deletes apply regardless of the feature flag:
   `UpdateCollection` changes only the collection name (a supplied owner cannot
@@ -608,10 +620,12 @@ batches are likewise rejected whole.
   validation, expiry, revocation and deleted-device behavior remain.
   `POST /api/shared-peer` with a valid token returns server settings and only
   that one peer's credential, never a peer list; the token cannot authenticate
-  admin, native, server-config or device routes (401/403). Expired,
-  deleted/revoked, unknown, target-ineligible, disabled-owner, organization-zero
-  non-global, disabled-organization or missing-owner shares fail with a nonzero
-  response and no credentials or peer data.
+  admin, native, server-config or device routes (401/403). Unknown tokens return
+  the not-found result, while a share or owner database lookup failure during
+  exchange returns server 5xx `failed to load peer`; both return no credentials
+  or peer data. Expired, deleted/revoked, target-ineligible, disabled-owner,
+  organization-zero non-global, disabled-organization or missing-owner shares
+  fail with a nonzero response and no credentials or peer data.
 
 With `App.OrganizationsEnabled=true`, public self-service registration
 (`POST /api/admin/user/register`) is closed with the existing `RegisterClosed`
@@ -631,14 +645,21 @@ fallback to literal group 1 or another organization's group. New-account OAuth
 provisioning creates the user and its `UserThird` row in one transaction through
 that helper. Existing-account linking is separate: it accepts only a single
 candidate in the default organization that is a self-service member with a
-valid organization role while the default organization is enabled; for an
-LDAP-mapped candidate it may first refresh the directory profile in its own
-committed transaction, then inserts the `UserThird` link separately (not
-atomically with the profile refresh; a failed link insert leaves a committed
-profile refresh in place). Multiple candidates (including LDAP/email overlap),
-cross-organization, global-staff, unscoped or invalid-role accounts are rejected
-with the fixed `OAuth account link rejected` error without writing a third-party
-link or changing users.
+valid organization role while the default organization is enabled. The
+`UserThird` insert transaction revalidates and locks the default organization
+and candidate account(s), so concurrent administrator changes that remove the
+candidate from the current email/username resolution criteria or make the
+candidate account or default organization ineligible reject linking with
+`OAuth account link rejected`. For an LDAP-mapped
+candidate it may first refresh the directory profile in its own committed
+transaction, then inserts the `UserThird` link separately (not atomically with
+the profile refresh; a failed link insert leaves a committed profile refresh in
+place). Multiple candidates (including LDAP/email overlap), cross-organization,
+global-staff, unscoped or invalid-role accounts are rejected with the fixed
+`OAuth account link rejected` error without writing a third-party link or
+changing users. Unexpected OAuth provisioning or linking failures render the
+bounded localized `OauthRegisterFailed` failure, with detailed causes logged
+server-side only.
 LDAP admin-group membership never creates a global administrator or
 organization administrator while the flag is on. LDAP synchronization of an
 existing account refreshes only directory profile fields (username, email,
@@ -676,7 +697,11 @@ an operation with an unknown outcome.
 
 The native API supports the personal and shared address-book contract (`/api/ab/personal`, `/api/ab/shared/profiles` and per-book peer/tag operations). The legacy `GET /api/ab` and `POST /api/ab` snapshot contract is no longer supported. RustDesk 1.2.3 and other clients requiring that contract must be upgraded; RustDesk 1.2.4 introduced support for the modern API.
 
-Personal tag creation requires a collection owned by the tag owner when `collection_id > 0`, and the personal tag and address-book lists preload only the caller-owned `Collection`; a foreign or missing collection yields no `Collection`. These guards apply regardless of the organization flag (flag-off included).
+Personal tag creation and update validate a non-zero `collection_id` against the tag's effective owner, and the personal tag and address-book lists preload only the caller-owned `Collection`; a foreign or missing collection yields no `Collection`. These guards apply regardless of the organization flag (flag-off included). Native tag endpoints derive the owner and collection from the guid and ignore client-supplied ownership and collection-association fields. Personal tag, address-book and collection update/delete enforce the owner predicate in the write or delete statement itself, so a concurrently reassigned row is not changed; missing and foreign targets report the same not-found result with the flag on (flag-off legacy missing/foreign responses remain). Administrative tag updates require the final owner and collection to be consistent (a non-zero collection must belong to the owner being written) and report vanished rows as not found.
+
+With the flag on, collection creation rejects a client-supplied explicit id with `Params error`; collection-rule creation rejects such an id in both flag modes. Duplicate collection-rule constraint conflicts map to `Item exists` instead of a database-unavailable error. `/api/admin/address_book/batchCreate` deduplicates `user_ids`; with the flag on the batch is atomic, so any failure or conflict rolls back the whole batch and a conflict returns `Item exists` (flag-off keeps per-row results).
+
+With the flag on, shared-profile discovery (`/api/ab/shared/profiles`) and collection-rule evaluation include only active (enabled) organization owner accounts, matching the GUID access checks; disabled owners' collections and rules are neither advertised nor evaluated. Flag-off legacy discovery remains unchanged.
 
 An address-book row is identified by `(user_id, collection_id, peer id)`:
 `POST /api/ab/peer/add` upserts that row (the stock client keys the book by peer
@@ -1953,9 +1978,13 @@ instead of marking it gone. Writes run in short bounded transactions, so a
 failed run can leave partial progress; every update is idempotent and the next
 run converges. The admin peer delete goes through the HBBS registration
 lifecycle: it removes the registration and reconciles the projection row to
-`registration_gone` instead of deleting it, keeping metadata and history. A
-retry on an already reconciled row is an idempotent success (`already_gone`,
-no command and no duplicate audit entry). A `NOT_FOUND` answer is reconciled as
+`registration_gone` instead of deleting it, keeping metadata and history; with
+the flag off, reconciliation clears the row's owner, group and assignment,
+while with the flag on it keeps them so the tombstone retains its derived
+organization attribution and organization-scoped deleted markers for the former
+organization only. A retry on an already reconciled `registration_gone`
+tombstone is an idempotent success (`already_gone`, no command and no duplicate
+audit entry). A `NOT_FOUND` answer is reconciled as
 `already_absent` only after a read-back confirms the registration is absent;
 if the read-back still finds it, the outcome is unknown and the row is kept.
 Quarantined legacy rows with a NULL `guid` stay

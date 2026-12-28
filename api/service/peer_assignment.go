@@ -200,6 +200,16 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 						targetAssignment = model.PeerAssignmentStateNone
 					}
 				}
+				result = PeerAssignResult{
+					RowId:           before.RowId,
+					UserId:          targetUserId,
+					GroupId:         targetGroupId,
+					AssignmentState: targetAssignment,
+				}
+				if targetUserId == before.UserId && targetGroupId == before.GroupId &&
+					targetAssignment == before.AssignmentState {
+					return nil
+				}
 				if organizationsFeatureEnabled() {
 					groupOrg := uint(0)
 					if targetGroupId > 0 {
@@ -235,16 +245,6 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 						finalOrgID = groupOrg
 					}
 					finalOrgKnown = true
-				}
-				result = PeerAssignResult{
-					RowId:           before.RowId,
-					UserId:          targetUserId,
-					GroupId:         targetGroupId,
-					AssignmentState: targetAssignment,
-				}
-				if targetUserId == before.UserId && targetGroupId == before.GroupId &&
-					targetAssignment == before.AssignmentState {
-					return nil
 				}
 				writeAttempted = true
 				res := tx.Model(&model.Peer{}).Where("row_id = ?", before.RowId).UpdateColumns(map[string]any{

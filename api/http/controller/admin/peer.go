@@ -381,9 +381,11 @@ func (ct *Peer) Status(c *gin.Context) {
 }
 
 // Delete removes one device registration through HBBS and reconciles its
-// projection row: the row is kept as history with its owner, group and
-// assignment cleared and its presence fields reset. An unconfirmed deletion
-// keeps the row unchanged and returns an error.
+// projection row: the row is kept as history with its presence fields reset.
+// With the organization flag off, the owner, group and assignment are cleared;
+// with the flag on they are retained so the former organization keeps the
+// tombstone's attribution. An unconfirmed deletion keeps the row unchanged and
+// returns an error.
 // @Tags
 // @Summary
 // @Description

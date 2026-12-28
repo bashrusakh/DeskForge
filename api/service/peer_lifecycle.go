@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"rustdesk-server/api/model"
 )
@@ -82,6 +83,17 @@ func peerAuditUnknown(operator *model.User, action string, peer *model.Peer, rea
 	recordServerAuditBestEffort(entry)
 }
 
+// lockedPeerRow reads and locks one peer row inside a transaction so the
+// projection and audit entry use the committed state current at write time.
+func lockedPeerRow(tx *gorm.DB, rowId uint) (*model.Peer, error) {
+	var peer model.Peer
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("row_id = ?", rowId).First(&peer).Error; err != nil {
+		return nil, err
+	}
+	return &peer, nil
+}
+
 // SetHbbsStatus enables (status 0) or disables (status 1) one matched device
 // registration.
 //
@@ -123,8 +135,14 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 		return fmt.Errorf("%w: read back does not show status %d", ErrPeerLifecycleUnconfirmed, status)
 	}
 	at := time.Now().Unix()
+	var current model.Peer
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		res := tx.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).
+		locked, err := lockedPeerRow(tx, peer.RowId)
+		if err != nil {
+			return err
+		}
+		current = *locked
+		res := tx.Model(&model.Peer{}).Where("row_id = ?", current.RowId).
 			UpdateColumns(map[string]any{"hbbs_status": registration.Status, "hbbs_status_at": at})
 		if res.Error != nil {
 			return res.Error
@@ -134,19 +152,23 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 			// re-disable within the same second writes the stored values and
 			// affects zero rows. Distinguish that no-op from a vanished row.
 			var count int64
-			if err := tx.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).Count(&count).Error; err != nil {
+			if err := tx.Model(&model.Peer{}).Where("row_id = ?", current.RowId).Count(&count).Error; err != nil {
 				return err
 			}
 			if count == 0 {
 				return gorm.ErrRecordNotFound
 			}
 		}
-		entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerStatus, &peer)
+		entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerStatus, &current)
 		entry.Context.Count("status", int64(registration.Status))
 		return recordServerAudit(tx, entry)
 	})
 	if outcome.txErr == nil {
 		return nil
+	}
+	snapshot := &peer
+	if current.RowId != 0 {
+		snapshot = &current
 	}
 	// A transaction error alone does not prove the rollback: verify whether the
 	// projection still carries its previous status and confirmation instant.
@@ -156,10 +178,10 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 	var after model.Peer
 	readErr := DB.Select("row_id", "hbbs_status", "hbbs_status_at").Where("row_id = ?", peer.RowId).First(&after).Error
 	rollbackVerified := readErr == nil &&
-		peerHbbsStatusEqual(after.HbbsStatus, peer.HbbsStatus) &&
-		after.HbbsStatusAt == peer.HbbsStatusAt
+		peerHbbsStatusEqual(after.HbbsStatus, snapshot.HbbsStatus) &&
+		after.HbbsStatusAt == snapshot.HbbsStatusAt
 	recordServerAuditBestEffort(serverAuditFailedEntry(
-		peerAuditEntry(operator, model.ServerAuditActionPeerStatus, &peer),
+		peerAuditEntry(operator, model.ServerAuditActionPeerStatus, snapshot),
 		outcome, serverAuditFailureReason(outcome.closureErr), rollbackVerified,
 	))
 	return outcome.txErr
@@ -193,15 +215,21 @@ func (ps *PeerService) BatchDeleteDevices(rowIds []uint, operator *model.User) [
 }
 
 // peerAlreadyReconciled reports whether a row already carries the management
-// state a confirmed delete leaves: registration_gone with no owner, group or
-// assignment. Only then is a retry a no-op success; a row that is
-// registration_gone but still carries an assignment is reconciled instead of
-// silently accepted. The presence/status projection is not part of the rule:
-// the reconcile writes it atomically with the assignment, and it is derived
-// diagnostic state, not assignment state.
+// state a confirmed delete leaves. Flag-off keeps the legacy cleared shape:
+// registration_gone with no owner, group or assignment. Flag-on tombstones
+// retain their owner, group and assignment for organization attribution, so a
+// registration_gone row is already reconciled; only then is a retry a no-op
+// success with no command or duplicate audit entry. The presence/status
+// projection is not part of the rule: the reconcile writes it atomically with
+// the assignment, and it is derived diagnostic state, not assignment state.
 func peerAlreadyReconciled(peer *model.Peer) bool {
-	return peer.MatchState == model.PeerMatchStateRegistrationGone &&
-		peer.UserId == 0 && peer.GroupId == 0 &&
+	if peer.MatchState != model.PeerMatchStateRegistrationGone {
+		return false
+	}
+	if organizationsFeatureEnabled() {
+		return true
+	}
+	return peer.UserId == 0 && peer.GroupId == 0 &&
 		peer.AssignmentState == model.PeerAssignmentStateNone
 }
 
@@ -302,24 +330,33 @@ func reconcileDeletedPeer(outcome *PeerDeleteOutcome, peer *model.Peer, operator
 	if alreadyAbsent {
 		outcome.Reason = ServerAuditReasonAlreadyAbsent
 	}
+	var current model.Peer
 	txOutcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		res := tx.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).UpdateColumns(map[string]any{
-			"user_id":          0,
-			"group_id":         0,
-			"assignment_state": model.PeerAssignmentStateNone,
-			"match_state":      model.PeerMatchStateRegistrationGone,
-			"hbbs_online":      false,
-			"last_hbbs_seen":   0,
-			"hbbs_status":      nil,
-			"hbbs_status_at":   0,
-		})
+		locked, err := lockedPeerRow(tx, peer.RowId)
+		if err != nil {
+			return err
+		}
+		current = *locked
+		updates := map[string]any{
+			"match_state":    model.PeerMatchStateRegistrationGone,
+			"hbbs_online":    false,
+			"last_hbbs_seen": 0,
+			"hbbs_status":    nil,
+			"hbbs_status_at": 0,
+		}
+		if !organizationsFeatureEnabled() {
+			updates["user_id"] = 0
+			updates["group_id"] = 0
+			updates["assignment_state"] = model.PeerAssignmentStateNone
+		}
+		res := tx.Model(&model.Peer{}).Where("row_id = ?", current.RowId).UpdateColumns(updates)
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}
-		entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerDelete, peer)
+		entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerDelete, &current)
 		if alreadyAbsent {
 			entry.Context.Reason(ServerAuditReasonAlreadyAbsent)
 		}
@@ -327,6 +364,10 @@ func reconcileDeletedPeer(outcome *PeerDeleteOutcome, peer *model.Peer, operator
 	})
 	if txOutcome.txErr == nil {
 		return *outcome
+	}
+	snapshot := peer
+	if current.RowId != 0 {
+		snapshot = &current
 	}
 	// The registration is gone at HBBS; only the projection write is
 	// ambiguous. Verify every written column before classifying the result.
@@ -336,13 +377,13 @@ func reconcileDeletedPeer(outcome *PeerDeleteOutcome, peer *model.Peer, operator
 		"hbbs_online", "last_hbbs_seen", "hbbs_status", "hbbs_status_at",
 	).Where("row_id = ?", peer.RowId).First(&after).Error
 	rollbackVerified := readErr == nil &&
-		after.UserId == peer.UserId && after.GroupId == peer.GroupId &&
-		after.AssignmentState == peer.AssignmentState &&
-		after.MatchState == peer.MatchState &&
-		after.HbbsOnline == peer.HbbsOnline &&
-		after.LastHbbsSeen == peer.LastHbbsSeen &&
-		peerHbbsStatusEqual(after.HbbsStatus, peer.HbbsStatus) &&
-		after.HbbsStatusAt == peer.HbbsStatusAt
+		after.UserId == snapshot.UserId && after.GroupId == snapshot.GroupId &&
+		after.AssignmentState == snapshot.AssignmentState &&
+		after.MatchState == snapshot.MatchState &&
+		after.HbbsOnline == snapshot.HbbsOnline &&
+		after.LastHbbsSeen == snapshot.LastHbbsSeen &&
+		peerHbbsStatusEqual(after.HbbsStatus, snapshot.HbbsStatus) &&
+		after.HbbsStatusAt == snapshot.HbbsStatusAt
 	outcome.Result = PeerDeleteResultUnknown
 	switch {
 	case txOutcome.commitUnconfirmed():
@@ -353,7 +394,7 @@ func reconcileDeletedPeer(outcome *PeerDeleteOutcome, peer *model.Peer, operator
 		outcome.Reason = ServerAuditReasonRollbackUnconfirmed
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
-		peerAuditEntry(operator, model.ServerAuditActionPeerDelete, peer),
+		peerAuditEntry(operator, model.ServerAuditActionPeerDelete, snapshot),
 		txOutcome, serverAuditFailureReason(txOutcome.closureErr), rollbackVerified,
 	))
 	return *outcome

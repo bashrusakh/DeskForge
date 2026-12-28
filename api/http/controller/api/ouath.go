@@ -261,8 +261,12 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 
 			err, user = service.AllService.UserService.RegisterByOauth(oauthUser, op)
 			if err != nil {
+				message := service.ErrOauthRegisterFailed.Error()
+				if errors.Is(err, service.ErrOauthEmailLinkRejected) {
+					message = service.ErrOauthEmailLinkRejected.Error()
+				}
 				c.HTML(http.StatusOK, "oauth_fail.html", gin.H{
-					"message": err.Error(),
+					"message": message,
 				})
 				return
 			}

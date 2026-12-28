@@ -207,8 +207,10 @@ func (srs *ShareRecordService) InfoByIdInScope(scope Scope, id uint) (*model.Sha
 	return &record, nil
 }
 
-// DeleteInScope removes one share record inside scope; foreign or missing ids
-// return gorm.ErrRecordNotFound without deleting anything.
+// DeleteInScope removes one share record inside scope. The scope predicate is
+// part of the DELETE so a row that leaves scope concurrently is not removed;
+// foreign, missing or escaped ids return gorm.ErrRecordNotFound without
+// deleting anything.
 func (srs *ShareRecordService) DeleteInScope(scope Scope, id uint) error {
 	if err := scope.Validate(); err != nil {
 		return err
@@ -222,25 +224,29 @@ func (srs *ShareRecordService) DeleteInScope(scope Scope, id uint) error {
 		if err := query.Where("share_records.id = ?", id).First(&record).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&record).Error
+		delQuery, err := scopedShareRecordQuery(tx.Model(&model.ShareRecord{}), scope)
+		if err != nil {
+			return err
+		}
+		res := delQuery.Where("share_records.id = ?", id).Delete(&model.ShareRecord{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
 	})
 }
 
-// BatchDeleteInScope removes the whole batch inside scope and rejects the batch
-// without deleting anything if any id is foreign or missing.
+// BatchDeleteInScope removes the whole batch inside scope. The scope predicate
+// is part of the DELETE and every distinct requested row must be deleted or
+// the whole transaction rolls back with gorm.ErrRecordNotFound.
 func (srs *ShareRecordService) BatchDeleteInScope(scope Scope, ids []uint) error {
 	if err := scope.Validate(); err != nil {
 		return err
 	}
-	unique := make([]uint, 0, len(ids))
-	seen := make(map[uint]struct{}, len(ids))
-	for _, id := range ids {
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		unique = append(unique, id)
-	}
+	unique := uniqueIDs(ids)
 	if len(unique) == 0 {
 		return nil
 	}
@@ -260,7 +266,14 @@ func (srs *ShareRecordService) BatchDeleteInScope(scope Scope, ids []uint) error
 		if err != nil {
 			return err
 		}
-		return delQuery.Where("share_records.id IN (?)", unique).Delete(&model.ShareRecord{}).Error
+		res := delQuery.Where("share_records.id IN (?)", unique).Delete(&model.ShareRecord{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != int64(len(unique)) {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
 	})
 }
 

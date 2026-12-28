@@ -1,6 +1,8 @@
 package my
 
 import (
+	"errors"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -11,6 +13,35 @@ import (
 )
 
 type AddressBookCollection struct {
+}
+
+func respondMyCollectionMutationError(c *gin.Context, err error, ownerID, id uint) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if service.OrganizationsFeatureEnabled() {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		ex, lookupErr := service.AllService.AddressBookService.CollectionInfoByIdChecked(id)
+		if lookupErr != nil || ex == nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if ex.UserId != ownerID {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+			return
+		}
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if errors.Is(err, service.ErrAddressBookCollectionInvalid) || errors.Is(err, gorm.ErrInvalidData) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
+	if service.OrganizationsFeatureEnabled() {
+		respondMyDatabaseUnavailable(c)
+		return
+	}
+	response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 }
 
 // Create
@@ -39,6 +70,10 @@ func (abc *AddressBookCollection) Create(c *gin.Context) {
 	f.UserId = u.Id
 	err := service.AllService.AddressBookService.CreateCollection(f)
 	if err != nil {
+		if errors.Is(err, service.ErrAddressBookCollectionInvalid) || errors.Is(err, gorm.ErrInvalidData) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
 		if service.OrganizationsFeatureEnabled() {
 			respondMyDatabaseUnavailable(c)
 			return
@@ -128,8 +163,8 @@ func (abc *AddressBookCollection) Update(c *gin.Context) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
-		if err := service.AllService.AddressBookService.UpdateCollection(f); err != nil {
-			respondMyDatabaseUnavailable(c)
+		if err := service.AllService.AddressBookService.UpdateCollectionOwned(f, u.Id); err != nil {
+			respondMyCollectionMutationError(c, err, u.Id, f.Id)
 			return
 		}
 		response.Success(c, nil)
@@ -145,9 +180,9 @@ func (abc *AddressBookCollection) Update(c *gin.Context) {
 		return
 	}
 
-	err := service.AllService.AddressBookService.UpdateCollection(f)
+	err := service.AllService.AddressBookService.UpdateCollectionOwned(f, u.Id)
 	if err != nil {
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		respondMyCollectionMutationError(c, err, u.Id, f.Id)
 		return
 	}
 	response.Success(c, nil)
@@ -187,8 +222,8 @@ func (abc *AddressBookCollection) Delete(c *gin.Context) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
-		if err := service.AllService.AddressBookService.DeleteCollection(ex); err != nil {
-			respondMyDatabaseUnavailable(c)
+		if err := service.AllService.AddressBookService.DeleteCollectionOwned(ex, u.Id); err != nil {
+			respondMyCollectionMutationError(c, err, u.Id, f.Id)
 			return
 		}
 		response.Success(c, nil)
@@ -203,10 +238,10 @@ func (abc *AddressBookCollection) Delete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
-	err := service.AllService.AddressBookService.DeleteCollection(ex)
+	err := service.AllService.AddressBookService.DeleteCollectionOwned(ex, u.Id)
 	if err == nil {
 		response.Success(c, nil)
 		return
 	}
-	response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+	respondMyCollectionMutationError(c, err, u.Id, f.Id)
 }

@@ -190,6 +190,10 @@ func (ct *Tag) Update(c *gin.Context) {
 	t := f.ToTag()
 	err := service.AllService.TagService.Update(t)
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
 		if service.OrganizationsFeatureEnabled() {
 			if msg := tagMutationDenial(err); msg != "" {
 				response.Fail(c, 101, response.TranslateMsg(c, msg))
@@ -242,6 +246,10 @@ func (ct *Tag) Delete(c *gin.Context) {
 	err := service.AllService.TagService.Delete(ex)
 	if err == nil {
 		response.Success(c, nil)
+		return
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
 	if service.OrganizationsFeatureEnabled() {

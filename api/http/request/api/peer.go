@@ -106,6 +106,15 @@ func (f *PeerUpdateForm) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(f))
 }
 
+type TagAddForm struct {
+	Name  string `json:"name"`
+	Color uint   `json:"color"`
+}
+
+func (f *TagAddForm) ToTag() *model.Tag {
+	return &model.Tag{Name: f.Name, Color: f.Color}
+}
+
 type TagRenameForm struct {
 	Old string `json:"old"`
 	New string `json:"new"`
