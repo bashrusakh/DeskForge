@@ -9,6 +9,7 @@ import (
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
 	"strings"
+	"time"
 )
 
 type AddressBookService struct {
@@ -445,17 +446,36 @@ func (s *AddressBookService) updateAll(u *model.AddressBook, owner uint) error {
 // organization. Its text never carries owner details.
 var ErrShareOwnerUnavailable = errors.New("share owner unavailable")
 
+// ErrShareTargetUnavailable rejects a web-share whose current target is not
+// admissible for an organization-scoped share. Its text never carries peer,
+// owner or policy details.
+var ErrShareTargetUnavailable = errors.New("share target unavailable")
+
+// ErrShareTargetLookupFailed reports a bounded database or live HBBS
+// availability failure while checking a share target.
+var ErrShareTargetLookupFailed = errors.New("share target lookup failed")
+
+// ErrShareExpired rejects an expired or invalid-duration share capability.
+var ErrShareExpired = errors.New("share expired")
+
 // ShareByWebClient creates one web-share capability. With organization
 // isolation enabled the owner must be an active enabled account: a non-global
-// owner must be a valid member of an enabled organization, while a global-staff
-// owner creates a server-level legacy capability.
+// owner must be a valid member of an enabled organization and its target must
+// currently be admissible, while a global-staff owner creates a server-level
+// legacy capability.
 func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
 	if m == nil || !model.ValidShareDuration(m.Expire) {
 		return errors.New("invalid share duration")
 	}
 	if organizationsFeatureEnabled() {
-		if _, ok := shareOwnerScope(DB, m.UserId); !ok {
+		scope, ok := shareOwnerScope(DB, m.UserId)
+		if !ok {
 			return ErrShareOwnerUnavailable
+		}
+		if !scope.Global {
+			if err := validateSharedPeerTarget(DB, scope, m.PeerId); err != nil {
+				return err
+			}
 		}
 	}
 	record := *m
@@ -467,37 +487,165 @@ func (s *AddressBookService) ShareByWebClient(m *model.ShareRecord) error {
 	return nil
 }
 
-// SharedPeer resolves a share capability. With organization isolation enabled
-// the owner must be an enabled account: a global-staff owner keeps the legacy
-// server-level capability, while a non-global owner requires valid membership
-// in an enabled organization; a disabled, organization-zero or missing owner
-// or organization fails closed like an unknown token.
+// SharedPeer resolves a share capability, including current target
+// admissibility when organization isolation applies.
 func (s *AddressBookService) SharedPeer(shareToken string) *model.ShareRecord {
-	record, _ := s.resolveSharedPeer(shareToken)
+	record, _, err := s.ResolveSharedPeerForExchange(shareToken)
+	if err != nil {
+		return nil
+	}
 	return record
 }
 
 // SharedPeerScope resolves a share capability and the owner scope used for
 // organization-isolated peer checks. With the feature off, or for a global
 // staff owner, it returns the legacy global scope; otherwise it returns the
-// owner organization.
+// owner organization. Organization-scoped capabilities are revalidated
+// against the current target state.
 func (s *AddressBookService) SharedPeerScope(shareToken string) (*model.ShareRecord, Scope) {
-	return s.resolveSharedPeer(shareToken)
+	record, scope, err := s.ResolveSharedPeerForExchange(shareToken)
+	if err != nil {
+		return nil, Scope{}
+	}
+	return record, scope
 }
 
-func (s *AddressBookService) resolveSharedPeer(shareToken string) (*model.ShareRecord, Scope) {
+// ResolveSharedPeerForExchange resolves a share capability for redemption: it
+// validates the owner scope, expiry and current target admissibility for
+// organization-scoped shares. A share record stores only the peer id, so
+// eligibility always follows the current live registration and policy state.
+// A nil record with nil error is an unknown token or unavailable owner.
+func (s *AddressBookService) ResolveSharedPeerForExchange(shareToken string) (*model.ShareRecord, Scope, error) {
 	m := &model.ShareRecord{}
+	if DB == nil {
+		return nil, Scope{}, nil
+	}
 	if err := DB.Where("share_token = ?", shareToken).First(m).Error; err != nil {
-		return nil, Scope{}
+		return nil, Scope{}, nil
 	}
-	if !organizationsFeatureEnabled() {
-		return m, GlobalScope()
+	featureOn := organizationsFeatureEnabled()
+	scope := GlobalScope()
+	if featureOn {
+		var ok bool
+		scope, ok = shareOwnerScope(DB, m.UserId)
+		if !ok {
+			return nil, Scope{}, nil
+		}
 	}
-	scope, ok := shareOwnerScope(DB, m.UserId)
-	if !ok {
-		return nil, Scope{}
+	expiry, valid := m.Expiry()
+	if !valid || (expiry != nil && expiry.Before(time.Now())) {
+		return nil, Scope{}, ErrShareExpired
 	}
-	return m, scope
+	if featureOn && !scope.Global {
+		if err := validateSharedPeerTarget(DB, scope, m.PeerId); err != nil {
+			return nil, Scope{}, err
+		}
+	}
+	return m, scope, nil
+}
+
+// validateSharedPeerTarget requires one live matched registration with a GUID
+// and validates its attribution for an organization scope: a managed device
+// must belong to that enabled organization, while a genuinely unassigned
+// device requires the active global policy to allow anonymous access and live
+// HBBS MUST_LOGIN to be off.
+func validateSharedPeerTarget(db *gorm.DB, scope Scope, peerID string) error {
+	if db == nil {
+		return ErrShareTargetLookupFailed
+	}
+	if err := scope.Validate(); err != nil {
+		return ErrShareTargetUnavailable
+	}
+	if scope.Global {
+		return nil
+	}
+	if _, err := loadEnabledOrganization(scopeSubqueryDB(db), scope.OrgId); err != nil {
+		if errors.Is(err, ErrOrgContextDenied) {
+			return ErrShareTargetUnavailable
+		}
+		return ErrShareTargetLookupFailed
+	}
+	if peerID == "" {
+		return ErrShareTargetUnavailable
+	}
+	var peers []model.Peer
+	if err := scopeSubqueryDB(db).
+		Select("row_id", "id", "guid", "match_state", "user_id", "group_id", "assignment_state").
+		Where("id = ?", peerID).Find(&peers).Error; err != nil {
+		return ErrShareTargetLookupFailed
+	}
+	var matched *model.Peer
+	for i := range peers {
+		if peers[i].MatchState != model.PeerMatchStateMatched {
+			continue
+		}
+		if matched != nil {
+			return ErrShareTargetUnavailable
+		}
+		matched = &peers[i]
+	}
+	if matched == nil || matched.Guid == nil || strings.TrimSpace(*matched.Guid) == "" {
+		return ErrShareTargetUnavailable
+	}
+	switch matched.AssignmentState {
+	case model.PeerAssignmentStateNone:
+		if matched.UserId != 0 {
+			return ErrShareTargetUnavailable
+		}
+		if matched.GroupId != 0 {
+			return requirePeerDeviceGroupInOrg(db, matched.GroupId, scope.OrgId)
+		}
+		var access *AccessService
+		if AllService != nil {
+			access = AllService.AccessService
+		}
+		allowed, err := access.unassignedAnonymousAllowed(db)
+		if err != nil {
+			return ErrShareTargetLookupFailed
+		}
+		if !allowed {
+			return ErrShareTargetUnavailable
+		}
+		return nil
+	case model.PeerAssignmentStateVerified:
+		if matched.UserId == 0 {
+			return ErrShareTargetUnavailable
+		}
+		var owner model.User
+		err := scopeSubqueryDB(db).
+			Select("id", "role", "organization_id", "org_role").
+			First(&owner, matched.UserId).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrShareTargetUnavailable
+		}
+		if err != nil {
+			return ErrShareTargetLookupFailed
+		}
+		ownerOrg, err := orgMembershipOrgID(db, &owner)
+		if err != nil {
+			return ErrShareTargetLookupFailed
+		}
+		if ownerOrg != scope.OrgId {
+			return ErrShareTargetUnavailable
+		}
+		if matched.GroupId != 0 {
+			return requirePeerDeviceGroupInOrg(db, matched.GroupId, scope.OrgId)
+		}
+		return nil
+	default:
+		return ErrShareTargetUnavailable
+	}
+}
+
+func requirePeerDeviceGroupInOrg(db *gorm.DB, groupID, orgID uint) error {
+	groupOrg, err := deviceGroupOrganizationID(db, groupID)
+	if err != nil {
+		return ErrShareTargetLookupFailed
+	}
+	if groupOrg != orgID {
+		return ErrShareTargetUnavailable
+	}
+	return nil
 }
 
 // shareOwnerScope resolves the capability scope of a share owner. With the

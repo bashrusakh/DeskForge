@@ -523,20 +523,56 @@ batches are likewise rejected whole.
   that reject foreign/missing/already-deleted ids as a whole. No Stage 5
   organization routes for these surfaces are exposed yet.
 - **Web-client share capability:** a share record has no organization column
-  and the share token is an anonymous capability, not a user or device
-  credential. With the flag on share creation validates the owner: an active
-  non-global owner must be a valid member of an enabled organization (the
-  capability is tied to that owner organization, the owner can list/revoke only
-  its own records, and a foreign organization user sees the not-found result),
-  while an active global-staff owner creates a server-level legacy capability
-  with no organization. Missing, disabled, organization-zero non-global, invalid
-  or disabled-organization owners are rejected at creation with a bounded
-  error. `POST /api/shared-peer` with a valid token returns server settings and
-  only that one peer's credential, never a peer list; the token cannot
-  authenticate admin, native, server-config or device routes (401/403).
-  Expired, deleted/revoked, unknown, disabled-owner, organization-zero
+  and identifies its target only by peer id (schema 313 stores no registration
+  GUID; no migration or new access type is added). The share token is an
+  anonymous capability, not a user or device credential; it only delivers a
+  credential and does not replace an account or connection rights (see the
+  [Web-share credential contract](#web-share-credential-contract)). Flag-off
+  behavior is unchanged (legacy/no-peer behavior preserved). With the flag on
+  share creation validates the owner: an active non-global owner must be a
+  valid member of an enabled organization (the capability is tied to that
+  owner organization, the owner can list/revoke only its own records, and a
+  foreign organization user sees the not-found result), while an active
+  global-staff owner creates a server-level legacy capability with no
+  organization and skips the organization target check. Missing, disabled,
+  organization-zero non-global, invalid or disabled-organization owners are
+  rejected at creation with a bounded error. With the flag on, a share whose
+  active non-global owner is a valid member of an enabled organization is
+  admissible only when its current target is exactly one live matched
+  registration with a GUID and a valid assignment state; this is validated at
+  creation (`ShareByWebClient`) and again on every `POST /api/shared-peer`
+  exchange. A managed/assigned target must be attributed to the owner's
+  enabled organization through a verified non-global owner in that
+  organization or a device group of that organization; foreign-organization,
+  organization-zero or global-staff-owned targets, missing or inconsistent
+  attribution, unresolved or missing device groups, and ambiguous or multiple
+  live matched registrations fail closed. A truly unassigned target (matched
+  live registration with no owner, no device group and `assignment_state=none`)
+  is allowed only when the global `AccessPolicy` singleton (id 1) is configured
+  `unassigned=any` and the live HBBS `MUST_LOGIN` read succeeds and reports
+  off; a missing, empty, unknown, `logged_in` or `admin_only` policy,
+  `MUST_LOGIN=true`, or an unavailable/unreadable `MUST_LOGIN` read fails
+  closed. Unknown or non-live targets (no live matched registration,
+  registration-gone, quarantined or unreconciled), missing GUIDs, unverified or
+  invalid assignment states and foreign live registrations fail closed at both
+  creation and exchange with a nonzero response and no credentials or peer data
+  leaked; a foreign live registration is not hidden by scoped deleted-device
+  queries. Share records are not historical proof of the same registration:
+  every creation and exchange revalidates the current live registration and
+  global policy, so a later organization, registration or policy change
+  re-evaluates existing links. Old links fail closed when the current target is
+  foreign, unknown/not live or policy-ineligible; same-organization managed
+  links still require normal sign-in and ordinary rights, and unassigned links
+  still require the active policy and `MUST_LOGIN`-off condition. A valid
+  capability may be exchanged repeatedly while current checks pass; a repeat
+  after a target or policy change is rechecked and can fail. Existing owner
+  validation, expiry, revocation and deleted-device behavior remain.
+  `POST /api/shared-peer` with a valid token returns server settings and only
+  that one peer's credential, never a peer list; the token cannot authenticate
+  admin, native, server-config or device routes (401/403). Expired,
+  deleted/revoked, unknown, target-ineligible, disabled-owner, organization-zero
   non-global, disabled-organization or missing-owner shares fail with a nonzero
-  response and no credentials.
+  response and no credentials or peer data.
 
 With `App.OrganizationsEnabled=true`, public self-service registration
 (`POST /api/admin/user/register`) is closed with the existing `RegisterClosed`
@@ -643,6 +679,17 @@ SHA-256 challenge-response login, with the password held in session memory.
 Neither the guest credential nor its derived hash is saved in browser storage.
 Share links do not bypass the HBBS require-login policy; when enabled, the
 browser must already hold a valid account session for the server.
+
+The link only delivers the credential: it does not replace an account or
+connection rights and creates no new access type. The browser must still
+authenticate normally and the existing ACL/HBBS admission governs access, so
+anonymous or unauthorized guests are denied on managed devices while
+authorized signed-in accounts retain ordinary rights. With organization
+isolation enabled, creation and every exchange revalidate the current live
+target and global policy as described under
+[Data-plane isolation and attribution](#data-plane-isolation-and-attribution);
+existing links are re-evaluated after organization, registration or policy
+changes and fail closed when the current target is ineligible.
 
 An omitted format (or explicit `"hash"`) retains the legacy Base64
 precomputed credential contract: exchange returns the original `peer.tmppwd`.

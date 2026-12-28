@@ -121,9 +121,16 @@ type AccessPolicyView struct {
 
 // Policy returns the singleton policy view.
 func (as *AccessService) Policy() (AccessPolicyView, error) {
+	return loadAccessPolicyView(DB)
+}
+
+func loadAccessPolicyView(db *gorm.DB) (AccessPolicyView, error) {
 	var view AccessPolicyView
+	if db == nil {
+		return view, errors.New("access policy: no database")
+	}
 	var policy model.AccessPolicy
-	err := DB.Select("id", "unassigned", "switch_bypass", "require_deployment").
+	err := db.Select("id", "unassigned", "switch_bypass", "require_deployment").
 		Where("id = ?", model.AccessPolicyID).First(&policy).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return view, nil
@@ -136,6 +143,25 @@ func (as *AccessService) Policy() (AccessPolicyView, error) {
 	view.RequireDeployment = policy.RequireDeployment
 	view.Configured = model.AccessUnassignedModeValid(policy.Unassigned)
 	return view, nil
+}
+
+// unassignedAnonymousAllowed reports whether the stored global unassigned
+// policy is active and permits anonymous access while the live HBBS
+// MUST_LOGIN switch is off. Missing, empty, unknown, logged_in and admin_only
+// policies deny; a live read failure returns an error and fails closed.
+func (as *AccessService) unassignedAnonymousAllowed(db *gorm.DB) (bool, error) {
+	view, err := loadAccessPolicyView(db)
+	if err != nil {
+		return false, err
+	}
+	if !view.Configured || view.Unassigned != model.AccessUnassignedAny {
+		return false, nil
+	}
+	mustLogin, err := as.mustLoginReader().MustLogin()
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrMustLoginUnavailable, err)
+	}
+	return !mustLogin, nil
 }
 
 // UpdateUnassigned sets only the unassigned mode of the singleton policy.

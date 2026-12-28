@@ -1,8 +1,8 @@
 package api
 
 import (
+	"errors"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -84,14 +84,20 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 		response.Fail(c, 101, "share_token is required")
 		return
 	}
-	sr, ownerScope := service.AllService.AddressBookService.SharedPeerScope(req.ShareToken)
-	if sr == nil || sr.Id == 0 {
-		response.Fail(c, 101, "share not found")
+	sr, ownerScope, err := service.AllService.AddressBookService.ResolveSharedPeerForExchange(req.ShareToken)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrShareExpired):
+			response.Fail(c, 101, "share expired")
+		case errors.Is(err, service.ErrShareTargetUnavailable):
+			response.Fail(c, 101, "peer not found")
+		default:
+			response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peer")
+		}
 		return
 	}
-	expiry, valid := sr.Expiry()
-	if !valid || (expiry != nil && expiry.Before(time.Now())) {
-		response.Fail(c, 101, "share expired")
+	if sr == nil || sr.Id == 0 {
+		response.Fail(c, 101, "share not found")
 		return
 	}
 	deleted, err := (&service.PeerService{}).DeletedPeerIdsInScope(ownerScope, []string{sr.PeerId})

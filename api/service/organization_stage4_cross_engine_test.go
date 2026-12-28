@@ -13,6 +13,7 @@ import (
 
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 )
 
 func stage4PauseDeploymentCreate(t *testing.T, db *gorm.DB) (<-chan struct{}, func()) {
@@ -502,6 +503,59 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				}
 				if shares.Total != 1 || len(shares.ShareRecords) != 1 || shares.ShareRecords[0].UserId != userA.Id {
 					t.Fatalf("ShareRecordService.ListCheckedInScope org A = %+v", shares)
+				}
+			})
+
+			t.Run("web_share_target_policy", func(t *testing.T) {
+				reset(t)
+				t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+				env := stage4PortabilityEnv(t, db)
+				AllService.AccessService.MustLogin = &fakeMustLogin{value: false}
+				orgA := env.createOrg("Stage4 Share A", 0)
+				orgB := env.createOrg("Stage4 Share B", 0)
+				userA := env.createUser("stage4-share-a", model.RoleSelfService, orgA.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+				userB := env.createUser("stage4-share-b", model.RoleSelfService, orgB.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+				managed := stage4PortabilityPeer(t, db, "stage4-share-managed", stage4PortabilityGuid(60), func(p *model.Peer) {
+					p.UserId = userA.Id
+					p.AssignmentState = model.PeerAssignmentStateVerified
+				})
+				foreign := stage4PortabilityPeer(t, db, "stage4-share-foreign", stage4PortabilityGuid(61), func(p *model.Peer) {
+					p.UserId = userB.Id
+					p.AssignmentState = model.PeerAssignmentStateVerified
+				})
+				unassigned := stage4PortabilityPeer(t, db, "stage4-share-unassigned", stage4PortabilityGuid(62), nil)
+				if err := db.Create(&model.AccessPolicy{
+					Id: model.AccessPolicyID, Unassigned: model.AccessUnassignedAny,
+				}).Error; err != nil {
+					t.Fatal(err)
+				}
+				create := func(peerID string) (*model.ShareRecord, error) {
+					record := &model.ShareRecord{
+						UserId: userA.Id, PeerId: peerID, Password: "x",
+						CredentialFormat: model.ShareCredentialHash, Expire: 0,
+					}
+					return record, AllService.AddressBookService.ShareByWebClient(record)
+				}
+				managedShare, err := create(managed.Id)
+				if err != nil || AllService.AddressBookService.SharedPeer(managedShare.ShareToken) == nil {
+					t.Fatalf("managed share err=%v", err)
+				}
+				unassignedShare, err := create(unassigned.Id)
+				if err != nil || AllService.AddressBookService.SharedPeer(unassignedShare.ShareToken) == nil {
+					t.Fatalf("unassigned share err=%v", err)
+				}
+				if _, err := create(foreign.Id); !errors.Is(err, ErrShareTargetUnavailable) {
+					t.Fatalf("foreign share error = %v, want ErrShareTargetUnavailable", err)
+				}
+				if err := db.Model(&model.AccessPolicy{}).Where("id = ?", model.AccessPolicyID).
+					Update("unassigned", model.AccessUnassignedLoggedIn).Error; err != nil {
+					t.Fatal(err)
+				}
+				if _, err := create(unassigned.Id); !errors.Is(err, ErrShareTargetUnavailable) {
+					t.Fatalf("logged_in unassigned create = %v, want ErrShareTargetUnavailable", err)
+				}
+				if got := AllService.AddressBookService.SharedPeer(unassignedShare.ShareToken); got != nil {
+					t.Fatalf("logged_in old unassigned share = %+v, want nil", got)
 				}
 			})
 

@@ -2,6 +2,7 @@ package router
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -301,6 +302,136 @@ func TestStage4GlobalStaffWebShareCapability(t *testing.T) {
 	if err := json.Unmarshal(env.Data, &shared); err != nil ||
 		shared.Peer.Info.Id != "admin-peer" || shared.Peer.DevicePassword != "admin-secret" {
 		t.Fatalf("global staff shared-peer payload = %+v err=%v raw=%s", shared, err, raw)
+	}
+}
+
+type webClientMustLogin struct {
+	value bool
+	err   error
+}
+
+func (r *webClientMustLogin) MustLogin() (bool, error) { return r.value, r.err }
+
+func TestStage4WebClientShareTargetAdmissibility(t *testing.T) {
+	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
+	h := newOrgStage4WebClientHarness(t)
+	orgA := h.createOrg("Share Target A", 0)
+	orgB := h.createOrg("Share Target B", 0)
+	defaultA, _ := h.orgGroups(orgA.Id)
+	defaultB, _ := h.orgGroups(orgB.Id)
+	ownerA := h.createUserInGroup("share-target-owner-a", model.RoleSelfService, orgA.Id, model.OrgRoleMember, defaultA.Id)
+	ownerB := h.createUserInGroup("share-target-owner-b", model.RoleSelfService, orgB.Id, model.OrgRoleMember, defaultB.Id)
+	h.grantToken(ownerA, "api-share-target-owner-a")
+	reader := &webClientMustLogin{}
+	service.AllService.AccessService.MustLogin = reader
+	if err := h.db.Create(&model.AccessPolicy{Id: model.AccessPolicyID, Unassigned: model.AccessUnassignedAny}).Error; err != nil {
+		t.Fatal(err)
+	}
+	h.addScopedPeer("share-own", ownerA.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, false)
+	h.addScopedPeer("share-foreign", ownerB.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, false)
+	h.addScopedPeer("share-unassigned", 0, 0, model.PeerAssignmentStateNone, model.PeerMatchStateMatched, false)
+	for _, id := range []string{"share-own", "share-foreign", "share-unassigned"} {
+		if err := h.db.Create(&model.AddressBook{
+			Id: id, UserId: ownerA.Id, Username: "user-" + id, Hostname: "host-" + id, Platform: "Linux",
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	createShare := func(peerID, password string) (orgEnvelope, string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"id":%q,"password_type":"fixed","credential_format":"password","password":%q,"expire":0}`, peerID, password)
+		status, env, raw := h.request("api-share-target-owner-a", http.MethodPost,
+			"/api/admin/address_book/shareByWebClient", body, nil)
+		if status != http.StatusOK {
+			t.Fatalf("share create %s status=%d raw=%s", peerID, status, raw)
+		}
+		var data struct {
+			ShareToken string `json:"share_token"`
+		}
+		if env.Code == 0 {
+			if err := json.Unmarshal(env.Data, &data); err != nil {
+				t.Fatalf("decode share token: %v data=%s", err, env.Data)
+			}
+		}
+		return env, data.ShareToken
+	}
+	redeem := func(token string) (int, orgEnvelope, string) {
+		t.Helper()
+		return h.request("", http.MethodPost, "/api/shared-peer", fmt.Sprintf(`{"share_token":%q}`, token), nil)
+	}
+	var unassignedToken string
+	for _, tc := range []struct{ peer, password string }{
+		{"share-own", "own-secret"},
+		{"share-unassigned", "unassigned-secret"},
+	} {
+		env, token := createShare(tc.peer, tc.password)
+		if env.Code != 0 || token == "" {
+			t.Fatalf("%s create code=%d message=%q data=%s", tc.peer, env.Code, env.Message, env.Data)
+		}
+		if tc.peer == "share-unassigned" {
+			unassignedToken = token
+		}
+		status, exchange, raw := redeem(token)
+		if status != http.StatusOK || exchange.Code != 0 ||
+			!strings.Contains(raw, tc.password) || !strings.Contains(raw, tc.peer) {
+			t.Fatalf("%s exchange status=%d code=%d raw=%s", tc.peer, status, exchange.Code, raw)
+		}
+	}
+	if env, token := createShare("share-foreign", "foreign-secret"); env.Code == 0 || token != "" ||
+		strings.Contains(string(env.Data), "share-foreign") {
+		t.Fatalf("foreign creation accepted: code=%d token=%q data=%s", env.Code, token, env.Data)
+	}
+	var foreignRows int64
+	if err := h.db.Model(&model.ShareRecord{}).Where("user_id = ? AND peer_id = ?", ownerA.Id, "share-foreign").
+		Count(&foreignRows).Error; err != nil || foreignRows != 0 {
+		t.Fatalf("foreign share rows=%d err=%v, want 0", foreignRows, err)
+	}
+	oldForeign := &model.ShareRecord{
+		UserId: ownerA.Id, PeerId: "share-foreign", ShareToken: "share-foreign-old",
+		Password: "foreign-old-secret", Expire: 0,
+	}
+	if err := service.AllService.ShareRecordService.Create(oldForeign); err != nil {
+		t.Fatal(err)
+	}
+	status, env, raw := redeem(oldForeign.ShareToken)
+	if status != http.StatusOK || env.Code == 0 || string(env.Data) != "null" ||
+		strings.Contains(raw, "foreign-old-secret") || strings.Contains(raw, "share-foreign") {
+		t.Fatalf("foreign redemption status=%d code=%d data=%s raw=%s", status, env.Code, env.Data, raw)
+	}
+	if err := h.db.Model(&model.AccessPolicy{}).Where("id = ?", model.AccessPolicyID).
+		Update("unassigned", model.AccessUnassignedLoggedIn).Error; err != nil {
+		t.Fatal(err)
+	}
+	status, env, raw = redeem(unassignedToken)
+	if status != http.StatusOK || env.Code == 0 || string(env.Data) != "null" ||
+		strings.Contains(raw, "unassigned-secret") {
+		t.Fatalf("logged_in exchange status=%d code=%d data=%s raw=%s", status, env.Code, env.Data, raw)
+	}
+	if env, token := createShare("share-unassigned", "blocked-secret"); env.Code == 0 || token != "" {
+		t.Fatalf("logged_in unassigned creation accepted: code=%d data=%s", env.Code, env.Data)
+	}
+	if err := h.db.Model(&model.AccessPolicy{}).Where("id = ?", model.AccessPolicyID).
+		Update("unassigned", model.AccessUnassignedAny).Error; err != nil {
+		t.Fatal(err)
+	}
+	reader.value = true
+	status, env, raw = redeem(unassignedToken)
+	if status != http.StatusOK || env.Code == 0 || string(env.Data) != "null" ||
+		strings.Contains(raw, "unassigned-secret") {
+		t.Fatalf("MUST_LOGIN true exchange status=%d code=%d data=%s raw=%s", status, env.Code, env.Data, raw)
+	}
+	if env, token := createShare("share-unassigned", "blocked-secret"); env.Code == 0 || token != "" {
+		t.Fatalf("MUST_LOGIN true unassigned creation accepted: code=%d data=%s", env.Code, env.Data)
+	}
+	reader.value, reader.err = false, errors.New("hbbs down")
+	status, env, raw = redeem(unassignedToken)
+	if status != http.StatusInternalServerError || env.Code == 0 || string(env.Data) != "null" ||
+		strings.Contains(raw, "unassigned-secret") || strings.Contains(raw, "hbbs") {
+		t.Fatalf("MUST_LOGIN failure exchange status=%d code=%d data=%s raw=%s", status, env.Code, env.Data, raw)
+	}
+	if env, token := createShare("share-unassigned", "blocked-secret"); env.Code == 0 || token != "" ||
+		strings.Contains(string(env.Data), "hbbs") {
+		t.Fatalf("MUST_LOGIN failure creation code=%d token=%q data=%s", env.Code, token, env.Data)
 	}
 }
 

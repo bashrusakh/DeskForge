@@ -714,6 +714,12 @@ func TestShareRecordScopeAndDisabledOwnerOrganization(t *testing.T) {
 		Update("status", model.COMMON_STATUS_DISABLED).Error; err != nil {
 		t.Fatal(err)
 	}
+	peerGuid := fmt.Sprintf("%032x", 0x7a01)
+	f.createPeer("peer-1", func(p *model.Peer) {
+		p.Guid = &peerGuid
+		p.UserId = userA.Id
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
 	mkShare := func(user *model.User, token string) *model.ShareRecord {
 		record := &model.ShareRecord{
 			UserId: user.Id, PeerId: "peer-1", ShareToken: token, Password: "pw", Expire: 0,
