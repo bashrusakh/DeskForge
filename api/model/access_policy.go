@@ -183,6 +183,11 @@ type AccessRules struct {
 	// false for the legacy single-tenant behavior and for direct model tests
 	// that do not populate organization fields.
 	OrganizationIsolation bool
+	// DefaultOrganizationId is the lowest-id (default) organization id when
+	// OrganizationIsolation is enabled. The narrow global-staff own-device
+	// exception uses it to recognize legacy device groups attributed to the
+	// default organization; 0 means unknown and grants no organization group.
+	DefaultOrganizationId uint
 }
 
 // addLookup records one outer/inner pair in a nested lookup, allocating as
@@ -278,7 +283,8 @@ const (
 	AccessReasonEvaluationError         AccessReason = "evaluation_error"
 	// AccessReasonOrganizationDenied fails closed when organization isolation
 	// is enabled and the subject, target, owner, group or device group
-	// organizations are missing, zero, inconsistent or cross-organization.
+	// organizations are missing, zero, inconsistent or cross-organization,
+	// apart from the narrow global-staff own-device exception in EvaluateAccess.
 	AccessReasonOrganizationDenied AccessReason = "organization_denied"
 	// AccessReasonSessionInvalid denies an admission whose session claim
 	// cannot be trusted: a token that is missing, unknown, revoked, expired or
@@ -323,9 +329,9 @@ type AccessDecision struct {
 //     consistent; missing, zero or cross-organization values deny with
 //     organization_denied, except for a global-staff subject's direct
 //     own-device access to its own live verified org-zero peer when the device
-//     group is absent or resolved as org-zero. The owner user group does not
-//     provide access or gate that direct identity check. Unassigned devices
-//     keep the global policy above.
+//     group is absent, resolved as org-zero, or belongs to the default
+//     organization. The owner user group does not provide access or gate that
+//     direct identity check. Unassigned devices keep the global policy above.
 //  8. A verified owner allows its own user (own_device) and a member of a
 //     group with a directional allow rule into the owner's group
 //     (user_group_rule).
@@ -395,7 +401,7 @@ func evaluateAccess(subject AccessSubject, target AccessTarget, rules AccessRule
 		return evaluateUnassignedAccess(subject, rules.Unassigned)
 	}
 
-	if rules.OrganizationIsolation && globalStaffOwnsDevice(subject, target) {
+	if rules.OrganizationIsolation && globalStaffOwnsDevice(subject, target, rules) {
 		return allow(AccessReasonOwnDevice)
 	}
 	if rules.OrganizationIsolation {
@@ -468,9 +474,11 @@ func evaluateUnassignedAccess(subject AccessSubject, mode string) AccessDecision
 
 // globalStaffOwnsDevice is the narrow organization-isolation exception for a
 // persisted global staff member's direct ownership of a verified device.
-// It ignores the owner's user group, but only accepts an absent or confirmed
-// org-zero device group; no group-based permission reaches this path.
-func globalStaffOwnsDevice(subject AccessSubject, target AccessTarget) bool {
+// It ignores the owner's user group and accepts only an absent device group,
+// a confirmed org-zero device group, or a device group of the default
+// organization (legacy attribution); no group-based permission reaches this
+// path.
+func globalStaffOwnsDevice(subject AccessSubject, target AccessTarget, rules AccessRules) bool {
 	if subject.Anonymous || !subject.IsGlobalStaff || !target.AssignedUserGlobalStaff ||
 		subject.UserId == 0 || subject.UserId != target.AssignedUserId {
 		return false
@@ -478,6 +486,12 @@ func globalStaffOwnsDevice(subject AccessSubject, target AccessTarget) bool {
 	if subject.OrganizationId != 0 || target.OrganizationId != 0 || target.OwnerOrganizationId != 0 {
 		return false
 	}
-	return target.AssignedGroupId == 0 ||
-		(target.DeviceGroupOrganizationKnown && target.DeviceGroupOrganizationId == 0)
+	if target.AssignedGroupId == 0 {
+		return true
+	}
+	if !target.DeviceGroupOrganizationKnown {
+		return false
+	}
+	return target.DeviceGroupOrganizationId == 0 ||
+		(rules.DefaultOrganizationId != 0 && target.DeviceGroupOrganizationId == rules.DefaultOrganizationId)
 }

@@ -44,6 +44,23 @@ func EnsureDefaultOrganization(db *gorm.DB) (uint, error) {
 	return created.Id, nil
 }
 
+// defaultOrganizationID returns the id of the lowest-id (default) organization,
+// or 0 when no organization exists. It never creates an organization.
+func defaultOrganizationID(db *gorm.DB) (uint, error) {
+	if db == nil {
+		return 0, errors.New("default organization lookup: database is nil")
+	}
+	var org model.Organization
+	err := db.Select("id").Order("id asc").First(&org).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("default organization lookup: %w", err)
+	}
+	return org.Id, nil
+}
+
 // EnsureOrganizationGroups creates the default and share groups owned by orgID
 // if they are absent. It is idempotent and never falls back to organization 1.
 func EnsureOrganizationGroups(db *gorm.DB, orgID uint) error {

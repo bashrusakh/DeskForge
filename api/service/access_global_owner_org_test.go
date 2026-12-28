@@ -10,8 +10,7 @@ func TestGlobalOwnerOwnDeviceOrganizationBoundaries(t *testing.T) {
 	cases := []struct {
 		name                 string
 		ownerRole            model.Role
-		requesterOther       bool
-		anonymous            bool
+		requester            string
 		deviceGroup          string
 		groupGrant           bool
 		unverifiedAssignment bool
@@ -24,7 +23,7 @@ func TestGlobalOwnerOwnDeviceOrganizationBoundaries(t *testing.T) {
 	}{
 		{
 			name:      "own device ignores the global owner's default-org user group",
-			ownerRole: model.RoleAdmin, requesterOther: false,
+			ownerRole: model.RoleAdmin,
 			wantAllow: true, wantReason: model.AccessReasonOwnDevice,
 		},
 		{
@@ -33,8 +32,13 @@ func TestGlobalOwnerOwnDeviceOrganizationBoundaries(t *testing.T) {
 			wantAllow: true, wantReason: model.AccessReasonOwnDevice,
 		},
 		{
-			name:      "own device in nonzero-org device group remains denied",
-			ownerRole: model.RoleAdmin, deviceGroup: "org-a",
+			name:      "own device in default organization device group remains allowed",
+			ownerRole: model.RoleAuditor, deviceGroup: "default-org",
+			wantAllow: true, wantReason: model.AccessReasonOwnDevice,
+		},
+		{
+			name:      "own device in another organization device group remains denied",
+			ownerRole: model.RoleAdmin, deviceGroup: "other-org",
 			wantReason: model.AccessReasonOrganizationDenied,
 		},
 		{
@@ -43,9 +47,27 @@ func TestGlobalOwnerOwnDeviceOrganizationBoundaries(t *testing.T) {
 			wantReason: model.AccessReasonOrganizationDenied,
 		},
 		{
-			name:      "another global user cannot use the device-group grant",
-			ownerRole: model.RoleOperator, requesterOther: true,
+			name:      "another global user cannot use the org-zero device-group grant",
+			ownerRole: model.RoleOperator, requester: "other-global",
 			deviceGroup: "org-zero", groupGrant: true,
+			wantReason: model.AccessReasonOrganizationDenied,
+		},
+		{
+			name:      "another global user cannot use the default-org device-group grant",
+			ownerRole: model.RoleOperator, requester: "other-global",
+			deviceGroup: "default-org", groupGrant: true,
+			wantReason: model.AccessReasonOrganizationDenied,
+		},
+		{
+			name:      "default-organization member cannot use the device-group grant",
+			ownerRole: model.RoleAdmin, requester: "default-org-member",
+			deviceGroup: "default-org", groupGrant: true,
+			wantReason: model.AccessReasonOrganizationDenied,
+		},
+		{
+			name:      "another organization member cannot access the global owner's device",
+			ownerRole: model.RoleAuditor, requester: "other-org-member",
+			deviceGroup: "default-org", groupGrant: true,
 			wantReason: model.AccessReasonOrganizationDenied,
 		},
 		{
@@ -55,32 +77,33 @@ func TestGlobalOwnerOwnDeviceOrganizationBoundaries(t *testing.T) {
 		},
 		{
 			name:      "unverified owner remains denied",
-			ownerRole: model.RoleAdmin, unverifiedAssignment: true,
+			ownerRole: model.RoleAdmin, deviceGroup: "default-org", unverifiedAssignment: true,
 			wantReason: model.AccessReasonAssignedUserUnverified,
 		},
 		{
 			name:      "blocked owner remains denied",
-			ownerRole: model.RoleOperator, requesterOther: true, blockedOwner: true,
-			wantReason: model.AccessReasonAssignedUserBlocked,
+			ownerRole: model.RoleOperator, requester: "other-global", blockedOwner: true,
+			deviceGroup: "default-org",
+			wantReason:  model.AccessReasonAssignedUserBlocked,
 		},
 		{
 			name:      "gone registration remains denied",
-			ownerRole: model.RoleAdmin, registrationGone: true,
+			ownerRole: model.RoleAdmin, deviceGroup: "default-org", registrationGone: true,
 			wantReason: model.AccessReasonRegistrationGone,
 		},
 		{
 			name:      "disabled device remains denied",
-			ownerRole: model.RoleAdmin, disabledDevice: true,
+			ownerRole: model.RoleAdmin, deviceGroup: "default-org", disabledDevice: true,
 			wantReason: model.AccessReasonTargetDisabled,
 		},
 		{
 			name:      "unknown device status remains denied",
-			ownerRole: model.RoleAdmin, unknownStatus: true,
+			ownerRole: model.RoleAdmin, deviceGroup: "default-org", unknownStatus: true,
 			wantReason: model.AccessReasonTargetStatusUnknown,
 		},
 		{
 			name:      "anonymous caller remains denied",
-			ownerRole: model.RoleAdmin, anonymous: true,
+			ownerRole: model.RoleAdmin, requester: "anonymous", deviceGroup: "default-org",
 			wantReason: model.AccessReasonOrganizationDenied,
 		},
 	}
@@ -88,9 +111,11 @@ func TestGlobalOwnerOwnDeviceOrganizationBoundaries(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newOrgScopeFixture(t, true)
-			ownerOrgID := uint(0)
-			ownerOrgRole := ""
-			owner := f.createUser("global-owner", tc.ownerRole, ownerOrgID, ownerOrgRole, f.groupA.Id)
+			defaultOrgID, err := defaultOrganizationID(f.db)
+			if err != nil || defaultOrgID != f.orgA.Id {
+				t.Fatalf("default organization = %d err=%v, want lowest-id org %d", defaultOrgID, err, f.orgA.Id)
+			}
+			owner := f.createUser("global-owner", tc.ownerRole, 0, "", f.groupA.Id)
 			if tc.blockedOwner {
 				if err := f.db.Model(&model.User{}).Where("id = ?", owner.Id).
 					Update("status", model.COMMON_STATUS_DISABLED).Error; err != nil {
@@ -99,10 +124,14 @@ func TestGlobalOwnerOwnDeviceOrganizationBoundaries(t *testing.T) {
 			}
 
 			requester := owner
-			if tc.requesterOther {
+			switch tc.requester {
+			case "other-global":
 				requester = f.admin
-			}
-			if tc.anonymous {
+			case "default-org-member":
+				requester = f.createUser("default-org-member", model.RoleSelfService, f.orgA.Id, model.OrgRoleMember, f.groupA.Id)
+			case "other-org-member":
+				requester = f.createUser("other-org-member", model.RoleSelfService, f.orgB.Id, model.OrgRoleMember, f.groupB.Id)
+			case "anonymous":
 				requester = nil
 			}
 
@@ -110,8 +139,10 @@ func TestGlobalOwnerOwnDeviceOrganizationBoundaries(t *testing.T) {
 			switch tc.deviceGroup {
 			case "org-zero":
 				deviceGroupID = f.createDeviceGroup(0, "Server-level devices").Id
-			case "org-a":
+			case "default-org":
 				deviceGroupID = f.dgA.Id
+			case "other-org":
+				deviceGroupID = f.dgB.Id
 			case "missing":
 				deviceGroupID = 999999
 			}
@@ -158,5 +189,30 @@ func TestGlobalOwnerOwnDeviceOrganizationBoundaries(t *testing.T) {
 				t.Fatalf("decision = %+v, want allow=%v reason=%s", decision, tc.wantAllow, tc.wantReason)
 			}
 		})
+	}
+}
+
+func TestGlobalOwnerOwnDeviceFlagOffUnchanged(t *testing.T) {
+	f := newOrgScopeFixture(t, false)
+	owner := f.createUser("flag-off-global-owner", model.RoleAdmin, 0, "", f.groupA.Id)
+	other := f.createUser("flag-off-member", model.RoleSelfService, f.orgB.Id, model.OrgRoleMember, f.groupB.Id)
+	deviceGroup := f.createDeviceGroup(f.orgB.Id, "Other organization devices")
+	guid := projectionGuid(0xe3)
+	peer := f.createPeer("flag-off-global-owner-device", func(p *model.Peer) {
+		p.Guid = &guid
+		p.UserId = owner.Id
+		p.GroupId = deviceGroup.Id
+		p.AssignmentState = model.PeerAssignmentStateVerified
+	})
+	mustCreateSession(t, f.db, owner.Id, "owner-session", futureUnix())
+	mustCreateSession(t, f.db, other.Id, "other-session", futureUnix())
+
+	decision, err := AllService.AccessService.DecideAdmission(*peer.Guid, owner.Id, model.AccessRoutePunch, "owner-session", "")
+	if err != nil || !decision.Allow || decision.Reason != model.AccessReasonOwnDevice {
+		t.Fatalf("flag-off owner decision = %+v err=%v, want own_device", decision, err)
+	}
+	decision, err = AllService.AccessService.DecideAdmission(*peer.Guid, other.Id, model.AccessRoutePunch, "other-session", "")
+	if err != nil || decision.Allow || decision.Reason != model.AccessReasonNoGrant {
+		t.Fatalf("flag-off other user decision = %+v err=%v, want no_grant", decision, err)
 	}
 }

@@ -386,16 +386,21 @@ batches are likewise rejected whole.
   or device group organizations are missing, zero or inconsistent. A narrow
   direct-owner exception lets an authenticated global-staff subject use
   `own_device` only for that same persisted global-staff account's live,
-  verified peer derived as organization 0, with no device group or a resolved
-  organization-0 device group. The owner's user GroupId, including its default-
-  organization group, neither grants nor blocks this direct identity check;
-  an unresolved referenced group or a resolved nonzero-organization device group
-  still fails closed.
-  This exception never grants through a group ACL. Flag-on assignment rejects a
-  verified non-global owner with a disabled, missing or
-  invalid nonzero organization, and rejects a resulting verified owner and
-  nonzero device-group organization with differing, missing or invalid
-  organizations as not-found.
+  verified peer derived as organization 0, with no device group, a resolved
+  organization-0 device group, or a resolved device group of the lowest-id
+  (default) organization (the legacy pre-organization device group attribution).
+  The owner's user GroupId, including its default-organization group, neither
+  grants nor blocks this direct identity check; an unresolved referenced group
+  or a resolved device group of any other organization still fails closed.
+  This exception never grants through a group ACL and applies only while
+  organization isolation is enabled (flag-off behavior is unchanged). It does
+  not relax flag-on assignment validation: assigning a verified global-staff
+  owner to a nonzero-organization device group, including the default
+  organization's group, is still rejected so no new mixed rows are created.
+  Flag-on assignment rejects a verified non-global owner with a disabled,
+  missing or invalid nonzero organization, and rejects a resulting verified
+  owner and nonzero device-group organization with differing, missing or
+  invalid organizations as not-found.
   The singleton `AccessPolicy` remains global server-level configuration; access
   requires both endpoints in the same enabled organization (unassigned devices
   still follow the global policy).

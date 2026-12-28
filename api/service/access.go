@@ -65,6 +65,9 @@ func (as *AccessService) DecideForRegistration(guid string, operatorId uint, ano
 //     uninitialized, which the matrix treats as fail-closed.
 //   - User group rules are read only for a verified owner's exact directional pair;
 //     device group grants only when the device carries a device group.
+//   - The narrow global-staff own-device exception loads the lowest-id default
+//     organization id only for a verified global-staff owner whose device has a
+//     nonzero-organization device group; it never widens group ACL paths.
 //
 // A database error returns a deny decision with evaluation_error plus the
 // error, so a caller that ignores the decision still fails closed.
@@ -175,6 +178,7 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 			}
 		}
 	}
+	var defaultOrgID uint
 	if orgIsolation && peer.GroupId > 0 {
 		var deviceGroup model.DeviceGroup
 		err := scopeSubqueryDB(db).Select("id", "organization_id").First(&deviceGroup, peer.GroupId).Error
@@ -184,6 +188,12 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 		if err == nil {
 			target.DeviceGroupOrganizationId = deviceGroup.OrganizationId
 			target.DeviceGroupOrganizationKnown = true
+			if target.AssignedUserGlobalStaff && deviceGroup.OrganizationId != 0 {
+				defaultOrgID, err = defaultOrganizationID(db)
+				if err != nil {
+					return accessDecisionError(fmt.Errorf("access decision: load default organization: %w", err))
+				}
+			}
 			if !assigned {
 				target.OrganizationId = deviceGroup.OrganizationId
 			}
@@ -237,6 +247,7 @@ func DecideRegistrationAccess(db *gorm.DB, guid string, operatorId uint, anonymo
 	rules := model.NewAccessRules(policy, userRules, grants)
 	if orgIsolation {
 		rules.OrganizationIsolation = true
+		rules.DefaultOrganizationId = defaultOrgID
 	}
 	return model.EvaluateAccess(accessSubject, target, rules), nil
 }

@@ -116,3 +116,92 @@ func TestEvaluateAccessOrganizationIsolation(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateAccessGlobalStaffOwnDeviceDefaultOrganization(t *testing.T) {
+	baseTarget := AccessTarget{
+		Matched: true, AssignedUserId: 2, AssignedUserGroupId: 3,
+		AssignmentState: PeerAssignmentStateVerified, AssignedUserGlobalStaff: true,
+		AssignedGroupId: 8, DeviceGroupOrganizationKnown: true, DeviceGroupOrganizationId: 10,
+		OwnerGroupOrganizationId: 10,
+	}
+	baseSubject := AccessSubject{UserId: 2, IsGlobalStaff: true}
+	tests := []struct {
+		name    string
+		subject AccessSubject
+		mutate  func(*AccessTarget, *AccessRules)
+		allow   bool
+		reason  AccessReason
+	}{
+		{
+			name:    "global staff own device in default organization group",
+			subject: baseSubject,
+			mutate: func(_ *AccessTarget, r *AccessRules) {
+				r.DefaultOrganizationId = 10
+			},
+			allow: true, reason: AccessReasonOwnDevice,
+		},
+		{
+			name:    "global staff own device in another organization group denied",
+			subject: baseSubject,
+			mutate: func(_ *AccessTarget, r *AccessRules) {
+				r.DefaultOrganizationId = 20
+			},
+			allow: false, reason: AccessReasonOrganizationDenied,
+		},
+		{
+			name:    "unknown default organization does not admit group",
+			subject: baseSubject,
+			allow:   false, reason: AccessReasonOrganizationDenied,
+		},
+		{
+			name:    "global staff own device in org-zero group remains allowed",
+			subject: baseSubject,
+			mutate: func(t *AccessTarget, r *AccessRules) {
+				t.DeviceGroupOrganizationId = 0
+				r.DefaultOrganizationId = 10
+			},
+			allow: true, reason: AccessReasonOwnDevice,
+		},
+		{
+			name:    "unresolved device group is not default",
+			subject: baseSubject,
+			mutate: func(t *AccessTarget, r *AccessRules) {
+				t.DeviceGroupOrganizationKnown = false
+				r.DefaultOrganizationId = 10
+			},
+			allow: false, reason: AccessReasonOrganizationDenied,
+		},
+		{
+			name:    "another global staff user cannot use a group grant",
+			subject: AccessSubject{UserId: 9, IsGlobalStaff: true},
+			mutate: func(_ *AccessTarget, r *AccessRules) {
+				r.DefaultOrganizationId = 10
+				r.DeviceGroupUserGrants = map[uint]map[uint]bool{8: {9: true}}
+				r.DeviceGroupGroupGrants = map[uint]map[uint]bool{8: {4: true}}
+			},
+			allow: false, reason: AccessReasonOrganizationDenied,
+		},
+		{
+			name:    "unverified owner denied before exception",
+			subject: baseSubject,
+			mutate: func(t *AccessTarget, r *AccessRules) {
+				t.AssignmentState = PeerAssignmentStateUnverified
+				r.DefaultOrganizationId = 10
+			},
+			allow: false, reason: AccessReasonAssignedUserUnverified,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			target := baseTarget
+			rules := AccessRules{OrganizationIsolation: true}
+			if tc.mutate != nil {
+				tc.mutate(&target, &rules)
+			}
+			decision := EvaluateAccess(tc.subject, target, rules)
+			if decision.Allow != tc.allow || decision.Reason != tc.reason {
+				t.Fatalf("decision = %+v, want allow=%v reason=%s", decision, tc.allow, tc.reason)
+			}
+		})
+	}
+}

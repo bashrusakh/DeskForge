@@ -559,9 +559,12 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				ownerA := createUser("stage4-acl-owner-a", orgA.Id, ownerGroupA.Id)
 				subjectB := createUser("stage4-acl-subject-b", orgB.Id, subjectGroupB.Id)
 				ownerB := createUser("stage4-acl-owner-b", orgB.Id, ownerGroupB.Id)
+				globalOwner := env.createUser("stage4-acl-global-owner", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+				otherGlobal := env.createUser("stage4-acl-other-global", model.RoleOperator, 0, "", model.COMMON_STATUS_ENABLE)
 				dgA := &model.DeviceGroup{OrganizationId: orgA.Id, Name: "Stage4 ACL A devices"}
+				dgB := &model.DeviceGroup{OrganizationId: orgB.Id, Name: "Stage4 ACL B devices"}
 				dg0 := &model.DeviceGroup{OrganizationId: 0, Name: "Stage4 ACL zero devices"}
-				for _, group := range []*model.DeviceGroup{dgA, dg0} {
+				for _, group := range []*model.DeviceGroup{dgA, dgB, dg0} {
 					if err := db.Create(group).Error; err != nil {
 						t.Fatal(err)
 					}
@@ -602,6 +605,16 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 					p.GroupId = dg0.Id
 				})
 				unassigned := stage4PortabilityPeer(t, db, "stage4-acl-unassigned-peer", stage4PortabilityGuid(25), nil)
+				peerGlobalDefault := stage4PortabilityPeer(t, db, "stage4-acl-global-default-peer", stage4PortabilityGuid(26), func(p *model.Peer) {
+					p.UserId = globalOwner.Id
+					p.GroupId = dgA.Id
+					p.AssignmentState = model.PeerAssignmentStateVerified
+				})
+				peerGlobalOther := stage4PortabilityPeer(t, db, "stage4-acl-global-other-peer", stage4PortabilityGuid(27), func(p *model.Peer) {
+					p.UserId = globalOwner.Id
+					p.GroupId = dgB.Id
+					p.AssignmentState = model.PeerAssignmentStateVerified
+				})
 				decide := func(peer *model.Peer, operatorID uint, anonymous bool) model.AccessDecision {
 					t.Helper()
 					decision, err := DecideRegistrationAccess(
@@ -625,6 +638,18 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				}
 				if got := decide(peerDG0, subjectA.Id, false); got.Allow || got.Reason != model.AccessReasonOrganizationDenied {
 					t.Fatalf("manual grant on org-zero target = %+v, want organization_denied", got)
+				}
+				if got := decide(peerGlobalDefault, globalOwner.Id, false); !got.Allow || got.Reason != model.AccessReasonOwnDevice {
+					t.Fatalf("global staff own device in default org group = %+v, want own_device", got)
+				}
+				if got := decide(peerGlobalDefault, otherGlobal.Id, false); got.Allow || got.Reason != model.AccessReasonOrganizationDenied {
+					t.Fatalf("other global staff on default org group = %+v, want organization_denied", got)
+				}
+				if got := decide(peerGlobalDefault, subjectA.Id, false); got.Allow || got.Reason != model.AccessReasonOrganizationDenied {
+					t.Fatalf("org member on global default org device = %+v, want organization_denied", got)
+				}
+				if got := decide(peerGlobalOther, globalOwner.Id, false); got.Allow || got.Reason != model.AccessReasonOrganizationDenied {
+					t.Fatalf("global staff own device in other org group = %+v, want organization_denied", got)
 				}
 				if got := decide(unassigned, subjectA.Id, false); !got.Allow || got.Reason != model.AccessReasonUnassignedLoggedIn {
 					t.Fatalf("global unassigned logged_in policy = %+v, want allow unassigned_logged_in", got)
