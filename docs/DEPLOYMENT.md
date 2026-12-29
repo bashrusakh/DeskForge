@@ -466,7 +466,17 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   or linking and is not stored on the new account or its `UserThird` row (empty
   email is valid). A verified provider email is stored and used as before, and
   the LDAP directory email remains trusted when provisioning from the directory
-  profile. With a verified email and a matching LDAP directory user but no
+  profile. Historical accounts whose `users.email` was stored without
+  verification by older versions (legacy OAuth or self-service before the
+  verified-email and self-service hardening) remain valid targets for
+  verified-email OAuth account linking. Under the current flag-on behavior, no
+  new unverified email sources exist: self-service cannot change email,
+  unverified OAuth provisioning stores no provider email, and account email
+  writes are limited to administrator routes, trusted LDAP provisioning/sync
+  and flag-on verified OAuth provisioning as already documented. Before or when
+  enabling organizations, review and clean existing account emails as a flag-on
+  rollout check; no automatic migration or cleanup is performed.
+  With a verified email and a matching LDAP directory user but no
   local candidate, the directory profile is provisioned under the directory
   username when it is valid under the organization 2-32 rune rules and
   canonicalization changes case only (for example `Alice` to `alice`), with

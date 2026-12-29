@@ -680,7 +680,17 @@ never stored on the new account or its `UserThird` row; a verified provider
 email is still stored on the new account and its `UserThird` row and used for
 directory lookup and existing-account linking as before. An unverified or
 empty email skips both directory lookup and email/username linking even when a
-local or directory account has the same email. With a verified email and a
+local or directory account has the same email. Historical accounts whose
+`users.email` was stored without verification by older versions (legacy OAuth
+or self-service before the verified-email and self-service hardening) remain
+valid targets for verified-email OAuth account linking. Under the current
+flag-on behavior, no new unverified email sources exist: self-service cannot
+change email, unverified OAuth provisioning stores no provider email, and
+account email writes are limited to administrator routes, trusted LDAP
+provisioning/sync and flag-on verified OAuth provisioning as already documented.
+Before or when enabling organizations, review and clean existing account emails
+as a flag-on rollout check; no automatic migration or cleanup is performed.
+With a verified email and a
 matching LDAP directory user but no local candidate, the account is provisioned
 from the directory profile (directory email, nickname and enabled/disabled
 status, using the verified email only when the directory email is empty; the
