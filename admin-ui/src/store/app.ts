@@ -17,6 +17,7 @@ const ru = {
     ...ruBase.el,
     dialog: { ...ruBase.el.dialog, close: 'Закрыть это диалоговое окно' },
     messagebox: { ...ruBase.el.messagebox, close: 'Закрыть это диалоговое окно' },
+    table: { ...ruBase.el.table, sortLabel: 'Сортировать по {column}' },
   },
 }
 type LangEntry = { name: string; value: unknown; sideBarWidth: string }

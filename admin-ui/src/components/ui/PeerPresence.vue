@@ -14,5 +14,5 @@ withDefaults(defineProps<{ status?: string }>(), { status: 'unknown' })
 
 <style scoped>
 .peer-presence { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; color: var(--color-muted); }
-.peer-presence.is-online { color: var(--color-success); }
+.peer-presence.is-online { color: var(--semantic-success-ink); }
 </style>

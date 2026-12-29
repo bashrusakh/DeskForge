@@ -75,12 +75,20 @@ test('tag and collection tables use CellText cells with em dash fallbacks and ke
       /import CellText from '@\/components\/ui\/CellText\.vue'/,
       /\{ prop: 'name', label: T\('Name'\), type: 'text' \}/,
       /\{ label: T\('Color'\), type: 'text', slot: 'color' \}/,
+      /\{ prop: 'id', label: T\('Id'\), type: 'text' \}/,
       /<row-actions :actions="\[\s*\{ id: 'toEdit', label: T\('Edit'\), run: \(\) => toEdit\(row\) \}/,
       /<el-color-picker[^>]*v-model="formData\.color"/,
+      /<span class="visually-hidden">\{\{ T\('Color'\) \+ ': ' \+ \(currentColor \|\| '—'\) \}\}<\/span>/,
     ], path)
     assert.match(slotText(view, 'collection'),
       /<cell-text :text="row\.collection_id === 0 \? T\('MyAddressBook'\) : \([^\n]*\|\| '—'\)" \/>/, path)
-    assert.match(slotText(view, 'color'), /class="colors"[\s\S]*?class="colorbox"[\s\S]*?row\.color/, path)
+    const color = slotText(view, 'color')
+    assert.match(color, /class="colors"[\s\S]*?class="colorbox"/, path)
+    assert.match(color,
+      /<span class="visually-hidden">\{\{ T\('Color'\) \+ ': ' \+ \(row\.color \|\| '—'\) \}\}<\/span>/, path)
+    assert.match(color, /<div :style="\{backgroundColor: row\.color\}" class="dot" aria-hidden="true"><\/div>/, path)
+    assert.equal((view.match(/class="dot" aria-hidden="true"/g) || []).length, 2, path)
+    assert.match(view, /\.colorbox\s*\{[\s\S]*?width:\s*50px;[\s\S]*?height:\s*30px;[\s\S]*?\.dot\s*\{[\s\S]*?width:\s*10px;[\s\S]*?height:\s*10px;/, path)
   }
   const adminTag = src('views/tag/index.vue')
   matches(slotText(adminTag, 'owner'), [
@@ -145,7 +153,7 @@ test('profile sign-in table uses compact CellText status and RowActions with pro
 test('usage duration stays text and server control keeps RowActions plus compact capability tags', () => {
   const usage = src('views/rustdesk/usage.vue')
   matches(usage, [
-    /<data-table[\s\S]*?:columns="columns"/,
+    /<data-table[\s\S]*?:columns="tableColumns"/,
     /const columns = computed\(\(\) => usageColumns\(T\)\.map/,
     /const tableMinWidth = computed\(\(\) => columns\.value\.reduce/,
     /:empty-title="T\('TableNoRecords'\)"/,
@@ -155,7 +163,7 @@ test('usage duration stays text and server control keeps RowActions plus compact
   assert.doesNotMatch(usage, /size="small"|\stitle=/)
 
   const columns = usageColumns(key => key)
-  assert.deepEqual(columns[1], { prop: '1', label: 'CommandUsageTime', type: 'text' })
+  assert.deepEqual(columns[1], { prop: '1', slot: 'usageTime', label: 'CommandUsageTime', type: 'text' })
   assert.equal(resolveColumnType(columns[1]), 'text')
   const props = getColumnProps(columns[1])
   assert.equal(props.align, 'left')

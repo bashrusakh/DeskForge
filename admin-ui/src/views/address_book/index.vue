@@ -31,19 +31,19 @@
           :default-sort="{ prop: 'alias', order: 'ascending' }"
           :data="listRes.list"
           :loading="listRes.loading"
+          table-id="contacts.admin"
           selectable
           row-key="row_id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text', slot: 'id', minWidth: 170 },
+            { prop: 'alias', label: T('Alias'), type: 'text', slot: 'alias' },
             { label: T('Status'), type: 'status', slot: 'status' },
+            { prop: 'id', label: T('Id'), type: 'text', slot: 'id', minWidth: 170 },
             { label: T('Owner'), type: 'tag', slot: 'owner' },
             { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'username', label: T('Username'), type: 'text' },
             { prop: 'hostname', label: T('Hostname'), type: 'text' },
             { prop: 'tags', label: T('Tags'), type: 'tag' },
-            { prop: 'alias', label: T('Alias'), type: 'text' },
             { prop: 'peer.version', label: T('Version'), type: 'text' },
-            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
       >
@@ -51,6 +51,16 @@
           <div class="data-table__cell-inline">
             <PlatformIcons :name="platformIcon(row.platform)" style="width: 20px;height: 20px;display: inline-block" color="var(--basicBlack)"/>
             <copyable-text :text="row.id" />
+          </div>
+        </template>
+        <template #alias="{ row }">
+          <div class="data-table__cell-inline">
+            <cell-text :text="row.alias || '—'" />
+            <row-actions :actions="[
+              { id: 'connectByClient', label: T('RowConnect'), context: row.alias || row.id, icon: Connection, disabled: row.deleted, run: () => connectByClient(row.id) },
+              { id: 'toWebClientLink', label: T('RowWebClient'), disabled: row.deleted, run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
+              { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
+            ]" />
           </div>
         </template>
         <template #status="{ row }">
@@ -67,13 +77,6 @@
         </template>
         <template #collection="{ row }">
           <cell-text :text="row.collection_id === 0 ? T('MyAddressBook') : (row.collection?.name || '—')" />
-        </template>
-        <template #rowActions="{ row }">
-          <row-actions :actions="[
-            { id: 'connectByClient', label: T('RowConnect'), disabled: row.deleted, run: () => connectByClient(row.id) },
-            { id: 'toWebClientLink', label: T('RowWebClient'), disabled: row.deleted, run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
-            { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) }
-          ]" />
         </template>
       </data-table>
       <template #footer>
@@ -165,6 +168,7 @@
   import { ownerId } from './contactDirectoryScope.ts'
   import { toWebClientLink } from '@/utils/webclient'
   import { T } from '@/utils/i18n'
+  import { Connection } from '@element-plus/icons-vue'
   import { useRoute } from 'vue-router'
   import { connectByClient } from '@/utils/peer'
   import { useAppStore } from '@/store/app'
@@ -250,7 +254,7 @@
     },
     {
       key: 'collection_id',
-      label: T('Name'),
+      label: T('AddressBook'),
       component: 'el-select',
       props: {
         filterable: true,

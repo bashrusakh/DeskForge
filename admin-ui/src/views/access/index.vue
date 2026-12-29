@@ -63,6 +63,7 @@
         <el-button text @click="loadGroups">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="access.user-group-rules"
           :data="ruleListRes.list"
           :loading="ruleListRes.loading"
           :error="ruleListRes.error"
@@ -105,6 +106,7 @@
         <el-button text @click="loadDeviceGroups">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="access.device-group-grants"
           :data="grantListRes.list"
           :loading="grantListRes.loading"
           :error="grantListRes.error"
@@ -174,6 +176,7 @@
             <span class="field-hint">{{ T('RecordCount', { count: reportState.data.unverified?.total || 0 }) }}</span>
           </div>
           <data-table
+              table-id="access.unverified-report"
               :data="reportState.data.unverified?.list || []"
               row-key="row_id"
               :empty-title="T('AccessNoUnverified')"
@@ -594,9 +597,9 @@ const reportModeState = computed(() => reportMode(reportState.data))
 const unverifiedColumns = computed(() => [
   { prop: 'id', label: T('DeviceId'), minWidth: 150 },
   { prop: 'user_id', label: T('UserId'), width: 100 },
-  { label: T('Guid'), slot: 'guid', minWidth: 150 },
   { label: T('AccessUnverifiedBefore'), slot: 'before', wrap: true, minWidth: 220 },
   { label: T('AccessUnverifiedAfter'), slot: 'after', wrap: true, minWidth: 260 },
+  { label: T('Guid'), slot: 'guid', minWidth: 150 },
 ])
 let reportGeneration = 0
 
@@ -789,7 +792,7 @@ onMounted(() => {
 }
 
 .consequence--after {
-  color: var(--color-warning);
+  color: var(--semantic-warning-ink);
   font-weight: 600;
 }
 </style>

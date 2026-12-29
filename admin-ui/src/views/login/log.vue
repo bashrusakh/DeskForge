@@ -26,6 +26,7 @@
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="login.history.admin"
           v-show="!listRes.error"
           @sort-change="changeSort"
           :default-sort="{ prop: 'created_at', order: 'descending' }"
@@ -35,15 +36,15 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text' },
-            { label: T('Owner'), type: 'tag', slot: 'owner' },
             { prop: 'client', label: T('LoginClient'), type: 'text' },
             { label: T('Peer'), type: 'text', slot: 'peer' },
-            { prop: 'uuid', label: 'uuid', type: 'text' },
-            { prop: 'ip', label: 'IP', type: 'text' },
+            { label: T('Owner'), type: 'tag', slot: 'owner' },
             { prop: 'type', label: T('LoginMethod'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'platform', label: T('LoginPlatform'), type: 'text' },
-            { prop: 'created_at', label: T('CreatedAt'), type: 'date' }
+            { prop: 'ip', label: T('Ip'), type: 'text' },
+            { prop: 'uuid', label: T('Uuid'), type: 'text' },
+            { prop: 'id', label: T('Id'), type: 'text' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #owner="{ row }">

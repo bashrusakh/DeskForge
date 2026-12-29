@@ -8,7 +8,9 @@
     </page-header>
 
     <page-section :subtitle="listRes.error ? T('RecordCountUnknown') : T('RecordCount', { count: listRes.total })">
+      <p class="device-token-order-note">{{ T('DeviceTokenNewestFirst') }}</p>
       <data-table
+          table-id="device-tokens.admin"
           :data="listRes.list"
           :loading="listRes.loading"
           :error="listRes.error"
@@ -162,11 +164,11 @@ const getList = createLatestListLoader(listQuery, listRes, tokenList)
 
 const columns = computed(() => [
   { prop: 'name', label: T('Name'), minWidth: 160 },
+  { label: T('Status'), type: 'status', slot: 'state', width: 120 },
   { label: T('DeviceTokenScopes'), slot: 'scopes', wrap: true, minWidth: 180 },
   { label: T('DeviceTokenCreatedBy'), slot: 'createdBy', minWidth: 140 },
-  { label: T('DeviceTokenExpiresAt'), type: 'date', slot: 'expiresAt', minWidth: 170 },
-  { label: T('Status'), type: 'status', slot: 'state', width: 120 },
   { label: T('DeviceTokenLastUsed'), type: 'date', slot: 'lastUsed', minWidth: 170 },
+  { label: T('DeviceTokenExpiresAt'), type: 'date', slot: 'expiresAt', minWidth: 170 },
   { label: T('Actions'), type: 'actions', slot: 'actions', width: 150 },
 ])
 
@@ -255,6 +257,13 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: var(--space-3);
+}
+
+.device-token-order-note {
+  margin: 0 0 var(--space-2);
+  color: var(--color-muted);
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-secondary);
 }
 
 .field-hint {

@@ -29,6 +29,9 @@ test('peer views use shared table density, displayTime dates and no local date/o
   assert.match(admin, /import DisclosureTooltip from '@\/components\/ui\/DisclosureTooltip\.vue'/)
   const myView = my()
   assert.match(myView, /import CellText from '@\/components\/ui\/CellText\.vue'/)
+  for (const [name, text] of [['All Devices', admin], ['My Devices', myView]]) {
+    assert.ok(text.includes("label: T('Id')") && text.includes("label: T('Cpu')"), name)
+  }
 })
 
 test('All Devices date slots and snapshot use the shared display-time layer', () => {
@@ -59,12 +62,16 @@ test('import failures use the compact DataTable only when failures exist', () =>
   assert.doesNotMatch(dialog, /<el-table/)
   const columnsStart = admin.indexOf('const importFailureColumns')
   const columns = admin.slice(columnsStart, admin.indexOf('watch(', columnsStart))
-  for (const prop of ['index', 'id', 'result', 'reason']) {
+  assert.match(columns, /type: 'index', index: \(index: number\) => importResult\.failures\[index\]\?\.index \?\? index, label: T\('Index'\)/)
+  assert.doesNotMatch(columns, /prop: 'index'/)
+  for (const prop of ['id', 'result', 'reason']) {
     assert.match(columns, new RegExp(`prop: '${prop}'`), prop)
   }
-  assert.match(columns, /\{ prop: 'index', label: T\('Index'\), width: 80, preserveWidth: true \}/)
   assert.match(columns, /\{ prop: 'result', label: T\('Result'\), width: 110, preserveWidth: true \}/)
-  assert.equal(getColumnProps({ prop: 'index', width: 80, preserveWidth: true }).width, 80)
+  const ordinal = getColumnProps({ type: 'index', index: index => index, label: 'Index', width: 80 })
+  assert.equal(ordinal.type, 'index')
+  assert.equal(ordinal.width, 80)
+  assert.equal(ordinal.index(3), 3)
 })
 
 test('HBBS status uses one accessible disclosure and the registration stack stays single-popper', () => {
@@ -84,7 +91,7 @@ test('HBBS status uses one accessible disclosure and the registration stack stay
   assert.doesNotMatch(registration, /el-tooltip|disclosure-tooltip/)
 })
 
-test('owner and group tags use CellText, explicit state text and em dash empties', () => {
+test('owner and group tags use one combined CellText slot, explicit state text and em dash empties', () => {
   const admin = peer()
   const owner = slotText(admin, 'ownerGroup')
   assert.match(owner, /class="data-table__cell-stack"/)
@@ -96,12 +103,9 @@ test('owner and group tags use CellText, explicit state text and em dash empties
   assert.match(owner, /<span v-else class="data-table__cell-meta">—<\/span>/)
   assert.doesNotMatch(owner, /assignment_state !== 2/)
   assert.doesNotMatch(owner, />\s*-\s*</)
-
-  const group = slotText(admin, 'group')
-  assert.match(group, /class="data-table__cell-inline"/)
-  assert.match(group, /<el-tag v-if="row\.group_id">\s*<cell-text :text="peerGroupLabel\(row\.group_id, groupListRes\.list\) \|\| '—'"/)
-  assert.match(group, /<span v-else class="data-table__cell-meta">—<\/span>/)
-  assert.doesNotMatch(group, />\s*-\s*</)
+  assert.match(owner, /<el-tag v-if="row\.group_id">\s*<cell-text :text="peerGroupLabel\(row\.group_id, groupListRes\.list\) \|\| '—'"/)
+  assert.equal(admin.includes('#group="{ row }"'), false)
+  assert.doesNotMatch(admin, /group_id:\s*\{\s*prop:\s*'group_id'/)
 })
 
 test('peer CSV export and table columns keep displayTime formatting and compact geometry', () => {

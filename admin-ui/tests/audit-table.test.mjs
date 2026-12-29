@@ -16,7 +16,7 @@ test('connection history uses CellText date slots and compact CellText tags with
   for (const pattern of [
     /import DataTable from '@\/components\/ui\/DataTable\.vue'\nimport CellText from '@\/components\/ui\/CellText\.vue'/,
     /prop: 'created_at'[^\n]*type: 'date'[^\n]*minWidth: 330[^\n]*\n[^\n]*prop: 'close_time'[^\n]*type: 'date'[^\n]*minWidth: 190/,
-    /prop: 'id'[^\n]*\n[^\n]*prop: 'peer_id'[\s\S]*?prop: 'uuid'/,
+    /prop: 'peer_id'[^\n]*\n[^\n]*prop: 'from_peer'[\s\S]*?prop: 'uuid'[^\n]*\n[^\n]*prop: 'id'/,
     /historyRangeField\(T\)/,
     /key: 'peer_id'[\s\S]*?key: 'from_peer'/,
     /const sortFields = \["created_at","close_time"\]/,
@@ -33,7 +33,7 @@ test('file history keeps wrapped file info, CellText names and compact type disc
   const file = src('views/audit/fileList.vue')
   for (const pattern of [
     /import CellText from '@\/components\/ui\/CellText\.vue'\nimport DisclosureTooltip from '@\/components\/ui\/DisclosureTooltip\.vue'/,
-    /FileInfo[^\n]*wrap: true, minWidth: 300 \}[\s\S]*?prop: 'created_at'[^\n]*type: 'date'[^\n]*minWidth: 330/,
+    /prop: 'created_at'[^\n]*type: 'date'[^\n]*minWidth: 330[\s\S]*?FileInfo[^\n]*wrap: true, minWidth: 300 \}/,
     /const transferLabel = \(row: Record<string, unknown>\): string =>/,
     /<app-dialog[\s\S]*?<data-table[\s\S]*?row-key="0"/,
     /historyRangeField\(T\)[\s\S]*?key: 'peer_id'[\s\S]*?key: 'from_peer'/,

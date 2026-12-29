@@ -32,6 +32,10 @@ test('column types own left/right alignment and matching header alignment', () =
     assert.equal('type' in props, false)
     assert.ok(String(props.className).split(' ').includes(`data-table__cell--${type}`))
   }
+  const rightSortable = getColumnProps({ prop: 'total', type: 'number', sortable: 'custom' })
+  assert.equal(rightSortable.align, 'right')
+  assert.equal(rightSortable.headerAlign, 'right')
+  assert.equal(rightSortable.sortable, 'custom')
 })
 
 test('column sizing enforces content minimums and defaults without dropping wider calls', () => {
@@ -130,7 +134,7 @@ test('table styles enforce cell density, composite helpers, headers and scroll p
     return match[1]
   }
 
-  assert.match(table, /getColumnProps\(column, \{ fixedActions \}\)/)
+  assert.match(table, /getColumnProps\(column, \{ fixedActions: fixedActions\.value \}\)/)
   assert.match(table, /padding:\s*0 12px/)
   assert.match(table, /el-table-column--selection > \.cell/)
   assert.match(table, /padding:\s*0 8px/)
@@ -191,8 +195,25 @@ test('table styles enforce cell density, composite helpers, headers and scroll p
   assert.match(cssBlock(':deep(.data-table__table th.el-table__cell.is-sortable.is-left > .cell)'), /justify-content:\s*flex-start/)
   assert.match(cssBlock(':deep(.data-table__table th.el-table__cell.is-sortable.is-center > .cell)'), /justify-content:\s*center/)
   assert.match(cssBlock(':deep(.data-table__table th.el-table__cell.is-sortable.is-right > .cell)'), /justify-content:\s*flex-end/)
-  assert.match(table, /<template #header>\s*<span class="data-table__header-label">\{\{ column\.label \}\}<\/span>\s*<\/template>/)
-  assert.match(table, /@sort-change="\$emit\('sort-change', \$event\)"/)
+  assert.match(table, /<template #header>[\s\S]*?class="data-table__header-label"[\s\S]*?<el-popover[\s\S]*?class="data-table__resize"[\s\S]*?<\/button>[\s\S]*?<\/template>/)
+  assert.match(table, /:aria-description="T\('ResizeTableColumnHelp'\)"/)
+  assert.doesNotMatch(table, /aria-describedby/)
+  assert.match(table, /@click="noteResizeActivation\(\$event\)"/)
+  assert.match(table, /trigger="click"/)
+  assert.match(table, /@before-enter="setResizePopoverVisibility\(true, column\)"/)
+  assert.match(table, /@after-leave="setResizePopoverVisibility\(false, column\)"/)
+  assert.doesNotMatch(table, /:visible="openResizeColumnId/)
+  assert.match(table, /inset-inline-end:\s*0/)
+  assert.match(table, /width:\s*24px/)
+  assert.match(table, /data-table__resize\)[^{]*\{[^}]*min-height:\s*24px/)
+  const resizeTrack = cssBlock(':deep(.data-table__table th.el-table__cell > .cell:has(.data-table__resize))')
+  assert.match(resizeTrack, /min-height:\s*24px/)
+  assert.doesNotMatch(resizeTrack, /padding-inline-end:/)
+  assert.match(cssBlock(':deep(.data-table__header-label--resizable)'), /padding-inline-end:\s*24px/)
+  assert.match(cssBlock(':deep(.data-table__table th.el-table__cell.is-sortable > .cell .data-table__header-label--resizable)'), /padding-inline-end:\s*0/)
+  assert.match(cssBlock(':deep(.data-table__table th.el-table__cell.is-sortable > .cell:has(.data-table__resize) .caret-wrapper)'), /margin-inline-end:\s*24px/)
+  assert.match(cssBlock(':deep(.data-table__resize > span)'), /background:\s*var\(--color-muted\)/)
+  assert.match(table, /@sort-change="handleSortChange"/)
 
   const tagRule = cssBlock(':deep(.data-table__table .el-tag)')
   assert.match(tagRule, /height:\s*var\(--table-tag-height/)
@@ -281,4 +302,15 @@ test('views no longer pass manual column align values', () => {
     const text = readFileSync(file, 'utf8')
     assert.doesNotMatch(text, /\balign:\s*['"](?:left|center|right)['"]/, file)
   }
+})
+
+test('DataTable wires sort focus restoration, header scroll sync and aria-sort normalization', () => {
+  const table = src('components/ui/DataTable.vue')
+  assert.match(table, /@sort-change="handleSortChange"/)
+  assert.match(table, /pendingSortFocus = findSortableHeader\(document\.activeElement as HTMLElement \| null\)/)
+  assert.match(table, /restoreFocusWhenLost\(pending\.header, \[trigger\]\)/)
+  assert.match(table, /addEventListener\('scroll', handleBodyScroll, \{ passive: true \}\)/)
+  assert.match(table, /removeEventListener\('scroll', handleBodyScroll\)/)
+  assert.match(table, /normalizeAriaSort = \(\): void => \{[\s\S]*?sort !== null && sort !== 'ascending' && sort !== 'descending'\) header\.removeAttribute\('aria-sort'\)/)
+  assert.match(table, /new MutationObserver\(\(\) => \{[\s\S]*?bindBodyScroll\(\)[\s\S]*?normalizeAriaSort\(\)[\s\S]*?tableObserver\?\.disconnect\(\)[\s\S]*?unbindBodyScroll\(\)/)
 })

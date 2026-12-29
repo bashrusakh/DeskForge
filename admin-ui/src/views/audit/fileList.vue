@@ -22,6 +22,7 @@
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="audit.files"
           v-show="!listRes.error"
           @sort-change="changeSort"
           :default-sort="{ prop: 'created_at', order: 'descending' }"
@@ -32,17 +33,17 @@
           row-key="id"
           maxHeight="750"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text' },
             { label: T('Peer'), prop: 'peer_id', type: 'text' },
             { label: T('FromPeer'), prop: 'from_peer', type: 'text' },
             { label: T('FromName'), prop: 'from_name', type: 'text' },
-            { label: T('Ip'), prop: 'ip', type: 'text' },
             { label: T('Type'), type: 'tag', slot: 'type' },
+            { label: T('CreatedAt'), prop: 'created_at', type: 'date', minWidth: 330, slot: 'createdAt' },
             { label: T('Num'), prop: 'num', type: 'number' },
             { label: T('FileInfo'), type: 'text', slot: 'fileInfo', wrap: true, minWidth: 300 },
             { label: T('Path'), prop: 'path', type: 'text' },
-            { label: 'uuid', prop: 'uuid', type: 'text' },
-            { label: T('CreatedAt'), prop: 'created_at', type: 'date', minWidth: 330, slot: 'createdAt' }
+            { label: T('Ip'), prop: 'ip', type: 'text' },
+            { label: T('Uuid'), prop: 'uuid', type: 'text' },
+            { label: T('Id'), prop: 'id', type: 'text' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">
@@ -102,15 +103,19 @@
         :hide-footer="true"
     >
       <data-table
+          table-id="audit.file-details"
           :data="showFiles"
           maxHeight="800"
           row-key="0"
           :columns="[
             { type: 'index', label: T('IndexNum'), width: 120 },
-            { prop: '0', label: T('FileName'), type: 'text' },
-            { prop: '1', label: T('Size'), type: 'size', slot: 'size' }
+            { label: T('FileName'), type: 'text', slot: 'fileName' },
+            { label: T('Size'), type: 'size', slot: 'size' }
           ]"
       >
+        <template #fileName="{ row: _row }">
+          <cell-text :text="_row[0]" />
+        </template>
         <template #size="{ row: _row }">
           {{ sizeFormat(_row[1]) }}
         </template>

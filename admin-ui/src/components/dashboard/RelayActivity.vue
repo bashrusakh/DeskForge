@@ -54,19 +54,21 @@
         <span class="stat-label-sm">{{ T('DashboardTopConnections') }}</span>
         <span class="top-by-label">{{ T('DashboardByTraffic') }}</span>
       </div>
-      <table class="top-table">
-        <thead>
-          <tr><th>{{ T('DashboardEndpoint') }}</th><th>{{ T('DashboardDuration') }}</th><th>{{ T('DashboardTraffic') }}</th><th>{{ T('DashboardSpeed') }}</th></tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in usage" :key="row.ip">
-            <td class="top-ip">{{ row.ip }}</td>
-            <td>{{ fmtDuration(row.time) }}</td>
-            <td class="top-total">{{ fmtTotal(row.total) }}</td>
-            <td class="top-speed">{{ fmtSpeed(row.speed) }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="top-table-scroll" role="region" :aria-label="T('DashboardTopConnections')" tabindex="0">
+        <table class="top-table">
+          <thead>
+            <tr><th>{{ T('DashboardEndpoint') }}</th><th>{{ T('DashboardDuration') }}</th><th>{{ T('DashboardTraffic') }}</th><th>{{ T('DashboardSpeed') }}</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in usage" :key="row.ip">
+              <td class="top-ip">{{ row.ip }}</td>
+              <td>{{ fmtDuration(row.time) }}</td>
+              <td class="top-total">{{ fmtTotal(row.total) }}</td>
+              <td class="top-speed">{{ fmtSpeed(row.speed) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <span v-if="extraCount > 0" class="top-more">{{ T('DashboardMoreConnections', { count: extraCount }) }}</span>
     </div>
     <div v-else class="top-connections-empty">
@@ -314,8 +316,20 @@ export default defineComponent({
   font-size: 13px;
 }
 
+.top-table-scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.top-table-scroll:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
 .top-table {
   width: 100%;
+  min-width: max-content;
   border-collapse: collapse;
   margin-top: 4px;
 }
@@ -354,6 +368,7 @@ export default defineComponent({
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .top-total {

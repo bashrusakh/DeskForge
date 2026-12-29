@@ -56,11 +56,11 @@ test('layout preserves sorting, slots and caller order with fixed action columns
 
 test('core device columns exactly fill the 1280px table budget and compact copyable IDs', () => {
   const columns = [
-    { slot: 'status' }, { prop: 'id', slot: 'id' }, { prop: 'hostname' }, { prop: 'os' },
-    { prop: 'username' }, { prop: 'last_online_time', slot: 'lastOnlineTime' }, { slot: 'rowActions' },
+    { slot: 'status' }, { prop: 'id', slot: 'id' }, { prop: 'hostname' }, { prop: 'username' },
+    { prop: 'os' }, { prop: 'last_online_time', slot: 'lastOnlineTime' }, { slot: 'rowActions' },
   ].map(deviceColumnWidth).map(getColumnProps)
   const widths = [36, ...columns.map(column => column.width ?? column.minWidth)]
-  assert.deepEqual(widths, [36, 110, 140, 108, 70, 150, 156, 156])
+  assert.deepEqual(widths, [36, 110, 140, 108, 150, 70, 156, 156])
   const sum = widths.reduce((total, width) => total + width, 0)
   assert.equal(sum, 926)
 
@@ -114,7 +114,7 @@ test('narrow mobile tables opt out of fixed actions through the shared table pol
   const table = src('components/ui/DataTable.vue')
   assert.match(table, /useAppStore/)
   assert.match(table, /fixedActions\s*=\s*computed\(\(\)\s*=>\s*!appStore\.setting\.isMobile\)/)
-  assert.match(table, /getColumnProps\(column, \{ fixedActions \}\)/)
+  assert.match(table, /getColumnProps\(column, \{ fixedActions: fixedActions\.value \}\)/)
   for (const path of [
     'views/peer/index.vue', 'views/user/index.vue', 'views/address_book/index.vue',
     'views/my/address_book/index.vue', 'views/my/peer/index.vue',

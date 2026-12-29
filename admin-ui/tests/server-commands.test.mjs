@@ -43,12 +43,12 @@ test('parseUsage splits lines on CRLF, trims each line and splits columns on whi
 test('usageColumns keeps localized descriptors and aligns text and numeric columns through DataTable sizing', () => {
   const columns = usageColumns(key => translate('en', key))
   assert.deepEqual(columns, [
-    { prop: '0', label: 'IP', type: 'text' },
-    { prop: '1', label: 'Time', type: 'text' },
-    { prop: '2', label: 'Total', type: 'number' },
-    { prop: '3', label: 'Highest', type: 'number' },
-    { prop: '4', label: 'Average', type: 'number' },
-    { prop: '5', label: 'Speed', type: 'number' },
+    { prop: '0', slot: 'usageIp', label: 'IP', type: 'text' },
+    { prop: '1', slot: 'usageTime', label: 'Time', type: 'text' },
+    { prop: '2', slot: 'usageTotal', label: 'Total', type: 'number' },
+    { prop: '3', slot: 'usageHighest', label: 'Highest', type: 'number' },
+    { prop: '4', slot: 'usageAverage', label: 'Average', type: 'number' },
+    { prop: '5', slot: 'usageSpeed', label: 'Speed', type: 'number' },
   ])
 
   const props = columns.map(column => getColumnProps(column))

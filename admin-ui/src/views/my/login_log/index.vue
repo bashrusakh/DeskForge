@@ -21,6 +21,7 @@
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="login.history.personal"
           v-show="!listRes.error"
           @sort-change="changeSort"
           :default-sort="{ prop: 'created_at', order: 'descending' }"
@@ -32,11 +33,11 @@
           :columns="[
             { prop: 'client', label: T('LoginClient'), type: 'text' },
             { label: T('Peer'), type: 'text', slot: 'peer' },
-            { prop: 'uuid', label: 'uuid', type: 'text' },
-            { prop: 'ip', label: 'IP', type: 'text' },
             { prop: 'type', label: T('LoginMethod'), type: 'text' },
+            { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'platform', label: T('LoginPlatform'), type: 'text' },
-            { prop: 'created_at', label: T('CreatedAt'), type: 'date' }
+            { prop: 'ip', label: T('Ip'), type: 'text' },
+            { prop: 'uuid', label: T('Uuid'), type: 'text' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #peer="{ row }">

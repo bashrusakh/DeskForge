@@ -22,6 +22,7 @@
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="audit.connections"
           v-show="!listRes.error"
           @sort-change="changeSort"
           :default-sort="{ prop: 'created_at', order: 'descending' }"
@@ -31,15 +32,15 @@
           @selection-change="handleSelectionChange"
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text' },
             { prop: 'peer_id', label: T('Peer'), type: 'text' },
             { prop: 'from_peer', label: T('FromPeer'), type: 'text' },
             { prop: 'from_name', label: T('FromName'), type: 'text' },
-            { prop: 'ip', label: T('Ip'), type: 'text' },
             { label: T('Type'), type: 'tag', slot: 'type' },
-            { prop: 'uuid', label: 'uuid', type: 'text' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date', minWidth: 330, slot: 'createdAt' },
-            { prop: 'close_time', label: T('CloseTime'), type: 'date', minWidth: 190, slot: 'closeTime' }
+            { prop: 'close_time', label: T('CloseTime'), type: 'date', minWidth: 190, slot: 'closeTime' },
+            { prop: 'ip', label: T('Ip'), type: 'text' },
+            { prop: 'uuid', label: T('Uuid'), type: 'text' },
+            { prop: 'id', label: T('Id'), type: 'text' }
           ].map(column => sortableColumn(column, sortFields))"
       >
         <template #type="{ row }">

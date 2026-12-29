@@ -1,5 +1,5 @@
 <template>
-  <div class="data-table">
+  <div ref="rootRef" class="data-table">
     <span v-if="loading" class="visually-hidden" role="status">{{ T('TableLoading') }}</span>
     <div class="data-table__scroller" :inert="loading">
       <el-table
@@ -12,7 +12,7 @@
           :default-sort="defaultSort"
           :size="tableSize"
           @selection-change="$emit('selection-change', $event)"
-          @sort-change="$emit('sort-change', $event)"
+          @sort-change="handleSortChange"
           @row-click="$emit('row-click', $event)"
           @row-dblclick="$emit('row-dblclick', $event)"
       >
@@ -35,11 +35,65 @@
         <el-table-column
             v-for="column in columns"
             :key="column.key || column.prop || column.label"
-            v-bind="getColumnProps(column, { fixedActions })"
+            v-bind="getEffectiveColumnProps(column)"
             :formatter="getColumnFormatter(column)"
         >
           <template #header>
-            <span class="data-table__header-label">{{ column.label }}</span>
+            <span
+                class="data-table__header-label"
+                :class="{ 'data-table__header-label--resizable': isResizableColumn(column) }"
+            >{{ column.label }}</span>
+            <el-popover
+                v-if="isResizableColumn(column)"
+                :ref="resizePopoverRefFor(column)"
+                trigger="click"
+                placement="bottom"
+                :teleported="true"
+                :show-arrow="false"
+                role="group"
+                :aria-label="T('ResizeTableColumn', { column: column.label })"
+                popper-class="data-table__resize-popover"
+                @before-enter="setResizePopoverVisibility(true, column)"
+                @after-leave="setResizePopoverVisibility(false, column)"
+            >
+              <div
+                  class="data-table__resize-controls"
+                  :data-resize-controls="columnIdentity(column)"
+                  :data-resize-table="tableId"
+                  @keydown.esc.stop.prevent="closeResizeControl(column, true)"
+              >
+                <el-button
+                    :aria-label="T('NarrowTableColumn', { column: column.label })"
+                    @click="changeColumnWidth(column, -10)"
+                >−</el-button>
+                <el-button
+                    :aria-label="T('WidenTableColumn', { column: column.label })"
+                    @click="changeColumnWidth(column, 10)"
+                >+</el-button>
+                <el-button text @click="resetColumnWidthFor(column)">{{ T('ResetTableColumnWidth') }}</el-button>
+              </div>
+              <template #reference>
+                <button
+                    class="data-table__resize"
+                    type="button"
+                    :aria-label="T('ResizeTableColumn', { column: column.label })"
+                    :aria-description="T('ResizeTableColumnHelp')"
+                    :data-column-resize="columnIdentity(column)"
+                    :data-resize-table="tableId"
+                    aria-keyshortcuts="ArrowLeft ArrowRight Home"
+                    :aria-expanded="openResizeColumnId === columnIdentity(column)"
+                    @click="noteResizeActivation($event)"
+                    @keydown.esc.stop.prevent="closeResizeControl(column, true)"
+                    @pointerdown="startColumnResize($event, column)"
+                    @pointermove="moveColumnResize($event)"
+                    @pointerup="finishColumnResize($event)"
+                    @pointercancel="cancelColumnResize($event)"
+                    @keydown="resizeColumnWithKeyboard($event, column)"
+                >
+                  <span aria-hidden="true"></span>
+                </button>
+              </template>
+            </el-popover>
           </template>
           <template #default="scope">
             <template v-if="!isBuiltinColumn(column)">
@@ -85,18 +139,23 @@
         </template>
       </el-table>
     </div>
+    <span v-if="resizeStorageFailure" class="data-table__resize-status" role="status" aria-live="polite">
+      {{ T(resizeStorageFailure === 'load' ? 'TableColumnWidthLoadFailed' : 'TableColumnWidthNotSaved') }}
+    </span>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, provide, useSlots, type PropType } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, provide, ref, useSlots, watch, type PropType } from 'vue'
 import EmptyState from './EmptyState.vue'
 import CellText from './CellText.vue'
 import { T } from '@/utils/i18n'
+import { isFocusable, restoreFocusWhenLost } from '@/utils/focus.ts'
 import { useAppStore } from '@/store/app'
 import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { formatDateTime } from '@/utils/displayTime.ts'
 import { formatCellValue, getColumnProps, isBuiltinColumn, resolveColumnType, type TableColumn } from './dataTableColumns.ts'
+import { COLUMN_WIDTHS_STORAGE_KEY, clampColumnWidth, readColumnWidths, resetColumnWidth, resolveColumnWidthIdentity, uniqueColumnWidthIdentities, writeColumnWidth } from './columnWidths.ts'
 import { tableActionBusyKey } from './rowActions.ts'
 
 type TableRow = Record<string, unknown>
@@ -191,9 +250,13 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  tableId: {
+    type: String,
+    default: '',
+  },
 })
 
-defineEmits<{
+const emit = defineEmits<{
   'selection-change': [selection: TableRow[]]
   'sort-change': [sort: TableSort]
   'row-click': [row: TableRow]
@@ -209,6 +272,253 @@ const display = useDisplayTime()
 const slots = useSlots()
 const tableSize = computed(() => props.density === 'compact' ? 'small' : 'default')
 const fixedActions = computed(() => !appStore.setting.isMobile)
+const savedWidths = ref<Record<string, number>>({})
+const openResizeColumnId = ref('')
+const resizeStorageFailure = ref<'load' | 'save' | null>(null)
+const resizePopoverHides = new Map<string, () => void>()
+
+const columnIdentity = (column: TableColumn): string => resolveColumnWidthIdentity(column)
+
+const setResizePopoverRef = (column: TableColumn, instance: unknown): void => {
+  const id = columnIdentity(column)
+  if (!id) return
+  const hide = instance && typeof instance === 'object' ? Reflect.get(instance, 'hide') : undefined
+  if (typeof hide === 'function') {
+    resizePopoverHides.set(id, () => Reflect.apply(hide, instance, []))
+  } else {
+    resizePopoverHides.delete(id)
+  }
+}
+
+const resizePopoverRefFor = (column: TableColumn) =>
+  (instance: unknown): void => setResizePopoverRef(column, instance)
+
+const uniqueResizeIdentities = computed(() => uniqueColumnWidthIdentities(props.columns
+  .filter(column => !isBuiltinColumn(column) && resolveColumnType(column) !== 'actions')
+  .map(columnIdentity)))
+
+const isResizableColumn = (column: TableColumn): boolean =>
+  Boolean(props.tableId && uniqueResizeIdentities.value.has(columnIdentity(column)) && !isBuiltinColumn(column) && resolveColumnType(column) !== 'actions')
+
+const getEffectiveColumnProps = (column: TableColumn) => {
+  const result = getColumnProps(column, { fixedActions: fixedActions.value })
+  const id = columnIdentity(column)
+  const width = id ? savedWidths.value[id] : undefined
+  if (props.tableId && isResizableColumn(column) && width !== undefined) {
+    result.width = clampColumnWidth(width, Number(result.minWidth) || 64)
+  }
+  return result
+}
+
+const readStoredWidths = (): { widths: Record<string, number>; failed: boolean } => {
+  if (!props.tableId || typeof window === 'undefined') return { widths: {}, failed: false }
+  const result = readColumnWidths(() => window.localStorage.getItem(COLUMN_WIDTHS_STORAGE_KEY))
+  return { widths: result.widths[props.tableId] ?? {}, failed: result.failed }
+}
+
+const loadStoredWidths = (): void => {
+  const result = readStoredWidths()
+  savedWidths.value = result.widths
+  resizeStorageFailure.value = result.failed ? 'load' : null
+}
+
+const persistWidth = (column: TableColumn, width: number, tableId = props.tableId, id = columnIdentity(column)): void => {
+  const minWidth = Number(getColumnProps(column, { fixedActions: fixedActions.value }).minWidth) || 64
+  if (!tableId || !id || typeof window === 'undefined') return
+  const saved = writeColumnWidth(
+    () => window.localStorage.getItem(COLUMN_WIDTHS_STORAGE_KEY),
+    value => window.localStorage.setItem(COLUMN_WIDTHS_STORAGE_KEY, value),
+    tableId,
+    id,
+    width,
+    minWidth,
+  )
+  resizeStorageFailure.value = saved ? null : 'save'
+}
+
+const clearStoredWidth = (column: TableColumn): boolean => {
+  const id = columnIdentity(column)
+  if (!props.tableId || !id || typeof window === 'undefined') return false
+  return resetColumnWidth(
+    () => window.localStorage.getItem(COLUMN_WIDTHS_STORAGE_KEY),
+    value => value === null
+      ? window.localStorage.removeItem(COLUMN_WIDTHS_STORAGE_KEY)
+      : window.localStorage.setItem(COLUMN_WIDTHS_STORAGE_KEY, value),
+    props.tableId,
+    id,
+  )
+}
+
+let activeResize: { column: TableColumn; tableId: string; columnId: string; pointerId: number; startX: number; startWidth: number; previousWidth?: number; moved: boolean } | null = null
+let suppressResizeClick = false
+let keyboardResizeActivation = false
+
+const columnMinimum = (column: TableColumn): number => {
+  const base = getColumnProps(column, { fixedActions: fixedActions.value })
+  return Number(base.minWidth) || 64
+}
+
+const applyColumnWidth = (column: TableColumn, width: number, id = columnIdentity(column)): void => {
+  if (!id) return
+  savedWidths.value = { ...savedWidths.value, [id]: clampColumnWidth(width, columnMinimum(column)) }
+}
+
+const columnHeader = (column: TableColumn): HTMLElement | null => {
+  const id = columnIdentity(column)
+  const trigger = id
+    ? [...(rootRef.value?.querySelectorAll<HTMLButtonElement>('.data-table__resize') ?? [])]
+      .find(button => button.dataset.columnResize === id && button.dataset.resizeTable === props.tableId)
+    : undefined
+  return trigger?.closest('th') ?? null
+}
+
+const currentColumnWidth = (column: TableColumn): number => {
+  const id = columnIdentity(column)
+  const explicit = id ? savedWidths.value[id] : undefined
+  const measured = columnHeader(column)?.getBoundingClientRect().width
+  const configured = Number(getColumnProps(column, { fixedActions: fixedActions.value }).width)
+  return explicit ?? (measured && measured > 0 ? measured : configured || columnMinimum(column))
+}
+
+const changeColumnWidth = (column: TableColumn, amount: number, current = currentColumnWidth(column)): void => {
+  const id = columnIdentity(column)
+  if (!id || !isResizableColumn(column)) return
+  const width = clampColumnWidth(current + amount, columnMinimum(column))
+  applyColumnWidth(column, width)
+  persistWidth(column, width)
+}
+
+const resetColumnWidthFor = (column: TableColumn): void => {
+  const id = columnIdentity(column)
+  if (!id || !isResizableColumn(column)) return
+  const next = { ...savedWidths.value }
+  delete next[id]
+  savedWidths.value = next
+  resizeStorageFailure.value = clearStoredWidth(column) ? null : 'save'
+  closeResizeControl(column, true)
+}
+
+const noteResizeActivation = (event: MouseEvent): void => {
+  event.stopPropagation()
+  const suppress = suppressResizeClick && event.detail > 0
+  suppressResizeClick = false
+  if (suppress) {
+    keyboardResizeActivation = false
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    return
+  }
+  keyboardResizeActivation = event.detail === 0
+}
+
+const setResizePopoverVisibility = (visible: boolean, column: TableColumn): void => {
+  const id = columnIdentity(column)
+  if (!visible) {
+    if (openResizeColumnId.value === id) openResizeColumnId.value = ''
+    keyboardResizeActivation = false
+    return
+  }
+  if (!id || !isResizableColumn(column)) return
+  const previousId = openResizeColumnId.value
+  if (previousId && previousId !== id) resizePopoverHides.get(previousId)?.()
+  openResizeColumnId.value = id
+  if (keyboardResizeActivation) {
+    nextTick(() => {
+      const controls = [...document.querySelectorAll<HTMLElement>('[data-resize-controls]')]
+        .find(item => item.dataset.resizeControls === id && item.dataset.resizeTable === props.tableId)
+      controls?.querySelector<HTMLButtonElement>('button')?.focus()
+    })
+  }
+  keyboardResizeActivation = false
+}
+
+const closeResizeControl = (column: TableColumn, restoreFocus = false): void => {
+  const id = columnIdentity(column)
+  resizePopoverHides.get(id)?.()
+  if (openResizeColumnId.value === id && !resizePopoverHides.has(id)) openResizeColumnId.value = ''
+  if (!restoreFocus) return
+  nextTick(() => {
+    const trigger = [...(rootRef.value?.querySelectorAll<HTMLButtonElement>('.data-table__resize') ?? [])]
+      .find(button => button.dataset.columnResize === id)
+    trigger?.focus()
+  })
+}
+
+const finishColumnResize = (event: PointerEvent): void => {
+  const resize = activeResize
+  if (!resize || resize.pointerId !== event.pointerId) return
+  activeResize = null
+  suppressResizeClick = resize.moved
+  if (resize.moved) {
+    const width = savedWidths.value[resize.columnId]
+    if (width !== undefined) persistWidth(resize.column, width, resize.tableId, resize.columnId)
+  }
+}
+
+const cancelColumnResize = (event: PointerEvent): void => {
+  if (!activeResize || activeResize.pointerId !== event.pointerId) return
+  const { column, columnId, previousWidth } = activeResize
+  activeResize = null
+  suppressResizeClick = false
+  if (!columnId) return
+  const next = { ...savedWidths.value }
+  if (previousWidth === undefined) delete next[columnId]
+  else next[columnId] = previousWidth
+  savedWidths.value = next
+}
+
+const moveColumnResize = (event: PointerEvent): void => {
+  if (!activeResize || activeResize.pointerId !== event.pointerId) return
+  if (event.clientX !== activeResize.startX) activeResize.moved = true
+  if (!activeResize.moved) return
+  applyColumnWidth(activeResize.column, activeResize.startWidth + event.clientX - activeResize.startX, activeResize.columnId)
+}
+
+const startColumnResize = (event: PointerEvent, column: TableColumn): void => {
+  suppressResizeClick = false
+  if (event.button !== 0 || !isResizableColumn(column)) return
+  const header = (event.currentTarget as HTMLElement).closest('th')
+  if (!header) return
+  event.stopPropagation()
+  const id = columnIdentity(column)
+  const tableId = props.tableId
+  if (!tableId || !id) return
+  const current = id ? savedWidths.value[id] : undefined
+  const startWidth = current ?? header.getBoundingClientRect().width
+  activeResize = {
+    column,
+    tableId,
+    columnId: id,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startWidth,
+    previousWidth: current,
+    moved: false,
+  }
+  const resizeHandle = event.currentTarget as HTMLElement
+  resizeHandle.setPointerCapture(event.pointerId)
+}
+
+const resizeColumnWithKeyboard = (event: KeyboardEvent, column: TableColumn): void => {
+  if (!isResizableColumn(column)) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    keyboardResizeActivation = true
+    return
+  }
+  const id = columnIdentity(column)
+  if (!id) return
+  const current = savedWidths.value[id] ?? (event.currentTarget as HTMLElement).closest('th')?.getBoundingClientRect().width
+  const step = event.shiftKey ? 50 : 10
+  if (event.key === 'Home') {
+    event.preventDefault()
+    event.stopPropagation()
+    resetColumnWidthFor(column)
+  } else if (current !== undefined && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    event.preventDefault()
+    event.stopPropagation()
+    changeColumnWidth(column, event.key === 'ArrowRight' ? step : -step, current)
+  }
+}
 
 const dateFormatter = computed<ElTableFormatter>(() => {
   const locale = display.locale.value
@@ -253,15 +563,143 @@ const formatDefaultCell = (row: TableRow, column: TableColumn): string | number 
   if (formatter) return formatter(row, null, value, 0)
   return value
 }
+
+const rootRef = ref<HTMLElement | null>(null)
+let pendingSortFocus: { trigger: HTMLElement; header: HTMLElement } | null = null
+let bodyScrollWrap: HTMLElement | null = null
+let tableObserver: MutationObserver | null = null
+
+const findSortableHeader = (target: HTMLElement | null): { trigger: HTMLElement; header: HTMLElement } | null => {
+  const root = rootRef.value
+  if (!root || !target || target === document.body || !root.contains(target)) return null
+  const header = target.closest<HTMLElement>('th.is-sortable')
+  if (!header || !header.closest('.el-table__header-wrapper')) return null
+  const trigger = target.closest<HTMLElement>('.caret-wrapper') ?? header.querySelector<HTMLElement>('.caret-wrapper')
+  return trigger ? { trigger, header } : null
+}
+
+const normalizeAriaSort = (): void => {
+  const root = rootRef.value
+  if (!root) return
+  for (const header of root.querySelectorAll<HTMLElement>('.el-table__header-wrapper th.is-sortable')) {
+    const sort = header.getAttribute('aria-sort')
+    if (sort !== null && sort !== 'ascending' && sort !== 'descending') header.removeAttribute('aria-sort')
+  }
+}
+
+const restoreSortFocus = (): void => {
+  const pending = pendingSortFocus
+  pendingSortFocus = null
+  if (!pending) return
+  const root = rootRef.value
+  if (!root || !root.contains(pending.header) || !pending.header.isConnected) return
+  const trigger = pending.trigger.isConnected
+    ? pending.trigger
+    : pending.header.querySelector<HTMLElement>('.caret-wrapper')
+  if (!trigger || !trigger.isConnected || trigger.closest('th.is-sortable') !== pending.header) return
+  if (!isFocusable(trigger)) return
+  restoreFocusWhenLost(pending.header, [trigger])
+}
+
+const handleSortChange = (sort: TableSort): void => {
+  pendingSortFocus = findSortableHeader(document.activeElement as HTMLElement | null)
+  emit('sort-change', sort)
+  nextTick(() => {
+    normalizeAriaSort()
+    if (!props.loading) restoreSortFocus()
+  })
+}
+
+const handleBodyScroll = (event: Event): void => {
+  const root = rootRef.value
+  const wrap = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  if (!root || !wrap) return
+  const header = root.querySelector<HTMLElement>('.el-table__header-wrapper')
+  if (header) header.scrollLeft = wrap.scrollLeft
+}
+
+const unbindBodyScroll = (): void => {
+  bodyScrollWrap?.removeEventListener('scroll', handleBodyScroll)
+  bodyScrollWrap = null
+}
+
+// Element Plus can replace or remount its internal scroll wrappers; bind to the
+// current inner wrapper and remove the previous listener before rebinding.
+const bindBodyScroll = (): void => {
+  const wrap = rootRef.value?.querySelector<HTMLElement>('.el-table__body-wrapper .el-scrollbar__wrap') ?? null
+  if (wrap === bodyScrollWrap) return
+  unbindBodyScroll()
+  bodyScrollWrap = wrap
+  bodyScrollWrap?.addEventListener('scroll', handleBodyScroll, { passive: true })
+}
+
+const observeTable = (): void => {
+  const root = rootRef.value
+  if (!root || tableObserver || typeof MutationObserver === 'undefined') return
+  tableObserver = new MutationObserver(() => {
+    bindBodyScroll()
+    normalizeAriaSort()
+  })
+  tableObserver.observe(root, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['aria-sort'],
+  })
+}
+
+watch(() => props.loading, (loading) => {
+  if (loading || !pendingSortFocus) return
+  nextTick(() => {
+    normalizeAriaSort()
+    restoreSortFocus()
+  })
+})
+
+onMounted(() => {
+  loadStoredWidths()
+  bindBodyScroll()
+  normalizeAriaSort()
+  observeTable()
+  nextTick(() => {
+    bindBodyScroll()
+    normalizeAriaSort()
+  })
+})
+
+watch(() => props.tableId, () => {
+  for (const hide of resizePopoverHides.values()) hide()
+  const cancelledActiveResize = activeResize !== null
+  activeResize = null
+  suppressResizeClick = cancelledActiveResize
+  openResizeColumnId.value = ''
+  loadStoredWidths()
+})
+
+onUpdated(() => {
+  bindBodyScroll()
+  normalizeAriaSort()
+})
+
+onBeforeUnmount(() => {
+  activeResize = null
+  tableObserver?.disconnect()
+  tableObserver = null
+  unbindBodyScroll()
+  pendingSortFocus = null
+})
 </script>
 
 <style scoped lang="scss">
 .data-table {
   width: 100%;
+  min-width: 0;
 }
 
 .data-table__scroller {
   width: v-bind(scrollWidth);
+  min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
 }
 
@@ -314,6 +752,7 @@ const formatDefaultCell = (row: TableRow, column: TableColumn): string | number 
 }
 
 :deep(.data-table__table th.el-table__cell > .cell) {
+  position: relative;
   display: block;
   max-height: 32px;
   overflow: hidden;
@@ -322,6 +761,55 @@ const formatDefaultCell = (row: TableRow, column: TableColumn): string | number 
   white-space: normal;
   overflow-wrap: normal;
   word-break: normal;
+}
+
+:deep(.data-table__resize) {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+:deep(.data-table__header-label--resizable) {
+  padding-inline-end: 24px;
+}
+
+:deep(.data-table__table th.el-table__cell > .cell:has(.data-table__resize)) {
+  min-height: 24px;
+}
+
+.data-table__resize-status {
+  display: block;
+  padding: 4px 12px;
+  color: var(--color-danger);
+  font-size: var(--font-size-secondary);
+}
+
+:deep(.data-table__resize > span) {
+  position: absolute;
+  inset-block: 4px;
+  inset-inline-start: 11px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--color-muted);
+}
+
+:deep(.data-table__resize:hover > span),
+:deep(.data-table__resize:focus-visible > span),
+:deep(.data-table__resize[aria-expanded='true'] > span) {
+  background: var(--color-primary);
+}
+
+:deep(.data-table__resize:focus-visible) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
 }
 
 :deep(.data-table__table th.el-table__cell.is-sortable > .cell) {
@@ -343,6 +831,24 @@ const formatDefaultCell = (row: TableRow, column: TableColumn): string | number 
   white-space: normal;
   overflow-wrap: normal;
   word-break: normal;
+}
+
+:deep(.data-table__table th.el-table__cell.is-sortable > .cell .data-table__header-label--resizable) {
+  padding-inline-end: 0;
+}
+
+:deep(.data-table__table th.el-table__cell.is-sortable > .cell:has(.data-table__resize) .caret-wrapper) {
+  height: 24px;
+  margin-inline-end: 24px;
+}
+
+/* Keep Element Plus's two sort arrows centered inside the expanded hit target. */
+:deep(.data-table__table th.el-table__cell.is-sortable > .cell:has(.data-table__resize) .caret-wrapper .sort-caret.ascending) {
+  top: 0;
+}
+
+:deep(.data-table__table th.el-table__cell.is-sortable > .cell:has(.data-table__resize) .caret-wrapper .sort-caret.descending) {
+  bottom: 2px;
 }
 
 :deep(.data-table__table th.el-table__cell.is-sortable.is-left > .cell) {

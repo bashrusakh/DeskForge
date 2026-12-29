@@ -435,6 +435,15 @@ SHARE_RECORDS = [
      "expires_at": None, "created_at": "2026-01-10T09:00:00Z",
      "updated_at": "2026-01-10T09:00:00Z"},
 ]
+DOCTOR_REPORT = {
+    "generated_at": "2026-01-10T09:00:00Z",
+    "build": {"version": "1.6.0-test", "commit": "4754c3c", "beta": False, "uptime": "2h30m"},
+    "schema": {"expected": 310, "current": 310, "current_known": True},
+    "environment": [{"name": "SECRET_ENCRYPTION_KEY", "purpose": "Encrypts stored credentials at rest", "set": True},
+                    {"name": "STUN", "purpose": "Optional STUN endpoint for WebRTC", "set": False}],
+    "features": [], "deployment": [], "summary": {"errors": 0, "warnings": 0, "infos": 0},
+}
+def doctor_report_fixture(): return copy.deepcopy(DOCTOR_REPORT)
 USER_TOKENS = [
     {"id": 1, "user_id": 1, "device_uuid": "d2f1c0de-1111-2222-3333-444455556666",
      "device_id": "123456780", "token": "abcd****wxyz", "expired_at": 1900000000,
@@ -474,6 +483,7 @@ def table_api_fixtures():
         "user_token/list": {"list": USER_TOKENS, "total": len(USER_TOKENS),
                             "page": 1, "page_size": 10},
         "metrics": metrics_fixture(),
+        "config/doctor": doctor_report_fixture(),
     })
 
 

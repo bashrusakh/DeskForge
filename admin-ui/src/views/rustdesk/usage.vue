@@ -14,12 +14,20 @@
         <div class="usage-views">
           <div v-if="narrow === false" class="usage-table-view">
             <data-table
+                table-id="server.commands.relay-usage"
                 :data="form.list"
                 :loading="loading"
                 :empty-title="T('TableNoRecords')"
                 row-key="0"
-                :columns="columns"
-            />
+                :columns="tableColumns"
+            >
+              <template #usageIp="{ row }"><cell-text :text="row['0']" /></template>
+              <template #usageTime="{ row }"><cell-text :text="row['1']" /></template>
+              <template #usageTotal="{ row }"><cell-text :text="row['2']" /></template>
+              <template #usageHighest="{ row }"><cell-text :text="row['3']" /></template>
+              <template #usageAverage="{ row }"><cell-text :text="row['4']" /></template>
+              <template #usageSpeed="{ row }"><cell-text :text="row['5']" /></template>
+            </data-table>
           </div>
           <div v-else-if="narrow === true" class="usage-record-view" :aria-busy="loading">
             <p v-if="loading && !form.list.length" class="usage-record-status" role="status">{{ T('TableLoading') }}</p>
@@ -47,6 +55,7 @@
   import { rustdeskSendCmd as sendCmd } from '@/api/client'
   import { RELAY_TARGET } from '@/views/rustdesk/options'
   import DataTable from '@/components/ui/DataTable.vue'
+  import CellText from '@/components/ui/CellText.vue'
   import { getColumnProps } from '@/components/ui/dataTableColumns.ts'
   import EmptyState from '@/components/ui/EmptyState.vue'
   import { parseUsage, usageColumns } from './usage.ts'
@@ -70,6 +79,7 @@
     target: RELAY_TARGET,
   })
   const columns = computed(() => usageColumns(T).map(column => ({ ...column })))
+  const tableColumns = computed(() => columns.value.map(({ prop: _prop, ...column }) => column))
   const tableMinWidth = computed(() => columns.value.reduce((sum, column) => {
     const { width, minWidth } = getColumnProps(column)
     return sum + Number(width ?? minWidth)

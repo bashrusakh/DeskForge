@@ -22,6 +22,7 @@
         <el-button text @click="getList">{{ T('Refresh') }}</el-button>
       </div>
       <data-table
+          table-id="tags.admin"
           v-show="!listRes.error"
           @sort-change="changeSort"
           :default-sort="{ prop: 'name', order: 'ascending' }"
@@ -30,13 +31,13 @@
           selectable
           row-key="id"
           :columns="[
-            { prop: 'id', label: 'ID', type: 'text' },
-            { label: T('Owner'), type: 'tag', slot: 'owner' },
-            { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'name', label: T('Name'), type: 'text' },
             { label: T('Color'), type: 'text', slot: 'color' },
+            { label: T('Owner'), type: 'tag', slot: 'owner' },
+            { label: T('AddressBook'), type: 'text', slot: 'collection' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
             { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
+            { prop: 'id', label: T('Id'), type: 'text' },
             { label: T('Actions'), type: 'actions', slot: 'rowActions' }
           ].map(column => sortableColumn(column, sortFields))"
           @selection-change="selectedRows = $event"
@@ -55,7 +56,8 @@
         <template #color="{ row }">
           <div class="colors">
             <div style="background-color: var(--tag-bg-color)" class="colorbox">
-              <div :style="{backgroundColor: row.color}" class="dot"></div>
+              <span class="visually-hidden">{{ T('Color') + ': ' + (row.color || '—') }}</span>
+              <div :style="{backgroundColor: row.color}" class="dot" aria-hidden="true"></div>
             </div>
           </div>
         </template>
@@ -106,7 +108,8 @@
           <el-color-picker v-model="formData.color" show-alpha @active-change="activeChange"></el-color-picker>
           <div class="colors">
             <div style="background-color: var(--tag-bg-color)" class="colorbox">
-              <div :style="{backgroundColor: currentColor}" class="dot"></div>
+              <span class="visually-hidden">{{ T('Color') + ': ' + (currentColor || '—') }}</span>
+              <div :style="{backgroundColor: currentColor}" class="dot" aria-hidden="true"></div>
             </div>
           </div>
         </el-form-item>

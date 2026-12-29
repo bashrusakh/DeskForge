@@ -33,7 +33,7 @@
       <p class="profile-help">{{ T('ProfileProviderRecentLogin') }}</p>
       <p v-if="!oidcInitialized || oidcLoading" role="status" class="profile-help">{{ T('ProfileProvidersLoading') }}</p>
       <div v-else-if="oidcError" role="alert" class="profile-help">{{ T('ProfileProvidersError') }}</div>
-      <data-table v-else :data="oidcData" row-key="op"
+      <data-table v-else table-id="profile.identity-providers" :data="oidcData" row-key="op"
                   :empty-title="T('ProfileNoProviders')" :empty-description="T('ProfileNoProvidersHelp')"
                   :columns="[
                     { prop: 'op', label: T('IdP'), type: 'text' },

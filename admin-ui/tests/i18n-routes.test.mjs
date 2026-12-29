@@ -61,6 +61,12 @@ test('dynamic column settings label keys exist in all locales', () => {
   }
 })
 
+test('table column and filter labels do not drift to literal ID, CPU, IP or uuid text', () => {
+  for (const file of sourceFiles.filter(file => file.endsWith('.vue'))) {
+    assert.doesNotMatch(src(file), /\blabel:\s*['"](?:ID|CPU|IP|uuid)['"]/, file)
+  }
+})
+
 test('filter field labels and placeholders use translation keys', () => {
   const files = sourceFiles.filter(file => file.endsWith('.vue') && src(file).includes('const filterFields'))
   assert.ok(files.length >= 12)

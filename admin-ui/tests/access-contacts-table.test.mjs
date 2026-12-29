@@ -67,6 +67,7 @@ test('OAuth tags and pkce method use CellText and dates stay on the shared date 
   const view = src('views/oauth/index.vue')
   matches(view, [
     /import DataTable from '@\/components\/ui\/DataTable\.vue'\n\s*import CellText from '@\/components\/ui\/CellText\.vue'/,
+    /\{ prop: 'id', label: T\('Id'\), type: 'text' \}/,
     /\{ prop: 'pkce_method', label: T\('PkceMethod'\), type: 'text', slot: 'pkceMethod' \}/,
     /prop: 'created_at', label: T\('CreatedAt'\), type: 'date'/,
     /prop: 'updated_at', label: T\('UpdatedAt'\), type: 'date'/,
@@ -84,9 +85,10 @@ test('OAuth tags and pkce method use CellText and dates stay on the shared date 
   const pkce = slotText(view, 'pkce')
   matches(pkce, [
     /<el-tag :type="row\.pkce_enable \? 'success' : 'info'">/,
-    /<cell-text :text="row\.pkce_enable \? \(row\.pkce_method \|\| '—'\) : T\('NotAvailable'\)" \/>/,
+    /<cell-text :text="T\(row\.pkce_enable \? 'Available' : 'NotAvailable'\)" \/>/,
   ])
-  assert.match(slotText(view, 'pkceMethod'), /<cell-text :text="row\.pkce_method \|\| '—'" \/>/)
+  assert.doesNotMatch(pkce, /pkce_method/)
+  assert.match(slotText(view, 'pkceMethod'), /<cell-text :text="row\.pkce_enable \? \(row\.pkce_method \|\| '—'\) : '—'" \/>/)
 })
 
 test('custom-client keeps the click build-log popover and uses shared tags/dates/CellText', () => {
@@ -120,12 +122,15 @@ test('address book views use shared inline/CopyableText/CellText slots and keep 
     const view = src(path)
     matches(view, [
       /import CopyableText from '@\/components\/ui\/CopyableText\.vue'\n\s*import CellText from '@\/components\/ui\/CellText\.vue'/,
+      /\{ prop: 'id', label: T\('Id'\), type: 'text', slot: 'id', minWidth: 170 \}/,
       /\{ prop: 'tags', label: T\('Tags'\), type: 'tag' \}/,
       /<filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery">/,
       /<el-pagination/,
     ], path)
     assert.doesNotMatch(view, /device-id-cell|\.colors\b|toLocaleString|formatTime\b|new Date\(/, path)
     assert.doesNotMatch(view, /\stitle=|#tags=/, path)
+    assert.match(view, /key: 'collection_id',\s*label: T\('AddressBook'\),/, path)
+    assert.match(view, path.includes('/my/') ? /<el-form-item :label="T\('Name'\)" required prop="collection_id">/ : /<el-form-item :label="T\('Name'\)">/, path)
     const id = slotText(view, 'id')
     matches(id, [
       /class="data-table__cell-inline"/,
@@ -142,8 +147,25 @@ test('address book views use shared inline/CopyableText/CellText slots and keep 
     /<cell-text :text="allUsers\?\.find\(u => u\.id === row\.user_id\)\?\.username \|\| '—'" \/>/,
     /<span v-else class="data-table__cell-meta">—<\/span>/,
   ])
-  assert.match(admin, /<row-actions :actions="\[[\s\S]*?connectByClient[\s\S]*?toEdit/)
-  assert.match(src('views/my/address_book/index.vue'), /<row-actions :actions="\[[\s\S]*?toShowShare[\s\S]*?toEdit/)
+  for (const [path, view, expectedActions] of [
+    ['views/address_book/index.vue', admin, ['toWebClientLink', 'toEdit']],
+    ['views/my/address_book/index.vue', src('views/my/address_book/index.vue'), ['toShowShare', 'toWebClientLink', 'toEdit']],
+  ]) {
+    const alias = slotText(view, 'alias')
+    matches(alias, [
+      /<cell-text :text="row\.alias \|\| '—'" \/>/,
+      /id: 'connectByClient', label: T\('RowConnect'\), context: row\.alias \|\| row\.id, icon: Connection/,
+      /disabled: row\.deleted/,
+      /visible: Number\(appStore\.setting\.appConfig\.web_client\) === 1/,
+    ], path)
+    for (const action of expectedActions) assert.ok(alias.includes(`id: '${action}'`), `${path}: ${action}`)
+    assert.doesNotMatch(view, /label: T\('Actions'\), type: 'actions'/, path)
+    assert.doesNotMatch(view, /#rowActions/, path)
+    assert.match(view, /prop: 'alias', label: T\('Alias'\), type: 'text', slot: 'alias'/, path)
+    assert.match(view, /prop: 'id', label: T\('Id'\), type: 'text', slot: 'id', minWidth: 170/, path)
+    assert.match(view, /applyServerSort\(listQuery, event, sortFields, handlerQuery, 'alias'\)/, path)
+    assert.match(view, /key: 'collection_id',\s*label: T\('AddressBook'\),/, path)
+  }
 })
 
 test('P2 views avoid native titles/local date formatting and keep localized keys in parity', () => {
