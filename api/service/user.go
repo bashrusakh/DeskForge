@@ -499,11 +499,29 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 	return outcome.txErr
 }
 
-// Update
-// UpdateProfile обновляет поля профиля, которые пользователь правит сам
-// (nickname, email). Явный Select — чтобы очистка nickname сохранялась
-// (Updates(struct) пропускает zero-value).
+// ErrSelfServiceEmailChangeDisabled rejects self-service email changes while
+// organizations are enabled.
+var ErrSelfServiceEmailChangeDisabled = errors.New("email change requires administrator")
+
+// UpdateProfile writes only nickname when organizations are enabled (a different
+// email is rejected); explicit Select keeps nickname clearing working.
 func (us *UserService) UpdateProfile(id uint, nickname, email string) error {
+	if organizationsFeatureEnabled() {
+		requestedEmail := strings.TrimSpace(email)
+		current, err := us.InfoByIdChecked(id)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			return gorm.ErrRecordNotFound
+		}
+		if requestedEmail != strings.TrimSpace(current.Email) {
+			return ErrSelfServiceEmailChangeDisabled
+		}
+		return DB.Model(&model.User{}).Where("id = ?", id).
+			Select("nickname").
+			Updates(map[string]interface{}{"nickname": nickname}).Error
+	}
 	return DB.Model(&model.User{}).Where("id = ?", id).
 		Select("nickname", "email").
 		Updates(map[string]interface{}{"nickname": nickname, "email": email}).Error
@@ -1000,14 +1018,18 @@ func provisionOauthLdapDefaultOrgUser(oauthUser *model.OauthUser, op, oauthType,
 }
 
 // registerByOauthDefaultOrg provisions new OAuth accounts in the lowest-id
-// organization. Unverified email is never used for directory lookup or
-// existing-account linking; a verified directory match provisions its profile.
+// organization. Unverified email is never used for lookup or linking and is not
+// stored; a verified directory match provisions its profile.
 func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op, oauthType string) (error, *model.User) {
 	email := normalizeOauthEmail(oauthUser.Email)
-	oauthUser.Email = email
-	var directoryUser *LdapUser
+	verifiedEmail := ""
 	if email != "" && oauthUser.VerifiedEmail {
-		user, err := AllService.LdapService.GetUserInfoByEmailLdap(email)
+		verifiedEmail = email
+	}
+	oauthUser.Email = verifiedEmail
+	var directoryUser *LdapUser
+	if verifiedEmail != "" {
+		user, err := AllService.LdapService.GetUserInfoByEmailLdap(verifiedEmail)
 		switch {
 		case err == nil:
 			directoryUser = user
@@ -1015,12 +1037,12 @@ func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op,
 		default:
 			return boundOauthProvisioningError(err), nil
 		}
-		target, err := us.resolveOauthEmailTarget(DB, directoryUser, email)
+		target, err := us.resolveOauthEmailTarget(DB, directoryUser, verifiedEmail)
 		if err != nil {
 			return boundOauthProvisioningError(err), nil
 		}
 		if target != nil {
-			linked, err := us.linkOauthEmailTarget(oauthUser, op, oauthType, email, directoryUser, target)
+			linked, err := us.linkOauthEmailTarget(oauthUser, op, oauthType, verifiedEmail, directoryUser, target)
 			if err != nil {
 				return boundOauthProvisioningError(err), nil
 			}
@@ -1032,7 +1054,7 @@ func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op,
 		if !ok {
 			return ErrOauthEmailLinkRejected, nil
 		}
-		created, err := provisionOauthLdapDefaultOrgUser(oauthUser, op, oauthType, email, directoryUser, username)
+		created, err := provisionOauthLdapDefaultOrgUser(oauthUser, op, oauthType, verifiedEmail, directoryUser, username)
 		if err != nil {
 			return boundOauthProvisioningError(err), nil
 		}
@@ -1042,7 +1064,7 @@ func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op,
 	usernameUnique := us.GenerateUsernameByOauth(username)
 	created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
 		Username: usernameUnique,
-		Email:    oauthUser.Email,
+		Email:    verifiedEmail,
 		Nickname: oauthUser.Name,
 		Avatar:   oauthUser.Picture,
 		Status:   model.COMMON_STATUS_ENABLE,

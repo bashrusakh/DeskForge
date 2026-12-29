@@ -358,7 +358,7 @@ func (ct *User) ChangeCurPwd(c *gin.Context) {
 
 // UpdateCurrent — обновление профиля текущего пользователя.
 // Редактируемы только nickname и email; username — идентификатор, role/status/group
-// меняет лишь админ. Email проверяется на уникальность.
+// меняет лишь админ. Flag-on: только nickname, смена email отклоняется.
 // @Tags User
 // @Summary Update the current user profile
 // @Description Authenticated users may update only their nickname and email.
@@ -386,7 +386,12 @@ func (ct *User) UpdateCurrent(c *gin.Context) {
 		return
 	}
 	email := strings.TrimSpace(f.Email)
-	if email != "" && email != u.Email {
+	if service.OrganizationsFeatureEnabled() {
+		if email != strings.TrimSpace(u.Email) {
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+service.ErrSelfServiceEmailChangeDisabled.Error())
+			return
+		}
+	} else if email != "" && email != u.Email {
 		if ex := service.AllService.UserService.InfoByEmail(email); ex.Id != 0 && ex.Id != u.Id {
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+"email already in use")
 			return

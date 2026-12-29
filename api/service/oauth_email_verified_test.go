@@ -28,6 +28,14 @@ func requireOauthUserThird(t *testing.T, env *orgUsersServiceEnv, openID string,
 	}
 }
 
+func requireOauthUserThirdEmail(t *testing.T, env *orgUsersServiceEnv, openID, wantEmail string) {
+	t.Helper()
+	var third model.UserThird
+	if err := env.db.Where("op = ? AND open_id = ?", "github", openID).First(&third).Error; err != nil || third.Email != wantEmail {
+		t.Fatalf("OAuth UserThird open_id=%s email=%q err=%v, want %q", openID, third.Email, err, wantEmail)
+	}
+}
+
 func TestOAuthFlagOnUnverifiedEmailSkipsEmailLinkingAndLDAP(t *testing.T) {
 	t.Run("local email match creates separate OAuth account", func(t *testing.T) {
 		env, defaultOrg := newOrgUsersProvisioningEnv(t, true)
@@ -42,9 +50,10 @@ func TestOAuthFlagOnUnverifiedEmailSkipsEmailLinkingAndLDAP(t *testing.T) {
 		if err != nil || created == nil || created.Id == existing.Id {
 			t.Fatalf("unverified OAuth email err=%v user=%+v existing=%+v", err, created, existing)
 		}
-		requireDefaultOrgOauthUser(t, created, "oauth-unverified-local", "shared@example.com", "OAuth Unverified", "pic", defaultOrg.Id)
+		requireDefaultOrgOauthUser(t, created, "oauth-unverified-local", "", "OAuth Unverified", "pic", defaultOrg.Id)
 		requireOAuthLDAPUserUnchanged(t, env, existing)
 		requireOauthUserThird(t, env, "open-unverified-local", created.Id)
+		requireOauthUserThirdEmail(t, env, "open-unverified-local", "")
 	})
 
 	t.Run("unverified email skips failing LDAP email lookup", func(t *testing.T) {
@@ -57,8 +66,9 @@ func TestOAuthFlagOnUnverifiedEmailSkipsEmailLinkingAndLDAP(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unverified OAuth LDAP failure err=%v user=%+v", err, created)
 		}
-		requireDefaultOrgOauthUser(t, created, "oauth-unverified-ldap", "ldap-unverified@example.com", "OAuth Unverified LDAP", "", defaultOrg.Id)
+		requireDefaultOrgOauthUser(t, created, "oauth-unverified-ldap", "", "OAuth Unverified LDAP", "", defaultOrg.Id)
 		requireOauthUserThird(t, env, "open-unverified-ldap-fail", created.Id)
+		requireOauthUserThirdEmail(t, env, "open-unverified-ldap-fail", "")
 	})
 
 	t.Run("unverified email skips LDAP profile refresh and local match", func(t *testing.T) {
@@ -77,9 +87,10 @@ func TestOAuthFlagOnUnverifiedEmailSkipsEmailLinkingAndLDAP(t *testing.T) {
 		if err != nil || created == nil || created.Id == existing.Id {
 			t.Fatalf("unverified OAuth LDAP local match err=%v user=%+v existing=%+v", err, created, existing)
 		}
-		requireDefaultOrgOauthUser(t, created, "oauth-unverified-alice", "alice@example.com", "OAuth Alice", "pic", defaultOrg.Id)
+		requireDefaultOrgOauthUser(t, created, "oauth-unverified-alice", "", "OAuth Alice", "pic", defaultOrg.Id)
 		requireOAuthLDAPUserUnchanged(t, env, existing)
 		requireOauthUserThird(t, env, "open-unverified-ldap-local", created.Id)
+		requireOauthUserThirdEmail(t, env, "open-unverified-ldap-local", "")
 	})
 }
 
@@ -111,6 +122,7 @@ func TestOAuthFlagOnVerifiedEmailProvisionsLdapProfileAccount(t *testing.T) {
 			t.Fatalf("LDAP profile OAuth group = %d, want %d", created.GroupId, defaultGroup)
 		}
 		requireOauthUserThird(t, env, "open-ldap-new", created.Id)
+		requireOauthUserThirdEmail(t, env, "open-ldap-new", "alice@example.com")
 		afterUsers, afterThirds := oauthLDAPCounts(t, env)
 		if afterUsers != beforeUsers+1 || afterThirds != beforeThirds+1 || countOrgSeatsMust(t, env.db, defaultOrg.Id) != 1 {
 			t.Fatalf("LDAP profile OAuth counts users=%d thirds=%d seat=%d", afterUsers, afterThirds, countOrgSeatsMust(t, env.db, defaultOrg.Id))
@@ -285,5 +297,39 @@ func TestOAuthFlagOnVerifiedEmailProvisionsLdapProfileAccount(t *testing.T) {
 			countOrgSeatsMust(t, env.db, defaultOrg.Id) != beforeSeats {
 			t.Fatal("failed LDAP profile OAuth provisioning left a user, UserThird or seat")
 		}
+	})
+}
+
+func TestOAuthFlagOffLegacyUnverifiedEmailPreserved(t *testing.T) {
+	t.Run("new account stores normalized unverified email", func(t *testing.T) {
+		env, _ := newOrgUsersProvisioningEnv(t, false)
+		createOauthTestProvider(t, env)
+		err, created := AllService.UserService.RegisterByOauth(&model.OauthUser{
+			OpenId: "open-legacy-unverified", Username: "oauth-legacy-unverified",
+			Email: "LegacyUnverified@Example.com", Name: "Legacy Unverified",
+		}, "github")
+		if err != nil || created == nil || created.Id == 0 {
+			t.Fatalf("flag-off unverified OAuth provisioning err=%v user=%+v", err, created)
+		}
+		requireStoredUserEmailAndThird(t, env, created.Id, "open-legacy-unverified", "legacyunverified@example.com")
+	})
+
+	t.Run("existing account email linking skips verified gate", func(t *testing.T) {
+		env, _ := newOrgUsersProvisioningEnv(t, false)
+		createOauthTestProvider(t, env)
+		existing := env.createUser("legacy-email-target", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+		setOAuthLDAPUserProfile(t, env, existing, "legacy-target@example.com", "Legacy Target")
+		before := countAllOrgUsers(t, env.db)
+		err, linked := AllService.UserService.RegisterByOauth(&model.OauthUser{
+			OpenId: "open-legacy-link", Username: "oauth-legacy-link",
+			Email: "Legacy-Target@Example.com", Name: "Legacy Link",
+		}, "github")
+		if err != nil || linked == nil || linked.Id != existing.Id {
+			t.Fatalf("flag-off unverified OAuth link err=%v user=%+v want %d", err, linked, existing.Id)
+		}
+		if countAllOrgUsers(t, env.db) != before {
+			t.Fatal("flag-off unverified OAuth link created a duplicate user")
+		}
+		requireStoredUserEmailAndThird(t, env, existing.Id, "open-legacy-link", "legacy-target@example.com")
 	})
 }

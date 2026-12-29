@@ -460,7 +460,10 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   another organization. In the flag-on OAuth path, the provider email is used
   for LDAP lookup and existing-account linking only when verified; an unverified
   or empty email creates a new OAuth-identity account without directory lookup
-  or linking. With a verified email and a matching LDAP directory user but no
+  or linking and is not stored on the new account or its `UserThird` row (empty
+  email is valid). A verified provider email is stored and used as before, and
+  the LDAP directory email remains trusted when provisioning from the directory
+  profile. With a verified email and a matching LDAP directory user but no
   local candidate, the directory profile is provisioned under the canonical
   formatted/validated directory username with `UserThird` in the same
   transaction and normal expiry/seat/global quota rules. The canonical rule is
@@ -479,7 +482,18 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   accepted only for a single valid default-organization self-service
   candidate, and written after validation and any non-creating LDAP profile
   refresh (which runs in its own committed transaction and is not atomic with
-  the link; the link transaction rechecks a local-password conflict).
+  the link; the link transaction rechecks a local-password conflict). With the
+  flag on, `POST /api/admin/user/updateCurrent` cannot change the account email:
+  a submitted trimmed email that differs from the trimmed stored email
+  (including clearing it) is rejected with a bounded `email change requires
+  administrator` failure without changing the nickname or email; an email
+  matching the trimmed stored email with a nickname update succeeds. Account
+  email writes are limited to administrator account creation/update routes
+  (`POST /api/admin/user/create`, `POST /api/admin/user/update` and the
+  organization user create/update routes), trusted LDAP directory
+  provisioning/sync, and flag-on verified OAuth new-account provisioning
+  (verified provider email only; LDAP directory email when provisioning from
+  the directory profile).
   Expected bounded rejections (link rejection, seat/quota/license entitlement,
   disabled organization, username conflict and LDAP local-account conflict)
   render their safe public message; unexpected failures render
@@ -494,7 +508,9 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   usernames, so flag-off legacy simple/case behavior still finds and refreshes
   an existing raw-cased/local account instead of duplicating it. Flag-off
   registration, LDAP and OAuth keep legacy single-tenant behavior, including
-  directory role/status synchronization and unverified-email account linking.
+  directory role/status synchronization, unverified-email storage and
+  unverified-email account linking; `POST /api/admin/user/updateCurrent` keeps
+  self-service nickname and email editing.
   Exact provisioning, rejection and transaction rules are in the
   [organization portal contract](../api/README.md#organization-portal).
 - **Legacy global-admin user creation:** with the flag on,

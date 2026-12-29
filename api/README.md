@@ -652,13 +652,19 @@ default group (`DefaultGroupId()`); there is no
 fallback to literal group 1 or another organization's group. In the flag-on
 OAuth path the provider email is used for LDAP directory lookup and existing
 account linking only when the provider marks it verified (`VerifiedEmail`). An
-unverified or empty email skips both directory lookup and email/username
-linking and creates a new default-organization self-service OAuth-identity
-account with its `UserThird` row in one transaction, even when a local or
-directory account has the same email. With a verified email and a matching
-LDAP directory user but no local candidate, the account is provisioned from
-the directory profile (directory email, nickname and enabled/disabled status,
-using the verified email only when the directory email is empty) under the
+unverified or empty provider email is discarded from new-account provisioning:
+the new default-organization self-service OAuth-identity account and its
+`UserThird` row are created with an empty email in one transaction (the
+`users.email` column allows empty values), so an unverified provider email is
+never stored on the new account or its `UserThird` row; a verified provider
+email is still stored on the new account and its `UserThird` row and used for
+directory lookup and existing-account linking as before. An unverified or
+empty email skips both directory lookup and email/username linking even when a
+local or directory account has the same email. With a verified email and a
+matching LDAP directory user but no local candidate, the account is provisioned
+from the directory profile (directory email, nickname and enabled/disabled
+status, using the verified email only when the directory email is empty; the
+LDAP directory email remains trusted and is stored when present) under the
 canonical directory username formatted and validated with the organization
 2-32 rune rules, with its `UserThird` row in the same locked transaction and
 the normal expiry, seat and global quota checks. That canonical rule is shared
@@ -714,9 +720,25 @@ protected by its own owners. LDAP canonical-username lookup, creation and
 profile refresh apply in both flag modes: lookups match both canonical and raw
 directory usernames, so flag-off legacy simple/case behavior still finds and
 refreshes an existing raw-cased/local account instead of duplicating it. With
-the flag off, registration, LDAP and OAuth provisioning keep their legacy
-single-tenant behavior, including directory role/status synchronization and
-email-based account linking without the verified-email gate.
+the flag off, `POST /api/admin/user/updateCurrent` keeps self-service nickname
+and email editing with its uniqueness check, and registration, LDAP and OAuth
+provisioning keep their legacy single-tenant behavior, including directory
+role/status synchronization, unverified provider email storage, and email-based
+account linking without the verified-email gate.
+
+With the flag on, `POST /api/admin/user/updateCurrent` cannot change the
+current account's email: when the submitted trimmed email differs from the
+trimmed stored email (including clearing a stored address), the request returns
+a bounded failure carrying `email change requires administrator` without
+changing the email or nickname. Submitting an email matching the trimmed stored
+email (or an empty email when the stored email is empty) with a nickname update
+succeeds and writes only the nickname. Account email writes are limited to
+administrator account creation/update routes
+(`POST /api/admin/user/create`, `POST /api/admin/user/update` and the
+organization user create/update routes), trusted LDAP directory
+provisioning/sync, and flag-on verified OAuth new-account provisioning
+(verified provider email only; LDAP directory email when provisioning from the
+directory profile).
 
 No batch mutation endpoint or organization user detail endpoint is added. The
 existing `AllByIDsInScope` mixed-organization batch helper test remains the
