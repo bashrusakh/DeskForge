@@ -4,6 +4,8 @@ export interface DeviceColumn {
   width?: number
   minWidth?: number
   showOverflowTooltip?: boolean
+  fixed?: boolean | string
+  preserveWidth?: boolean
   [key: string]: unknown
 }
 
@@ -11,11 +13,12 @@ interface ColumnDimension {
   width?: number
   minWidth?: number
   showOverflowTooltip?: boolean
+  fixed?: boolean | string
+  preserveWidth?: boolean
 }
 
-// Device tables only override the shared column contract where their layout
-// differs: compact copyable IDs, a tighter hostname and a wider IP address.
-// Dates, status and action columns are owned by getColumnProps.
+// Device tables override shared layout: compact IDs, tighter hostname, wider
+// IP and compact in-flow 84px Actions. Dates/status stay with getColumnProps.
 const dimensions: Record<string, ColumnDimension> = {
   // Shared device-table standard (main).
   id: { width: 140 },
@@ -26,6 +29,7 @@ const dimensions: Record<string, ColumnDimension> = {
   match_state: { minWidth: 160 },
   last_hbbs_seen: { width: 180 },
   last_sysinfo_at: { width: 180 },
+  rowActions: { width: 84, fixed: false, preserveWidth: true },
 }
 
 export function deviceColumnWidth (column: DeviceColumn): DeviceColumn {

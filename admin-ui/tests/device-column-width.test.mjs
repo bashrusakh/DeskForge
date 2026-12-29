@@ -38,31 +38,47 @@ test('device columns use content bounds and single-line metadata widths', () => 
   assert.equal(status.width, 110)
   assert.equal(status.showOverflowTooltip, undefined)
   const actions = pipeline({ slot: 'rowActions' })
-  assert.equal(actions.width, 156)
-  assert.equal(actions.fixed, 'right')
-  assert.equal(pipeline({ type: 'actions', slot: 'rowActions' }).fixed, 'right')
+  assert.equal(actions.width, 84)
+  assert.equal(actions.fixed, false)
+  assert.equal(actions.align, 'right')
+  assert.equal(actions.headerAlign, 'right')
+  assert.equal(actions.minWidth, undefined)
+  const typedActions = pipeline({ type: 'actions', slot: 'rowActions' })
+  assert.equal(typedActions.width, 84)
+  assert.equal(typedActions.fixed, false)
+  const actionOverride = deviceColumnWidth({ type: 'actions', slot: 'rowActions', width: 120, fixed: 'right' })
+  assert.equal(actionOverride.width, 84)
+  assert.equal(actionOverride.fixed, false)
+  assert.equal(actionOverride.preserveWidth, true)
 })
 
-test('layout preserves sorting, slots and caller order with fixed action columns', () => {
-  const columns = [{ prop: 'alias', sortable: 'custom' }, { prop: 'id', slot: 'id' }, { slot: 'rowActions', fixed: 'right' }]
-  const device = columns.map(deviceColumnWidth)
-  assert.deepEqual(device.map(c => c.prop || c.slot), ['alias', 'id', 'rowActions'])
-  assert.equal(device[0].sortable, 'custom')
-  assert.equal(device[1].slot, 'id')
-  const actions = getColumnProps(device[2])
-  assert.equal(actions.width, 156)
-  assert.equal(actions.fixed, 'right')
-})
-
-test('core device columns exactly fill the 1280px table budget and compact copyable IDs', () => {
+test('layout preserves sorting, slots and caller order with compact leading action columns', () => {
   const columns = [
-    { slot: 'status' }, { prop: 'id', slot: 'id' }, { prop: 'hostname' }, { prop: 'username' },
-    { prop: 'os' }, { prop: 'last_online_time', slot: 'lastOnlineTime' }, { slot: 'rowActions' },
+    { slot: 'status' },
+    { slot: 'rowActions' },
+    { prop: 'alias', sortable: 'custom' },
+    { prop: 'id', slot: 'id' },
+  ]
+  const device = columns.map(deviceColumnWidth)
+  assert.deepEqual(device.map(c => c.prop || c.slot), ['status', 'rowActions', 'alias', 'id'])
+  assert.equal(device[2].sortable, 'custom')
+  assert.equal(device[3].slot, 'id')
+  assert.equal(device[1].preserveWidth, true)
+  const actions = getColumnProps(device[1])
+  assert.equal(actions.width, 84)
+  assert.equal(actions.fixed, false)
+  assert.equal(actions.align, 'right')
+})
+
+test('core device columns fit the 1280px table budget with compact leading actions and IDs', () => {
+  const columns = [
+    { slot: 'status' }, { slot: 'rowActions' }, { prop: 'id', slot: 'id' }, { prop: 'hostname' }, { prop: 'username' },
+    { prop: 'os' }, { prop: 'last_online_time', slot: 'lastOnlineTime' },
   ].map(deviceColumnWidth).map(getColumnProps)
   const widths = [36, ...columns.map(column => column.width ?? column.minWidth)]
-  assert.deepEqual(widths, [36, 110, 140, 108, 150, 70, 156, 156])
+  assert.deepEqual(widths, [36, 110, 84, 140, 108, 150, 70, 156])
   const sum = widths.reduce((total, width) => total + width, 0)
-  assert.equal(sum, 926)
+  assert.equal(sum, 854)
 
   // 1280 viewport - sidebar - main padding - card border - card padding.
   const style = src('styles/style.scss')
@@ -80,7 +96,7 @@ test('core device columns exactly fill the 1280px table budget and compact copya
   if (ruSidebar !== undefined) {
     assert.equal(ruSidebar, 264)
     assert.equal(budget(ruSidebar), 926)
-    assert.equal(sum, budget(ruSidebar))
+    assert.ok(sum <= budget(ruSidebar), 'compact actions fit a 264px sidebar')
   }
 
   // Owner/group is an additional default projection: at the narrowest
