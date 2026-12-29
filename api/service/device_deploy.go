@@ -848,22 +848,31 @@ func deployPolicyDecisionOrgOnce(ctx context.Context, db *gorm.DB, id, uuidHex, 
 			row.ExpiresAt != candidate.ExpiresAt || row.UuidHex != candidate.UuidHex || row.PkHex != candidate.PkHex {
 			return errDeployPolicyCandidateChanged
 		}
-		// Waiting on the token and deployment row locks can cross the row or
-		// token expiry. Re-evaluate time after both locks are held so an
-		// expired deployment is never consumed and no receipt is issued.
-		now = deviceDeployNow().Unix()
-		if row.ConsumedAt != 0 || row.ExpiresAt <= now ||
-			row.UuidHex != uuidHex || row.PkHex != pkHex {
-			return nil
-		}
-		if token != nil {
-			if err := validateDeployTokenState(token, row.OrganizationId, now, true); err != nil {
-				if errors.Is(err, ErrDeviceTokenInvalid) || errors.Is(err, ErrDeviceTokenRevoked) ||
-					errors.Is(err, ErrDeviceTokenExpired) {
-					return nil
-				}
-				return err
+		// Locks and post-lock reads can cross expiry; re-check row and token
+		// expiry with the consume timestamp immediately before the guarded write.
+		consumable := func(at int64) (bool, error) {
+			if row.ConsumedAt != 0 || row.ExpiresAt <= at ||
+				row.UuidHex != uuidHex || row.PkHex != pkHex {
+				return false, nil
 			}
+			if token != nil {
+				if err := validateDeployTokenState(token, row.OrganizationId, at, true); err != nil {
+					if errors.Is(err, ErrDeviceTokenInvalid) || errors.Is(err, ErrDeviceTokenRevoked) ||
+						errors.Is(err, ErrDeviceTokenExpired) {
+						return false, nil
+					}
+					return false, err
+				}
+			}
+			return true, nil
+		}
+		now = deviceDeployNow().Unix()
+		ok, err := consumable(now)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
 		}
 		var peers []model.Peer
 		if err := tx.Select("row_id", "id", "user_id", "group_id", "assignment_state").
@@ -886,6 +895,14 @@ func deployPolicyDecisionOrgOnce(ctx context.Context, db *gorm.DB, id, uuidHex, 
 				}
 				return err
 			}
+		}
+		now = deviceDeployNow().Unix()
+		ok, err = consumable(now)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
 		}
 		res := tx.Model(&model.DeviceDeployment{}).
 			Where(

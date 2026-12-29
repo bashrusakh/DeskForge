@@ -126,7 +126,7 @@ func respondMyTagMutationError(c *gin.Context, err error, ownerID, id uint, oper
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
-		respondMyTagLegacyDenial(c, err, ownerID, id, operationFailedPrefix)
+		respondMyTagLegacyDenial(c, ownerID, id)
 		return
 	}
 	if msg := tagMutationDenial(err); msg != "" {
@@ -161,10 +161,10 @@ func respondMyTagOperationError(c *gin.Context, err error, operationFailedPrefix
 	response.Fail(c, 101, err.Error())
 }
 
-func respondMyTagLegacyDenial(c *gin.Context, err error, ownerID, id uint, operationFailedPrefix bool) {
+func respondMyTagLegacyDenial(c *gin.Context, ownerID, id uint) {
 	ex, lookupErr := service.AllService.TagService.InfoByIdChecked(id)
 	if lookupErr != nil {
-		respondMyTagOperationError(c, err, operationFailedPrefix)
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
 		return
 	}
 	if ex == nil {

@@ -216,6 +216,42 @@ func TestTagServiceUpdateOwnershipAndAssociation(t *testing.T) {
 		}
 	})
 
+	t.Run("missing or foreign tag with invalid collection stays not found", func(t *testing.T) {
+		owned := seed("classification-owned")
+		foreign := &model.Tag{UserId: ownerB.Id, CollectionId: collectionB.Id, Name: "classification-foreign", Color: 1}
+		if err := f.db.Create(foreign).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, collectionID := range []uint{999999, collectionB.Id} {
+			if err := AllService.TagService.Update(&model.Tag{
+				IdModel: model.IdModel{Id: 999999}, UserId: ownerA.Id, Name: "missing", Color: 2,
+				CollectionId: collectionID,
+			}); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("Update missing tag collection=%d error = %v, want gorm.ErrRecordNotFound", collectionID, err)
+			}
+			if err := AllService.TagService.UpdateOwned(&model.Tag{
+				IdModel: model.IdModel{Id: 999999}, UserId: ownerA.Id, Name: "missing", Color: 2,
+				CollectionId: collectionID,
+			}, ownerA.Id); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("UpdateOwned missing tag collection=%d error = %v, want gorm.ErrRecordNotFound", collectionID, err)
+			}
+			if err := AllService.TagService.UpdateOwned(&model.Tag{
+				IdModel: model.IdModel{Id: foreign.Id}, UserId: ownerA.Id, Name: "hijacked", Color: 2,
+				CollectionId: collectionID,
+			}, ownerA.Id); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("UpdateOwned foreign tag collection=%d error = %v, want gorm.ErrRecordNotFound", collectionID, err)
+			}
+			if err := AllService.TagService.UpdateOwnedInCollection(&model.Tag{
+				IdModel: model.IdModel{Id: owned.Id}, UserId: ownerA.Id, Name: "hijacked", Color: 2,
+				CollectionId: collectionID,
+			}, ownerA.Id, collectionID); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("UpdateOwnedInCollection out-of-scope tag collection=%d error = %v, want gorm.ErrRecordNotFound", collectionID, err)
+			}
+		}
+		assertTagRow(t, f, owned.Id, "classification-owned", 1, ownerA.Id, collectionA.Id)
+		assertTagRow(t, f, foreign.Id, "classification-foreign", 1, ownerB.Id, collectionB.Id)
+	})
+
 	t.Run("admin delete removes existing row", func(t *testing.T) {
 		tag := seed("delete-update")
 		if err := AllService.TagService.Delete(tag); err != nil {

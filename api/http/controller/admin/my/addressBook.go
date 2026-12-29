@@ -36,7 +36,7 @@ func respondMyAddressBookMutationError(c *gin.Context, err error, ownerID, rowID
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	if errors.Is(err, gorm.ErrInvalidData) {
+	if errors.Is(err, gorm.ErrInvalidData) || errors.Is(err, service.ErrAddressBookCollectionOwnerInvalid) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}

@@ -493,7 +493,7 @@ func TestUserDeleteRecordsClearedAssignments(t *testing.T) {
 	}
 }
 
-func TestPeerDeleteDeviceRollsBackWhenAuditFails(t *testing.T) {
+func TestPeerDeleteDeviceAuditFailureReconcilesProjection(t *testing.T) {
 	db := newServerAuditTestDB(t)
 	guid := projectionGuid(0xd4)
 	peer := &model.Peer{
@@ -507,26 +507,26 @@ func TestPeerDeleteDeviceRollsBackWhenAuditFails(t *testing.T) {
 	failServerAuditSuccessInserts(t, db)
 
 	outcome, err := AllService.PeerService.DeleteDevice(peer.RowId, &model.User{IdModel: model.IdModel{Id: 7}, Username: "admin"})
-	if err == nil {
-		t.Fatal("delete device succeeded although its audit entry failed")
+	if err == nil || !errors.Is(err, errServerAuditWrite) {
+		t.Fatalf("delete device error = %v, want audit write failure", err)
 	}
-	if outcome.Result != PeerDeleteResultUnknown {
-		t.Fatalf("outcome = %+v, want unknown", outcome)
+	if outcome.Result != PeerDeleteResultUnknown || outcome.Reason != ServerAuditReasonAuditFailed {
+		t.Fatalf("outcome = %+v, want unknown/audit_failed", outcome)
 	}
 	mutationRan()
 	saved := loadPeer(t, db, peer.RowId)
-	if saved.MatchState != model.PeerMatchStateMatched || saved.UserId != 5 ||
-		saved.AssignmentState != model.PeerAssignmentStateVerified {
-		t.Fatalf("projection update was not rolled back: %+v", saved)
+	if saved.MatchState != model.PeerMatchStateRegistrationGone || saved.UserId != 0 ||
+		saved.GroupId != 0 || saved.AssignmentState != model.PeerAssignmentStateNone {
+		t.Fatalf("confirmed delete projection was not reconciled: %+v", saved)
 	}
 	rows := loadServerAuditRows(t, db)
 	if len(rows) != 1 || rows[0].Result != model.ServerAuditResultFailure ||
 		!strings.Contains(rows[0].Context, "reason="+ServerAuditReasonAuditFailed) {
-		t.Fatalf("post-rollback entries = %+v, want one verified audit_failed failure", rows)
+		t.Fatalf("post-reconcile entries = %+v, want one audit_failed failure", rows)
 	}
 }
 
-func TestPeerBatchDeleteDevicesRollsBackWhenAuditFails(t *testing.T) {
+func TestPeerBatchDeleteDevicesAuditFailureReconcilesProjection(t *testing.T) {
 	db := newServerAuditTestDB(t)
 	operator := &model.User{IdModel: model.IdModel{Id: 7}, Username: "admin"}
 	first := &model.Peer{
@@ -548,24 +548,24 @@ func TestPeerBatchDeleteDevicesRollsBackWhenAuditFails(t *testing.T) {
 		t.Fatalf("outcomes = %+v, want one per unique row", outcomes)
 	}
 	for _, outcome := range outcomes {
-		if outcome.Result != PeerDeleteResultUnknown {
-			t.Fatalf("outcome = %+v, want unknown", outcome)
+		if outcome.Result != PeerDeleteResultUnknown || outcome.Reason != ServerAuditReasonAuditFailed {
+			t.Fatalf("outcome = %+v, want unknown/audit_failed", outcome)
 		}
 	}
 	mutationRan()
 	for _, peer := range []*model.Peer{first, second} {
-		if saved := loadPeer(t, db, peer.RowId); saved.MatchState != model.PeerMatchStateMatched {
-			t.Fatalf("row %d was not rolled back: %+v", peer.RowId, saved)
+		if saved := loadPeer(t, db, peer.RowId); saved.MatchState != model.PeerMatchStateRegistrationGone {
+			t.Fatalf("confirmed delete row %d was not reconciled: %+v", peer.RowId, saved)
 		}
 	}
 	rows := loadServerAuditRows(t, db)
 	if len(rows) != 2 {
-		t.Fatalf("post-rollback entries = %d, want one per unique requested row: %+v", len(rows), rows)
+		t.Fatalf("post-reconcile entries = %d, want one per unique requested row: %+v", len(rows), rows)
 	}
 	for _, row := range rows {
 		if row.Result != model.ServerAuditResultFailure ||
 			!strings.Contains(row.Context, "reason="+ServerAuditReasonAuditFailed) {
-			t.Fatalf("post-rollback entry = %+v, want a verified audit_failed failure", row)
+			t.Fatalf("post-reconcile entry = %+v, want an audit_failed failure", row)
 		}
 	}
 }

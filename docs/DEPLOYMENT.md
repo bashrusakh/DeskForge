@@ -326,16 +326,19 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   The authoritative scope, attribution, availability, collection/ACL, login-log,
   client-audit and share-capability contract is
   [data-plane isolation and attribution](../api/README.md#data-plane-isolation-and-attribution).
-  Collection ownership immutability/owner-scoped child deletes, the
-  personal-tag collection-ownership rule and caller-owned collection preloads
-  for personal tag and address-book lists apply regardless of the flag (valid
-  flag-off single-tenant flows are unchanged); see
-  [native address books](../api/README.md#native-address-books).
+  Address-book update collection-owner validation, collection ownership
+  immutability/owner-scoped child deletes, the personal-tag collection-ownership
+  rule and caller-owned collection preloads for personal tag and address-book
+  lists apply regardless of the flag (valid flag-off single-tenant flows are
+  unchanged); see [native address books](../api/README.md#native-address-books).
   Personal My Devices session revoke routes
   (`/api/admin/my/peer/delete` and `/batchDelete`) address only caller-owned
   peer rows regardless of the flag; foreign and missing rows share the bounded
   `101` `Operation failed` response (not a distinct not-found response), mixed
   batches roll back as a whole, and audit entries carry no foreign peer GUID.
+  A failed batch writes one failure entry per unique requested row; when peer
+  attribution or snapshot lookup is unavailable, the fallback entry uses the
+  requested row number as `object_id`, organization 0 and no GUID.
 - **Device tokens and deployments after upgrade:** existing device API tokens
   and deployments stay `organization_id = 0` after upgrade and are legacy
   server-scoped credentials, not wildcards: they cannot operate on an
@@ -464,19 +467,38 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   email is valid). A verified provider email is stored and used as before, and
   the LDAP directory email remains trusted when provisioning from the directory
   profile. With a verified email and a matching LDAP directory user but no
-  local candidate, the directory profile is provisioned under the canonical
-  formatted/validated directory username with `UserThird` in the same
-  transaction and normal expiry/seat/global quota rules. The canonical rule is
-  shared with OAuth candidate resolution, directory profile refresh and LDAP
-  login, whose lookups match both canonical and raw directory usernames so
-  legacy raw-cased local accounts are reused and refreshed rather than
-  duplicated; matching two different accounts or a local-password account
-  fails closed. Only the new-account LDAP-profile provisioning path (verified
-  email, matching directory user, no local candidate) rejects a missing, empty
-  or invalid directory username with `OAuth account link rejected` without
-  creating an account or `UserThird` row; an existing eligible local candidate
-  matched by the verified OAuth email or LDAP username is resolved and linked
-  before the canonical-username check under the existing-account linking rules.
+  local candidate, the directory profile is provisioned under the directory
+  username when it is valid under the organization 2-32 rune rules and
+  canonicalization changes case only (for example `Alice` to `alice`), with
+  `UserThird` in the same transaction and normal expiry/seat/global quota
+  rules. A directory username that requires non-case formatting (for example
+  ASCII-space removal, so `al ice` differs from `alice`) is not canonicalized:
+  new-account OAuth LDAP provisioning rejects it with `OAuth account link
+  rejected`, and LDAP login uses the raw directory username. The case-only rule
+  is shared with OAuth candidate resolution, directory profile refresh and LDAP
+  login, whose lookups match canonical and raw directory usernames for case-only
+  canonicalization so legacy raw-cased local accounts are reused and refreshed
+  rather than duplicated; matching two different accounts or a local-password
+  account fails closed. Canonical-only matches are never treated as the same
+  directory identity for username-based LDAP login/sync: if a local account
+  matches the stripped canonical form while the raw directory username differs
+  beyond case, LDAP login and sync fail closed (`LDAP username conflicts with an
+  existing local account`) instead of reusing, refreshing or duplicating that
+  account. Verified-email OAuth linking is unchanged and not blocked by a
+  stripped-canonical directory username: an existing eligible local candidate
+  matched by the verified OAuth email is resolved and linked even when the
+  directory has a colliding stripped-canonical username, without LDAP profile
+  refresh or canonical username matching. If the raw directory-named local
+  account also exists separately, so the verified email or LDAP username
+  matches more than one local candidate (for example the raw directory-named
+  account plus a separate stripped-canonical account), resolution remains
+  ambiguous and is rejected with `OAuth account link rejected`. Only the
+  new-account LDAP-profile provisioning path (verified email, matching
+  directory user, no local candidate) rejects a missing, empty, invalid or non-case-formatted directory
+  username with `OAuth account link rejected` without creating an account or
+  `UserThird` row; an existing eligible local candidate matched by the verified
+  OAuth email or LDAP username is resolved and linked before the case-only
+  canonical-username check under the existing-account linking rules.
   New-account OAuth provisioning creates the user and its
   `UserThird` row in one transaction; linking an existing account is separate,
   accepted only for a single valid default-organization self-service
@@ -484,33 +506,50 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   refresh (which runs in its own committed transaction and is not atomic with
   the link; the link transaction rechecks a local-password conflict). With the
   flag on, `POST /api/admin/user/updateCurrent` cannot change the account email:
-  a submitted trimmed email that differs from the trimmed stored email
-  (including clearing it) is rejected with a bounded `email change requires
-  administrator` failure without changing the nickname or email; an email
-  matching the trimmed stored email with a nickname update succeeds. Account
-  email writes are limited to administrator account creation/update routes
-  (`POST /api/admin/user/create`, `POST /api/admin/user/update` and the
-  organization user create/update routes), trusted LDAP directory
-  provisioning/sync, and flag-on verified OAuth new-account provisioning
-  (verified provider email only; LDAP directory email when provisioning from
-  the directory profile).
-  Expected bounded rejections (link rejection, seat/quota/license entitlement,
-  disabled organization, username conflict and LDAP local-account conflict)
-  render their safe public message; unexpected failures render
+  only a non-empty trimmed email that differs from the trimmed stored email is
+  rejected with a bounded `email change requires administrator` failure without
+  changing the nickname or email; an empty or omitted email, or one matching
+  the trimmed stored email, updates only the nickname and leaves the stored
+  email unchanged (self-service cannot clear or change the email). Flag-on
+  skips email format and length validation (echoing a stored invalid or
+  oversized email does not block a nickname update) while nickname validation
+  is unchanged. Flag-off retains full validation, uniqueness checking and
+  nickname and email editing. Account email writes are limited to administrator
+  account creation/update routes (`POST /api/admin/user/create`,
+  `POST /api/admin/user/update` and the organization user create/update
+  routes), trusted LDAP directory provisioning/sync, and flag-on verified OAuth
+  new-account provisioning (verified provider email only; LDAP directory email
+  when provisioning from the directory profile).
+  Expected bounded rejections (link rejection, disabled organization, username
+  conflict, LDAP local-account conflict, and seat, global user quota, feature
+  and license-expiry entitlement limits) render their safe public message; a
+  license quota entitlement rejection renders the fixed `quota exceeded` without
+  the quota name or usage/limit values. Unexpected failures render
   `OauthRegisterFailed` with causes logged server-side only. LDAP admin-group
   membership never creates administrators
   while enabled. LDAP sync updates only directory
   profile fields on a locked user row
   (last-writer-wins for concurrent profile edits), propagates update errors,
   preserves role/status/organization membership and tokens, and cannot lift a
-  local block or bypass seats. LDAP canonical-username lookup and profile
-  refresh apply in both flag modes: lookups match canonical and raw directory
-  usernames, so flag-off legacy simple/case behavior still finds and refreshes
-  an existing raw-cased/local account instead of duplicating it. Flag-off
-  registration, LDAP and OAuth keep legacy single-tenant behavior, including
-  directory role/status synchronization, unverified-email storage and
-  unverified-email account linking; `POST /api/admin/user/updateCurrent` keeps
-  self-service nickname and email editing.
+  local block or bypass seats. LDAP case-only canonical-username lookup and
+  profile refresh apply in both flag modes: lookups match canonical and raw
+  directory usernames when canonicalization changes case only, while for
+  username-based LDAP login/sync a directory username needing non-case
+  formatting matches only raw and fails closed when a stripped-canonical local
+  account exists. Flag-off OAuth+LDAP email-based account lookup and linking
+  preserves the legacy formatted canonical lookup and target names (including
+  non-case formatting such as space removal), so a matched directory user such
+  as `Alice LDAP` or `al ice` finds, reuses and refreshes the existing legacy
+  canonical local account (or provisions that canonical username, falling back
+  to raw when invalid); flag-on verified-email OAuth linking remains unchanged
+  and new flag-on OAuth LDAP provisioning still rejects non-case-formatted
+  directory usernames with `OAuth account link rejected`. Flag-off legacy
+  simple/case behavior still finds and refreshes an existing raw-cased/local
+  account instead of duplicating it. Flag-off registration, LDAP and OAuth keep
+  legacy single-tenant behavior, including directory role/status
+  synchronization, unverified-email storage and unverified-email account
+  linking; `POST /api/admin/user/updateCurrent` retains full validation,
+  uniqueness checking and self-service nickname and email editing.
   Exact provisioning, rejection and transaction rules are in the
   [organization portal contract](../api/README.md#organization-portal).
 - **Legacy global-admin user creation:** with the flag on,
@@ -1132,7 +1171,9 @@ registration is confirmed gone (`registration_gone`) keep their metadata and
 history but do not count toward `managed_devices` or `assignments`; a restored
 same-GUID registration counts again. Sync-detected absence keeps the stored
 owner for such a restore, while an admin-confirmed delete clears the owner,
-group and assignment. Login and device registration never fail on a quota. An
+group and assignment with the flag off and keeps them with the flag on so the
+tombstone retains its derived organization attribution. Login and device
+registration never fail on a quota. An
 explicit assignment that would exceed a quota is rejected with an entitlement
 error (`managed_devices` or `assignments`) and writes nothing. Session duration
 and P2P are never commercially limited. Audit retention stays a separate

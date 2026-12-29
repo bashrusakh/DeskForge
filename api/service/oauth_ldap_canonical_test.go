@@ -7,6 +7,202 @@ import (
 	"rustdesk-server/api/model"
 )
 
+func TestLdapUsernameCanonicalizationOnlyAllowsCaseChanges(t *testing.T) {
+	if got, ok := canonicalLdapUsername("al ice"); ok || got != "" {
+		t.Fatalf("canonicalLdapUsername(\"al ice\") = %q, %v; want false", got, ok)
+	}
+	if got, ok := canonicalLdapUsername("Alice"); !ok || got != "alice" {
+		t.Fatalf("canonicalLdapUsername(\"Alice\") = %q, %v; want alice, true", got, ok)
+	}
+	names := ldapUsernameLookupNames("al ice")
+	if len(names) != 1 || names[0] != "al ice" {
+		t.Fatalf("ldapUsernameLookupNames(\"al ice\") = %v, want raw only", names)
+	}
+	names = ldapUsernameLookupNames("Alice")
+	if len(names) != 2 || names[0] != "alice" || names[1] != "Alice" {
+		t.Fatalf("ldapUsernameLookupNames(\"Alice\") = %v, want canonical and raw", names)
+	}
+	if got := ldapUsernameTarget("al ice"); got != "al ice" {
+		t.Fatalf("ldapUsernameTarget(\"al ice\") = %q, want raw", got)
+	}
+	if got := ldapUsernameTarget("Alice"); got != "alice" {
+		t.Fatalf("ldapUsernameTarget(\"Alice\") = %q, want canonical", got)
+	}
+}
+
+func TestLdapSpaceUsernameDoesNotReuseCanonicalAccount(t *testing.T) {
+	const directoryUID = "al ice"
+	newSpaceEnv := func(t *testing.T, mail string) (*orgUsersServiceEnv, *model.Organization) {
+		t.Helper()
+		srv := newFakeLDAPServer(t, false, fakeLDAPUser{
+			dn: "uid=al ice,dc=example,dc=com", uid: directoryUID, mail: mail,
+			givenName: "Al", sn: "Ice",
+		})
+		env, defaultOrg := newOAuthLDAPEnv(t, srv)
+		return env, defaultOrg
+	}
+
+	t.Run("LDAP login fails closed for canonical-only local account", func(t *testing.T) {
+		env, defaultOrg := newSpaceEnv(t, "directory-alice@example.com")
+		alice := env.createUser("alice", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		setOAuthLDAPUserProfile(t, env, alice, "local-alice@example.com", "Local Alice")
+		beforeUsers := countAllOrgUsers(t, env.db)
+		user, err := (&LdapService{}).Authenticate(directoryUID, "directory-pass")
+		if err == nil || user != nil || !errors.Is(err, ErrLdapToLocalUserFailed) {
+			t.Fatalf("space-uid LDAP login err=%v user=%+v, want bounded failure without user", err, user)
+		}
+		var stored model.User
+		if err := env.db.First(&stored, alice.Id).Error; err != nil ||
+			stored.Username != "alice" || stored.Email != "local-alice@example.com" ||
+			stored.Nickname != "Local Alice" {
+			t.Fatalf("space-uid LDAP login changed canonical local account: %+v err=%v", stored, err)
+		}
+		if countAllOrgUsers(t, env.db) != beforeUsers || env.userCount(directoryUID) != 0 {
+			t.Fatalf("space-uid LDAP login changed users=%d raw=%d, want %d and 0",
+				countAllOrgUsers(t, env.db), env.userCount(directoryUID), beforeUsers)
+		}
+	})
+
+	t.Run("OAuth verified email link ignores stripped-canonical conflict", func(t *testing.T) {
+		env, defaultOrg := newSpaceEnv(t, "alice@example.com")
+		alice := env.createUser("alice", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		setOAuthLDAPUserProfile(t, env, alice, "alice@example.com", "Local Alice")
+		beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
+		err, linked := AllService.UserService.RegisterByOauth(&model.OauthUser{
+			OpenId: "open-space-link", Username: "oauth-space-link",
+			Email: "Alice@Example.com", Name: "OAuth Space", VerifiedEmail: true,
+		}, "github")
+		if err != nil || linked == nil || linked.Id != alice.Id {
+			t.Fatalf("space-uid OAuth linking err=%v user=%+v want %d", err, linked, alice.Id)
+		}
+		afterUsers, afterThirds := oauthLDAPCounts(t, env)
+		if afterUsers != beforeUsers || afterThirds != beforeThirds+1 {
+			t.Fatalf("space-uid OAuth linking counts users=%d->%d thirds=%d->%d, want unchanged users and one link",
+				beforeUsers, afterUsers, beforeThirds, afterThirds)
+		}
+		var stored model.User
+		if err := env.db.First(&stored, alice.Id).Error; err != nil ||
+			stored.Username != "alice" || stored.Email != "alice@example.com" || stored.Nickname != "Local Alice" {
+			t.Fatalf("space-uid OAuth linking changed canonical local account: %+v err=%v", stored, err)
+		}
+		requireOauthUserThird(t, env, "open-space-link", alice.Id)
+	})
+
+	t.Run("flag off LDAP collision fails closed for canonical-only local account", func(t *testing.T) {
+		env, _ := newOrgUsersProvisioningEnv(t, false)
+		alice := env.createUser("alice", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+		setOAuthLDAPUserProfile(t, env, alice, "local-alice@example.com", "Local Alice")
+		beforeUsers := countAllOrgUsers(t, env.db)
+		user, err := (&LdapService{}).mapToLocalUser(&env.cfg.Ldap, &LdapUser{
+			Username: directoryUID, Email: "directory-alice@example.com",
+			FirstName: "Al", LastName: "Ice", Enabled: true,
+		})
+		if user != nil || !errors.Is(err, ErrLdapUsernameConflict) {
+			t.Fatalf("flag-off space-uid LDAP login err=%v user=%+v, want ErrLdapUsernameConflict", err, user)
+		}
+		var stored model.User
+		if err := env.db.First(&stored, alice.Id).Error; err != nil ||
+			stored.Username != "alice" || stored.Email != "local-alice@example.com" ||
+			stored.Nickname != "Local Alice" {
+			t.Fatalf("flag-off space-uid LDAP login changed canonical local account: %+v err=%v", stored, err)
+		}
+		if countAllOrgUsers(t, env.db) != beforeUsers || env.userCount(directoryUID) != 0 {
+			t.Fatalf("flag-off space-uid LDAP login changed users=%d raw=%d, want %d and 0",
+				countAllOrgUsers(t, env.db), env.userCount(directoryUID), beforeUsers)
+		}
+	})
+
+	t.Run("OAuth new LDAP account with space username rejects bounded", func(t *testing.T) {
+		env, _ := newSpaceEnv(t, "new-space@example.com")
+		beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
+		err, created := AllService.UserService.RegisterByOauth(&model.OauthUser{
+			OpenId: "open-space-new", Username: "oauth-space-new",
+			Email: "New-Space@Example.com", Name: "OAuth Space New", VerifiedEmail: true,
+		}, "github")
+		if !errors.Is(err, ErrOauthEmailLinkRejected) || created != nil {
+			t.Fatalf("space-uid OAuth provisioning err=%v user=%+v, want ErrOauthEmailLinkRejected", err, created)
+		}
+		afterUsers, afterThirds := oauthLDAPCounts(t, env)
+		if afterUsers != beforeUsers || afterThirds != beforeThirds {
+			t.Fatalf("space-uid OAuth provisioning wrote users=%d->%d thirds=%d->%d",
+				beforeUsers, afterUsers, beforeThirds, afterThirds)
+		}
+	})
+
+	t.Run("sync fails closed for canonical-only local account", func(t *testing.T) {
+		env, defaultOrg := newSpaceEnv(t, "directory-sync@example.com")
+		alice := env.createUser("alice", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		setOAuthLDAPUserProfile(t, env, alice, "local-sync@example.com", "Local Sync")
+		synced, err := syncLdapProfileUser(alice.Id, &LdapUser{
+			Username: directoryUID, Email: "directory-sync@example.com", FirstName: "Al", LastName: "Ice", Enabled: true,
+		}, true)
+		if err == nil || synced != nil {
+			t.Fatalf("sync space username to canonical-only account synced=%+v err=%v, want fail closed", synced, err)
+		}
+		var stored model.User
+		if err := env.db.First(&stored, alice.Id).Error; err != nil ||
+			stored.Username != "alice" || stored.Email != "local-sync@example.com" || stored.Nickname != "Local Sync" {
+			t.Fatalf("failed sync changed canonical account: %+v err=%v", stored, err)
+		}
+	})
+
+	t.Run("locked account predicate rejects canonical-only row", func(t *testing.T) {
+		env, defaultOrg := newSpaceEnv(t, "directory-match@example.com")
+		alice := env.createUser("alice", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		matched, err := ldapUsernameMatchesLockedAccount(env.db, alice.Id, directoryUID)
+		if err != nil || matched {
+			t.Fatalf("canonical-only locked match = %v, %v; want false nil", matched, err)
+		}
+		raw := env.createUser(directoryUID, model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		matched, err = ldapUsernameMatchesLockedAccount(env.db, raw.Id, directoryUID)
+		if err != nil || !matched {
+			t.Fatalf("raw locked match = %v, %v; want true nil", matched, err)
+		}
+	})
+
+	t.Run("raw-named local account matches and repeats", func(t *testing.T) {
+		env, defaultOrg := newSpaceEnv(t, "raw-space@example.com")
+		beforeUsers := countAllOrgUsers(t, env.db)
+		created, err := (&LdapService{}).mapToLocalUser(&env.cfg.Ldap, &LdapUser{
+			Username: directoryUID, Email: "raw-space@example.com", FirstName: "Al", LastName: "Ice", Enabled: true,
+		})
+		if err != nil || created == nil || created.Username != directoryUID || created.OrganizationId != defaultOrg.Id {
+			t.Fatalf("raw space LDAP provisioning user=%+v err=%v", created, err)
+		}
+		if countAllOrgUsers(t, env.db) != beforeUsers+1 {
+			t.Fatalf("raw space LDAP provisioning count=%d want %d", countAllOrgUsers(t, env.db), beforeUsers+1)
+		}
+		again, err := (&LdapService{}).mapToLocalUser(&env.cfg.Ldap, &LdapUser{
+			Username: directoryUID, Email: "raw-space@example.com", FirstName: "Al", LastName: "Ice", Enabled: true,
+		})
+		if err != nil || again == nil || again.Id != created.Id || again.Username != directoryUID ||
+			countAllOrgUsers(t, env.db) != beforeUsers+1 {
+			t.Fatalf("repeat raw space LDAP login user=%+v err=%v", again, err)
+		}
+	})
+
+	t.Run("flag off raw space username is created and reused", func(t *testing.T) {
+		env, _ := newOrgUsersProvisioningEnv(t, false)
+		beforeUsers := countAllOrgUsers(t, env.db)
+		created, err := (&LdapService{}).mapToLocalUser(&env.cfg.Ldap, &LdapUser{
+			Username: directoryUID, Email: "raw-space@example.com", FirstName: "Al", LastName: "Ice", Enabled: true,
+		})
+		if err != nil || created == nil || created.Username != directoryUID {
+			t.Fatalf("flag-off raw space LDAP provisioning user=%+v err=%v", created, err)
+		}
+		if countAllOrgUsers(t, env.db) != beforeUsers+1 {
+			t.Fatalf("flag-off raw space LDAP provisioning count=%d want %d", countAllOrgUsers(t, env.db), beforeUsers+1)
+		}
+		again, err := (&LdapService{}).mapToLocalUser(&env.cfg.Ldap, &LdapUser{
+			Username: directoryUID, Email: "raw-space@example.com", FirstName: "Al", LastName: "Ice", Enabled: true,
+		})
+		if err != nil || again == nil || again.Id != created.Id || again.Username != directoryUID ||
+			countAllOrgUsers(t, env.db) != beforeUsers+1 {
+			t.Fatalf("flag-off repeat raw space LDAP login user=%+v err=%v", again, err)
+		}
+	})
+}
+
 func TestOAuthCanonicalLdapUsernameMatchesLdapLogin(t *testing.T) {
 	t.Run("OAuth canonical provisioning followed by LDAP login reuses account", func(t *testing.T) {
 		srv := newFakeLDAPServer(t, false, fakeLDAPUser{
@@ -226,4 +422,80 @@ func TestOAuthCanonicalLdapUsernameMatchesLdapLogin(t *testing.T) {
 			t.Fatalf("flag off lowercase LDAP login err=%v user=%+v", err, lower)
 		}
 	})
+}
+
+func TestFlagOffOauthLDAPEmailLinkPreservesLegacyCanonicalAccount(t *testing.T) {
+	for _, tc := range []struct {
+		name, uid, canonical string
+	}{
+		{"space removal", "Alice LDAP", "aliceldap"},
+		{"space name", "al ice", "alice"},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newFakeLDAPServer(t, false, fakeLDAPUser{
+				dn: "uid=" + tc.uid + ",dc=example,dc=com", uid: tc.uid,
+				mail: "legacy-oauth@example.com", givenName: "Dir", sn: "User",
+			})
+			env, _ := newOAuthLDAPEnvWithFlag(t, srv, false)
+			existing := env.createUser(tc.canonical, model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+			setOAuthLDAPUserProfile(t, env, existing, "legacy-oauth@example.com", "Before")
+			beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
+			err, linked := AllService.UserService.RegisterByOauth(&model.OauthUser{
+				OpenId: "open-legacy-email-link", Username: "oauth-legacy-email-link",
+				Email: "Legacy-OAuth@Example.com", Name: "OAuth Legacy",
+			}, "github")
+			if err != nil || linked == nil || linked.Id != existing.Id {
+				t.Fatalf("flag-off OAuth LDAP legacy email link err=%v user=%+v want %d", err, linked, existing.Id)
+			}
+			if linked.Username != tc.canonical || linked.Email != "legacy-oauth@example.com" ||
+				linked.Nickname != "Dir User" || linked.Role != model.RoleSelfService ||
+				linked.Status != model.COMMON_STATUS_ENABLE {
+				t.Fatalf("flag-off OAuth LDAP legacy email refresh user=%+v", linked)
+			}
+			afterUsers, afterThirds := oauthLDAPCounts(t, env)
+			if afterUsers != beforeUsers || afterThirds != beforeThirds+1 {
+				t.Fatalf("flag-off OAuth LDAP legacy email counts users=%d->%d thirds=%d->%d, want unchanged users and one link",
+					beforeUsers, afterUsers, beforeThirds, afterThirds)
+			}
+			requireOauthUserThird(t, env, "open-legacy-email-link", existing.Id)
+		})
+	}
+}
+
+func TestFlagOffOauthLDAPEmailProvisioningUsesLegacyCanonicalUsername(t *testing.T) {
+	for _, tc := range []struct {
+		name, uid, mail, givenName, sn, wantUsername string
+	}{
+		{"formatted canonical", "Alice LDAP", "legacy-new@example.com", "Alice", "New", "aliceldap"},
+		{"invalid raw fallback", "x", "legacy-invalid@example.com", "Raw", "Fallback", "x"},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newFakeLDAPServer(t, false, fakeLDAPUser{
+				dn: "uid=" + tc.uid + ",dc=example,dc=com", uid: tc.uid, mail: tc.mail,
+				givenName: tc.givenName, sn: tc.sn,
+			})
+			env, _ := newOAuthLDAPEnvWithFlag(t, srv, false)
+			beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
+			err, created := AllService.UserService.RegisterByOauth(&model.OauthUser{
+				OpenId: "open-legacy-email-new", Username: "oauth-legacy-email-new",
+				Email: tc.mail, Name: "OAuth Legacy New",
+			}, "github")
+			if err != nil || created == nil || created.Id == 0 {
+				t.Fatalf("flag-off OAuth LDAP legacy email provision err=%v user=%+v", err, created)
+			}
+			if created.Username != tc.wantUsername || created.Email != tc.mail ||
+				created.Nickname != tc.givenName+" "+tc.sn || created.OrganizationId != 0 ||
+				created.OrgRole != "" || created.Role != model.RoleSelfService {
+				t.Fatalf("flag-off OAuth LDAP legacy email provision user=%+v", created)
+			}
+			afterUsers, afterThirds := oauthLDAPCounts(t, env)
+			if afterUsers != beforeUsers+1 || afterThirds != beforeThirds+1 {
+				t.Fatalf("flag-off OAuth LDAP legacy email provision counts users=%d->%d thirds=%d->%d",
+					beforeUsers, afterUsers, beforeThirds, afterThirds)
+			}
+			requireOauthUserThird(t, env, "open-legacy-email-new", created.Id)
+		})
+	}
 }

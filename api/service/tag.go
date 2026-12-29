@@ -178,6 +178,13 @@ func (s *TagService) Update(u *model.Tag) error {
 		return errors.New("update tag: database is nil")
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
+		var precheck model.Tag
+		if err := tx.Select("id").Where("id = ?", u.Id).First(&precheck).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return gorm.ErrRecordNotFound
+			}
+			return err
+		}
 		if err := validateTagCollectionOwner(tx, u.UserId, u.CollectionId); err != nil {
 			return err
 		}
@@ -255,9 +262,6 @@ func (s *TagService) updateOwnedTag(u *model.Tag, ownerID uint, collectionScope 
 		if collectionScope != nil {
 			finalCollectionID = *collectionScope
 		}
-		if err := validateTagCollectionOwner(tx, ownerID, finalCollectionID); err != nil {
-			return err
-		}
 		scoped := func() *gorm.DB {
 			query := tx.Where("id = ? AND user_id = ?", u.Id, ownerID)
 			if collectionScope != nil {
@@ -265,8 +269,21 @@ func (s *TagService) updateOwnedTag(u *model.Tag, ownerID uint, collectionScope 
 			}
 			return query
 		}
+		var precheck model.Tag
+		if err := scoped().Select("id").First(&precheck).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return gorm.ErrRecordNotFound
+			}
+			return err
+		}
+		if err := validateTagCollectionOwner(tx, ownerID, finalCollectionID); err != nil {
+			return err
+		}
 		var existing model.Tag
 		if err := scoped().Clauses(clause.Locking{Strength: "UPDATE"}).First(&existing).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return gorm.ErrRecordNotFound
+			}
 			return err
 		}
 		updates := map[string]interface{}{

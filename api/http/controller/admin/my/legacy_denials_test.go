@@ -106,7 +106,7 @@ func TestMyTagFlagOffLegacyDenials(t *testing.T) {
 	}
 }
 
-func TestMyTagFlagOffLegacyDenialLookupFailurePreservesOriginalError(t *testing.T) {
+func TestMyTagFlagOffLegacyDenialLookupFailureIsBounded(t *testing.T) {
 	for _, op := range []string{"update", "delete"} {
 		t.Run(op, func(t *testing.T) {
 			f := newMyLegacyDenialFixture(t)
@@ -140,13 +140,13 @@ func TestMyTagFlagOffLegacyDenialLookupFailurePreservesOriginalError(t *testing.
 			if tagQueries != 2 {
 				t.Fatalf("tag queries = %d, want ownership lookup plus failed legacy lookup", tagQueries)
 			}
-			if res.Status != http.StatusOK || res.Code != 101 ||
-				!strings.Contains(res.Message, "record not found") ||
-				strings.Contains(res.Message, "Item not found") {
-				t.Fatalf("%s legacy lookup failure response = %+v, want original error", op, res)
+			if res.Status != http.StatusOK || res.Code != 101 || res.Message != "Operation failed" {
+				t.Fatalf("%s legacy lookup failure response = %+v, want bounded Operation failed", op, res)
 			}
-			if op == "update" && !strings.Contains(res.Message, "Operation failed") {
-				t.Fatalf("update legacy lookup failure response = %+v, want Operation failed prefix", res)
+			for _, forbidden := range []string{"record not found", "Item not found", "injected legacy lookup failure"} {
+				if strings.Contains(res.Message, forbidden) {
+					t.Fatalf("%s legacy lookup failure response leaked %q: %+v", op, forbidden, res)
+				}
 			}
 		})
 	}

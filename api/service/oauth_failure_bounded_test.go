@@ -76,6 +76,7 @@ func registerOauthFailureNoWrites(t *testing.T, env *orgUsersServiceEnv, oauthUs
 
 func TestOauthPublicErrorMessage(t *testing.T) {
 	quota := newQuotaEntitlementError(model.LicenseQuotaUsers, 2, 1)
+	feature := newFeatureEntitlementError("directory_audit")
 	cases := []struct {
 		name string
 		err  error
@@ -85,7 +86,9 @@ func TestOauthPublicErrorMessage(t *testing.T) {
 		{"seat limit", ErrOrgSeatLimitExceeded, ErrOrgSeatLimitExceeded.Error()},
 		{"users quota", ErrOrgUsersQuotaExceeded, ErrOrgUsersQuotaExceeded.Error()},
 		{"license expired", ErrOrgLicenseExpired, ErrOrgLicenseExpired.Error()},
-		{"typed quota", quota, quota.EntitlementMessage()},
+		{"typed feature", feature, feature.EntitlementMessage()},
+		{"typed quota", quota, "quota exceeded"},
+		{"wrapped typed quota", fmt.Errorf("internal quota context: %w", quota), "quota exceeded"},
 		{"username exists", fmt.Errorf("internal username context: %w", ErrOrgUserUsernameExists), ErrOrgUserUsernameExists.Error()},
 		{"ldap local conflict", ErrLdapLocalAccountConflict, ErrLdapLocalAccountConflict.Error()},
 		{"organization disabled", ErrOrganizationDisabled, ErrOrganizationDisabled.Error()},
@@ -98,8 +101,16 @@ func TestOauthPublicErrorMessage(t *testing.T) {
 			if got != tc.want {
 				t.Fatalf("OauthPublicErrorMessage(%v) = %q, want %q", tc.err, got, tc.want)
 			}
-			if strings.Contains(got, "secret-") || strings.Contains(got, "internal username context") {
+			if strings.Contains(got, "secret-") || strings.Contains(got, "internal username context") ||
+				strings.Contains(got, "internal quota context") {
 				t.Fatalf("OauthPublicErrorMessage leaked internal detail: %q", got)
+			}
+			if tc.name == "typed quota" || tc.name == "wrapped typed quota" {
+				for _, detail := range []string{quota.Quota, "2/1", "quota exceeded:"} {
+					if strings.Contains(got, detail) {
+						t.Fatalf("OauthPublicErrorMessage leaked quota detail %q: %q", detail, got)
+					}
+				}
 			}
 		})
 	}

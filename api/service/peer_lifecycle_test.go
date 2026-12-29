@@ -647,7 +647,7 @@ func injectCommittedClosureError(t *testing.T) {
 	t.Cleanup(func() { serverAuditTransaction = previous })
 }
 
-func TestSetHbbsStatusAuditFailureRollsBackProjection(t *testing.T) {
+func TestSetHbbsStatusAuditFailureReconcilesProjection(t *testing.T) {
 	db := newPeerSessionTestDB(t)
 	guid := projectionGuid(0x34)
 	peer := &model.Peer{
@@ -663,17 +663,18 @@ func TestSetHbbsStatusAuditFailureRollsBackProjection(t *testing.T) {
 	})
 	failServerAuditSuccessInserts(t, db)
 
-	if err := AllService.PeerService.SetHbbsStatus(peer.RowId, 1, testOperator()); err == nil {
-		t.Fatal("status change succeeded although its audit entry failed")
+	err := AllService.PeerService.SetHbbsStatus(peer.RowId, 1, testOperator())
+	if err == nil || !errors.Is(err, errServerAuditWrite) {
+		t.Fatalf("status change error = %v, want audit write failure", err)
 	}
 	saved := loadPeer(t, db, peer.RowId)
-	if saved.HbbsStatus != nil || saved.HbbsStatusAt != 0 {
-		t.Fatalf("status projection was not rolled back: %+v", saved)
+	if saved.HbbsStatus == nil || *saved.HbbsStatus != 1 || saved.HbbsStatusAt == 0 {
+		t.Fatalf("confirmed status projection was not reconciled: %+v", saved)
 	}
 	rows := loadServerAuditRows(t, db)
 	if len(rows) != 1 || rows[0].Result != model.ServerAuditResultFailure ||
 		!strings.Contains(rows[0].Context, "reason="+ServerAuditReasonAuditFailed) {
-		t.Fatalf("post-rollback entries = %+v, want one verified audit_failed failure", rows)
+		t.Fatalf("post-reconcile entries = %+v, want one audit_failed failure", rows)
 	}
 }
 

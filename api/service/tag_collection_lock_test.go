@@ -54,6 +54,11 @@ func TestTagWritesLockCollectionBeforeTagMutation(t *testing.T) {
 				}
 			}
 		case "tags":
+			// The non-locking classification precheck may run before the
+			// collection lock; only locked tag reads and tag writes must follow it.
+			if !lockTestLocksUpdate(tx) {
+				return
+			}
 			seq++
 			if firstTagEvent == 0 {
 				firstTagEvent = seq
@@ -218,16 +223,30 @@ func TestAdminTagUpdateUsesLockedNoOpVerificationRead(t *testing.T) {
 	forceZeroRowsAffectedOnUpdate(t, f.db, "tags")
 
 	armed := true
+	updated := false
 	plainReads := 0
-	const callbackName = "test:tag_noop_verification_read"
+	const (
+		callbackName       = "test:tag_noop_verification_read"
+		updateCallbackName = "test:tag_noop_verification_updated"
+	)
+	if err := f.db.Callback().Update().After("gorm:update").Register(updateCallbackName, func(tx *gorm.DB) {
+		if armed && lockTestTable(tx) == "tags" {
+			updated = true
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
-		if armed && lockTestTable(tx) == "tags" && !lockTestLocksUpdate(tx) {
+		if armed && updated && lockTestTable(tx) == "tags" && !lockTestLocksUpdate(tx) {
 			plainReads++
 		}
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = f.db.Callback().Query().Remove(callbackName) })
+	t.Cleanup(func() {
+		_ = f.db.Callback().Query().Remove(callbackName)
+		_ = f.db.Callback().Update().Remove(updateCallbackName)
+	})
 
 	err := svc.Update(&model.Tag{
 		IdModel: model.IdModel{Id: tag.Id}, UserId: owner.Id, CollectionId: collection.Id,
@@ -236,6 +255,9 @@ func TestAdminTagUpdateUsesLockedNoOpVerificationRead(t *testing.T) {
 	armed = false
 	if err != nil {
 		t.Fatalf("no-op admin tag Update with forced zero rows: %v", err)
+	}
+	if !updated {
+		t.Fatal("no-op admin tag Update did not reach the update callback")
 	}
 	if plainReads != 0 {
 		t.Fatalf("no-op verification used %d plain snapshot reads, want locking reads only", plainReads)

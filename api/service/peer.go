@@ -550,22 +550,28 @@ func (ps *PeerService) Create(u *model.Peer) error {
 	})
 }
 
-// peerAuditEntryWithDB snapshots a peer row for one server audit entry and
-// attributes the audit organization from the peer's derived attribution while
-// organization isolation is enabled. The attribution error is returned so a
-// transactional success audit fails closed instead of writing organization 0.
-func peerAuditEntryWithDB(db *gorm.DB, operator *model.User, action string, peer *model.Peer) (ServerAuditEntry, error) {
+// peerAuditEntryBase snapshots a peer row's identity for one server audit
+// entry without resolving its organization attribution.
+func peerAuditEntryBase(operator *model.User, action string, peer *model.Peer) ServerAuditEntry {
 	objectId := peer.Id
 	if objectId == "" {
 		objectId = strconv.FormatUint(uint64(peer.RowId), 10)
 	}
-	entry := ServerAuditEntry{
+	return ServerAuditEntry{
 		Operator:   operator,
 		Action:     action,
 		ObjectGuid: peer.Guid,
 		ObjectId:   objectId,
 		Result:     model.ServerAuditResultSuccess,
 	}
+}
+
+// peerAuditEntryWithDB snapshots a peer row for one server audit entry and
+// attributes the audit organization from the peer's derived attribution while
+// organization isolation is enabled. The attribution error is returned so a
+// transactional success audit fails closed instead of writing organization 0.
+func peerAuditEntryWithDB(db *gorm.DB, operator *model.User, action string, peer *model.Peer) (ServerAuditEntry, error) {
+	entry := peerAuditEntryBase(operator, action, peer)
 	if organizationsFeatureEnabled() {
 		orgID, err := PeerOrganizationID(db, peer)
 		if err != nil {
@@ -806,11 +812,9 @@ func (ps *PeerService) revokeUserDeviceSessionsBatch(scope Scope, scoped bool, r
 	for _, id := range requested {
 		entry := peerAuditRequested(operator, model.ServerAuditActionMySessionRevoke, id)
 		if peer, ok := peerSnapshots[id]; ok {
-			snapshot, attributed := peerAuditBestEffortEntry(operator, model.ServerAuditActionMySessionRevoke, &peer, id)
-			if !attributed {
-				continue
+			if snapshot, attributed := peerAuditBestEffortEntry(operator, model.ServerAuditActionMySessionRevoke, &peer, id); attributed {
+				entry = snapshot
 			}
-			entry = snapshot
 		}
 		entry = serverAuditFailedEntry(entry, outcome, reason, rollbackVerified)
 		recordServerAuditBestEffort(entry)

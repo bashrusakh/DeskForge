@@ -375,8 +375,17 @@ func (ct *User) UpdateCurrent(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
-	errList := global.Validator.ValidStruct(c, f)
-	if len(errList) > 0 {
+	organizationsEnabled := service.OrganizationsFeatureEnabled()
+	if organizationsEnabled {
+		// Self-service email is frozen while organizations are enabled, so the
+		// stored email is never validated or written here; only nickname rules apply.
+		nicknameForm := *f
+		nicknameForm.Email = ""
+		if errList := global.Validator.ValidStruct(c, &nicknameForm); len(errList) > 0 {
+			response.Fail(c, 101, errList[0])
+			return
+		}
+	} else if errList := global.Validator.ValidStruct(c, f); len(errList) > 0 {
 		response.Fail(c, 101, errList[0])
 		return
 	}
@@ -386,8 +395,8 @@ func (ct *User) UpdateCurrent(c *gin.Context) {
 		return
 	}
 	email := strings.TrimSpace(f.Email)
-	if service.OrganizationsFeatureEnabled() {
-		if email != strings.TrimSpace(u.Email) {
+	if organizationsEnabled {
+		if email != "" && email != strings.TrimSpace(u.Email) {
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+service.ErrSelfServiceEmailChangeDisabled.Error())
 			return
 		}

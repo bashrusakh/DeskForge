@@ -22,12 +22,17 @@ func TestAddressBookUpdateAllPreservesCredentialsOmittedBySafeResponse(t *testin
 	}
 	sqlDB.SetMaxOpenConns(1)
 	defer func(db *sql.DB) { _ = db.Close() }(sqlDB)
-	if err := db.AutoMigrate(&model.AddressBook{}); err != nil {
+	if err := db.AutoMigrate(&model.AddressBook{}, &model.AddressBookCollection{}); err != nil {
 		t.Fatalf("migrate address book: %v", err)
 	}
 	previousDB := DB
 	DB = db
 	t.Cleanup(func() { DB = previousDB })
+	if err := db.Create(&model.AddressBookCollection{
+		IdModel: model.IdModel{Id: 5}, UserId: 0, Name: "legacy collection",
+	}).Error; err != nil {
+		t.Fatalf("seed legacy collection: %v", err)
+	}
 
 	stored := &model.AddressBook{Id: "peer-id", Password: "password-secret", Hash: "hash-credential", Alias: "old"}
 	if err := (&AddressBookService{}).Create(stored); err != nil {

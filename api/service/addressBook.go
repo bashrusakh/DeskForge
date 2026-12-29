@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -325,6 +326,10 @@ var ErrAddressBookCollectionRuleExists = errors.New("address book collection rul
 // ErrAddressBookCollectionInvalid rejects an invalid collection write input.
 var ErrAddressBookCollectionInvalid = errors.New("invalid address book collection")
 
+// ErrAddressBookCollectionOwnerInvalid rejects an address-book write whose
+// collection is missing or owned by another user.
+var ErrAddressBookCollectionOwnerInvalid = errors.New("invalid address book collection owner")
+
 type addressBookConflictError struct {
 	sentinel error
 	cause    error
@@ -427,7 +432,7 @@ func (s *AddressBookService) Delete(u *model.AddressBook) error {
 	if u == nil || u.RowId == 0 || u.UserId == 0 {
 		return gorm.ErrInvalidData
 	}
-	return s.deleteOwnedRow(u.RowId, u.UserId, nil)
+	return s.deleteOwnedRow(u.RowId, u.UserId, nil, nil)
 }
 
 // DeleteOwned removes one address-book row owned by ownerID.
@@ -435,25 +440,29 @@ func (s *AddressBookService) DeleteOwned(u *model.AddressBook, owner uint) error
 	if u == nil || u.RowId == 0 || owner == 0 {
 		return gorm.ErrInvalidData
 	}
-	return s.deleteOwnedRow(u.RowId, owner, nil)
+	return s.deleteOwnedRow(u.RowId, owner, nil, nil)
 }
 
 // DeleteInCollection removes one address-book row owned by ownerID inside
-// collectionID. The collection predicate is part of the DELETE statement so a
-// concurrent collection move cannot delete a row the caller did not address.
+// collectionID and addressed by device id. The device id and collection
+// predicates are part of the DELETE statement so a concurrent rename or
+// collection move cannot delete a row the caller did not address.
 func (s *AddressBookService) DeleteInCollection(u *model.AddressBook, owner, collectionID uint) error {
-	if u == nil || u.RowId == 0 || owner == 0 {
+	if u == nil || u.RowId == 0 || owner == 0 || u.Id == "" {
 		return gorm.ErrInvalidData
 	}
-	return s.deleteOwnedRow(u.RowId, owner, &collectionID)
+	return s.deleteOwnedRow(u.RowId, owner, &u.Id, &collectionID)
 }
 
-func (s *AddressBookService) deleteOwnedRow(rowID, owner uint, collectionScope *uint) error {
+func (s *AddressBookService) deleteOwnedRow(rowID, owner uint, deviceID *string, collectionScope *uint) error {
 	if DB == nil {
 		return errors.New("delete address book entry: database is nil")
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		query := tx.Where("row_id = ? AND user_id = ?", rowID, owner)
+		if deviceID != nil {
+			query = query.Where("id = ?", *deviceID)
+		}
 		if collectionScope != nil {
 			query = query.Where("collection_id = ?", *collectionScope)
 		}
@@ -554,6 +563,23 @@ func (s *AddressBookService) updateAll(u *model.AddressBook, owner uint) error {
 		return err
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
+		// Lock the target collection before the address-book row, matching
+		// DeleteCollection's collection-then-children lock order. The owner is
+		// validated against the final locked row owner below.
+		var collection model.AddressBookCollection
+		collectionFound := false
+		var collectionErr error
+		if stored.CollectionId > 0 {
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Select("id", "user_id").First(&collection, stored.CollectionId).Error
+			switch {
+			case err == nil:
+				collectionFound = true
+			case errors.Is(err, gorm.ErrRecordNotFound):
+			default:
+				collectionErr = fmt.Errorf("load address book collection: %w", err)
+			}
+		}
 		var existing model.AddressBook
 		query := tx.Select("row_id", "id", "user_id", "collection_id").Clauses(clause.Locking{Strength: "UPDATE"})
 		if owner != 0 {
@@ -569,6 +595,14 @@ func (s *AddressBookService) updateAll(u *model.AddressBook, owner uint) error {
 		// an ownerless row whose later owner-scoped delete is invalid.
 		if stored.UserId == 0 {
 			stored.UserId = existing.UserId
+		}
+		if stored.CollectionId > 0 {
+			if collectionErr != nil {
+				return collectionErr
+			}
+			if !collectionFound || collection.UserId != stored.UserId {
+				return ErrAddressBookCollectionOwnerInvalid
+			}
 		}
 		// Blank fields preserve credentials only within the original identity.
 		// Moving a contact or changing its device ID must not transfer a secret.
@@ -1409,6 +1443,20 @@ func (s *AddressBookService) deleteCollection(id, owner uint) error {
 		}
 		return nil
 	})
+}
+
+// lockUserAddressBookCollections locks userID's collections in ascending id
+// order before account deletion deletes address-book children.
+func lockUserAddressBookCollections(tx *gorm.DB, userID uint) error {
+	if tx == nil {
+		return errors.New("lock address book collections: database is nil")
+	}
+	if userID == 0 {
+		return nil
+	}
+	var collections []model.AddressBookCollection
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id").Where("user_id = ?", userID).Order("id asc").Find(&collections).Error
 }
 
 // RuleInfoByIdChecked distinguishes an absent rule from a database failure.

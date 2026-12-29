@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"rustdesk-server/api/model"
@@ -29,7 +30,7 @@ func TestUpdateProfileSelfServiceEmailFlagOnOff(t *testing.T) {
 	t.Run("flag on rejects email change atomically", func(t *testing.T) {
 		env, _ := newOrgUsersProvisioningEnv(t, true)
 		user := seedUser(t, env, "current@example.com", "Before")
-		for _, email := range []string{"new@example.com", ""} {
+		for _, email := range []string{"new@example.com", " new@example.com "} {
 			err := AllService.UserService.UpdateProfile(user.Id, "Changed", email)
 			if !errors.Is(err, ErrSelfServiceEmailChangeDisabled) {
 				t.Fatalf("UpdateProfile email=%q err=%v, want ErrSelfServiceEmailChangeDisabled", email, err)
@@ -41,6 +42,33 @@ func TestUpdateProfileSelfServiceEmailFlagOnOff(t *testing.T) {
 		}
 		if err := AllService.UserService.UpdateProfile(999999, "Changed", "new@example.com"); err == nil || errors.Is(err, ErrSelfServiceEmailChangeDisabled) {
 			t.Fatalf("UpdateProfile missing account err=%v, want non-nil non-sentinel error", err)
+		}
+	})
+
+	t.Run("flag on empty email updates nickname only", func(t *testing.T) {
+		env, _ := newOrgUsersProvisioningEnv(t, true)
+		user := seedUser(t, env, "current@example.com", "Before")
+		for i, email := range []string{"", "   "} {
+			nickname := fmt.Sprintf("After-%d", i)
+			if err := AllService.UserService.UpdateProfile(user.Id, nickname, email); err != nil {
+				t.Fatalf("UpdateProfile empty email=%q err=%v", email, err)
+			}
+			stored := loadUser(t, env, user.Id)
+			if stored.Email != "current@example.com" || stored.Nickname != nickname {
+				t.Fatalf("empty-email UpdateProfile email=%q stored=%+v", email, stored)
+			}
+		}
+	})
+
+	t.Run("flag on invalid stored email echoed updates nickname only", func(t *testing.T) {
+		env, _ := newOrgUsersProvisioningEnv(t, true)
+		user := seedUser(t, env, "not-an-email", "Before")
+		if err := AllService.UserService.UpdateProfile(user.Id, "After", " not-an-email "); err != nil {
+			t.Fatalf("UpdateProfile invalid stored email err=%v", err)
+		}
+		stored := loadUser(t, env, user.Id)
+		if stored.Email != "not-an-email" || stored.Nickname != "After" {
+			t.Fatalf("invalid stored email UpdateProfile stored=%+v, want nickname After and unchanged email", stored)
 		}
 	})
 

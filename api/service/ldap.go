@@ -36,6 +36,7 @@ var (
 	ErrLdapPasswordNotMatch     = errors.New("PasswordNotMatch")
 	ErrLdapLocalAccountConflict = errors.New("LDAP identity conflicts with a local-password account")
 	ErrLdapAmbiguousAccount     = errors.New("LDAP identity matches multiple local accounts")
+	ErrLdapUsernameConflict     = errors.New("LDAP username conflicts with an existing local account")
 )
 
 var errLdapIdentityChanged = errors.New("LDAP identity no longer matches the local account")
@@ -216,8 +217,9 @@ func (ls *LdapService) isUserInGroup(cfg *config.Ldap, ldapUser *LdapUser, group
 	return len(groupResult.Entries) > 0
 }
 
-// canonicalLdapUsername formats and validates a directory username with the
-// organization username rules. Invalid names are reported as not canonical.
+// canonicalLdapUsername validates a directory username and returns its canonical
+// form only when formatting changes case alone. Names that need non-case
+// normalization (for example space removal) are not canonicalized.
 func canonicalLdapUsername(raw string) (string, bool) {
 	if raw == "" {
 		return "", false
@@ -226,13 +228,18 @@ func canonicalLdapUsername(raw string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	if username != strings.ToLower(raw) {
+		return "", false
+	}
 	return username, true
 }
 
-// ldapUsernameLookupNames returns the canonical and raw directory usernames
-// used to match local accounts. Retaining the raw value finds legacy
-// raw-cased accounts for reuse instead of duplication; callers seeing more
-// than one match must fail closed.
+// ldapUsernameLookupNames returns the directory usernames used to match local
+// accounts. Only case-only canonicalization is a safe equivalence; when
+// formatting would remove or rewrite non-case characters (for example spaces),
+// only the raw directory username is used. Retaining the raw value finds legacy
+// raw-cased accounts for reuse instead of duplication; callers seeing more than
+// one match must fail closed.
 func ldapUsernameLookupNames(raw string) []string {
 	if raw == "" {
 		return nil
@@ -254,17 +261,76 @@ func ldapUsernameTarget(raw string) string {
 	return raw
 }
 
+// legacyLdapUsernameCanonical formats raw with the legacy pre-organization
+// rules (including non-case formatting); invalid names are not canonical.
+func legacyLdapUsernameCanonical(raw string) (string, bool) {
+	if raw == "" {
+		return "", false
+	}
+	username, err := validateOrgUsername(raw)
+	if err != nil {
+		return "", false
+	}
+	return username, true
+}
+
+// legacyLdapUsernameLookupNames returns the legacy formatted and raw lookup names.
+func legacyLdapUsernameLookupNames(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	names := make([]string, 0, 2)
+	if canonical, ok := legacyLdapUsernameCanonical(raw); ok {
+		names = append(names, canonical)
+	}
+	if len(names) == 0 || names[0] != raw {
+		names = append(names, raw)
+	}
+	return names
+}
+
+func legacyLdapUsernameTarget(raw string) string {
+	if canonical, ok := legacyLdapUsernameCanonical(raw); ok {
+		return canonical
+	}
+	return raw
+}
+
+func ldapUsernameLookupQueryForNames(tx *gorm.DB, names []string) (*gorm.DB, bool) {
+	if len(names) == 0 {
+		return tx, false
+	}
+	return tx.Where("username IN ?", names), true
+}
+
 // ldapUsernameLookupQuery restricts tx to local accounts whose username matches
 // the canonical or raw directory username under the database collation. It
 // returns false when raw yields no lookup names. Matching stays in SQL because
 // MySQL compares case-insensitively by default while SQLite and PostgreSQL
 // compare exactly.
 func ldapUsernameLookupQuery(tx *gorm.DB, raw string) (*gorm.DB, bool) {
-	names := ldapUsernameLookupNames(raw)
-	if len(names) == 0 {
-		return tx, false
+	return ldapUsernameLookupQueryForNames(tx, ldapUsernameLookupNames(raw))
+}
+
+// ldapUsernameStrippedConflict reports whether raw would be changed by
+// non-case username formatting (for example space removal) and a local account
+// matches the stripped canonical form. Such an account cannot be proven to
+// belong to this directory identity for username-based LDAP login/sync, so
+// those callers fail closed instead of reusing, refreshing or duplicating it.
+func ldapUsernameStrippedConflict(db *gorm.DB, raw string) (bool, error) {
+	if db == nil || raw == "" {
+		return false, nil
 	}
-	return tx.Where("username IN ?", names), true
+	stripped := formatOrgUsername(raw)
+	if stripped == "" || stripped == strings.ToLower(raw) {
+		return false, nil
+	}
+	var matched []model.User
+	if err := db.Model(&model.User{}).Where("LOWER(username) = ?", stripped).
+		Limit(1).Find(&matched).Error; err != nil {
+		return false, err
+	}
+	return len(matched) > 0, nil
 }
 
 // ldapUsernameMatchesLockedAccount re-evaluates the identified locked account
@@ -298,6 +364,13 @@ func syncLdapProfileUser(userID uint, lu *LdapUser, updateProfile bool) (*model.
 	targetUsername := ldapUsernameTarget(lu.Username)
 	var synced *model.User
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		conflict, err := ldapUsernameStrippedConflict(tx, lu.Username)
+		if err != nil {
+			return err
+		}
+		if conflict {
+			return ErrLdapUsernameConflict
+		}
 		var rows []model.User
 		query, ok := ldapUsernameLookupQuery(
 			tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&model.User{}), lu.Username)
@@ -350,11 +423,37 @@ func syncLdapProfileUser(userID uint, lu *LdapUser, updateProfile bool) (*model.
 }
 
 // mapToLocalUser checks whether the user exists locally; if not, creates one.
-// If the user exists and Ldap.Sync is enabled, it updates local info.
+// Username matching uses case-only canonicalization and fails closed on a
+// stripped-canonical collision for username-based LDAP login/sync.
 func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.User, error) {
+	return ls.mapToLocalUserWithUsernameRules(cfg, lu, false)
+}
+
+// mapToLocalUserByEmail preserves the legacy formatted canonical lookup/target
+// names for flag-off OAuth email-based LDAP mapping without the
+// stripped-canonical conflict rejection applied to username-based login/sync.
+func (ls *LdapService) mapToLocalUserByEmail(cfg *config.Ldap, lu *LdapUser) (*model.User, error) {
+	return ls.mapToLocalUserWithUsernameRules(cfg, lu, true)
+}
+
+func (ls *LdapService) mapToLocalUserWithUsernameRules(cfg *config.Ldap, lu *LdapUser, legacyEmail bool) (*model.User, error) {
 	userService := &UserService{}
+	lookupNames := ldapUsernameLookupNames
+	targetUsername := ldapUsernameTarget
+	if legacyEmail {
+		lookupNames = legacyLdapUsernameLookupNames
+		targetUsername = legacyLdapUsernameTarget
+	} else {
+		conflict, err := ldapUsernameStrippedConflict(DB, lu.Username)
+		if err != nil {
+			return nil, err
+		}
+		if conflict {
+			return nil, ErrLdapUsernameConflict
+		}
+	}
 	var matches []model.User
-	if query, ok := ldapUsernameLookupQuery(DB.Model(&model.User{}), lu.Username); ok {
+	if query, ok := ldapUsernameLookupQueryForNames(DB.Model(&model.User{}), lookupNames(lu.Username)); ok {
 		if err := query.Order("id asc").Find(&matches).Error; err != nil {
 			return nil, err
 		}
@@ -376,7 +475,7 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 	// If the user doesn't exist in local DB, create a new one
 	if localUser.Id == 0 {
 		newUser := lu.ToUser(nil)
-		newUser.Username = ldapUsernameTarget(lu.Username)
+		newUser.Username = targetUsername(lu.Username)
 		if organizationsFeatureEnabled() {
 			created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
 				Username: newUser.Username,
@@ -432,6 +531,9 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 				if errors.Is(err, ErrLdapLocalAccountConflict) {
 					return nil, ErrLdapLocalAccountConflict
 				}
+				if errors.Is(err, ErrLdapUsernameConflict) {
+					return nil, ErrLdapUsernameConflict
+				}
 				return nil, errors.Join(ErrLdapProfileSyncFailed, err)
 			}
 			localUser = synced
@@ -442,7 +544,7 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 			originalRole := localUser.Role
 			originalStatus := localUser.Status
 			lu.ToUser(localUser) // merges LDAP data into the existing user
-			localUser.Username = ldapUsernameTarget(lu.Username)
+			localUser.Username = targetUsername(lu.Username)
 			// Directory membership owns the admin role, but it never overwrites
 			// a locally assigned operator/auditor role: leaving the admin group
 			// demotes an admin to self-service only.
@@ -524,13 +626,17 @@ func (ls *LdapService) GetUserInfoByEmailLdap(email string) (*LdapUser, error) {
 	return ls.userResultToLdapUser(cfg, sr.Entries[0]), nil
 }
 
-// GetUserInfoByEmailLocal returns the user info from LDAP for the given email. if the user exists, it will synchronize the user information to local database.
+// GetUserInfoByEmailLocal returns LDAP user info for the email and syncs the
+// local user; flag-off OAuth keeps legacy canonical mapping, flag-on is strict.
 func (ls *LdapService) GetUserInfoByEmailLocal(email string) (*model.User, error) {
 	ldapUser, err := ls.GetUserInfoByEmailLdap(email)
 	if err != nil {
 		return &model.User{}, err
 	}
-	return ls.mapToLocalUser(&Config.Ldap, ldapUser)
+	if organizationsFeatureEnabled() {
+		return ls.mapToLocalUser(&Config.Ldap, ldapUser)
+	}
+	return ls.mapToLocalUserByEmail(&Config.Ldap, ldapUser)
 }
 
 // usernameSearchResult returns the search result for the given username.

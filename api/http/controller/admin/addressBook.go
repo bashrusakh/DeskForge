@@ -366,6 +366,10 @@ func (ct *AddressBook) Update(c *gin.Context) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
 			return
 		}
+		if errors.Is(err, service.ErrAddressBookCollectionOwnerInvalid) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
 		if service.OrganizationsFeatureEnabled() {
 			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
 			return

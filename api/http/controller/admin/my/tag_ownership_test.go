@@ -126,6 +126,55 @@ func TestMyTagUpdateAndDeleteOwnerPredicateInterleavings(t *testing.T) {
 	}
 }
 
+func TestMyTagUpdateInvalidCollectionPreservesDenialClassification(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		name := "flag_off"
+		if enabled {
+			name = "flag_on"
+		}
+		t.Run(name, func(t *testing.T) {
+			db, caller, other := newMyTagTest(t, enabled)
+			foreignColl := &model.AddressBookCollection{UserId: other.Id, Name: "foreign"}
+			if err := db.Create(foreignColl).Error; err != nil {
+				t.Fatal(err)
+			}
+			foreignTag := &model.Tag{UserId: other.Id, Name: "foreign-tag", Color: 1}
+			if err := db.Create(foreignTag).Error; err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				name     string
+				id       uint
+				collID   uint
+				wantFlag bool
+			}{
+				{"missing tag invalid collection", 999999, 999999, false},
+				{"missing tag foreign collection", 999999, foreignColl.Id, false},
+				{"foreign tag invalid collection", foreignTag.Id, 999999, true},
+				{"foreign tag foreign collection", foreignTag.Id, foreignColl.Id, true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					res := callMyListHandler(t, caller, (&Tag{}).Update,
+						fmt.Sprintf(`{"id":%d,"user_id":%d,"name":"hijacked","color":9,"collection_id":%d}`,
+							tc.id, caller.Id, tc.collID))
+					want := "Item not found"
+					if !enabled && tc.wantFlag {
+						want = "No access"
+					}
+					if res.Status != 200 || res.Code != 101 || res.Message != want {
+						t.Fatalf("tag update response = %+v, want code 101 message %q", res, want)
+					}
+				})
+			}
+			var stored model.Tag
+			if err := db.First(&stored, foreignTag.Id).Error; err != nil ||
+				stored.UserId != other.Id || stored.Name != "foreign-tag" || stored.Color != 1 {
+				t.Fatalf("foreign tag changed: %+v err=%v", stored, err)
+			}
+		})
+	}
+}
+
 func TestMyTagValidMutationsAndLegacyDenials(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		name := "flag_off"

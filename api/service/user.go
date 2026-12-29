@@ -444,6 +444,9 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 		if verifiedAssignments > 0 {
 			return fmt.Errorf("account still has %d verified device assignment(s); reassign the device(s) before deleting the account", verifiedAssignments)
 		}
+		if err := lockUserAddressBookCollections(tx, current.Id); err != nil {
+			return err
+		}
 		if err := tx.Delete(current).Error; err != nil {
 			return err
 		}
@@ -453,13 +456,13 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 		if err := tx.Where("user_id = ?", current.Id).Delete(&model.UserThird{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBook{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollection{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
 			return err
 		}
 		// Device-group grants name the account as grantee; they could never
@@ -503,8 +506,9 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 // organizations are enabled.
 var ErrSelfServiceEmailChangeDisabled = errors.New("email change requires administrator")
 
-// UpdateProfile writes only nickname when organizations are enabled (a different
-// email is rejected); explicit Select keeps nickname clearing working.
+// UpdateProfile writes only nickname when organizations are enabled (a non-empty
+// different email is rejected; empty leaves the stored email unchanged);
+// explicit Select keeps nickname clearing working.
 func (us *UserService) UpdateProfile(id uint, nickname, email string) error {
 	if organizationsFeatureEnabled() {
 		requestedEmail := strings.TrimSpace(email)
@@ -515,7 +519,7 @@ func (us *UserService) UpdateProfile(id uint, nickname, email string) error {
 		if current == nil {
 			return gorm.ErrRecordNotFound
 		}
-		if requestedEmail != strings.TrimSpace(current.Email) {
+		if requestedEmail != "" && requestedEmail != strings.TrimSpace(current.Email) {
 			return ErrSelfServiceEmailChangeDisabled
 		}
 		return DB.Model(&model.User{}).Where("id = ?", id).
@@ -868,8 +872,9 @@ func boundOauthProvisioningError(err error) error {
 
 // OauthPublicErrorMessage returns the bounded public message for an OAuth
 // provisioning or linking failure. Expected typed rejections keep their safe
-// message; all other causes render the fixed ErrOauthRegisterFailed text
-// without exposing raw error details.
+// message; quota rejections expose only the fixed public text without quota
+// names or usage/limit values, and all other causes render the fixed
+// ErrOauthRegisterFailed text without exposing raw error details.
 func OauthPublicErrorMessage(err error) string {
 	if err == nil {
 		return ""
@@ -886,6 +891,9 @@ func OauthPublicErrorMessage(err error) string {
 	}
 	var ent *EntitlementError
 	if errors.As(err, &ent) && IsEntitlementError(err) {
+		if ent.EntitlementCode() == EntitlementCodeQuota {
+			return "quota exceeded"
+		}
 		return ent.EntitlementMessage()
 	}
 	var orgEnt *orgEntitlementError
@@ -1212,7 +1220,8 @@ func (us *UserService) resolveOauthEmailTarget(db *gorm.DB, ldapUser *LdapUser, 
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) ||
 				errors.Is(err, errLdapIdentityChanged) ||
-				errors.Is(err, ErrLdapAmbiguousAccount) {
+				errors.Is(err, ErrLdapAmbiguousAccount) ||
+				errors.Is(err, ErrLdapUsernameConflict) {
 				return nil, ErrOauthEmailLinkRejected
 			}
 			return nil, boundOauthProvisioningError(err)

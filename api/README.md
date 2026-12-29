@@ -383,7 +383,9 @@ batches are likewise rejected whole.
   organization flag. A missing or foreign row gets the same bounded
   `101` `Operation failed` response (not a distinct not-found response); a
   mixed batch rolls back as a whole, and failure audits never carry a foreign
-  peer GUID.
+  peer GUID. A failed batch writes one failure audit entry per unique requested
+  row; when peer attribution or snapshot lookup fails, that fallback entry uses
+  the requested row number as `object_id`, organization 0 and no GUID.
 - **Logout scope exemption:** authenticated `/api/logout` (native `Authorization`
   `Bearer` token) and `/api/admin/logout` (admin `api-token`) remain
   authenticated and shadowed but are intentionally exempt from
@@ -396,12 +398,30 @@ batches are likewise rejected whole.
   organization-scoped deleted markers remain visible only to the former
   organization under the existing attribution rules (organization-zero and
   global-staff rows stay at 0); with the flag off, delete clears owner, group
-  and assignment. Status and delete projection writes and their success audit
-  entries derive from the peer row locked inside the write transaction, not an
-  earlier read. The assignment idempotent no-op check runs before flag-on
-  organization validation, so repeating an exact assignment, including a legacy
-  mixed row, succeeds without audit; new mixed assignments and promotion of
-  unverified legacy ownership remain rejected.
+  and assignment. With the flag on, status and delete audit attribution is
+  resolved before any HBBS command: if it cannot be resolved, `SetHbbsStatus`
+  returns an error and `DeleteDevice` returns `unknown` with
+  `reason=mutation_failed` plus the attribution error (batch rows report
+  `unknown`/`mutation_failed`), with no HBBS command sent and no projection or
+  audit change; flag-off performs no attribution queries. A confirmed status or
+  delete updates the projection and writes its success audit entry in one
+  transaction using the locked current peer row's organization attribution; if
+  post-command attribution lookup fails, the preflight organization is the
+  fallback (never an organization-0 entry with a foreign GUID), and unconfirmed
+  command/read-back `unknown` entries use the same fallback. A verified
+  rollback of that audited transaction is retried once; if it still fails, a
+  reconciliation path applies the confirmed HBBS projection state without a
+  success audit and the API still does not claim success (`SetHbbsStatus`
+  returns the underlying error; `DeleteDevice` returns `unknown` with the
+  closure reason `audit_failed`, `mutation_failed` or `not_found` plus the
+  underlying error, and a best-effort `failure` audit entry with that reason
+  and locked/preflight attribution).
+  Lost commits (`unknown`/`commit_unconfirmed`) and unverified rollbacks
+  (`unknown`/`rollback_unconfirmed`) are not retried or reconciled. The
+  assignment idempotent no-op check runs before flag-on organization
+  validation, so repeating an exact assignment, including a legacy mixed row,
+  succeeds without audit; new mixed assignments and promotion of unverified
+  legacy ownership remain rejected.
 - **Collections, rules and ACL:** collection ownership immutability and
   owner-scoped child deletes apply regardless of the feature flag:
   `UpdateCollection` changes only the collection name (a supplied owner cannot
@@ -665,27 +685,45 @@ matching LDAP directory user but no local candidate, the account is provisioned
 from the directory profile (directory email, nickname and enabled/disabled
 status, using the verified email only when the directory email is empty; the
 LDAP directory email remains trusted and is stored when present) under the
-canonical directory username formatted and validated with the organization
-2-32 rune rules, with its `UserThird` row in the same locked transaction and
-the normal expiry, seat and global quota checks. That canonical rule is shared
-with OAuth candidate resolution/locking, directory profile refresh and LDAP
-login (`Authenticate`); their lookups match both the canonical and raw
-directory username so a legacy raw-cased local account is reused and refreshed
+directory username when it is valid under the organization 2-32 rune rules and
+canonicalization changes case only (for example `Alice` to `alice`), with its
+`UserThird` row in the same locked transaction and the normal expiry, seat and
+global quota checks. A directory username that requires non-case formatting
+(for example ASCII-space removal, so `al ice` differs from `alice`) is not
+canonicalized: new-account OAuth LDAP provisioning rejects it with the fixed
+`OAuth account link rejected` error, and LDAP login uses the raw directory
+username. The case-only canonical rule is shared with OAuth candidate
+resolution/locking, directory profile refresh and LDAP login (`Authenticate`);
+their lookups match the canonical and raw directory username for case-only
+canonicalization so a legacy raw-cased local account is reused and refreshed
 instead of duplicated, while matching two different accounts fails closed
-(OAuth linking rejects; LDAP login fails). The canonical directory username is
-inserted directly without an LDAP-side existence lookup (so the directory
-entry cannot force a suffix); an existing local account matching the canonical
-or raw directory username is resolved as the same LDAP identity (a
-local-password account is rejected with the local-account conflict error, and
-a concurrent username collision fails bounded without modifying either
-account). A missing, empty or invalid directory username (after
-formatting/validation) rejects the LDAP identity with the fixed
-`OAuth account link rejected` error without creating an account or `UserThird`
-row only in this new-account provisioning path (verified email, matching
-directory user, no local candidate). An existing eligible local candidate
-matched by the verified OAuth email or LDAP username is resolved and linked
-before the canonical-username check and follows the existing-account linking
-rules instead. Existing-account linking accepts only a single candidate in the
+(OAuth linking rejects; LDAP login fails). Canonical-only matches are never
+treated as the same directory identity for username-based LDAP login/sync: if
+a directory username requires non-case formatting and a local account matches
+the stripped canonical form, LDAP login and sync fail closed (`LDAP username
+conflicts with an existing local account`) instead of reusing, refreshing or
+duplicating that account. Verified-email OAuth linking is unchanged and does
+not apply the stripped-canonical username conflict: an existing eligible local
+account matched by the verified OAuth email is resolved and linked even when
+the directory has a colliding stripped-canonical username, without LDAP
+profile refresh or canonical username matching. If the raw directory-named
+local account also exists separately, so the verified email or LDAP username
+matches more than one local candidate (for example the raw directory-named
+account plus a separate stripped-canonical account), resolution remains
+ambiguous and is rejected with `OAuth account link rejected`. The canonical
+directory username is inserted directly without an LDAP-side existence lookup (so the
+directory entry cannot force a suffix); an existing local account matching the
+case-only canonical or raw directory username is resolved as the same LDAP
+identity (a local-password account is rejected with the local-account conflict
+error, and a concurrent username collision fails bounded without modifying
+either account). A missing, empty, invalid or non-case-formatted directory
+username rejects the LDAP identity with the fixed `OAuth account link
+rejected` error without creating an account or `UserThird` row only in this
+new-account provisioning path (verified email, matching directory user, no
+local candidate). An existing eligible local candidate matched by the verified
+OAuth email or LDAP username is resolved and linked before the case-only
+canonical-username check and follows the existing-account linking rules
+instead. Existing-account linking accepts only a single candidate in the
 default organization that is a self-service member with a valid organization
 role while the default organization is enabled. The `UserThird`
 insert transaction revalidates and locks the default organization and
@@ -702,12 +740,13 @@ atomically with the profile refresh; a failed link insert leaves a committed
 profile refresh in place). Multiple candidates (including LDAP/email overlap),
 cross-organization, global-staff, unscoped or invalid-role accounts are
 rejected with the fixed `OAuth account link rejected` error without writing a
-third-party link or changing users. Expected bounded rejections (link
-rejection, entitlement seat/quota/license limits, disabled organization,
-username conflict and LDAP local-account conflict) render their safe public
-message; unexpected OAuth provisioning or linking failures render the bounded
-localized `OauthRegisterFailed` failure, with detailed causes logged
-server-side only.
+third-party link or changing users. Expected bounded rejections render their
+safe public message: link rejection, disabled organization, username conflict,
+LDAP local-account conflict, and entitlement seat, global user quota, feature
+and license-expiry limits; a license quota entitlement rejection renders the
+fixed `quota exceeded` without the quota name or usage/limit values.
+Unexpected OAuth provisioning or linking failures render the bounded localized
+`OauthRegisterFailed` failure, with detailed causes logged server-side only.
 LDAP admin-group membership never creates a global administrator or
 organization administrator while the flag is on. LDAP synchronization of an
 existing account refreshes only directory profile fields (username, email,
@@ -716,24 +755,39 @@ membership and tokens, propagates update failures (`LdapProfileSyncFailed`)
 instead of swallowing them, and cannot lift a local block or bypass
 organization seat limits; concurrent administrator profile edits remain
 last-writer-wins for those profile fields while membership state stays
-protected by its own owners. LDAP canonical-username lookup, creation and
-profile refresh apply in both flag modes: lookups match both canonical and raw
-directory usernames, so flag-off legacy simple/case behavior still finds and
-refreshes an existing raw-cased/local account instead of duplicating it. With
-the flag off, `POST /api/admin/user/updateCurrent` keeps self-service nickname
-and email editing with its uniqueness check, and registration, LDAP and OAuth
-provisioning keep their legacy single-tenant behavior, including directory
-role/status synchronization, unverified provider email storage, and email-based
-account linking without the verified-email gate.
+protected by its own owners. LDAP case-only canonical-username lookup, creation
+and profile refresh apply in both flag modes: lookups match both the canonical
+and raw directory username when canonicalization changes case only, while for
+username-based LDAP login/sync a directory username needing non-case formatting
+matches only raw and fails closed when a stripped-canonical local account
+exists. Flag-off OAuth+LDAP email-based account lookup and linking is not
+subject to that stripped-canonical fail-closed rule: it preserves the legacy
+formatted canonical lookup and target names (including non-case formatting such
+as space removal), so a matched directory user such as `Alice LDAP` or
+`al ice` finds, reuses and refreshes the existing legacy canonical local
+account (or provisions that canonical username, falling back to raw when
+invalid), while flag-on verified-email OAuth linking remains unchanged as
+described above and new flag-on OAuth LDAP provisioning still rejects
+non-case-formatted directory usernames with `OAuth account link rejected`.
+Flag-off legacy simple/case behavior still finds and refreshes an existing
+raw-cased/local account instead of duplicating it. With the flag off,
+`POST /api/admin/user/updateCurrent` retains full validation, uniqueness
+checking and self-service nickname and email editing, and registration, LDAP
+and OAuth provisioning keep their legacy single-tenant behavior, including
+directory role/status synchronization, unverified provider email storage, and
+email-based account linking without the verified-email gate.
 
 With the flag on, `POST /api/admin/user/updateCurrent` cannot change the
-current account's email: when the submitted trimmed email differs from the
-trimmed stored email (including clearing a stored address), the request returns
-a bounded failure carrying `email change requires administrator` without
-changing the email or nickname. Submitting an email matching the trimmed stored
-email (or an empty email when the stored email is empty) with a nickname update
-succeeds and writes only the nickname. Account email writes are limited to
-administrator account creation/update routes
+current account's email: only a non-empty trimmed email that differs from the
+trimmed stored email is rejected with a bounded failure carrying `email change
+requires administrator` without changing the email or nickname. An empty or
+omitted email, or one matching the trimmed stored email, updates only the
+nickname and leaves the stored email unchanged (so self-service cannot clear
+or change the email). Flag-on requests skip email format and length validation
+(so echoing a stored invalid or oversized email does not block a nickname
+update); nickname validation is unchanged. Flag-off retains full validation,
+uniqueness checking and nickname and email editing. Account email writes are
+limited to administrator account creation/update routes
 (`POST /api/admin/user/create`, `POST /api/admin/user/update` and the
 organization user create/update routes), trusted LDAP directory
 provisioning/sync, and flag-on verified OAuth new-account provisioning
@@ -766,7 +820,7 @@ an operation with an unknown outcome.
 
 The native API supports the personal and shared address-book contract (`/api/ab/personal`, `/api/ab/shared/profiles` and per-book peer/tag operations). The legacy `GET /api/ab` and `POST /api/ab` snapshot contract is no longer supported. RustDesk 1.2.3 and other clients requiring that contract must be upgraded; RustDesk 1.2.4 introduced support for the modern API.
 
-Personal tag creation and update validate a non-zero `collection_id` against the tag's effective owner, and the personal tag and address-book lists preload only the caller-owned `Collection`; a foreign or missing collection yields no `Collection`. These guards apply regardless of the organization flag (flag-off included). Native tag endpoints derive the owner and collection from the guid and ignore client-supplied ownership and collection-association fields. Personal tag, address-book and collection update/delete enforce the owner predicate in the write or delete statement itself, so a concurrently reassigned row is not changed; missing and foreign targets report the same not-found result with the flag on (flag-off legacy missing/foreign responses remain). Administrative tag updates require the final owner and collection to be consistent (a non-zero collection must belong to the owner being written) and report vanished rows as not found.
+Personal tag creation and update validate a non-zero `collection_id` against the tag's effective owner, and the personal tag and address-book lists preload only the caller-owned `Collection`; a foreign or missing collection yields no `Collection`. These guards apply regardless of the organization flag (flag-off included). Native tag endpoints derive the owner and collection from the guid and ignore client-supplied ownership and collection-association fields. Personal tag, address-book and collection update/delete enforce the owner predicate in the write or delete statement itself, so a concurrently reassigned row is not changed; missing and foreign targets report the same not-found result with the flag on (flag-off legacy missing/foreign responses remain). Address-book updates validate a non-zero collection against the final owner inside the write transaction in both flag modes: a missing or foreign collection yields `Params error`; database failures inside the locked collection validation keep their existing mappings (flag-on HTTP `503` `AuthDatabaseUnavailable`, flag-off `Operation failed` with the error), while pre-lock controller collection lookup failures retain the existing flag-on `503` and flag-off `Params error` behavior. Native `PeerDel` (`/api/ab/peer/{guid}`) includes both the device id and the collection id in its delete predicate, so a delete racing a device-id rename or collection move returns `Item not found` and keeps the row. Administrative tag updates require the final owner and collection to be consistent (a non-zero collection must belong to the owner being written) and report vanished rows as not found.
 
 Tag creation (`/api/admin/tag/create` and `/api/admin/my/tag/create`) rejects a client-supplied explicit `id` with `Params error` in both flag modes. With the flag on, collection creation rejects a client-supplied explicit id with `Params error`; collection-rule creation rejects such an id in both flag modes. Duplicate collection-rule constraint conflicts map to `Item exists` instead of a database-unavailable error. `/api/admin/address_book/batchCreate` deduplicates `user_ids`; with the flag on the batch is atomic, so any failure or conflict rolls back the whole batch and a conflict returns `Item exists` (flag-off keeps per-row results). With the flag on, `/api/admin/address_book/batchCreateFromPeers` and `/api/admin/my/address_book/batchCreateFromPeers` are atomic as well: any failure or conflict rolls back the whole candidate batch, a duplicate conflict returns `Item exists`, entitlement failures keep their entitlement mapping, and other database failures (including a per-peer lookup failure) return HTTP `503` `AuthDatabaseUnavailable`; flag-off keeps the legacy per-row handler behavior.
 
@@ -1324,17 +1378,26 @@ Recorded actions:
 | `user_delete` | the deleted account id | `cleared_assignments=<n>` on success, `reason=<class>` otherwise |
 
 Entries are written in the same database transaction as the audited mutation,
-so a failed audit write rolls the mutation back. A row's `result` states what
+so a failed audit write rolls the local mutation back. For an HBBS-confirmed
+peer status or delete lifecycle action the external command cannot be rolled
+back: a verifiably rolled-back projection/success-audit transaction is retried
+once, and if it still fails, a reconciliation path applies the confirmed HBBS
+state to the projection without a success entry. A row's `result` states what
 is actually known, not what was hoped:
 
-- `success`: the mutation and its entry committed together.
+- `success`: the audited mutation and its entry committed together; no
+  `success` entry is written without that committed audit.
 - `failure`: either a requested object did not exist (recorded inside the
-  transaction with `reason=not_found`), or the mutation verifiably did not
-  commit after a rollback (`reason=not_found`, `mutation_failed` or
-  `audit_failed`).
+  transaction with `reason=not_found`), or the audited transaction verifiably
+  rolled back (`reason=not_found`, `mutation_failed` or `audit_failed`). For a
+  confirmed HBBS peer status/delete action, the recorded entry describes that
+  failed projection/success-audit transaction; the projection may still be
+  reconciled to the confirmed HBBS state without a success entry.
 - `unknown`: the transaction outcome is ambiguous and the in-transaction row
-  may have committed. A commit can be applied even though `DB.Transaction`
-  returns its error, and GORM ignores rollback errors. The best-effort entry
+  may have committed, or an HBBS lifecycle command/read-back was unconfirmed
+  (`reason=command_unconfirmed` or `read_back_mismatch`, projection kept). A
+  commit can be applied even though `DB.Transaction` returns its error, and
+  GORM ignores rollback errors. The best-effort entry
   outside the transaction says `reason=commit_unconfirmed` when the closure
   succeeded but the commit returned an error (the acknowledgement may have
   been lost), and `reason=rollback_unconfirmed` when the closure failed and a
@@ -1343,8 +1406,19 @@ is actually known, not what was hoped:
   effect; no current action emits it.
 
 A second row never contradicts a row the transaction may have committed: an
-ambiguous outcome is always recorded as `unknown`. The post-transaction entry
-is best effort and never changes the operation's returned error.
+ambiguous outcome is always recorded as `unknown`. For a confirmed HBBS
+lifecycle action, a post-rollback `failure` entry may coexist with a separately
+reconciled projection; the entry records the failed projection/success-audit
+transaction and no `success` entry is written for the reconciliation. The
+post-transaction entry is best effort and never changes the operation's
+returned error. A confirmed HBBS delete whose projection was reconciled without
+a committed success audit is reported as outcome `unknown` with the closure
+failure reason, not `deleted`; `unknown` therefore covers both an unconfirmed
+command (row kept) and that reconciled tombstone.
+
+A failed `my_session_revoke` transaction writes one entry per unique requested
+My Devices row; when peer attribution or snapshot lookup fails, the fallback
+entry uses the requested row number as `object_id`, organization 0 and no GUID.
 `GET /api/admin/server_audit/list` is available to administrators and the
 read-only auditor role; the `delete`/`batchDelete` routes are administrator-only.
 There is no personal list. Administrators can delete rows explicitly, and the
@@ -2051,11 +2125,34 @@ lifecycle: it removes the registration and reconciles the projection row to
 the flag off, reconciliation clears the row's owner, group and assignment,
 while with the flag on it keeps them so the tombstone retains its derived
 organization attribution and organization-scoped deleted markers for the former
-organization only. A retry on an already reconciled `registration_gone`
-tombstone is an idempotent success (`already_gone`, no command and no duplicate
-audit entry). A `NOT_FOUND` answer is reconciled as
+organization only. With the flag on, status and delete attribution is
+preflighted before any HBBS command; when it cannot be resolved no command is
+sent and the projection and audit are unchanged (`SetHbbsStatus` returns an
+error; `DeleteDevice` returns `unknown` with `mutation_failed`, and batch rows
+report `unknown`/`mutation_failed`), while flag-off performs no attribution
+queries. A confirmed status/delete updates the projection and writes its
+success audit entry in one transaction using the locked current peer row's
+organization attribution, with the preflight organization as fallback if
+post-command attribution fails; unconfirmed command/read-back `unknown` entries
+also use that fallback. A verified rollback is retried once; if the audited
+transaction still fails (for example the success audit write), a reconciliation
+path applies the confirmed HBBS projection state without a success audit, and
+the API still reports failure (`SetHbbsStatus` returns the underlying error;
+`DeleteDevice` returns `unknown` with `audit_failed`, `mutation_failed` or
+`not_found` per closure error plus the underlying error, and writes a
+best-effort `failure` audit entry with that reason and locked/preflight
+attribution). Lost commits
+(`unknown`/`commit_unconfirmed`) and unverified rollbacks
+(`unknown`/`rollback_unconfirmed`) are not retried or reconciled. `deleted`
+means HBBS confirmed the registration gone (or a read-back confirmed it was
+already absent) and the projection and success audit committed together;
+`unknown` also covers a confirmed HBBS delete whose projection was reconciled
+to the confirmed tombstone without a committed success audit; `not_found` means
+the requested row does not exist. A retry on an already reconciled
+`registration_gone` tombstone is an idempotent success (`already_gone`, no
+command and no duplicate audit entry). A `NOT_FOUND` answer is reconciled as
 `already_absent` only after a read-back confirms the registration is absent;
-if the read-back still finds it, the outcome is unknown and the row is kept.
+if the read-back still finds it, the outcome is `unknown` and the row is kept.
 Quarantined legacy rows with a NULL `guid` stay
 outside the sync until an operator resolves them, so a new projection row for
 the same device id can coexist with one.

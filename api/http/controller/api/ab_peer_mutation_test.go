@@ -46,6 +46,42 @@ func TestPeerDelRejectsCollectionMoveAfterLookup(t *testing.T) {
 	}
 }
 
+func TestPeerDelRejectsDeviceRenameAfterLookup(t *testing.T) {
+	db, user, principal, _, _, ownGuid := newAbScopeFailureFixture(t)
+	row := &model.AddressBook{Id: "peer-rename", UserId: user.Id}
+	if err := db.Create(row).Error; err != nil {
+		t.Fatal(err)
+	}
+	armed := true
+	const callbackName = "test:ab_peer_del_device_rename"
+	if err := db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if !armed || tx.Statement.Schema == nil || tx.Statement.Schema.Table != "address_books" {
+			return
+		}
+		armed = false
+		if _, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context,
+			"UPDATE address_books SET id = ? WHERE row_id = ?", "peer-renamed", row.RowId); err != nil {
+			_ = tx.AddError(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(callbackName) })
+
+	status, body := callAbScopeHandler(t, (&Ab{}).PeerDel, http.MethodDelete,
+		"/api/ab/peer/"+ownGuid, ownGuid, `["peer-rename"]`, user, principal)
+	if armed {
+		t.Fatal("device rename callback did not run")
+	}
+	if status != http.StatusBadRequest || body != `{"error":"Item not found"}` {
+		t.Fatalf("renamed delete status=%d body=%q, want Item not found", status, body)
+	}
+	var stored model.AddressBook
+	if err := db.First(&stored, row.RowId).Error; err != nil || stored.Id != "peer-renamed" || stored.UserId != user.Id {
+		t.Fatalf("renamed row retained = %+v err=%v", stored, err)
+	}
+}
+
 func TestPeerUpdateMapsVanishedRowToNotFound(t *testing.T) {
 	db, user, principal, _, _, ownGuid := newAbScopeFailureFixture(t)
 	row := &model.AddressBook{Id: "peer-vanish", UserId: user.Id}

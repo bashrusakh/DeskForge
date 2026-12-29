@@ -579,6 +579,55 @@ func resolveDeviceCliTargetUser(tx *gorm.DB, username string, tokenOrg uint, org
 	return &locked, true, nil
 }
 
+// deviceCliGroupLockAttempts bounds group delete re-resolution attempts.
+const deviceCliGroupLockAttempts = 2
+
+// resolveDeviceCliTargetGroup resolves a group name without locking the
+// name/org index, locks the one resolved row by primary key and re-checks the
+// name under database collation plus numeric org; deletes retry, races fail closed.
+func resolveDeviceCliTargetGroup(tx *gorm.DB, name string, tokenOrg uint, orgIsolation bool) (*model.DeviceGroup, error) {
+	for attempt := 0; attempt < deviceCliGroupLockAttempts; attempt++ {
+		query := tx.Model(&model.DeviceGroup{}).Select("id").Where("name = ?", name)
+		if orgIsolation {
+			query = query.Where("organization_id = ?", tokenOrg)
+		}
+		var candidates []model.DeviceGroup
+		if err := query.Order("id asc").Limit(2).Find(&candidates).Error; err != nil {
+			return nil, err
+		}
+		switch len(candidates) {
+		case 0:
+			return nil, ErrDeviceCliGroupNotFound
+		case 1:
+		default:
+			return nil, ErrDeviceCliGroupAmbiguous
+		}
+		var locked model.DeviceGroup
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", candidates[0].Id).First(&locked).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if orgIsolation && locked.OrganizationId != tokenOrg {
+			return nil, ErrDeviceCliGroupNotFound
+		}
+		var matched []model.DeviceGroup
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			Where("id = ? AND name = ?", locked.Id, name).
+			Limit(1).Find(&matched).Error; err != nil {
+			return nil, err
+		}
+		if len(matched) == 0 {
+			return nil, ErrDeviceCliGroupNotFound
+		}
+		return &locked, nil
+	}
+	return nil, ErrDeviceCliGroupNotFound
+}
+
 // deviceCliPeerOrgAttribution derives a peer's organization attribution from
 // the locked row: a verified non-global owner's organization, zero for a
 // verified global-staff owner, otherwise the device group's organization. A
@@ -736,7 +785,7 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 	// would deadlock. A locked peer scope/receipt precheck runs first in its
 	// own short transaction so a foreign or unreceipted peer never reveals a
 	// quota result; the assignment transaction revalidates the scope.
-	quotaChecked := false
+	quotaVerified := map[string]bool{}
 	sectionErr := license().WithQuotaLock(func(check func(name string, additional uint64) error) error {
 		quotaOrg, quotaOK := deviceCliTokenScopeForQuota(tokenId)
 		if quotaOK {
@@ -749,10 +798,25 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 				quotaAllowed = allowed
 			}
 			if quotaAllowed {
-				if err := checkDeviceCliAssignmentQuota(a, claim, quotaOrg, organizationsFeatureEnabled(), check); err != nil {
-					return err
+				verified, quotaErr := checkDeviceCliAssignmentQuota(a, claim, quotaOrg, organizationsFeatureEnabled(), check)
+				switch {
+				case quotaErr == nil:
+					quotaVerified = verified
+				case IsEntitlementError(quotaErr) && organizationsFeatureEnabled():
+					// DeviceGroupDelete can revoke attribution after the
+					// precheck commit; re-run the short locked precheck before
+					// exposing a quota rejection, falling through unverified.
+					allowed, err := deviceCliPeerScopePrecheck(claim, quotaOrg, lookup)
+					if err != nil {
+						return err
+					}
+					if allowed {
+						return quotaErr
+					}
+					quotaVerified = map[string]bool{}
+				default:
+					return quotaErr
 				}
-				quotaChecked = true
 			}
 		}
 		outcome = serverAuditTransaction(func(tx *gorm.DB) error {
@@ -784,30 +848,13 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 					deviceCliAfterTargetUserLockTestHook()
 				}
 			}
-			// Lock the named device group before the peer row so group deletion
-			// (group row then peer rows) serializes without lock-order cycles.
-			// Group resolution errors wait until the peer scope check so a
-			// foreign peer never reveals a group result.
+			// Lock the group primary key before the peer row so group deletion
+			// serializes without lock-order cycles; name resolution is
+			// non-locking and errors wait for the peer scope check.
 			var lockedGroup *model.DeviceGroup
 			var groupResolveErr error
 			if a.DeviceGroupName != nil && *a.DeviceGroupName != "" {
-				groupQuery := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-					Where("name = ?", *a.DeviceGroupName)
-				if orgIsolation {
-					groupQuery = groupQuery.Where("organization_id = ?", tokenOrg)
-				}
-				var groups []model.DeviceGroup
-				if err := groupQuery.Order("id asc").Limit(2).Find(&groups).Error; err != nil {
-					return err
-				}
-				switch len(groups) {
-				case 0:
-					groupResolveErr = ErrDeviceCliGroupNotFound
-				case 1:
-					lockedGroup = &groups[0]
-				default:
-					groupResolveErr = ErrDeviceCliGroupAmbiguous
-				}
+				lockedGroup, groupResolveErr = resolveDeviceCliTargetGroup(tx, *a.DeviceGroupName, tokenOrg, orgIsolation)
 			}
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("row_id = ?", claim.Peer.RowId).First(&before).Error; err != nil {
@@ -905,17 +952,18 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 			if a.DeviceUsername != nil {
 				target.Username = *a.DeviceUsername
 			}
-			// The positive quota delta comes from the locked before/target rows,
-			// not the pre-transaction quota read.
-			if orgIsolation {
-				if delta := PeerQuotaDeltaNames(&before, target.UserId, target.GroupId); len(delta) > 0 {
-					if !quotaChecked {
+			// Every final positive quota name must be verified under the quota
+			// lock, in both flag modes. Organization-bound mutations also
+			// recheck license expiry inside the locked transaction.
+			if delta := PeerQuotaDeltaNames(&before, target.UserId, target.GroupId); len(delta) > 0 {
+				for _, name := range delta {
+					if !quotaVerified[name] {
 						return errDeviceCliQuotaStateChanged
 					}
-					if tokenOrg > 0 {
-						if _, err := orgMutationEntitlements(tx); err != nil {
-							return err
-						}
+				}
+				if orgIsolation && tokenOrg > 0 {
+					if _, err := orgMutationEntitlements(tx); err != nil {
+						return err
 					}
 				}
 			}
@@ -1096,41 +1144,42 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 	return DeviceCliResult{Lines: a.responseLines(errorLines, fieldLines, true)}
 }
 
-// checkDeviceCliAssignmentQuota charges the quotas this CLI request would
-// newly consume. It runs under the quota lock but before the assignment
-// transaction (see assignResolvedDeviceCli). The target identity is read here
-// only to compute the delta; the transaction re-resolves it and owns the
-// answer, so a concurrently changed name cannot change the CLI semantics: an
-// unresolvable name is left to the transaction's own error and a failed
-// pre-read skips the check instead of pre-empting it.
-func checkDeviceCliAssignmentQuota(a DeviceCliAssignment, claim *PeerClaim, tokenOrg uint, orgScoped bool, check func(name string, additional uint64) error) error {
+// checkDeviceCliAssignmentQuota charges quotas the request would newly consume
+// and reports the names verified under the quota lock. A failed pre-read,
+// unresolved requested name, or empty delta reports nothing verified so the
+// locked transaction fails closed on a later positive delta.
+func checkDeviceCliAssignmentQuota(a DeviceCliAssignment, claim *PeerClaim, tokenOrg uint, orgScoped bool, check func(name string, additional uint64) error) (map[string]bool, error) {
+	verified := map[string]bool{}
 	var current model.Peer
 	if claim != nil {
 		current.RowId = claim.Peer.RowId
 	}
 	if err := DB.Select("row_id", "user_id", "group_id").
 		Where("row_id = ?", current.RowId).First(&current).Error; err != nil {
-		return nil
+		return verified, nil
 	}
 	targetUserId, targetGroupId := current.UserId, current.GroupId
+	resolved := true
 	if a.UserName != nil {
 		if *a.UserName == "" {
 			targetUserId = 0
-		} else if orgScoped {
-			var user model.User
-			query := scopedDeviceCliUserQuery(DB, tokenOrg)
-			if err := query.Select("id").Where("username = ?", *a.UserName).
-				First(&user).Error; err == nil {
-				targetUserId = user.Id
-			}
 		} else {
 			var user model.User
-			if err := DB.Select("id").Where("username = ?", *a.UserName).First(&user).Error; err == nil {
+			var err error
+			if orgScoped {
+				query := scopedDeviceCliUserQuery(DB, tokenOrg)
+				err = query.Select("id").Where("username = ?", *a.UserName).First(&user).Error
+			} else {
+				err = DB.Select("id").Where("username = ?", *a.UserName).First(&user).Error
+			}
+			if err == nil && user.Id != 0 {
 				targetUserId = user.Id
+			} else {
+				resolved = false
 			}
 		}
 	}
-	if a.DeviceGroupName != nil {
+	if resolved && a.DeviceGroupName != nil {
 		if *a.DeviceGroupName == "" {
 			targetGroupId = 0
 		} else {
@@ -1141,13 +1190,19 @@ func checkDeviceCliAssignmentQuota(a DeviceCliAssignment, claim *PeerClaim, toke
 			var groups []model.DeviceGroup
 			if err := query.Order("id asc").Limit(2).Find(&groups).Error; err == nil && len(groups) == 1 {
 				targetGroupId = groups[0].Id
+			} else {
+				resolved = false
 			}
 		}
 	}
+	if !resolved {
+		return verified, nil
+	}
 	for _, name := range PeerQuotaDeltaNames(&current, targetUserId, targetGroupId) {
 		if err := check(name, 1); err != nil {
-			return err
+			return verified, err
 		}
+		verified[name] = true
 	}
-	return nil
+	return verified, nil
 }

@@ -33,6 +33,27 @@ func TestAdminUserEmailUpdateFlagOn(t *testing.T) {
 		t.Fatalf("flag-on rejected email change stored=%+v err=%v", stored, err)
 	}
 	h.mustOK("member-token", http.MethodPost, "/api/admin/user/updateCurrent",
+		`{"nickname":"OmittedEmail"}`, nil)
+	if err := h.db.First(&stored, member.Id).Error; err != nil || stored.Email != "member@example.com" || stored.Nickname != "OmittedEmail" {
+		t.Fatalf("flag-on omitted email update stored=%+v err=%v", stored, err)
+	}
+
+	h.mustOK("member-token", http.MethodPost, "/api/admin/user/updateCurrent",
+		`{"nickname":"EmptyEmail","email":""}`, nil)
+	if err := h.db.First(&stored, member.Id).Error; err != nil || stored.Email != "member@example.com" || stored.Nickname != "EmptyEmail" {
+		t.Fatalf("flag-on empty email update stored=%+v err=%v", stored, err)
+	}
+
+	status, env, raw = h.request("member-token", http.MethodPost, "/api/admin/user/updateCurrent",
+		`{"nickname":"`+strings.Repeat("n", 129)+`"}`, nil)
+	if status != http.StatusOK || env.Code != 101 || env.Message == "" {
+		t.Fatalf("flag-on nickname validation status=%d env=%+v raw=%s", status, env, raw)
+	}
+	if err := h.db.First(&stored, member.Id).Error; err != nil || stored.Email != "member@example.com" || stored.Nickname != "EmptyEmail" {
+		t.Fatalf("flag-on invalid nickname changed stored=%+v err=%v", stored, err)
+	}
+
+	h.mustOK("member-token", http.MethodPost, "/api/admin/user/updateCurrent",
 		`{"nickname":"Updated","email":"member@example.com"}`, nil)
 	if err := h.db.First(&stored, member.Id).Error; err != nil || stored.Email != "member@example.com" || stored.Nickname != "Updated" {
 		t.Fatalf("flag-on nickname update stored=%+v err=%v", stored, err)
@@ -74,6 +95,46 @@ func TestAdminUserEmailUpdateFlagOnPaddedStoredEmail(t *testing.T) {
 	}
 }
 
+func TestAdminUserEmailUpdateFlagOnStoredEmailNotValidated(t *testing.T) {
+	cases := []struct {
+		name   string
+		stored string
+	}{
+		{name: "invalid stored email", stored: "not-an-email"},
+		{name: "oversized stored email", stored: strings.Repeat("a", 140) + "@example.com"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newOrgUsersRouterHarness(t, true)
+			global.ApiInitValidator()
+			org := h.createOrg("Stored Email Org", 0)
+			member := h.createUser("stored-email-member", model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+			if err := h.db.Model(member).Updates(map[string]any{"email": tc.stored, "nickname": "Before"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			h.grantToken(member, "stored-token")
+
+			h.mustOK("stored-token", http.MethodPost, "/api/admin/user/updateCurrent",
+				fmt.Sprintf(`{"nickname":"After","email":%q}`, tc.stored), nil)
+			var stored model.User
+			if err := h.db.First(&stored, member.Id).Error; err != nil ||
+				stored.Email != tc.stored || stored.Nickname != "After" {
+				t.Fatalf("flag-on stored email echo stored=%+v err=%v, want unchanged email %q", stored, err, tc.stored)
+			}
+
+			status, env, raw := h.request("stored-token", http.MethodPost, "/api/admin/user/updateCurrent",
+				`{"nickname":"Changed","email":"different@example.com"}`, nil)
+			if status != http.StatusOK || env.Code == 0 || !strings.Contains(env.Message, service.ErrSelfServiceEmailChangeDisabled.Error()) {
+				t.Fatalf("flag-on stored email different status=%d env=%+v raw=%s", status, env, raw)
+			}
+			if err := h.db.First(&stored, member.Id).Error; err != nil ||
+				stored.Email != tc.stored || stored.Nickname != "After" {
+				t.Fatalf("flag-on rejected stored email change stored=%+v err=%v", stored, err)
+			}
+		})
+	}
+}
+
 func TestAdminUserEmailUpdateFlagOff(t *testing.T) {
 	h := newOrgUsersRouterHarness(t, false)
 	global.ApiInitValidator()
@@ -83,9 +144,33 @@ func TestAdminUserEmailUpdateFlagOff(t *testing.T) {
 	}
 	h.grantToken(legacy, "legacy-token")
 
+	status, env, raw := h.request("legacy-token", http.MethodPost, "/api/admin/user/updateCurrent",
+		`{"nickname":"Bad","email":"not-an-email"}`, nil)
+	if status != http.StatusOK || env.Code != 101 || env.Message == "" {
+		t.Fatalf("flag-off invalid email status=%d env=%+v raw=%s", status, env, raw)
+	}
+	var stored model.User
+	if err := h.db.First(&stored, legacy.Id).Error; err != nil ||
+		stored.Email != "legacy@example.com" || stored.Nickname != "Before" {
+		t.Fatalf("flag-off invalid email changed stored=%+v err=%v", stored, err)
+	}
+
+	other := h.createUser("legacy-owner", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+	if err := h.db.Model(other).Update("email", "taken@example.com").Error; err != nil {
+		t.Fatal(err)
+	}
+	status, env, raw = h.request("legacy-token", http.MethodPost, "/api/admin/user/updateCurrent",
+		`{"nickname":"Taken","email":"taken@example.com"}`, nil)
+	if status != http.StatusOK || env.Code != 101 || !strings.Contains(env.Message, "email already in use") {
+		t.Fatalf("flag-off duplicate email status=%d env=%+v raw=%s", status, env, raw)
+	}
+	if err := h.db.First(&stored, legacy.Id).Error; err != nil ||
+		stored.Email != "legacy@example.com" || stored.Nickname != "Before" {
+		t.Fatalf("flag-off duplicate email changed stored=%+v err=%v", stored, err)
+	}
+
 	h.mustOK("legacy-token", http.MethodPost, "/api/admin/user/updateCurrent",
 		`{"nickname":"Legacy Updated","email":"legacy-new@example.com"}`, nil)
-	var stored model.User
 	if err := h.db.First(&stored, legacy.Id).Error; err != nil ||
 		stored.Email != "legacy-new@example.com" || stored.Nickname != "Legacy Updated" {
 		t.Fatalf("flag-off updateCurrent stored=%+v err=%v", stored, err)

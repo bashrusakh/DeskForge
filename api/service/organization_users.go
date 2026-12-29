@@ -755,6 +755,9 @@ func DeleteOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserD
 			if len(remaining) > 0 {
 				return ErrOrgUserVerifiedAssignment
 			}
+			if err := lockUserAddressBookCollections(tx, target.Id); err != nil {
+				return err
+			}
 			revoked, err := revokeOrgUserTokensTx(tx, target.Id)
 			if err != nil {
 				return err
@@ -765,13 +768,13 @@ func DeleteOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserD
 			if err := tx.Where("user_id = ?", target.Id).Delete(&model.UserThird{}).Error; err != nil {
 				return err
 			}
+			if err := tx.Where("user_id = ?", target.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
+				return err
+			}
 			if err := tx.Where("user_id = ?", target.Id).Delete(&model.AddressBook{}).Error; err != nil {
 				return err
 			}
 			if err := tx.Where("user_id = ?", target.Id).Delete(&model.AddressBookCollection{}).Error; err != nil {
-				return err
-			}
-			if err := tx.Where("user_id = ?", target.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
 				return err
 			}
 			if err := tx.Where("grantee_type = ? AND grantee_id = ?", model.GranteeTypeUser, target.Id).

@@ -131,7 +131,12 @@ func fakeLDAPUserMatches(filter string, u fakeLDAPUser) bool {
 
 func newOAuthLDAPEnv(t *testing.T, srv *fakeLDAPServer) (*orgUsersServiceEnv, *model.Organization) {
 	t.Helper()
-	env, defaultOrg := newOrgUsersProvisioningEnv(t, true)
+	return newOAuthLDAPEnvWithFlag(t, srv, true)
+}
+
+func newOAuthLDAPEnvWithFlag(t *testing.T, srv *fakeLDAPServer, organizationsEnabled bool) (*orgUsersServiceEnv, *model.Organization) {
+	t.Helper()
+	env, defaultOrg := newOrgUsersProvisioningEnv(t, organizationsEnabled)
 	if err := env.db.Create(&model.Oauth{Op: "github", OauthType: "github"}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +167,8 @@ func requireOAuthLDAPUserUnchanged(t *testing.T, env *orgUsersServiceEnv, target
 	t.Helper()
 	var stored model.User
 	if err := env.db.First(&stored, target.Id).Error; err != nil ||
-		stored.Email != target.Email || stored.Nickname != target.Nickname ||
+		stored.Username != target.Username || stored.Email != target.Email ||
+		stored.Nickname != target.Nickname ||
 		stored.Role != target.Role || stored.OrganizationId != target.OrganizationId ||
 		stored.OrgRole != target.OrgRole || stored.Status != target.Status {
 		t.Fatalf("OAuth LDAP rejection changed user=%+v stored=%+v err=%v", target, stored, err)

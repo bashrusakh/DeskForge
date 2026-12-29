@@ -147,23 +147,28 @@ func TestOAuthFlagOnVerifiedEmailProvisionsLdapProfileAccount(t *testing.T) {
 		}
 	})
 
-	t.Run("sanitizes canonical LDAP username without LDAP suffix", func(t *testing.T) {
+	t.Run("rejects LDAP username requiring non-case normalization without writes", func(t *testing.T) {
 		srv := newFakeLDAPServer(t, false, fakeLDAPUser{
 			dn: "uid=Alice LDAP,dc=example,dc=com", uid: "Alice LDAP", mail: "alice.ldap@example.com",
 			givenName: "Alice", sn: "Spaced",
 		})
-		_, defaultOrg := newOAuthLDAPEnv(t, srv)
+		env, _ := newOAuthLDAPEnv(t, srv)
+		beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
 		err, created := AllService.UserService.RegisterByOauth(&model.OauthUser{
 			OpenId: "open-ldap-sanitize", Username: "oauth-sanitize", Email: "alice.ldap@example.com",
 			Name: "OAuth Sanitize", VerifiedEmail: true,
 		}, "github")
-		if err != nil {
-			t.Fatalf("sanitized LDAP profile OAuth err=%v user=%+v", err, created)
+		if !errors.Is(err, ErrOauthEmailLinkRejected) || created != nil {
+			t.Fatalf("spaced LDAP profile OAuth err=%v user=%+v, want ErrOauthEmailLinkRejected", err, created)
 		}
-		requireDefaultOrgOauthUser(t, created, "aliceldap", "alice.ldap@example.com", "Alice Spaced", "", defaultOrg.Id)
+		afterUsers, afterThirds := oauthLDAPCounts(t, env)
+		if afterUsers != beforeUsers || afterThirds != beforeThirds {
+			t.Fatalf("spaced LDAP profile OAuth wrote users=%d->%d thirds=%d->%d",
+				beforeUsers, afterUsers, beforeThirds, afterThirds)
+		}
 	})
 
-	t.Run("canonical local username match refreshes existing member", func(t *testing.T) {
+	t.Run("space-normalized username does not refresh canonical-only member", func(t *testing.T) {
 		srv := newFakeLDAPServer(t, false, fakeLDAPUser{
 			dn: "uid=Alice LDAP,dc=example,dc=com", uid: "Alice LDAP", mail: "collision@example.com",
 			givenName: "Alice", sn: "Collision",
@@ -171,27 +176,22 @@ func TestOAuthFlagOnVerifiedEmailProvisionsLdapProfileAccount(t *testing.T) {
 		env, defaultOrg := newOAuthLDAPEnv(t, srv)
 		existing := env.createUser("aliceldap", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
 		setOAuthLDAPUserProfile(t, env, existing, "local-owner@example.com", "Local Owner")
-		beforeUsers := countAllOrgUsers(t, env.db)
+		beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
 		err, linked := AllService.UserService.RegisterByOauth(&model.OauthUser{
 			OpenId: "open-ldap-collision", Username: "oauth-collision", Email: "collision@example.com",
 			Name: "OAuth Collision", VerifiedEmail: true,
 		}, "github")
-		if err != nil || linked == nil || linked.Id != existing.Id {
-			t.Fatalf("canonical LDAP username match err=%v user=%+v want %d", err, linked, existing.Id)
+		if !errors.Is(err, ErrOauthEmailLinkRejected) || linked != nil {
+			t.Fatalf("spaced LDAP username match err=%v user=%+v, want ErrOauthEmailLinkRejected", err, linked)
 		}
-		if linked.Username != "aliceldap" || linked.Email != "collision@example.com" ||
-			linked.Nickname != "Alice Collision" || linked.Status != model.COMMON_STATUS_ENABLE ||
-			linked.Role != model.RoleSelfService || linked.OrganizationId != defaultOrg.Id ||
-			linked.OrgRole != model.OrgRoleMember {
-			t.Fatalf("canonical LDAP match refreshed user=%+v", linked)
+		requireOAuthLDAPUserUnchanged(t, env, existing)
+		afterUsers, afterThirds := oauthLDAPCounts(t, env)
+		if afterUsers != beforeUsers || afterThirds != beforeThirds {
+			t.Fatal("spaced LDAP username match wrote users or UserThird")
 		}
-		if countAllOrgUsers(t, env.db) != beforeUsers {
-			t.Fatal("canonical LDAP username match created a duplicate user")
-		}
-		requireOauthUserThird(t, env, "open-ldap-collision", existing.Id)
 	})
 
-	t.Run("local password username collision fails without takeover", func(t *testing.T) {
+	t.Run("space-normalized username canonical-only local account fails closed", func(t *testing.T) {
 		srv := newFakeLDAPServer(t, false, fakeLDAPUser{
 			dn: "uid=Alice LDAP,dc=example,dc=com", uid: "Alice LDAP", mail: "collision@example.com",
 			givenName: "Alice", sn: "Collision",
@@ -207,8 +207,8 @@ func TestOAuthFlagOnVerifiedEmailProvisionsLdapProfileAccount(t *testing.T) {
 			OpenId: "open-ldap-collision-password", Username: "oauth-collision", Email: "collision@example.com",
 			Name: "OAuth Collision", VerifiedEmail: true,
 		}, "github")
-		if !errors.Is(err, ErrLdapLocalAccountConflict) || created != nil {
-			t.Fatalf("LDAP password username collision err=%v user=%+v, want ErrLdapLocalAccountConflict", err, created)
+		if !errors.Is(err, ErrOauthEmailLinkRejected) || created != nil {
+			t.Fatalf("LDAP password username collision err=%v user=%+v, want ErrOauthEmailLinkRejected", err, created)
 		}
 		requireOAuthLDAPUserUnchanged(t, env, existing)
 		afterUsers, afterThirds := oauthLDAPCounts(t, env)
