@@ -164,7 +164,7 @@
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
-            { id: 'connectByClient', label: T('RowConnect'), run: () => connectByClient(row.id) },
+            { id: 'connectByClient', label: T('RowConnect'), context: String(row.alias || row.hostname || row.id || '#' + row.row_id), icon: Connection, run: () => connectByClient(row.id) },
             { id: 'enableDevice', label: T('EnableDevice'), run: () => changeStatus(row, 0), visible: peerIsMatched(row), disabled: peerStatusActionDisabled(row, 0) },
             { id: 'disableDevice', label: T('DisableDevice'), run: () => changeStatus(row, 1), visible: peerIsMatched(row), disabled: peerStatusActionDisabled(row, 1) },
             { id: 'toAssign', label: T('Assign'), run: () => toAssign(row), visible: peerIsMatched(row) },
@@ -460,7 +460,7 @@
   import { useAppStore } from '@/store/app'
   import { connectByClient } from '@/utils/peer'
   import { normalizeDeviceId } from '@/utils/deviceConnection.ts'
-  import { ArrowUp, ArrowDown, Setting, Refresh } from '@element-plus/icons-vue'
+  import { ArrowUp, ArrowDown, Setting, Refresh, Connection } from '@element-plus/icons-vue'
   import { addressBookBatchCreateFromPeers as batchCreateFromPeers } from '@/api/client'
   import { useRepositories as useCollectionRepositories } from '@/views/address_book/collection'
   import createABForm from '@/views/peer/createABForm.vue'
@@ -1174,10 +1174,11 @@
 
   const tableColumns = computed(() => {
     const statusCol = { label: T('Status'), type: 'status', slot: 'status' }
+    const actionsCol = { label: T('Actions'), type: 'actions', slot: 'rowActions' }
     const dynamicCols = visibleColumns.value
         .filter(c => c.visible)
         .map(c => sortableColumn(columnProps[c.name] || { prop: c.name, label: c.label || c.name }, sortFields))
-    return [statusCol, ...dynamicCols, { label: T('Actions'), type: 'actions', slot: 'rowActions' }].map(deviceColumnWidth)
+    return [statusCol, actionsCol, ...dynamicCols].map(deviceColumnWidth)
   })
   const importFailureColumns = computed(() => [
     { type: 'index', index: (index: number) => importResult.failures[index]?.index ?? index, label: T('Index'), width: 80 },

@@ -40,16 +40,16 @@ ALL_COLUMNS = (
     "created_at", "updated_at", "match_state", "hbbs_status", "last_hbbs_seen",
     "last_sysinfo_at", "guid", "note",
 )
-COLUMN_INDEX = {"status": 1, **{name: 2 + index for index, name in enumerate(ALL_COLUMNS)},
-                "actions": 2 + len(ALL_COLUMNS)}
+COLUMN_INDEX = {"status": 1, "actions": 2,
+                **{name: 3 + index for index, name in enumerate(ALL_COLUMNS)}}
 HEADER_LABELS = (
-    ("literal", ""), ("key", "Status"), ("key", "Id"), ("key", "Hostname"),
+    ("literal", ""), ("key", "Status"), ("key", "Actions"), ("key", "Id"), ("key", "Hostname"),
     ("key", "Alias"), ("key", "OwnerGroup"), ("key", "Username"),
     ("key", "Os"), ("key", "LastOnlineTime"), ("key", "LastOnlineIp"), ("key", "Version"),
     ("key", "Cpu"), ("key", "Memory"), ("key", "Uuid"), ("key", "CreatedAt"),
     ("key", "UpdatedAt"), ("key", "DeviceRegistrationState"), ("key", "DeviceStatus"),
     ("key", "DeviceHbbsSeen"), ("key", "DeviceInventoryUpdated"), ("key", "DeviceGuid"),
-    ("key", "Note"), ("key", "Actions"),
+    ("key", "Note"),
 )
 MATRIX = [(width, height, lang, theme) for width, height in VIEWPORTS
           for lang in LOCALES for theme in ("light", "dark")]
@@ -271,6 +271,7 @@ GEOMETRY_JS = r"""() => {
       });
       return {
         align: alignOf(td),
+        isActions: td.classList.contains('data-table__cell--actions'),
         position: getComputedStyle(td).position,
         rect: box(td),
         cellRect: box(cell),
@@ -291,9 +292,11 @@ GEOMETRY_JS = r"""() => {
     }),
   }));
   const firstRow = rows[0] || null;
-  const actionIndex = firstRow ? firstRow.cells.length - 1 : -1;
+  const actionIndex = firstRow ? firstRow.cells.findIndex(cell => cell.isActions) : -1;
   const actionCell = actionIndex >= 0 ? firstRow.cells[actionIndex] : null;
   const previousCell = actionIndex > 0 ? firstRow.cells[actionIndex - 1] : null;
+  const nextCell = actionIndex >= 0 && actionIndex < firstRow.cells.length - 1
+    ? firstRow.cells[actionIndex + 1] : null;
   return {
     pageOverflow: root.scrollWidth - root.clientWidth,
     mainOverflow: main.scrollWidth - main.clientWidth,
@@ -312,6 +315,7 @@ GEOMETRY_JS = r"""() => {
     actionPosition: actionCell ? actionCell.position : null,
     actionRect: actionCell ? actionCell.rect : null,
     previousCellRight: previousCell ? previousCell.rect.right : null,
+    nextCellLeft: nextCell ? nextCell.rect.left : null,
     snapshotShort: q('.peer-snapshot__time .cell-text', page)?.innerText.trim() ?? null,
     snapshotText: q('.peer-snapshot', page)?.innerText.trim() ?? '',
     headerTitles: page.querySelectorAll('.el-table__header-wrapper [title]').length,
@@ -437,8 +441,6 @@ def check_head_devices(page, translate, lang, width, theme, output, report, labe
                 geometry["scrollContainerScrollWidth"] > geometry["scrollContainerClientWidth"] + 1,
                 f"{label}: scrollable-x table has no internal horizontal overflow")
         if width >= 1280:
-            require(geometry["actionPosition"] == "static",
-                    f"{label}: Actions cell is {geometry['actionPosition']!r}, expected static (R1) with internal table scroll")
             scrolled = page.evaluate("""() => {
                 const page = document.querySelector('.devices-page');
                 const wrap = [...page.querySelectorAll('.el-scrollbar__wrap')]
@@ -451,22 +453,21 @@ def check_head_devices(page, translate, lang, width, theme, output, report, labe
             }""")
             require(scrolled and scrolled["left"] > 0 and scrolled["windowX"] == 0,
                     f"{label}: internal table scroll did not move without scrolling the page: {scrolled}")
-        else:
-            require(geometry["actionPosition"] in ("static", "relative"),
-                    f"{label}: narrow Actions cell has unexpected fixed positioning {geometry['actionPosition']!r}")
-    else:
-        require(geometry["actionPosition"] in ("sticky", "fixed"),
-                f"{label}: non-overflowing table lost fixed/sticky Actions: {geometry['actionPosition']!r}")
-    require(geometry["actionRect"]["left"] >= geometry["previousCellRight"] - 0.5,
-            f"{label}: Actions cell overlaps data at scrollLeft=0 "
-            f"({geometry['actionRect']['left']} < {geometry['previousCellRight']})")
+    require(geometry["actionPosition"] in ("static", "relative"),
+            f"{label}: leading Actions cell is {geometry['actionPosition']!r}, expected static (R1) with no fixed overlay")
+    require(geometry["actionRect"] is not None and geometry["previousCellRight"] is not None and
+            geometry["nextCellLeft"] is not None and
+            geometry["actionRect"]["left"] >= geometry["previousCellRight"] - 0.5 and
+            geometry["actionRect"]["right"] <= geometry["nextCellLeft"] + 0.5,
+            f"{label}: leading Actions cell overlaps adjacent data "
+            f"({geometry['previousCellRight']} | {geometry['actionRect']} | {geometry['nextCellLeft']})")
 
     headers = geometry["headers"]
     expected_headers = [value if style == "literal" else translate(value)
                         for style, value in HEADER_LABELS]
     require([header["text"] for header in headers] == expected_headers,
             f"{label}: header labels changed: {[header['text'] for header in headers]} != {expected_headers}")
-    require(headers[0]["align"] == "center" and headers[-1]["align"] == "right" and
+    require(headers[0]["align"] == "center" and headers[COLUMN_INDEX["actions"]]["align"] == "right" and
             headers[COLUMN_INDEX["memory"]]["align"] == "right" and
             headers[COLUMN_INDEX["hbbs_status"]]["align"] == "left",
             f"{label}: selection/actions/size/status header alignment changed")
@@ -1133,9 +1134,9 @@ def check_default_columns_actions(browser, width, height, lang, theme, output, r
         page, pageerrors, console_errors = open_page(context, "/admin/devices", ".devices-page")
         try:
             wait_for_devices(page, translate, time_text=display_datetime(1000, lang))
-            expected_headers = ["", translate("Status"), translate("Id"), translate("Hostname"),
+            expected_headers = ["", translate("Status"), translate("Actions"), translate("Id"), translate("Hostname"),
                                 translate("OwnerGroup"), translate("Username"), translate("Os"),
-                                translate("LastOnlineTime"), translate("Actions")]
+                                translate("LastOnlineTime")]
             headers = [text.strip() for text in page.locator(".devices-page .el-table__header-wrapper thead th .cell").all_inner_texts()]
             require(headers == expected_headers, f"{label}: default columns changed: {headers} != {expected_headers}")
             geometry = page.evaluate(GEOMETRY_JS)
@@ -1145,12 +1146,17 @@ def check_default_columns_actions(browser, width, height, lang, theme, output, r
                     f"{label}: default columns unexpectedly overflow horizontally")
             require(geometry["scrollContainerScrollWidth"] <= geometry["scrollContainerClientWidth"] + 1,
                     f"{label}: default columns have internal horizontal overflow")
-            require(geometry["actionPosition"] in ("sticky", "fixed"),
-                    f"{label}: Actions cell is {geometry['actionPosition']!r}, expected sticky/fixed without overflow")
-            require(geometry["actionRect"]["left"] >= geometry["previousCellRight"] - 0.5 and
+            require(geometry["actionPosition"] in ("static", "relative"),
+                    f"{label}: leading Actions cell is {geometry['actionPosition']!r}, expected static without fixed overlay")
+            require(geometry["headers"][COLUMN_INDEX["actions"]]["align"] == "right",
+                    f"{label}: Actions header alignment changed")
+            require(geometry["actionRect"] is not None and geometry["previousCellRight"] is not None and
+                    geometry["nextCellLeft"] is not None and
+                    geometry["actionRect"]["left"] >= geometry["previousCellRight"] - 0.5 and
+                    geometry["actionRect"]["right"] <= geometry["nextCellLeft"] + 0.5 and
                     geometry["actionRect"]["right"] <= geometry["scrollerRight"] + 1 and
                     geometry["actionRect"]["left"] >= geometry["scrollerLeft"] - 1,
-                    f"{label}: Actions cell overlaps or escapes the table")
+                    f"{label}: leading Actions cell overlaps or escapes the table")
             if output:
                 page.screenshot(path=str(output / f"head-{label}.png"),
                                 full_page=True, animations="disabled")
@@ -2418,7 +2424,7 @@ def main():
                 browser, 1920, 1080, "en", "light", output, report))
             checked("head default columns 3440", lambda: check_default_columns_actions(
                 browser, 3440, 1440, "zh-CN", "dark", output, report))
-            print("PASS table UI head default-columns Actions sticky 1920/3440", flush=True)
+            print("PASS table UI head default-columns Actions static 1920/3440", flush=True)
             checked("head metrics", lambda: check_metrics(browser, output, report))
             checked("head dashboard", lambda: check_dashboard(browser, output, report))
             checked("head display timezone", lambda: check_display_timezone(browser, output, report))

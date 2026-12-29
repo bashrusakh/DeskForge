@@ -63,6 +63,7 @@
           row-key="id"
           :columns="[
             { label: T('Status'), type: 'status', slot: 'status' },
+            { label: T('Actions'), type: 'actions', slot: 'rowActions' },
             { prop: 'id', label: T('Id'), type: 'text', slot: 'id' },
             { prop: 'hostname', label: T('Hostname'), type: 'text' },
             { prop: 'alias', label: T('Alias'), type: 'text' },
@@ -75,8 +76,7 @@
             { prop: 'memory', label: T('Memory'), type: 'size' },
             { prop: 'uuid', label: T('Uuid'), type: 'text' },
             { prop: 'created_at', label: T('CreatedAt'), type: 'date' },
-            { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' },
-            { label: T('Actions'), type: 'actions', slot: 'rowActions' }
+            { prop: 'updated_at', label: T('UpdatedAt'), type: 'date' }
           ].map(column => sortableColumn(deviceColumnWidth(column), sortFields))"
       >
         <template #status="{ row }">
@@ -90,7 +90,7 @@
         </template>
         <template #rowActions="{ row }">
           <row-actions :actions="[
-            { id: 'connectByClient', label: T('RowConnect'), run: () => connectByClient(row.id) },
+            { id: 'connectByClient', label: T('RowConnect'), context: String(row.alias || row.hostname || row.id || '#' + row.row_id), icon: Connection, run: () => connectByClient(row.id) },
             { id: 'toWebClientLink', label: T('RowWebClient'), run: () => toWebClientLink(row), visible: Number(appStore.setting.appConfig.web_client) === 1 },
             { id: 'toAddressBook', label: T('AddToAddressBook'), run: () => toAddressBook(row) },
             { id: 'toView', label: T('View'), run: () => toView(row) },
@@ -232,7 +232,7 @@
 </template>
 
 <script setup lang="ts">
-  import { Refresh } from '@element-plus/icons-vue'
+  import { Refresh, Connection } from '@element-plus/icons-vue'
   import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
   import { myPeerList as list, myPeerRemove as remove, myPeerBatchDelete as batchRemove } from '@/api/client'
   import { ElMessage, ElMessageBox } from 'element-plus'
