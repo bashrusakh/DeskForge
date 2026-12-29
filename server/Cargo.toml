@@ -38,7 +38,7 @@ tokio-tungstenite = "0.30"
 # Socket write-stall timeout; do not time the duration of a complete message.
 tokio-io-timeout = "1.2"
 flexi_logger = { version = "0.32", features = ["async", "dont_minimize_extra_stacks"] }
-ipnetwork = "0.21"
+ipnetwork = "0.22"
 local-ip-address = "0.6"
 dns-lookup = "4"
 openssl = { version = "0.10", features = ["vendored"] }
