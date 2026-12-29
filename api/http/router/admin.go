@@ -104,8 +104,10 @@ func LoginBind(rg *gin.RouterGroup) {
 	// Logout needs BackendUserAuth here because LoginBind is registered before
 	// the authenticated admin group middleware. This keeps login public while
 	// ensuring the supplied api-token is placed in the request context for
-	// revocation.
-	rg.POST("/logout", middleware.BackendUserAuth(), middleware.OrgShadow(), middleware.OrgScopeAdmin(), cont.Logout)
+	// revocation. Organization scope is intentionally not required: every
+	// authenticated session, including an org-zero self-service session, must
+	// be able to revoke its own token.
+	rg.POST("/logout", middleware.BackendUserAuth(), middleware.OrgShadow(), cont.Logout)
 	rg.GET("/login-options", cont.LoginOptions)
 	rg.POST("/oidc/auth", cont.OidcAuth)
 	rg.GET("/oidc/auth-query", cont.OidcAuthQuery)

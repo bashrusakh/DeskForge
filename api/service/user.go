@@ -517,28 +517,6 @@ func (us *UserService) Update(u *model.User) error {
 	})
 }
 
-// UpdateLdapProfile refreshes only directory-owned profile fields under a
-// locked user row; local status, role and organization membership are never
-// written. Profile fields remain last-writer-wins under concurrent admin
-// edits while membership state stays protected by its owners.
-func (us *UserService) UpdateLdapProfile(id uint, username, email, nickname string) error {
-	if id == 0 {
-		return errors.New("invalid account")
-	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var current model.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
-			return err
-		}
-		return tx.Model(&current).Select("username", "email", "nickname").
-			Updates(map[string]any{
-				"username": username,
-				"email":    email,
-				"nickname": nickname,
-			}).Error
-	})
-}
-
 // UpdateAdmin only writes fields accepted by the admin update form.
 // Non-nil pointers allow clearing optional metadata without modifying omitted
 // fields or the existing generic account/LDAP update contract.
@@ -870,6 +848,35 @@ func boundOauthProvisioningError(err error) error {
 	return &oauthProvisioningError{cause: err}
 }
 
+// OauthPublicErrorMessage returns the bounded public message for an OAuth
+// provisioning or linking failure. Expected typed rejections keep their safe
+// message; all other causes render the fixed ErrOauthRegisterFailed text
+// without exposing raw error details.
+func OauthPublicErrorMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	switch {
+	case errors.Is(err, ErrOauthEmailLinkRejected):
+		return ErrOauthEmailLinkRejected.Error()
+	case errors.Is(err, ErrOrgUserUsernameExists):
+		return ErrOrgUserUsernameExists.Error()
+	case errors.Is(err, ErrOrganizationDisabled):
+		return ErrOrganizationDisabled.Error()
+	case errors.Is(err, ErrLdapLocalAccountConflict):
+		return ErrLdapLocalAccountConflict.Error()
+	}
+	var ent *EntitlementError
+	if errors.As(err, &ent) && IsEntitlementError(err) {
+		return ent.EntitlementMessage()
+	}
+	var orgEnt *orgEntitlementError
+	if errors.As(err, &orgEnt) && IsEntitlementError(err) {
+		return orgEnt.EntitlementMessage()
+	}
+	return ErrOauthRegisterFailed.Error()
+}
+
 // RegisterByOauth
 func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (error, *model.User) {
 	Lock.Lock("registerByOauth")
@@ -970,11 +977,7 @@ func canonicalOauthLdapUsername(ldapUser *LdapUser) (string, bool) {
 	if ldapUser == nil {
 		return "", false
 	}
-	username, err := validateOrgUsername(ldapUser.Username)
-	if err != nil {
-		return "", false
-	}
-	return username, true
+	return canonicalLdapUsername(ldapUser.Username)
 }
 
 // provisionOauthLdapDefaultOrgUser provisions the directory profile and links
@@ -1025,13 +1028,15 @@ func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op,
 		}
 	}
 	if directoryUser != nil {
-		if username, ok := canonicalOauthLdapUsername(directoryUser); ok {
-			created, err := provisionOauthLdapDefaultOrgUser(oauthUser, op, oauthType, email, directoryUser, username)
-			if err != nil {
-				return boundOauthProvisioningError(err), nil
-			}
-			return nil, created
+		username, ok := canonicalOauthLdapUsername(directoryUser)
+		if !ok {
+			return ErrOauthEmailLinkRejected, nil
 		}
+		created, err := provisionOauthLdapDefaultOrgUser(oauthUser, op, oauthType, email, directoryUser, username)
+		if err != nil {
+			return boundOauthProvisioningError(err), nil
+		}
+		return nil, created
 	}
 	username := us.formatUsername(oauthUser.Username)
 	usernameUnique := us.GenerateUsernameByOauth(username)
@@ -1055,9 +1060,13 @@ func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op,
 // a transaction and locks them in primary-key order, matching the shared
 // organization-row -> account-row lock order used by organization mutations.
 func lockOauthEmailCandidates(tx *gorm.DB, ldapUser *LdapUser, email string) ([]model.User, error) {
-	query := tx.Clauses(clause.Locking{Strength: "UPDATE"})
-	if ldapUser != nil && ldapUser.Username != "" {
-		query = query.Where("username = ? OR LOWER(email) = ?", ldapUser.Username, email)
+	query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&model.User{})
+	if ldapUser != nil {
+		if usernameQuery, ok := ldapUsernameLookupQuery(query, ldapUser.Username); ok {
+			query = usernameQuery.Or("LOWER(email) = ?", email)
+		} else {
+			query = query.Where("LOWER(email) = ?", email)
+		}
 	} else {
 		query = query.Where("LOWER(email) = ?", email)
 	}
@@ -1069,8 +1078,9 @@ func lockOauthEmailCandidates(tx *gorm.DB, ldapUser *LdapUser, email string) ([]
 }
 
 // linkOauthEmailTarget locks the default organization and candidate account,
-// revalidates the current resolution and link criteria, and inserts UserThird
-// in one transaction. The LDAP profile refresh performed by
+// revalidates the current resolution and link criteria, rechecks a locked
+// LDAP-mapped candidate's local-password conflict, and inserts UserThird in
+// one transaction. The LDAP profile refresh performed by
 // resolveOauthEmailTarget remains a separate committed transaction before this
 // link insert, not part of it.
 func (us *UserService) linkOauthEmailTarget(oauthUser *model.OauthUser, op, oauthType, email string, ldapUser *LdapUser, target *model.User) (*model.User, error) {
@@ -1097,6 +1107,15 @@ func (us *UserService) linkOauthEmailTarget(oauthUser *model.OauthUser, op, oaut
 		if target == nil || candidate.Id != target.Id || !linkableDefaultOrgMember(candidate, org.Id) {
 			return ErrOauthEmailLinkRejected
 		}
+		if ldapUser != nil {
+			ldapMapped, err := ldapUsernameMatchesLockedAccount(tx, candidate.Id, ldapUser.Username)
+			if err != nil {
+				return err
+			}
+			if ldapMapped && candidate.Password != "" {
+				return ErrLdapLocalAccountConflict
+			}
+		}
 		if err := createOauthUserThird(tx, candidate.Id, oauthUser, oauthType, op); err != nil {
 			return err
 		}
@@ -1110,16 +1129,21 @@ func (us *UserService) linkOauthEmailTarget(oauthUser *model.OauthUser, op, oaut
 }
 
 // resolveOauthEmailTarget resolves local email candidates read-only and returns
-// the single linkable default-organization member. Profile sync runs only after
-// the candidate and enabled default organization are validated.
+// the single linkable default-organization member. Non-creating profile
+// validation/sync runs only after the candidate and enabled default
+// organization are validated.
 func (us *UserService) resolveOauthEmailTarget(db *gorm.DB, ldapUser *LdapUser, email string) (*model.User, error) {
 	candidates := make([]*model.User, 0, 2)
 	seen := map[uint]struct{}{}
-	add := func(rows []model.User) {
+	ldapMatched := map[uint]struct{}{}
+	add := func(rows []model.User, viaLdapUsername bool) {
 		for i := range rows {
 			user := &rows[i]
 			if user.Id == 0 {
 				continue
+			}
+			if viaLdapUsername {
+				ldapMatched[user.Id] = struct{}{}
 			}
 			if _, ok := seen[user.Id]; ok {
 				continue
@@ -1128,18 +1152,20 @@ func (us *UserService) resolveOauthEmailTarget(db *gorm.DB, ldapUser *LdapUser, 
 			candidates = append(candidates, user)
 		}
 	}
-	if ldapUser != nil && ldapUser.Username != "" {
-		var rows []model.User
-		if err := db.Where("username = ?", ldapUser.Username).Find(&rows).Error; err != nil {
-			return nil, boundOauthProvisioningError(err)
+	if ldapUser != nil {
+		if query, ok := ldapUsernameLookupQuery(db.Model(&model.User{}), ldapUser.Username); ok {
+			var rows []model.User
+			if err := query.Find(&rows).Error; err != nil {
+				return nil, boundOauthProvisioningError(err)
+			}
+			add(rows, true)
 		}
-		add(rows)
 	}
 	var rows []model.User
 	if err := db.Where("LOWER(email) = ?", email).Find(&rows).Error; err != nil {
 		return nil, boundOauthProvisioningError(err)
 	}
-	add(rows)
+	add(rows, false)
 	if len(candidates) == 0 {
 		return nil, nil
 	}
@@ -1158,9 +1184,15 @@ func (us *UserService) resolveOauthEmailTarget(db *gorm.DB, ldapUser *LdapUser, 
 		!linkableDefaultOrgMember(candidate, org.Id) {
 		return nil, ErrOauthEmailLinkRejected
 	}
-	if ldapUser != nil && candidate.Username == ldapUser.Username {
-		synced, err := AllService.LdapService.mapToLocalUser(&Config.Ldap, ldapUser)
+	_, ldapMapped := ldapMatched[candidate.Id]
+	if ldapMapped {
+		synced, err := syncLdapProfileUser(candidate.Id, ldapUser, Config.Ldap.User.Sync)
 		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) ||
+				errors.Is(err, errLdapIdentityChanged) ||
+				errors.Is(err, ErrLdapAmbiguousAccount) {
+				return nil, ErrOauthEmailLinkRejected
+			}
 			return nil, boundOauthProvisioningError(err)
 		}
 		if synced == nil || synced.Id != candidate.Id || !linkableDefaultOrgMember(synced, org.Id) {

@@ -100,14 +100,20 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 		response.Fail(c, 101, "share not found")
 		return
 	}
-	deleted, err := (&service.PeerService{}).DeletedPeerIdsInScope(ownerScope, []string{sr.PeerId})
-	if err != nil {
-		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peer")
-		return
-	}
-	if deleted[sr.PeerId] {
-		response.Fail(c, 101, "peer not found")
-		return
+	// Organization-scoped shares already validated a live, admissible matched
+	// registration in ResolveSharedPeerForExchange; the scoped deleted probe
+	// would misread a live unassigned peer as deleted when an old organization
+	// tombstone shares its id. Global-scope shares keep the legacy check.
+	if ownerScope.Global {
+		deleted, err := (&service.PeerService{}).DeletedPeerIdsInScope(ownerScope, []string{sr.PeerId})
+		if err != nil {
+			response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peer")
+			return
+		}
+		if deleted[sr.PeerId] {
+			response.Fail(c, 101, "peer not found")
+			return
+		}
 	}
 
 	ab := service.AllService.AddressBookService.InfoByUserIdAndId(sr.UserId, sr.PeerId)

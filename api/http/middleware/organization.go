@@ -17,9 +17,11 @@ const orgContextKey = "orgContext"
 // OrgGuard resolves and enforces the organization context of an org portal
 // route. Organization admins address only their own organization from the
 // persisted account; global administrators must select an existing enabled
-// organization through the validated org_id query parameter. Missing, invalid
-// or disabled selections and all other roles are denied with the same 403
-// envelope.
+// organization through the validated org_id query parameter. The reloaded
+// account must also match the token-auth snapshot's authorization-relevant
+// role, MFA and organization membership/role. Missing, invalid or disabled
+// selections, stale snapshots and all other roles are denied with the same
+// 403 envelope.
 func OrgGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cur := service.AllService.UserService.CurUser(c)
@@ -29,7 +31,11 @@ func OrgGuard() gin.HandlerFunc {
 			return
 		}
 		raw, provided := c.GetQuery("org_id")
-		ctx, err := service.ResolveOrgContext(service.DB, cur.Id, raw, provided)
+		db := service.DB
+		if db != nil {
+			db = db.WithContext(c.Request.Context())
+		}
+		ctx, err := service.ResolveOrgContext(db, cur.Id, raw, provided)
 		if err != nil {
 			switch {
 			case errors.Is(err, service.ErrOrgContextDenied),
@@ -43,6 +49,11 @@ func OrgGuard() gin.HandlerFunc {
 				}
 				response.FailStatus(c, 500, 500, "organization context unavailable")
 			}
+			c.Abort()
+			return
+		}
+		if !orgScopeSnapshotMatches(cur, ctx.User) {
+			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
 			c.Abort()
 			return
 		}

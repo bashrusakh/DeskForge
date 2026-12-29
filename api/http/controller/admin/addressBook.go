@@ -137,13 +137,11 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	if ul > 1 {
-
+	f.UserIds = uniqueBatchUserIDs(f.UserIds)
+	if len(f.UserIds) > 1 {
 		f.Tags = []string{}
-
 		f.CollectionId = 0
 	}
-	f.UserIds = uniqueBatchUserIDs(f.UserIds)
 
 	/*for _, fu := range f.UserIds {
 		if fu == 0 {
@@ -340,8 +338,12 @@ func (ct *AddressBook) Update(c *gin.Context) {
 		return
 	}
 	t := f.ToAddressBook()
+	effectiveOwner := t.UserId
+	if effectiveOwner == 0 {
+		effectiveOwner = ex.UserId
+	}
 	if t.CollectionId > 0 {
-		owner, err := service.AllService.AddressBookService.CheckCollectionOwnerChecked(t.UserId, t.CollectionId)
+		owner, err := service.AllService.AddressBookService.CheckCollectionOwnerChecked(effectiveOwner, t.CollectionId)
 		if err != nil {
 			if service.OrganizationsFeatureEnabled() {
 				response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
@@ -358,6 +360,10 @@ func (ct *AddressBook) Update(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if errors.Is(err, service.ErrAddressBookEntryExists) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
 			return
 		}
 		if service.OrganizationsFeatureEnabled() {
@@ -553,26 +559,33 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		return
 	}
 	created, failed := 0, 0
-	for _, ab := range candidates {
-		if err := service.AllService.AddressBookService.Create(ab); err != nil {
+	if flagOn {
+		if err := service.AllService.AddressBookService.CreateBatch(candidates); err != nil {
 			if response.FailEntitlement(c, err) {
 				return
 			}
 			if errors.Is(err, service.ErrAddressBookEntryExists) {
-				if flagOn {
-					response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
-					return
-				}
-				failed++
-				continue
-			}
-			if flagOn {
-				response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+				response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
 				return
 			}
-			failed++
-		} else {
-			created++
+			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			return
+		}
+		created = len(candidates)
+	} else {
+		for _, ab := range candidates {
+			if err := service.AllService.AddressBookService.Create(ab); err != nil {
+				if response.FailEntitlement(c, err) {
+					return
+				}
+				if errors.Is(err, service.ErrAddressBookEntryExists) {
+					failed++
+					continue
+				}
+				failed++
+			} else {
+				created++
+			}
 		}
 	}
 	response.Success(c, gin.H{"created": created, "skipped": skipped, "failed": failed})

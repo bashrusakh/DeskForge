@@ -75,9 +75,18 @@ func (ps *PeerService) lifecycleCommands() PeerLifecycleCommands {
 }
 
 // peerAuditUnknown records a best-effort unknown result for an operation whose
-// outcome the server could not confirm. It never claims success.
+// outcome the server could not confirm. It never claims success. When the
+// peer's organization attribution cannot be resolved, no unattributable entry
+// is written.
 func peerAuditUnknown(operator *model.User, action string, peer *model.Peer, reason string) {
-	entry := peerAuditEntry(operator, action, peer)
+	var rowId uint
+	if peer != nil {
+		rowId = peer.RowId
+	}
+	entry, attributed := peerAuditBestEffortEntry(operator, action, peer, rowId)
+	if !attributed {
+		return
+	}
 	entry.Result = model.ServerAuditResultUnknown
 	entry.Context.Reason(reason)
 	recordServerAuditBestEffort(entry)
@@ -159,7 +168,10 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 				return gorm.ErrRecordNotFound
 			}
 		}
-		entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerStatus, &current)
+		entry, err := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerStatus, &current)
+		if err != nil {
+			return err
+		}
 		entry.Context.Count("status", int64(registration.Status))
 		return recordServerAudit(tx, entry)
 	})
@@ -180,10 +192,13 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 	rollbackVerified := readErr == nil &&
 		peerHbbsStatusEqual(after.HbbsStatus, snapshot.HbbsStatus) &&
 		after.HbbsStatusAt == snapshot.HbbsStatusAt
-	recordServerAuditBestEffort(serverAuditFailedEntry(
-		peerAuditEntry(operator, model.ServerAuditActionPeerStatus, snapshot),
-		outcome, serverAuditFailureReason(outcome.closureErr), rollbackVerified,
-	))
+	if entry, attributed := peerAuditBestEffortEntry(
+		operator, model.ServerAuditActionPeerStatus, snapshot, peer.RowId,
+	); attributed {
+		recordServerAuditBestEffort(serverAuditFailedEntry(
+			entry, outcome, serverAuditFailureReason(outcome.closureErr), rollbackVerified,
+		))
+	}
 	return outcome.txErr
 }
 
@@ -356,7 +371,10 @@ func reconcileDeletedPeer(outcome *PeerDeleteOutcome, peer *model.Peer, operator
 		if res.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}
-		entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerDelete, &current)
+		entry, err := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerDelete, &current)
+		if err != nil {
+			return err
+		}
 		if alreadyAbsent {
 			entry.Context.Reason(ServerAuditReasonAlreadyAbsent)
 		}
@@ -393,9 +411,12 @@ func reconcileDeletedPeer(outcome *PeerDeleteOutcome, peer *model.Peer, operator
 	default:
 		outcome.Reason = ServerAuditReasonRollbackUnconfirmed
 	}
-	recordServerAuditBestEffort(serverAuditFailedEntry(
-		peerAuditEntry(operator, model.ServerAuditActionPeerDelete, snapshot),
-		txOutcome, serverAuditFailureReason(txOutcome.closureErr), rollbackVerified,
-	))
+	if entry, attributed := peerAuditBestEffortEntry(
+		operator, model.ServerAuditActionPeerDelete, snapshot, peer.RowId,
+	); attributed {
+		recordServerAuditBestEffort(serverAuditFailedEntry(
+			entry, txOutcome, serverAuditFailureReason(txOutcome.closureErr), rollbackVerified,
+		))
+	}
 	return *outcome
 }

@@ -726,7 +726,7 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				if err := db.Model(userB).Update("email", "Other.User@Example.COM").Error; err != nil {
 					t.Fatal(err)
 				}
-				userA := env.createUser("stage4-oauth-a", model.RoleSelfService, orgA.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+				userA := env.createUser("Stage4OAuthA", model.RoleSelfService, orgA.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
 				if err := db.Model(userA).Update("email", "Default.User@Example.COM").Error; err != nil {
 					t.Fatal(err)
 				}
@@ -739,23 +739,142 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				if err != nil || got == nil || got.Id != userA.Id {
 					t.Fatalf("default-org OAuth email resolution = %+v, %v; want user %d", got, err, userA.Id)
 				}
-				if err := userService.UpdateLdapProfile(
-					userA.Id, "stage4-oauth-a-ldap", "Updated.User@Example.COM", "Stage4 LDAP",
-				); err != nil {
-					t.Fatalf("UpdateLdapProfile: %v", err)
+				synced, err := syncLdapProfileUser(userA.Id, &LdapUser{
+					Username: "Stage4OAuthA", Email: "Updated.User@Example.COM",
+					FirstName: "Stage4", LastName: "LDAP", Enabled: true,
+				}, true)
+				if err != nil || synced == nil || synced.Id != userA.Id {
+					t.Fatalf("syncLdapProfileUser: user=%+v err=%v", synced, err)
 				}
 				var stored model.User
 				if err := db.First(&stored, userA.Id).Error; err != nil {
 					t.Fatal(err)
 				}
-				if stored.Username != "stage4-oauth-a-ldap" || stored.Email != "Updated.User@Example.COM" ||
+				if stored.Username != "stage4oautha" || stored.Email != "Updated.User@Example.COM" ||
 					stored.Nickname != "Stage4 LDAP" || stored.Role != model.RoleSelfService ||
 					stored.Status != model.COMMON_STATUS_ENABLE || stored.OrganizationId != orgA.Id ||
 					stored.OrgRole != model.OrgRoleMember {
-					t.Fatalf("UpdateLdapProfile stored = %+v, want updated profile with preserved role/status/org", stored)
+					t.Fatalf("syncLdapProfileUser stored = %+v, want updated profile with preserved role/status/org", stored)
+				}
+				if synced.Username != stored.Username || synced.Email != stored.Email || synced.Nickname != stored.Nickname {
+					t.Fatalf("syncLdapProfileUser returned = %+v, want stored profile %+v", synced, stored)
 				}
 				if got, err := userService.resolveOauthEmailTarget(db, nil, "updated.user@example.com"); err != nil || got == nil || got.Id != userA.Id {
 					t.Fatalf("updated mixed-case OAuth email resolution = %+v, %v; want user %d", got, err, userA.Id)
+				}
+			})
+
+			t.Run("oauth_ldap_username_collation", func(t *testing.T) {
+				reset(t)
+				srv := newFakeLDAPServer(t, false, fakeLDAPUser{
+					dn: "uid=Alice,dc=example,dc=com", uid: "Alice", mail: "alice.case@example.com",
+					givenName: "Alice", sn: "Collation",
+				})
+				env := stage4PortabilityEnv(t, db)
+				enableOauthTestLDAP(env, srv)
+				createOauthTestProvider(t, env)
+				defaultOrg := env.createOrg("Stage4 OAuth LDAP Collation", 0)
+				local := env.createUser("ALICE", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+				if err := db.Model(local).Updates(map[string]any{
+					"email": "local.owner@example.com", "password": "local-password-hash",
+				}).Error; err != nil {
+					t.Fatalf("seed case-variant local account: %v", err)
+				}
+				beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
+				err, linked := AllService.UserService.RegisterByOauth(&model.OauthUser{
+					OpenId: "stage4-oauth-ldap-collation", Username: "oauth-collation",
+					Email: "Alice.Case@Example.com", Name: "OAuth Collation", VerifiedEmail: true,
+				}, "github")
+				if spec.name == "mysql" {
+					if !errors.Is(err, ErrLdapLocalAccountConflict) || linked != nil {
+						t.Fatalf("MySQL collation LDAP conflict err=%v user=%+v, want ErrLdapLocalAccountConflict", err, linked)
+					}
+					afterUsers, afterThirds := oauthLDAPCounts(t, env)
+					if afterUsers != beforeUsers || afterThirds != beforeThirds ||
+						orgUsersCountRows(t, db, &model.UserThird{}, "open_id = ?", "stage4-oauth-ldap-collation") != 0 {
+						t.Fatalf("MySQL collation LDAP conflict counts users=%d->%d thirds=%d->%d",
+							beforeUsers, afterUsers, beforeThirds, afterThirds)
+					}
+					var stored model.User
+					if err := db.First(&stored, local.Id).Error; err != nil ||
+						stored.Username != "ALICE" || stored.Email != "local.owner@example.com" ||
+						stored.Password != "local-password-hash" {
+						t.Fatalf("MySQL collation LDAP conflict changed local account: %+v err=%v", stored, err)
+					}
+					return
+				}
+				if err != nil || linked == nil || linked.Id == local.Id || linked.Username != "alice" ||
+					linked.Email != "alice.case@example.com" || linked.Nickname != "Alice Collation" ||
+					linked.OrganizationId != defaultOrg.Id {
+					t.Fatalf("exact-collation LDAP provisioning err=%v user=%+v local=%d", err, linked, local.Id)
+				}
+				requireOauthUserThird(t, env, "stage4-oauth-ldap-collation", linked.Id)
+				afterUsers, afterThirds := oauthLDAPCounts(t, env)
+				if afterUsers != beforeUsers+1 || afterThirds != beforeThirds+1 {
+					t.Fatalf("exact-collation LDAP provisioning counts users=%d->%d thirds=%d->%d",
+						beforeUsers, afterUsers, beforeThirds, afterThirds)
+				}
+				var storedLocal model.User
+				if err := db.First(&storedLocal, local.Id).Error; err != nil ||
+					storedLocal.Username != "ALICE" || storedLocal.Email != "local.owner@example.com" ||
+					storedLocal.Password != "local-password-hash" {
+					t.Fatalf("exact-collation LDAP provisioning changed local account: %+v err=%v", storedLocal, err)
+				}
+			})
+
+			t.Run("oauth_ldap_link_collation", func(t *testing.T) {
+				reset(t)
+				srv := newFakeLDAPServer(t, false, fakeLDAPUser{
+					dn: "uid=Alice,dc=example,dc=com", uid: "Alice", mail: "alice.link@example.com",
+					givenName: "Alice", sn: "Link",
+				})
+				env := stage4PortabilityEnv(t, db)
+				enableOauthTestLDAP(env, srv)
+				env.cfg.Ldap.User.Sync = false
+				createOauthTestProvider(t, env)
+				defaultOrg := env.createOrg("Stage4 OAuth LDAP Link Collation", 0)
+				local := env.createUser("ALICE", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+				if err := db.Model(local).Update("email", "alice.link@example.com").Error; err != nil {
+					t.Fatalf("seed link-collation local account: %v", err)
+				}
+				directoryUser, err := AllService.LdapService.GetUserInfoByEmailLdap("alice.link@example.com")
+				if err != nil {
+					t.Fatalf("load LDAP directory user: %v", err)
+				}
+				target, err := (&UserService{}).resolveOauthEmailTarget(db, directoryUser, "alice.link@example.com")
+				if err != nil || target == nil || target.Id != local.Id {
+					t.Fatalf("resolve link-collation candidate err=%v target=%+v want %d", err, target, local.Id)
+				}
+				if err := db.Model(&model.User{}).Where("id = ?", local.Id).
+					Update("password", "local-password-hash").Error; err != nil {
+					t.Fatal(err)
+				}
+				beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
+				linked, err := (&UserService{}).linkOauthEmailTarget(
+					&model.OauthUser{OpenId: "stage4-oauth-ldap-link-collation", Username: "oauth-link-collation",
+						Email: "alice.link@example.com", VerifiedEmail: true},
+					"github", "github", "alice.link@example.com", directoryUser, target,
+				)
+				if spec.name == "mysql" {
+					if linked != nil || !errors.Is(err, ErrLdapLocalAccountConflict) {
+						t.Fatalf("MySQL collation LDAP link conflict err=%v user=%+v, want ErrLdapLocalAccountConflict", err, linked)
+					}
+					afterUsers, afterThirds := oauthLDAPCounts(t, env)
+					if afterUsers != beforeUsers || afterThirds != beforeThirds ||
+						orgUsersCountRows(t, db, &model.UserThird{}, "open_id = ?", "stage4-oauth-ldap-link-collation") != 0 {
+						t.Fatalf("MySQL collation LDAP link conflict counts users=%d->%d thirds=%d->%d",
+							beforeUsers, afterUsers, beforeThirds, afterThirds)
+					}
+					return
+				}
+				if err != nil || linked == nil || linked.Id != local.Id {
+					t.Fatalf("exact-collation LDAP link err=%v user=%+v want %d", err, linked, local.Id)
+				}
+				requireOauthUserThird(t, env, "stage4-oauth-ldap-link-collation", local.Id)
+				afterUsers, afterThirds := oauthLDAPCounts(t, env)
+				if afterUsers != beforeUsers || afterThirds != beforeThirds+1 {
+					t.Fatalf("exact-collation LDAP link counts users=%d->%d thirds=%d->%d",
+						beforeUsers, afterUsers, beforeThirds, afterThirds)
 				}
 			})
 

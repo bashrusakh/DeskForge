@@ -156,6 +156,20 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 				if lockedUser != nil && assignDeviceAfterUserLockTestHook != nil {
 					assignDeviceAfterUserLockTestHook()
 				}
+				var lockedGroup *model.DeviceGroup
+				pendingGroupNotFound := false
+				if groupId != nil && *groupId > 0 {
+					var group model.DeviceGroup
+					err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+						Select("id", "organization_id").First(&group, *groupId).Error
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						pendingGroupNotFound = true
+					} else if err != nil {
+						return err
+					} else {
+						lockedGroup = &group
+					}
+				}
 				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 					Where("row_id = ?", rowId).First(&before).Error; err != nil {
 					return err
@@ -180,12 +194,18 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 					return errPeerAssignUserLockRetry
 				}
 				if targetGroupId > 0 {
-					var count int64
-					if err := tx.Model(&model.DeviceGroup{}).Where("id = ?", targetGroupId).Count(&count).Error; err != nil {
-						return err
-					}
-					if count == 0 {
-						return ErrPeerAssignGroupNotFound
+					if groupId != nil && *groupId > 0 {
+						if pendingGroupNotFound || lockedGroup == nil || lockedGroup.Id != targetGroupId {
+							return ErrPeerAssignGroupNotFound
+						}
+					} else {
+						var count int64
+						if err := tx.Model(&model.DeviceGroup{}).Where("id = ?", targetGroupId).Count(&count).Error; err != nil {
+							return err
+						}
+						if count == 0 {
+							return ErrPeerAssignGroupNotFound
+						}
 					}
 				}
 				// An omitted user_id preserves the stored assignment state exactly:
@@ -214,7 +234,9 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 					groupOrg := uint(0)
 					if targetGroupId > 0 {
 						var group model.DeviceGroup
-						if err := tx.Select("id", "organization_id").First(&group, targetGroupId).Error; err != nil {
+						if lockedGroup != nil && lockedGroup.Id == targetGroupId {
+							group = *lockedGroup
+						} else if err := tx.Select("id", "organization_id").First(&group, targetGroupId).Error; err != nil {
 							return err
 						}
 						groupOrg = group.OrganizationId
@@ -258,7 +280,10 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 				if res.RowsAffected == 0 {
 					return gorm.ErrRecordNotFound
 				}
-				entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerAssign, &before)
+				entry, err := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerAssign, &before)
+				if err != nil {
+					return err
+				}
 				if organizationsFeatureEnabled() && finalOrgKnown {
 					entry.OrganizationId = featureAuditOrganization(finalOrgID)
 				}
@@ -307,8 +332,16 @@ func (ps *PeerService) AssignDevice(rowId uint, userId, groupId *uint, operator 
 			after.UserId == before.UserId &&
 			after.GroupId == before.GroupId &&
 			after.AssignmentState == before.AssignmentState
-	entry := peerAuditEntry(operator, model.ServerAuditActionPeerAssign, &before)
-	if before.RowId == 0 {
+	var entry ServerAuditEntry
+	if before.RowId != 0 {
+		snapshot, attributed := peerAuditBestEffortEntry(
+			operator, model.ServerAuditActionPeerAssign, &before, rowId,
+		)
+		if !attributed {
+			return nil, outcome.txErr
+		}
+		entry = snapshot
+	} else {
 		entry = peerAuditRequested(operator, model.ServerAuditActionPeerAssign, rowId)
 	}
 	if organizationsFeatureEnabled() && finalOrgKnown {

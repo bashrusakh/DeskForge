@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"gorm.io/gorm"
@@ -100,6 +101,52 @@ func TestMyTagFlagOffLegacyDenials(t *testing.T) {
 				if stored.UserId != f.other.Id || stored.Name != "foreign" || stored.Color != 4 {
 					t.Fatalf("foreign tag changed: %+v", stored)
 				}
+			}
+		})
+	}
+}
+
+func TestMyTagFlagOffLegacyDenialLookupFailurePreservesOriginalError(t *testing.T) {
+	for _, op := range []string{"update", "delete"} {
+		t.Run(op, func(t *testing.T) {
+			f := newMyLegacyDenialFixture(t)
+			tagQueries := 0
+			const callbackName = "test:my_tag_legacy_denial_lookup_failure"
+			if err := f.db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+				table := tx.Statement.Table
+				if tx.Statement.Schema != nil {
+					table = tx.Statement.Schema.Table
+				}
+				if table != "tags" {
+					return
+				}
+				tagQueries++
+				if tagQueries == 2 {
+					_ = tx.AddError(errors.New("injected legacy lookup failure"))
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = f.db.Callback().Query().Remove(callbackName) })
+
+			const missingID uint = 999999
+			var res myListCallResponse
+			if op == "update" {
+				res = callMyListHandler(t, f.caller, (&Tag{}).Update,
+					fmt.Sprintf(`{"id":%d,"user_id":%d,"name":"hijacked","color":9}`, missingID, f.caller.Id))
+			} else {
+				res = callMyListHandler(t, f.caller, (&Tag{}).Delete, fmt.Sprintf(`{"id":%d}`, missingID))
+			}
+			if tagQueries != 2 {
+				t.Fatalf("tag queries = %d, want ownership lookup plus failed legacy lookup", tagQueries)
+			}
+			if res.Status != http.StatusOK || res.Code != 101 ||
+				!strings.Contains(res.Message, "record not found") ||
+				strings.Contains(res.Message, "Item not found") {
+				t.Fatalf("%s legacy lookup failure response = %+v, want original error", op, res)
+			}
+			if op == "update" && !strings.Contains(res.Message, "Operation failed") {
+				t.Fatalf("update legacy lookup failure response = %+v, want Operation failed prefix", res)
 			}
 		})
 	}

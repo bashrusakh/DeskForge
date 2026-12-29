@@ -92,37 +92,97 @@ type auditOrganizationLookup struct {
 	enabledOrgs map[uint]uint
 }
 
-func (l *auditOrganizationLookup) peerAttributionReady() bool {
-	if !l.peerChecked {
-		l.peerChecked = true
-		l.peerReady = l.db != nil &&
-			l.db.Migrator().HasTable(&model.Peer{}) &&
-			l.db.Migrator().HasTable(&model.User{}) &&
-			l.db.Migrator().HasTable(&model.DeviceGroup{})
+// auditTableExists probes the engine metadata catalogue instead of selecting
+// from the target table, so a missing table is a clean false without a failing
+// query that could abort an enclosing PostgreSQL transaction. A transient
+// metadata query failure propagates instead of being mistaken for absence.
+func auditTableExists(db *gorm.DB, table string) (bool, error) {
+	if db == nil {
+		return false, errors.New("audit attribution: database is nil")
 	}
-	return l.peerReady
+	var count int64
+	var err error
+	switch db.Dialector.Name() {
+	case "sqlite":
+		err = db.Table("sqlite_master").
+			Where("type = ? AND name = ?", "table", table).
+			Count(&count).Error
+	case "mysql":
+		err = db.Table("information_schema.tables").
+			Where("table_schema = DATABASE() AND table_name = ? AND table_type = ?", table, "BASE TABLE").
+			Count(&count).Error
+	case "postgres":
+		err = db.Table("information_schema.tables").
+			Where("table_schema = current_schema() AND table_name = ? AND table_type = ?", table, "BASE TABLE").
+			Count(&count).Error
+	default:
+		return false, fmt.Errorf("audit attribution: unsupported database dialect %q", db.Dialector.Name())
+	}
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
-func (l *auditOrganizationLookup) organizationTableReady() bool {
-	if !l.orgChecked {
-		l.orgChecked = true
-		l.orgReady = l.db != nil && l.db.Migrator().HasTable(&model.Organization{})
+func (l *auditOrganizationLookup) peerAttributionReady() (bool, error) {
+	if l.peerChecked {
+		return l.peerReady, nil
 	}
-	return l.orgReady
+	if l.db == nil {
+		l.peerChecked = true
+		l.peerReady = false
+		return false, nil
+	}
+	for _, table := range []string{"peers", "users", "device_groups"} {
+		ok, err := auditTableExists(l.db, table)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			l.peerChecked = true
+			l.peerReady = false
+			return false, nil
+		}
+	}
+	l.peerChecked = true
+	l.peerReady = true
+	return true, nil
+}
+
+func (l *auditOrganizationLookup) organizationTableReady() (bool, error) {
+	if l.orgChecked {
+		return l.orgReady, nil
+	}
+	if l.db == nil {
+		l.orgChecked = true
+		l.orgReady = false
+		return false, nil
+	}
+	ok, err := auditTableExists(l.db, "organizations")
+	if err != nil {
+		return false, err
+	}
+	l.orgChecked = true
+	l.orgReady = ok
+	return ok, nil
 }
 
 // peerOrganizations returns the derived organization of every matched peer row
 // selected by query. Compact fixtures without the peer/user/device group tables
 // yield no attribution.
 func (l *auditOrganizationLookup) peerOrganizations(query string, args ...any) ([]uint, error) {
-	if !l.peerAttributionReady() {
+	ready, err := l.peerAttributionReady()
+	if err != nil {
+		return nil, err
+	}
+	if !ready {
 		return nil, nil
 	}
 	expr := PeerAttributionExpr("peers", "audit_peer_owner", "audit_peer_dg")
 	var rows []struct {
 		OrganizationId uint `gorm:"column:organization_id"`
 	}
-	err := l.db.Model(&model.Peer{}).
+	err = l.db.Model(&model.Peer{}).
 		Joins("LEFT JOIN users AS audit_peer_owner ON audit_peer_owner.id = peers.user_id").
 		Joins("LEFT JOIN device_groups AS audit_peer_dg ON audit_peer_dg.id = peers.group_id").
 		Where("peers.match_state = ?", model.PeerMatchStateMatched).
@@ -148,11 +208,15 @@ func (l *auditOrganizationLookup) enabledOrganization(orgID uint) (uint, error) 
 	if enabled, ok := l.enabledOrgs[orgID]; ok {
 		return enabled, nil
 	}
-	if !l.organizationTableReady() {
+	ready, err := l.organizationTableReady()
+	if err != nil {
+		return 0, err
+	}
+	if !ready {
 		l.enabledOrgs[orgID] = 0
 		return 0, nil
 	}
-	_, err := loadEnabledOrganization(scopeSubqueryDB(l.db), orgID)
+	_, err = loadEnabledOrganization(scopeSubqueryDB(l.db), orgID)
 	if err != nil {
 		if errors.Is(err, ErrOrgContextDenied) {
 			l.enabledOrgs[orgID] = 0
@@ -276,17 +340,34 @@ func (as *AuditService) RecordAuditConn(u *model.AuditConn) error {
 	}
 }
 
+// auditDedupRowStored reports whether a row with the stable dedup key already
+// exists. It runs only on the attribution-error fallback path so the happy
+// path adds no query.
+func auditDedupRowStored(db *gorm.DB, value any, dedupKey *string) bool {
+	if db == nil || dedupKey == nil || *dedupKey == "" {
+		return false
+	}
+	var count int64
+	if err := db.Model(value).Where("dedup_key = ?", *dedupKey).Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
+}
+
 // insertAuditConnOnce inserts a new event. The unique dedup key makes a
 // retried report idempotent: the losing insert is already recorded.
 func insertAuditConnOnce(u *model.AuditConn) error {
+	u.DedupKey = auditConnDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
 	if organizationsFeatureEnabled() {
 		organizationID, err := auditEventOrganization(DB, u.RegistrationGuid, u.FromPeer)
 		if err != nil {
+			if auditDedupRowStored(DB, &model.AuditConn{}, u.DedupKey) {
+				return nil
+			}
 			return err
 		}
 		u.OrganizationId = organizationID
 	}
-	u.DedupKey = auditConnDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
 	err := DB.Create(u).Error
 	if err != nil && isDuplicateKeyError(err) {
 		return nil
@@ -663,14 +744,17 @@ func (as *AuditService) RecordAuditFile(u *model.AuditFile) error {
 	if err := ValidateAuditConnId(u.ConnId); err != nil {
 		return err
 	}
+	u.DedupKey = auditFileDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
 	if organizationsFeatureEnabled() {
 		organizationID, err := auditEventOrganization(DB, u.RegistrationGuid, u.FromPeer)
 		if err != nil {
+			if auditDedupRowStored(DB, &model.AuditFile{}, u.DedupKey) {
+				return nil
+			}
 			return err
 		}
 		u.OrganizationId = organizationID
 	}
-	u.DedupKey = auditFileDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
 	err := DB.Create(u).Error
 	if err != nil && isDuplicateKeyError(err) {
 		return nil

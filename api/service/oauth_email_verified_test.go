@@ -151,7 +151,7 @@ func TestOAuthFlagOnVerifiedEmailProvisionsLdapProfileAccount(t *testing.T) {
 		requireDefaultOrgOauthUser(t, created, "aliceldap", "alice.ldap@example.com", "Alice Spaced", "", defaultOrg.Id)
 	})
 
-	t.Run("local username collision fails without takeover", func(t *testing.T) {
+	t.Run("canonical local username match refreshes existing member", func(t *testing.T) {
 		srv := newFakeLDAPServer(t, false, fakeLDAPUser{
 			dn: "uid=Alice LDAP,dc=example,dc=com", uid: "Alice LDAP", mail: "collision@example.com",
 			givenName: "Alice", sn: "Collision",
@@ -159,22 +159,53 @@ func TestOAuthFlagOnVerifiedEmailProvisionsLdapProfileAccount(t *testing.T) {
 		env, defaultOrg := newOAuthLDAPEnv(t, srv)
 		existing := env.createUser("aliceldap", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
 		setOAuthLDAPUserProfile(t, env, existing, "local-owner@example.com", "Local Owner")
-		beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
-		err, created := AllService.UserService.RegisterByOauth(&model.OauthUser{
+		beforeUsers := countAllOrgUsers(t, env.db)
+		err, linked := AllService.UserService.RegisterByOauth(&model.OauthUser{
 			OpenId: "open-ldap-collision", Username: "oauth-collision", Email: "collision@example.com",
 			Name: "OAuth Collision", VerifiedEmail: true,
 		}, "github")
-		if !errors.Is(err, ErrOrgUserUsernameExists) || created != nil {
-			t.Fatalf("LDAP username collision err=%v user=%+v", err, created)
+		if err != nil || linked == nil || linked.Id != existing.Id {
+			t.Fatalf("canonical LDAP username match err=%v user=%+v want %d", err, linked, existing.Id)
+		}
+		if linked.Username != "aliceldap" || linked.Email != "collision@example.com" ||
+			linked.Nickname != "Alice Collision" || linked.Status != model.COMMON_STATUS_ENABLE ||
+			linked.Role != model.RoleSelfService || linked.OrganizationId != defaultOrg.Id ||
+			linked.OrgRole != model.OrgRoleMember {
+			t.Fatalf("canonical LDAP match refreshed user=%+v", linked)
+		}
+		if countAllOrgUsers(t, env.db) != beforeUsers {
+			t.Fatal("canonical LDAP username match created a duplicate user")
+		}
+		requireOauthUserThird(t, env, "open-ldap-collision", existing.Id)
+	})
+
+	t.Run("local password username collision fails without takeover", func(t *testing.T) {
+		srv := newFakeLDAPServer(t, false, fakeLDAPUser{
+			dn: "uid=Alice LDAP,dc=example,dc=com", uid: "Alice LDAP", mail: "collision@example.com",
+			givenName: "Alice", sn: "Collision",
+		})
+		env, defaultOrg := newOAuthLDAPEnv(t, srv)
+		existing := env.createUser("aliceldap", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		setOAuthLDAPUserProfile(t, env, existing, "local-owner@example.com", "Local Owner")
+		if err := env.db.Model(existing).Update("password", "local-password-hash").Error; err != nil {
+			t.Fatal(err)
+		}
+		beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
+		err, created := AllService.UserService.RegisterByOauth(&model.OauthUser{
+			OpenId: "open-ldap-collision-password", Username: "oauth-collision", Email: "collision@example.com",
+			Name: "OAuth Collision", VerifiedEmail: true,
+		}, "github")
+		if !errors.Is(err, ErrLdapLocalAccountConflict) || created != nil {
+			t.Fatalf("LDAP password username collision err=%v user=%+v, want ErrLdapLocalAccountConflict", err, created)
 		}
 		requireOAuthLDAPUserUnchanged(t, env, existing)
 		afterUsers, afterThirds := oauthLDAPCounts(t, env)
 		if afterUsers != beforeUsers || afterThirds != beforeThirds {
-			t.Fatal("LDAP username collision wrote users or UserThird")
+			t.Fatal("LDAP password username collision wrote users or UserThird")
 		}
 	})
 
-	t.Run("missing or invalid LDAP username falls back to OAuth identity", func(t *testing.T) {
+	t.Run("missing or invalid LDAP username rejects LDAP identity without writes", func(t *testing.T) {
 		cases := []struct {
 			key string
 			uid string
@@ -189,17 +220,21 @@ func TestOAuthFlagOnVerifiedEmailProvisionsLdapProfileAccount(t *testing.T) {
 					dn: "uid=invalid,dc=example,dc=com", uid: tc.uid, mail: "fallback@example.com",
 					givenName: "Ldap", sn: "Fallback",
 				})
-				env, defaultOrg := newOAuthLDAPEnv(t, srv)
+				env, _ := newOAuthLDAPEnv(t, srv)
 				openID := "open-ldap-fallback-" + tc.key
+				beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
 				err, created := AllService.UserService.RegisterByOauth(&model.OauthUser{
 					OpenId: openID, Username: "oauth-fallback", Email: "fallback@example.com",
 					Name: "OAuth Fallback", Picture: "pic", VerifiedEmail: true,
 				}, "github")
-				if err != nil {
-					t.Fatalf("invalid LDAP username fallback err=%v user=%+v", err, created)
+				if !errors.Is(err, ErrOauthEmailLinkRejected) || created != nil {
+					t.Fatalf("invalid LDAP username rejection err=%v user=%+v, want ErrOauthEmailLinkRejected", err, created)
 				}
-				requireDefaultOrgOauthUser(t, created, "oauth-fallback", "fallback@example.com", "OAuth Fallback", "pic", defaultOrg.Id)
-				requireOauthUserThird(t, env, openID, created.Id)
+				afterUsers, afterThirds := oauthLDAPCounts(t, env)
+				if afterUsers != beforeUsers || afterThirds != beforeThirds ||
+					orgUsersCountRows(t, env.db, &model.UserThird{}, "open_id = ?", openID) != 0 {
+					t.Fatal("invalid LDAP username rejection wrote a user or UserThird")
+				}
 			})
 		}
 	})

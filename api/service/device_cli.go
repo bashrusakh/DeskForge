@@ -34,6 +34,9 @@ var (
 	// the presenting token organization, or an unowned peer without a valid
 	// deployment receipt. It renders like a missing projection row.
 	errDeviceCliPeerNotFound = errors.New("device cli: peer not found")
+	// errDeviceCliQuotaStateChanged fails closed if the locked peer scope
+	// becomes allowed after the quota precheck was skipped.
+	errDeviceCliQuotaStateChanged = errors.New("device cli: quota state changed")
 )
 
 // deviceCliAfterTargetUserLockTestHook runs after the CLI transaction has
@@ -642,6 +645,42 @@ func deviceCliVerifiedOwnerOrg(db *gorm.DB, userID uint) (uint, error) {
 	return orgID, nil
 }
 
+// deviceCliPeerScopePrecheck locks the claimed peer and applies the same
+// organization/receipt boundary as the assignment transaction before any quota
+// result can be exposed. A missing or out-of-scope peer reports false so the
+// authoritative transaction renders the uniform denial.
+func deviceCliPeerScopePrecheck(claim *PeerClaim, tokenOrg uint, lookup PeerClaimLookup) (bool, error) {
+	if claim == nil || claim.Peer.RowId == 0 || DB == nil {
+		return false, nil
+	}
+	allowed := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var peer model.Peer
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("row_id = ?", claim.Peer.RowId).First(&peer).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if peer.Guid == nil || *peer.Guid != claim.Registration.Guid ||
+			peer.MatchState != model.PeerMatchStateMatched {
+			return nil
+		}
+		ok, err := deviceCliPeerAllowed(tx, lookup, &peer, tokenOrg)
+		if err != nil {
+			return err
+		}
+		allowed = ok
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return allowed, nil
+}
+
 // deviceCliPeerAllowed applies the flag-on peer boundary: every nonzero owner
 // or group attribution must match tokenOrg, an explicitly organization-zero
 // peer is allowed for an organization-zero token without a receipt, and any
@@ -694,13 +733,26 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 	// ends, so two concurrent assignments cannot both pass a check that only
 	// one fits. The check runs before the transaction because counting through
 	// the global pool while the transaction holds a single-connection pool
-	// would deadlock. Resolution stays in the transaction: the pre-check only
-	// reads the target identity to compute the quota delta.
+	// would deadlock. A locked peer scope/receipt precheck runs first in its
+	// own short transaction so a foreign or unreceipted peer never reveals a
+	// quota result; the assignment transaction revalidates the scope.
+	quotaChecked := false
 	sectionErr := license().WithQuotaLock(func(check func(name string, additional uint64) error) error {
 		quotaOrg, quotaOK := deviceCliTokenScopeForQuota(tokenId)
 		if quotaOK {
-			if err := checkDeviceCliAssignmentQuota(a, claim, quotaOrg, organizationsFeatureEnabled(), check); err != nil {
-				return err
+			quotaAllowed := true
+			if organizationsFeatureEnabled() {
+				allowed, err := deviceCliPeerScopePrecheck(claim, quotaOrg, lookup)
+				if err != nil {
+					return err
+				}
+				quotaAllowed = allowed
+			}
+			if quotaAllowed {
+				if err := checkDeviceCliAssignmentQuota(a, claim, quotaOrg, organizationsFeatureEnabled(), check); err != nil {
+					return err
+				}
+				quotaChecked = true
 			}
 		}
 		outcome = serverAuditTransaction(func(tx *gorm.DB) error {
@@ -730,6 +782,31 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 				}
 				if targetUserLoaded && deviceCliAfterTargetUserLockTestHook != nil {
 					deviceCliAfterTargetUserLockTestHook()
+				}
+			}
+			// Lock the named device group before the peer row so group deletion
+			// (group row then peer rows) serializes without lock-order cycles.
+			// Group resolution errors wait until the peer scope check so a
+			// foreign peer never reveals a group result.
+			var lockedGroup *model.DeviceGroup
+			var groupResolveErr error
+			if a.DeviceGroupName != nil && *a.DeviceGroupName != "" {
+				groupQuery := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+					Where("name = ?", *a.DeviceGroupName)
+				if orgIsolation {
+					groupQuery = groupQuery.Where("organization_id = ?", tokenOrg)
+				}
+				var groups []model.DeviceGroup
+				if err := groupQuery.Order("id asc").Limit(2).Find(&groups).Error; err != nil {
+					return err
+				}
+				switch len(groups) {
+				case 0:
+					groupResolveErr = ErrDeviceCliGroupNotFound
+				case 1:
+					lockedGroup = &groups[0]
+				default:
+					groupResolveErr = ErrDeviceCliGroupAmbiguous
 				}
 			}
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -775,22 +852,14 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 				if *a.DeviceGroupName == "" {
 					target.GroupId = 0
 				} else {
-					groupQuery := tx.Where("name = ?", *a.DeviceGroupName)
-					if orgIsolation {
-						groupQuery = groupQuery.Where("organization_id = ?", tokenOrg)
+					if groupResolveErr != nil {
+						return groupResolveErr
 					}
-					var groups []model.DeviceGroup
-					if err := groupQuery.Order("id asc").Limit(2).Find(&groups).Error; err != nil {
-						return err
-					}
-					if len(groups) == 0 {
+					if lockedGroup == nil {
 						return ErrDeviceCliGroupNotFound
 					}
-					if len(groups) > 1 {
-						return ErrDeviceCliGroupAmbiguous
-					}
-					target.GroupId = groups[0].Id
-					targetGroupOrg = groups[0].OrganizationId
+					target.GroupId = lockedGroup.Id
+					targetGroupOrg = lockedGroup.OrganizationId
 				}
 			}
 			if orgIsolation {
@@ -838,10 +907,15 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 			}
 			// The positive quota delta comes from the locked before/target rows,
 			// not the pre-transaction quota read.
-			if orgIsolation && tokenOrg > 0 {
+			if orgIsolation {
 				if delta := PeerQuotaDeltaNames(&before, target.UserId, target.GroupId); len(delta) > 0 {
-					if _, err := orgMutationEntitlements(tx); err != nil {
-						return err
+					if !quotaChecked {
+						return errDeviceCliQuotaStateChanged
+					}
+					if tokenOrg > 0 {
+						if _, err := orgMutationEntitlements(tx); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -926,6 +1000,17 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 		return nil
 	})
 	if sectionErr != nil {
+		if !IsEntitlementError(sectionErr) {
+			entry := deviceCliAuditEntry(a, tokenId, auditOrg, nil, deviceCliResultFailed, nil)
+			entry.ObjectId = a.Id
+			entry = serverAuditFailedEntry(entry, serverAuditTxResult{
+				closureErr: sectionErr, txErr: sectionErr, closureRan: true,
+			}, serverAuditFailureReason(sectionErr), true)
+			entry.Context.Count("token_id", int64(tokenId))
+			entry.Context.State("cli_result", deviceCliResultFailed)
+			recordServerAuditBestEffort(entry)
+			return DeviceCliResult{Lines: a.responseLines([]string{"device: assignment failed"}, nil, true)}
+		}
 		// Quota rejection before any write: nothing to roll back, and no
 		// field status may be reported as applied.
 		recordDeviceCliRejectedAuditForOrg(tokenId, auditOrg, a, deviceCliCauseQuota)

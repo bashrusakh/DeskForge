@@ -143,7 +143,7 @@ func organizationShadowScopeKind(c *gin.Context) string {
 	if user == nil || user.Id == 0 {
 		return service.ScopeKindInvalid
 	}
-	scope, err := service.ResolvePrincipalScope(service.DB, user.Id)
+	scope, err := service.ResolvePrincipalScope(service.DB.WithContext(c.Request.Context()), user.Id)
 	if err != nil {
 		return service.ScopeKindInvalid
 	}

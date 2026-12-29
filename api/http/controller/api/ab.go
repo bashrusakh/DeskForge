@@ -1017,8 +1017,12 @@ func (a *Ab) PeerDel(c *gin.Context) {
 			response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
-		err = service.AllService.AddressBookService.Delete(ab)
+		err = service.AllService.AddressBookService.DeleteInCollection(ab, uid, cid)
 		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
+				return
+			}
 			abStoreFailed(c, "OperationFailed", err)
 			return
 		}
@@ -1105,6 +1109,10 @@ func (a *Ab) PeerUpdate(c *gin.Context) {
 	}
 	err = service.AllService.AddressBookService.UpdateByMap(ab, updates)
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
 		abStoreFailed(c, "OperationFailed", err)
 		return
 	}

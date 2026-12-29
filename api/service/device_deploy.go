@@ -829,7 +829,8 @@ func deployPolicyDecisionOrgOnce(ctx context.Context, db *gorm.DB, id, uuidHex, 
 			candidate.UuidHex != uuidHex || candidate.PkHex != pkHex {
 			return nil
 		}
-		if err := validateDeployPolicyTokenBinding(tx, &candidate, now); err != nil {
+		token, err := validateDeployPolicyTokenBinding(tx, &candidate, now)
+		if err != nil {
 			if errors.Is(err, ErrDeviceTokenInvalid) || errors.Is(err, ErrDeviceTokenRevoked) ||
 				errors.Is(err, ErrDeviceTokenExpired) {
 				return nil
@@ -846,6 +847,23 @@ func deployPolicyDecisionOrgOnce(ctx context.Context, db *gorm.DB, id, uuidHex, 
 			row.OrganizationId != candidate.OrganizationId || row.ConsumedAt != candidate.ConsumedAt ||
 			row.ExpiresAt != candidate.ExpiresAt || row.UuidHex != candidate.UuidHex || row.PkHex != candidate.PkHex {
 			return errDeployPolicyCandidateChanged
+		}
+		// Waiting on the token and deployment row locks can cross the row or
+		// token expiry. Re-evaluate time after both locks are held so an
+		// expired deployment is never consumed and no receipt is issued.
+		now = deviceDeployNow().Unix()
+		if row.ConsumedAt != 0 || row.ExpiresAt <= now ||
+			row.UuidHex != uuidHex || row.PkHex != pkHex {
+			return nil
+		}
+		if token != nil {
+			if err := validateDeployTokenState(token, row.OrganizationId, now, true); err != nil {
+				if errors.Is(err, ErrDeviceTokenInvalid) || errors.Is(err, ErrDeviceTokenRevoked) ||
+					errors.Is(err, ErrDeviceTokenExpired) {
+					return nil
+				}
+				return err
+			}
 		}
 		var peers []model.Peer
 		if err := tx.Select("row_id", "id", "user_id", "group_id", "assignment_state").
@@ -910,29 +928,31 @@ func deployPolicyDecisionOrgOnce(ctx context.Context, db *gorm.DB, id, uuidHex, 
 // validateDeployPolicyTokenBinding locks and validates the token persisted on
 // the deployment row before any deployment lock or consume write. An
 // organization-owned row without a persisted token fails closed; an internal
-// organization-zero row with token_id 0 keeps the legacy no-token path.
-func validateDeployPolicyTokenBinding(tx *gorm.DB, row *model.DeviceDeployment, now int64) error {
+// organization-zero row with token_id 0 keeps the legacy no-token path. The
+// locked token is returned so the caller can re-check its expiry after the
+// deployment lock is acquired with the current clock.
+func validateDeployPolicyTokenBinding(tx *gorm.DB, row *model.DeviceDeployment, now int64) (*model.DeviceApiToken, error) {
 	if row.TokenId == 0 {
 		if row.OrganizationId != 0 {
-			return ErrDeviceTokenInvalid
+			return nil, ErrDeviceTokenInvalid
 		}
-		return nil
+		return nil, nil
 	}
 	var token model.DeviceApiToken
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 		Select("id", "organization_id", "revoked_at", "expires_at").
 		Where("id = ?", row.TokenId).Limit(1).Find(&token).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateDeployTokenState(&token, row.OrganizationId, now, true); err != nil {
-		return err
+		return nil, err
 	}
 	if token.OrganizationId > 0 {
 		if err := requireDeviceDeployOrgEnabled(tx, token.OrganizationId); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return &token, nil
 }
 
 // DeployPolicy is the loopback handler entry point: the same decision as

@@ -463,21 +463,39 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   or linking. With a verified email and a matching LDAP directory user but no
   local candidate, the directory profile is provisioned under the canonical
   formatted/validated directory username with `UserThird` in the same
-  transaction and normal expiry/seat/global quota rules; a missing, empty or
-  invalid directory username falls back to OAuth-identity provisioning, and a
-  local username collision fails bounded without takeover. New-account OAuth
-  provisioning creates the user and its `UserThird` row in one transaction;
-  linking an existing account is separate, accepted only for a single valid
-  default-organization self-service candidate, and written after validation and
-  any LDAP profile refresh (which runs in its own transaction and is not atomic
-  with the link). LDAP admin-group membership never creates administrators
+  transaction and normal expiry/seat/global quota rules. The canonical rule is
+  shared with OAuth candidate resolution, directory profile refresh and LDAP
+  login, whose lookups match both canonical and raw directory usernames so
+  legacy raw-cased local accounts are reused and refreshed rather than
+  duplicated; matching two different accounts or a local-password account
+  fails closed. Only the new-account LDAP-profile provisioning path (verified
+  email, matching directory user, no local candidate) rejects a missing, empty
+  or invalid directory username with `OAuth account link rejected` without
+  creating an account or `UserThird` row; an existing eligible local candidate
+  matched by the verified OAuth email or LDAP username is resolved and linked
+  before the canonical-username check under the existing-account linking rules.
+  New-account OAuth provisioning creates the user and its
+  `UserThird` row in one transaction; linking an existing account is separate,
+  accepted only for a single valid default-organization self-service
+  candidate, and written after validation and any non-creating LDAP profile
+  refresh (which runs in its own committed transaction and is not atomic with
+  the link; the link transaction rechecks a local-password conflict).
+  Expected bounded rejections (link rejection, seat/quota/license entitlement,
+  disabled organization, username conflict and LDAP local-account conflict)
+  render their safe public message; unexpected failures render
+  `OauthRegisterFailed` with causes logged server-side only. LDAP admin-group
+  membership never creates administrators
   while enabled. LDAP sync updates only directory
   profile fields on a locked user row
   (last-writer-wins for concurrent profile edits), propagates update errors,
   preserves role/status/organization membership and tokens, and cannot lift a
-  local block or bypass seats. Flag-off registration, LDAP and OAuth keep legacy
-  single-tenant behavior, including unverified-email account linking. Exact
-  provisioning, rejection and transaction rules are in the
+  local block or bypass seats. LDAP canonical-username lookup and profile
+  refresh apply in both flag modes: lookups match canonical and raw directory
+  usernames, so flag-off legacy simple/case behavior still finds and refreshes
+  an existing raw-cased/local account instead of duplicating it. Flag-off
+  registration, LDAP and OAuth keep legacy single-tenant behavior, including
+  directory role/status synchronization and unverified-email account linking.
+  Exact provisioning, rejection and transaction rules are in the
   [organization portal contract](../api/README.md#organization-portal).
 - **Legacy global-admin user creation:** with the flag on,
   `POST /api/admin/user/create` (and `UserService.Create` for self-service

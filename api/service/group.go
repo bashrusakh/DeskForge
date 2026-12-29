@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"rustdesk-server/api/model"
 )
 
@@ -267,6 +268,14 @@ func (us *GroupService) DeviceGroupDelete(u *model.DeviceGroup, operator *model.
 	var clearedPeers, removedGrants int64
 	auditOrgID := featureAuditOrganization(u.OrganizationId)
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
+		// Lock the group row before touching peer rows so device-group
+		// assignment paths that lock the group row before the peer row cannot
+		// leave a dangling group_id after this deletion commits.
+		var locked model.DeviceGroup
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			Where("id = ?", u.Id).First(&locked).Error; err != nil {
+			return err
+		}
 		res := tx.Model(&model.Peer{}).Where("group_id = ?", u.Id).Update("group_id", 0)
 		if res.Error != nil {
 			return res.Error

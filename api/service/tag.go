@@ -117,7 +117,8 @@ func (s *TagService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (
 var ErrTagCollectionOwnerInvalid = errors.New("invalid tag collection owner")
 
 // validateTagCollectionOwner enforces that a non-zero collection exists and
-// belongs to the tag's effective owner. It never consults a tag association.
+// belongs to the tag's effective owner. The locking read serializes with
+// DeleteCollection, which also locks the collection before its tag children.
 func validateTagCollectionOwner(db *gorm.DB, userId, collectionId uint) error {
 	if collectionId == 0 {
 		return nil
@@ -126,7 +127,8 @@ func validateTagCollectionOwner(db *gorm.DB, userId, collectionId uint) error {
 		return ErrTagCollectionOwnerInvalid
 	}
 	var collection model.AddressBookCollection
-	err := db.Select("id", "user_id").First(&collection, collectionId).Error
+	err := db.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id", "user_id").First(&collection, collectionId).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrTagCollectionOwnerInvalid
 	}
@@ -144,7 +146,7 @@ func validateTagCollectionOwner(db *gorm.DB, userId, collectionId uint) error {
 // Collection association is never persisted or allowed to override the
 // validated CollectionId.
 func (s *TagService) Create(u *model.Tag) error {
-	if u == nil {
+	if u == nil || u.Id != 0 {
 		return gorm.ErrInvalidData
 	}
 	if DB == nil {
@@ -152,10 +154,12 @@ func (s *TagService) Create(u *model.Tag) error {
 	}
 	stored := *u
 	stored.Collection = nil
-	if err := validateTagCollectionOwner(DB, stored.UserId, stored.CollectionId); err != nil {
-		return err
-	}
-	if err := DB.Omit(clause.Associations).Create(&stored).Error; err != nil {
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := validateTagCollectionOwner(tx, stored.UserId, stored.CollectionId); err != nil {
+			return err
+		}
+		return tx.Omit(clause.Associations).Create(&stored).Error
+	}); err != nil {
 		return err
 	}
 	u.Id = stored.Id
@@ -203,10 +207,11 @@ func (s *TagService) Update(u *model.Tag) error {
 			return gorm.ErrRecordNotFound
 		}
 		// MySQL reports changed rows, not matched rows: verify the stored row
-		// still matches the requested final state before treating zero affected
-		// rows as a no-op.
+		// with a locking read and compare the requested final state instead of
+		// trusting a possibly stale snapshot re-read.
 		var current model.Tag
-		if err := tx.Select("id", "name", "user_id", "color", "collection_id").
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "name", "user_id", "color", "collection_id").
 			Where("id = ?", u.Id).First(&current).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return gorm.ErrRecordNotFound
@@ -217,7 +222,7 @@ func (s *TagService) Update(u *model.Tag) error {
 			current.Color != u.Color || current.CollectionId != u.CollectionId {
 			return gorm.ErrRecordNotFound
 		}
-		return validateTagCollectionOwner(tx, current.UserId, current.CollectionId)
+		return nil
 	})
 }
 
@@ -246,6 +251,13 @@ func (s *TagService) updateOwnedTag(u *model.Tag, ownerID uint, collectionScope 
 		return errors.New("update tag: database is nil")
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
+		finalCollectionID := u.CollectionId
+		if collectionScope != nil {
+			finalCollectionID = *collectionScope
+		}
+		if err := validateTagCollectionOwner(tx, ownerID, finalCollectionID); err != nil {
+			return err
+		}
 		scoped := func() *gorm.DB {
 			query := tx.Where("id = ? AND user_id = ?", u.Id, ownerID)
 			if collectionScope != nil {
@@ -255,13 +267,6 @@ func (s *TagService) updateOwnedTag(u *model.Tag, ownerID uint, collectionScope 
 		}
 		var existing model.Tag
 		if err := scoped().Clauses(clause.Locking{Strength: "UPDATE"}).First(&existing).Error; err != nil {
-			return err
-		}
-		finalCollectionID := u.CollectionId
-		if collectionScope != nil {
-			finalCollectionID = *collectionScope
-		}
-		if err := validateTagCollectionOwner(tx, ownerID, finalCollectionID); err != nil {
 			return err
 		}
 		updates := map[string]interface{}{
@@ -284,10 +289,11 @@ func (s *TagService) updateOwnedTag(u *model.Tag, ownerID uint, collectionScope 
 		if res.RowsAffected > 1 {
 			return gorm.ErrRecordNotFound
 		}
-		// MySQL reports changed rows, not matched rows: re-check the owner-scoped
-		// row and stored values so only a real no-op succeeds.
+		// MySQL reports changed rows, not matched rows: verify the owner-scoped
+		// row with a locking read so only a real no-op succeeds.
 		var current model.Tag
-		if err := scoped().Select("id", "name", "color", "user_id", "collection_id").First(&current).Error; err != nil {
+		if err := scoped().Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "name", "color", "user_id", "collection_id").First(&current).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return gorm.ErrRecordNotFound
 			}

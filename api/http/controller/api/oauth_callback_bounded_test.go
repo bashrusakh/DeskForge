@@ -43,7 +43,7 @@ func newOauthCallbackFixture(t *testing.T, organizationsEnabled bool, userinfo m
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Oauth{}, &model.UserThird{}, &model.User{}, &model.Organization{}); err != nil {
+	if err := db.AutoMigrate(&model.Oauth{}, &model.UserThird{}, &model.User{}, &model.Organization{}, &model.Group{}); err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices, oldConfig, oldLogger, oldLock := service.DB, service.AllService, service.Config, service.Logger, service.Lock

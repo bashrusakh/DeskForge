@@ -552,8 +552,9 @@ func (ps *PeerService) Create(u *model.Peer) error {
 
 // peerAuditEntryWithDB snapshots a peer row for one server audit entry and
 // attributes the audit organization from the peer's derived attribution while
-// organization isolation is enabled.
-func peerAuditEntryWithDB(db *gorm.DB, operator *model.User, action string, peer *model.Peer) ServerAuditEntry {
+// organization isolation is enabled. The attribution error is returned so a
+// transactional success audit fails closed instead of writing organization 0.
+func peerAuditEntryWithDB(db *gorm.DB, operator *model.User, action string, peer *model.Peer) (ServerAuditEntry, error) {
 	objectId := peer.Id
 	if objectId == "" {
 		objectId = strconv.FormatUint(uint64(peer.RowId), 10)
@@ -566,16 +567,36 @@ func peerAuditEntryWithDB(db *gorm.DB, operator *model.User, action string, peer
 		Result:     model.ServerAuditResultSuccess,
 	}
 	if organizationsFeatureEnabled() {
-		if orgID, err := PeerOrganizationID(db, peer); err == nil {
-			entry.OrganizationId = orgID
+		orgID, err := PeerOrganizationID(db, peer)
+		if err != nil {
+			return ServerAuditEntry{}, err
 		}
+		entry.OrganizationId = orgID
 	}
-	return entry
+	return entry, nil
 }
 
-// peerAuditEntry snapshots a peer row using the process database connection.
-func peerAuditEntry(operator *model.User, action string, peer *model.Peer) ServerAuditEntry {
-	return peerAuditEntryWithDB(DB, operator, action, peer)
+// peerAuditBestEffortEntryWithDB snapshots a peer for a failure or unknown
+// entry without ever writing an unattributable peer as organization 0 with its
+// GUID. When organization attribution fails the caller skips the best-effort
+// entry and logs the failure.
+func peerAuditBestEffortEntryWithDB(db *gorm.DB, operator *model.User, action string, peer *model.Peer, rowId uint) (ServerAuditEntry, bool) {
+	if peer == nil || peer.RowId == 0 {
+		return peerAuditRequested(operator, action, rowId), true
+	}
+	entry, err := peerAuditEntryWithDB(db, operator, action, peer)
+	if err != nil {
+		if Logger != nil {
+			Logger.Warn("peer audit organization attribution unavailable", "action", action, "error", err)
+		}
+		return ServerAuditEntry{}, false
+	}
+	return entry, true
+}
+
+// peerAuditBestEffortEntry snapshots a peer using the process connection.
+func peerAuditBestEffortEntry(operator *model.User, action string, peer *model.Peer, rowId uint) (ServerAuditEntry, bool) {
+	return peerAuditBestEffortEntryWithDB(DB, operator, action, peer, rowId)
 }
 
 // peerAuditRequested is the entry for a requested row without a peer
@@ -766,7 +787,10 @@ func (ps *PeerService) revokeUserDeviceSessionsBatch(scope Scope, scoped bool, r
 				attemptedTokenIds = append(attemptedTokenIds, ids...)
 			}
 			revoked += count
-			entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionMySessionRevoke, &peer)
+			entry, err := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionMySessionRevoke, &peer)
+			if err != nil {
+				return err
+			}
 			entry.Context.Count("revoked", count)
 			if err := recordServerAudit(tx, entry); err != nil {
 				return err
@@ -782,7 +806,11 @@ func (ps *PeerService) revokeUserDeviceSessionsBatch(scope Scope, scoped bool, r
 	for _, id := range requested {
 		entry := peerAuditRequested(operator, model.ServerAuditActionMySessionRevoke, id)
 		if peer, ok := peerSnapshots[id]; ok {
-			entry = peerAuditEntryWithDB(DB, operator, model.ServerAuditActionMySessionRevoke, &peer)
+			snapshot, attributed := peerAuditBestEffortEntry(operator, model.ServerAuditActionMySessionRevoke, &peer, id)
+			if !attributed {
+				continue
+			}
+			entry = snapshot
 		}
 		entry = serverAuditFailedEntry(entry, outcome, reason, rollbackVerified)
 		recordServerAuditBestEffort(entry)
@@ -829,7 +857,8 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 	var knownPeer model.Peer
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		current := &model.Peer{}
-		if err := tx.Where("row_id = ?", u.RowId).First(current).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("row_id = ?", u.RowId).First(current).Error; err != nil {
 			return err
 		}
 		knownPeer = *current
@@ -851,7 +880,10 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 				return err
 			}
 		}
-		entry := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerMetadataUpdate, current)
+		entry, err := peerAuditEntryWithDB(tx, operator, model.ServerAuditActionPeerMetadataUpdate, current)
+		if err != nil {
+			return err
+		}
 		for _, name := range changed {
 			entry.Context.State("changed", name)
 		}
@@ -862,7 +894,13 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 	}
 	failureBase := peerAuditRequested(operator, model.ServerAuditActionPeerMetadataUpdate, u.RowId)
 	if organizationsFeatureEnabled() && knownPeer.RowId != 0 {
-		failureBase = peerAuditEntryWithDB(DB, operator, model.ServerAuditActionPeerMetadataUpdate, &knownPeer)
+		snapshot, attributed := peerAuditBestEffortEntry(
+			operator, model.ServerAuditActionPeerMetadataUpdate, &knownPeer, u.RowId,
+		)
+		if !attributed {
+			return outcome.txErr
+		}
+		failureBase = snapshot
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		failureBase,

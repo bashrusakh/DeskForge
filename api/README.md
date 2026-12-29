@@ -384,6 +384,12 @@ batches are likewise rejected whole.
   `101` `Operation failed` response (not a distinct not-found response); a
   mixed batch rolls back as a whole, and failure audits never carry a foreign
   peer GUID.
+- **Logout scope exemption:** authenticated `/api/logout` (native `Authorization`
+  `Bearer` token) and `/api/admin/logout` (admin `api-token`) remain
+  authenticated and shadowed but are intentionally exempt from
+  organization-scope resolution, so any valid session—including
+  organization-zero or unscoped self-service—can revoke its own token;
+  unauthenticated requests remain denied.
 - **Admin peer delete, status and assignment:** with the flag on, an
   admin-confirmed peer delete keeps the `registration_gone` tombstone's owner,
   group and assignment so the derived organization attribution and
@@ -535,8 +541,10 @@ batches are likewise rejected whole.
   sessions/tokens in the same transaction, deleting unconsumed deployments;
   re-enabling does not restore revoked tokens or deleted deployments.
   Assignment, CLI assignment and permanent account deletion share the lock
-  order account row then peer row, so concurrent delete-versus-assign
-  serializes without lock inversion.
+  order account row -> device group row (when explicitly named) -> peer row,
+  while DeviceGroupDelete locks the group row before peers, so concurrent
+  delete-versus-assign and device-group deletion serialize without lock
+  inversion.
 - **Login logs and audit:** with the flag enabled, login log rows written by
   password/OAuth and MFA completion get `organization_id` from the locked
   persisted user's valid non-global membership in an existing enabled
@@ -653,28 +661,46 @@ the directory profile (directory email, nickname and enabled/disabled status,
 using the verified email only when the directory email is empty) under the
 canonical directory username formatted and validated with the organization
 2-32 rune rules, with its `UserThird` row in the same locked transaction and
-the normal expiry, seat and global quota checks. The canonical directory
-username is inserted directly without an LDAP-side existence lookup (so the
-directory entry cannot force a suffix); a collision with an existing local
-username fails with a bounded rejection without modifying either account. A
-missing, empty or invalid directory username (after
-formatting/validation) falls back to the OAuth-identity provisioning behavior.
-Existing-account linking is separate: it accepts only a single candidate in
-the default organization that is a self-service member with a valid
-organization role while the default organization is enabled. The `UserThird`
+the normal expiry, seat and global quota checks. That canonical rule is shared
+with OAuth candidate resolution/locking, directory profile refresh and LDAP
+login (`Authenticate`); their lookups match both the canonical and raw
+directory username so a legacy raw-cased local account is reused and refreshed
+instead of duplicated, while matching two different accounts fails closed
+(OAuth linking rejects; LDAP login fails). The canonical directory username is
+inserted directly without an LDAP-side existence lookup (so the directory
+entry cannot force a suffix); an existing local account matching the canonical
+or raw directory username is resolved as the same LDAP identity (a
+local-password account is rejected with the local-account conflict error, and
+a concurrent username collision fails bounded without modifying either
+account). A missing, empty or invalid directory username (after
+formatting/validation) rejects the LDAP identity with the fixed
+`OAuth account link rejected` error without creating an account or `UserThird`
+row only in this new-account provisioning path (verified email, matching
+directory user, no local candidate). An existing eligible local candidate
+matched by the verified OAuth email or LDAP username is resolved and linked
+before the canonical-username check and follows the existing-account linking
+rules instead. Existing-account linking accepts only a single candidate in the
+default organization that is a self-service member with a valid organization
+role while the default organization is enabled. The `UserThird`
 insert transaction revalidates and locks the default organization and
 candidate account(s), so concurrent administrator changes that remove the
 candidate from the current email/username resolution criteria or make the
 candidate account or default organization ineligible reject linking with
 `OAuth account link rejected`. For an LDAP-mapped
-candidate it may first refresh the directory profile in its own committed
-transaction, then inserts the `UserThird` link separately (not atomically with
-the profile refresh; a failed link insert leaves a committed profile refresh in
-place). Multiple candidates (including LDAP/email overlap), cross-organization,
-global-staff, unscoped or invalid-role accounts are rejected with the fixed
-`OAuth account link rejected` error without writing a third-party link or
-changing users. Unexpected OAuth provisioning or linking failures render the
-bounded localized `OauthRegisterFailed` failure, with detailed causes logged
+candidate it may first validate or refresh the directory profile in its own
+committed transaction without creating an account; a vanished candidate,
+multiple matching accounts or a local-password account fails closed without
+creating an account, and the link transaction rechecks the locked candidate's
+local-password conflict. The `UserThird` link is inserted separately (not
+atomically with the profile refresh; a failed link insert leaves a committed
+profile refresh in place). Multiple candidates (including LDAP/email overlap),
+cross-organization, global-staff, unscoped or invalid-role accounts are
+rejected with the fixed `OAuth account link rejected` error without writing a
+third-party link or changing users. Expected bounded rejections (link
+rejection, entitlement seat/quota/license limits, disabled organization,
+username conflict and LDAP local-account conflict) render their safe public
+message; unexpected OAuth provisioning or linking failures render the bounded
+localized `OauthRegisterFailed` failure, with detailed causes logged
 server-side only.
 LDAP admin-group membership never creates a global administrator or
 organization administrator while the flag is on. LDAP synchronization of an
@@ -684,8 +710,12 @@ membership and tokens, propagates update failures (`LdapProfileSyncFailed`)
 instead of swallowing them, and cannot lift a local block or bypass
 organization seat limits; concurrent administrator profile edits remain
 last-writer-wins for those profile fields while membership state stays
-protected by its own owners. With the flag off, registration, LDAP and OAuth
-provisioning keep their legacy single-tenant behavior, including
+protected by its own owners. LDAP canonical-username lookup, creation and
+profile refresh apply in both flag modes: lookups match both canonical and raw
+directory usernames, so flag-off legacy simple/case behavior still finds and
+refreshes an existing raw-cased/local account instead of duplicating it. With
+the flag off, registration, LDAP and OAuth provisioning keep their legacy
+single-tenant behavior, including directory role/status synchronization and
 email-based account linking without the verified-email gate.
 
 No batch mutation endpoint or organization user detail endpoint is added. The
@@ -716,7 +746,7 @@ The native API supports the personal and shared address-book contract (`/api/ab/
 
 Personal tag creation and update validate a non-zero `collection_id` against the tag's effective owner, and the personal tag and address-book lists preload only the caller-owned `Collection`; a foreign or missing collection yields no `Collection`. These guards apply regardless of the organization flag (flag-off included). Native tag endpoints derive the owner and collection from the guid and ignore client-supplied ownership and collection-association fields. Personal tag, address-book and collection update/delete enforce the owner predicate in the write or delete statement itself, so a concurrently reassigned row is not changed; missing and foreign targets report the same not-found result with the flag on (flag-off legacy missing/foreign responses remain). Administrative tag updates require the final owner and collection to be consistent (a non-zero collection must belong to the owner being written) and report vanished rows as not found.
 
-With the flag on, collection creation rejects a client-supplied explicit id with `Params error`; collection-rule creation rejects such an id in both flag modes. Duplicate collection-rule constraint conflicts map to `Item exists` instead of a database-unavailable error. `/api/admin/address_book/batchCreate` deduplicates `user_ids`; with the flag on the batch is atomic, so any failure or conflict rolls back the whole batch and a conflict returns `Item exists` (flag-off keeps per-row results).
+Tag creation (`/api/admin/tag/create` and `/api/admin/my/tag/create`) rejects a client-supplied explicit `id` with `Params error` in both flag modes. With the flag on, collection creation rejects a client-supplied explicit id with `Params error`; collection-rule creation rejects such an id in both flag modes. Duplicate collection-rule constraint conflicts map to `Item exists` instead of a database-unavailable error. `/api/admin/address_book/batchCreate` deduplicates `user_ids`; with the flag on the batch is atomic, so any failure or conflict rolls back the whole batch and a conflict returns `Item exists` (flag-off keeps per-row results). With the flag on, `/api/admin/address_book/batchCreateFromPeers` and `/api/admin/my/address_book/batchCreateFromPeers` are atomic as well: any failure or conflict rolls back the whole candidate batch, a duplicate conflict returns `Item exists`, entitlement failures keep their entitlement mapping, and other database failures (including a per-peer lookup failure) return HTTP `503` `AuthDatabaseUnavailable`; flag-off keeps the legacy per-row handler behavior.
 
 With the flag on, shared-profile discovery (`/api/ab/shared/profiles`) and collection-rule evaluation include only active (enabled) organization owner accounts, matching the GUID access checks; disabled owners' collections and rules are neither advertised nor evaluated. Flag-off legacy discovery remains unchanged.
 

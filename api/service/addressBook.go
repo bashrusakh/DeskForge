@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm/clause"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
+	"sort"
 	"strings"
 	"time"
 )
@@ -426,7 +427,7 @@ func (s *AddressBookService) Delete(u *model.AddressBook) error {
 	if u == nil || u.RowId == 0 || u.UserId == 0 {
 		return gorm.ErrInvalidData
 	}
-	return s.deleteOwnedRow(u.RowId, u.UserId)
+	return s.deleteOwnedRow(u.RowId, u.UserId, nil)
 }
 
 // DeleteOwned removes one address-book row owned by ownerID.
@@ -434,15 +435,29 @@ func (s *AddressBookService) DeleteOwned(u *model.AddressBook, owner uint) error
 	if u == nil || u.RowId == 0 || owner == 0 {
 		return gorm.ErrInvalidData
 	}
-	return s.deleteOwnedRow(u.RowId, owner)
+	return s.deleteOwnedRow(u.RowId, owner, nil)
 }
 
-func (s *AddressBookService) deleteOwnedRow(rowID, owner uint) error {
+// DeleteInCollection removes one address-book row owned by ownerID inside
+// collectionID. The collection predicate is part of the DELETE statement so a
+// concurrent collection move cannot delete a row the caller did not address.
+func (s *AddressBookService) DeleteInCollection(u *model.AddressBook, owner, collectionID uint) error {
+	if u == nil || u.RowId == 0 || owner == 0 {
+		return gorm.ErrInvalidData
+	}
+	return s.deleteOwnedRow(u.RowId, owner, &collectionID)
+}
+
+func (s *AddressBookService) deleteOwnedRow(rowID, owner uint, collectionScope *uint) error {
 	if DB == nil {
 		return errors.New("delete address book entry: database is nil")
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		res := tx.Where("row_id = ? AND user_id = ?", rowID, owner).Delete(&model.AddressBook{})
+		query := tx.Where("row_id = ? AND user_id = ?", rowID, owner)
+		if collectionScope != nil {
+			query = query.Where("collection_id = ?", *collectionScope)
+		}
+		res := query.Delete(&model.AddressBook{})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -550,10 +565,15 @@ func (s *AddressBookService) updateAll(u *model.AddressBook, owner uint) error {
 			}
 			return errors.New("failed to find address book entry")
 		}
+		// An omitted/zero owner preserves the stored owner instead of writing
+		// an ownerless row whose later owner-scoped delete is invalid.
+		if stored.UserId == 0 {
+			stored.UserId = existing.UserId
+		}
 		// Blank fields preserve credentials only within the original identity.
 		// Moving a contact or changing its device ID must not transfer a secret.
 		omit := []string{"created_at"}
-		if existing.Id == u.Id && existing.UserId == u.UserId && existing.CollectionId == u.CollectionId {
+		if existing.Id == stored.Id && existing.UserId == stored.UserId && existing.CollectionId == stored.CollectionId {
 			if u.Password == "" {
 				omit = append(omit, "password")
 			}
@@ -567,6 +587,9 @@ func (s *AddressBookService) updateAll(u *model.AddressBook, owner uint) error {
 		}
 		res := write.Select("*").Omit(omit...).Updates(stored)
 		if res.Error != nil {
+			if isDuplicateKeyError(res.Error) {
+				return addressBookConflict(ErrAddressBookEntryExists, res.Error)
+			}
 			return errors.New("failed to update address book entry")
 		}
 		if res.RowsAffected == 1 {
@@ -1466,7 +1489,8 @@ func ValidateAddressBookCollectionRuleWrite(tx *gorm.DB, rule *model.AddressBook
 	if !organizationsFeatureEnabled() {
 		return nil
 	}
-	return validateAddressBookCollectionRuleWrite(tx, rule)
+	_, _, err := prepareRuleWrite(tx, rule, false)
+	return err
 }
 
 // addressBookRuleOwner resolves a persisted rule owner. Global staff are the
@@ -1508,13 +1532,16 @@ func addressBookMemberOrg(tx *gorm.DB, userID uint) (uint, bool, error) {
 	return orgID, true, nil
 }
 
-func validateAddressBookRuleCollection(tx *gorm.DB, rule *model.AddressBookCollectionRule) error {
+func validateAddressBookRuleCollection(tx *gorm.DB, rule *model.AddressBookCollectionRule, lock bool) error {
 	if rule.CollectionId == 0 {
 		return ErrAddressBookCollectionRuleInvalid
 	}
 	var collection model.AddressBookCollection
-	if err := scopeSubqueryDB(tx).Select("id", "user_id").
-		Where("id = ?", rule.CollectionId).First(&collection).Error; err != nil {
+	query := scopeSubqueryDB(tx).Select("id", "user_id")
+	if lock {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	if err := query.Where("id = ?", rule.CollectionId).First(&collection).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrAddressBookCollectionRuleInvalid
 		}
@@ -1526,8 +1553,8 @@ func validateAddressBookRuleCollection(tx *gorm.DB, rule *model.AddressBookColle
 	return nil
 }
 
-func validateAddressBookRuleFieldsOrg(tx *gorm.DB, rule *model.AddressBookCollectionRule, ownerOrg uint) error {
-	if err := validateAddressBookRuleCollection(tx, rule); err != nil {
+func validateAddressBookRuleFieldsOrg(tx *gorm.DB, rule *model.AddressBookCollectionRule, ownerOrg uint, lockCollections bool) error {
+	if err := validateAddressBookRuleCollection(tx, rule, lockCollections); err != nil {
 		return err
 	}
 	switch rule.Type {
@@ -1567,8 +1594,8 @@ func validateAddressBookRuleFieldsOrg(tx *gorm.DB, rule *model.AddressBookCollec
 // for a global-staff rule owner: the collection must exist and belong to the
 // owner, and a personal target user or target group must exist. Organization
 // equality constraints are skipped for the legacy global-staff namespace.
-func validateAddressBookRuleFieldsGlobalStaff(tx *gorm.DB, rule *model.AddressBookCollectionRule) error {
-	if err := validateAddressBookRuleCollection(tx, rule); err != nil {
+func validateAddressBookRuleFieldsGlobalStaff(tx *gorm.DB, rule *model.AddressBookCollectionRule, lockCollections bool) error {
+	if err := validateAddressBookRuleCollection(tx, rule, lockCollections); err != nil {
 		return err
 	}
 	switch rule.Type {
@@ -1602,41 +1629,117 @@ func validateAddressBookRuleFieldsGlobalStaff(tx *gorm.DB, rule *model.AddressBo
 	return nil
 }
 
-func validateAddressBookCollectionRuleWrite(tx *gorm.DB, rule *model.AddressBookCollectionRule) error {
+func applyRuleUpdateFields(rule model.AddressBookCollectionRule, existing *model.AddressBookCollectionRule) model.AddressBookCollectionRule {
+	effective := rule
+	if existing == nil {
+		return effective
+	}
+	if effective.UserId == 0 {
+		effective.UserId = existing.UserId
+	}
+	if effective.CollectionId == 0 {
+		effective.CollectionId = existing.CollectionId
+	}
+	if effective.Rule == 0 {
+		effective.Rule = existing.Rule
+	}
+	if effective.Type == 0 {
+		effective.Type = existing.Type
+	}
+	if effective.ToId == 0 {
+		effective.ToId = existing.ToId
+	}
+	return effective
+}
+
+// lockRuleCollections locks every referenced collection in ascending id order
+// before any existing-rule locking read, matching DeleteCollection's
+// collection-then-children lock order.
+func lockRuleCollections(tx *gorm.DB, ids ...uint) error {
+	unique := make([]uint, 0, len(ids))
+	seen := make(map[uint]struct{}, len(ids))
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	sort.Slice(unique, func(i, j int) bool { return unique[i] < unique[j] })
+	for _, id := range unique {
+		var collection model.AddressBookCollection
+		err := scopeSubqueryDB(tx).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").Where("id = ?", id).First(&collection).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func prepareRuleWrite(tx *gorm.DB, rule *model.AddressBookCollectionRule, lockCollections bool) (*model.AddressBookCollectionRule, model.AddressBookCollectionRule, error) {
 	if tx == nil || rule == nil {
-		return ErrAddressBookCollectionRuleInvalid
+		return nil, model.AddressBookCollectionRule{}, ErrAddressBookCollectionRuleInvalid
 	}
 	var existing *model.AddressBookCollectionRule
 	if rule.Id > 0 {
 		var row model.AddressBookCollectionRule
 		if err := scopeSubqueryDB(tx).Where("id = ?", rule.Id).First(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return gorm.ErrRecordNotFound
+				return nil, model.AddressBookCollectionRule{}, gorm.ErrRecordNotFound
 			}
-			return err
+			return nil, model.AddressBookCollectionRule{}, err
 		}
 		existing = &row
-		if rule.UserId != 0 && rule.UserId != existing.UserId {
-			return ErrAddressBookCollectionRuleInvalid
+	}
+	effective := applyRuleUpdateFields(*rule, existing)
+	if lockCollections {
+		initialCollections := make(map[uint]struct{}, 2)
+		var ids []uint
+		if existing != nil && existing.CollectionId != 0 {
+			initialCollections[existing.CollectionId] = struct{}{}
+			ids = append(ids, existing.CollectionId)
+		}
+		if effective.CollectionId != 0 {
+			initialCollections[effective.CollectionId] = struct{}{}
+			ids = append(ids, effective.CollectionId)
+		}
+		if err := lockRuleCollections(tx, ids...); err != nil {
+			return nil, model.AddressBookCollectionRule{}, err
+		}
+		if existing != nil {
+			var locked model.AddressBookCollectionRule
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id = ?", rule.Id).First(&locked).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil, model.AddressBookCollectionRule{}, gorm.ErrRecordNotFound
+				}
+				return nil, model.AddressBookCollectionRule{}, err
+			}
+			if locked.CollectionId != 0 {
+				if _, ok := initialCollections[locked.CollectionId]; !ok {
+					return nil, model.AddressBookCollectionRule{}, ErrAddressBookCollectionRuleInvalid
+				}
+			}
+			existing = &locked
+			effective = applyRuleUpdateFields(*rule, existing)
 		}
 	}
-	effective := *rule
-	if existing != nil {
-		if effective.UserId == 0 {
-			effective.UserId = existing.UserId
-		}
-		if effective.CollectionId == 0 {
-			effective.CollectionId = existing.CollectionId
-		}
-		if effective.Rule == 0 {
-			effective.Rule = existing.Rule
-		}
-		if effective.Type == 0 {
-			effective.Type = existing.Type
-		}
-		if effective.ToId == 0 {
-			effective.ToId = existing.ToId
-		}
+	if err := validateRuleWriteState(tx, rule, existing, effective, lockCollections); err != nil {
+		return nil, model.AddressBookCollectionRule{}, err
+	}
+	return existing, effective, nil
+}
+
+func validateRuleWriteState(tx *gorm.DB, rule *model.AddressBookCollectionRule, existing *model.AddressBookCollectionRule, effective model.AddressBookCollectionRule, lockCollections bool) error {
+	if existing != nil && rule.UserId != 0 && rule.UserId != existing.UserId {
+		return ErrAddressBookCollectionRuleInvalid
 	}
 	if effective.UserId == 0 {
 		return ErrAddressBookCollectionRuleInvalid
@@ -1659,18 +1762,48 @@ func validateAddressBookCollectionRuleWrite(tx *gorm.DB, rule *model.AddressBook
 	}
 	if ownerGlobalStaff {
 		if existing != nil {
-			if err := validateAddressBookRuleFieldsGlobalStaff(tx, existing); err != nil {
+			if err := validateAddressBookRuleFieldsGlobalStaff(tx, existing, lockCollections); err != nil {
 				return err
 			}
 		}
-		return validateAddressBookRuleFieldsGlobalStaff(tx, &effective)
+		return validateAddressBookRuleFieldsGlobalStaff(tx, &effective, lockCollections)
 	}
 	if existing != nil {
-		if err := validateAddressBookRuleFieldsOrg(tx, existing, ownerOrg); err != nil {
+		if err := validateAddressBookRuleFieldsOrg(tx, existing, ownerOrg, lockCollections); err != nil {
 			return err
 		}
 	}
-	return validateAddressBookRuleFieldsOrg(tx, &effective, ownerOrg)
+	return validateAddressBookRuleFieldsOrg(tx, &effective, ownerOrg, lockCollections)
+}
+
+func writeRuleUpdate(tx *gorm.DB, t *model.AddressBookCollectionRule, existing *model.AddressBookCollectionRule, effective model.AddressBookCollectionRule) error {
+	res := tx.Model(t).Where("user_id = ?", existing.UserId).Updates(t)
+	if res.Error != nil {
+		return addressBookConflict(ErrAddressBookCollectionRuleExists, res.Error)
+	}
+	if res.RowsAffected == 1 {
+		return nil
+	}
+	if res.RowsAffected > 1 {
+		return gorm.ErrRecordNotFound
+	}
+	// MySQL reports changed rows: verify the still-present row with a locking
+	// read and compare the final state instead of trusting a stale snapshot.
+	var current model.AddressBookCollectionRule
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id", "user_id", "collection_id", "rule", "type", "to_id").
+		Where("id = ?", t.Id).First(&current).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return gorm.ErrRecordNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if current.UserId != effective.UserId || current.CollectionId != effective.CollectionId ||
+		current.Rule != effective.Rule || current.Type != effective.Type || current.ToId != effective.ToId {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) error {
@@ -1684,7 +1817,7 @@ func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) erro
 		return addressBookConflict(ErrAddressBookCollectionRuleExists, DB.Create(t).Error)
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := validateAddressBookCollectionRuleWrite(tx, t); err != nil {
+		if _, _, err := prepareRuleWrite(tx, t, true); err != nil {
 			return err
 		}
 		return addressBookConflict(ErrAddressBookCollectionRuleExists, tx.Create(t).Error)
@@ -1714,17 +1847,29 @@ func (s *AddressBookService) UpdateRule(t *model.AddressBookCollectionRule) erro
 	if t == nil {
 		return ErrAddressBookCollectionRuleInvalid
 	}
-	if !organizationsFeatureEnabled() {
-		return addressBookConflict(ErrAddressBookCollectionRuleExists, DB.Model(t).Updates(t).Error)
-	}
 	if t.Id == 0 {
 		return ErrAddressBookCollectionRuleInvalid
 	}
+	if !organizationsFeatureEnabled() {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			var existing model.AddressBookCollectionRule
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id = ?", t.Id).First(&existing).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return gorm.ErrRecordNotFound
+				}
+				return err
+			}
+			effective := applyRuleUpdateFields(*t, &existing)
+			return writeRuleUpdate(tx, t, &existing, effective)
+		})
+	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if err := validateAddressBookCollectionRuleWrite(tx, t); err != nil {
+		existing, effective, err := prepareRuleWrite(tx, t, true)
+		if err != nil {
 			return err
 		}
-		return addressBookConflict(ErrAddressBookCollectionRuleExists, tx.Model(t).Updates(t).Error)
+		return writeRuleUpdate(tx, t, existing, effective)
 	})
 }
 

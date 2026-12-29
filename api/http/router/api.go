@@ -97,14 +97,17 @@ func ApiInit(g *gin.Engine) {
 	frg.Use(middleware.RustAuth())
 	frg.Use(middleware.OrgShadow())
 	frg.Use(middleware.RateLimit(utils.RateClassUser))
+	// Logout stays authenticated at the session boundary but does not require
+	// organization scope, so an org-zero or unscoped self-service session can
+	// always revoke its own token.
+	{
+		l := &api.Login{}
+		frg.POST("/logout", l.Logout)
+	}
 	frg.Use(middleware.OrgScopeNative())
 	{
 		u := &api.User{}
 		frg.POST("/currentUser", u.Info)
-	}
-	{
-		l := &api.Login{}
-		frg.POST("/logout", l.Logout)
 	}
 	{
 		gr := &api.Group{}

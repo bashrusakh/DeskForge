@@ -83,6 +83,10 @@ func (ct *Tag) Create(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
+	if f.Id != 0 {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		return
+	}
 	t := f.ToTag()
 	u := service.AllService.UserService.CurUser(c)
 	t.UserId = u.Id
@@ -122,7 +126,7 @@ func respondMyTagMutationError(c *gin.Context, err error, ownerID, id uint, oper
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 			return
 		}
-		respondMyTagLegacyDenial(c, ownerID, id)
+		respondMyTagLegacyDenial(c, err, ownerID, id, operationFailedPrefix)
 		return
 	}
 	if msg := tagMutationDenial(err); msg != "" {
@@ -134,7 +138,11 @@ func respondMyTagMutationError(c *gin.Context, err error, ownerID, id uint, oper
 		return
 	}
 	ex, lookupErr := service.AllService.TagService.InfoByIdChecked(id)
-	if lookupErr != nil || ex == nil {
+	if lookupErr != nil {
+		respondMyTagOperationError(c, err, operationFailedPrefix)
+		return
+	}
+	if ex == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
@@ -142,6 +150,10 @@ func respondMyTagMutationError(c *gin.Context, err error, ownerID, id uint, oper
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
+	respondMyTagOperationError(c, err, operationFailedPrefix)
+}
+
+func respondMyTagOperationError(c *gin.Context, err error, operationFailedPrefix bool) {
 	if operationFailedPrefix {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -149,9 +161,13 @@ func respondMyTagMutationError(c *gin.Context, err error, ownerID, id uint, oper
 	response.Fail(c, 101, err.Error())
 }
 
-func respondMyTagLegacyDenial(c *gin.Context, ownerID, id uint) {
+func respondMyTagLegacyDenial(c *gin.Context, err error, ownerID, id uint, operationFailedPrefix bool) {
 	ex, lookupErr := service.AllService.TagService.InfoByIdChecked(id)
-	if lookupErr != nil || ex == nil {
+	if lookupErr != nil {
+		respondMyTagOperationError(c, err, operationFailedPrefix)
+		return
+	}
+	if ex == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}

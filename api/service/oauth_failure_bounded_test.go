@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -71,6 +72,37 @@ func registerOauthFailureNoWrites(t *testing.T, env *orgUsersServiceEnv, oauthUs
 		t.Fatal("OAuth failure wrote users or UserThird")
 	}
 	return err, user
+}
+
+func TestOauthPublicErrorMessage(t *testing.T) {
+	quota := newQuotaEntitlementError(model.LicenseQuotaUsers, 2, 1)
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"link rejected", ErrOauthEmailLinkRejected, ErrOauthEmailLinkRejected.Error()},
+		{"seat limit", ErrOrgSeatLimitExceeded, ErrOrgSeatLimitExceeded.Error()},
+		{"users quota", ErrOrgUsersQuotaExceeded, ErrOrgUsersQuotaExceeded.Error()},
+		{"license expired", ErrOrgLicenseExpired, ErrOrgLicenseExpired.Error()},
+		{"typed quota", quota, quota.EntitlementMessage()},
+		{"username exists", fmt.Errorf("internal username context: %w", ErrOrgUserUsernameExists), ErrOrgUserUsernameExists.Error()},
+		{"ldap local conflict", ErrLdapLocalAccountConflict, ErrLdapLocalAccountConflict.Error()},
+		{"organization disabled", ErrOrganizationDisabled, ErrOrganizationDisabled.Error()},
+		{"wrapped unexpected", fmt.Errorf("secret-db-cause: %w", errors.New("database down")), ErrOauthRegisterFailed.Error()},
+		{"bounded unexpected", boundOauthProvisioningError(errors.New("secret-ldap-cause")), ErrOauthRegisterFailed.Error()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := OauthPublicErrorMessage(tc.err)
+			if got != tc.want {
+				t.Fatalf("OauthPublicErrorMessage(%v) = %q, want %q", tc.err, got, tc.want)
+			}
+			if strings.Contains(got, "secret-") || strings.Contains(got, "internal username context") {
+				t.Fatalf("OauthPublicErrorMessage leaked internal detail: %q", got)
+			}
+		})
+	}
 }
 
 func TestOauthProvisioningFailureIsBounded(t *testing.T) {
