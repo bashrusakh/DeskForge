@@ -17,7 +17,8 @@ import (
 
 // DeviceDeploymentService owns the stock client deployment handshake: the
 // pending identity tuple of one peer id and the one-shot consumption HBBS
-// performs through the loopback deploy-policy command.
+// performs through the loopback deploy-consume command (or the legacy
+// deploy-policy command).
 type DeviceDeploymentService struct{}
 
 // DeviceDeployResult is one stock-client deployment answer code. The answer

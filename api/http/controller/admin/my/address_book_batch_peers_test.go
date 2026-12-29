@@ -60,6 +60,9 @@ func newMyBatchCreatePeersTest(t *testing.T) (*gorm.DB, *model.User) {
 	if err := db.AutoMigrate(&model.AddressBook{}); err != nil {
 		t.Fatalf("migrate address book: %v", err)
 	}
+	if err := db.Create(caller).Error; err != nil {
+		t.Fatalf("seed caller user: %v", err)
+	}
 	service.AllService.AddressBookService = &service.AddressBookService{}
 	previousLogger := global.Logger
 	global.Logger = apilogger.Discard()

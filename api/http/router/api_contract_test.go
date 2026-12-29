@@ -126,6 +126,10 @@ func TestCanonicalWebClientPeerContracts(t *testing.T) {
 	if err := db.Create(user).Error; err != nil {
 		t.Fatal(err)
 	}
+	otherUser := &model.User{Username: "web-other", Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(otherUser).Error; err != nil {
+		t.Fatal(err)
+	}
 	token := global.Jwt.GenerateToken(user.Id)
 	if err := db.Create(&model.UserToken{
 		UserId: user.Id, Token: token, ExpiredAt: time.Now().Add(time.Hour).Unix(),
@@ -134,7 +138,7 @@ func TestCanonicalWebClientPeerContracts(t *testing.T) {
 	}
 	peers := []model.AddressBook{
 		{Id: "my-peer", UserId: user.Id, Username: "alice", Hostname: "workstation", Platform: "Linux", Password: "stored-password", Hash: "stored-hash"},
-		{Id: "other-peer", UserId: user.Id + 1, Username: "other"},
+		{Id: "other-peer", UserId: otherUser.Id, Username: "other"},
 	}
 	for i := range peers {
 		if err := service.AllService.AddressBookService.Create(&peers[i]); err != nil {

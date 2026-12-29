@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -54,12 +55,19 @@ func openAddressBookTestDB(t *testing.T, engine string, open func(string) gorm.D
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if engine != "sqlite" {
-		if err := db.Migrator().DropTable(&model.AddressBook{}); err != nil {
-			t.Fatalf("drop address_books on %s: %v", engine, err)
+		if err := db.Migrator().DropTable(&model.AddressBook{}, &model.User{}); err != nil {
+			t.Fatalf("drop address book tables on %s: %v", engine, err)
 		}
 	}
-	if err := db.AutoMigrate(&model.AddressBook{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.AddressBook{}); err != nil {
 		t.Fatalf("migrate address book on %s: %v", engine, err)
+	}
+	for _, id := range []uint{7, 8} {
+		if err := db.Create(&model.User{
+			IdModel: model.IdModel{Id: id}, Username: fmt.Sprintf("address-book-owner-%d", id),
+		}).Error; err != nil {
+			t.Fatalf("seed address-book owner %d on %s: %v", id, engine, err)
+		}
 	}
 	previousDB := DB
 	DB = db

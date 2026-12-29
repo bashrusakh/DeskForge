@@ -268,13 +268,33 @@ func (us *GroupService) DeviceGroupDelete(u *model.DeviceGroup, operator *model.
 	var clearedPeers, removedGrants int64
 	auditOrgID := featureAuditOrganization(u.OrganizationId)
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		// Lock the group row before touching peer rows so device-group
-		// assignment paths that lock the group row before the peer row cannot
-		// leave a dangling group_id after this deletion commits.
-		var locked model.DeviceGroup
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
-			Where("id = ?", u.Id).First(&locked).Error; err != nil {
+		// Read the current organization attribution, then lock the organization's
+		// group range in id order before group or child writes. CLI resolution
+		// takes the same organization index and primary-key order; flag-off
+		// resolution scans the clustered primary key in id order, so no order inverts.
+		var target model.DeviceGroup
+		if err := tx.Select("id", "organization_id").Where("id = ?", u.Id).
+			First(&target).Error; err != nil {
 			return err
+		}
+		auditOrgID = featureAuditOrganization(target.OrganizationId)
+		var ids []uint
+		if err := tx.Model(&model.DeviceGroup{}).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("organization_id = ?", target.OrganizationId).
+			Order("id ASC").
+			Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		found := false
+		for _, id := range ids {
+			if id == u.Id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return gorm.ErrRecordNotFound
 		}
 		res := tx.Model(&model.Peer{}).Where("group_id = ?", u.Id).Update("group_id", 0)
 		if res.Error != nil {

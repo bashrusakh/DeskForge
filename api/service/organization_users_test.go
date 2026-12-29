@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -595,6 +596,172 @@ func TestLockOrgUserTargetForeignPrecheck(t *testing.T) {
 		after.OrganizationId != before.OrganizationId || after.OrgRole != before.OrgRole ||
 		after.Role != before.Role {
 		t.Fatalf("foreign target changed: before=%+v after=%+v", before, after)
+	}
+}
+
+type orgUserTargetQueryEvent struct {
+	seq     int
+	table   string
+	locking bool
+	inTx    bool
+	sql     string
+	vars    []any
+}
+
+func (e orgUserTargetQueryEvent) matchesArg(value uint) bool {
+	if len(e.vars) == 0 {
+		return false
+	}
+	return fmt.Sprint(e.vars[0]) == fmt.Sprint(value)
+}
+
+func watchOrgUserTargetQueries(t *testing.T, db *gorm.DB) *[]orgUserTargetQueryEvent {
+	t.Helper()
+	var events []orgUserTargetQueryEvent
+	const callbackName = "test:org_user_target_precheck_queries"
+	if err := db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		table := lockTestTable(tx)
+		if table != "organizations" && table != "users" {
+			return
+		}
+		_, inTx := tx.Statement.ConnPool.(gorm.TxCommitter)
+		events = append(events, orgUserTargetQueryEvent{
+			seq:     len(events) + 1,
+			table:   table,
+			locking: lockTestLocksUpdate(tx),
+			inTx:    inTx,
+			sql:     abLockTestNormalizeSQL(tx.Statement.SQL.String()),
+			vars:    append([]any(nil), tx.Statement.Vars...),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(callbackName) })
+	return &events
+}
+
+func classifyOrgUserTargetLockEvent(event orgUserTargetQueryEvent, orgID, actorID, targetID uint) string {
+	if event.table == "organizations" && event.matchesArg(orgID) {
+		return "organization"
+	}
+	if event.table == "users" {
+		if strings.Contains(event.sql, "organization_id") && strings.Contains(event.sql, "org_role") {
+			return "admin_rows"
+		}
+		if event.matchesArg(targetID) {
+			return "target"
+		}
+		if event.matchesArg(actorID) {
+			return "actor"
+		}
+	}
+	return "unexpected " + event.table + ": " + event.sql
+}
+
+func TestOrgUserTargetPrecheckRunsBeforeMutationTransactionLocks(t *testing.T) {
+	cases := []struct {
+		name          string
+		adminRowsLock bool
+		run           func(env *orgUsersServiceEnv, org *model.Organization, actor, target *model.User) error
+	}{
+		{
+			name:          "update org role",
+			adminRowsLock: true,
+			run: func(env *orgUsersServiceEnv, org *model.Organization, actor, target *model.User) error {
+				_, err := UpdateOrgUserAudited(env.db, actor.Id, env.scope(org.Id), OrgUserUpdateInput{
+					Id: target.Id, OrgRole: strPtr(model.OrgRoleAdmin),
+				})
+				return err
+			},
+		},
+		{
+			name:          "status",
+			adminRowsLock: true,
+			run: func(env *orgUsersServiceEnv, org *model.Organization, actor, target *model.User) error {
+				_, err := UpdateOrgUserStatusAudited(env.db, actor.Id, env.scope(org.Id), OrgUserStatusInput{
+					Id: target.Id, Status: model.COMMON_STATUS_DISABLED,
+				})
+				return err
+			},
+		},
+		{
+			name:          "delete permanent",
+			adminRowsLock: true,
+			run: func(env *orgUsersServiceEnv, org *model.Organization, actor, target *model.User) error {
+				return DeleteOrgUserAudited(env.db, actor.Id, env.scope(org.Id), OrgUserDeleteInput{
+					Id: target.Id, Permanent: true,
+				})
+			},
+		},
+		{
+			name: "reset password",
+			run: func(env *orgUsersServiceEnv, org *model.Organization, actor, target *model.User) error {
+				_, err := ResetOrgUserPasswordAudited(env.db, actor.Id, env.scope(org.Id), OrgUserPasswordInput{
+					Id: target.Id, Password: "new-password",
+				})
+				return err
+			},
+		},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			env := newOrgUsersMemoryEnv(t)
+			env.cfg.App.OrganizationsEnabled = true
+			org := env.createOrg("Target Precheck "+tc.name, 0)
+			actor := env.createUser("target-precheck-actor", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+			target := env.createUser("target-precheck-target", model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+			events := watchOrgUserTargetQueries(t, env.db)
+			if err := tc.run(env, org, actor, target); err != nil {
+				t.Fatalf("%s mutation: %v", tc.name, err)
+			}
+
+			var precheck, targetLock *orgUserTargetQueryEvent
+			firstLockSeq := 0
+			for i := range *events {
+				event := &(*events)[i]
+				if event.locking && firstLockSeq == 0 {
+					firstLockSeq = event.seq
+				}
+				if event.table == "users" && event.locking && event.matchesArg(target.Id) && targetLock == nil {
+					targetLock = event
+				}
+				if event.table == "users" && !event.locking && event.matchesArg(target.Id) && precheck == nil {
+					precheck = event
+				}
+			}
+			if precheck == nil {
+				t.Fatal("no non-locking target membership precheck observed")
+			}
+			if precheck.inTx {
+				t.Errorf("target membership precheck ran inside the mutation transaction: seq=%d sql=%q", precheck.seq, precheck.sql)
+			}
+			if firstLockSeq == 0 || precheck.seq >= firstLockSeq {
+				t.Errorf("target precheck seq=%d, want before first locking query seq=%d", precheck.seq, firstLockSeq)
+			}
+			if targetLock == nil {
+				t.Fatal("no locking users query for the target observed")
+			}
+			for i := range *events {
+				event := (*events)[i]
+				if !event.locking && event.table == "users" && event.inTx && event.seq < targetLock.seq {
+					t.Errorf("non-locking users read inside transaction before target lock: seq=%d sql=%q", event.seq, event.sql)
+				}
+			}
+			wantLocks := []string{"organization", "actor", "target"}
+			if tc.adminRowsLock {
+				wantLocks = []string{"organization", "actor", "admin_rows", "target"}
+			}
+			var gotLocks []string
+			for _, event := range *events {
+				if event.locking {
+					gotLocks = append(gotLocks, classifyOrgUserTargetLockEvent(event, org.Id, actor.Id, target.Id))
+				}
+			}
+			if strings.Join(gotLocks, ",") != strings.Join(wantLocks, ",") {
+				t.Fatalf("locking order = %v, want %v", gotLocks, wantLocks)
+			}
+		})
 	}
 }
 

@@ -28,6 +28,15 @@ func newQuotaTestEnv(t *testing.T) *quotaTestEnv {
 }
 
 // proLicense imports a license valid now with the given features and quotas.
+func (e *quotaTestEnv) addressBookOwner(t *testing.T) *model.User {
+	t.Helper()
+	owner := &model.User{Username: "address-book-owner"}
+	if err := e.db.Create(owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	return owner
+}
+
 func (e *quotaTestEnv) proLicense(t *testing.T, features []string, quotas map[string]uint64) model.License {
 	t.Helper()
 	payload := e.validPayload()
@@ -166,26 +175,27 @@ func TestQuotaBoundaryUsers(t *testing.T) {
 
 func TestQuotaBoundaryAddressBookEntries(t *testing.T) {
 	env := newQuotaTestEnv(t)
+	owner := env.addressBookOwner(t)
 	env.proLicense(t, nil, map[string]uint64{model.LicenseQuotaAddressBookEntries: 2})
 
 	for i := 0; i < 2; i++ {
 		// One row per identity: address_books is unique on
 		// (user_id, collection_id, id), so the two quota-consuming rows need
 		// distinct peer ids.
-		if err := AllService.AddressBookService.Create(&model.AddressBook{Id: "peer-" + string(rune('a'+i)), UserId: 1}); err != nil {
+		if err := AllService.AddressBookService.Create(&model.AddressBook{Id: "peer-" + string(rune('a'+i)), UserId: owner.Id}); err != nil {
 			t.Fatalf("create entry %d: %v", i, err)
 		}
 	}
-	err := AllService.AddressBookService.Create(&model.AddressBook{Id: "peer-over", UserId: 1})
+	err := AllService.AddressBookService.Create(&model.AddressBook{Id: "peer-over", UserId: owner.Id})
 	if !IsEntitlementError(err) {
 		t.Fatalf("N+1 address book error = %v", err)
 	}
 	// The native add path is the same quota.
-	if err := AllService.AddressBookService.AddAddressBook(&model.AddressBook{Id: "peer-native", UserId: 1}); !IsEntitlementError(err) {
+	if err := AllService.AddressBookService.AddAddressBook(&model.AddressBook{Id: "peer-native", UserId: owner.Id}); !IsEntitlementError(err) {
 		t.Fatalf("N+1 native add error = %v", err)
 	}
 	// Updating an existing identity adds no row, so it stays allowed at quota.
-	if err := AllService.AddressBookService.AddAddressBook(&model.AddressBook{Id: "peer-a", UserId: 1, Alias: "renamed"}); err != nil {
+	if err := AllService.AddressBookService.AddAddressBook(&model.AddressBook{Id: "peer-a", UserId: owner.Id, Alias: "renamed"}); err != nil {
 		t.Fatalf("update at quota: %v", err)
 	}
 }
@@ -239,15 +249,16 @@ func TestQuotaBoundaryAssignments(t *testing.T) {
 
 func TestDowngradeKeepsExistingRows(t *testing.T) {
 	env := newQuotaTestEnv(t)
+	owner := env.addressBookOwner(t)
 	env.proLicense(t, []string{model.LicenseFeatureAddressBook}, map[string]uint64{
 		model.LicenseQuotaAddressBookEntries: 5,
 	})
 	for i := 0; i < 3; i++ {
-		if err := AllService.AddressBookService.Create(&model.AddressBook{Id: "peer-" + string(rune('a'+i)), UserId: 1}); err != nil {
+		if err := AllService.AddressBookService.Create(&model.AddressBook{Id: "peer-" + string(rune('a'+i)), UserId: owner.Id}); err != nil {
 			t.Fatalf("create entry %d: %v", i, err)
 		}
 	}
-	collection := &model.AddressBookCollection{UserId: 1, Name: "kept"}
+	collection := &model.AddressBookCollection{UserId: owner.Id, Name: "kept"}
 	if err := AllService.AddressBookService.CreateCollection(collection); err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +296,7 @@ func TestDowngradeKeepsExistingRows(t *testing.T) {
 		t.Fatalf("collections after downgrade = %d", collections)
 	}
 	// Only new over-quota operations are blocked.
-	if err := AllService.AddressBookService.Create(&model.AddressBook{Id: "peer-new", UserId: 1}); !IsEntitlementError(err) {
+	if err := AllService.AddressBookService.Create(&model.AddressBook{Id: "peer-new", UserId: owner.Id}); !IsEntitlementError(err) {
 		t.Fatalf("new entry over downgraded quota error = %v", err)
 	}
 	// The gated feature is gone, but the data is not.

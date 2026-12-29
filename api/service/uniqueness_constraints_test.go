@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -25,7 +26,12 @@ func requireDuplicateKey(t *testing.T, err error, label string) {
 
 func TestUniquenessConstraintsRejectDuplicateWrites(t *testing.T) {
 	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
-	db := newSecretPersistenceDB(t, &model.AddressBookCollectionRule{}, &model.UserToken{}, &model.ShareRecord{})
+	db := newSecretPersistenceDB(t, &model.AddressBookCollectionRule{}, &model.UserToken{}, &model.ShareRecord{}, &model.User{})
+	for _, id := range []uint{1, 9} {
+		if err := db.Create(&model.User{IdModel: model.IdModel{Id: id}, Username: fmt.Sprintf("rule-owner-%d", id)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	rules := &AddressBookService{}
 	rule := &model.AddressBookCollectionRule{
 		UserId: 1, CollectionId: 2, ToId: 3,

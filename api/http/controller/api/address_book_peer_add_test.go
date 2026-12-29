@@ -31,10 +31,13 @@ func TestPeerAddKeepsOneRowPerPeer(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.AddressBook{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.AddressBook{}); err != nil {
 		t.Fatalf("migrate address book: %v", err)
 	}
 	owner := &model.User{Id: 1, Username: "owner", GroupId: 1, Status: model.COMMON_STATUS_ENABLE}
+	if err := db.Create(owner).Error; err != nil {
+		t.Fatalf("seed owner user: %v", err)
+	}
 	previousDB, previousServices := service.DB, service.AllService
 	service.DB = db
 	service.AllService = &service.Service{

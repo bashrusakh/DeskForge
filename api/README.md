@@ -403,19 +403,49 @@ batches are likewise rejected whole.
   returns an error and `DeleteDevice` returns `unknown` with
   `reason=mutation_failed` plus the attribution error (batch rows report
   `unknown`/`mutation_failed`), with no HBBS command sent and no projection or
-  audit change; flag-off performs no attribution queries. A confirmed status or
+  audit change; flag-off performs no attribution queries. Single-row
+  `POST /api/admin/peer/status` failures are bounded: missing or unmatched
+  rows keep `Item not found`, and every other failure (attribution, database,
+  audit or unconfirmed command) returns the generic `Operation failed` without
+  raw error or driver text, with detail logged server-side. Single-row
+  `/admin/peer/delete` keeps `Item not found` for a missing requested row; an
+  existing unmatched/quarantined row with a NULL `guid` yields an
+  `unknown`/`not_found` per-row outcome and the generic `Operation failed` on
+  the single-row endpoint. Batch delete keeps its per-row outcomes. A confirmed
+  status or
   delete updates the projection and writes its success audit entry in one
-  transaction using the locked current peer row's organization attribution; if
-  post-command attribution lookup fails, the preflight organization is the
-  fallback (never an organization-0 entry with a foreign GUID), and unconfirmed
-  command/read-back `unknown` entries use the same fallback. A verified
-  rollback of that audited transaction is retried once; if it still fails, a
-  reconciliation path applies the confirmed HBBS projection state without a
-  success audit and the API still does not claim success (`SetHbbsStatus`
-  returns the underlying error; `DeleteDevice` returns `unknown` with the
-  closure reason `audit_failed`, `mutation_failed` or `not_found` plus the
-  underlying error, and a best-effort `failure` audit entry with that reason
-  and locked/preflight attribution).
+  transaction using the locked current peer row's organization attribution. If
+  the post-command attribution lookup fails, the preflight organization is used
+  only when the peer's `user_id`, `group_id` and `assignment_state` still match
+  the preflight snapshot (the failed lookup is rolled back to a savepoint so
+  the confirmed projection and audit still commit); changed attribution keeps
+  the peer identity with organization 0 (server-level/global). Best-effort
+  `failure`/`unknown` entries attribute from the current DB row when
+  recoverable; when that attribution lookup fails while the current attribution
+  inputs still match the preflight snapshot, the preflight organization is
+  kept, and otherwise (including when the current row cannot be read) they use
+  the requested-row fallback (organization 0, requested row number as
+  `object_id`, no GUID). A status projection write never overwrites a newer
+  confirmed `hbbs_status`/`hbbs_status_at`: a later timestamp wins and a
+  same-second concurrent difference from the pre-command snapshot keeps the
+  current row; the applied HBBS command still commits its success audit entry
+  with `status=<0|1>` and `projection=kept_newer`, and `SetHbbsStatus` returns
+  success because HBBS applied and read-back confirmed. The reconciliation path
+  applies the same status guard under row lock. A verified rollback of that
+  audited transaction is retried once; if it still fails, a reconciliation path
+  applies the confirmed HBBS projection state without a success audit and the
+  API still does not claim success (`SetHbbsStatus` returns the underlying
+  error; `DeleteDevice` returns `unknown` with the closure reason `audit_failed`,
+  `mutation_failed` or `not_found` plus the underlying error, and a best-effort
+  `failure` audit entry with that reason and the attribution rule above). A
+  retry on a reconciled `registration_gone` tombstone whose latest relevant
+  `peer_delete` audit row is non-success recovers that one missing success
+  audit without an HBBS command; relevant rows are ordered by insertion id
+  (`created_at` has second precision), ignore `failure` entries with
+  `reason=not_found`, and an earlier success row does not suppress recovery
+  after a later non-success row (a newer success means no recovery or
+  duplicate audit entry). Sync-driven tombstones with no relevant
+  `peer_delete` audit rows keep the unaudited `already_gone` retry.
   Lost commits (`unknown`/`commit_unconfirmed`) and unverified rollbacks
   (`unknown`/`rollback_unconfirmed`) are not retried or reconciled. The
   assignment idempotent no-op check runs before flag-on organization
@@ -704,23 +734,35 @@ canonicalized: new-account OAuth LDAP provisioning rejects it with the fixed
 `OAuth account link rejected` error, and LDAP login uses the raw directory
 username. The case-only canonical rule is shared with OAuth candidate
 resolution/locking, directory profile refresh and LDAP login (`Authenticate`);
-their lookups match the canonical and raw directory username for case-only
-canonicalization so a legacy raw-cased local account is reused and refreshed
-instead of duplicated, while matching two different accounts fails closed
-(OAuth linking rejects; LDAP login fails). Canonical-only matches are never
-treated as the same directory identity for username-based LDAP login/sync: if
-a directory username requires non-case formatting and a local account matches
-the stripped canonical form, LDAP login and sync fail closed (`LDAP username
-conflicts with an existing local account`) instead of reusing, refreshing or
-duplicating that account. Verified-email OAuth linking is unchanged and does
-not apply the stripped-canonical username conflict: an existing eligible local
-account matched by the verified OAuth email is resolved and linked even when
-the directory has a colliding stripped-canonical username, without LDAP
-profile refresh or canonical username matching. If the raw directory-named
-local account also exists separately, so the verified email or LDAP username
-matches more than one local candidate (for example the raw directory-named
-account plus a separate stripped-canonical account), resolution remains
-ambiguous and is rejected with `OAuth account link rejected`. The canonical
+for case-only canonical names their lookups use database-collation
+`username IN (canonical, raw)` matching so a legacy raw-cased local account is
+reused and refreshed instead of duplicated, while matching two different
+accounts fails closed (OAuth linking rejects; LDAP login fails). A directory
+username that requires non-case formatting (for example space removal) is
+matched by exact byte, case and accent equality in both lookup and the locked
+account recheck (MySQL binary, PostgreSQL `COLLATE "C"`, SQLite binary), so an
+accent- or case-insensitive database collation cannot reuse another account
+(for example `é va` must not match `e va`). For username-based LDAP login and
+sync, an exact raw-named local account is reused and refreshed even when a
+separate stripped-canonical local account exists (the normal local-password
+conflict still applies); only when no exact raw account exists does the
+stripped-canonical conflict fail closed (`LDAP username conflicts with an
+existing local account`) instead of reusing, refreshing or duplicating that
+account; the stripped-conflict comparison is Unicode-aware in Go across
+SQLite, MySQL and PostgreSQL. The stripped-conflict check is serialized and
+rechecked in the locked creation path, so concurrent canonical and raw first
+logins cannot create a raw account that later fails closed; both distinct
+accounts may coexist safely through exact raw reuse. Verified-email OAuth
+linking does not apply the stripped-canonical username conflict to a candidate
+matched only by the verified OAuth email: an existing eligible local account
+matched by the verified email is resolved and linked even when the directory
+has a colliding stripped-canonical username, without LDAP profile refresh or
+canonical username matching. For a raw-only directory name, the LDAP username
+lookup matches only the exact raw-named account, so a separate
+stripped-canonical account enters candidate resolution only when it also
+matches the verified email; if the verified email or LDAP username lookup
+matches more than one local candidate, resolution remains ambiguous and is
+rejected with `OAuth account link rejected`. The canonical
 directory username is inserted directly without an LDAP-side existence lookup (so the
 directory entry cannot force a suffix); an existing local account matching the
 case-only canonical or raw directory username is resolved as the same LDAP
@@ -744,8 +786,12 @@ candidate account or default organization ineligible reject linking with
 candidate it may first validate or refresh the directory profile in its own
 committed transaction without creating an account; a vanished candidate,
 multiple matching accounts or a local-password account fails closed without
-creating an account, and the link transaction rechecks the locked candidate's
-local-password conflict. The `UserThird` link is inserted separately (not
+creating an account, and the link transaction rechecks the locked LDAP-mapped
+candidate's stripped-canonical username conflict and local-password conflict.
+A stripped-canonical conflict in that locked recheck returns the bounded
+`OAuth account link rejected` error with no `UserThird` write; a candidate
+matched only by the verified email is not LDAP-mapped, so it remains
+unaffected and links as before. The `UserThird` link is inserted separately (not
 atomically with the profile refresh; a failed link insert leaves a committed
 profile refresh in place). Multiple candidates (including LDAP/email overlap),
 cross-organization, global-staff, unscoped or invalid-role accounts are
@@ -766,21 +812,28 @@ instead of swallowing them, and cannot lift a local block or bypass
 organization seat limits; concurrent administrator profile edits remain
 last-writer-wins for those profile fields while membership state stays
 protected by its own owners. LDAP case-only canonical-username lookup, creation
-and profile refresh apply in both flag modes: lookups match both the canonical
-and raw directory username when canonicalization changes case only, while for
-username-based LDAP login/sync a directory username needing non-case formatting
-matches only raw and fails closed when a stripped-canonical local account
-exists. Flag-off OAuth+LDAP email-based account lookup and linking is not
-subject to that stripped-canonical fail-closed rule: it preserves the legacy
-formatted canonical lookup and target names (including non-case formatting such
-as space removal), so a matched directory user such as `Alice LDAP` or
-`al ice` finds, reuses and refreshes the existing legacy canonical local
-account (or provisions that canonical username, falling back to raw when
-invalid), while flag-on verified-email OAuth linking remains unchanged as
-described above and new flag-on OAuth LDAP provisioning still rejects
-non-case-formatted directory usernames with `OAuth account link rejected`.
-Flag-off legacy simple/case behavior still finds and refreshes an existing
-raw-cased/local account instead of duplicating it. With the flag off,
+and profile refresh apply in both flag modes: case-only canonical names use
+database-collation lookup matching both the canonical and raw directory
+username, while for username-based LDAP login/sync a directory username needing
+non-case formatting matches only exact raw equality and reuses an existing
+exact raw-named account even when a stripped-canonical account exists; it fails
+closed when only a stripped-canonical local account exists. Flag-off
+OAuth+LDAP email-based account lookup and linking is not subject to that
+stripped-canonical fail-closed rule: it preserves the legacy formatted
+canonical lookup and target names (including non-case formatting such as space
+removal), so a matched directory user such as `Alice LDAP` or `al ice` finds,
+reuses and refreshes the existing legacy canonical local account (or provisions
+that canonical username, falling back to raw when invalid). When the existing
+local account is exactly the raw directory-named account for a raw-only name
+(for example `al ice`), flag-off email sync preserves that raw username
+instead of renaming it to the stripped legacy canonical target, so a
+subsequent strict LDAP login still finds the same account; legacy canonical
+account reuse/refresh and legacy provisioning are unchanged. Flag-on
+verified-email OAuth linking remains unchanged as described above and new
+flag-on OAuth LDAP provisioning still rejects non-case-formatted directory
+usernames with `OAuth account link rejected`. Flag-off legacy simple/case
+behavior still finds and refreshes an existing raw-cased/local account instead
+of duplicating it. With the flag off,
 `POST /api/admin/user/updateCurrent` retains full validation, uniqueness
 checking and self-service nickname and email editing, and registration, LDAP
 and OAuth provisioning keep their legacy single-tenant behavior, including
@@ -832,7 +885,7 @@ The native API supports the personal and shared address-book contract (`/api/ab/
 
 Personal tag creation and update validate a non-zero `collection_id` against the tag's effective owner, and the personal tag and address-book lists preload only the caller-owned `Collection`; a foreign or missing collection yields no `Collection`. These guards apply regardless of the organization flag (flag-off included). Native tag endpoints derive the owner and collection from the guid and ignore client-supplied ownership and collection-association fields. Personal tag, address-book and collection update/delete enforce the owner predicate in the write or delete statement itself, so a concurrently reassigned row is not changed; missing and foreign targets report the same not-found result with the flag on (flag-off legacy missing/foreign responses remain). Address-book updates validate a non-zero collection against the final owner inside the write transaction in both flag modes: a missing or foreign collection yields `Params error`; database failures inside the locked collection validation keep their existing mappings (flag-on HTTP `503` `AuthDatabaseUnavailable`, flag-off `Operation failed` with the error), while pre-lock controller collection lookup failures retain the existing flag-on `503` and flag-off `Params error` behavior. Native `PeerDel` (`/api/ab/peer/{guid}`) includes both the device id and the collection id in its delete predicate, so a delete racing a device-id rename or collection move returns `Item not found` and keeps the row. Administrative tag updates require the final owner and collection to be consistent (a non-zero collection must belong to the owner being written) and report vanished rows as not found.
 
-Tag creation (`/api/admin/tag/create` and `/api/admin/my/tag/create`) rejects a client-supplied explicit `id` with `Params error` in both flag modes. With the flag on, collection creation rejects a client-supplied explicit id with `Params error`; collection-rule creation rejects such an id in both flag modes. Duplicate collection-rule constraint conflicts map to `Item exists` instead of a database-unavailable error. `/api/admin/address_book/batchCreate` deduplicates `user_ids`; with the flag on the batch is atomic, so any failure or conflict rolls back the whole batch and a conflict returns `Item exists` (flag-off keeps per-row results). With the flag on, `/api/admin/address_book/batchCreateFromPeers` and `/api/admin/my/address_book/batchCreateFromPeers` are atomic as well: any failure or conflict rolls back the whole candidate batch, a duplicate conflict returns `Item exists`, entitlement failures keep their entitlement mapping, and other database failures (including a per-peer lookup failure) return HTTP `503` `AuthDatabaseUnavailable`; flag-off keeps the legacy per-row handler behavior.
+Tag creation (`/api/admin/tag/create` and `/api/admin/my/tag/create`) rejects a client-supplied explicit `id` with `Params error` in both flag modes. With the flag on, collection creation rejects a client-supplied explicit id with `Params error`; collection-rule creation rejects such an id in both flag modes. Duplicate collection-rule constraint conflicts map to `Item exists` instead of a database-unavailable error. `/api/admin/address_book/batchCreate` deduplicates `user_ids`; with the flag on the batch is atomic, so any failure or conflict rolls back the whole batch and a conflict returns `Item exists` (flag-off keeps per-row results). With the flag on, `/api/admin/address_book/batchCreateFromPeers` and `/api/admin/my/address_book/batchCreateFromPeers` are atomic as well: any failure or conflict rolls back the whole candidate batch, a duplicate conflict returns `Item exists`, entitlement failures keep their entitlement mapping, and other database failures (including a per-peer lookup failure) return HTTP `503` `AuthDatabaseUnavailable`; flag-off keeps the legacy per-row handler behavior. Creation of address books, collections and collection rules locks any existing non-zero owner account row to serialize with account deletion; creation for a missing or removed non-zero owner fails closed, while zero-owner legacy service rows keep their existing behavior where applicable.
 
 With the flag on, shared-profile discovery (`/api/ab/shared/profiles`) and collection-rule evaluation include only active (enabled) organization owner accounts, matching the GUID access checks; disabled owners' collections and rules are neither advertised nor evaluated. Flag-off legacy discovery remains unchanged.
 
@@ -1382,7 +1435,7 @@ Recorded actions:
 | Action | Object | Context |
 | --- | --- | --- |
 | `peer_delete` | one entry per requested admin peer row | `reason=<class>` unless success; `reason=already_absent` when a NOT_FOUND answer was confirmed by read-back |
-| `peer_status` | one entry per requested admin peer row | `status=<0\|1>` on success, `reason=<class>` otherwise |
+| `peer_status` | one entry per requested admin peer row | `status=<0\|1>` on success (`projection=kept_newer` when a newer concurrent confirmation is kept), `reason=<class>` otherwise |
 | `peer_assign` | one entry per changed admin peer row assignment | `user_id=<before>-><after>` and/or `group_id=<before>-><after>` on success, `reason=<class>` otherwise; a no-op request writes no entry |
 | `my_session_revoke` | one entry per requested My Devices row | `revoked=<n>` on success, `reason=<class>` otherwise |
 | `user_delete` | the deleted account id | `cleared_assignments=<n>` on success, `reason=<class>` otherwise |
@@ -1395,7 +1448,8 @@ once, and if it still fails, a reconciliation path applies the confirmed HBBS
 state to the projection without a success entry. A row's `result` states what
 is actually known, not what was hoped:
 
-- `success`: the audited mutation and its entry committed together; no
+- `success`: the audited mutation and its entry committed together (a recovered
+  tombstone success entry audits the already-committed reconciliation); no
   `success` entry is written without that committed audit.
 - `failure`: either a requested object did not exist (recorded inside the
   transaction with `reason=not_found`), or the audited transaction verifiably
@@ -1419,12 +1473,30 @@ A second row never contradicts a row the transaction may have committed: an
 ambiguous outcome is always recorded as `unknown`. For a confirmed HBBS
 lifecycle action, a post-rollback `failure` entry may coexist with a separately
 reconciled projection; the entry records the failed projection/success-audit
-transaction and no `success` entry is written for the reconciliation. The
+transaction and the reconciliation itself writes no `success` entry. The
 post-transaction entry is best effort and never changes the operation's
 returned error. A confirmed HBBS delete whose projection was reconciled without
-a committed success audit is reported as outcome `unknown` with the closure
-failure reason, not `deleted`; `unknown` therefore covers both an unconfirmed
-command (row kept) and that reconciled tombstone.
+a committed success audit is reported on that attempt as outcome `unknown` with
+the closure failure reason, not `deleted`; `unknown` therefore covers both an
+unconfirmed command (row kept) and that reconciled tombstone. A later delete
+retry on a reconciled `registration_gone` tombstone whose latest relevant
+`peer_delete` audit row is non-success (for example after a verified-rollback
+reconciliation whose success audit could not commit) attempts once to write
+that missing success audit under a locked, still reconciled row with
+locked/preflight attribution and no HBBS command; success returns `deleted`
+with reason `already_gone`, and later retries write no duplicate. Relevant
+rows are ordered by insertion id (`created_at` has second precision) and
+ignore `failure` entries with `reason=not_found`; an earlier success row does
+not suppress recovery after a later non-success row, while a newer success
+means no recovery or duplicate audit entry. A recovery audit-write failure
+stays `unknown` with its reason class and error, not a silent `already_gone`.
+A projection-sync tombstone that also has an earlier non-success admin
+`peer_delete` audit row (for example an unconfirmed admin attempt before sync
+reconciled the row) is treated as recovery-needed and receives that one
+success `peer_delete` audit entry on retry with no HBBS command; tombstones
+with no relevant `peer_delete` audit rows (including sync-driven rows and a
+tombstone whose original failure marker could not be written) keep the
+unaudited `already_gone` retry.
 
 A failed `my_session_revoke` transaction writes one entry per unique requested
 My Devices row; when peer attribution or snapshot lookup fails, the fallback
@@ -2142,16 +2214,29 @@ error; `DeleteDevice` returns `unknown` with `mutation_failed`, and batch rows
 report `unknown`/`mutation_failed`), while flag-off performs no attribution
 queries. A confirmed status/delete updates the projection and writes its
 success audit entry in one transaction using the locked current peer row's
-organization attribution, with the preflight organization as fallback if
-post-command attribution fails; unconfirmed command/read-back `unknown` entries
-also use that fallback. A verified rollback is retried once; if the audited
-transaction still fails (for example the success audit write), a reconciliation
-path applies the confirmed HBBS projection state without a success audit, and
-the API still reports failure (`SetHbbsStatus` returns the underlying error;
-`DeleteDevice` returns `unknown` with `audit_failed`, `mutation_failed` or
-`not_found` per closure error plus the underlying error, and writes a
-best-effort `failure` audit entry with that reason and locked/preflight
-attribution). Lost commits
+organization attribution. If the post-command attribution lookup fails, the
+preflight organization is used only when the peer's `user_id`, `group_id` and
+`assignment_state` still match the preflight snapshot (the failed lookup is
+rolled back to a savepoint so the confirmed projection and audit still commit);
+changed attribution keeps peer identity at organization 0 (server-level/global).
+Best-effort `failure`/`unknown` entries attribute from the current DB row when
+recoverable; when attribution fails with the same `user_id`, `group_id` and
+`assignment_state` as the preflight snapshot they keep the preflight
+organization, and otherwise (including an unreadable current row) they use the
+requested-row fallback (organization 0, requested row number as `object_id`, no
+GUID). A status projection write (apply and reconcile) never overwrites a newer
+confirmed `hbbs_status`/`hbbs_status_at`: a later timestamp wins, a same-second
+concurrent difference from the pre-command snapshot keeps the current row, and
+the applied HBBS command still commits its success audit entry with
+`status=<0|1>` and `projection=kept_newer` (`SetHbbsStatus` returns success
+because the command applied and read-back confirmed). A verified
+rollback is retried once; if the audited transaction still fails (for example
+the success audit write), a reconciliation path applies the confirmed HBBS
+projection state without a success audit, and the API still reports failure
+(`SetHbbsStatus` returns the underlying error; `DeleteDevice` returns `unknown`
+with `audit_failed`, `mutation_failed` or `not_found` per closure error plus
+the underlying error, and writes a best-effort `failure` audit entry with that
+reason and the attribution rule above). Lost commits
 (`unknown`/`commit_unconfirmed`) and unverified rollbacks
 (`unknown`/`rollback_unconfirmed`) are not retried or reconciled. `deleted`
 means HBBS confirmed the registration gone (or a read-back confirmed it was
@@ -2160,9 +2245,26 @@ already absent) and the projection and success audit committed together;
 to the confirmed tombstone without a committed success audit; `not_found` means
 the requested row does not exist. A retry on an already reconciled
 `registration_gone` tombstone is an idempotent success (`already_gone`, no
-command and no duplicate audit entry). A `NOT_FOUND` answer is reconciled as
-`already_absent` only after a read-back confirms the registration is absent;
-if the read-back still finds it, the outcome is `unknown` and the row is kept.
+command and no duplicate audit entry). A tombstone whose latest relevant
+`peer_delete` audit row is non-success (for example after a verified-rollback
+reconciliation whose success audit could not commit) instead attempts once to
+write the missing success audit under row lock with locked/preflight
+attribution and no HBBS command; success returns `deleted` with reason
+`already_gone`, recovery audit-write failure returns `unknown`/error with its
+reason class, and later retries write no duplicate. Relevant rows are ordered
+by insertion id (`created_at` has second precision) and ignore `failure`
+entries with `reason=not_found`; an earlier success row does not suppress
+recovery after a later non-success row, while a newer success means no
+recovery or duplicate audit entry. A projection-sync tombstone that also has
+an earlier non-success admin `peer_delete` audit row (for example an
+unconfirmed admin attempt before sync reconciled the row) is treated as
+recovery-needed and receives one success `peer_delete` audit entry on retry
+with no HBBS command; sync-driven tombstones with no relevant `peer_delete`
+audit rows keep the unaudited `already_gone` retry, including when the
+original failure marker itself could not be written. A `NOT_FOUND` answer is
+reconciled as `already_absent` only after a read-back confirms the
+registration is absent; if the read-back still finds it, the outcome is
+`unknown` and the row is kept.
 Quarantined legacy rows with a NULL `guid` stay
 outside the sync until an operator resolves them, so a new projection row for
 the same device id can coexist with one.

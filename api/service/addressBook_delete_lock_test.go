@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -13,24 +14,33 @@ import (
 	"rustdesk-server/api/model"
 )
 
-func abLockTestArgMatchesUser(tx *gorm.DB, userID uint) bool {
-	want := fmt.Sprint(userID)
-	for _, arg := range tx.Statement.Vars {
-		if fmt.Sprint(arg) == want {
-			return true
-		}
+func abLockTestArgMatchesUint(tx *gorm.DB, value uint) bool {
+	if len(tx.Statement.Vars) == 0 {
+		return false
 	}
-	return false
+	// First adds a bound LIMIT placeholder on MySQL/PostgreSQL; the matched
+	// primary-key value is the first bound variable before that clause.
+	return fmt.Sprint(tx.Statement.Vars[0]) == fmt.Sprint(value)
+}
+
+func abLockTestNormalizeSQL(sql string) string {
+	sql = strings.ToLower(sql)
+	return strings.ReplaceAll(strings.ReplaceAll(sql, "`", ""), `"`, "")
+}
+
+type abCollectionLockQuery struct {
+	seq int
+	id  uint
+	sql string
 }
 
 type abDeleteLockOrder struct {
 	seq                 int
-	collectionLockSeq   int
-	collectionLockSQL   string
+	collectionLocks     []abCollectionLockQuery
 	firstAddressBookSeq int
 }
 
-func watchAddressBookDeleteLockOrder(t *testing.T, db *gorm.DB, userID uint) *abDeleteLockOrder {
+func watchAddressBookDeleteLockOrder(t *testing.T, db *gorm.DB, expectedIDs []uint) *abDeleteLockOrder {
 	t.Helper()
 	state := &abDeleteLockOrder{}
 	const (
@@ -41,15 +51,17 @@ func watchAddressBookDeleteLockOrder(t *testing.T, db *gorm.DB, userID uint) *ab
 		if lockTestTable(tx) != "address_book_collections" || !lockTestLocksUpdate(tx) {
 			return
 		}
-		sql := strings.ToLower(tx.Statement.SQL.String())
-		if !strings.Contains(sql, "user_id") || !abLockTestArgMatchesUser(tx, userID) {
-			return
-		}
 		state.seq++
-		if state.collectionLockSeq == 0 {
-			state.collectionLockSeq = state.seq
-			state.collectionLockSQL = sql
+		lockedID := uint(0)
+		for _, id := range expectedIDs {
+			if abLockTestArgMatchesUint(tx, id) {
+				lockedID = id
+				break
+			}
 		}
+		state.collectionLocks = append(state.collectionLocks, abCollectionLockQuery{
+			seq: state.seq, id: lockedID, sql: tx.Statement.SQL.String(),
+		})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -71,12 +83,30 @@ func watchAddressBookDeleteLockOrder(t *testing.T, db *gorm.DB, userID uint) *ab
 	return state
 }
 
-func (s *abDeleteLockOrder) requireCollectionLockBeforeAddressBookDelete(t *testing.T, label string) {
+func (s *abDeleteLockOrder) requireCollectionLockBeforeAddressBookDelete(t *testing.T, label string, wantIDs []uint) {
 	t.Helper()
-	if s.collectionLockSeq == 0 || s.firstAddressBookSeq == 0 ||
-		s.collectionLockSeq >= s.firstAddressBookSeq || !strings.Contains(s.collectionLockSQL, "order by") {
-		t.Fatalf("%s: collection lock seq=%d sql=%q, first address_books delete seq=%d; want ordered collection lock first",
-			label, s.collectionLockSeq, s.collectionLockSQL, s.firstAddressBookSeq)
+	if s.firstAddressBookSeq == 0 {
+		t.Fatalf("%s: no address_books delete observed", label)
+	}
+	for _, query := range s.collectionLocks {
+		sql := abLockTestNormalizeSQL(query.sql)
+		if strings.Contains(sql, "user_id") {
+			t.Errorf("%s: locking address_book_collections query filters secondary-index user_id: %s", label, query.sql)
+		}
+		if !strings.Contains(sql, "where id =") {
+			t.Errorf("%s: locking address_book_collections query is not primary-key anchored: %s", label, query.sql)
+		}
+		if query.seq >= s.firstAddressBookSeq {
+			t.Errorf("%s: collection lock seq=%d is not before first address_books delete seq=%d", label, query.seq, s.firstAddressBookSeq)
+		}
+	}
+	if len(s.collectionLocks) != len(wantIDs) {
+		t.Fatalf("%s: collection locks = %+v, want %d primary-key locks for collections %v", label, s.collectionLocks, len(wantIDs), wantIDs)
+	}
+	for i, query := range s.collectionLocks {
+		if query.id != wantIDs[i] {
+			t.Errorf("%s: collection lock %d locked id=%d, want ascending id=%d", label, i, query.id, wantIDs[i])
+		}
 	}
 }
 
@@ -93,32 +123,135 @@ func seedAddressBookDeleteTarget(t *testing.T, db *gorm.DB, userID uint, peerID 
 	return collection, row
 }
 
+func seedTwoAddressBookDeleteTargets(t *testing.T, db *gorm.DB, userID uint, prefix string) []uint {
+	t.Helper()
+	first, _ := seedAddressBookDeleteTarget(t, db, userID, prefix+"-a")
+	second, _ := seedAddressBookDeleteTarget(t, db, userID, prefix+"-b")
+	ids := []uint{first.Id, second.Id}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
 func TestAccountDeletionLocksCollectionsBeforeAddressBookDelete(t *testing.T) {
 	t.Run("UserService.Delete", func(t *testing.T) {
 		env := newOrgUsersFileEnv(t)
 		actor := env.createUser("ab-delete-lock-actor", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
 		target := env.createUser("ab-delete-lock-target", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
-		seedAddressBookDeleteTarget(t, env.db, target.Id, "ab-delete-lock-peer")
-		state := watchAddressBookDeleteLockOrder(t, env.db, target.Id)
+		wantIDs := seedTwoAddressBookDeleteTargets(t, env.db, target.Id, "ab-delete-lock-peer")
+		state := watchAddressBookDeleteLockOrder(t, env.db, wantIDs)
 		if err := AllService.UserService.Delete(target, actor); err != nil {
 			t.Fatalf("UserService.Delete: %v", err)
 		}
-		state.requireCollectionLockBeforeAddressBookDelete(t, "UserService.Delete")
+		state.requireCollectionLockBeforeAddressBookDelete(t, "UserService.Delete", wantIDs)
 	})
 
 	t.Run("DeleteOrgUserAudited", func(t *testing.T) {
 		env, org := newOrgUsersProvisioningEnv(t, true)
 		actor := env.createUser("ab-org-delete-lock-actor", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
 		target := env.createUser("ab-org-delete-lock-target", model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
-		seedAddressBookDeleteTarget(t, env.db, target.Id, "ab-org-delete-lock-peer")
-		state := watchAddressBookDeleteLockOrder(t, env.db, target.Id)
+		wantIDs := seedTwoAddressBookDeleteTargets(t, env.db, target.Id, "ab-org-delete-lock-peer")
+		state := watchAddressBookDeleteLockOrder(t, env.db, wantIDs)
 		if err := DeleteOrgUserAudited(env.db, actor.Id, env.scope(org.Id), OrgUserDeleteInput{
 			Id: target.Id, Permanent: true,
 		}); err != nil {
 			t.Fatalf("DeleteOrgUserAudited: %v", err)
 		}
-		state.requireCollectionLockBeforeAddressBookDelete(t, "DeleteOrgUserAudited")
+		state.requireCollectionLockBeforeAddressBookDelete(t, "DeleteOrgUserAudited", wantIDs)
 	})
+}
+
+func TestOrgUserPermanentDeleteLocksConcurrentCollectionAcrossEngines(t *testing.T) {
+	for _, spec := range orgUsersCrossEngines() {
+		spec := spec
+		t.Run(spec.name, func(t *testing.T) {
+			db, ok := openOrgUsersEngine(t, spec)
+			if !ok {
+				t.Skip("external test database not configured")
+			}
+			env := newOrgUsersServiceEnv(t, db)
+			env.cfg.App.OrganizationsEnabled = true
+			org := env.createOrg("AB Precheck Race Org "+spec.name, 0)
+			actor := env.createUser("ab-precheck-race-actor-"+spec.name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+			target := env.createUser("ab-precheck-race-target-"+spec.name, model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+			existing, _ := seedAddressBookDeleteTarget(t, db, target.Id, "ab-precheck-race-existing-"+spec.name)
+
+			pause := pauseOrgUserTargetPrecheck(t, db, target.Id)
+			defer pause.release()
+			deleteDone := make(chan error, 1)
+			go func() {
+				deleteDone <- DeleteOrgUserAudited(db, actor.Id, env.scope(org.Id), OrgUserDeleteInput{
+					Id: target.Id, Permanent: true,
+				})
+			}()
+			waitOrgUserTargetPrecheckPause(t, pause, deleteDone, "DeleteOrgUserAudited")
+
+			// Commit directly through another pool connection so the writer is
+			// not blocked by the paused transaction's admin-row lock; this
+			// isolates collection-ID snapshot visibility.
+			raced := &model.AddressBookCollection{UserId: target.Id, Name: "raced-collection-" + spec.name}
+			child := &model.AddressBook{Id: "raced-child-" + spec.name, UserId: target.Id, CollectionId: raced.Id}
+			if err := db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Create(raced).Error; err != nil {
+					return err
+				}
+				child.CollectionId = raced.Id
+				return tx.Create(child).Error
+			}); err != nil {
+				t.Fatalf("commit collection/child during target precheck pause: %v", err)
+			}
+			wantIDs := []uint{existing.Id, raced.Id}
+			sort.Slice(wantIDs, func(i, j int) bool { return wantIDs[i] < wantIDs[j] })
+			state := watchAddressBookDeleteLockOrder(t, db, wantIDs)
+			pause.release()
+			if err := waitRaceDone(t, deleteDone, "DeleteOrgUserAudited"); err != nil {
+				t.Fatalf("DeleteOrgUserAudited: %v", err)
+			}
+			state.requireCollectionLockBeforeAddressBookDelete(t, "DeleteOrgUserAudited target precheck race", wantIDs)
+			requireAddressBookAccountDeleted(t, db, target.Id, raced.Id)
+			var rules int64
+			if err := db.Model(&model.AddressBookCollectionRule{}).Where("user_id = ?", target.Id).Count(&rules).Error; err != nil || rules != 0 {
+				t.Fatalf("deleted account collection rules=%d err=%v", rules, err)
+			}
+		})
+	}
+}
+
+func pauseOrgUserTargetPrecheck(t *testing.T, db *gorm.DB, targetID uint) *addressBookCollectionLockPause {
+	t.Helper()
+	pause := &addressBookCollectionLockPause{entered: make(chan struct{}), releaseCh: make(chan struct{})}
+	var pauseOnce sync.Once
+	const callbackName = "test:org_user_target_precheck_pause"
+	if err := db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if lockTestTable(tx) != "users" || lockTestLocksUpdate(tx) || !abLockTestArgMatchesUint(tx, targetID) {
+			return
+		}
+		sql := abLockTestNormalizeSQL(tx.Statement.SQL.String())
+		if !strings.Contains(sql, "organization_id") || !strings.Contains(sql, "org_role") {
+			return
+		}
+		pauseOnce.Do(func() {
+			close(pause.entered)
+			<-pause.releaseCh
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pause.release()
+		_ = db.Callback().Query().Remove(callbackName)
+	})
+	return pause
+}
+
+func waitOrgUserTargetPrecheckPause(t *testing.T, pause *addressBookCollectionLockPause, deleteDone <-chan error, label string) {
+	t.Helper()
+	select {
+	case <-pause.entered:
+	case err := <-deleteDone:
+		t.Fatalf("%s completed without pausing after the target membership precheck: err=%v", label, err)
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s target membership precheck", label)
+	}
 }
 
 type addressBookCollectionLockPause struct {
@@ -126,14 +259,14 @@ type addressBookCollectionLockPause struct {
 	releaseOnce        sync.Once
 }
 
-func pauseAddressBookCollectionLock(t *testing.T, db *gorm.DB, userID uint) *addressBookCollectionLockPause {
+func pauseAddressBookCollectionLock(t *testing.T, db *gorm.DB, collectionID uint) *addressBookCollectionLockPause {
 	t.Helper()
 	pause := &addressBookCollectionLockPause{entered: make(chan struct{}), releaseCh: make(chan struct{})}
 	var pauseOnce sync.Once
 	const callbackName = "test:ab_delete_collection_lock_pause"
 	if err := db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
 		if lockTestTable(tx) == "address_book_collections" && lockTestLocksUpdate(tx) &&
-			abLockTestArgMatchesUser(tx, userID) {
+			abLockTestArgMatchesUint(tx, collectionID) {
 			pauseOnce.Do(func() {
 				close(pause.entered)
 				<-pause.releaseCh
@@ -158,7 +291,7 @@ func waitAddressBookCollectionLockPause(t *testing.T, pause *addressBookCollecti
 	select {
 	case <-pause.entered:
 	case err := <-deleteDone:
-		t.Fatalf("%s completed without locking address_book_collections for the target user: err=%v", label, err)
+		t.Fatalf("%s completed without locking the target address_book_collections row: err=%v", label, err)
 	case <-time.After(5 * time.Second):
 		t.Fatalf("timed out waiting for %s address_book_collections lock", label)
 	}
@@ -177,7 +310,7 @@ func requireAddressBookAccountDeleted(t *testing.T, db *gorm.DB, userID, collect
 	if err := db.Model(&model.User{}).Where("id = ?", userID).Count(&users).Error; err != nil || users != 0 {
 		t.Fatalf("deleted account users=%d err=%v", users, err)
 	}
-	if err := db.Model(&model.AddressBookCollection{}).Where("id = ?", collectionID).Count(&collections).Error; err != nil || collections != 0 {
+	if err := db.Model(&model.AddressBookCollection{}).Where("id = ? OR user_id = ?", collectionID, userID).Count(&collections).Error; err != nil || collections != 0 {
 		t.Fatalf("deleted account collection rows=%d err=%v", collections, err)
 	}
 	if err := db.Model(&model.AddressBook{}).Where("user_id = ?", userID).Count(&books).Error; err != nil || books != 0 {
@@ -196,7 +329,7 @@ func TestAccountDeleteAddressBookUpdateRaceAcrossEngines(t *testing.T) {
 			env := newOrgUsersServiceEnv(t, db)
 			run := func(t *testing.T, label string, targetID uint, collection *model.AddressBookCollection, deleteFn, updateFn func() error) {
 				t.Helper()
-				pause := pauseAddressBookCollectionLock(t, db, targetID)
+				pause := pauseAddressBookCollectionLock(t, db, collection.Id)
 				defer pause.release()
 				deleteDone := make(chan error, 1)
 				go func() { deleteDone <- deleteFn() }()

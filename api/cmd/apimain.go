@@ -41,11 +41,11 @@ import (
 // the marker row and the version: it inserts the default organization without
 // an explicit id (LastInsertId), attributes legacy rows to it, and sets
 // users.org_role = 'org_member' for backfilled self-service accounts; global
-// staff (admin/operator/auditor) stay `organization_id = 0, org_role = ''` and
-// are excluded from org lists. A failure inside the gate rolls back all data
-// and the marker. Fresh installs get the default organization, its
-// default/share groups and the global admin with `organization_id = 0` and
-// `org_role = ''`. Downgrade is additive: an older binary ignores the new
+// staff (admin/operator/auditor) stay with organization_id 0 and an empty
+// org_role, and are excluded from org lists. A failure inside the gate rolls
+// back all data and the marker. Fresh installs get the default organization,
+// its default/share groups and the global admin with organization_id 0 and an
+// empty org_role. Downgrade is additive: an older binary ignores the new
 // columns and tables; rows created after a downgrade stay organization_id = 0
 // and are NOT auto-attributed on re-upgrade because the marker exists - they
 // remain org 0 until explicitly assigned by a global admin (or a backup is
@@ -116,8 +116,9 @@ import (
 // its behavior.
 //
 // DatabaseVersion 305 adds DeviceDeployment, the pending identity deployment of
-// one peer id (one row per id, consumed once by the deploy-policy registration
-// check), and AccessPolicy.RequireDeployment, the gate that requires it for NEW
+// one peer id (one row per id, consumed once by the deploy-consume or legacy
+// deploy-policy registration check; deploy-consume can issue a grant/receipt),
+// and AccessPolicy.RequireDeployment, the gate that requires it for NEW
 // registrations. It is a table and column addition only with no data transform:
 // AutoMigrate adds the table and the false-default column, so existing
 // registrations keep working and enabling the gate later does not cancel them.

@@ -579,53 +579,27 @@ func resolveDeviceCliTargetUser(tx *gorm.DB, username string, tokenOrg uint, org
 	return &locked, true, nil
 }
 
-// deviceCliGroupLockAttempts bounds group delete re-resolution attempts.
-const deviceCliGroupLockAttempts = 2
-
-// resolveDeviceCliTargetGroup resolves a group name without locking the
-// name/org index, locks the one resolved row by primary key and re-checks the
-// name under database collation plus numeric org; deletes retry, races fail closed.
+// resolveDeviceCliTargetGroup locks a device group by name and scope in a
+// current read; its index and primary-key order matches DeviceGroupDelete.
 func resolveDeviceCliTargetGroup(tx *gorm.DB, name string, tokenOrg uint, orgIsolation bool) (*model.DeviceGroup, error) {
-	for attempt := 0; attempt < deviceCliGroupLockAttempts; attempt++ {
-		query := tx.Model(&model.DeviceGroup{}).Select("id").Where("name = ?", name)
-		if orgIsolation {
-			query = query.Where("organization_id = ?", tokenOrg)
-		}
-		var candidates []model.DeviceGroup
-		if err := query.Order("id asc").Limit(2).Find(&candidates).Error; err != nil {
-			return nil, err
-		}
-		switch len(candidates) {
-		case 0:
-			return nil, ErrDeviceCliGroupNotFound
-		case 1:
-		default:
-			return nil, ErrDeviceCliGroupAmbiguous
-		}
-		var locked model.DeviceGroup
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ?", candidates[0].Id).First(&locked).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if orgIsolation && locked.OrganizationId != tokenOrg {
-			return nil, ErrDeviceCliGroupNotFound
-		}
-		var matched []model.DeviceGroup
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
-			Where("id = ? AND name = ?", locked.Id, name).
-			Limit(1).Find(&matched).Error; err != nil {
-			return nil, err
-		}
-		if len(matched) == 0 {
-			return nil, ErrDeviceCliGroupNotFound
-		}
-		return &locked, nil
+	query := tx.Model(&model.DeviceGroup{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("name = ?", name)
+	if orgIsolation {
+		query = query.Where("organization_id = ?", tokenOrg)
 	}
-	return nil, ErrDeviceCliGroupNotFound
+	var groups []model.DeviceGroup
+	if err := query.Order("id ASC").Limit(2).Find(&groups).Error; err != nil {
+		return nil, err
+	}
+	switch len(groups) {
+	case 0:
+		return nil, ErrDeviceCliGroupNotFound
+	case 1:
+		return &groups[0], nil
+	default:
+		return nil, ErrDeviceCliGroupAmbiguous
+	}
 }
 
 // deviceCliPeerOrgAttribution derives a peer's organization attribution from
@@ -848,9 +822,8 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 					deviceCliAfterTargetUserLockTestHook()
 				}
 			}
-			// Lock the group primary key before the peer row so group deletion
-			// serializes without lock-order cycles; name resolution is
-			// non-locking and errors wait for the peer scope check.
+			// Lock the target group before the peer row so group deletion
+			// serializes; resolution errors wait for the peer scope check.
 			var lockedGroup *model.DeviceGroup
 			var groupResolveErr error
 			if a.DeviceGroupName != nil && *a.DeviceGroupName != "" {

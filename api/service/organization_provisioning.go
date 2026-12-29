@@ -15,20 +15,22 @@ import (
 // non-admin provisioning path (register, OAuth or LDAP) while organization
 // administration is enabled.
 type DefaultOrgUserProvisionInput struct {
-	Username    string
-	Email       string
-	Nickname    string
-	Avatar      string
-	Remark      string
-	Password    string
-	Status      model.StatusCode
-	AfterCreate func(tx *gorm.DB, user *model.User) error
+	Username     string
+	Email        string
+	Nickname     string
+	Avatar       string
+	Remark       string
+	Password     string
+	Status       model.StatusCode
+	BeforeCreate func(tx *gorm.DB) error
+	AfterCreate  func(tx *gorm.DB, user *model.User) error
 }
 
 // ProvisionDefaultOrgUser creates a self-service org_member in the
 // lowest-id (default) organization. It shares the organization mutation lock
 // order: quota lock, transaction, default organization row lock, expiry,
-// seat, global users quota, insert and optional dependent rows.
+// seat, global users quota, optional BeforeCreate hook, insert and optional
+// dependent rows.
 func ProvisionDefaultOrgUser(db *gorm.DB, input DefaultOrgUserProvisionInput) (*model.User, error) {
 	if db == nil {
 		return nil, errors.New("default organization provisioning: database is nil")
@@ -88,6 +90,11 @@ func ProvisionDefaultOrgUser(db *gorm.DB, input DefaultOrgUserProvisionInput) (*
 				OrganizationId: org.Id,
 				OrgRole:        model.OrgRoleMember,
 				Status:         status,
+			}
+			if input.BeforeCreate != nil {
+				if err := input.BeforeCreate(tx); err != nil {
+					return err
+				}
 			}
 			if err := tx.Create(user).Error; err != nil {
 				return mapOrgUserDuplicateError(err)

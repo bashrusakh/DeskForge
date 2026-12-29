@@ -1109,10 +1109,10 @@ func lockOauthEmailCandidates(tx *gorm.DB, ldapUser *LdapUser, email string) ([]
 
 // linkOauthEmailTarget locks the default organization and candidate account,
 // revalidates the current resolution and link criteria, rechecks a locked
-// LDAP-mapped candidate's local-password conflict, and inserts UserThird in
-// one transaction. The LDAP profile refresh performed by
-// resolveOauthEmailTarget remains a separate committed transaction before this
-// link insert, not part of it.
+// LDAP-mapped candidate's stripped-canonical username conflict and
+// local-password conflict, and inserts UserThird in one transaction. The LDAP
+// profile refresh performed by resolveOauthEmailTarget remains a separate
+// committed transaction before this link insert, not part of it.
 func (us *UserService) linkOauthEmailTarget(oauthUser *model.OauthUser, op, oauthType, email string, ldapUser *LdapUser, target *model.User) (*model.User, error) {
 	var linked *model.User
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -1142,8 +1142,17 @@ func (us *UserService) linkOauthEmailTarget(oauthUser *model.OauthUser, op, oaut
 			if err != nil {
 				return err
 			}
-			if ldapMapped && candidate.Password != "" {
-				return ErrLdapLocalAccountConflict
+			if ldapMapped {
+				conflict, err := ldapUsernameStrippedConflict(tx, ldapUser.Username)
+				if err != nil {
+					return err
+				}
+				if conflict {
+					return ErrOauthEmailLinkRejected
+				}
+				if candidate.Password != "" {
+					return ErrLdapLocalAccountConflict
+				}
 			}
 		}
 		if err := createOauthUserThird(tx, candidate.Id, oauthUser, oauthType, op); err != nil {
@@ -1365,6 +1374,21 @@ func (us *UserService) formatUsername(username string) string {
 type adminCounts struct {
 	total  int
 	active int
+}
+
+// userRowLockPriority is the shared order for transactions locking multiple
+// user rows by primary key: global admins, then organization admins, then all
+// other accounts, each ascending by id. lockAccountMutation and organization
+// user mutations lock administrative rows before their target.
+func userRowLockPriority(role model.Role, orgRole string) int {
+	switch {
+	case role == model.RoleAdmin:
+		return 0
+	case role == model.RoleSelfService && orgRole == model.OrgRoleAdmin:
+		return 1
+	default:
+		return 2
+	}
 }
 
 // lockAccountMutation is shared by deletion, full updates and status changes.

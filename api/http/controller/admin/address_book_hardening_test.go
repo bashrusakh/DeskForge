@@ -94,6 +94,8 @@ func newAdminAddressBookFixture(t *testing.T, enabled bool) *adminAddressBookFix
 		return u
 	}
 	f := &adminAddressBookFixture{db: db, owner: user("owner"), target1: user("target1"), target2: user("target2")}
+	user("batch-owner-4")
+	user("batch-owner-5")
 	f.collection = &model.AddressBookCollection{UserId: f.owner.Id, Name: "admin rule collection"}
 	if err := db.Create(f.collection).Error; err != nil {
 		t.Fatal(err)

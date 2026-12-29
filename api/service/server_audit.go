@@ -44,7 +44,8 @@ const (
 	// reconciled and the retry succeeded.
 	ServerAuditReasonAlreadyAbsent = "already_absent"
 	// ServerAuditReasonAlreadyGone marks an idempotent delete retry on a row
-	// that was already fully reconciled. It writes no new audit entry.
+	// that was already fully reconciled. A normal retry writes no new audit
+	// entry; a tombstone missing its success audit recovers that entry once.
 	ServerAuditReasonAlreadyGone = "already_gone"
 )
 

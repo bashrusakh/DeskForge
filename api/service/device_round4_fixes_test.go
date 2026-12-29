@@ -299,32 +299,242 @@ func TestDeviceCliFlagOffQuotaFailsClosedOnLateResolvedTargets(t *testing.T) {
 	}
 }
 
-// TestDeviceCliLockingGroupQueryIsPrimaryKeyAnchored pins the non-locking
-// name/org resolution and primary-key-anchored locking reads.
-func TestDeviceCliLockingGroupQueryIsPrimaryKeyAnchored(t *testing.T) {
-	base := time.Date(2026, 4, 12, 0, 0, 0, 0, time.UTC)
-	env, _, token, group, peer := round4GroupFixture(t, base, 0x66)
-	var lockingQueries []string
-	round4QueryAfter(t, env.db, "test:cli_group_query_structure", func(tx *gorm.DB) {
-		if round4Table(tx) == "device_groups" && deviceGroupTestLocksUpdate(tx) {
-			lockingQueries = append(lockingQueries, tx.Statement.SQL.String())
+type round5DeviceGroupQuery struct {
+	SQL     string
+	Locking bool
+	InTx    bool
+}
+
+func round5ObserveDeviceGroupQueries(t *testing.T, db *gorm.DB) *[]round5DeviceGroupQuery {
+	t.Helper()
+	var queries []round5DeviceGroupQuery
+	const name = "test:round5_observe_device_group_queries"
+	round4Must(t, db.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
+		if round4Table(tx) != "device_groups" {
+			return
 		}
-	})
-	result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{Id: peer.Id, Uuid: peer.Uuid, DeviceGroupName: cliString(group.Name)}, token.Id)
-	assertDeviceCliLines(t, result, []string{"device_group_name: assigned"})
-	if len(lockingQueries) == 0 {
-		t.Fatal("CLI group assignment issued no locking device_groups query")
+		_, inTx := tx.Statement.ConnPool.(*sql.Tx)
+		queries = append(queries, round5DeviceGroupQuery{
+			SQL: tx.Statement.SQL.String(), Locking: deviceGroupTestLocksUpdate(tx), InTx: inTx,
+		})
+	}))
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
+	return &queries
+}
+
+func round5NormalizeSQL(sql string) string {
+	sql = strings.ToLower(sql)
+	return strings.ReplaceAll(strings.ReplaceAll(sql, "`", ""), `"`, "")
+}
+
+// round5RequireLockingNameResolution requires the assignment transaction's
+// group resolution to be one locking current read by name and scope. The quota
+// pre-check issues its own non-transactional estimate, so only transaction
+// queries are target resolution.
+func round5RequireLockingNameResolution(t *testing.T, all []round5DeviceGroupQuery, orgScoped bool) {
+	t.Helper()
+	var queries []round5DeviceGroupQuery
+	for _, query := range all {
+		if query.InTx {
+			queries = append(queries, query)
+		}
 	}
-	for _, sql := range lockingQueries {
-		lower := strings.ToLower(sql)
-		if !strings.Contains(lower, "where id =") || strings.Contains(lower, "organization_id") {
-			t.Errorf("locking device_groups query is not primary-key anchored: %s", sql)
-		}
+	if len(queries) != 1 {
+		t.Fatalf("resolution issued %d in-transaction device_groups queries, want one locking current read: %+v", len(queries), queries)
+	}
+	query := queries[0]
+	if !query.Locking {
+		t.Errorf("group resolution query is not a locking read: %s", query.SQL)
+	}
+	sql := round5NormalizeSQL(query.SQL)
+	if !strings.Contains(sql, "name =") || strings.Contains(sql, "where id =") {
+		t.Errorf("group resolution query must filter by name, not primary key: %s", query.SQL)
+	}
+	if !strings.Contains(sql, "order by id") || !strings.Contains(sql, "limit 2") {
+		t.Errorf("group resolution query must order by id with limit 2: %s", query.SQL)
+	}
+	hasOrg := strings.Contains(sql, "organization_id")
+	if orgScoped && !hasOrg {
+		t.Errorf("flag-on group resolution query does not filter by organization_id: %s", query.SQL)
+	}
+	if !orgScoped && hasOrg {
+		t.Errorf("flag-off group resolution query unexpectedly filters by organization_id: %s", query.SQL)
 	}
 }
 
-// TestDeviceCliGroupLockFailsClosedAfterConcurrentChange mutates the resolved
-// group between the non-locking resolve and the primary-key lock.
+func round5BeforeFirstTxGroupLock(t *testing.T, db *gorm.DB, name string, mutate func(*sql.Tx)) func() bool {
+	t.Helper()
+	triggered := false
+	round4Must(t, db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if triggered || round4Table(tx) != "device_groups" || !deviceGroupTestLocksUpdate(tx) {
+			return
+		}
+		sqlTx, ok := tx.Statement.ConnPool.(*sql.Tx)
+		if !ok {
+			return
+		}
+		triggered = true
+		mutate(sqlTx)
+	}))
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
+	return func() bool { return triggered }
+}
+
+func round5InsertDeviceGroup(t *testing.T, sqlTx *sql.Tx, name string, orgID uint) uint {
+	t.Helper()
+	now := time.Now().UTC()
+	res, err := sqlTx.Exec(
+		"INSERT INTO device_groups (name, organization_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
+		name, orgID, now, now,
+	)
+	if err != nil {
+		t.Errorf("insert device group on transaction: %v", err)
+		return 0
+	}
+	id, err := res.LastInsertId()
+	if err != nil || id <= 0 {
+		t.Errorf("inserted device group id = %d, err = %v", id, err)
+		return 0
+	}
+	return uint(id)
+}
+
+// TestDeviceCliGroupResolutionAndDeleteLockContract pins one locking current
+// read by name and scope for CLI group resolution and an organization-scoped
+// group range lock in DeviceGroupDelete before primary-key or peer writes.
+func TestDeviceCliGroupResolutionAndDeleteLockContract(t *testing.T) {
+	base := time.Date(2026, 4, 12, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		flagOn    bool
+		orgScoped bool
+	}{
+		{"flag-on organization scope", true, true},
+		{"flag-off legacy scope", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, _, token, group, peer := round4GroupFixture(t, base, 0x66)
+			env.cfg.App.OrganizationsEnabled = tc.flagOn
+			observed := round5ObserveDeviceGroupQueries(t, env.db)
+			result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+				Id: peer.Id, Uuid: peer.Uuid, DeviceGroupName: cliString(group.Name),
+			}, token.Id)
+			assertDeviceCliLines(t, result, []string{"device_group_name: assigned"})
+			round5RequireLockingNameResolution(t, *observed, tc.orgScoped)
+		})
+	}
+
+	t.Run("device group delete locks organization range first", func(t *testing.T) {
+		env, org, _, group, peer := round4GroupFixture(t, base, 0x66)
+		admin := env.createUser("round5-delete-admin", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+		if err := env.db.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).
+			Update("group_id", group.Id).Error; err != nil {
+			t.Fatal(err)
+		}
+		var seq, groupLockSeq, peerUpdateSeq int
+		var groupLockSQL string
+		const queryCallback = "test:round5_delete_group_query"
+		const updateCallback = "test:round5_delete_peer_update"
+		round4Must(t, env.db.Callback().Query().After("gorm:query").Register(queryCallback, func(tx *gorm.DB) {
+			if round4Table(tx) != "device_groups" || !deviceGroupTestLocksUpdate(tx) {
+				return
+			}
+			seq++
+			if groupLockSeq == 0 {
+				groupLockSeq = seq
+				groupLockSQL = tx.Statement.SQL.String()
+			}
+		}))
+		round4Must(t, env.db.Callback().Update().Before("gorm:update").Register(updateCallback, func(tx *gorm.DB) {
+			if round4Table(tx) != "peers" {
+				return
+			}
+			seq++
+			if peerUpdateSeq == 0 {
+				peerUpdateSeq = seq
+			}
+		}))
+		t.Cleanup(func() {
+			_ = env.db.Callback().Query().Remove(queryCallback)
+			_ = env.db.Callback().Update().Remove(updateCallback)
+		})
+		if err := AllService.GroupService.DeviceGroupDelete(
+			&model.DeviceGroup{IdModel: model.IdModel{Id: group.Id}}, admin,
+		); err != nil {
+			t.Fatalf("device group delete: %v", err)
+		}
+		if groupLockSeq == 0 || peerUpdateSeq == 0 || groupLockSeq >= peerUpdateSeq {
+			t.Fatalf("groupLockSeq=%d peerUpdateSeq=%d, want organization group range lock before peer write", groupLockSeq, peerUpdateSeq)
+		}
+		sql := round5NormalizeSQL(groupLockSQL)
+		if !strings.Contains(sql, "organization_id") || !strings.Contains(sql, "order by id") ||
+			strings.Contains(sql, "where id =") {
+			t.Fatalf("device group delete locking query is not organization-scoped range lock: %s", groupLockSQL)
+		}
+		if saved := loadPeer(t, env.db, peer.RowId); saved.GroupId != 0 {
+			t.Fatalf("deleted group left peer group_id = %d", saved.GroupId)
+		}
+		audit := latestAudit(t, env.db, model.ServerAuditActionDeviceGroupDelete)
+		if audit.OrganizationId != org.Id {
+			t.Fatalf("delete audit organization = %d, want loaded group organization %d", audit.OrganizationId, org.Id)
+		}
+	})
+}
+
+// TestDeviceCliGroupResolutionSeesSameNameInsertBeforeLockingRead inserts a
+// same-name group on the assignment transaction before the locking name read
+// runs, matching a concurrent committed duplicate under MySQL REPEATABLE READ.
+func TestDeviceCliGroupResolutionSeesSameNameInsertBeforeLockingRead(t *testing.T) {
+	base := time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC)
+	env, org, token, group, peer := round4GroupFixture(t, base, 0x6a)
+	inserted := round5BeforeFirstTxGroupLock(t, env.db, "test:round5_duplicate_before_lock", func(sqlTx *sql.Tx) {
+		round5InsertDeviceGroup(t, sqlTx, group.Name, org.Id)
+	})
+	result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+		Id: peer.Id, Uuid: peer.Uuid, DeviceGroupName: cliString(group.Name),
+	}, token.Id)
+	if !inserted() {
+		t.Fatal("locking group query hook did not run")
+	}
+	assertDeviceCliLines(t, result, []string{"device_group_name: device group name is ambiguous"})
+	if after := loadPeer(t, env.db, peer.RowId); after.UserId != peer.UserId ||
+		after.GroupId != peer.GroupId || after.AssignmentState != peer.AssignmentState {
+		t.Fatalf("ambiguous group request changed peer: %+v", after)
+	}
+}
+
+// TestDeviceCliGroupResolutionSeesReplacementGroupBeforeLockingRead replaces
+// group A with same-name group B on the assignment transaction before the
+// locking read. MySQL REPEATABLE READ locking reads are current reads and must
+// resolve B instead of retrying a stale snapshot; SQLite lacks that snapshot
+// behavior, so the structural assertion pins the single locking current read.
+func TestDeviceCliGroupResolutionSeesReplacementGroupBeforeLockingRead(t *testing.T) {
+	base := time.Date(2026, 4, 16, 0, 0, 0, 0, time.UTC)
+	env, org, token, group, peer := round4GroupFixture(t, base, 0x6b)
+	replacementID := uint(0)
+	replaced := round5BeforeFirstTxGroupLock(t, env.db, "test:round5_replacement_before_lock", func(sqlTx *sql.Tx) {
+		if _, err := sqlTx.Exec("DELETE FROM device_groups WHERE id = ?", group.Id); err != nil {
+			t.Errorf("delete original device group: %v", err)
+			return
+		}
+		replacementID = round5InsertDeviceGroup(t, sqlTx, group.Name, org.Id)
+	})
+	observed := round5ObserveDeviceGroupQueries(t, env.db)
+	result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
+		Id: peer.Id, Uuid: peer.Uuid, DeviceGroupName: cliString(group.Name),
+	}, token.Id)
+	if !replaced() || replacementID == 0 {
+		t.Fatal("locking group query replacement hook did not run")
+	}
+	round5RequireLockingNameResolution(t, *observed, true)
+	assertDeviceCliLines(t, result, []string{"device_group_name: assigned"})
+	if saved := loadPeer(t, env.db, peer.RowId); saved.GroupId != replacementID {
+		t.Fatalf("replacement group assignment = %d, want replacement id %d", saved.GroupId, replacementID)
+	}
+}
+
+// TestDeviceCliGroupLockFailsClosedAfterConcurrentChange mutates the group
+// through the same transaction before the locking group resolution query runs.
 func TestDeviceCliGroupLockFailsClosedAfterConcurrentChange(t *testing.T) {
 	base := time.Date(2026, 4, 13, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -339,16 +549,7 @@ func TestDeviceCliGroupLockFailsClosedAfterConcurrentChange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env, _, token, group, peer := round4GroupFixture(t, base, 0x67)
 			otherOrg := env.createOrg("Group Change Other Org", 0)
-			mutated := false
-			round4QueryAfter(t, env.db, "test:cli_group_concurrent_change", func(tx *gorm.DB) {
-				if mutated || round4Table(tx) != "device_groups" || deviceGroupTestLocksUpdate(tx) {
-					return
-				}
-				sqlTx, ok := tx.Statement.ConnPool.(*sql.Tx)
-				if !ok {
-					return
-				}
-				mutated = true
+			mutated := round5BeforeFirstTxGroupLock(t, env.db, "test:cli_group_concurrent_change", func(sqlTx *sql.Tx) {
 				if _, err := sqlTx.Exec(tc.query, tc.args(group.Id, otherOrg.Id)...); err != nil {
 					t.Errorf("mutate group: %v", err)
 				}
@@ -356,7 +557,7 @@ func TestDeviceCliGroupLockFailsClosedAfterConcurrentChange(t *testing.T) {
 			result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 				Id: peer.Id, Uuid: peer.Uuid, DeviceGroupName: cliString(group.Name),
 			}, token.Id)
-			if !mutated {
+			if !mutated() {
 				t.Fatal("concurrent group change hook did not run")
 			}
 			assertDeviceCliLines(t, result, []string{"device_group_name: device group not found"})

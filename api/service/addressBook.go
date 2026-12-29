@@ -125,7 +125,13 @@ func (s *AddressBookService) AddAddressBook(u *model.AddressBook) error {
 	}
 	// An update of an existing identity adds no row, so only a first insert
 	// consumes the entry quota; the count and the write share the quota lock.
+	// The quota check runs before the transaction because counting through the
+	// global pool while the transaction holds a single-connection pool would
+	// deadlock.
 	return license().WithQuotaLock(func(check func(name string, additional uint64) error) error {
+		if DB == nil {
+			return errors.New("failed to save address book entry")
+		}
 		var existing int64
 		if err := DB.Model(&model.AddressBook{}).
 			Where("user_id = ? AND collection_id = ? AND id = ?", stored.UserId, stored.CollectionId, stored.Id).
@@ -139,22 +145,27 @@ func (s *AddressBookService) AddAddressBook(u *model.AddressBook) error {
 		if err := check(model.LicenseQuotaAddressBookEntries, additional); err != nil {
 			return err
 		}
-		if err := DB.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "user_id"}, {Name: "collection_id"}, {Name: "id"}},
-			DoUpdates: updates,
-		}).Create(stored).Error; err != nil {
-			return errors.New("failed to save address book entry")
-		}
-		// Read back the persisted row: on a conflict the insert-attempt values
-		// (a zero id on MySQL, the attempt timestamp) are not the stored ones.
-		var persisted model.AddressBook
-		if err := DB.Select("row_id", "created_at", "updated_at").
-			Where("user_id = ? AND collection_id = ? AND id = ?", stored.UserId, stored.CollectionId, stored.Id).
-			First(&persisted).Error; err != nil {
-			return errors.New("failed to save address book entry")
-		}
-		u.RowId, u.TimeModel = persisted.RowId, persisted.TimeModel
-		return nil
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := lockAddressBookOwner(tx, stored.UserId); err != nil {
+				return err
+			}
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "user_id"}, {Name: "collection_id"}, {Name: "id"}},
+				DoUpdates: updates,
+			}).Create(stored).Error; err != nil {
+				return errors.New("failed to save address book entry")
+			}
+			// Read back the persisted row: on a conflict the insert-attempt values
+			// (a zero id on MySQL, the attempt timestamp) are not the stored ones.
+			var persisted model.AddressBook
+			if err := tx.Select("row_id", "created_at", "updated_at").
+				Where("user_id = ? AND collection_id = ? AND id = ?", stored.UserId, stored.CollectionId, stored.Id).
+				First(&persisted).Error; err != nil {
+				return errors.New("failed to save address book entry")
+			}
+			u.RowId, u.TimeModel = persisted.RowId, persisted.TimeModel
+			return nil
+		})
 	})
 }
 
@@ -357,15 +368,23 @@ func (s *AddressBookService) Create(u *model.AddressBook) error {
 		if err != nil {
 			return err
 		}
-		if err := DB.Create(stored).Error; err != nil {
-			if isDuplicateKeyError(err) {
-				return addressBookConflict(ErrAddressBookEntryExists, err)
-			}
-			return errors.New("failed to create address book entry")
+		if DB == nil {
+			return errors.New("create address book entry: database is nil")
 		}
-		u.RowId = stored.RowId
-		u.TimeModel = stored.TimeModel
-		return nil
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := lockAddressBookOwner(tx, stored.UserId); err != nil {
+				return err
+			}
+			if err := tx.Create(stored).Error; err != nil {
+				if isDuplicateKeyError(err) {
+					return addressBookConflict(ErrAddressBookEntryExists, err)
+				}
+				return errors.New("failed to create address book entry")
+			}
+			u.RowId = stored.RowId
+			u.TimeModel = stored.TimeModel
+			return nil
+		})
 	})
 }
 
@@ -386,6 +405,21 @@ func (s *AddressBookService) CreateBatch(entries []*model.AddressBook) error {
 			return errors.New("create address book entry: database is nil")
 		}
 		return DB.Transaction(func(tx *gorm.DB) error {
+			ownerIDs := make([]uint, 0, len(entries))
+			seen := make(map[uint]struct{}, len(entries))
+			for _, u := range entries {
+				if u.UserId == 0 {
+					continue
+				}
+				if _, ok := seen[u.UserId]; ok {
+					continue
+				}
+				seen[u.UserId] = struct{}{}
+				ownerIDs = append(ownerIDs, u.UserId)
+			}
+			if err := lockAddressBookOwners(tx, ownerIDs); err != nil {
+				return err
+			}
 			for _, u := range entries {
 				stored, err := encryptedAddressBook(u)
 				if err != nil {
@@ -1328,7 +1362,15 @@ func (s *AddressBookService) CreateCollection(t *model.AddressBookCollection) er
 	if organizationsFeatureEnabled() && t.Id != 0 {
 		return ErrAddressBookCollectionInvalid
 	}
-	return DB.Create(t).Error
+	if DB == nil {
+		return errors.New("create address book collection: database is nil")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockAddressBookOwner(tx, t.UserId); err != nil {
+			return err
+		}
+		return tx.Create(t).Error
+	})
 }
 
 // UpdateCollection renames an existing collection. Ownership is immutable:
@@ -1445,8 +1487,96 @@ func (s *AddressBookService) deleteCollection(id, owner uint) error {
 	})
 }
 
+// lockAddressBookOwners locks the owners' existing organization rows in
+// ascending id order first, then distinct owner rows in the shared canonical
+// user order, matching organization mutations' organization-row -> account-row
+// lock order. Missing organization rows and org-zero/legacy owners are skipped.
+func lockAddressBookOwners(tx *gorm.DB, ownerIDs []uint) error {
+	if tx == nil {
+		return errors.New("lock address book owners: database is nil")
+	}
+	if len(ownerIDs) == 0 {
+		return nil
+	}
+	roles := make(map[uint]model.User, len(ownerIDs))
+	const ownerQueryBatchSize = 500
+	for start := 0; start < len(ownerIDs); start += ownerQueryBatchSize {
+		end := start + ownerQueryBatchSize
+		if end > len(ownerIDs) {
+			end = len(ownerIDs)
+		}
+		var owners []model.User
+		if err := tx.Select("id", "role", "org_role", "organization_id").
+			Where("id IN ?", ownerIDs[start:end]).Find(&owners).Error; err != nil {
+			return err
+		}
+		for _, owner := range owners {
+			roles[owner.Id] = owner
+		}
+	}
+	organizationIDs := make([]uint, 0, len(roles))
+	seenOrganizations := make(map[uint]struct{}, len(roles))
+	for _, owner := range roles {
+		if owner.OrganizationId == 0 {
+			continue
+		}
+		if _, ok := seenOrganizations[owner.OrganizationId]; ok {
+			continue
+		}
+		seenOrganizations[owner.OrganizationId] = struct{}{}
+		organizationIDs = append(organizationIDs, owner.OrganizationId)
+	}
+	sort.Slice(organizationIDs, func(i, j int) bool { return organizationIDs[i] < organizationIDs[j] })
+	for _, organizationID := range organizationIDs {
+		var org model.Organization
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
+			First(&org, organizationID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	ordered := append([]uint(nil), ownerIDs...)
+	sort.Slice(ordered, func(i, j int) bool {
+		left, right := roles[ordered[i]], roles[ordered[j]]
+		leftRank := userRowLockPriority(left.Role, left.OrgRole)
+		rightRank := userRowLockPriority(right.Role, right.OrgRole)
+		if leftRank != rightRank {
+			return leftRank < rightRank
+		}
+		return ordered[i] < ordered[j]
+	})
+	for _, ownerID := range ordered {
+		if err := lockAddressBookOwner(tx, ownerID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// lockAddressBookOwner locks the owner account row before any address-book
+// collection, rule or entry write, sharing account deletion's user-then-
+// collection lock order. A zero owner (legacy ownerless rows) has no account
+// row to serialize on.
+func lockAddressBookOwner(tx *gorm.DB, userID uint) error {
+	if tx == nil {
+		return errors.New("lock address book owner: database is nil")
+	}
+	if userID == 0 {
+		return nil
+	}
+	var owner model.User
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id").
+		First(&owner, userID).Error
+}
+
 // lockUserAddressBookCollections locks userID's collections in ascending id
-// order before account deletion deletes address-book children.
+// order by primary key after a plain id read, so account deletion does not lock
+// secondary-index entries before primary-key rows.
 func lockUserAddressBookCollections(tx *gorm.DB, userID uint) error {
 	if tx == nil {
 		return errors.New("lock address book collections: database is nil")
@@ -1454,9 +1584,27 @@ func lockUserAddressBookCollections(tx *gorm.DB, userID uint) error {
 	if userID == 0 {
 		return nil
 	}
-	var collections []model.AddressBookCollection
-	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Select("id").Where("user_id = ?", userID).Order("id asc").Find(&collections).Error
+	var ids []uint
+	if err := tx.Model(&model.AddressBookCollection{}).
+		Where("user_id = ?", userID).
+		Order("id ASC").
+		Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	for _, id := range ids {
+		var locked model.AddressBookCollection
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
+			Where("id = ?", id).
+			First(&locked).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RuleInfoByIdChecked distinguishes an absent rule from a database failure.
@@ -1861,12 +2009,15 @@ func (s *AddressBookService) CreateRule(t *model.AddressBookCollectionRule) erro
 	if t == nil || t.Id != 0 {
 		return ErrAddressBookCollectionRuleInvalid
 	}
-	if !organizationsFeatureEnabled() {
-		return addressBookConflict(ErrAddressBookCollectionRuleExists, DB.Create(t).Error)
-	}
+	flagOn := organizationsFeatureEnabled()
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if _, _, err := prepareRuleWrite(tx, t, true); err != nil {
+		if err := lockAddressBookOwner(tx, t.UserId); err != nil {
 			return err
+		}
+		if flagOn {
+			if _, _, err := prepareRuleWrite(tx, t, true); err != nil {
+				return err
+			}
 		}
 		return addressBookConflict(ErrAddressBookCollectionRuleExists, tx.Create(t).Error)
 	})

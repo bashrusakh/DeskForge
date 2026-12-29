@@ -178,7 +178,10 @@ on `127.0.0.1:21120` (`RUSTDESK_API_ADMIN_INTERNAL_PORT`, default `21120`;
 `peer-policy` (registration continuity for a device GUID/UUID), `admission`
 (per-connection ACL decision for punch/relay/local/switch, optional session
 token and switch code, and optional commercial relay context on an allowed
-relay) or `deploy-policy` (consume-once registration gate). The listener binds
+relay), `deploy-policy` (legacy consume-once registration gate) or
+`deploy-consume` (versioned consume command that can issue the deployment
+grant/receipt); the API reads organization-claim receipt proof with
+`peer-deploy-receipt` over the HBBS command port. The listener binds
 loopback only, is deployment-env-only for both processes with no config-file
 setting, and must never be published, port-mapped or proxied. A malformed or
 out-of-range port stops the API at startup; HBBS treats the same value as

@@ -39,7 +39,8 @@ func AccessUnassignedModeValid(mode string) bool {
 //
 // RequireDeployment gates only NEW registrations: when true, HBBS must present
 // a matching unconsumed deployment record for the registering peer id (see the
-// deploy-policy internal command) before it accepts the registration. It
+// deploy-consume or legacy deploy-policy internal command; deploy-consume can
+// issue the deployment grant/receipt) before it accepts the registration. It
 // defaults to false. Enabling it does not cancel, rewrite or re-check existing
 // registrations: they keep working, and the requirement applies to a later
 // registration attempt. The deployment record is created by

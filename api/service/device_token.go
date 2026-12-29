@@ -498,9 +498,10 @@ func (ds *DeviceTokenService) revokeInScope(scope *Scope, id uint, operator *mod
 			return revoked.Error
 		}
 		// A revoked token must not leave a usable deployment behind: an
-		// unconsumed row would still pass the loopback deploy-policy check,
-		// so a stolen token could deploy after revocation. Consumed rows are
-		// already unusable and stay as history.
+		// unconsumed row would still pass the loopback deploy-consume check
+		// (or the legacy deploy-policy check), so a stolen token could deploy
+		// after revocation. Consumed rows are already unusable and stay as
+		// history.
 		if err := tx.Where("token_id = ? AND consumed_at = 0", token.Id).
 			Delete(&model.DeviceDeployment{}).Error; err != nil {
 			return err

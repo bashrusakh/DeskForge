@@ -280,22 +280,32 @@ const organizationMemberTokenDeleteBatchSize = 500
 
 // revokeOrganizationMemberTokens deletes every session token of the
 // organization's non-global member accounts. It runs under the caller's
-// organization row lock; it first locks the member account rows in primary-key
-// order and then deletes their user tokens. Login locks its user row first and
-// reads organization status non-lockingly, so a login holding the row finishes
-// and this cleanup deletes its new token, while a login waiting on the row then
-// reads the committed disabled organization. Organization disable runs this
-// after device-token revocation so the order stays organization row ->
+// organization row lock; it first locks member account rows in the canonical
+// user-row order (organization administrators, then remaining members, each
+// ascending by id) and then deletes their user tokens. Login locks its user row
+// first and reads organization status non-lockingly, so a login holding the row
+// finishes and this cleanup deletes its new token, while a login waiting on the
+// row then reads the committed disabled organization. Organization disable runs
+// this after device-token revocation so the order stays organization row ->
 // device token rows -> member user rows, matching CLI token -> user locking.
 // Token deletions are issued in bounded id batches of the locked members.
 func revokeOrganizationMemberTokens(tx *gorm.DB, orgID uint) (int64, error) {
 	var members []model.User
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
-		Where("organization_id = ? AND role NOT IN (?, ?, ?)",
-			orgID, model.RoleAdmin, model.RoleOperator, model.RoleAuditor).
+		Where("organization_id = ? AND role = ? AND org_role = ?",
+			orgID, model.RoleSelfService, model.OrgRoleAdmin).
 		Order("id ASC").Find(&members).Error; err != nil {
 		return 0, err
 	}
+	var otherMembers []model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+		Where("organization_id = ? AND role NOT IN (?, ?, ?) AND NOT (role = ? AND org_role = ?)",
+			orgID, model.RoleAdmin, model.RoleOperator, model.RoleAuditor,
+			model.RoleSelfService, model.OrgRoleAdmin).
+		Order("id ASC").Find(&otherMembers).Error; err != nil {
+		return 0, err
+	}
+	members = append(members, otherMembers...)
 	if len(members) == 0 {
 		return 0, nil
 	}
@@ -368,9 +378,9 @@ func UpdateOrganizationAudited(db *gorm.DB, operator *model.User, input Organiza
 		var revoked, revokedDeviceTokens, deletedDeviceDeployments int64
 		if nextStatus == model.OrganizationStatusDisabled {
 			// Lock order: organization row, device token rows, then member
-			// account rows sorted by primary key. Deploy and CLI lock a token
-			// row before any deployment or user row, so revoking device
-			// credentials first avoids a lock cycle with an in-flight request.
+			// account rows in canonical admin-then-member order. Deploy and CLI
+			// lock a token row before any deployment or user row, so revoking
+			// device credentials first avoids a lock cycle with an in-flight request.
 			var err error
 			revokedDeviceTokens, deletedDeviceDeployments, err = revokeOrganizationDeviceCredentialsTx(tx, current.Id)
 			if err != nil {
@@ -429,7 +439,7 @@ func DisableOrganizationAudited(db *gorm.DB, operator *model.User, id uint) (*mo
 			return err
 		}
 		// Lock order: organization row, device token rows, then member account
-		// rows sorted by primary key (see revokeOrganizationMemberTokens).
+		// rows in canonical admin-then-member order (see revokeOrganizationMemberTokens).
 		revokedDeviceTokens, deletedDeviceDeployments, err := revokeOrganizationDeviceCredentialsTx(tx, current.Id)
 		if err != nil {
 			return err

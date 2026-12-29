@@ -41,9 +41,10 @@ const (
 	// public key and token secret are never part of an audit row.
 	ServerAuditActionDeviceDeploy = "device_deploy"
 	// ServerAuditActionDeviceDeployConsume is one consumed deployment
-	// record: deploy-policy accepted the announced identity, so the record
-	// can never be consumed again. The context carries the announcing token
-	// id; the UUID and public key are never part of an audit row.
+	// record: legacy deploy-policy or deploy-consume accepted the announced
+	// identity, so the record can never be consumed again. The context carries
+	// the announcing token id; the UUID and public key are never part of an
+	// audit row.
 	ServerAuditActionDeviceDeployConsume = "device_deploy_consume"
 	// ServerAuditActionDeviceCli is one stock-client CLI assignment. The
 	// context carries the requesting token id, the CLI result class, the

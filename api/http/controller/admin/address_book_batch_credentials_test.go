@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,8 +31,13 @@ func TestBatchCreateAddressBookCredentials(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.AddressBook{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.AddressBook{}); err != nil {
 		t.Fatal(err)
+	}
+	for _, id := range []uint{1, 2, 3} {
+		if err := db.Create(&model.User{IdModel: model.IdModel{Id: id}, Username: fmt.Sprintf("batch-owner-%d", id)}).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	previousDB, previousServices, previousValidator := service.DB, service.AllService, global.Validator
 	service.DB = db
@@ -61,7 +67,7 @@ func TestBatchCreateAddressBookCredentials(t *testing.T) {
 			Data struct {
 				Created int `json:"created"`
 				Skipped int `json:"skipped"`
-				Failed int `json:"failed"`
+				Failed  int `json:"failed"`
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil || w.Code != http.StatusOK || envelope.Code != 0 ||

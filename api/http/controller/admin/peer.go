@@ -370,14 +370,26 @@ func (ct *Peer) Status(c *gin.Context) {
 	}
 	operator := service.AllService.UserService.CurUser(c)
 	if err := service.AllService.PeerService.SetHbbsStatus(f.RowId, *f.Status, operator); err != nil {
-		if errors.Is(err, service.ErrPeerNotMatched) || errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-			return
-		}
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		failPeerLifecycle(c, err)
 		return
 	}
 	response.Success(c, nil)
+}
+
+// failPeerLifecycle maps a peer status or delete failure to the bounded error
+// envelope. Missing or unmatched rows keep ItemNotFound; every other failure
+// (attribution, database, audit or unconfirmed command) returns the generic
+// OperationFailed message so driver and internal detail stay server-side.
+func failPeerLifecycle(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, service.ErrPeerNotMatched):
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	default:
+		if global.Logger != nil {
+			global.Logger.Warn("peer lifecycle operation failed", "path", c.FullPath(), "error", err)
+		}
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
+	}
 }
 
 // Delete removes one device registration through HBBS and reconciles its
@@ -410,11 +422,7 @@ func (ct *Peer) Delete(c *gin.Context) {
 	}
 	outcome, err := service.AllService.PeerService.DeleteDevice(f.RowId, service.AllService.UserService.CurUser(c))
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-			return
-		}
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		failPeerLifecycle(c, err)
 		return
 	}
 	response.Success(c, outcome)
