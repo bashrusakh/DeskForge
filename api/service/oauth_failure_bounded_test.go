@@ -80,6 +80,7 @@ func TestOauthProvisioningFailureIsBounded(t *testing.T) {
 		logBuf := captureOauthGlobalLogger(t)
 		err, user := registerOauthFailureNoWrites(t, env, &model.OauthUser{
 			OpenId: "open-flag-on-ldap-fail", Username: "oauth-on-ldap-fail", Email: "ldap-on@example.com",
+			VerifiedEmail: true,
 		})
 		requireBoundedOauthFailure(t, err, user, logBuf, "directory unavailable")
 		if !errors.Is(err, ErrLdapSearchFailed) {
@@ -118,6 +119,7 @@ func TestOauthProvisioningFailureIsBounded(t *testing.T) {
 		t.Cleanup(func() { _ = env.db.Callback().Query().Remove(callbackName) })
 		err, user := registerOauthFailureNoWrites(t, env, &model.OauthUser{
 			OpenId: "open-flag-on-db-fail", Username: "oauth-on-db-fail", Email: "db-on@example.com",
+			VerifiedEmail: true,
 		})
 		requireBoundedOauthFailure(t, err, user, logBuf, secret)
 	})

@@ -15,6 +15,7 @@ import (
 
 type fakeLDAPUser struct {
 	dn, uid, mail, givenName, sn string
+	emptyMailAttr                bool
 }
 
 type fakeLDAPServer struct {
@@ -107,7 +108,11 @@ func fakeLDAPSearchEntry(u fakeLDAPUser) *ber.Packet {
 	entry := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchResultEntry, nil, "Search Result Entry")
 	entry.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, u.dn, "Object Name"))
 	attrs := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "Attributes")
-	for _, kv := range [][2]string{{"uid", u.uid}, {"mail", u.mail}, {"givenName", u.givenName}, {"sn", u.sn}} {
+	mail := u.mail
+	if u.emptyMailAttr {
+		mail = ""
+	}
+	for _, kv := range [][2]string{{"uid", u.uid}, {"mail", mail}, {"givenName", u.givenName}, {"sn", u.sn}} {
 		attr := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "PartialAttribute")
 		attr.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, kv[0], "Attribute Name"))
 		vals := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "Attribute Values")
@@ -172,7 +177,7 @@ func TestOAuthFlagOnLDAPDirectoryWithNilLdapService(t *testing.T) {
 		setOAuthLDAPUserProfile(t, env, existing, "stale@example.com", "Before")
 		beforeUsers := countAllOrgUsers(t, env.db)
 
-		err, linked := AllService.UserService.RegisterByOauth(&model.OauthUser{OpenId: "open-ldap-refresh", Username: "oauth-alice", Email: "Alice@Example.com", Name: "OAuth Alice"}, "github")
+		err, linked := AllService.UserService.RegisterByOauth(&model.OauthUser{OpenId: "open-ldap-refresh", Username: "oauth-alice", Email: "Alice@Example.com", Name: "OAuth Alice", VerifiedEmail: true}, "github")
 		if err != nil || linked == nil || linked.Id != existing.Id {
 			t.Fatalf("OAuth LDAP refresh link err=%v user=%+v existing=%+v", err, linked, existing)
 		}
@@ -250,7 +255,7 @@ func TestOAuthFlagOnLDAPDirectoryWithNilLdapService(t *testing.T) {
 				targets = append(targets, u)
 			}
 			beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
-			err, user := AllService.UserService.RegisterByOauth(&model.OauthUser{OpenId: "open-" + tc.users[0][0], Username: "oauth-" + tc.users[0][0], Email: tc.email}, "github")
+			err, user := AllService.UserService.RegisterByOauth(&model.OauthUser{OpenId: "open-" + tc.users[0][0], Username: "oauth-" + tc.users[0][0], Email: tc.email, VerifiedEmail: true}, "github")
 			if !errors.Is(err, tc.wantErr) || user != nil {
 				t.Fatalf("OAuth LDAP rejection err=%v user=%+v want %v", err, user, tc.wantErr)
 			}

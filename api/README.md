@@ -641,13 +641,29 @@ uses `DefaultGroupIdFor`, flag-on provisioning paths (including the internal
 registration helper, OAuth and LDAP) use the default organization's group, and
 flag-off legacy registration/LDAP/OAuth use the lowest-id organization's
 default group (`DefaultGroupId()`); there is no
-fallback to literal group 1 or another organization's group. New-account OAuth
-provisioning creates the user and its `UserThird` row in one transaction through
-that helper. Existing-account linking is separate: it accepts only a single
-candidate in the default organization that is a self-service member with a
-valid organization role while the default organization is enabled. The
-`UserThird` insert transaction revalidates and locks the default organization
-and candidate account(s), so concurrent administrator changes that remove the
+fallback to literal group 1 or another organization's group. In the flag-on
+OAuth path the provider email is used for LDAP directory lookup and existing
+account linking only when the provider marks it verified (`VerifiedEmail`). An
+unverified or empty email skips both directory lookup and email/username
+linking and creates a new default-organization self-service OAuth-identity
+account with its `UserThird` row in one transaction, even when a local or
+directory account has the same email. With a verified email and a matching
+LDAP directory user but no local candidate, the account is provisioned from
+the directory profile (directory email, nickname and enabled/disabled status,
+using the verified email only when the directory email is empty) under the
+canonical directory username formatted and validated with the organization
+2-32 rune rules, with its `UserThird` row in the same locked transaction and
+the normal expiry, seat and global quota checks. The canonical directory
+username is inserted directly without an LDAP-side existence lookup (so the
+directory entry cannot force a suffix); a collision with an existing local
+username fails with a bounded rejection without modifying either account. A
+missing, empty or invalid directory username (after
+formatting/validation) falls back to the OAuth-identity provisioning behavior.
+Existing-account linking is separate: it accepts only a single candidate in
+the default organization that is a self-service member with a valid
+organization role while the default organization is enabled. The `UserThird`
+insert transaction revalidates and locks the default organization and
+candidate account(s), so concurrent administrator changes that remove the
 candidate from the current email/username resolution criteria or make the
 candidate account or default organization ineligible reject linking with
 `OAuth account link rejected`. For an LDAP-mapped
@@ -669,7 +685,8 @@ instead of swallowing them, and cannot lift a local block or bypass
 organization seat limits; concurrent administrator profile edits remain
 last-writer-wins for those profile fields while membership state stays
 protected by its own owners. With the flag off, registration, LDAP and OAuth
-provisioning keep their legacy single-tenant behavior.
+provisioning keep their legacy single-tenant behavior, including
+email-based account linking without the verified-email gate.
 
 No batch mutation endpoint or organization user detail endpoint is added. The
 existing `AllByIDsInScope` mixed-organization batch helper test remains the

@@ -80,6 +80,7 @@ func TestOauthEmailLinkRevalidatesResolvedTarget(t *testing.T) {
 			beforeUsers, beforeThirds := oauthLDAPCounts(t, env)
 			err, linked := AllService.UserService.RegisterByOauth(&model.OauthUser{
 				OpenId: "open-race-link", Username: "oauth-race", Email: "oauth-race@example.com",
+				VerifiedEmail: true,
 			}, "github")
 			if !mutated {
 				t.Fatal("test mutation hook did not run during resolution")
@@ -111,6 +112,7 @@ func TestOauthEmailLinkValidTargetStillLinks(t *testing.T) {
 	beforeUsers := countAllOrgUsers(t, env.db)
 	err, linked := AllService.UserService.RegisterByOauth(&model.OauthUser{
 		OpenId: "open-valid-link", Username: "oauth-valid", Email: "Oauth-Valid@Example.com",
+		VerifiedEmail: true,
 	}, "github")
 	if err != nil || linked == nil || linked.Id != candidate.Id {
 		t.Fatalf("valid OAuth email link err=%v user=%+v want %d", err, linked, candidate.Id)
@@ -147,6 +149,7 @@ func TestOauthLDAPProfileRefreshCommitsBeforeLinkInsert(t *testing.T) {
 	beforeUsers := countAllOrgUsers(t, env.db)
 	err, linked := AllService.UserService.RegisterByOauth(&model.OauthUser{
 		OpenId: "open-ldap-link-fail", Username: "oauth-alice", Email: "Alice@Example.com", Name: "OAuth Alice",
+		VerifiedEmail: true,
 	}, "github")
 	requireBoundedOauthFailure(t, err, linked, logBuf, secret)
 	var stored model.User

@@ -457,18 +457,27 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   the lowest-id (default) organization as self-service `org_member` with that
   organization's `DefaultGroupIdFor` group; the default organization and its
   default group must exist and be enabled, with no fallback to group 1 or
-  another organization. New-account OAuth provisioning creates the user and its
-  `UserThird` row in one transaction; linking an existing account is separate,
-  accepted only for a single valid default-organization self-service candidate,
-  and written after validation and any LDAP profile refresh (which runs in its
-  own transaction and is not atomic with the link). LDAP admin-group membership
-  never creates administrators while enabled. LDAP sync updates only directory
+  another organization. In the flag-on OAuth path, the provider email is used
+  for LDAP lookup and existing-account linking only when verified; an unverified
+  or empty email creates a new OAuth-identity account without directory lookup
+  or linking. With a verified email and a matching LDAP directory user but no
+  local candidate, the directory profile is provisioned under the canonical
+  formatted/validated directory username with `UserThird` in the same
+  transaction and normal expiry/seat/global quota rules; a missing, empty or
+  invalid directory username falls back to OAuth-identity provisioning, and a
+  local username collision fails bounded without takeover. New-account OAuth
+  provisioning creates the user and its `UserThird` row in one transaction;
+  linking an existing account is separate, accepted only for a single valid
+  default-organization self-service candidate, and written after validation and
+  any LDAP profile refresh (which runs in its own transaction and is not atomic
+  with the link). LDAP admin-group membership never creates administrators
+  while enabled. LDAP sync updates only directory
   profile fields on a locked user row
   (last-writer-wins for concurrent profile edits), propagates update errors,
   preserves role/status/organization membership and tokens, and cannot lift a
   local block or bypass seats. Flag-off registration, LDAP and OAuth keep legacy
-  single-tenant behavior. Exact provisioning, rejection and transaction rules
-  are in the
+  single-tenant behavior, including unverified-email account linking. Exact
+  provisioning, rejection and transaction rules are in the
   [organization portal contract](../api/README.md#organization-portal).
 - **Legacy global-admin user creation:** with the flag on,
   `POST /api/admin/user/create` (and `UserService.Create` for self-service

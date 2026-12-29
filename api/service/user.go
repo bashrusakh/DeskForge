@@ -959,14 +959,51 @@ func normalizeOauthEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+func createOauthUserThird(tx *gorm.DB, userID uint, oauthUser *model.OauthUser, oauthType, op string) error {
+	third := &model.UserThird{}
+	third.FromOauthUser(userID, oauthUser, oauthType, op)
+	return tx.Create(third).Error
+}
+
+// canonicalOauthLdapUsername formats and validates the directory username.
+func canonicalOauthLdapUsername(ldapUser *LdapUser) (string, bool) {
+	if ldapUser == nil {
+		return "", false
+	}
+	username, err := validateOrgUsername(ldapUser.Username)
+	if err != nil {
+		return "", false
+	}
+	return username, true
+}
+
+// provisionOauthLdapDefaultOrgUser provisions the directory profile and links
+// UserThird in one transaction without an LDAP-side username uniqueness check.
+func provisionOauthLdapDefaultOrgUser(oauthUser *model.OauthUser, op, oauthType, verifiedEmail string, ldapUser *LdapUser, username string) (*model.User, error) {
+	profile := ldapUser.ToUser(nil)
+	email := profile.Email
+	if strings.TrimSpace(email) == "" {
+		email = verifiedEmail
+	}
+	return ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
+		Username: username,
+		Email:    email,
+		Nickname: profile.Nickname,
+		Status:   profile.Status,
+		AfterCreate: func(tx *gorm.DB, user *model.User) error {
+			return createOauthUserThird(tx, user.Id, oauthUser, oauthType, op)
+		},
+	})
+}
+
 // registerByOauthDefaultOrg provisions new OAuth accounts in the lowest-id
-// organization and links existing email matches only after default-organization
-// member validation.
+// organization. Unverified email is never used for directory lookup or
+// existing-account linking; a verified directory match provisions its profile.
 func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op, oauthType string) (error, *model.User) {
 	email := normalizeOauthEmail(oauthUser.Email)
 	oauthUser.Email = email
-	if email != "" {
-		var directoryUser *LdapUser
+	var directoryUser *LdapUser
+	if email != "" && oauthUser.VerifiedEmail {
 		user, err := AllService.LdapService.GetUserInfoByEmailLdap(email)
 		switch {
 		case err == nil:
@@ -987,6 +1024,15 @@ func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op,
 			return nil, linked
 		}
 	}
+	if directoryUser != nil {
+		if username, ok := canonicalOauthLdapUsername(directoryUser); ok {
+			created, err := provisionOauthLdapDefaultOrgUser(oauthUser, op, oauthType, email, directoryUser, username)
+			if err != nil {
+				return boundOauthProvisioningError(err), nil
+			}
+			return nil, created
+		}
+	}
 	username := us.formatUsername(oauthUser.Username)
 	usernameUnique := us.GenerateUsernameByOauth(username)
 	created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
@@ -996,9 +1042,7 @@ func (us *UserService) registerByOauthDefaultOrg(oauthUser *model.OauthUser, op,
 		Avatar:   oauthUser.Picture,
 		Status:   model.COMMON_STATUS_ENABLE,
 		AfterCreate: func(tx *gorm.DB, user *model.User) error {
-			third := &model.UserThird{}
-			third.FromOauthUser(user.Id, oauthUser, oauthType, op)
-			return tx.Create(third).Error
+			return createOauthUserThird(tx, user.Id, oauthUser, oauthType, op)
 		},
 	})
 	if err != nil {
@@ -1053,9 +1097,7 @@ func (us *UserService) linkOauthEmailTarget(oauthUser *model.OauthUser, op, oaut
 		if target == nil || candidate.Id != target.Id || !linkableDefaultOrgMember(candidate, org.Id) {
 			return ErrOauthEmailLinkRejected
 		}
-		third := &model.UserThird{}
-		third.FromOauthUser(candidate.Id, oauthUser, oauthType, op)
-		if err := tx.Create(third).Error; err != nil {
+		if err := createOauthUserThird(tx, candidate.Id, oauthUser, oauthType, op); err != nil {
 			return err
 		}
 		linked = candidate

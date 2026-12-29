@@ -136,11 +136,13 @@ func TestOauthCallbackBoundedFailureMessages(t *testing.T) {
 	cases := []struct {
 		name          string
 		organizations bool
+		verifiedEmail bool
 		setup         func(t *testing.T, f *oauthCallbackFixture) string
 	}{
 		{
 			name:          "flag off database failure",
 			organizations: false,
+			verifiedEmail: false,
 			setup: func(t *testing.T, f *oauthCallbackFixture) string {
 				existing := &model.User{Username: "oauth-db-off", Email: "oauth-callback@example.com",
 					Role: model.RoleSelfService, Status: model.COMMON_STATUS_ENABLE}
@@ -163,6 +165,7 @@ func TestOauthCallbackBoundedFailureMessages(t *testing.T) {
 		{
 			name:          "flag on database failure",
 			organizations: true,
+			verifiedEmail: true,
 			setup: func(t *testing.T, f *oauthCallbackFixture) string {
 				const secret = "DB_SECRET_FLAG_ON_USER_QUERY"
 				const callbackName = "test:controller_oauth_on_db_failure"
@@ -180,6 +183,7 @@ func TestOauthCallbackBoundedFailureMessages(t *testing.T) {
 		{
 			name:          "flag off LDAP failure",
 			organizations: false,
+			verifiedEmail: false,
 			setup: func(t *testing.T, _ *oauthCallbackFixture) string {
 				return configureBrokenOauthLDAP(t)
 			},
@@ -187,6 +191,7 @@ func TestOauthCallbackBoundedFailureMessages(t *testing.T) {
 		{
 			name:          "flag on LDAP failure",
 			organizations: true,
+			verifiedEmail: true,
 			setup: func(t *testing.T, _ *oauthCallbackFixture) string {
 				return configureBrokenOauthLDAP(t)
 			},
@@ -196,7 +201,7 @@ func TestOauthCallbackBoundedFailureMessages(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newOauthCallbackFixture(t, tc.organizations, map[string]any{
 				"sub": "oauth-bounded-sub", "preferred_username": "oauth-bounded",
-				"email": "oauth-callback@example.com", "name": "OAuth Bounded",
+				"email": "oauth-callback@example.com", "email_verified": tc.verifiedEmail, "name": "OAuth Bounded",
 			})
 			var logBuf bytes.Buffer
 			previousLogger := global.Logger
@@ -220,7 +225,7 @@ func TestOauthCallbackBoundedFailureMessages(t *testing.T) {
 func TestOauthCallbackRendersLinkRejectionMessage(t *testing.T) {
 	fixture := newOauthCallbackFixture(t, true, map[string]any{
 		"sub": "oauth-reject-sub", "preferred_username": "oauth-reject",
-		"email": "oauth-reject@example.com", "name": "OAuth Reject",
+		"email": "oauth-reject@example.com", "email_verified": true, "name": "OAuth Reject",
 	})
 	defaultOrg := &model.Organization{Name: "Default Org", Status: model.OrganizationStatusEnabled}
 	if err := fixture.db.Create(defaultOrg).Error; err != nil {

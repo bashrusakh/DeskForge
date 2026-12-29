@@ -378,6 +378,7 @@ func TestOrgUserProvisioningHelperAndProvisioningPaths(t *testing.T) {
 			before := countAllOrgUsers(t, env.db)
 			err, user := AllService.UserService.RegisterByOauth(&model.OauthUser{
 				OpenId: "open-existing-email", Username: "oauth-existing", Email: " Existing@Example.com ",
+				VerifiedEmail: true,
 			}, "github")
 			if err != nil || user == nil || user.Id != existing.Id {
 				t.Fatalf("OAuth same-default-org email link err=%v user=%+v", err, user)
@@ -425,6 +426,7 @@ func TestOrgUserProvisioningHelperAndProvisioningPaths(t *testing.T) {
 				openID := fmt.Sprintf("open-reject-%d", i)
 				err, user := AllService.UserService.RegisterByOauth(&model.OauthUser{
 					OpenId: openID, Username: fmt.Sprintf("oauth-reject-%d", i), Email: strings.ToUpper(email),
+					VerifiedEmail: true,
 				}, "github")
 				if !errors.Is(err, ErrOauthEmailLinkRejected) || user != nil {
 					t.Fatalf("OAuth email rejection %q err=%v user=%+v", email, err, user)
@@ -465,6 +467,7 @@ func TestOrgUserProvisioningHelperAndProvisioningPaths(t *testing.T) {
 			beforeUsers := countAllOrgUsers(t, env.db)
 			err, user := AllService.UserService.RegisterByOauth(&model.OauthUser{
 				OpenId: "open-disabled-org", Username: "oauth-disabled-org", Email: "disabled-org@example.com",
+				VerifiedEmail: true,
 			}, "github")
 			if !errors.Is(err, ErrOauthEmailLinkRejected) || user != nil ||
 				countAllOrgUsers(t, env.db) != beforeUsers ||
@@ -488,6 +491,7 @@ func TestOrgUserProvisioningHelperAndProvisioningPaths(t *testing.T) {
 			beforeMissing := countAllOrgUsers(t, missing.db)
 			err, user = AllService.UserService.RegisterByOauth(&model.OauthUser{
 				OpenId: "open-missing-org", Username: "oauth-missing-org", Email: "missing-org@example.com",
+				VerifiedEmail: true,
 			}, "github")
 			if !errors.Is(err, ErrOauthEmailLinkRejected) || user != nil ||
 				countAllOrgUsers(t, missing.db) != beforeMissing ||
