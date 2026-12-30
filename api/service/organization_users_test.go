@@ -42,7 +42,7 @@ func orgUsersTestModels() []any {
 		&model.ServerAudit{}, &model.Peer{}, &model.MFAChallenge{}, &model.UserThird{},
 		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{},
 		&model.DeviceGroupGrant{}, &model.License{}, &model.LicenseActivation{}, &model.Oauth{},
-		&model.MutationGuard{}, &model.DeviceApiToken{}, &model.DeviceDeployment{},
+		&model.MutationGuard{}, &model.DeviceApiToken{}, &model.DeviceDeployment{}, &model.LoginLog{},
 	}
 }
 
@@ -54,7 +54,7 @@ func dropOrgUsersTestTables(t *testing.T, db *gorm.DB) {
 		&model.MFAChallenge{}, &model.UserToken{}, &model.Peer{}, &model.ServerAudit{},
 		&model.User{}, &model.Group{}, &model.Organization{}, &model.License{},
 		&model.LicenseActivation{}, &model.Oauth{}, &model.MutationGuard{},
-		&model.DeviceApiToken{}, &model.DeviceDeployment{},
+		&model.DeviceApiToken{}, &model.DeviceDeployment{}, &model.LoginLog{},
 	} {
 		if db.Migrator().HasTable(value) {
 			if err := db.Migrator().DropTable(value); err != nil {

@@ -267,7 +267,7 @@ func TestP2ExpiredLicenseMutationGateAcrossEngines(t *testing.T) {
 					return err
 				}},
 				{"legacy user create", func() error {
-					return AllService.UserService.Create(&model.User{Username: "p2-exp-legacy"})
+					return AllService.UserService.Create(&model.User{Username: "p2-exp-legacy", Role: model.RoleOperator})
 				}},
 				{"address book create", func() error {
 					return AllService.AddressBookService.Create(&model.AddressBook{Id: "p2-exp-ab", UserId: target.Id})
@@ -345,7 +345,7 @@ func TestP2ExpiredLicenseMutationGateAcrossEngines(t *testing.T) {
 			if err := env.svc.SetProfile(model.LicenseProfileOff, true); err != nil {
 				t.Fatal(err)
 			}
-			if err := AllService.UserService.Create(&model.User{Username: "p2-exp-off-legacy"}); err != nil {
+			if err := AllService.UserService.Create(&model.User{Username: "p2-exp-off-legacy", Role: model.RoleOperator}); err != nil {
 				t.Fatalf("profile off legacy create: %v", err)
 			}
 			if err := AllService.AddressBookService.Create(&model.AddressBook{Id: "p2-exp-off-ab", UserId: target.Id}); err != nil {

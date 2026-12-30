@@ -52,8 +52,7 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 		Logger.Error(fmt.Sprintf("LDAP authentication failed, %v", err))
 		Logger.Warn("Fallback to local database")
 	}
-	u := &model.User{}
-	DB.Where("username = ?", username).First(u)
+	u := us.localUserForPasswordLogin(username)
 	if u.Id == 0 {
 		return u
 	}
@@ -84,6 +83,23 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 		}
 		u.Password = newHash
 	}
+	return u
+}
+
+func (us *UserService) localUserForPasswordLogin(username string) *model.User {
+	if organizationsFeatureEnabled() {
+		key := CanonicalIdentityKey(username)
+		if key == nil {
+			return &model.User{}
+		}
+		var matches []model.User
+		if err := DB.Where("username_key = ?", *key).Limit(2).Find(&matches).Error; err != nil || len(matches) != 1 {
+			return &model.User{}
+		}
+		return &matches[0]
+	}
+	u := &model.User{}
+	DB.Where("username = ?", username).First(u)
 	return u
 }
 
@@ -214,8 +230,24 @@ func (us *UserService) CheckUserEnable(u *model.User) bool {
 	return u.Status == model.COMMON_STATUS_ENABLE
 }
 
-// Create
+// Create creates an account through the legacy path. A self-service account
+// created here comes from public registration and has an unconfirmed email;
+// global staff roles are administrator-created and keep an eligible email.
 func (us *UserService) Create(u *model.User) error {
+	emailEligible := u != nil && u.Role != "" && u.Role != model.RoleSelfService
+	return us.createUser(u, emailEligible)
+}
+
+// CreateAdmin creates an account through the legacy administrator route, so
+// its email is an administrator-confirmed target for verified linking.
+func (us *UserService) CreateAdmin(u *model.User) error {
+	return us.createUser(u, true)
+}
+
+func (us *UserService) createUser(u *model.User, emailEligible bool) error {
+	if u == nil {
+		return errors.New("invalid account")
+	}
 	// An omitted role is the least privileged account; an explicit unknown
 	// role is rejected instead of being silently stored.
 	if u.Role == "" {
@@ -223,8 +255,17 @@ func (us *UserService) Create(u *model.User) error {
 	} else if !u.Role.Valid() {
 		return errors.New("InvalidRole")
 	}
-	// The initial username should be formatted, and the username should be unique
-	if us.IsUsernameExists(u.Username) {
+	flagOn := organizationsFeatureEnabled()
+	if flagOn {
+		if u.Role == model.RoleSelfService {
+			return ErrLegacySelfServiceCreate
+		}
+		if u.OrganizationId != 0 {
+			return ErrLegacyOrganizationCreate
+		}
+	}
+	// The initial username should be formatted, and the username should be unique.
+	if !flagOn && us.IsUsernameExists(u.Username) {
 		return errors.New("UsernameExists")
 	}
 	u.Username = us.formatUsername(u.Username)
@@ -252,7 +293,19 @@ func (us *UserService) Create(u *model.User) error {
 		if err := checkQuotaUnitsTx(ent, tx, map[string]uint64{model.LicenseQuotaUsers: 1}); err != nil {
 			return err
 		}
-		return tx.Create(u).Error
+		if err := applyIdentityForCreate(tx, u, emailEligible); err != nil {
+			if flagOn && errors.Is(err, ErrOrgUserUsernameExists) {
+				return errors.New("UsernameExists")
+			}
+			return err
+		}
+		if err := tx.Create(u).Error; err != nil {
+			if flagOn && isDuplicateKeyError(err) {
+				return errors.New("UsernameExists")
+			}
+			return err
+		}
+		return nil
 	})
 }
 
@@ -421,33 +474,185 @@ func (us *UserService) deleteAccountTx(tx *gorm.DB, current *model.User, operato
 
 // Update
 // UpdateProfile обновляет поля профиля, которые пользователь правит сам
-// (nickname, email). Явный Select — чтобы очистка nickname сохранялась
-// (Updates(struct) пропускает zero-value).
+// (nickname, email). Self-service edits are an unconfirmed local source, so
+// email_link_eligible is cleared and email_key becomes NULL in the same
+// transaction.
 func (us *UserService) UpdateProfile(id uint, nickname, email string) error {
-	return DB.Model(&model.User{}).Where("id = ?", id).
-		Select("nickname", "email").
-		Updates(map[string]interface{}{"nickname": nickname, "email": email}).Error
+	if id == 0 {
+		return errors.New("invalid account")
+	}
+	if !organizationsFeatureEnabled() {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			var current model.User
+			if err := tx.Select("id", "organization_id").First(&current, id).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
+				}
+				return err
+			}
+			if err := tx.Model(&current).Updates(map[string]any{"nickname": nickname, "email": email}).Error; err != nil {
+				return err
+			}
+			return writeIdentityKeysTx(tx, &current, nil, email, false)
+		})
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		var snapshot model.User
+		if err := DB.Select("id", "organization_id").First(&snapshot, id).Error; err != nil {
+			return err
+		}
+		orgID := snapshot.OrganizationId
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			if orgID > 0 {
+				org, err := LockOrganizationForUpdate(tx, orgID)
+				if err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrOrgContextDenied
+					}
+					return err
+				}
+				if org.Status != model.OrganizationStatusEnabled {
+					return ErrOrganizationDisabled
+				}
+			}
+			var current model.User
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
+				return err
+			}
+			if current.OrganizationId != orgID {
+				return errIdentityOrganizationChanged
+			}
+			if err := checkOrgEmailKeyAvailableTx(tx, orgID, email, current.Id); err != nil {
+				if errors.Is(err, ErrOrgUserEmailExists) {
+					return ErrEmailAlreadyInUse
+				}
+				return err
+			}
+			if err := tx.Model(&current).Updates(map[string]any{"nickname": nickname, "email": email}).Error; err != nil {
+				return err
+			}
+			return writeIdentityKeysTx(tx, &current, nil, email, false)
+		})
+		if errors.Is(err, errIdentityOrganizationChanged) {
+			continue
+		}
+		return err
+	}
+	return errIdentityOrganizationChanged
 }
 
 func (us *UserService) Update(u *model.User) error {
+	return us.updateAccountWithIdentity(u, false)
+}
+
+// updateLdapSyncedAccount keeps the legacy directory sync write contract
+// (including role/status fields) while marking the directory-owned email
+// eligible for verified linking.
+func (us *UserService) updateLdapSyncedAccount(u *model.User) error {
+	return us.updateAccountWithIdentity(u, true)
+}
+
+func (us *UserService) updateAccountWithIdentity(u *model.User, emailEligible bool) error {
 	return us.updateAccount(u, func(tx *gorm.DB, current *model.User) error {
 		// Generic account updates (including LDAP sync) must not overwrite
-		// concurrent authentication state loaded in an older user snapshot.
-		return tx.Model(current).Omit("MFASecret", "MFARecovery", "MFALastStep", "MFAFailures", "MFABlockedUntil").Updates(u).Error
+		// concurrent authentication state or identity columns loaded in an
+		// older user snapshot.
+		if err := tx.Model(current).
+			Omit("MFASecret", "MFARecovery", "MFALastStep", "MFAFailures", "MFABlockedUntil",
+				"UsernameKey", "EmailKey", "EmailLinkEligible").
+			Updates(u).Error; err != nil {
+			if isDuplicateKeyError(err) {
+				return ErrOrgUserUsernameExists
+			}
+			return err
+		}
+		var usernamePtr *string
+		nextEmail := current.Email
+		if u.Username != "" {
+			username := u.Username
+			usernamePtr = &username
+		}
+		if u.Email != "" {
+			nextEmail = u.Email
+		}
+		return writeIdentityKeysTx(tx, current, usernamePtr, nextEmail, emailEligible)
 	})
 }
 
 // UpdateLdapProfile refreshes only directory-owned profile fields; local
 // status, role and organization membership stay with the locked workflows.
+// On flag-on, canonical username and organization-scoped eligible email
+// conflicts are rejected before the transaction commits, keeping the previous
+// profile unchanged.
 func (us *UserService) UpdateLdapProfile(id uint, username, email, nickname string) error {
 	if id == 0 {
 		return errors.New("invalid account")
 	}
-	return DB.Model(&model.User{}).Where("id = ?", id).Updates(&model.User{
-		Username: username,
-		Email:    email,
-		Nickname: nickname,
-	}).Error
+	apply := func(tx *gorm.DB, current *model.User) error {
+		if err := tx.Model(current).Updates(&model.User{
+			Username: username,
+			Email:    email,
+			Nickname: nickname,
+		}).Error; err != nil {
+			if isDuplicateKeyError(err) {
+				return ErrOrgUserUsernameExists
+			}
+			return err
+		}
+		var usernamePtr *string
+		nextEmail := current.Email
+		if username != "" {
+			usernameCopy := username
+			usernamePtr = &usernameCopy
+		}
+		if email != "" {
+			nextEmail = email
+		}
+		return writeIdentityKeysTx(tx, current, usernamePtr, nextEmail, true)
+	}
+	if !organizationsFeatureEnabled() {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			var current model.User
+			if err := tx.First(&current, id).Error; err != nil {
+				return err
+			}
+			return apply(tx, &current)
+		})
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		var snapshot model.User
+		if err := DB.Select("id", "organization_id").First(&snapshot, id).Error; err != nil {
+			return err
+		}
+		orgID := snapshot.OrganizationId
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			if orgID > 0 {
+				org, err := LockOrganizationForUpdate(tx, orgID)
+				if err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrOrgContextDenied
+					}
+					return err
+				}
+				if org.Status != model.OrganizationStatusEnabled {
+					return ErrOrganizationDisabled
+				}
+			}
+			var current model.User
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
+				return err
+			}
+			if current.OrganizationId != orgID {
+				return errIdentityOrganizationChanged
+			}
+			return apply(tx, &current)
+		})
+		if errors.Is(err, errIdentityOrganizationChanged) {
+			continue
+		}
+		return err
+	}
+	return errIdentityOrganizationChanged
 }
 
 // UpdateAdmin only writes fields accepted by the admin update form.
@@ -469,7 +674,22 @@ func (us *UserService) UpdateAdmin(u *model.User, email, nickname, remark *strin
 			Avatar: u.Avatar, GroupId: u.GroupId, Role: u.Role,
 			Status: u.Status, Remark: remark,
 		}
-		return tx.Model(current).Updates(changes).Error
+		if err := tx.Model(current).Updates(changes).Error; err != nil {
+			if isDuplicateKeyError(err) {
+				return ErrOrgUserUsernameExists
+			}
+			return err
+		}
+		var usernamePtr *string
+		if u.Username != "" {
+			username := u.Username
+			usernamePtr = &username
+		}
+		nextEmail := current.Email
+		if email != nil {
+			nextEmail = *email
+		}
+		return writeIdentityKeysTx(tx, current, usernamePtr, nextEmail, true)
 	})
 }
 
@@ -791,10 +1011,135 @@ func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
 	return u
 }
 
-// RegisterByOauth
+// RegisterByOauth resolves an OAuth login. Flag-on follows the default-org
+// decision table under database locks without a process-wide lock; flag-off
+// preserves legacy LDAP/global email linking with bounded race retries.
 func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (error, *model.User) {
-	Lock.Lock("registerByOauth")
-	defer Lock.UnLock("registerByOauth")
+	if organizationsFeatureEnabled() {
+		if ut := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId); ut.Id != 0 {
+			user, err := validateOauthLinkedUser(DB, ut.UserId)
+			if err != nil {
+				return err, nil
+			}
+			return nil, user
+		}
+		err, oauthType := AllService.OauthService.GetTypeByOp(op)
+		if err != nil {
+			return err, nil
+		}
+		return us.registerByOauthFlagOn(oauthUser, op, oauthType)
+	}
+	return us.registerByOauthLegacy(oauthUser, op)
+}
+
+func (us *UserService) registerByOauthFlagOn(oauthUser *model.OauthUser, op, oauthType string) (error, *model.User) {
+	if oauthUser.Email != "" {
+		oauthUser.Email = strings.ToLower(oauthUser.Email)
+	}
+	emailKey := CanonicalIdentityKey(oauthUser.Email)
+	for attempt := 0; attempt < 5; attempt++ {
+		if ut := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId); ut.Id != 0 {
+			user, err := validateOauthLinkedUser(DB, ut.UserId)
+			if err != nil {
+				return err, nil
+			}
+			return nil, user
+		}
+		defaultOrg, err := defaultOrganization(DB)
+		if err != nil {
+			return ErrOauthLoginDenied, nil
+		}
+		if oauthUser.VerifiedEmail {
+			var linked *model.User
+			needCreate := false
+			err := DB.Transaction(func(tx *gorm.DB) error {
+				if _, err := LockOrganizationForShare(tx, defaultOrg.Id); err != nil {
+					if errors.Is(err, ErrOrgContextDenied) || errors.Is(err, ErrOrganizationDisabled) ||
+						errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrOauthLoginDenied
+					}
+					return err
+				}
+				candidates, err := oauthEmailLinkCandidatesTx(tx, defaultOrg.Id, emailKey)
+				if err != nil {
+					return err
+				}
+				switch len(candidates) {
+				case 0:
+					needCreate = true
+					return nil
+				case 1:
+					candidate := candidates[0]
+					if candidate.Status != model.COMMON_STATUS_ENABLE {
+						return ErrOauthLoginDenied
+					}
+					third := &model.UserThird{}
+					third.FromOauthUser(candidate.Id, oauthUser, oauthType, op)
+					if err := tx.Create(third).Error; err != nil {
+						return err
+					}
+					linked = &candidate
+					return nil
+				default:
+					return ErrOauthLoginDenied
+				}
+			})
+			if err != nil {
+				if isDuplicateKeyError(err) {
+					continue
+				}
+				if errors.Is(err, ErrOauthLoginDenied) {
+					return err, nil
+				}
+				return err, nil
+			}
+			if linked != nil {
+				return nil, linked
+			}
+			if !needCreate {
+				return ErrOauthLoginDenied, nil
+			}
+		}
+		username := us.formatUsername(oauthUser.Username)
+		usernameUnique := us.GenerateUsernameByOauth(username)
+		created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
+			Username:          usernameUnique,
+			Email:             oauthUser.Email,
+			Nickname:          oauthUser.Name,
+			Avatar:            oauthUser.Picture,
+			Status:            model.COMMON_STATUS_ENABLE,
+			EmailLinkEligible: oauthUser.VerifiedEmail,
+			AfterCreate: func(tx *gorm.DB, user *model.User) error {
+				third := &model.UserThird{}
+				third.FromOauthUser(user.Id, oauthUser, oauthType, op)
+				return tx.Create(third).Error
+			},
+		})
+		if err == nil {
+			return nil, created
+		}
+		if errors.Is(err, ErrOrgUserEmailExists) {
+			if oauthUser.VerifiedEmail {
+				continue
+			}
+			return err, nil
+		}
+		if errors.Is(err, ErrOrgUserUsernameExists) || isDuplicateKeyError(err) {
+			if ut := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId); ut.Id != 0 {
+				user, verifyErr := validateOauthLinkedUser(DB, ut.UserId)
+				if verifyErr != nil {
+					return verifyErr, nil
+				}
+				return nil, user
+			}
+			continue
+		}
+		return err, nil
+	}
+	return ErrOauthLoginDenied, nil
+}
+
+func (us *UserService) registerByOauthLegacy(oauthUser *model.OauthUser, op string) (error, *model.User) {
 	ut := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId)
 	if ut.Id != 0 {
 		return nil, us.InfoById(ut.UserId)
@@ -803,83 +1148,109 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 	if err != nil {
 		return err, nil
 	}
-	//check if this email has been registered
 	email := oauthUser.Email
-	// only email is not empty
 	if email != "" {
 		email = strings.ToLower(email)
-		// update email to oauthUser, in case it contain upper case
 		oauthUser.Email = email
-		// call this, if find user by email, it will update the email to local database
-		user, ldapErr := AllService.LdapService.GetUserInfoByEmailLocal(email)
-		// If we enable ldap, and the error is not ErrLdapUserNotFound, return the error because we could not sure if the user is not found in ldap
-		if !(errors.Is(ldapErr, ErrLdapNotEnabled) || errors.Is(ldapErr, ErrLdapUserNotFound) || ldapErr == nil) {
-			return ldapErr, user
-		}
-		if user.Id == 0 {
-			// this means the user is not found in ldap, maybe ldao is not enabled
-			user = us.InfoByEmail(email)
-		}
-		if user.Id != 0 {
-			ut.FromOauthUser(user.Id, oauthUser, oauthType, op)
-			if err := DB.Create(ut).Error; err != nil {
-				return err, nil
-			}
-			return nil, user
-		}
 	}
-
-	if organizationsFeatureEnabled() {
+	for attempt := 0; attempt < 5; attempt++ {
+		if existing := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId); existing.Id != 0 {
+			return nil, us.InfoById(existing.UserId)
+		}
+		if email != "" {
+			user, ldapErr := AllService.LdapService.GetUserInfoByEmailLocal(email)
+			if !(errors.Is(ldapErr, ErrLdapNotEnabled) || errors.Is(ldapErr, ErrLdapUserNotFound) || ldapErr == nil) {
+				if isDuplicateKeyError(ldapErr) || errors.Is(ldapErr, ErrOrgUserUsernameExists) {
+					continue
+				}
+				return ldapErr, user
+			}
+			if user.Id == 0 {
+				user = us.InfoByEmail(email)
+			}
+			if user.Id != 0 {
+				linkErr := DB.Transaction(func(tx *gorm.DB) error {
+					third := &model.UserThird{}
+					third.FromOauthUser(user.Id, oauthUser, oauthType, op)
+					if err := tx.Create(third).Error; err != nil {
+						return err
+					}
+					if oauthUser.VerifiedEmail {
+						return writeIdentityKeysTx(tx, user, nil, user.Email, true)
+					}
+					return nil
+				})
+				if linkErr != nil {
+					if isDuplicateKeyError(linkErr) {
+						continue
+					}
+					return linkErr, nil
+				}
+				return nil, user
+			}
+		}
 		username := us.formatUsername(oauthUser.Username)
 		usernameUnique := us.GenerateUsernameByOauth(username)
-		created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
+		user := &model.User{
 			Username: usernameUnique,
-			Email:    oauthUser.Email,
-			Nickname: oauthUser.Name,
-			Avatar:   oauthUser.Picture,
-			Status:   model.COMMON_STATUS_ENABLE,
-			AfterCreate: func(tx *gorm.DB, user *model.User) error {
-				third := &model.UserThird{}
-				third.FromOauthUser(user.Id, oauthUser, oauthType, op)
-				return tx.Create(third).Error
-			},
+			GroupId:  AllService.GroupService.DefaultGroupId(),
+		}
+		oauthUser.ToUser(user, false)
+		duplicate := false
+		err = withGlobalQuotaMutation(DB, func(tx *gorm.DB, ent Entitlements) error {
+			if err := checkQuotaUnitsTx(ent, tx, map[string]uint64{model.LicenseQuotaUsers: 1}); err != nil {
+				return err
+			}
+			if err := applyIdentityForCreate(tx, user, oauthUser.VerifiedEmail); err != nil {
+				duplicate = isDuplicateKeyError(err) || errors.Is(err, ErrOrgUserUsernameExists)
+				return errors.New("OauthRegisterFailed")
+			}
+			third := &model.UserThird{}
+			third.FromOauthUser(0, oauthUser, oauthType, op)
+			if err := tx.Create(user).Error; err != nil || user.Id == 0 {
+				duplicate = isDuplicateKeyError(err)
+				return errors.New("OauthRegisterFailed")
+			}
+			third.UserId = user.Id
+			if err := tx.Create(third).Error; err != nil {
+				duplicate = isDuplicateKeyError(err)
+				return err
+			}
+			return nil
 		})
 		if err != nil {
+			if duplicate {
+				if existing := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId); existing.Id != 0 {
+					return nil, us.InfoById(existing.UserId)
+				}
+				continue
+			}
 			return err, nil
 		}
-		return nil, created
+		return nil, user
 	}
-
-	// A new SSO account is subject to the users quota; an existing account
-	// above still signs in normally. The quota check and the inserts share one
-	// guarded transaction so two concurrent first logins cannot both pass it.
-	username := us.formatUsername(oauthUser.Username)
-	usernameUnique := us.GenerateUsernameByOauth(username)
-	user := &model.User{
-		Username: usernameUnique,
-		GroupId:  AllService.GroupService.DefaultGroupId(),
-	}
-	oauthUser.ToUser(user, false)
-	err = withGlobalQuotaMutation(DB, func(tx *gorm.DB, ent Entitlements) error {
-		if err := checkQuotaUnitsTx(ent, tx, map[string]uint64{model.LicenseQuotaUsers: 1}); err != nil {
-			return err
-		}
-		ut = &model.UserThird{}
-		ut.FromOauthUser(0, oauthUser, oauthType, op)
-		if err := tx.Create(user).Error; err != nil || user.Id == 0 {
-			return errors.New("OauthRegisterFailed")
-		}
-		ut.UserId = user.Id
-		return tx.Create(ut).Error
-	})
-	if err != nil {
-		return err, nil
-	}
-	return nil, user
+	return errors.New("OauthRegisterFailed"), nil
 }
 
-// GenerateUsernameByOauth
+// GenerateUsernameByOauth returns an available username. Flag-on checks the
+// canonical username key (bounded retries), while flag-off keeps legacy raw
+// and LDAP availability checks.
 func (us *UserService) GenerateUsernameByOauth(name string) string {
+	if organizationsFeatureEnabled() {
+		candidate := name
+		for attempt := 0; attempt < 32; attempt++ {
+			key := CanonicalIdentityKey(candidate)
+			if key == nil {
+				return candidate
+			}
+			var count int64
+			if err := DB.Model(&model.User{}).Where("username_key = ?", *key).Count(&count).Error; err != nil || count == 0 {
+				return candidate
+			}
+			candidate += strconv.Itoa(rand.Intn(10))
+		}
+		return candidate
+	}
 	for us.IsUsernameExists(name) {
 		name += strconv.Itoa(rand.Intn(10)) // Append a random digit (0-9)
 	}

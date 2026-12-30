@@ -339,7 +339,7 @@ func TestP2QuotaRacesAcrossEngines(t *testing.T) {
 					go func() {
 						defer wg.Done()
 						<-start
-						results <- AllService.UserService.Create(&model.User{Username: name})
+						results <- AllService.UserService.Create(&model.User{Username: name, Role: model.RoleOperator})
 					}()
 				}
 				close(start)
@@ -478,7 +478,7 @@ func TestP2SingleConnectionNoDeadlock(t *testing.T) {
 		}
 	}
 	runWithTimeout("legacy user create", func() error {
-		return AllService.UserService.Create(&model.User{Username: "p2-single-user"})
+		return AllService.UserService.Create(&model.User{Username: "p2-single-user", Role: model.RoleOperator})
 	})
 	runWithTimeout("address book batch", func() error {
 		_, _, err := AllService.AddressBookService.CreateBatch([]*model.AddressBook{

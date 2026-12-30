@@ -14,14 +14,15 @@ import (
 // non-admin provisioning path (register, OAuth or LDAP) while organization
 // administration is enabled.
 type DefaultOrgUserProvisionInput struct {
-	Username    string
-	Email       string
-	Nickname    string
-	Avatar      string
-	Remark      string
-	Password    string
-	Status      model.StatusCode
-	AfterCreate func(tx *gorm.DB, user *model.User) error
+	Username          string
+	Email             string
+	Nickname          string
+	Avatar            string
+	Remark            string
+	Password          string
+	Status            model.StatusCode
+	EmailLinkEligible bool
+	AfterCreate       func(tx *gorm.DB, user *model.User) error
 }
 
 // ProvisionDefaultOrgUser creates a self-service org_member in the
@@ -51,8 +52,8 @@ func ProvisionDefaultOrgUser(db *gorm.DB, input DefaultOrgUserProvisionInput) (*
 			return nil, err
 		}
 	}
-	var defaultOrg model.Organization
-	if err := db.Order("id asc").First(&defaultOrg).Error; err != nil {
+	defaultOrg, err := defaultOrganization(db)
+	if err != nil {
 		return nil, fmt.Errorf("load default organization: %w", err)
 	}
 	var created *model.User
@@ -105,6 +106,9 @@ func ProvisionDefaultOrgUser(db *gorm.DB, input DefaultOrgUserProvisionInput) (*
 				OrganizationId: org.Id,
 				OrgRole:        model.OrgRoleMember,
 				Status:         status,
+			}
+			if err := applyIdentityForCreate(tx, user, input.EmailLinkEligible); err != nil {
+				return err
 			}
 			if err := tx.Create(user).Error; err != nil {
 				return mapOrgUserDuplicateError(err)

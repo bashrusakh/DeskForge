@@ -278,6 +278,10 @@ func resolveOrgUserGroup(tx *gorm.DB, orgID, groupID uint, allowDefault bool) (u
 }
 
 func checkOrgUsernameAvailable(tx *gorm.DB, username string, excludeID uint) error {
+	if organizationsFeatureEnabled() {
+		_, err := identityUsernameKeyForWrite(tx, username, excludeID)
+		return err
+	}
 	query := tx.Model(&model.User{}).Where("username = ?", username)
 	if excludeID != 0 {
 		query = query.Where("id <> ?", excludeID)
@@ -442,6 +446,9 @@ func CreateOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserC
 			OrgRole:        orgRole,
 			Status:         status,
 		}
+		if err := applyIdentityForCreate(tx, user, true); err != nil {
+			return err
+		}
 		if err := tx.Create(user).Error; err != nil {
 			return mapOrgUserDuplicateError(err)
 		}
@@ -531,16 +538,42 @@ func UpdateOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserU
 		}
 		updates := map[string]any{}
 		var ctx ServerAuditContext
+		nextUsername := target.Username
+		nextEmail := target.Email
 		if input.Username != nil {
 			if err := checkOrgUsernameAvailable(tx, username, target.Id); err != nil {
 				return err
 			}
 			updates["username"] = username
+			nextUsername = username
 			ctx.Count("username_changed", 1)
 		}
 		if input.Email != nil {
 			updates["email"] = *input.Email
+			nextEmail = *input.Email
 			ctx.Count("email_changed", 1)
+		}
+		if organizationsFeatureEnabled() {
+			if err := checkOrgEmailKeyAvailableTx(tx, org.Id, nextEmail, target.Id); err != nil {
+				return err
+			}
+		}
+		if input.Username != nil {
+			usernameKey, err := identityUsernameKeyForWrite(tx, nextUsername, target.Id)
+			if err != nil {
+				return err
+			}
+			if usernameKey == nil {
+				updates["username_key"] = nil
+			} else {
+				updates["username_key"] = *usernameKey
+			}
+		}
+		updates["email_link_eligible"] = true
+		if emailKey := CanonicalIdentityKey(nextEmail); emailKey == nil {
+			updates["email_key"] = nil
+		} else {
+			updates["email_key"] = *emailKey
 		}
 		if input.Nickname != nil {
 			updates["nickname"] = *input.Nickname

@@ -63,7 +63,7 @@ func (ct *User) Create(c *gin.Context) {
 		return
 	}
 	u := f.ToUser()
-	err := service.AllService.UserService.Create(u)
+	err := service.AllService.UserService.CreateAdmin(u)
 	if err != nil {
 		if response.FailEntitlement(c, err) {
 			return
@@ -365,7 +365,7 @@ func (ct *User) UpdateCurrent(c *gin.Context) {
 		return
 	}
 	email := strings.TrimSpace(f.Email)
-	if email != "" && email != u.Email {
+	if !service.OrganizationsFeatureEnabled() && email != "" && email != u.Email {
 		if ex := service.AllService.UserService.InfoByEmail(email); ex.Id != 0 && ex.Id != u.Id {
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+"email already in use")
 			return

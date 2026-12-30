@@ -168,7 +168,32 @@ func (ls *LdapService) Authenticate(username, password string) (*model.User, err
 	if err != nil {
 		return nil, errors.Join(ErrLdapToLocalUserFailed, err)
 	}
+	if organizationsFeatureEnabled() {
+		if err := validateLdapLoginUser(DB, user); err != nil {
+			return nil, err
+		}
+	}
 	return user, nil
+}
+
+func validateLdapLoginUser(db *gorm.DB, user *model.User) error {
+	if user == nil || user.Id == 0 {
+		return ErrLdapUserNotFound
+	}
+	if user.Status != model.COMMON_STATUS_ENABLE {
+		return ErrLdapUserDisabled
+	}
+	if user.Role != model.RoleSelfService || !validOrganizationRole(user.OrgRole) || user.Password != "" {
+		return ErrLdapLocalAccountConflict
+	}
+	defaultOrg, err := defaultOrganization(db)
+	if err != nil || user.OrganizationId != defaultOrg.Id {
+		return ErrLdapLocalAccountConflict
+	}
+	if _, err := loadEnabledOrganization(db, user.OrganizationId); err != nil {
+		return err
+	}
+	return nil
 }
 
 // isUserInGroup checks if the user is a member of the specified group. by_sw
@@ -216,8 +241,38 @@ func (ls *LdapService) isUserInGroup(cfg *config.Ldap, ldapUser *LdapUser, group
 func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.User, error) {
 	userService := &UserService{}
 	localUser := &model.User{}
-	if err := DB.Where("username = ?", lu.Username).First(localUser).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
+	flagOn := organizationsFeatureEnabled()
+	var defaultOrg *model.Organization
+	if flagOn {
+		key := CanonicalIdentityKey(lu.Username)
+		if key == nil {
+			return nil, ErrLdapLocalAccountConflict
+		}
+		var matches []model.User
+		if err := DB.Where("username_key = ?", *key).Limit(2).Find(&matches).Error; err != nil {
+			return nil, err
+		}
+		if len(matches) > 1 {
+			return nil, ErrLdapLocalAccountConflict
+		}
+		if len(matches) == 1 {
+			localUser = &matches[0]
+		}
+		org, err := defaultOrganization(DB)
+		if err != nil {
+			return nil, err
+		}
+		defaultOrg = org
+		if localUser.Id != 0 {
+			if localUser.Role != model.RoleSelfService || localUser.OrganizationId != defaultOrg.Id ||
+				!validOrganizationRole(localUser.OrgRole) {
+				return nil, ErrLdapLocalAccountConflict
+			}
+		}
+	} else {
+		if err := DB.Where("username = ?", lu.Username).First(localUser).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
 	}
 	// A directory identity must not silently take over a locally managed
 	// password account, including the recovery administrator. This also
@@ -229,12 +284,13 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 	// If the user doesn't exist in local DB, create a new one
 	if localUser.Id == 0 {
 		newUser := lu.ToUser(nil)
-		if organizationsFeatureEnabled() {
+		if flagOn {
 			created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
-				Username: newUser.Username,
-				Email:    newUser.Email,
-				Nickname: newUser.Nickname,
-				Status:   newUser.Status,
+				Username:          newUser.Username,
+				Email:             newUser.Email,
+				Nickname:          newUser.Nickname,
+				Status:            newUser.Status,
+				EmailLinkEligible: true,
 			})
 			if IsEntitlementError(err) {
 				return nil, err
@@ -259,6 +315,9 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 			if err := checkQuotaUnitsTx(ent, tx, map[string]uint64{model.LicenseQuotaUsers: 1}); err != nil {
 				return err
 			}
+			if err := applyIdentityForCreate(tx, newUser, true); err != nil {
+				return err
+			}
 			return tx.Create(newUser).Error
 		})
 		if IsEntitlementError(err) {
@@ -272,15 +331,24 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 
 	// If the user already exists and sync is enabled, update local info
 	if cfg.User.Sync {
-		if organizationsFeatureEnabled() {
+		if flagOn {
 			// Organization-mode sync refreshes profile fields only; local
 			// status, role and organization membership stay with the locked
-			// account/organization workflows (block, seat, audit).
+			// account/organization workflows (block, seat, audit). A key or
+			// email conflict keeps the previous profile and does not break
+			// sign-in.
 			nickname := lu.Name()
 			if err := userService.UpdateLdapProfile(localUser.Id, lu.Username, lu.Email, nickname); err == nil {
 				localUser.Username = lu.Username
-				localUser.Email = lu.Email
+				if lu.Email != "" {
+					localUser.Email = lu.Email
+				}
 				localUser.Nickname = nickname
+				localUser.UsernameKey = CanonicalIdentityKey(lu.Username)
+				localUser.EmailLinkEligible = true
+				localUser.EmailKey = CanonicalIdentityKey(localUser.Email)
+			} else if Logger != nil {
+				Logger.Warn("LDAP profile sync skipped due to identity conflict")
 			}
 		} else {
 			originalEmail := localUser.Email
@@ -296,7 +364,7 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 			} else if localUser.Role.IsAdmin() {
 				localUser.Role = model.RoleSelfService
 			}
-			if err := userService.Update(localUser); err != nil {
+			if err := userService.updateLdapSyncedAccount(localUser); err != nil {
 				// If the update fails, revert to original data
 				localUser.Email = originalEmail
 				localUser.Nickname = originalNickname
