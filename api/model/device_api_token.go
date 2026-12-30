@@ -109,13 +109,13 @@ func DeviceTokenHasScope(scopes []string, scope string) bool {
 // bookkeeping, not an authorization input.
 type DeviceApiToken struct {
 	IdModel
-	OrganizationId  uint   `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_device_api_tokens_org"`
+	OrganizationId  uint   `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_device_api_tokens_org;index:idx_device_api_tokens_org_revoked,priority:1"`
 	Name            string `json:"name" gorm:"size:128;default:'';not null"`
 	TokenHash       string `json:"-" gorm:"size:64;default:'';not null;uniqueIndex"`
 	Scopes          string `json:"scopes" gorm:"size:255;default:'';not null"`
 	CreatedByUserId uint   `json:"created_by_user_id" gorm:"default:0;not null;index"`
 	ExpiresAt       int64  `json:"expires_at" gorm:"default:0;not null"`
-	RevokedAt       int64  `json:"revoked_at" gorm:"default:0;not null"`
+	RevokedAt       int64  `json:"revoked_at" gorm:"default:0;not null;index:idx_device_api_tokens_org_revoked,priority:2"`
 	LastUsedAt      int64  `json:"last_used_at" gorm:"default:0;not null"`
 	TimeModel
 }

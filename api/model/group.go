@@ -7,9 +7,9 @@ const (
 
 type Group struct {
 	IdModel
-	OrganizationId uint   `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_groups_org"`
+	OrganizationId uint   `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_groups_org;index:idx_groups_org_type,priority:1"`
 	Name           string `json:"name" gorm:"default:'';not null;"`
-	Type           int    `json:"type" gorm:"default:1;not null;"`
+	Type           int    `json:"type" gorm:"default:1;not null;index:idx_groups_org_type,priority:2"`
 	TimeModel
 }
 
@@ -20,8 +20,8 @@ type GroupList struct {
 
 type DeviceGroup struct {
 	IdModel
-	OrganizationId uint   `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_device_groups_org"`
-	Name           string `json:"name" gorm:"default:'';not null;"`
+	OrganizationId uint   `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_device_groups_org;index:idx_device_groups_org_name,priority:1"`
+	Name           string `json:"name" gorm:"default:'';not null;index:idx_device_groups_org_name,priority:2"`
 	TimeModel
 }
 

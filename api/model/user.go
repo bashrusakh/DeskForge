@@ -31,16 +31,26 @@ func (r Role) IsAdmin() bool {
 type User struct {
 	IdModel
 	Username string `json:"username" gorm:"default:'';not null;uniqueIndex"`
-	Email    string `json:"email" gorm:"default:'';not null;index"`
+	// UsernameKey is the canonical identity key (v1:<sha256>) of Username,
+	// NULL for empty or canonical-colliding usernames. It is internal only.
+	UsernameKey *string `json:"-" gorm:"column:username_key;size:72;default:null;uniqueIndex:idx_users_username_key"`
+	Email       string  `json:"email" gorm:"default:'';not null;index"`
+	// EmailKey is the canonical identity key of Email when the address is
+	// eligible for verified-email linking, otherwise NULL. Multiple rows in
+	// one organization may share a key (ambiguous fail-closed).
+	EmailKey *string `json:"-" gorm:"column:email_key;size:72;default:null;index:idx_users_org_email_key,priority:2"`
+	// EmailLinkEligible marks an email that verified providers may link to
+	// this account. Old binaries and unconfirmed local edits leave it false.
+	EmailLinkEligible bool `json:"-" gorm:"column:email_link_eligible;default:false;not null"`
 	// Email	string     	`json:"email" `
 	Password       string     `json:"-" gorm:"default:'';not null;"`
 	Nickname       string     `json:"nickname" gorm:"default:'';not null;"`
 	Avatar         string     `json:"avatar" gorm:"default:'';not null;"`
 	GroupId        uint       `json:"group_id" gorm:"default:0;not null;index"`
 	Role           Role       `json:"role" gorm:"type:varchar(32);default:'self-service';not null;index"`
-	OrganizationId uint       `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_users_org;index:idx_users_org_role,priority:1;index:idx_users_org_status,priority:1"`
-	OrgRole        string     `json:"org_role" gorm:"column:org_role;type:varchar(32);default:'';not null;index:idx_users_org_role,priority:2"`
-	Status         StatusCode `json:"status" gorm:"default:1;not null;index:idx_users_org_status,priority:2"`
+	OrganizationId uint       `json:"organization_id" gorm:"column:organization_id;default:0;not null;index:idx_users_org;index:idx_users_org_role,priority:1;index:idx_users_org_status,priority:1;index:idx_users_org_email_key,priority:1;index:idx_users_org_role_status,priority:1"`
+	OrgRole        string     `json:"org_role" gorm:"column:org_role;type:varchar(32);default:'';not null;index:idx_users_org_role,priority:2;index:idx_users_org_role_status,priority:2"`
+	Status         StatusCode `json:"status" gorm:"default:1;not null;index:idx_users_org_status,priority:2;index:idx_users_org_role_status,priority:3"`
 	Remark         string     `json:"remark" gorm:"default:'';not null;"`
 	// Account-wide second factor. Secrets and recovery hashes never enter JSON.
 	MFASecret       string `json:"-" gorm:"type:text"`

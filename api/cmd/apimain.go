@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"rustdesk-server/api/cmd/backupcmd"
 	"rustdesk-server/api/cmd/configdoctor"
 	"rustdesk-server/api/cmd/dbinit"
@@ -30,26 +31,64 @@ import (
 	"rustdesk-server/api/utils"
 )
 
+// DatabaseVersion 314 adds the organization data-plane schema and canonical
+// identity keys. DDL runs outside the transaction through AutoMigrate because
+// MySQL implicitly commits DDL: peers gains organization_id plus
+// idx_peers_org_match and idx_peers_org_id; users gains nullable username_key
+// and email_key (varchar 72, hidden from JSON), email_link_eligible (not null
+// default false), unique idx_users_username_key, idx_users_org_email_key and
+// idx_users_org_role_status (the existing unique users.username index stays);
+// groups, device_groups and device_api_tokens gain their composite org
+// indexes; mutation_guards is created and the "global" row is seeded
+// idempotently. A second marker-gated (organization_data_backfill_v314)
+// backfill runs in the same transaction as the markers and version: it
+// attributes only organization_id = 0 rows (peers by ordered verified-owner /
+// group rules with owner/group conflict before group fallback, legacy groups
+// and device_groups to the default organization, self-service users whose
+// group is 0 or default and assigns the default group when group is 0,
+// login_logs to the user's organization, client audit rows by unique peer
+// registration GUID, device tokens to the default organization, deployments to
+// the default organization except a deployment id matching a peer in another
+// organization) and marks historical non-empty emails email_link_eligible.
+// server_audits and personal tables stay unchanged. EnsureIdentityKeys runs on
+// every startup outside the versions gate in a two-phase transaction:
+// canonical username collisions leave all rows of the collision group NULL,
+// stale keys are recomputed, and email keys apply only to eligible non-empty
+// emails; flag-off failures are logged and ignored, flag-on failures stop
+// startup. Flag-on startup repeats the default-organization attribution for
+// rows created after 314 (never peers), logs conflicting deployments and
+// fails closed on unresolved self-service org=0 accounts, missing username
+// keys or a missing mutation guard row; email duplicates do not fail startup.
+// Fresh installs get the default organization, its groups, the global admin
+// (organization_id = 0, org_role = empty, username_key computed) and the guard
+// row. Downgrade is additive: an older binary ignores the new columns/tables
+// and writes NULL keys, email_link_eligible = false and peers
+// organization_id = 0; re-upgrade repairs username keys but does not restore
+// peer organizations from owner/group and keeps historical eligibility. A
+// flag-on downgrade is unsafe; use flag-off or restore a backup.
+//
 // DatabaseVersion 313 adds the organizations root table and additive
 // organization_id columns with short indexes on groups, device_groups, users
 // (+ org_role), login_logs, audit_conns, audit_files, server_audits,
-// device_api_tokens and device_deployments. In v1 a peer's organization is
-// derived from its verified owner or device group, so the peer table has no org
-// DDL. Schema DDL runs outside the transaction because MySQL implicitly commits
-// DDL. A marker-gated
+// device_api_tokens and device_deployments; schema 314 later adds
+// peers.organization_id and supersedes the v1 derived peer attribution. Schema
+// DDL runs outside the transaction because MySQL implicitly commits DDL. A
+// marker-gated
 // (organization_backfill_v313) backfill runs in ONE transaction together with
 // the marker row and the version: it inserts the default organization without
 // an explicit id (LastInsertId), attributes legacy rows to it, and sets
 // users.org_role = 'org_member' for backfilled self-service accounts; global
-// staff (admin/operator/auditor) stay `organization_id = 0, org_role = ''` and
+// staff (admin/operator/auditor) stay organization_id = 0 with empty org_role and
 // are excluded from org lists. A failure inside the gate rolls back all data
 // and the marker. Fresh installs get the default organization, its
 // default/share groups and the global admin with `organization_id = 0` and
-// `org_role = ''`. Downgrade is additive: an older binary ignores the new
-// columns and tables; rows created after a downgrade stay organization_id = 0
-// and are NOT auto-attributed on re-upgrade because the marker exists - they
-// remain org 0 until explicitly assigned by a global admin (or a backup is
-// restored).
+// an empty org_role. The 313 marker means the 313 backfill itself never
+// retroactively re-attributes rows created after it; the separate marker-gated
+// 314 backfill and the idempotent flag-on startup attribution are explicit
+// documented exceptions. Downgrade is additive: an older binary ignores the
+// new columns and tables; rows created after a downgrade stay
+// organization_id = 0 and are NOT auto-attributed by the 313 backfill on
+// re-upgrade because the marker exists (schema 314 has its own rules above).
 //
 // DatabaseVersion 312 enforces database uniqueness constraints and
 // conflict-safe server-command state writes. AddressBookCollectionRule is
@@ -246,7 +285,9 @@ import (
 // 269 `github_run_id` for restart-safe GitHub Actions polling.
 // AutoMigrate is idempotent so all tables/columns are still created.
 const (
-	DatabaseVersion                         = 313
+	DatabaseVersion                         = 314
+	organizationDataBackfillVersion         = 314
+	organizationDataBackfillMarker          = "organization_data_backfill_v314"
 	organizationMigrationVersion            = 313
 	organizationBackfillMarker              = "organization_backfill_v313"
 	uniquenessConstraintsMigrationVersion   = 312
@@ -705,6 +746,37 @@ func DatabaseAutoUpdate() error {
 			db.Exec("update oauths set issuer = 'https://accounts.google.com' where op = 'google' and issuer is null")
 		}
 	}
+	// Canonical identity keys are repaired on every startup outside the
+	// versions gate: flag-off failures are logged and legacy writes continue,
+	// flag-on failures stop startup.
+	if err := ensureIdentityKeysForStartup(db); err != nil {
+		return err
+	}
+	if service.OrganizationsFeatureEnabled() {
+		report, err := service.PrepareOrganizationStartup(db)
+		if report != nil && report.ConflictingDeviceDeployments > 0 && global.Logger != nil {
+			global.Logger.Warn("organization startup: conflicting legacy device deployments remain unassigned and denied",
+				"count", report.ConflictingDeviceDeployments)
+		}
+		if err != nil {
+			return fmt.Errorf("organization startup: %w", err)
+		}
+	}
+	return nil
+}
+
+// ensureIdentityKeysForStartup applies the flag policy around the identity-key
+// repair: flag-off is best effort (logged, startup continues), flag-on stops
+// startup on failure.
+func ensureIdentityKeysForStartup(db *gorm.DB) error {
+	if err := service.EnsureIdentityKeys(db); err != nil {
+		if service.OrganizationsFeatureEnabled() {
+			return fmt.Errorf("ensure identity keys: %w", err)
+		}
+		if global.Logger != nil {
+			global.Logger.Error("identity key repair failed; continuing with legacy behavior", "error", err)
+		}
+	}
 	return nil
 }
 
@@ -740,6 +812,9 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 	if err := migrate(db); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}
+	if err := ensureMutationGuardSeed(db, version); err != nil {
+		return err
+	}
 	if err := ensureOrganizationIndexes(db, version); err != nil {
 		return err
 	}
@@ -760,6 +835,9 @@ func migrateSchemaAndRecordVersion(db *gorm.DB, version uint, migrate func(*gorm
 	hasBuildTable := version >= buildCapabilityMigrationVersion && db.Migrator().HasTable(&model.CustomBuild{})
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := migrateOrganizationBackfill(tx, version); err != nil {
+			return err
+		}
+		if err := migrateOrganizationDataBackfill(tx, version); err != nil {
 			return err
 		}
 		if hasBuildTable {
@@ -806,11 +884,31 @@ func migrateUserRoles(db *gorm.DB, version uint) error {
 	return nil
 }
 
+// ensureMutationGuardSeed creates the global mutation-guard row idempotently
+// during the schema-314 DDL phase. The seed runs outside the data transaction
+// so a failed backfill retry sees the same guard row without duplicate errors.
+func ensureMutationGuardSeed(db *gorm.DB, version uint) error {
+	if version < organizationDataBackfillVersion ||
+		!db.Migrator().HasTable(&model.MutationGuard{}) {
+		return nil
+	}
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&model.MutationGuard{Name: model.MutationGuardGlobal}).Error; err != nil {
+		return fmt.Errorf("seed mutation guard %q: %w", model.MutationGuardGlobal, err)
+	}
+	return nil
+}
+
 // organizationBackfillFault is a test seam called inside the marker-gated
-// backfill transaction after all data updates (groups, users, login_logs,
+// 313 backfill transaction after all data updates (groups, users, login_logs,
 // audit_conns, audit_files) and before the marker row is written. Production
 // runs leave it nil.
 var organizationBackfillFault func(*gorm.DB) error
+
+// organizationDataBackfillFault is the schema-314 test seam called inside the
+// marker-gated transaction after all 314 data updates and before the marker
+// row is written. Production runs leave it nil.
+var organizationDataBackfillFault func(*gorm.DB) error
 
 // organizationIndexes are the composite organization indexes whose created_at
 // column lives on embedded TimeModel and cannot be declared in a model tag.
@@ -846,7 +944,9 @@ func ensureOrganizationIndexes(db *gorm.DB, version uint) error {
 // data_migrations. It must run inside a transaction together with the marker
 // and version writes so any failure rolls back both the data and the marker.
 // All UPDATE statements below are inside this marker gate: on a downgrade or a
-// retry, rows left at organization_id = 0 are never silently attributed.
+// retry this 313 backfill never re-attributes rows left at organization_id =
+// 0. Schema 314's marker-gated backfill and the idempotent flag-on startup
+// attribution are separate, explicitly documented exceptions.
 func migrateOrganizationBackfill(tx *gorm.DB, version uint) error {
 	if version < organizationMigrationVersion {
 		return nil
@@ -905,11 +1005,12 @@ func migrateOrganizationBackfill(tx *gorm.DB, version uint) error {
 			return fmt.Errorf("backfill users organization: %w", err)
 		}
 	}
-	// peers has no organization_id column in v1: its organization is derived
-	// from the verified owner or device group for audit attribution
-	// below. Address books, collections, rules, tags, share records, user tokens
-	// and user thirds have no org column either: their organization is derived
-	// from their user, already attributed above.
+	// Schema 313 derives peer organization from the verified owner or device
+	// group for audit attribution below; schema 314 adds peers.organization_id
+	// and performs its own marker-gated attribution. Address books,
+	// collections, rules, tags, share records, user tokens and user thirds
+	// have no org column either: their organization is derived from their
+	// user, already attributed above.
 	if err := update(&model.LoginLog{}, "login_logs",
 		"organization_id = 0 AND user_id IN (SELECT id FROM users WHERE organization_id = ?)",
 		defaultOrgID,
@@ -963,6 +1064,41 @@ END) = ?`
 	}
 	if err := tx.Create(&model.DataMigration{Name: organizationBackfillMarker}).Error; err != nil {
 		return fmt.Errorf("record organization backfill marker: %w", err)
+	}
+	return nil
+}
+
+// migrateOrganizationDataBackfill runs the schema-314 one-time data
+// attribution inside the same transaction as the markers and version row,
+// gated by organization_data_backfill_v314. A failure rolls back all data,
+// both markers and the version; retries are idempotent and skip once the
+// marker exists.
+func migrateOrganizationDataBackfill(tx *gorm.DB, version uint) error {
+	if version < organizationDataBackfillVersion {
+		return nil
+	}
+	if !tx.Migrator().HasTable(&model.Organization{}) ||
+		!tx.Migrator().HasTable(&model.DataMigration{}) {
+		return nil
+	}
+	var marker model.DataMigration
+	err := tx.Where("name = ?", organizationDataBackfillMarker).First(&marker).Error
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("check organization data backfill marker: %w", err)
+	}
+	if err := service.BackfillOrganizationDataV314(tx); err != nil {
+		return err
+	}
+	if organizationDataBackfillFault != nil {
+		if err := organizationDataBackfillFault(tx); err != nil {
+			return err
+		}
+	}
+	if err := tx.Create(&model.DataMigration{Name: organizationDataBackfillMarker}).Error; err != nil {
+		return fmt.Errorf("record organization data backfill marker: %w", err)
 	}
 	return nil
 }
@@ -1507,6 +1643,7 @@ func autoMigrateModels(db *gorm.DB) error {
 		&model.Organization{},
 		&model.Version{},
 		&model.DataMigration{},
+		&model.MutationGuard{},
 		&model.User{},
 		&model.UserToken{},
 		&model.DeviceApiToken{},
@@ -1597,5 +1734,8 @@ func Migrate(version uint) error {
 			return fmt.Errorf("create bootstrap admin: %w", err)
 		}
 	}
-	return nil
+	// Fresh installs compute the bootstrap admin's username_key here; upgrades
+	// also repair keys before returning (the startup gate repeats this call
+	// outside the versions gate on every start).
+	return ensureIdentityKeysForStartup(global.DB)
 }

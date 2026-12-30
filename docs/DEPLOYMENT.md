@@ -247,18 +247,43 @@ in [WebRTC acceptance](WEBRTC-ACCEPTANCE.md).
 
 Organization administration is **disabled by default**
 (`app.organizations-enabled`; environment fallback
-`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=false`). The schema stays at version
-313; enabling the flag adds no migration. With the flag off, the organization
-routes are not registered, existing routes and single-tenant behavior are
-unchanged, and authenticated requests, including device-token routes observed
-by route class, record only throttled, bounded shadow counters (route class,
-scope kind, rows that would be filtered, routes without scope and unexpected
-divergences) using fixed route templates. Non-user device-token credentials are
-classified with scope kind `none`; `rows_would_filter` remains `0` because
-legacy data-plane reads are not scope-converted until stage 4. Shadow logs never
-include usernames, organization names, email, tokens, IPs, request bodies,
-query strings or raw URLs; the default single-tenant baseline has zero
-unexpected divergences.
+`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=false`). Schema 314 is applied on every
+startup (including flag-off installs) and adds organization data-plane columns,
+indexes, canonical identity keys and migration backfill; enabling the flag adds
+no separate migration. With the flag off, the organization routes are not
+registered, existing routes and single-tenant behavior are unchanged, legacy
+writes keep `organization_id = 0` and their JSON shapes are unchanged, and
+authenticated requests, including device-token routes observed by route class,
+record only throttled, bounded shadow counters (route class, scope kind, rows
+that would be filtered, routes without scope and unexpected divergences) using
+fixed route templates. Non-user device-token credentials are classified with
+scope kind `none`; `rows_would_filter` remains `0` because legacy data-plane
+reads are not scope-converted until stage 4. Shadow logs never include
+usernames, organization names, email, tokens, IPs, request bodies, query
+strings or raw URLs; the default single-tenant baseline has zero unexpected
+divergences.
+
+**Schema 314 rollout and downgrade.** On upgrade and on every startup the API
+repairs canonical username/email keys (`EnsureIdentityKeys`; flag-off logs
+failures and continues, flag-on fails closed). With the flag on, startup also
+repeats the idempotent default-organization attribution for org-0 groups,
+device groups, self-service users, device tokens and deployments created
+after the 314 backfill (peer rows are never attributed at startup), logs
+conflicting deployments left at `organization_id = 0`, and fails closed when
+self-service accounts remain at organization 0, a non-empty username has no
+canonical key, or the `mutation_guards` `global` row is missing. Legacy org-0
+device tokens and deployments are attributed to the default organization, with
+one exception: a legacy deployment whose `id` matches a peer belonging to a
+different organization stays at `organization_id = 0` and is denied under the
+flag until revoked or recreated. The migration backfill marks historical
+non-empty emails `email_link_eligible`; empty emails stay ineligible/key NULL.
+Downgrading while the flag is on is **unsafe**: run only with the flag off or
+restore the pre-upgrade backup before starting the older image. An older binary
+writes NULL identity keys, `email_link_eligible = false` and peer
+`organization_id = 0`; after re-upgrade `EnsureIdentityKeys` repairs username
+keys, historical eligibility is unchanged and old-binary rows remain
+ineligible, and a peer left at `organization_id = 0` is **not** re-derived
+from its owner or device group (it stays 0 until claimed or assigned).
 
 When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
 

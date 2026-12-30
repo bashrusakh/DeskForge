@@ -87,6 +87,45 @@ func setOrganizationMigrationGlobals(t *testing.T, db *gorm.DB, engine string) {
 	})
 }
 
+// dropOrganizationSchema314 removes the additive schema-314 DDL from a freshly
+// migrated database so upgrade tests start from the real schema-313 shape.
+func dropOrganizationSchema314(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	for _, tc := range []struct {
+		model any
+		index string
+	}{
+		{&model.Peer{}, "idx_peers_org_match"},
+		{&model.Peer{}, "idx_peers_org_id"},
+		{&model.User{}, "idx_users_username_key"},
+		{&model.User{}, "idx_users_org_email_key"},
+		{&model.User{}, "idx_users_org_role_status"},
+		{&model.Group{}, "idx_groups_org_type"},
+		{&model.DeviceGroup{}, "idx_device_groups_org_name"},
+		{&model.DeviceApiToken{}, "idx_device_api_tokens_org_revoked"},
+	} {
+		if db.Migrator().HasIndex(tc.model, tc.index) {
+			mustNoError(t, db.Migrator().DropIndex(tc.model, tc.index))
+		}
+	}
+	for _, tc := range []struct {
+		model  any
+		column string
+	}{
+		{&model.Peer{}, "organization_id"},
+		{&model.User{}, "username_key"},
+		{&model.User{}, "email_key"},
+		{&model.User{}, "email_link_eligible"},
+	} {
+		if db.Migrator().HasColumn(tc.model, tc.column) {
+			mustNoError(t, db.Migrator().DropColumn(tc.model, tc.column))
+		}
+	}
+	if db.Migrator().HasTable(&model.MutationGuard{}) {
+		mustNoError(t, db.Migrator().DropTable(&model.MutationGuard{}))
+	}
+}
+
 // dropOrganizationSchema313 removes the additive schema-313 DDL from a freshly
 // migrated database so upgrade tests start from the real schema-312 shape.
 func dropOrganizationSchema313(t *testing.T, db *gorm.DB) {
@@ -213,7 +252,8 @@ func seedOrganization312(t *testing.T, db *gorm.DB) organization312Fixture {
 	}
 	mustNoError(t, db.Create(&model.DeviceApiToken{Name: "token", TokenHash: "a1"}).Error)
 	mustNoError(t, db.Create(&model.DeviceDeployment{Id: "peer-1"}).Error)
-	// Remove the additive 313 DDL so the migration must recreate it.
+	// Remove the additive 313 and 314 DDL so the migration must recreate both.
+	dropOrganizationSchema314(t, db)
 	dropOrganizationSchema313(t, db)
 	mustNoError(t, db.Create(&model.Version{Version: 312}).Error)
 
@@ -255,11 +295,34 @@ func assertOrganizationIndexes(t *testing.T, db *gorm.DB) {
 		{&model.ServerAudit{}, "idx_server_audits_org"},
 		{&model.ServerAudit{}, "idx_server_audits_org_created"},
 		{&model.DeviceApiToken{}, "idx_device_api_tokens_org"},
+		{&model.DeviceApiToken{}, "idx_device_api_tokens_org_revoked"},
 		{&model.DeviceDeployment{}, "idx_device_deployments_org"},
+		{&model.Peer{}, "idx_peers_org_match"},
+		{&model.Peer{}, "idx_peers_org_id"},
+		{&model.User{}, "idx_users_username_key"},
+		{&model.User{}, "idx_users_org_email_key"},
+		{&model.User{}, "idx_users_org_role_status"},
+		{&model.Group{}, "idx_groups_org_type"},
+		{&model.DeviceGroup{}, "idx_device_groups_org_name"},
 	} {
 		if !db.Migrator().HasIndex(tc.model, tc.index) {
 			t.Fatalf("missing organization index %s", tc.index)
 		}
+	}
+	if db.Dialector.Name() != "sqlite" {
+		return
+	}
+	for _, index := range []expectedHotPathIndex{
+		{name: "idx_peers_org_match", columns: []string{"organization_id", "match_state", "row_id"}},
+		{name: "idx_peers_org_id", columns: []string{"organization_id", "id"}},
+		{name: "idx_users_username_key", columns: []string{"username_key"}},
+		{name: "idx_users_org_email_key", columns: []string{"organization_id", "email_key"}},
+		{name: "idx_users_org_role_status", columns: []string{"organization_id", "org_role", "status"}},
+		{name: "idx_groups_org_type", columns: []string{"organization_id", "type"}},
+		{name: "idx_device_groups_org_name", columns: []string{"organization_id", "name"}},
+		{name: "idx_device_api_tokens_org_revoked", columns: []string{"organization_id", "revoked_at"}},
+	} {
+		assertSQLiteIndexColumns(t, db, index)
 	}
 }
 
@@ -276,9 +339,24 @@ func assertOrganizationBackfill(t *testing.T, db *gorm.DB, orgID uint, fx organi
 		t.Fatalf("recorded version = %d, want %d", got, DatabaseVersion)
 	}
 	if got := organizationRowCount(t, db, &model.DataMigration{}, "name = ?", organizationBackfillMarker); got != 1 {
-		t.Fatalf("backfill marker count = %d, want 1", got)
+		t.Fatalf("313 backfill marker count = %d, want 1", got)
+	}
+	if got := organizationRowCount(t, db, &model.DataMigration{}, "name = ?", organizationDataBackfillMarker); got != 1 {
+		t.Fatalf("314 backfill marker count = %d, want 1", got)
+	}
+	if got := organizationRowCount(t, db, &model.MutationGuard{}, "name = ?", model.MutationGuardGlobal); got != 1 {
+		t.Fatalf("mutation guard count = %d, want 1", got)
 	}
 	assertOrganizationIndexes(t, db)
+	// Schema 314 attributes peers after the 313 owner/group derivation.
+	// conflict-peer points at missing group 9999, so the strict verified-owner
+	// rule leaves it unattributed.
+	if got := organizationRowCount(t, db, &model.Peer{}, "organization_id = ?", orgID); got != 2 {
+		t.Fatalf("org peers = %d, want 2", got)
+	}
+	if got := organizationRowCount(t, db, &model.Peer{}, "organization_id = 0"); got != 2 {
+		t.Fatalf("unattributed peers = %d, want 2", got)
+	}
 
 	// Global staff are excluded from org attribution completely.
 	for _, tc := range []struct {
@@ -334,11 +412,17 @@ func assertOrganizationBackfill(t *testing.T, db *gorm.DB, orgID uint, fx organi
 	if got := organizationRowCount(t, db, &model.ServerAudit{}, "organization_id = 0"); got != 2 {
 		t.Fatalf("server audits at 0 = %d, want 2", got)
 	}
-	if got := organizationRowCount(t, db, &model.DeviceApiToken{}, "organization_id = 0"); got != 1 {
-		t.Fatalf("unattributed device tokens = %d, want 1", got)
+	if got := organizationRowCount(t, db, &model.DeviceApiToken{}, "organization_id = ?", orgID); got != 1 {
+		t.Fatalf("legacy device tokens in default org = %d, want 1", got)
 	}
-	if got := organizationRowCount(t, db, &model.DeviceDeployment{}, "organization_id = 0"); got != 1 {
-		t.Fatalf("unattributed device deployments = %d, want 1", got)
+	if got := organizationRowCount(t, db, &model.DeviceApiToken{}, "organization_id = 0"); got != 0 {
+		t.Fatalf("unattributed device tokens = %d, want 0", got)
+	}
+	if got := organizationRowCount(t, db, &model.DeviceDeployment{}, "organization_id = ?", orgID); got != 1 {
+		t.Fatalf("legacy device deployments in default org = %d, want 1", got)
+	}
+	if got := organizationRowCount(t, db, &model.DeviceDeployment{}, "organization_id = 0"); got != 0 {
+		t.Fatalf("unattributed device deployments = %d, want 0", got)
 	}
 	// User-owned tables have no org column; their org is derived from users.
 	for _, table := range []string{"address_books", "address_book_collections", "address_book_collection_rules", "tags", "share_records", "user_tokens", "user_thirds"} {
@@ -374,7 +458,13 @@ func TestOrganizationMigrationFreshInstall(t *testing.T) {
 				t.Fatalf("recorded version = %d, want %d", got, DatabaseVersion)
 			}
 			if got := organizationRowCount(t, db, &model.DataMigration{}, "name = ?", organizationBackfillMarker); got != 1 {
-				t.Fatalf("marker count = %d, want 1", got)
+				t.Fatalf("313 marker count = %d, want 1", got)
+			}
+			if got := organizationRowCount(t, db, &model.DataMigration{}, "name = ?", organizationDataBackfillMarker); got != 1 {
+				t.Fatalf("314 marker count = %d, want 1", got)
+			}
+			if got := organizationRowCount(t, db, &model.MutationGuard{}, "name = ?", model.MutationGuardGlobal); got != 1 {
+				t.Fatalf("mutation guard count = %d, want 1", got)
 			}
 			assertOrganizationIndexes(t, db)
 
@@ -393,10 +483,20 @@ func TestOrganizationMigrationFreshInstall(t *testing.T) {
 			if admin.Role != model.RoleAdmin || admin.OrganizationId != 0 || admin.OrgRole != "" || admin.GroupId != defaultGroupID {
 				t.Fatalf("bootstrap admin = %+v", admin)
 			}
+			wantAdminKey := service.CanonicalIdentityKey("admin")
+			if admin.UsernameKey == nil || wantAdminKey == nil || *admin.UsernameKey != *wantAdminKey {
+				t.Fatalf("bootstrap admin username_key = %v, want %v", admin.UsernameKey, wantAdminKey)
+			}
+			if admin.EmailLinkEligible || admin.EmailKey != nil {
+				t.Fatalf("bootstrap admin email fields = eligible %v key %v, want false/nil", admin.EmailLinkEligible, admin.EmailKey)
+			}
 		})
 	}
 }
 
+// TestOrganizationMigrationUpgrade312To313 keeps its historical name while
+// verifying a schema-312 fixture upgrades through the 313 and 314 migrations to
+// the current DatabaseVersion.
 func TestOrganizationMigrationUpgrade312To313(t *testing.T) {
 	for _, tc := range organizationTestEngines() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -419,14 +519,20 @@ func TestOrganizationMigrationUpgrade312To313(t *testing.T) {
 				t.Fatalf("repeat migration changed org user count from %d to %d", before, got)
 			}
 			if got := organizationRowCount(t, db, &model.DataMigration{}, "name = ?", organizationBackfillMarker); got != 1 {
-				t.Fatalf("repeat migration marker count = %d, want 1", got)
+				t.Fatalf("repeat migration 313 marker count = %d, want 1", got)
+			}
+			if got := organizationRowCount(t, db, &model.DataMigration{}, "name = ?", organizationDataBackfillMarker); got != 1 {
+				t.Fatalf("repeat migration 314 marker count = %d, want 1", got)
 			}
 
 			// Marker gate: rows left at org 0 after the migration (e.g. created by
-			// a downgraded binary) must never be silently attributed on re-upgrade.
+			// a downgraded binary) must never be silently attributed by the 313 or
+			// 314 backfills on re-upgrade. The separate flag-on startup
+			// attribution is the explicit exception.
 			mustNoError(t, db.Create(&model.User{Username: "post-downgrade", Role: model.RoleSelfService, GroupId: 1}).Error)
 			mustNoError(t, db.Create(&model.LoginLog{UserId: fx.alice, Client: model.LoginLogClientWebAdmin}).Error)
 			mustNoError(t, migrateOrganizationBackfill(db, DatabaseVersion))
+			mustNoError(t, migrateOrganizationDataBackfill(db, DatabaseVersion))
 			var lateUser model.User
 			mustNoError(t, db.Where("username = ?", "post-downgrade").First(&lateUser).Error)
 			if lateUser.OrganizationId != 0 || lateUser.OrgRole != "" {
@@ -482,6 +588,9 @@ func TestOrganizationMigrationFailureRollsBackDataAndMarker(t *testing.T) {
 			}
 			if got := organizationRowCount(t, db, &model.DataMigration{}, "name = ?", organizationBackfillMarker); got != 0 {
 				t.Fatalf("marker survived rolled-back backfill: %d", got)
+			}
+			if got := organizationRowCount(t, db, &model.DataMigration{}, "name = ?", organizationDataBackfillMarker); got != 0 {
+				t.Fatalf("314 marker survived rolled-back backfill: %d", got)
 			}
 			if got := organizationRowCount(t, db, &model.Organization{}, ""); got != 0 {
 				t.Fatalf("default organization survived rolled-back backfill: %d", got)
@@ -575,7 +684,10 @@ func TestOrganizationMigrationBackupRestoreDrill(t *testing.T) {
 	mustNoError(t, Migrate(DatabaseVersion))
 
 	if got := organizationRowCount(t, restored313, &model.DataMigration{}, "name = ?", organizationBackfillMarker); got != 1 {
-		t.Fatalf("backfill marker count after restore = %d, want 1", got)
+		t.Fatalf("313 backfill marker count after restore = %d, want 1", got)
+	}
+	if got := organizationRowCount(t, restored313, &model.DataMigration{}, "name = ?", organizationDataBackfillMarker); got != 1 {
+		t.Fatalf("314 backfill marker count after restore = %d, want 1", got)
 	}
 	var checked model.User
 	mustNoError(t, restored313.Where("username = ?", late.Username).First(&checked).Error)
