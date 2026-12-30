@@ -21,6 +21,17 @@ import (
 type UserService struct {
 }
 
+var (
+	// ErrUsernameExists preserves the legacy public-registration validation
+	// error so the controller can keep its bounded response.
+	ErrUsernameExists = errors.New("UsernameExists")
+	// ErrInvalidRole preserves the legacy invalid-role validation error.
+	ErrInvalidRole = errors.New("InvalidRole")
+	// ErrGlobalStaffOrganizationRequired rejects flag-on demotion of an
+	// organization-0 global staff account to self-service.
+	ErrGlobalStaffOrganizationRequired = errors.New("global staff account must belong to an organization before becoming self-service")
+)
+
 // InfoById id
 func (us *UserService) InfoById(id uint) *model.User {
 	u := &model.User{}
@@ -304,7 +315,7 @@ func (us *UserService) createUser(u *model.User, emailEligible bool) error {
 	if u.Role == "" {
 		u.Role = model.RoleSelfService
 	} else if !u.Role.Valid() {
-		return errors.New("InvalidRole")
+		return ErrInvalidRole
 	}
 	flagOn := organizationsFeatureEnabled()
 	if flagOn {
@@ -317,7 +328,7 @@ func (us *UserService) createUser(u *model.User, emailEligible bool) error {
 	}
 	// The initial username should be formatted, and the username should be unique.
 	if !flagOn && us.IsUsernameExists(u.Username) {
-		return errors.New("UsernameExists")
+		return ErrUsernameExists
 	}
 	u.Username = us.formatUsername(u.Username)
 	// An account without a local password (e.g. pre-provisioned for SSO)
@@ -346,13 +357,13 @@ func (us *UserService) createUser(u *model.User, emailEligible bool) error {
 		}
 		if err := applyIdentityForCreate(tx, u, emailEligible); err != nil {
 			if flagOn && errors.Is(err, ErrOrgUserUsernameExists) {
-				return errors.New("UsernameExists")
+				return ErrUsernameExists
 			}
 			return err
 		}
 		if err := tx.Create(u).Error; err != nil {
 			if flagOn && isDuplicateKeyError(err) {
-				return errors.New("UsernameExists")
+				return ErrUsernameExists
 			}
 			return err
 		}
@@ -808,6 +819,10 @@ func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.
 				if err != nil {
 					return err
 				}
+			}
+			if organizationsFeatureEnabled() && current.OrganizationId == 0 &&
+				isGlobalStaffRole(us.Role(current)) && nextRole == model.RoleSelfService {
+				return ErrGlobalStaffOrganizationRequired
 			}
 			if err := us.checkRoleTransition(current, counts, nextRole, nextStatus); err != nil {
 				return err

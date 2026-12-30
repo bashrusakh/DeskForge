@@ -1,6 +1,10 @@
 package admin
 
 import (
+	"errors"
+	"strconv"
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -10,8 +14,6 @@ import (
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 	"rustdesk-server/api/utils"
-	"strconv"
-	"strings"
 )
 
 type User struct {
@@ -546,7 +548,11 @@ func (ct *User) Register(c *gin.Context) {
 		if response.FailEntitlement(c, err) {
 			return
 		}
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
+		if errors.Is(err, service.ErrUsernameExists) || errors.Is(err, service.ErrInvalidRole) {
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
+			return
+		}
+		response.FailEntitlementOrInternal(c, err)
 		return
 	}
 	if u == nil || u.Id == 0 {

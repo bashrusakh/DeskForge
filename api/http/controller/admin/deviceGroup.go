@@ -199,11 +199,16 @@ func (ct *DeviceGroup) Update(c *gin.Context) {
 		}
 		err := service.AllService.GroupService.DeviceGroupUpdateInScope(scope, f.ToDeviceGroup())
 		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+			switch {
+			case errors.Is(err, gorm.ErrRecordNotFound):
 				response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
-				return
+			case errors.Is(err, service.ErrOrganizationDisabled),
+				errors.Is(err, service.ErrOrgContextDenied),
+				errors.Is(err, service.ErrScopeInvalid):
+				response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+			default:
+				response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 			}
-			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 			return
 		}
 		response.Success(c, nil)

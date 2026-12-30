@@ -5,6 +5,8 @@ import (
 	"strconv"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
 	"rustdesk-server/api/model"
 )
 
@@ -46,10 +48,49 @@ func (us *GroupService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)
 	return res, nil
 }
 
-// Create
+// Create creates a legacy organization-0 user group while organizations are
+// disabled. With organizations enabled a group must be created through
+// CreateInScope with a selected organization.
 func (us *GroupService) Create(u *model.Group) error {
-	res := DB.Create(u).Error
-	return res
+	if organizationsFeatureEnabled() {
+		if u == nil {
+			return gorm.ErrInvalidData
+		}
+		if u.OrganizationId == 0 {
+			return ErrOrgSelectionRequired
+		}
+		return us.CreateInScope(GlobalScope(), u.OrganizationId, u)
+	}
+	return DB.Create(u).Error
+}
+
+// CreateInScope creates one user group in the selected organization while
+// organizations are enabled. Global staff use the validated organization
+// selected by the controller; the organization row is locked and re-checked
+// enabled in the same transaction. Flag-off preserves the legacy org-0 create.
+func (us *GroupService) CreateInScope(scope Scope, orgID uint, u *model.Group) error {
+	if !organizationsFeatureEnabled() {
+		return us.Create(u)
+	}
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if !scope.Global {
+		orgID = scope.OrgId
+	}
+	if orgID == 0 {
+		return ErrOrgSelectionRequired
+	}
+	if u == nil {
+		return gorm.ErrInvalidData
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := LockOrganizationForShare(tx, orgID); err != nil {
+			return err
+		}
+		u.OrganizationId = orgID
+		return tx.Create(u).Error
+	})
 }
 
 // Delete removes a Group and nulls out user.group_id references in a transaction.
@@ -66,33 +107,68 @@ func (us *GroupService) Delete(u *model.Group, operator *model.User) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid group")
 	}
-	orgID := u.OrganizationId
+	return us.deleteGroup(GlobalScope(), u.Id, u.OrganizationId, operator, organizationsFeatureEnabled())
+}
+
+// DeleteInScope deletes one user group inside scope while organizations are
+// enabled. Foreign or absent rows return gorm.ErrRecordNotFound without any
+// row change or success audit; the audit organization comes from the persisted
+// target row.
+func (us *GroupService) DeleteInScope(scope Scope, id uint, operator *model.User) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if id == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	if !organizationsFeatureEnabled() {
+		u := us.InfoById(id)
+		if u.Id == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return us.deleteGroup(GlobalScope(), id, u.OrganizationId, operator, false)
+	}
+	return us.deleteGroup(scope, id, 0, operator, true)
+}
+
+func (us *GroupService) deleteGroup(scope Scope, id uint, orgHint uint, operator *model.User, flagOn bool) error {
+	orgID := orgHint
 	var clearedUsers, removedRules, removedGrants int64
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		var target model.Group
-		if err := tx.Select("id", "organization_id").Where("id = ?", u.Id).First(&target).Error; err == nil {
+		if flagOn {
+			locked := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+			scoped, err := ScopeQuery(locked, scope)
+			if err != nil {
+				return err
+			}
+			if err := scoped.Select("id", "organization_id").Where("id = ?", id).First(&target).Error; err != nil {
+				return err
+			}
+			orgID = target.OrganizationId
+		} else if err := tx.Select("id", "organization_id").Where("id = ?", id).First(&target).Error; err == nil {
 			orgID = target.OrganizationId
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		res := tx.Model(&model.User{}).Where("group_id = ?", u.Id).Update("group_id", 0)
+		res := tx.Model(&model.User{}).Where("group_id = ?", id).Update("group_id", 0)
 		if res.Error != nil {
 			return res.Error
 		}
 		clearedUsers = res.RowsAffected
-		res = tx.Where("from_group_id = ? OR to_group_id = ?", u.Id, u.Id).
+		res = tx.Where("from_group_id = ? OR to_group_id = ?", id, id).
 			Delete(&model.UserGroupRule{})
 		if res.Error != nil {
 			return res.Error
 		}
 		removedRules = res.RowsAffected
-		res = tx.Where("grantee_type = ? AND grantee_id = ?", model.GranteeTypeGroup, u.Id).
+		res = tx.Where("grantee_type = ? AND grantee_id = ?", model.GranteeTypeGroup, id).
 			Delete(&model.DeviceGroupGrant{})
 		if res.Error != nil {
 			return res.Error
 		}
 		removedGrants = res.RowsAffected
-		if err := tx.Delete(u).Error; err != nil {
+		if err := tx.Where("id = ?", id).Delete(&model.Group{}).Error; err != nil {
 			return err
 		}
 		var context ServerAuditContext
@@ -103,7 +179,7 @@ func (us *GroupService) Delete(u *model.Group, operator *model.User) error {
 			OrganizationId: orgID,
 			Operator:       operator,
 			Action:         model.ServerAuditActionAccessGroupDelete,
-			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
+			ObjectId:       strconv.FormatUint(uint64(id), 10),
 			Result:         model.ServerAuditResultSuccess,
 			Context:        context,
 		})
@@ -111,21 +187,66 @@ func (us *GroupService) Delete(u *model.Group, operator *model.User) error {
 	if outcome.txErr == nil {
 		return nil
 	}
+	if flagOn {
+		switch {
+		case errors.Is(outcome.closureErr, gorm.ErrRecordNotFound),
+			errors.Is(outcome.closureErr, ErrOrgContextDenied),
+			errors.Is(outcome.closureErr, ErrScopeInvalid),
+			errors.Is(outcome.closureErr, ErrOrgScopeRequired):
+			return outcome.closureErr
+		}
+	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		ServerAuditEntry{
 			OrganizationId: orgID,
 			Operator:       operator,
 			Action:         model.ServerAuditActionAccessGroupDelete,
-			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
+			ObjectId:       strconv.FormatUint(uint64(id), 10),
 		},
-		outcome, serverAuditFailureReason(outcome.closureErr), rowRollbackVerified(&model.Group{}, u.Id),
+		outcome, serverAuditFailureReason(outcome.closureErr), rowRollbackVerified(&model.Group{}, id),
 	))
 	return outcome.txErr
 }
 
-// Update
+// Update writes the legacy full struct update while organizations are
+// disabled. With organizations enabled only UpdateInScope's writable columns
+// are used and organization_id is never changed.
 func (us *GroupService) Update(u *model.Group) error {
+	if organizationsFeatureEnabled() {
+		return us.UpdateInScope(GlobalScope(), u)
+	}
 	return DB.Model(u).Updates(u).Error
+}
+
+// UpdateInScope updates only the writable name and type columns of one user
+// group inside scope while organizations are enabled. Foreign or absent rows
+// return gorm.ErrRecordNotFound; the organization id is never writable.
+func (us *GroupService) UpdateInScope(scope Scope, u *model.Group) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if u == nil || u.Id == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	if !organizationsFeatureEnabled() {
+		return us.Update(u)
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var current model.Group
+		locked := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+		scoped, err := ScopeQuery(locked, scope)
+		if err != nil {
+			return err
+		}
+		if err := scoped.Select("id").Where("id = ?", u.Id).First(&current).Error; err != nil {
+			return err
+		}
+		updates := map[string]any{"name": u.Name}
+		if u.Type != 0 {
+			updates["type"] = u.Type
+		}
+		return tx.Model(&model.Group{}).Where("id = ?", current.Id).Updates(updates).Error
+	})
 }
 
 // DeviceGroupInfoById id

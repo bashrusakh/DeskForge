@@ -179,12 +179,22 @@ enabled, an `org_admin` may also manage peers of its own enabled organization
 `POST /api/admin/peer/update|assign|status|delete|batchDelete`), device groups
 (`/api/admin/device_group/*`) and device API tokens
 (`/api/admin/device_token/*`); injected `org_id` query values are ignored for
-it. `peer/create` and `peer/import` remain global-staff-only. Global
-administrators and operators keep the legacy `GlobalScope` for device groups
-and device tokens and must supply the validated `org_id` query parameter when
-creating either object (missing, malformed, unknown or disabled selections
-return the bounded `101` Params error). `org_member` is denied on these admin
-routes, and flag-off keeps the original operator guard behavior.
+it. `peer/create` and `peer/import` remain global-staff-only. User groups
+(`/api/admin/group/*`) remain on the existing administrator-only global-staff
+guard: `org_admin` and `org_member` are denied, and the `org_admin` route
+whitelist stays limited to peers, device groups and device API tokens. Global
+staff must supply the validated `org_id` query parameter when creating a user
+group, device group or device API token (missing, malformed, unknown or
+disabled selections return the bounded `101` Params error). With organizations
+enabled, a created user group stores that validated `organization_id`
+transactionally and no organization-0 user group is created; user-group update
+writes only the form's `name` and `type` fields, never `organization_id`, and
+update/delete of a missing or out-of-scope target returns the not-found
+envelope without mutating the target. Global administrators and operators keep
+the legacy `GlobalScope` for device groups and device tokens, and global
+administrators keep it for user groups. `org_member` is denied on these admin
+routes, and flag-off keeps the original guard and organization-0 user-group
+behavior.
 
 Upgrading from the single `is_admin` flag (schema 309) keeps former admins as
 `admin` and makes every other account `self-service`; the legacy column is
@@ -220,8 +230,8 @@ guards:
 | `GET /api/admin/organization/list` | Global administrator only; paginated organizations without secrets |
 | `POST /api/admin/organization/create` | Global administrator only; trims name (1–128 characters), validates `seat_limit >= 0`, creates organization plus default/share groups transactionally and writes a server-observed audit entry |
 | `GET /api/admin/organization/detail/{id}` | Global administrator only; absent and invalid ids use the same not-found response |
-| `POST /api/admin/organization/update` | Global administrator only; optional `name`, `seat_limit` and `status` (`0` disabled, `1` enabled/re-enabled); audited |
-| `POST /api/admin/organization/disable` | Global administrator only; disables organization and revokes non-global member sessions/tokens in the same audited transaction |
+| `POST /api/admin/organization/update` | Global administrator only; optional `name`, `seat_limit` and `status` (`0` disabled with the same revocation as `/disable`, `1` enabled/re-enabled); audited |
+| `POST /api/admin/organization/disable` | Global administrator only; in one audited transaction disables the organization, deletes non-global member sessions/tokens and MFA challenges, revokes active device API tokens and deletes unconsumed device deployments (consumed deployments stay); re-enabling restores none of the revoked credentials or deployments |
 | `GET /api/admin/org/current` | Read-only selected/own organization metadata |
 | `GET /api/admin/org/license` | Read-only license projection: state, expiry, complete known granted and denied license features, quotas and only this organization's usage/seats; device quotas count peers owned by the organization (`peers.organization_id`) with the same managed/assignment predicates as global usage; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
 | `GET /api/admin/org/users` | Read-only paginated organization members; excludes global staff accounts and organization 0; not gated by the `multi_user` feature |
@@ -256,7 +266,11 @@ organization administration routes (`/api/admin/org/users/*`) and
 organization-mode provisioning paths. The unchanged legacy
 global-administrator account routes (`POST /api/admin/user/update`, `/status`,
 `/delete`) remain admin-only and outside these organization invariants; a global
-administrator acting through `/api/admin/org/users/*` is covered. The shared
+administrator acting through `/api/admin/org/users/*` is covered. While
+organizations are enabled, a global staff account at organization 0 cannot be
+demoted to self-service through those legacy update paths: the request is
+refused with a bounded error and no row change, while flag-off preserves the
+legacy demotion behavior. The shared
 service scope requires a non-zero `OrgId` (or explicit global scope) and rejects
 zero/invalid scope instead of matching all rows; direct object reads and batch
 helpers return not-found for foreign ids and reject a mixed batch as a whole.
@@ -448,7 +462,12 @@ token, expiry and peer checks. The browser uses the normal RustDesk salted
 SHA-256 challenge-response login, with the password held in session memory.
 Neither the guest credential nor its derived hash is saved in browser storage.
 Share links do not bypass the HBBS require-login policy; when enabled, the
-browser must already hold a valid account session for the server.
+browser must already hold a valid account session for the server. While
+organizations are enabled, `POST /api/shared-peer` also rejects a share whose
+owner account is disabled or whose owner organization (when positive) is
+missing or disabled, as well as a cross-organization peer. The share record is
+kept, so an unexpired link becomes valid again once the owner and organization
+are re-enabled.
 
 An omitted format (or explicit `"hash"`) retains the legacy Base64
 precomputed credential contract: exchange returns the original `peer.tmppwd`.

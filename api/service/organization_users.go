@@ -538,14 +538,15 @@ func UpdateOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserU
 		}
 		updates := map[string]any{}
 		var ctx ServerAuditContext
-		nextUsername := target.Username
+		var usernamePtr *string
 		nextEmail := target.Email
 		if input.Username != nil {
 			if err := checkOrgUsernameAvailable(tx, username, target.Id); err != nil {
 				return err
 			}
 			updates["username"] = username
-			nextUsername = username
+			usernameCopy := username
+			usernamePtr = &usernameCopy
 			ctx.Count("username_changed", 1)
 		}
 		if input.Email != nil {
@@ -553,27 +554,8 @@ func UpdateOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserU
 			nextEmail = *input.Email
 			ctx.Count("email_changed", 1)
 		}
-		if organizationsFeatureEnabled() {
-			if err := checkOrgEmailKeyAvailableTx(tx, org.Id, nextEmail, target.Id); err != nil {
-				return err
-			}
-		}
-		if input.Username != nil {
-			usernameKey, err := identityUsernameKeyForWrite(tx, nextUsername, target.Id)
-			if err != nil {
-				return err
-			}
-			if usernameKey == nil {
-				updates["username_key"] = nil
-			} else {
-				updates["username_key"] = *usernameKey
-			}
-		}
-		updates["email_link_eligible"] = true
-		if emailKey := CanonicalIdentityKey(nextEmail); emailKey == nil {
-			updates["email_key"] = nil
-		} else {
-			updates["email_key"] = *emailKey
+		if err := writeIdentityKeysTx(tx, target, usernamePtr, nextEmail, true); err != nil {
+			return mapOrgUserDuplicateError(err)
 		}
 		if input.Nickname != nil {
 			updates["nickname"] = *input.Nickname

@@ -611,3 +611,47 @@ func TestP4PersonalAdminOAuthAndGroupUsersScope(t *testing.T) {
 		t.Fatalf("cross-user oauth confirm = %d code=%d msg=%q raw=%s", status, env.Code, env.Message, raw)
 	}
 }
+
+func TestP4SharedPeerRejectsDisabledOwnerOrOrganization(t *testing.T) {
+	h := newP4Harness(t, true)
+	share := service.AllService.AddressBookService.SharedPeer("p4-share-a")
+	if share == nil || share.Id != h.shareA.Id {
+		t.Fatalf("initial shared peer = %+v, want share %d", share, h.shareA.Id)
+	}
+	status, raw := h.callNative("", http.MethodPost, "/api/shared-peer", `{"share_token":"p4-share-a"}`)
+	var env nativeEnvelope
+	if err := json.Unmarshal([]byte(raw), &env); err != nil || status != http.StatusOK || env.Code != 0 {
+		t.Fatalf("initial shared-peer = %d %s", status, raw)
+	}
+	h.setOrgStatus(h.orgA.Id, model.OrganizationStatusDisabled)
+	if got := service.AllService.AddressBookService.SharedPeer("p4-share-a"); got != nil {
+		t.Fatalf("disabled org shared peer = %+v, want nil", got)
+	}
+	status, raw = h.callNative("", http.MethodPost, "/api/shared-peer", `{"share_token":"p4-share-a"}`)
+	if err := json.Unmarshal([]byte(raw), &env); err != nil || status != http.StatusOK || env.Code == 0 {
+		t.Fatalf("disabled org shared-peer = %d %s, want denied", status, raw)
+	}
+	var stored model.ShareRecord
+	if err := h.db.First(&stored, h.shareA.Id).Error; err != nil {
+		t.Fatalf("disabled org removed share row: %v", err)
+	}
+	h.setOrgStatus(h.orgA.Id, model.OrganizationStatusEnabled)
+	if got := service.AllService.AddressBookService.SharedPeer("p4-share-a"); got == nil || got.Id != h.shareA.Id {
+		t.Fatalf("re-enabled org shared peer = %+v, want share %d", got, h.shareA.Id)
+	}
+	env = nativeEnvelope{}
+	status, raw = h.callNative("", http.MethodPost, "/api/shared-peer", `{"share_token":"p4-share-a"}`)
+	if err := json.Unmarshal([]byte(raw), &env); err != nil || status != http.StatusOK || env.Code != 0 {
+		t.Fatalf("re-enabled org shared-peer = %d %s", status, raw)
+	}
+	if err := h.db.Model(&model.User{}).Where("id = ?", h.memberA.Id).
+		Update("status", model.COMMON_STATUS_DISABLED).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := service.AllService.AddressBookService.SharedPeer("p4-share-a"); got != nil {
+		t.Fatalf("disabled owner shared peer = %+v, want nil", got)
+	}
+	if err := h.db.First(&stored, h.shareA.Id).Error; err != nil {
+		t.Fatalf("disabled owner removed share row: %v", err)
+	}
+}

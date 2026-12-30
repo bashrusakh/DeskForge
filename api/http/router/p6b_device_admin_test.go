@@ -2,11 +2,14 @@ package router
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
@@ -445,5 +448,160 @@ func TestP6bDeviceGroupDeleteOrgScoping(t *testing.T) {
 	rows = h.auditRows(h.orgB.Id, model.ServerAuditActionDeviceGroupDelete)
 	if len(rows) != 1 || rows[0].Context != "cleared_peers=2 removed_grants=0" {
 		t.Fatalf("global delete audit = %+v", rows)
+	}
+}
+
+func TestAdminGroupOrgContract(t *testing.T) {
+	t.Run("flag on", func(t *testing.T) {
+		h := newP4Harness(t, true)
+		if err := h.db.AutoMigrate(&model.UserGroupRule{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range []struct{ method, path, body string }{
+			{http.MethodGet, "/api/admin/group/list", ""},
+			{http.MethodGet, "/api/admin/group/detail/1", ""},
+			{http.MethodPost, "/api/admin/group/create", `{"name":"org-admin-group"}`},
+			{http.MethodPost, "/api/admin/group/update", `{"id":1,"name":"org-admin-edit"}`},
+			{http.MethodPost, "/api/admin/group/delete", `{"id":1}`},
+		} {
+			_, env, raw := h.adminCall("org-admin-a", op.method, op.path, op.body)
+			if env.Code != 403 {
+				t.Fatalf("org_admin %s %s code=%d raw=%s, want 403", op.method, op.path, env.Code, raw)
+			}
+		}
+		for _, tc := range []struct{ name, path string }{
+			{"missing", "/api/admin/group/create"},
+			{"malformed", "/api/admin/group/create?org_id=abc"},
+			{"unknown", "/api/admin/group/create?org_id=999999"},
+			{"disabled", "/api/admin/group/create?org_id=" + fmt.Sprint(h.orgDisabled.Id)},
+		} {
+			_, env, raw := h.adminCall("global-admin", http.MethodPost, tc.path, `{"name":"bad-`+tc.name+`"}`)
+			if env.Code != 101 || env.Message != "Params error" {
+				t.Fatalf("global create %s = code=%d msg=%q raw=%s", tc.name, env.Code, env.Message, raw)
+			}
+		}
+		if zeroGroups := p6bCountWhere(t, h, &model.Group{}, "organization_id = 0"); zeroGroups != 0 {
+			t.Fatalf("failed flag-on create stored org-0 groups = %d", zeroGroups)
+		}
+		p6PeerMustOK(t, h, "global-admin", http.MethodPost,
+			"/api/admin/group/create?org_id="+fmt.Sprint(h.orgA.Id), `{"name":"Global Group A","type":2}`)
+		var createdA model.Group
+		if err := h.db.Where("name = ?", "Global Group A").First(&createdA).Error; err != nil ||
+			createdA.OrganizationId != h.orgA.Id || createdA.Type != model.GroupTypeShare {
+			t.Fatalf("global created group A = %+v err=%v", createdA, err)
+		}
+		p6PeerMustOK(t, h, "global-admin", http.MethodPost,
+			"/api/admin/group/create?org_id="+fmt.Sprint(h.orgB.Id), `{"name":"Global Group B","type":1}`)
+		var createdB model.Group
+		if err := h.db.Where("name = ?", "Global Group B").First(&createdB).Error; err != nil || createdB.OrganizationId != h.orgB.Id {
+			t.Fatalf("global created group B = %+v err=%v", createdB, err)
+		}
+		p6PeerMustOK(t, h, "global-admin", http.MethodPost, "/api/admin/group/update",
+			fmt.Sprintf(`{"id":%d,"name":"Global Group B Renamed","type":2,"organization_id":%d}`, createdB.Id, h.orgA.Id))
+		var updatedB model.Group
+		if err := h.db.First(&updatedB, createdB.Id).Error; err != nil ||
+			updatedB.Name != "Global Group B Renamed" || updatedB.Type != model.GroupTypeShare ||
+			updatedB.OrganizationId != h.orgB.Id {
+			t.Fatalf("global updated group B = %+v err=%v", updatedB, err)
+		}
+		if err := service.AllService.GroupService.UpdateInScope(service.GlobalScope(), &model.Group{
+			IdModel: createdB.IdModel, Name: "Global Group B Service", Type: model.GroupTypeDefault,
+			OrganizationId: h.orgA.Id,
+		}); err != nil {
+			t.Fatalf("service update group B: %v", err)
+		}
+		updatedB = model.Group{}
+		if err := h.db.First(&updatedB, createdB.Id).Error; err != nil ||
+			updatedB.Name != "Global Group B Service" || updatedB.Type != model.GroupTypeDefault ||
+			updatedB.OrganizationId != h.orgB.Id {
+			t.Fatalf("service updated group B = %+v err=%v", updatedB, err)
+		}
+		_, env, raw := h.adminCall("global-admin", http.MethodPost, "/api/admin/group/update",
+			`{"id":999999,"name":"missing"}`)
+		if env.Code != 101 || env.Message != "Item not found" {
+			t.Fatalf("missing update code=%d msg=%q raw=%s", env.Code, env.Message, raw)
+		}
+		for _, tc := range []struct{ path, body string }{
+			{"/api/admin/group/update", `{"id":0,"name":"invalid"}`},
+			{"/api/admin/group/delete", `{"id":0}`},
+		} {
+			status, env, raw := h.adminCall("global-admin", http.MethodPost, tc.path, tc.body)
+			if status != http.StatusOK || env.Code != 101 || env.Message == "" {
+				t.Fatalf("invalid target %s status=%d code=%d msg=%q raw=%s", tc.path, status, env.Code, env.Message, raw)
+			}
+		}
+		orphan := h.createUser("p4-orphan-group", model.RoleSelfService, h.orgA.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		if err := h.db.Model(&model.User{}).Where("id = ?", orphan.Id).Update("group_id", 999999).Error; err != nil {
+			t.Fatal(err)
+		}
+		beforeAudits := p6bCountRows(t, h, &model.ServerAudit{})
+		_, env, raw = h.adminCall("global-admin", http.MethodPost, "/api/admin/group/delete", `{"id":999999}`)
+		if env.Code != 101 || env.Message != "Item not found" {
+			t.Fatalf("missing delete code=%d msg=%q raw=%s", env.Code, env.Message, raw)
+		}
+		if err := service.AllService.GroupService.DeleteInScope(service.GlobalScope(), 999999, h.globalAdmin); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Fatalf("service missing delete error = %v, want not found", err)
+		}
+		var orphanStored model.User
+		if err := h.db.First(&orphanStored, orphan.Id).Error; err != nil || orphanStored.GroupId != 999999 {
+			t.Fatalf("missing delete mutated user group = %+v err=%v", orphanStored, err)
+		}
+		if p6bCountRows(t, h, &model.ServerAudit{}) != beforeAudits {
+			t.Fatal("missing delete wrote an audit entry")
+		}
+		p6PeerMustOK(t, h, "global-admin", http.MethodPost, "/api/admin/group/delete",
+			fmt.Sprintf(`{"id":%d}`, createdB.Id))
+		if err := h.db.First(&model.Group{}, createdB.Id).Error; err == nil {
+			t.Fatal("global delete kept group B")
+		}
+		audits := h.auditRows(h.orgB.Id, model.ServerAuditActionAccessGroupDelete)
+		if len(audits) != 1 || audits[0].ObjectId != fmt.Sprint(createdB.Id) {
+			t.Fatalf("group delete audit = %+v", audits)
+		}
+	})
+	t.Run("flag off", func(t *testing.T) {
+		h := newP4Harness(t, false)
+		if err := h.db.AutoMigrate(&model.UserGroupRule{}); err != nil {
+			t.Fatal(err)
+		}
+		_, env, raw := h.adminCall("org-admin-a", http.MethodPost, "/api/admin/group/create", `{"name":"off-denied"}`)
+		if env.Code != 403 {
+			t.Fatalf("flag-off org_admin group create code=%d raw=%s, want 403", env.Code, raw)
+		}
+		p6PeerMustOK(t, h, "global-admin", http.MethodPost, "/api/admin/group/create", `{"name":"Legacy Group","type":2}`)
+		var legacy model.Group
+		if err := h.db.Where("name = ?", "Legacy Group").First(&legacy).Error; err != nil || legacy.OrganizationId != 0 {
+			t.Fatalf("flag-off created group = %+v err=%v", legacy, err)
+		}
+		p6PeerMustOK(t, h, "global-admin", http.MethodPost, "/api/admin/group/update",
+			fmt.Sprintf(`{"id":%d,"name":"Legacy Group Renamed","type":1}`, legacy.Id))
+		var updated model.Group
+		if err := h.db.First(&updated, legacy.Id).Error; err != nil ||
+			updated.Name != "Legacy Group Renamed" || updated.Type != model.GroupTypeDefault || updated.OrganizationId != 0 {
+			t.Fatalf("flag-off updated group = %+v err=%v", updated, err)
+		}
+		p6PeerMustOK(t, h, "global-admin", http.MethodPost, "/api/admin/group/delete",
+			fmt.Sprintf(`{"id":%d}`, legacy.Id))
+		if err := h.db.First(&model.Group{}, legacy.Id).Error; err == nil {
+			t.Fatal("flag-off delete kept group")
+		}
+		audits := h.auditRows(0, model.ServerAuditActionAccessGroupDelete)
+		if len(audits) != 1 || audits[0].ObjectId != fmt.Sprint(legacy.Id) {
+			t.Fatalf("flag-off delete audit = %+v", audits)
+		}
+	})
+}
+
+func TestP6bDeviceGroupUpdateDisabledOrganization(t *testing.T) {
+	h := newP4Harness(t, true)
+	disabledGroup := h.addDeviceGroup(h.orgDisabled.Id, "P6b Disabled Org Group")
+	_, env, raw := h.adminCall("global-admin", http.MethodPost, "/api/admin/device_group/update",
+		fmt.Sprintf(`{"id":%d,"name":"renamed"}`, disabledGroup.Id))
+	if env.Code != 403 || env.Message != "No access" {
+		t.Fatalf("disabled org update code=%d msg=%q raw=%s, want 403", env.Code, env.Message, raw)
+	}
+	var stored model.DeviceGroup
+	if err := h.db.First(&stored, disabledGroup.Id).Error; err != nil || stored.Name != disabledGroup.Name {
+		t.Fatalf("disabled org update changed row = %+v err=%v", stored, err)
 	}
 }

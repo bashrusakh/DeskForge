@@ -517,7 +517,7 @@ func TestP2AdminInvariantAcrossEngines(t *testing.T) {
 						defer wg.Done()
 						<-start
 						results <- AllService.UserService.UpdateAdmin(
-							&model.User{IdModel: model.IdModel{Id: id}, Role: model.RoleSelfService}, &empty, &empty, &empty)
+							&model.User{IdModel: model.IdModel{Id: id}, Role: model.RoleOperator}, &empty, &empty, &empty)
 					}()
 				}
 				close(start)

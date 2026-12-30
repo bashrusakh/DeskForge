@@ -672,3 +672,44 @@ func TestP6bDeviceCreateExpiredLicenseGate(t *testing.T) {
 		t.Fatal("expired license create wrote rows or audit")
 	}
 }
+
+func TestP6bDeviceGroupUpdateOrganizationLock(t *testing.T) {
+	env := newP6bServiceEnv(t, true)
+	db := env.db
+	orgA := p6Org(t, db, "P6b Update Org A", model.OrganizationStatusEnabled)
+	orgDisabled := p6Org(t, db, "P6b Update Org Disabled", model.OrganizationStatusDisabled)
+	own := &model.DeviceGroup{Name: "before", OrganizationId: orgA.Id}
+	disabled := &model.DeviceGroup{Name: "disabled-before", OrganizationId: orgDisabled.Id}
+	missingOrg := &model.DeviceGroup{Name: "missing-org-before", OrganizationId: 999999}
+	for _, row := range []*model.DeviceGroup{own, disabled, missingOrg} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := AllService.GroupService.DeviceGroupUpdateInScope(env.scope(orgDisabled.Id),
+		&model.DeviceGroup{IdModel: disabled.IdModel, Name: "disabled-after", OrganizationId: orgA.Id}); !errors.Is(err, ErrOrganizationDisabled) {
+		t.Fatalf("disabled org update error = %v, want ErrOrganizationDisabled", err)
+	}
+	var stored model.DeviceGroup
+	if err := db.First(&stored, disabled.Id).Error; err != nil ||
+		stored.Name != "disabled-before" || stored.OrganizationId != orgDisabled.Id {
+		t.Fatalf("disabled org update changed row: %+v err=%v", stored, err)
+	}
+	if err := AllService.GroupService.DeviceGroupUpdateInScope(GlobalScope(),
+		&model.DeviceGroup{IdModel: missingOrg.IdModel, Name: "missing-org-after"}); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("missing org update error = %v, want gorm.ErrRecordNotFound", err)
+	}
+	var missingStored model.DeviceGroup
+	if err := db.First(&missingStored, missingOrg.Id).Error; err != nil || missingStored.Name != "missing-org-before" {
+		t.Fatalf("missing org update changed row: %+v err=%v", missingStored, err)
+	}
+	if err := AllService.GroupService.DeviceGroupUpdateInScope(env.scope(orgA.Id),
+		&model.DeviceGroup{IdModel: own.IdModel, Name: "after", OrganizationId: orgDisabled.Id}); err != nil {
+		t.Fatalf("own-org update: %v", err)
+	}
+	var ownStored model.DeviceGroup
+	if err := db.First(&ownStored, own.Id).Error; err != nil ||
+		ownStored.Name != "after" || ownStored.OrganizationId != orgA.Id {
+		t.Fatalf("own-org updated row = %+v err=%v", ownStored, err)
+	}
+}

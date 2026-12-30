@@ -194,6 +194,15 @@ func TestP3EmailEligibilityMatrixAcrossEngines(t *testing.T) {
 			t.Fatalf("update admin: %v", err)
 		}
 		p3RequireIdentity(t, db, orgUser.Id, "admin-updated@example.com", true)
+		if _, err := UpdateOrgUserAudited(db, actor.Id, env.scope(defaultOrg.Id), OrgUserUpdateInput{
+			Id: orgUser.Id, Username: strPtr("p3-org-renamed"),
+		}); err != nil {
+			t.Fatalf("org user username update: %v", err)
+		}
+		renamed := p3LoadUser(t, db, orgUser.Id)
+		if renamed.UsernameKey == nil || *renamed.UsernameKey != *CanonicalIdentityKey("p3-org-renamed") || !renamed.EmailLinkEligible {
+			t.Fatalf("org user username update keys = %+v", renamed)
+		}
 
 		emptyUser, err := CreateOrgUserAudited(db, actor.Id, env.scope(defaultOrg.Id), OrgUserCreateInput{
 			Username: "p3-empty-email", Email: "   ",
@@ -833,6 +842,27 @@ func TestP3IdentityAdminAndLegacyRestrictionsAcrossEngines(t *testing.T) {
 		updated := p3RequireIdentity(t, db, user2.Id, "other-only@example.com", false)
 		if updated.Nickname != "Self" {
 			t.Fatalf("updateCurrent nickname = %q", updated.Nickname)
+		}
+
+		// Flag-on legacy demotion of an organization-0 global staff account to
+		// self-service is refused without a row change; flag-off preserves the
+		// legacy demotion contract.
+		if err := AllService.UserService.UpdateAdmin(&model.User{
+			IdModel: staff.IdModel, Role: model.RoleSelfService,
+		}, nil, nil, nil); !errors.Is(err, ErrGlobalStaffOrganizationRequired) {
+			t.Fatalf("flag-on global staff self-service demotion error = %v", err)
+		}
+		if stored := p3LoadUser(t, db, staff.Id); stored.Role != model.RoleOperator || stored.OrganizationId != 0 {
+			t.Fatalf("refused demotion changed staff = %+v", stored)
+		}
+		env.cfg.App.OrganizationsEnabled = false
+		if err := AllService.UserService.UpdateAdmin(&model.User{
+			IdModel: staff.IdModel, Role: model.RoleSelfService,
+		}, nil, nil, nil); err != nil {
+			t.Fatalf("flag-off global staff self-service demotion: %v", err)
+		}
+		if stored := p3LoadUser(t, db, staff.Id); stored.Role != model.RoleSelfService || stored.OrganizationId != 0 {
+			t.Fatalf("flag-off demoted staff = %+v", stored)
 		}
 	})
 }

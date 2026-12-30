@@ -2,11 +2,14 @@ package router
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
@@ -755,6 +758,37 @@ func TestOrgUserRegisterRouteFlagOnOffAndQuotaEnvelope(t *testing.T) {
 		}
 		if h.db.First(&model.User{}, "username = ?", "quota-public").Error == nil {
 			t.Fatal("quota register created a user")
+		}
+	})
+	t.Run("flag off maps database errors to 500 and keeps validation bounded", func(t *testing.T) {
+		h := newOrgUsersRouterHarness(t, false)
+		global.ApiInitValidator()
+		global.Config.App.Register = true
+		const cbName = "test:register_user_create_failure"
+		if err := h.db.Callback().Create().Before("gorm:create").Register(cbName, func(tx *gorm.DB) {
+			if tx.Statement != nil && tx.Statement.Table == "users" {
+				tx.AddError(errors.New("database unavailable"))
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		status, env, raw := h.request("", http.MethodPost, "/api/admin/user/register", validRegister, nil)
+		if status != http.StatusInternalServerError || env.Code != 500 || strings.Contains(raw, "database unavailable") {
+			t.Fatalf("db-error register status=%d code=%d raw=%s, want 500 envelope", status, env.Code, raw)
+		}
+		if err := h.db.Callback().Create().Remove(cbName); err != nil {
+			t.Fatal(err)
+		}
+		if h.db.First(&model.User{}, "username = ?", "public-user").Error == nil {
+			t.Fatal("db-error register stored a user")
+		}
+		status, env, raw = h.request("", http.MethodPost, "/api/admin/user/register", validRegister, nil)
+		if status != http.StatusOK || env.Code != 0 {
+			t.Fatalf("register after callback removal status=%d code=%d raw=%s", status, env.Code, raw)
+		}
+		status, env, raw = h.request("", http.MethodPost, "/api/admin/user/register", validRegister, nil)
+		if status != http.StatusOK || env.Code != 101 || env.Message != "Operation failed" {
+			t.Fatalf("duplicate register status=%d code=%d msg=%q raw=%s, want bounded 101", status, env.Code, env.Message, raw)
 		}
 	})
 }

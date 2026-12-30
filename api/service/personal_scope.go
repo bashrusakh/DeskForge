@@ -199,15 +199,31 @@ func derivedScopeForActor(actor *model.User) (Scope, error) {
 }
 
 // ValidateSharedPeerOrganization verifies flag-on that a web-client share's
-// owner account, address-book row and peer all belong to the same organization.
+// owner account is enabled, its organization (when positive) exists and is
+// enabled, and the address-book row and peer belong to the same organization.
 // It returns the owner organization id for scoped peer lookups.
 func (s *AddressBookService) ValidateSharedPeerOrganization(sr *model.ShareRecord) (uint, error) {
 	if DB == nil || sr == nil || sr.UserId == 0 || sr.PeerId == "" {
 		return 0, gorm.ErrRecordNotFound
 	}
 	var owner model.User
-	if err := DB.Select("id", "organization_id").First(&owner, sr.UserId).Error; err != nil {
+	if err := DB.Select("id", "organization_id", "status").First(&owner, sr.UserId).Error; err != nil {
 		return 0, err
+	}
+	if owner.Status != model.COMMON_STATUS_ENABLE {
+		return 0, ErrShareOrganizationMismatch
+	}
+	if owner.OrganizationId > 0 {
+		var org model.Organization
+		if err := DB.Select("id", "status").First(&org, owner.OrganizationId).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return 0, ErrShareOrganizationMismatch
+			}
+			return 0, err
+		}
+		if org.Status != model.OrganizationStatusEnabled {
+			return 0, ErrOrganizationDisabled
+		}
 	}
 	var entry model.AddressBook
 	if err := DB.Select("row_id", "user_id", "id").

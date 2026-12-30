@@ -1,6 +1,7 @@
 package router
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -39,6 +40,16 @@ func TestP3LegacyUserCreateAndUpdateCurrentFlagOn(t *testing.T) {
 		staff.OrganizationId != 0 || staff.Role != model.RoleOperator || !staff.EmailLinkEligible ||
 		staff.EmailKey == nil || *staff.EmailKey != *service.CanonicalIdentityKey("legacy-staff@example.com") {
 		t.Fatalf("legacy staff user = %+v err=%v", staff, err)
+	}
+	status, env, raw = h.request("admin-token", http.MethodPost, "/api/admin/user/update",
+		fmt.Sprintf(`{"id":%d,"username":"legacy-staff","group_id":1,"status":1,"role":"self-service"}`, staff.Id), nil)
+	if status != http.StatusOK || env.Code != 101 || !strings.Contains(env.Message, "global staff account must belong to an organization") {
+		t.Fatalf("flag-on legacy staff demotion status=%d code=%d msg=%q raw=%s", status, env.Code, env.Message, raw)
+	}
+	var staffAfter model.User
+	if err := h.db.First(&staffAfter, staff.Id).Error; err != nil ||
+		staffAfter.Role != model.RoleOperator || staffAfter.OrganizationId != 0 {
+		t.Fatalf("refused demotion changed legacy staff = %+v err=%v", staffAfter, err)
 	}
 
 	orgA := h.createOrg("P3 Route A", 0)

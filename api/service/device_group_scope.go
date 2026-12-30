@@ -10,6 +10,10 @@ import (
 	"rustdesk-server/api/model"
 )
 
+// errDeviceGroupOrganizationChanged signals that a device group's persisted
+// organization changed between the pre-read and the locked transaction.
+var errDeviceGroupOrganizationChanged = errors.New("device group organization changed")
+
 // DeviceGroupInfoByIdInScope loads one device group inside scope. A foreign or
 // absent id returns gorm.ErrRecordNotFound, indistinguishable to the caller.
 func (us *GroupService) DeviceGroupInfoByIdInScope(scope Scope, id uint) (*model.DeviceGroup, error) {
@@ -80,7 +84,9 @@ func (us *GroupService) DeviceGroupCreateInScope(scope Scope, orgID uint, u *mod
 
 // DeviceGroupUpdateInScope updates only the display name of one device group
 // inside scope. Foreign or absent rows return gorm.ErrRecordNotFound; the
-// organization id is never writable.
+// organization id is never writable. While organizations are enabled the
+// target's organization is read first, locked and re-checked enabled before
+// the target row lock, and the target organization is fenced unchanged.
 func (us *GroupService) DeviceGroupUpdateInScope(scope Scope, u *model.DeviceGroup) error {
 	if err := scope.Validate(); err != nil {
 		return err
@@ -91,19 +97,57 @@ func (us *GroupService) DeviceGroupUpdateInScope(scope Scope, u *model.DeviceGro
 	if !organizationsFeatureEnabled() {
 		return us.DeviceGroupUpdate(u)
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var current model.DeviceGroup
-		locked := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
-		scoped, err := ScopeQuery(locked, scope)
-		if err != nil {
-			return err
+	var snapshot model.DeviceGroup
+	scopedSnapshot, err := ScopeQuery(DB.Model(&model.DeviceGroup{}), scope)
+	if err != nil {
+		return err
+	}
+	if err := scopedSnapshot.Select("id", "organization_id").Where("id = ?", u.Id).First(&snapshot).Error; err != nil {
+		return err
+	}
+	orgID := snapshot.OrganizationId
+	for attempt := 0; attempt < 3; attempt++ {
+		err = DB.Transaction(func(tx *gorm.DB) error {
+			org, lockErr := LockOrganizationForUpdate(tx, orgID)
+			if lockErr != nil {
+				if errors.Is(lockErr, gorm.ErrRecordNotFound) {
+					return gorm.ErrRecordNotFound
+				}
+				return lockErr
+			}
+			if org.Status != model.OrganizationStatusEnabled {
+				return ErrOrganizationDisabled
+			}
+			var current model.DeviceGroup
+			locked := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+			scoped, err := ScopeQuery(locked, scope)
+			if err != nil {
+				return err
+			}
+			if err := scoped.Select("id", "organization_id").Where("id = ?", u.Id).First(&current).Error; err != nil {
+				return err
+			}
+			if current.OrganizationId != orgID {
+				return errDeviceGroupOrganizationChanged
+			}
+			return tx.Model(&model.DeviceGroup{}).Where("id = ?", current.Id).
+				Update("name", u.Name).Error
+		})
+		if errors.Is(err, errDeviceGroupOrganizationChanged) {
+			var next model.DeviceGroup
+			scopedSnapshot, err = ScopeQuery(DB.Model(&model.DeviceGroup{}), scope)
+			if err != nil {
+				return err
+			}
+			if err := scopedSnapshot.Select("id", "organization_id").Where("id = ?", u.Id).First(&next).Error; err != nil {
+				return err
+			}
+			orgID = next.OrganizationId
+			continue
 		}
-		if err := scoped.Where("id = ?", u.Id).First(&current).Error; err != nil {
-			return err
-		}
-		return tx.Model(&model.DeviceGroup{}).Where("id = ?", current.Id).
-			Update("name", u.Name).Error
-	})
+		return err
+	}
+	return errDeviceGroupOrganizationChanged
 }
 
 // DeviceGroupDeleteInScope deletes one device group inside scope. While
