@@ -382,9 +382,11 @@ func TestOrganizationGuardAccessMatrix(t *testing.T) {
 	// Global administrator CRUD and global staff routes.
 	h.mustOK("admin-token", http.MethodGet, "/api/admin/user/list", "", nil)
 	h.mustOK("admin-token", http.MethodGet, "/api/admin/organization/list", "", nil)
+	// The org_admin log reads are own-organization read-only (stage 4 P5).
+	h.mustOK("org-admin-a-token", http.MethodGet, "/api/admin/server_audit/list", "", nil)
 	for _, path := range []string{
 		"/api/admin/user/list", "/api/admin/user/current", "/api/admin/license/status",
-		"/api/admin/server_audit/list", "/api/admin/config/all", "/api/admin/backup",
+		"/api/admin/config/all", "/api/admin/backup",
 		"/api/admin/organization/list",
 	} {
 		if path == "/api/admin/user/current" {

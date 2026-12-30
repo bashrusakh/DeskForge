@@ -36,6 +36,10 @@ type Audit struct {
 // @Router /admin/audit_conn/list [get]
 // @Security token
 func (a *Audit) ConnList(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.AuditQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -51,7 +55,7 @@ func (a *Audit) ConnList(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res, err := service.AllService.AuditService.AuditConnListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AuditService.AuditConnListChecked(scope, query.Page, query.PageSize, func(tx *gorm.DB) {
 		admin.ApplyHistoryRange(tx, from, to)
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
@@ -88,6 +92,10 @@ func (a *Audit) ConnList(c *gin.Context) {
 // @Router /admin/audit_conn/delete [post]
 // @Security token
 func (a *Audit) ConnDelete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AuditConn{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -99,17 +107,14 @@ func (a *Audit) ConnDelete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	l := service.AllService.AuditService.ConnInfoById(f.Id)
-	if l.Id > 0 {
-		err := service.AllService.AuditService.DeleteAuditConn(l)
-		if err == nil {
-			response.Success(c, nil)
+	if err := service.AllService.AuditService.DeleteAuditConn(scope, id); err != nil {
+		if failAdminValidation(c, err) {
 			return
 		}
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	response.Success(c, nil)
 }
 
 // BatchConnDelete
@@ -124,6 +129,10 @@ func (a *Audit) ConnDelete(c *gin.Context) {
 // @Router /admin/audit_conn/batchDelete [post]
 // @Security token
 func (a *Audit) BatchConnDelete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.AuditConnLogIds{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -138,13 +147,14 @@ func (a *Audit) BatchConnDelete(c *gin.Context) {
 		return
 	}
 
-	err := service.AllService.AuditService.BatchDeleteAuditConn(f.Ids)
-	if err == nil {
-		response.Success(c, nil)
+	if err := service.AllService.AuditService.BatchDeleteAuditConn(scope, f.Ids); err != nil {
+		if failAdminValidation(c, err) {
+			return
+		}
+		response.Fail(c, 101, err.Error())
 		return
 	}
-	response.Fail(c, 101, err.Error())
-	return
+	response.Success(c, nil)
 }
 
 // FileList
@@ -168,6 +178,10 @@ func (a *Audit) BatchConnDelete(c *gin.Context) {
 // @Router /admin/audit_file/list [get]
 // @Security token
 func (a *Audit) FileList(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.AuditQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -183,7 +197,7 @@ func (a *Audit) FileList(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res, err := service.AllService.AuditService.AuditFileListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AuditService.AuditFileListChecked(scope, query.Page, query.PageSize, func(tx *gorm.DB) {
 		admin.ApplyHistoryRange(tx, from, to)
 		if query.PeerId != "" {
 			tx.Where("peer_id like ?", "%"+query.PeerId+"%")
@@ -220,6 +234,10 @@ func (a *Audit) FileList(c *gin.Context) {
 // @Router /admin/audit_file/delete [post]
 // @Security token
 func (a *Audit) FileDelete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AuditFile{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -231,17 +249,14 @@ func (a *Audit) FileDelete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	l := service.AllService.AuditService.FileInfoById(f.Id)
-	if l.Id > 0 {
-		err := service.AllService.AuditService.DeleteAuditFile(l)
-		if err == nil {
-			response.Success(c, nil)
+	if err := service.AllService.AuditService.DeleteAuditFile(scope, id); err != nil {
+		if failAdminValidation(c, err) {
 			return
 		}
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	response.Success(c, nil)
 }
 
 // BatchFileDelete
@@ -256,6 +271,10 @@ func (a *Audit) FileDelete(c *gin.Context) {
 // @Router /admin/audit_file/batchDelete [post]
 // @Security token
 func (a *Audit) BatchFileDelete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.AuditFileLogIds{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -270,11 +289,12 @@ func (a *Audit) BatchFileDelete(c *gin.Context) {
 		return
 	}
 
-	err := service.AllService.AuditService.BatchDeleteAuditFile(f.Ids)
-	if err == nil {
-		response.Success(c, nil)
+	if err := service.AllService.AuditService.BatchDeleteAuditFile(scope, f.Ids); err != nil {
+		if failAdminValidation(c, err) {
+			return
+		}
+		response.Fail(c, 101, err.Error())
 		return
 	}
-	response.Fail(c, 101, err.Error())
-	return
+	response.Success(c, nil)
 }

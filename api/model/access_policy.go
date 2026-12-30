@@ -249,6 +249,12 @@ const (
 	AccessReasonRegistrationQuarantined AccessReason = "registration_quarantined"
 	AccessReasonRegistrationGone        AccessReason = "registration_gone"
 	AccessReasonEvaluationError         AccessReason = "evaluation_error"
+	// AccessReasonOrganizationMismatch is the tenant organization barrier: the
+	// requester organization is invalid or disabled, the target peer belongs to
+	// another organization (or organization 0/disabled), or a verified owner is
+	// not a self-service account of the requester's organization. It is never a
+	// switch-bypassable permission denial.
+	AccessReasonOrganizationMismatch AccessReason = "organization_mismatch"
 	// AccessReasonSessionInvalid denies an admission whose session claim
 	// cannot be trusted: a token that is missing, unknown, revoked, expired or
 	// owned by another account, a claimed operator without a token, or a

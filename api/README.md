@@ -169,7 +169,11 @@ guards. Native `/api` routes and the personal `/my/*` routes are unchanged. The
 admin UI menu is projected from the same role model the API guards
 (`route_names` in the login payload), not a literal copy of its route list:
 some API-only surfaces have no page (server audit, for example), and the account
-directory read backs shared components rather than a page of its own.
+directory read backs shared components rather than a page of its own. With
+organizations enabled, a persisted `org_admin` of its own enabled organization
+also gets read-only access to that organization's login history, connection/file
+audit and server audit lists (organization > 0 rows only); log deletion and ACL
+administration remain global-staff administrator actions.
 
 Upgrading from the single `is_admin` flag (schema 309) keeps former admins as
 `admin` and makes every other account `self-service`; the legacy column is
@@ -304,11 +308,13 @@ batch coverage, and IDOR tests cover every new organization user endpoint. The
 exhaustive route matrix classifies every registered route template into exactly
 one of `public`, `personal`, `global-admin`, `org`, `device-token` or
 `capability`; an unlisted route fails the router test rather than falling into a
-default class. Stage 4 data-plane isolation and stage 5 organization UI are not
-part of this surface. Known stage 4 residual gaps include OAuth existing-account
-email matching that can link a provider identity to an existing account in
-another organization, legacy data-plane/native/peer/simple-data/device-token and
-ACL surfaces that are not yet organization-isolated, remaining
+default class. Stage 5 organization UI is not part of this surface. Stage 4
+data-plane isolation is delivered in bounded packages; ACL evaluation and
+administration, log visibility and audit attribution are organization-isolated
+while the flag is on, while legacy peer/device-group/device-token surfaces stay
+on their existing guards until their stage 4 package lands. Known residual gaps
+include OAuth existing-account email matching that can link a provider identity
+to an existing account in another organization, remaining
 `DefaultGroupIdFor`/group assignment paths, and the multi-organization
 public-registration policy boundary; stage 3 intentionally does not change those
 existing OAuth email-match semantics.
@@ -514,9 +520,10 @@ flag off (the default) a presented switch code changes nothing. With it on, a
 live verifier may convert a pure permission denial (`no_grant`,
 `anonymous_assigned`, `unassigned_login_required`,
 `unassigned_admin_required`) into an allow with reason `switch_bypass`; it
-never overrides a validity denial (invalid, disabled, unknown or missing
-registration, quarantined/gone registration, blocked or unverified assignment,
-invalid session, evaluation error). The access admin API edits only the
+never overrides a validity, organization or state denial (invalid, disabled,
+unknown or missing registration, quarantined/gone registration, blocked or
+unverified assignment, `organization_mismatch`, invalid session, evaluation
+error). The access admin API edits only the
 unassigned mode and the rule/grant rows; `SwitchBypass` stays read-only and no
 endpoint changes it (see [Access control administration](#access-control-administration)).
 
@@ -568,6 +575,20 @@ unreachable the mode stays uninitialized (unassigned devices are denied,
 fail-closed), a fixed message is logged, and the read is retried on the next
 projection sync tick (every 10 s while uninitialized).
 
+**Organizations enabled.** A tenant (`self-service`) admission decision requires
+the persisted principal's valid `org_role`, an existing enabled organization,
+and a target peer whose `peers.organization_id` equals that organization;
+another organization, organization 0 or a disabled organization denies with
+`organization_mismatch`, which `SwitchBypass` never overrides. A verified owner
+must be a self-service account of the same enabled organization: a missing
+owner remains `assigned_user_blocked`, a foreign or global-staff owner is
+`organization_mismatch`, and a disabled same-organization owner stays
+`assigned_user_blocked`. User-group rules and device-group grants are loaded for
+a tenant only when both groups, the device group and the non-global-staff
+grantee belong to the same organization > 0; legacy cross-organization and
+organization-0 rows stay stored but are inert. Global staff, anonymous requests
+and flag-off installs keep the legacy matrix and global unassigned policy.
+
 Endpoints under `/api/admin/access` (all administrator-only):
 
 | Method and path | Behavior |
@@ -576,10 +597,10 @@ Endpoints under `/api/admin/access` (all administrator-only):
 | `POST /policy` | `{unassigned, require_deployment?}` updates the unassigned mode after validating `any`, `logged_in` or `admin_only`, and the deployment gate when the optional boolean is present; an omitted `require_deployment` keeps its stored value. `switch_bypass` stays read-only (disabled by decision) |
 | `POST /policy/reset` | re-derives the unassigned mode from the CURRENT HBBS `MUST_LOGIN` (`Y` -> `logged_in`, `N` -> `any`), audits it like `POST /policy`, and returns the updated policy view; `503` when HBBS is unavailable |
 | `GET /user_group_rule/list` | page of directional rules; filters `from_group_id`, `to_group_id` |
-| `POST /user_group_rule/create` | `{from_group_id,to_group_id}`; both groups must exist and the pair must be unique; a self pair is the intra-group rule |
+| `POST /user_group_rule/create` | `{from_group_id,to_group_id}`; both groups must exist and the pair must be unique; a self pair is the intra-group rule; with organizations enabled both groups must belong to the same organization > 0 (cross-organization/organization-0 creation is rejected) |
 | `POST /user_group_rule/delete` | `{id}` |
 | `GET /device_group_grant/list` | page of grants; filters `device_group_id`, `grantee_type`, `grantee_id` |
-| `POST /device_group_grant/create` | `{device_group_id,grantee_type,grantee_id}`; the device group and the user or group grantee must exist and the triple must be unique |
+| `POST /device_group_grant/create` | `{device_group_id,grantee_type,grantee_id}`; the device group and the user or group grantee must exist and the triple must be unique; with organizations enabled both must belong to the same organization > 0 and a user grantee must not be global staff |
 | `POST /device_group_grant/delete` | `{id}` |
 | `GET /report` | pre-activation report; `page`/`page_size` page its unverified list (hard cap 100) |
 
@@ -589,10 +610,14 @@ are the effective values (`page=0` is served and echoed as page 1).
 Every mutation writes a server-observed audit entry (`access_policy_update`,
 `user_group_rule_create`/`_delete`, `device_group_grant_create`/`_delete`) with
 the actual operator, the observed result and bounded id context, in the same
-transaction as the mutation. A policy update records every changed field's
+transaction as the mutation. `server_audits.organization_id` is the shared
+organization of the rule or grant target (0 for organization-0 or legacy
+conflicting rows), and failure/unknown best-effort entries use the same known
+organization context. A policy update records every changed field's
 transition (`unassigned=old->new`, with an empty old mode when the row did not
 exist, and `require_deployment=old->new` for a boolean change). A rejected
-request (unknown group, duplicate pair/triple) writes nothing.
+request (unknown group, duplicate pair/triple, flag-on cross-organization or
+organization-0 reference) writes nothing.
 
 `require_deployment` gates only **new** registrations: when on, HBBS must
 present a matching deployment record for a peer id it is about to register
@@ -757,6 +782,20 @@ also 404, never a confirmed success. A closed row whose `conn_id` was reused is
 never rewritten. Rows with a NULL GUID (created before schema 290) are never
 matched, so no GUID is attributed retroactively.
 
+With organizations enabled, a newly inserted client audit row takes
+`organization_id` from the peer resolved for its `registration_guid` through the
+indexed peer lookup (organization 0 when the GUID is null/unknown or the peer is
+unassigned); update, close, deduplication and historical rows keep their stored
+organization and are never re-attributed. `login_logs.organization_id` is
+written at session issuance from the account's organization (0 for global
+staff). The admin audit lists are readable by global staff with their existing
+guards and, while the flag is on, read-only by an `org_admin` for its own
+enabled organization's organization > 0 rows only; organization-0 rows and
+foreign organizations stay invisible to it, and log deletion remains
+administrator-only. With organizations enabled a batch delete validates every
+id inside scope first and rejects a mixed or unknown batch with no changes;
+flag-off keeps the legacy partial delete.
+
 These rows are untrusted historical client claims, not verified session facts:
 `source=client` marks the reporter. The admin audit lists are the only
 visibility surface; administrators can delete rows and the maintenance pass
@@ -777,6 +816,14 @@ requested row number), the observed `result` (`success`, `failure`, `unknown`,
 `partial`) and a bounded key=value `context`. Context is assembled only from
 typed server values (counts, state names, reason classes): it never contains
 tokens, keys, passwords, client IPs or raw request payloads.
+
+Each row records `organization_id` of the audited object when the action has one
+(`organization_*`, `organization_user_*`, access-group/device-group delete and
+access rule/grant mutations, `my_session_revoke` peer organization, legacy
+`user_delete` target organization), and 0 for global/legacy rows and actions
+without an organization (`access_policy_update`, `backup_export`, server
+commands); failure/unknown best-effort entries use the same known organization
+context (0 when unknown).
 
 Recorded actions:
 
@@ -811,8 +858,10 @@ A second row never contradicts a row the transaction may have committed: an
 ambiguous outcome is always recorded as `unknown`. The post-transaction entry
 is best effort and never changes the operation's returned error.
 `GET /api/admin/server_audit/list` is available to administrators and the
-read-only auditor role; the `delete`/`batchDelete` routes are administrator-only.
-There is no personal list. Administrators can delete rows explicitly, and the
+read-only auditor role, and while organizations are enabled read-only to an
+`org_admin` for its own enabled organization's organization > 0 rows; the
+`delete`/`batchDelete` routes are administrator-only (an `org_admin` receives
+403). There is no personal list. Administrators can delete rows explicitly, and the
 maintenance pass purges rows older than the configured audit retention window
 (default 90 days; 0 keeps them). Neither is an immutability guarantee: an
 administrator can delete audit rows, including the rows of their own actions,

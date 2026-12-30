@@ -1,11 +1,11 @@
-﻿package service
+package service
 
 import (
 	"errors"
 	"strconv"
 
-	"rustdesk-server/api/model"
 	"gorm.io/gorm"
+	"rustdesk-server/api/model"
 )
 
 type GroupService struct {
@@ -46,11 +46,12 @@ func (us *GroupService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)
 	return res, nil
 }
 
-// Create 
+// Create
 func (us *GroupService) Create(u *model.Group) error {
 	res := DB.Create(u).Error
 	return res
 }
+
 // Delete removes a Group and nulls out user.group_id references in a transaction.
 // It also removes every directional user-group rule that names the group in
 // either direction and every device-group grant that names it as the group
@@ -65,8 +66,15 @@ func (us *GroupService) Delete(u *model.Group, operator *model.User) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid group")
 	}
+	orgID := u.OrganizationId
 	var clearedUsers, removedRules, removedGrants int64
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
+		var target model.Group
+		if err := tx.Select("id", "organization_id").Where("id = ?", u.Id).First(&target).Error; err == nil {
+			orgID = target.OrganizationId
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
 		res := tx.Model(&model.User{}).Where("group_id = ?", u.Id).Update("group_id", 0)
 		if res.Error != nil {
 			return res.Error
@@ -92,11 +100,12 @@ func (us *GroupService) Delete(u *model.Group, operator *model.User) error {
 		context.Count("removed_rules", removedRules)
 		context.Count("removed_grants", removedGrants)
 		return recordServerAudit(tx, ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionAccessGroupDelete,
-			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
-			Context:  context,
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionAccessGroupDelete,
+			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
+			Context:        context,
 		})
 	})
 	if outcome.txErr == nil {
@@ -104,16 +113,17 @@ func (us *GroupService) Delete(u *model.Group, operator *model.User) error {
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionAccessGroupDelete,
-			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionAccessGroupDelete,
+			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
 		},
 		outcome, serverAuditFailureReason(outcome.closureErr), rowRollbackVerified(&model.Group{}, u.Id),
 	))
 	return outcome.txErr
 }
 
-// Update 
+// Update
 func (us *GroupService) Update(u *model.Group) error {
 	return DB.Model(u).Updates(u).Error
 }
@@ -146,6 +156,7 @@ func (us *GroupService) DeviceGroupCreate(u *model.DeviceGroup) error {
 	res := DB.Create(u).Error
 	return res
 }
+
 // DeviceGroupDelete removes a DeviceGroup, nulls out peer.group_id references
 // and removes its device-group grants in a transaction. peer.group_id stores
 // DeviceGroup IDs (the peer admin UI populates the group dropdown from
@@ -158,8 +169,15 @@ func (us *GroupService) DeviceGroupDelete(u *model.DeviceGroup, operator *model.
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid device group")
 	}
+	orgID := u.OrganizationId
 	var clearedPeers, removedGrants int64
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
+		var target model.DeviceGroup
+		if err := tx.Select("id", "organization_id").Where("id = ?", u.Id).First(&target).Error; err == nil {
+			orgID = target.OrganizationId
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
 		res := tx.Model(&model.Peer{}).Where("group_id = ?", u.Id).Update("group_id", 0)
 		if res.Error != nil {
 			return res.Error
@@ -177,11 +195,12 @@ func (us *GroupService) DeviceGroupDelete(u *model.DeviceGroup, operator *model.
 		context.Count("cleared_peers", clearedPeers)
 		context.Count("removed_grants", removedGrants)
 		return recordServerAudit(tx, ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionDeviceGroupDelete,
-			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
-			Context:  context,
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceGroupDelete,
+			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
+			Context:        context,
 		})
 	})
 	if outcome.txErr == nil {
@@ -189,9 +208,10 @@ func (us *GroupService) DeviceGroupDelete(u *model.DeviceGroup, operator *model.
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionDeviceGroupDelete,
-			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceGroupDelete,
+			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
 		},
 		outcome, serverAuditFailureReason(outcome.closureErr), rowRollbackVerified(&model.DeviceGroup{}, u.Id),
 	))

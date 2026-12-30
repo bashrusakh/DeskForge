@@ -148,11 +148,37 @@ func (as *AuditService) RecordAuditConn(u *model.AuditConn) error {
 	}
 }
 
+// auditOrganizationForGuid resolves the organization of the peer row carrying
+// the registration GUID with one indexed peers.guid lookup. A NULL/empty GUID,
+// missing peer or unassigned peer contributes organization 0. It is used only
+// when inserting a client audit row; close/update and deduplicated retries
+// never rewrite organization_id.
+func auditOrganizationForGuid(db *gorm.DB, registrationGuid *string) (uint, error) {
+	if db == nil || registrationGuid == nil || *registrationGuid == "" {
+		return 0, nil
+	}
+	var peer model.Peer
+	err := db.Select("organization_id").Where("guid = ?", *registrationGuid).First(&peer).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return peer.OrganizationId, nil
+}
+
 // insertAuditConnOnce inserts a new event. The unique dedup key makes a
-// retried report idempotent: the losing insert is already recorded.
+// retried report idempotent: the losing insert is already recorded and keeps
+// its original organization attribution.
 func insertAuditConnOnce(u *model.AuditConn) error {
+	orgID, err := auditOrganizationForGuid(DB, u.RegistrationGuid)
+	if err != nil {
+		return err
+	}
+	u.OrganizationId = orgID
 	u.DedupKey = auditConnDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
-	err := DB.Create(u).Error
+	err = DB.Create(u).Error
 	if err != nil && isDuplicateKeyError(err) {
 		return nil
 	}
@@ -369,11 +395,17 @@ func updateAuditConnFields(u *model.AuditConn) error {
 	})
 }
 
-// AuditConnListChecked reports database failures to the history UI.
-func (as *AuditService) AuditConnListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AuditConnList, error) {
+// AuditConnListChecked reports database failures to the history UI. Global
+// scope keeps the legacy unfiltered read; an organization scope reads only
+// rows of that organization > 0, so organization-0 and foreign rows are
+// invisible.
+func (as *AuditService) AuditConnListChecked(scope Scope, page, pageSize uint, where func(tx *gorm.DB)) (*model.AuditConnList, error) {
 	res := &model.AuditConnList{AuditConns: []*model.AuditConn{}}
 	res.SetRequest(page, pageSize)
-	tx := DB.Model(&model.AuditConn{})
+	tx, err := ScopeQuery(DB.Model(&model.AuditConn{}), scope)
+	if err != nil {
+		return res, err
+	}
 	if where != nil {
 		where(tx)
 	}
@@ -386,29 +418,23 @@ func (as *AuditService) AuditConnListChecked(page, pageSize uint, where func(tx 
 	return res, nil
 }
 
-func (as *AuditService) DeleteAuditConn(u *model.AuditConn) error {
-	return DB.Delete(u).Error
+// DeleteAuditConn removes one connection audit row inside scope. Foreign and
+// absent ids return the same gorm.ErrRecordNotFound.
+func (as *AuditService) DeleteAuditConn(scope Scope, id uint) error {
+	return deleteRowInScope[model.AuditConn](DB, scope, id)
 }
 
-// ConnInfoById
-func (as *AuditService) ConnInfoById(id uint) (res *model.AuditConn) {
-	res = &model.AuditConn{}
-	DB.Where("id = ?", id).First(res)
-	return
-}
-
-// FileInfoById
-func (as *AuditService) FileInfoById(id uint) (res *model.AuditFile) {
-	res = &model.AuditFile{}
-	DB.Where("id = ?", id).First(res)
-	return
-}
-
-// AuditFileListChecked reports database failures to the history UI.
-func (as *AuditService) AuditFileListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.AuditFileList, error) {
+// AuditFileListChecked reports database failures to the history UI. Global
+// scope keeps the legacy unfiltered read; an organization scope reads only
+// rows of that organization > 0, so organization-0 and foreign rows are
+// invisible.
+func (as *AuditService) AuditFileListChecked(scope Scope, page, pageSize uint, where func(tx *gorm.DB)) (*model.AuditFileList, error) {
 	res := &model.AuditFileList{AuditFiles: []*model.AuditFile{}}
 	res.SetRequest(page, pageSize)
-	tx := DB.Model(&model.AuditFile{})
+	tx, err := ScopeQuery(DB.Model(&model.AuditFile{}), scope)
+	if err != nil {
+		return res, err
+	}
 	if where != nil {
 		where(tx)
 	}
@@ -423,9 +449,10 @@ func (as *AuditService) AuditFileListChecked(page, pageSize uint, where func(tx 
 
 // RecordAuditFile stores one client-reported file audit event. Correlation
 // and deduplication follow RecordAuditConn: the row carries the resolved
-// registration GUID, the client source marker and a dedup key only when the
-// event has a stable one. The connection id, when the client sent one, is part
-// of that key.
+// registration GUID, the peer's organization at insert time, the client source
+// marker and a dedup key only when the event has a stable one. The connection
+// id, when the client sent one, is part of that key; a deduplicated retry keeps
+// the original row and its organization.
 func (as *AuditService) RecordAuditFile(u *model.AuditFile) error {
 	if u == nil {
 		return errors.New("audit file: nil record")
@@ -436,22 +463,29 @@ func (as *AuditService) RecordAuditFile(u *model.AuditFile) error {
 	if err := ValidateAuditConnId(u.ConnId); err != nil {
 		return err
 	}
+	orgID, err := auditOrganizationForGuid(DB, u.RegistrationGuid)
+	if err != nil {
+		return err
+	}
+	u.OrganizationId = orgID
 	u.DedupKey = auditFileDedupKey(u.RegistrationGuid, u.ConnId, u.Nonce)
-	err := DB.Create(u).Error
+	err = DB.Create(u).Error
 	if err != nil && isDuplicateKeyError(err) {
 		return nil
 	}
 	return err
 }
 
-func (as *AuditService) DeleteAuditFile(u *model.AuditFile) error {
-	return DB.Delete(u).Error
+// DeleteAuditFile removes one file audit row inside scope. Foreign and absent
+// ids return the same gorm.ErrRecordNotFound.
+func (as *AuditService) DeleteAuditFile(scope Scope, id uint) error {
+	return deleteRowInScope[model.AuditFile](DB, scope, id)
 }
 
-func (as *AuditService) BatchDeleteAuditConn(ids []uint) error {
-	return DB.Where("id in (?)", ids).Delete(&model.AuditConn{}).Error
+func (as *AuditService) BatchDeleteAuditConn(scope Scope, ids []uint) error {
+	return deleteRowsByIDsInScope[model.AuditConn](DB, scope, ids, organizationsFeatureEnabled())
 }
 
-func (as *AuditService) BatchDeleteAuditFile(ids []uint) error {
-	return DB.Where("id in (?)", ids).Delete(&model.AuditFile{}).Error
+func (as *AuditService) BatchDeleteAuditFile(scope Scope, ids []uint) error {
+	return deleteRowsByIDsInScope[model.AuditFile](DB, scope, ids, organizationsFeatureEnabled())
 }

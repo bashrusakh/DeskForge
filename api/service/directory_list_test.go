@@ -67,9 +67,9 @@ func TestDirectoryListCheckedReportsDatabaseFailure(t *testing.T) {
 		"server cmd states":  func() error { _, err := (&ServerCmdService{}).AllCmdStates(); return err },
 		"tags":               func() error { _, err := (&TagService{}).ListChecked(1, 10, nil); return err },
 		"collection tags":    func() error { _, err := (&TagService{}).ListByUserIdAndCollectionIdChecked(1, 0); return err },
-		"connection history": func() error { _, err := (&AuditService{}).AuditConnListChecked(1, 10, nil); return err },
-		"file history":       func() error { _, err := (&AuditService{}).AuditFileListChecked(1, 10, nil); return err },
-		"login history":      func() error { _, err := (&LoginLogService{}).ListChecked(1, 10, nil); return err },
+		"connection history": func() error { _, err := (&AuditService{}).AuditConnListChecked(GlobalScope(), 1, 10, nil); return err },
+		"file history":       func() error { _, err := (&AuditService{}).AuditFileListChecked(GlobalScope(), 1, 10, nil); return err },
+		"login history":      func() error { _, err := (&LoginLogService{}).ListChecked(GlobalScope(), 1, 10, nil); return err },
 		"shared sessions":    func() error { _, err := (&ShareRecordService{}).ListChecked(1, 10, nil); return err },
 		"api sessions":       func() error { _, err := (&UserService{}).TokenListChecked(1, 10, nil); return err },
 	}

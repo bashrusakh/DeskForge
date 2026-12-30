@@ -32,7 +32,7 @@ func newAuditTestDB(t *testing.T) *gorm.DB {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.AuditConn{}, &model.AuditFile{}); err != nil {
+	if err := db.AutoMigrate(&model.AuditConn{}, &model.AuditFile{}, &model.Peer{}); err != nil {
 		t.Fatalf("migrate audit tables: %v", err)
 	}
 	previousDB, previousLogger := DB, Logger
@@ -681,7 +681,7 @@ func newAuditRaceTestDB(t *testing.T) (db, claimDB *gorm.DB) {
 	if err := db.Exec("PRAGMA read_uncommitted = 1").Error; err != nil {
 		t.Fatalf("enable shared-cache read uncommitted: %v", err)
 	}
-	if err := db.AutoMigrate(&model.AuditConn{}, &model.AuditFile{}); err != nil {
+	if err := db.AutoMigrate(&model.AuditConn{}, &model.AuditFile{}, &model.Peer{}); err != nil {
 		t.Fatalf("migrate audit tables: %v", err)
 	}
 	previousDB, previousLogger := DB, Logger

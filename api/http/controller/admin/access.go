@@ -21,8 +21,13 @@ type Access struct{}
 
 // accessFailed maps an access service error to the response contract.
 func accessFailed(c *gin.Context, err error) {
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	case errors.Is(err, service.ErrAccessRuleOrganizationInvalid),
+		errors.Is(err, service.ErrAccessGrantOrganizationInvalid):
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
 	response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())

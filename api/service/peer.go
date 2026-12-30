@@ -376,6 +376,15 @@ func peerAuditEntry(operator *model.User, action string, peer *model.Peer) Serve
 	}
 }
 
+// mySessionRevokeAuditEntry attributes a session revoke audit to the peer's
+// organization (0 for an unassigned peer). Other peer actions keep their
+// generic helper so their attribution can evolve separately.
+func mySessionRevokeAuditEntry(operator *model.User, peer *model.Peer) ServerAuditEntry {
+	entry := peerAuditEntry(operator, model.ServerAuditActionMySessionRevoke, peer)
+	entry.OrganizationId = peer.OrganizationId
+	return entry
+}
+
 // peerAuditRequested is the entry for a requested row without a peer
 // snapshot.
 func peerAuditRequested(operator *model.User, action string, rowId uint) ServerAuditEntry {
@@ -509,7 +518,7 @@ func (ps *PeerService) revokeUserDeviceSessionsBatch(scope Scope, enforceOwner b
 	peerSnapshots := make(map[uint]model.Peer, len(requested))
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		var peers []model.Peer
-		peerQuery := tx.Select("row_id", "id", "uuid", "guid").Where("row_id in (?)", requested)
+		peerQuery := tx.Select("row_id", "id", "uuid", "guid", "organization_id").Where("row_id in (?)", requested)
 		if enforceOwner {
 			peerQuery = peerQuery.Where("user_id = ?", userId)
 			if !scope.Global {
@@ -556,7 +565,7 @@ func (ps *PeerService) revokeUserDeviceSessionsBatch(scope Scope, enforceOwner b
 				attemptedTokenIds = append(attemptedTokenIds, ids...)
 			}
 			revoked += count
-			entry := peerAuditEntry(operator, model.ServerAuditActionMySessionRevoke, &peer)
+			entry := mySessionRevokeAuditEntry(operator, &peer)
 			entry.Context.Count("revoked", count)
 			if err := recordServerAudit(tx, entry); err != nil {
 				return err
@@ -572,7 +581,7 @@ func (ps *PeerService) revokeUserDeviceSessionsBatch(scope Scope, enforceOwner b
 	for _, id := range requested {
 		entry := peerAuditRequested(operator, model.ServerAuditActionMySessionRevoke, id)
 		if peer, ok := peerSnapshots[id]; ok {
-			entry = peerAuditEntry(operator, model.ServerAuditActionMySessionRevoke, &peer)
+			entry = mySessionRevokeAuditEntry(operator, &peer)
 		}
 		entry = serverAuditFailedEntry(entry, outcome, reason, rollbackVerified)
 		recordServerAuditBestEffort(entry)

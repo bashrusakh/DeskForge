@@ -377,14 +377,17 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 		return errors.New("invalid account")
 	}
 	var clearedAssignments int64
+	var targetOrgID uint
 	var outcome serverAuditTxResult
 	for attempt := 0; attempt < 3; attempt++ {
 		clearedAssignments = 0
+		targetOrgID = 0
 		snapshot, snapshotErr := readAccountSnapshot(u.Id)
 		needsGlobalGuard := snapshotErr == nil && us.IsAdmin(snapshot)
 		orgID := uint(0)
 		if snapshotErr == nil {
 			orgID = snapshot.OrganizationId
+			targetOrgID = orgID
 		}
 		outcome = serverAuditTransaction(func(tx *gorm.DB) error {
 			if snapshotErr != nil {
@@ -439,9 +442,10 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 	}
 	entry := serverAuditFailedEntry(
 		ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionUserDelete,
-			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
+			OrganizationId: targetOrgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionUserDelete,
+			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
 		},
 		outcome, serverAuditFailureReason(outcome.closureErr), accountRollbackVerified(u.Id),
 	)
@@ -515,11 +519,12 @@ func (us *UserService) deleteAccountTx(tx *gorm.DB, current *model.User, operato
 	var context ServerAuditContext
 	context.Count("cleared_assignments", *clearedAssignments)
 	return recordServerAudit(tx, ServerAuditEntry{
-		Operator: operator,
-		Action:   model.ServerAuditActionUserDelete,
-		ObjectId: strconv.FormatUint(uint64(current.Id), 10),
-		Result:   model.ServerAuditResultSuccess,
-		Context:  context,
+		OrganizationId: current.OrganizationId,
+		Operator:       operator,
+		Action:         model.ServerAuditActionUserDelete,
+		ObjectId:       strconv.FormatUint(uint64(current.Id), 10),
+		Result:         model.ServerAuditResultSuccess,
+		Context:        context,
 	})
 }
 

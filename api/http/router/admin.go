@@ -276,7 +276,7 @@ func OauthBind(rg *gin.RouterGroup) {
 }
 func LoginLogBind(rg *gin.RouterGroup) {
 	cont := &admin.LoginLog{}
-	read := rg.Group("/login_log").Use(privilegedGuard()...)
+	read := rg.Group("/login_log").Use(dualRoleGuard(model.RoleAdmin, model.RoleOperator, model.RoleAuditor)...)
 	read.GET("/list", cont.List)
 	write := rg.Group("/login_log").Use(adminGuard()...)
 	write.POST("/delete", cont.Delete)
@@ -284,12 +284,12 @@ func LoginLogBind(rg *gin.RouterGroup) {
 }
 func AuditBind(rg *gin.RouterGroup) {
 	cont := &admin.Audit{}
-	connRead := rg.Group("/audit_conn").Use(auditorGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
+	connRead := rg.Group("/audit_conn").Use(dualRoleGuard(model.RoleAdmin, model.RoleAuditor)...).Use(featureGuard(model.LicenseFeatureAudit))
 	connRead.GET("/list", cont.ConnList)
 	connWrite := rg.Group("/audit_conn").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
 	connWrite.POST("/delete", cont.ConnDelete)
 	connWrite.POST("/batchDelete", cont.BatchConnDelete)
-	fileRead := rg.Group("/audit_file").Use(auditorGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
+	fileRead := rg.Group("/audit_file").Use(dualRoleGuard(model.RoleAdmin, model.RoleAuditor)...).Use(featureGuard(model.LicenseFeatureAudit))
 	fileRead.GET("/list", cont.FileList)
 	fileWrite := rg.Group("/audit_file").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
 	fileWrite.POST("/delete", cont.FileDelete)
@@ -302,7 +302,7 @@ func AuditBind(rg *gin.RouterGroup) {
 // are the retention mechanisms.
 func ServerAuditBind(rg *gin.RouterGroup) {
 	cont := &admin.ServerAudit{}
-	read := rg.Group("/server_audit").Use(auditorGuard()...)
+	read := rg.Group("/server_audit").Use(dualRoleGuard(model.RoleAdmin, model.RoleAuditor)...)
 	read.GET("/list", cont.List)
 	write := rg.Group("/server_audit").Use(adminGuard()...)
 	write.POST("/delete", cont.Delete)

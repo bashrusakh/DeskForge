@@ -211,7 +211,7 @@ func TestServerAuditRecordListFilterSortPaginate(t *testing.T) {
 		}, 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			res, err := (&ServerAuditService{}).ListChecked(1, 10, test.filter)
+			res, err := (&ServerAuditService{}).ListChecked(GlobalScope(), 1, 10, test.filter)
 			if err != nil {
 				t.Fatalf("ListChecked() error = %v", err)
 			}
@@ -221,7 +221,7 @@ func TestServerAuditRecordListFilterSortPaginate(t *testing.T) {
 		})
 	}
 
-	desc, err := (&ServerAuditService{}).ListChecked(1, 10, ServerAuditFilter{})
+	desc, err := (&ServerAuditService{}).ListChecked(GlobalScope(), 1, 10, ServerAuditFilter{})
 	if err != nil {
 		t.Fatalf("default list: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestServerAuditRecordListFilterSortPaginate(t *testing.T) {
 			t.Fatalf("default order ids = %v, want newest first", serverAuditIds(desc.ServerAudits))
 		}
 	}
-	asc, err := (&ServerAuditService{}).ListChecked(1, 10, ServerAuditFilter{SortOrder: "asc"})
+	asc, err := (&ServerAuditService{}).ListChecked(GlobalScope(), 1, 10, ServerAuditFilter{SortOrder: "asc"})
 	if err != nil {
 		t.Fatalf("asc list: %v", err)
 	}
@@ -240,14 +240,14 @@ func TestServerAuditRecordListFilterSortPaginate(t *testing.T) {
 			t.Fatalf("asc order ids = %v", serverAuditIds(asc.ServerAudits))
 		}
 	}
-	page, err := (&ServerAuditService{}).ListChecked(2, 2, ServerAuditFilter{})
+	page, err := (&ServerAuditService{}).ListChecked(GlobalScope(), 2, 2, ServerAuditFilter{})
 	if err != nil {
 		t.Fatalf("paginated list: %v", err)
 	}
 	if page.Total != 5 || len(page.ServerAudits) != 2 || page.ServerAudits[0].Id != desc.ServerAudits[2].Id {
 		t.Fatalf("page 2 = %v (total %d)", serverAuditIds(page.ServerAudits), page.Total)
 	}
-	if _, err := (&ServerAuditService{}).ListChecked(1, 10, ServerAuditFilter{SortOrder: "sideways"}); err == nil {
+	if _, err := (&ServerAuditService{}).ListChecked(GlobalScope(), 1, 10, ServerAuditFilter{SortOrder: "sideways"}); err == nil {
 		t.Fatal("unsupported sort_order accepted")
 	}
 }
@@ -262,19 +262,19 @@ func TestServerAuditDeleteAndBatchDelete(t *testing.T) {
 		}
 	}
 	rows := loadServerAuditRows(t, db)
-	if err := (&ServerAuditService{}).Delete(rows[0].Id); err != nil {
+	if err := (&ServerAuditService{}).Delete(GlobalScope(), rows[0].Id); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if err := (&ServerAuditService{}).BatchDelete([]uint{rows[1].Id, rows[2].Id}); err != nil {
+	if err := (&ServerAuditService{}).BatchDelete(GlobalScope(), []uint{rows[1].Id, rows[2].Id}); err != nil {
 		t.Fatalf("batch delete: %v", err)
 	}
 	if count := countAuditRows(t, db, &model.ServerAudit{}); count != 0 {
 		t.Fatalf("rows after deletion = %d, want 0", count)
 	}
-	if err := (&ServerAuditService{}).Delete(rows[0].Id); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := (&ServerAuditService{}).Delete(GlobalScope(), rows[0].Id); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("delete of a missing row error = %v, want record not found", err)
 	}
-	if err := (&ServerAuditService{}).BatchDelete(nil); err != nil {
+	if err := (&ServerAuditService{}).BatchDelete(GlobalScope(), nil); err != nil {
 		t.Fatalf("empty batch delete: %v", err)
 	}
 }
