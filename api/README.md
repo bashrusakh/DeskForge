@@ -173,7 +173,12 @@ directory read backs shared components rather than a page of its own. With
 organizations enabled, a persisted `org_admin` of its own enabled organization
 also gets read-only access to that organization's login history, connection/file
 audit and server audit lists (organization > 0 rows only); log deletion and ACL
-administration remain global-staff administrator actions.
+administration remain global-staff administrator actions. With organizations
+enabled, an `org_admin` may also manage peers of its own enabled organization
+(`GET /api/admin/peer/list`, `GET /api/admin/peer/detail/{id}` and
+`POST /api/admin/peer/update|assign|status|delete|batchDelete`); `peer/create`
+and `peer/import` remain global-staff-only, and flag-off keeps the original
+operator guard behavior.
 
 Upgrading from the single `is_admin` flag (schema 309) keeps former admins as
 `admin` and makes every other account `self-service`; the legacy column is
@@ -212,9 +217,9 @@ guards:
 | `POST /api/admin/organization/update` | Global administrator only; optional `name`, `seat_limit` and `status` (`0` disabled, `1` enabled/re-enabled); audited |
 | `POST /api/admin/organization/disable` | Global administrator only; disables organization and revokes non-global member sessions/tokens in the same audited transaction |
 | `GET /api/admin/org/current` | Read-only selected/own organization metadata |
-| `GET /api/admin/org/license` | Read-only license projection: state, expiry, complete known granted and denied license features, quotas and only this organization's usage/seats; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
+| `GET /api/admin/org/license` | Read-only license projection: state, expiry, complete known granted and denied license features, quotas and only this organization's usage/seats; device quotas count peers owned by the organization (`peers.organization_id`) with the same managed/assignment predicates as global usage; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
 | `GET /api/admin/org/users` | Read-only paginated organization members; excludes global staff accounts and organization 0; not gated by the `multi_user` feature |
-| `GET /api/admin/org/dashboard` | Organization-only counters: users/statuses, groups, device groups and devices attributed by verified owner, else device group, else server-level |
+| `GET /api/admin/org/dashboard` | Organization-only counters: users/statuses, groups, device groups and catalog devices owned by the organization (`peers.organization_id`) |
 | `POST /api/admin/org/users/create` | `org_admin` own organization or global administrator validated `org_id`; creates a self-service member with org role `org_admin`/`org_member`, an organization-owned group or the organization default group, optional bcrypt password, optional status `1`/`2`; requires `multi_user` unless the activation profile is `off`, rejects enforced expired licenses, enforces seat and global user quotas, audited |
 | `POST /api/admin/org/users/update` | Optional `username`, `email`, `nickname`, `remark`, `group_id` and `org_role` pointers; status, global role and `organization_id` are not writable; self organization-role changes and last-active-`org_admin` demotion are refused; organization-role changes revoke target tokens in the same transaction; audited |
 | `POST /api/admin/org/users/status` | Sets status `1` enabled or `2` disabled/blocked; self status changes and disabling the last active `org_admin` are refused; disabling revokes all target sessions/tokens in the same transaction; audited |
@@ -310,14 +315,79 @@ one of `public`, `personal`, `global-admin`, `org`, `device-token` or
 `capability`; an unlisted route fails the router test rather than falling into a
 default class. Stage 5 organization UI is not part of this surface. Stage 4
 data-plane isolation is delivered in bounded packages; ACL evaluation and
-administration, log visibility and audit attribution are organization-isolated
-while the flag is on, while legacy peer/device-group/device-token surfaces stay
-on their existing guards until their stage 4 package lands. Known residual gaps
-include OAuth existing-account email matching that can link a provider identity
-to an existing account in another organization, remaining
-`DefaultGroupIdFor`/group assignment paths, and the multi-organization
-public-registration policy boundary; stage 3 intentionally does not change those
-existing OAuth email-match semantics.
+administration, log visibility and audit attribution, peer organization
+lifecycle and peer admin org_admin scoping, and Stage 3 device attribution on
+`peers.organization_id` are organization-isolated while the flag is on, while
+legacy device-group/device-token admin surfaces stay on their existing guards
+until their stage 4 package lands. Known residual gaps include OAuth
+existing-account email matching that can link a provider identity to an existing
+account in another organization, remaining `DefaultGroupIdFor`/group assignment
+paths, and the multi-organization public-registration policy boundary; stage 3
+intentionally does not change those existing OAuth email-match semantics.
+
+## Peer organization and lifecycle (stage 4)
+
+`peers.organization_id` is the single authoritative device owner (`0` means
+unassigned/server-level and is visible only to global staff). The column is
+hidden from JSON and no peer request form accepts `organization_id`.
+
+- **Set once.** A new peer row receives an organization from a **consumed**
+  `device_deployments` reservation only when `id`, canonical lower-case
+  `uuid_hex` and canonical lower-case `pk_hex` match exactly, the reservation's
+  organization is positive and enabled, and the row is created by the peer
+  claim path or import (both read the public key through `peer-get`). Projection
+  sync inserts unseen rows from the lean snapshot without a public key: when a
+  consumed reservation matches `id + uuid_hex`, it performs a bounded
+  `peer-get` point read **before** the short insert transaction to confirm
+  `pk_hex`; an unavailable, unmatched or empty public key leaves the row at
+  organization 0 so it can be claimed later. A public key is never fetched
+  inside a database transaction and no point read is made without a matching
+  consumed reservation. `AssignDevice` sets organization 0 -> O from the
+  target self-service owner or device-group organization O: the owner must be
+  an enabled self-service account with a valid organization role in O (global
+  staff can never be assigned as an owner), the device group must belong to O,
+  both organizations must match, and global staff assignments keep the same
+  ownership checks. An existing organization 0 row may be claimed only while
+  its existing owner/group are absent or belong to O; a downgrade-state row
+  whose owner/group belong elsewhere is refused and concurrent claim losers are
+  refused by the row lock and conditional `organization_id = 0` update.
+- **Never changed afterward.** API operations do not transfer devices between
+  organizations; clearing the owner/group and `peer_delete` preserve the
+  organization. Projection sync and claim resolution update only HBBS fields
+  (identity, match state, presence, status) and never overwrite organization,
+  owner, group, assignment, alias or note; `PeerService.Update`, `UpdateAdmin`
+  and import use explicit column allowlists without `organization_id`.
+- **Lifecycle fencing and audit.** All HBBS loopback commands (`peer_status`,
+  `peer_delete`, read-back `peer-get`) run before the short database
+  transaction; the transaction fences the row by `guid`/match state, applies
+  the transition and writes the success audit entry atomically. An unavailable
+  or ambiguous HBBS answer leaves the projection unchanged and records only a
+  best-effort failure/unknown audit entry. Repeated status/delete/assign
+  requests at the already reached state are idempotent successes without a new
+  success audit, and delete reconcile accepts `guid` with `match_state IN
+  (matched, registration_gone)`. `peer/batchDelete` with organizations enabled
+  pre-validates that every requested row exists inside the caller's scope
+  before the first HBBS call; a mixed, foreign or missing batch is rejected as
+  a whole with no HBBS calls and no changes, while flag-off keeps the legacy
+  per-row partial behavior. All `peer_*` server audit entries (including
+  failure/unknown entries) carry the peer's organization at event time,
+  `0` when unassigned; contexts remain typed counts/state/reason/id transitions
+  only.
+- **Admin scope.** With organizations enabled, peer list/detail/update/assign/
+  status/delete/batchDelete admit an `org_admin` for its own enabled
+  organization (query/body `org_id` values are ignored) or global staff with
+  the legacy `GlobalScope`; foreign and absent rows return the same not-found
+  envelope with no side effect. `peer/create` and `peer/import` remain
+  global-staff-only, and a legacy-created peer row is unassigned
+  (`organization_id = 0`). Flag-off keeps the original operator guard.
+- **Stage 3 device attribution.** Organization dashboard, license usage and
+  quota counts read `peers.organization_id` directly (no owner/group join-CASE):
+  dashboard counts catalog peers owned by the organization; organization
+  `managed_devices` uses the global predicate `(user_id > 0 OR group_id > 0)
+  AND match_state <> registration_gone`; organization `assignments` uses
+  `user_id > 0 AND match_state <> registration_gone`. Registration-gone,
+  organization-0 and foreign peers are excluded. The historical schema-313
+  backfill remains historical; no retroactive reattribution is performed.
 
 ## Local server commands
 

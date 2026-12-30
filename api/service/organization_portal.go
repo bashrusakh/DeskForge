@@ -25,45 +25,30 @@ func orgMemberQuery(db *gorm.DB, orgID uint) *gorm.DB {
 	return db.Where(orgMemberFilter, orgMemberArgs(orgID)...)
 }
 
-// orgDeviceAttributionExpr is the single v1 device-to-organization rule:
-// a verified owner's organization wins, otherwise the device group's
-// organization, otherwise 0. Unverified owners and global staff never grant
-// an organization attribution.
-const orgDeviceAttributionExpr = "CASE WHEN peers.user_id > 0 AND peers.assignment_state = ? AND owner.id IS NOT NULL THEN CASE WHEN owner.role NOT IN (?, ?, ?) THEN owner.organization_id ELSE 0 END ELSE COALESCE(dg.organization_id, 0) END"
-
-func orgDeviceAttributionArgs(orgID uint) []any {
-	return []any{
-		model.PeerAssignmentStateVerified,
-		model.RoleAdmin, model.RoleOperator, model.RoleAuditor,
-		orgID,
-	}
-}
-
-func orgAttributedPeerQuery(db *gorm.DB, orgID uint, catalogOnly bool) *gorm.DB {
-	tx := db.Model(&model.Peer{}).
-		Joins("LEFT JOIN users AS owner ON owner.id = peers.user_id").
-		Joins("LEFT JOIN device_groups AS dg ON dg.id = peers.group_id").
-		Where(orgDeviceAttributionExpr+" = ?", orgDeviceAttributionArgs(orgID)...)
+// countOrgDevices counts peers owned by orgID. Catalog counts use the same
+// catalog scope as the global device directory; non-catalog counts use the
+// global ManagedDeviceCount predicate: a stored owner or device group on a row
+// that is not registration_gone.
+func countOrgDevices(db *gorm.DB, orgID uint, catalogOnly bool) (int64, error) {
+	tx := db.Model(&model.Peer{}).Where("organization_id = ?", orgID)
 	if catalogOnly {
 		tx = tx.Scopes(model.PeerCatalogScope())
 	} else {
-		tx = tx.Where("peers.match_state <> ?", model.PeerMatchStateRegistrationGone)
+		tx = tx.Where("(user_id > 0 OR group_id > 0) AND match_state <> ?", model.PeerMatchStateRegistrationGone)
 	}
-	return tx
-}
-
-func countOrgDevices(db *gorm.DB, orgID uint, catalogOnly bool) (int64, error) {
 	var count int64
-	err := orgAttributedPeerQuery(db, orgID, catalogOnly).Count(&count).Error
+	err := tx.Count(&count).Error
 	return count, err
 }
 
+// countOrgAssignedDevices uses the same assignment predicate as the global
+// AssignedDeviceCount: any stored owner on a non-gone row, restricted to peers
+// owned by orgID.
 func countOrgAssignedDevices(db *gorm.DB, orgID uint) (int64, error) {
 	var count int64
-	sub := orgMemberQuery(db.Model(&model.User{}).Select("id"), orgID)
 	err := db.Model(&model.Peer{}).
-		Where("user_id IN (?) AND assignment_state = ? AND match_state <> ?",
-			sub, model.PeerAssignmentStateVerified, model.PeerMatchStateRegistrationGone).
+		Where("organization_id = ? AND user_id > 0 AND match_state <> ?",
+			orgID, model.PeerMatchStateRegistrationGone).
 		Count(&count).Error
 	return count, err
 }

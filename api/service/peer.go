@@ -347,7 +347,13 @@ func (ps *PeerService) deletedPeerIds(scope Scope, ids []string) (map[string]boo
 
 // Create inserts a peer row, enforcing the quotas the row consumes (see
 // PeerQuotaNames). An unmanaged row consumes none and takes no quota guard.
+// A legacy-created row is unassigned (organization_id = 0); organization
+// ownership is set only by the peer organization state machine.
 func (ps *PeerService) Create(u *model.Peer) error {
+	if u == nil {
+		return errors.New("invalid peer")
+	}
+	u.OrganizationId = 0
 	names := PeerQuotaNames(u.UserId, u.GroupId)
 	if len(names) == 0 {
 		return DB.Create(u).Error
@@ -360,19 +366,38 @@ func (ps *PeerService) Create(u *model.Peer) error {
 	})
 }
 
+// FindByRowIdInScope loads one peer row inside scope. Foreign and absent rows
+// return the same gorm.ErrRecordNotFound.
+func (ps *PeerService) FindByRowIdInScope(scope Scope, rowId uint) (*model.Peer, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if rowId == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	peer := &model.Peer{}
+	if err := FirstInScope(DB, scope, peer, "row_id = ?", rowId); err != nil {
+		return nil, err
+	}
+	return peer, nil
+}
+
 // peerAuditEntry snapshots a peer row for one server audit entry. The device id
-// identifies the object; the row number is the fallback when it is empty.
+// identifies the object; the row number is the fallback when it is empty. The
+// entry is attributed to the peer's organization at event time (0 when the
+// peer is unassigned).
 func peerAuditEntry(operator *model.User, action string, peer *model.Peer) ServerAuditEntry {
 	objectId := peer.Id
 	if objectId == "" {
 		objectId = strconv.FormatUint(uint64(peer.RowId), 10)
 	}
 	return ServerAuditEntry{
-		Operator:   operator,
-		Action:     action,
-		ObjectGuid: peer.Guid,
-		ObjectId:   objectId,
-		Result:     model.ServerAuditResultSuccess,
+		OrganizationId: peer.OrganizationId,
+		Operator:       operator,
+		Action:         action,
+		ObjectGuid:     peer.Guid,
+		ObjectId:       objectId,
+		Result:         model.ServerAuditResultSuccess,
 	}
 }
 
@@ -589,11 +614,41 @@ func (ps *PeerService) revokeUserDeviceSessionsBatch(scope Scope, enforceOwner b
 	return 0, outcome.txErr
 }
 
-// Update applies a full-row struct update. Alias and Note are administrator-owned
-// metadata written only through UpdateAdmin, so this generic path never carries
-// them even when a caller passes a bound model.
+// Update applies an explicit allowlist of telemetry/inventory columns. Identity,
+// projection state, organization ownership, owner/group assignment and the
+// administrator-owned Alias/Note metadata are never written through this
+// generic path even when a caller passes a bound model.
 func (ps *PeerService) Update(u *model.Peer) error {
-	return DB.Model(u).Omit("alias", "note").Updates(u).Error
+	if u == nil || u.RowId == 0 {
+		return errors.New("invalid peer")
+	}
+	updates := map[string]any{}
+	for _, field := range []struct {
+		column string
+		value  string
+	}{
+		{"cpu", u.Cpu},
+		{"hostname", u.Hostname},
+		{"memory", u.Memory},
+		{"os", u.Os},
+		{"username", u.Username},
+		{"version", u.Version},
+		{"last_online_ip", u.LastOnlineIp},
+	} {
+		if field.value != "" {
+			updates[field.column] = field.value
+		}
+	}
+	if u.LastOnlineTime != 0 {
+		updates["last_online_time"] = u.LastOnlineTime
+	}
+	if u.LastSysinfoAt != 0 {
+		updates["last_sysinfo_at"] = u.LastSysinfoAt
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	return DB.Model(&model.Peer{}).Where("row_id = ?", u.RowId).UpdateColumns(updates).Error
 }
 
 // UpdateAdmin applies administrator-editable metadata. Pointer fields allow
@@ -609,6 +664,26 @@ func (ps *PeerService) Update(u *model.Peer) error {
 // identity and the changed field names (never their values) in the same
 // transaction as the update.
 func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, note *string, operator *model.User) error {
+	if organizationsFeatureEnabled() {
+		scope, err := derivedScopeForActor(operator)
+		if err != nil {
+			return err
+		}
+		return ps.UpdateAdminInScope(scope, u, hostname, username, alias, note, operator)
+	}
+	return ps.updateAdmin(GlobalScope(), u, hostname, username, alias, note, operator)
+}
+
+// UpdateAdminInScope applies administrator-editable metadata only to a peer
+// row inside scope. Foreign and absent rows return the same not-found error.
+func (ps *PeerService) UpdateAdminInScope(scope Scope, u *model.Peer, hostname, username, alias, note *string, operator *model.User) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	return ps.updateAdmin(scope, u, hostname, username, alias, note, operator)
+}
+
+func (ps *PeerService) updateAdmin(scope Scope, u *model.Peer, hostname, username, alias, note *string, operator *model.User) error {
 	if u == nil || u.RowId == 0 {
 		return errors.New("invalid peer")
 	}
@@ -625,16 +700,26 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 		Cpu: u.Cpu, Hostname: hostname, Memory: u.Memory,
 		Os: u.Os, Username: username, Version: u.Version, Alias: alias, Note: note,
 	}
+	var knownOrg uint
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		current := &model.Peer{}
-		if err := tx.Where("row_id = ?", u.RowId).First(current).Error; err != nil {
+		scoped, err := ScopeQuery(tx.Model(&model.Peer{}), scope)
+		if err != nil {
 			return err
 		}
+		current := &model.Peer{}
+		if err := scoped.Where("row_id = ?", u.RowId).First(current).Error; err != nil {
+			return err
+		}
+		knownOrg = current.OrganizationId
 		changed := changedPeerMetadata(current, u, hostname, username, alias, note)
 		if len(changed) == 0 {
 			return nil
 		}
-		res := tx.Model(&model.Peer{}).Where("row_id = ?", u.RowId).Updates(changes)
+		scoped, err = ScopeQuery(tx.Model(&model.Peer{}), scope)
+		if err != nil {
+			return err
+		}
+		res := scoped.Where("row_id = ?", u.RowId).Updates(changes)
 		if res.Error != nil {
 			return res.Error
 		}
@@ -642,8 +727,12 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 			// MySQL reports changed rows, not matched rows. Zero affected rows
 			// with the row absent is a vanished row; with the row still present
 			// the update converged on the stored values and is a no-op success.
+			scoped, err = ScopeQuery(tx.Model(&model.Peer{}), scope)
+			if err != nil {
+				return err
+			}
 			var exists model.Peer
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			if err := scoped.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Select("row_id").Where("row_id = ?", u.RowId).First(&exists).Error; err != nil {
 				return err
 			}
@@ -657,8 +746,10 @@ func (ps *PeerService) UpdateAdmin(u *model.Peer, hostname, username, alias, not
 	if outcome.txErr == nil {
 		return nil
 	}
+	failure := peerAuditRequested(operator, model.ServerAuditActionPeerMetadataUpdate, u.RowId)
+	failure.OrganizationId = knownOrg
 	recordServerAuditBestEffort(serverAuditFailedEntry(
-		peerAuditRequested(operator, model.ServerAuditActionPeerMetadataUpdate, u.RowId),
+		failure,
 		outcome, serverAuditFailureReason(outcome.closureErr),
 		errors.Is(outcome.closureErr, gorm.ErrRecordNotFound),
 	))

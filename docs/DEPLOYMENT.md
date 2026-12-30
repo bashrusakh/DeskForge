@@ -319,8 +319,9 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   usage; artifact, hash, scope, license id, public-key configuration and other
   organizations' usage are never exposed. `/org/users` excludes global staff
   accounts. `/org/dashboard` counts only the organization's members, statuses,
-  groups, device groups and devices attributed by verified owner, else device
-  group, else server-level.
+  groups, device groups and catalog devices owned by the organization
+  (`peers.organization_id`); organization license device usage uses the same
+  managed-device and assignment predicates as global usage.
 - **Organization user administration:** `POST /api/admin/org/users/create`,
   `/update`, `/status`, `/delete` and `/changePwd` run under the same
   organization guard and admin rate limit and additionally require the
@@ -382,12 +383,11 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   while preserving its stored role, status and organization membership, so it
   cannot lift a local block or bypass organization seat limits. Flag-off
   registration, LDAP and OAuth keep legacy single-tenant behavior.
-- **Residual stage 4 scope:** data-plane isolation (native, peer/simple-data,
-  device-token/deployment, ACL, remaining default-group assignment paths and
-  audit/login-log scoping), OAuth existing-account/email matching across
-  organizations (intentionally unchanged in stage 3), the multi-organization
-  public-registration policy boundary, and stage 5 organization UI remain
-  separate. No batch user mutation or user detail endpoint is added in stage 3;
+- **Residual stage 4 scope:** data-plane isolation for the remaining
+  device-token/deployment surfaces and default-group assignment paths, OAuth
+  existing-account/email matching across organizations (intentionally unchanged
+  in stage 3), the multi-organization public-registration policy boundary, and
+  stage 5 organization UI remain separate. No batch user mutation or user detail endpoint is added in stage 3;
   the existing mixed-organization batch helper test and per-endpoint IDOR tests
   cover this boundary.
 

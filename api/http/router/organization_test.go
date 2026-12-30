@@ -877,10 +877,10 @@ func seedAttributionFixture(t *testing.T, h *orgHarness) *attributionFixture {
 	f.deviceGroupA = h.addDeviceGroup(f.orgA.Id, "A Devices")
 	f.deviceGroupB = h.addDeviceGroup(f.orgB.Id, "B Devices")
 
-	addPeer := func(id string, userID, groupID uint, assignment, match int, guid string) {
+	addPeer := func(id string, orgID, userID, groupID uint, assignment, match int, guid string) {
 		t.Helper()
 		peer := &model.Peer{
-			Id: id, UserId: userID, GroupId: groupID,
+			Id: id, OrganizationId: orgID, UserId: userID, GroupId: groupID,
 			AssignmentState: assignment, MatchState: match,
 		}
 		if guid != "" {
@@ -892,23 +892,23 @@ func seedAttributionFixture(t *testing.T, h *orgHarness) *attributionFixture {
 		}
 	}
 	guid := func(n int) string { return fmt.Sprintf("%032d", n) }
-	// A attributed: verified-owner-a, group-a, unverified-group-a (group),
-	// verified-a-group-b (owner wins), verified-a2.
-	// B attributed: owner-b-group-a (owner B wins over group A), group-b.
-	// Server-level: unverified-no-group, staff-owner, unassigned.
-	// Non-catalog: gone-a, quarantine-a (group A only in managed usage).
-	addPeer("verified-a", f.memberA1.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, guid(101))
-	addPeer("group-a", 0, f.deviceGroupA.Id, model.PeerAssignmentStateNone, model.PeerMatchStateMatched, guid(102))
-	addPeer("unverified-group-a", f.memberA1.Id, f.deviceGroupA.Id, model.PeerAssignmentStateUnverified, model.PeerMatchStateMatched, guid(103))
-	addPeer("unverified-no-group", f.memberA1.Id, 0, model.PeerAssignmentStateUnverified, model.PeerMatchStateMatched, guid(104))
-	addPeer("owner-b-group-a", f.memberB1.Id, f.deviceGroupA.Id, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, guid(105))
-	addPeer("staff-owner", f.staffInjected.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, guid(106))
-	addPeer("gone-a", f.memberA1.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateRegistrationGone, guid(107))
-	addPeer("quarantine-a", 0, f.deviceGroupA.Id, model.PeerAssignmentStateNone, model.PeerMatchStateQuarantined, guid(108))
-	addPeer("verified-a-group-b", f.memberA1.Id, f.deviceGroupB.Id, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, guid(109))
-	addPeer("group-b", 0, f.deviceGroupB.Id, model.PeerAssignmentStateNone, model.PeerMatchStateMatched, guid(110))
-	addPeer("unassigned", 0, 0, model.PeerAssignmentStateNone, model.PeerMatchStateMatched, guid(111))
-	addPeer("verified-a2", f.memberA1.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, guid(112))
+	// A owned: verified-a, group-a, unverified-group-a, unverified-no-group,
+	// verified-a-group-b, verified-a2 (matched catalog: 6; managed: 7
+	// including quarantine-a; assignments: 5). B owned: owner-b-group-a,
+	// group-b (catalog/managed: 2; assignments: 1). Server-level (org 0):
+	// staff-owner, unassigned. Non-catalog: gone-a, quarantine-a.
+	addPeer("verified-a", f.orgA.Id, f.memberA1.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, guid(101))
+	addPeer("group-a", f.orgA.Id, 0, f.deviceGroupA.Id, model.PeerAssignmentStateNone, model.PeerMatchStateMatched, guid(102))
+	addPeer("unverified-group-a", f.orgA.Id, f.memberA1.Id, f.deviceGroupA.Id, model.PeerAssignmentStateUnverified, model.PeerMatchStateMatched, guid(103))
+	addPeer("unverified-no-group", f.orgA.Id, f.memberA1.Id, 0, model.PeerAssignmentStateUnverified, model.PeerMatchStateMatched, guid(104))
+	addPeer("owner-b-group-a", f.orgB.Id, f.memberB1.Id, f.deviceGroupA.Id, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, guid(105))
+	addPeer("staff-owner", 0, f.staffInjected.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, guid(106))
+	addPeer("gone-a", f.orgA.Id, f.memberA1.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateRegistrationGone, guid(107))
+	addPeer("quarantine-a", f.orgA.Id, 0, f.deviceGroupA.Id, model.PeerAssignmentStateNone, model.PeerMatchStateQuarantined, guid(108))
+	addPeer("verified-a-group-b", f.orgA.Id, f.memberA1.Id, f.deviceGroupB.Id, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, guid(109))
+	addPeer("group-b", f.orgB.Id, 0, f.deviceGroupB.Id, model.PeerAssignmentStateNone, model.PeerMatchStateMatched, guid(110))
+	addPeer("unassigned", 0, 0, 0, model.PeerAssignmentStateNone, model.PeerMatchStateMatched, guid(111))
+	addPeer("verified-a2", f.orgA.Id, f.memberA1.Id, 0, model.PeerAssignmentStateVerified, model.PeerMatchStateMatched, guid(112))
 
 	for _, book := range []struct {
 		id     string
@@ -945,9 +945,9 @@ func TestOrganizationLicenseProjectionAndDashboardAttribution(t *testing.T) {
 		t.Fatalf("no-license org license = %+v, want every known feature denied", noLicenseStatus)
 	}
 	if noLicenseStatus.Usage[model.LicenseQuotaUsers] != 3 ||
-		noLicenseStatus.Usage[model.LicenseQuotaManagedDevices] != 6 ||
+		noLicenseStatus.Usage[model.LicenseQuotaManagedDevices] != 7 ||
 		noLicenseStatus.Usage[model.LicenseQuotaAddressBookEntries] != 3 ||
-		noLicenseStatus.Usage[model.LicenseQuotaAssignments] != 3 {
+		noLicenseStatus.Usage[model.LicenseQuotaAssignments] != 5 {
 		t.Fatalf("no-license org A usage = %v", noLicenseStatus.Usage)
 	}
 	if _, ok := noLicenseStatus.Usage[model.LicenseQuotaRelayChannels]; ok {
@@ -986,9 +986,9 @@ func TestOrganizationLicenseProjectionAndDashboardAttribution(t *testing.T) {
 		t.Fatalf("seats = %d/%d, want 2/5", status.SeatsUsed, status.SeatLimit)
 	}
 	if status.Usage[model.LicenseQuotaUsers] != 3 ||
-		status.Usage[model.LicenseQuotaManagedDevices] != 6 ||
+		status.Usage[model.LicenseQuotaManagedDevices] != 7 ||
 		status.Usage[model.LicenseQuotaAddressBookEntries] != 3 ||
-		status.Usage[model.LicenseQuotaAssignments] != 3 {
+		status.Usage[model.LicenseQuotaAssignments] != 5 {
 		t.Fatalf("org A usage = %v", status.Usage)
 	}
 	if _, ok := status.Usage[model.LicenseQuotaRelayChannels]; ok {
@@ -1061,7 +1061,7 @@ func TestOrganizationLicenseProjectionAndDashboardAttribution(t *testing.T) {
 	}
 	if dashboard.OrganizationId != f.orgA.Id || dashboard.TotalUsers != 3 || dashboard.EnabledUsers != 2 ||
 		dashboard.DisabledUsers != 1 || dashboard.TotalGroups != 2 || dashboard.TotalDeviceGroups != 1 ||
-		dashboard.TotalDevices != 5 {
+		dashboard.TotalDevices != 6 {
 		t.Fatalf("org A dashboard = %+v", dashboard)
 	}
 	env = h.mustOK(f.orgAdminBToken, http.MethodGet, "/api/admin/org/dashboard", "", nil)

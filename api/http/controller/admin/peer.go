@@ -32,8 +32,20 @@ type Peer struct{}
 func (ct *Peer) Detail(c *gin.Context) {
 	id := c.Param("id")
 	iid, _ := strconv.Atoi(id)
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	peerService := service.AllService.PeerService
-	u := peerService.InfoByRowId(uint(iid))
+	u, err := peerService.FindByRowIdInScope(scope, uint(iid))
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		response.FailStatus(c, 500, 500, "failed to load device")
+		return
+	}
 	if u.RowId == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
@@ -150,7 +162,11 @@ func (ct *Peer) List(c *gin.Context) {
 		return
 	}
 	now := model.PeerPresenceNow()
-	res, err := service.AllService.PeerService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
+	res, err := service.AllService.PeerService.ListInScope(scope, query.Page, query.PageSize, func(tx *gorm.DB) {
 		// All Devices is the catalog: only matched registrations, unless an
 		// operator asks for one explicit match state to resolve rows.
 		if query.MatchState != nil {
@@ -235,8 +251,12 @@ func (ct *Peer) Update(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	u := f.ToPeer()
-	err := service.AllService.PeerService.UpdateAdmin(u, f.Hostname, f.Username, f.Alias, f.Note, service.AllService.UserService.CurUser(c))
+	err := service.AllService.PeerService.UpdateAdminInScope(scope, u, f.Hostname, f.Username, f.Alias, f.Note, service.AllService.UserService.CurUser(c))
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -270,8 +290,12 @@ func (ct *Peer) Assign(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	result, err := service.AllService.PeerService.AssignDevice(
-		f.RowId, f.UserId, f.GroupId, service.AllService.UserService.CurUser(c),
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
+	result, err := service.AllService.PeerService.AssignDeviceInScope(
+		scope, f.RowId, f.UserId, f.GroupId, service.AllService.UserService.CurUser(c),
 	)
 	if err != nil {
 		switch {
@@ -280,6 +304,8 @@ func (ct *Peer) Assign(c *gin.Context) {
 			errors.Is(err, service.ErrPeerAssignGroupNotFound),
 			errors.Is(err, gorm.ErrRecordNotFound):
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		case errors.Is(err, service.ErrPeerOrganizationMismatch):
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		case service.IsEntitlementError(err):
 			response.FailEntitlement(c, err)
 		default:
@@ -368,8 +394,12 @@ func (ct *Peer) Status(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	operator := service.AllService.UserService.CurUser(c)
-	if err := service.AllService.PeerService.SetHbbsStatus(f.RowId, *f.Status, operator); err != nil {
+	if err := service.AllService.PeerService.SetHbbsStatusInScope(scope, f.RowId, *f.Status, operator); err != nil {
 		if errors.Is(err, service.ErrPeerNotMatched) || errors.Is(err, gorm.ErrRecordNotFound) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 			return
@@ -406,7 +436,11 @@ func (ct *Peer) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	outcome, err := service.AllService.PeerService.DeleteDevice(f.RowId, service.AllService.UserService.CurUser(c))
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
+	outcome, err := service.AllService.PeerService.DeleteDeviceInScope(scope, f.RowId, service.AllService.UserService.CurUser(c))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
@@ -444,7 +478,25 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	outcomes := service.AllService.PeerService.BatchDeleteDevices(f.RowIds, service.AllService.UserService.CurUser(c))
+	operator := service.AllService.UserService.CurUser(c)
+	if !service.OrganizationsFeatureEnabled() {
+		outcomes := service.AllService.PeerService.BatchDeleteDevices(f.RowIds, operator)
+		response.Success(c, outcomes)
+		return
+	}
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
+	outcomes, err := service.AllService.PeerService.BatchDeleteDevicesInScope(scope, f.RowIds, operator)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		return
+	}
 	response.Success(c, outcomes)
 }
 

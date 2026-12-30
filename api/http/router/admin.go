@@ -235,20 +235,26 @@ func AddressBookBind(rg *gin.RouterGroup) {
 	}
 }
 func PeerBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/peer")
-	aR.POST("/simpleData", (&admin.Peer{}).SimpleData)
-	aR.Use(operatorGuard()...)
+	cont := &admin.Peer{}
+	rg.POST("/peer/simpleData", cont.SimpleData)
+	// Registration import and the legacy create alias are global-staff only
+	// (operatorGuard is unchanged under the organization flag); the remaining
+	// peer administration routes admit an organization administrator for its
+	// own organization while preserving the original operator guard flag-off.
+	staff := rg.Group("/peer").Use(operatorGuard()...)
 	{
-		cont := &admin.Peer{}
-		aR.GET("/list", cont.List)
-		aR.GET("/detail/:id", cont.Detail)
-		aR.POST("/create", cont.Create)
-		aR.POST("/update", cont.Update)
-		aR.POST("/assign", cont.Assign)
-		aR.POST("/import", cont.Import)
-		aR.POST("/status", cont.Status)
-		aR.POST("/delete", cont.Delete)
-		aR.POST("/batchDelete", cont.BatchDelete)
+		staff.POST("/create", cont.Create)
+		staff.POST("/import", cont.Import)
+	}
+	scoped := rg.Group("/peer").Use(dualRoleGuard(model.RoleAdmin, model.RoleOperator)...)
+	{
+		scoped.GET("/list", cont.List)
+		scoped.GET("/detail/:id", cont.Detail)
+		scoped.POST("/update", cont.Update)
+		scoped.POST("/assign", cont.Assign)
+		scoped.POST("/status", cont.Status)
+		scoped.POST("/delete", cont.Delete)
+		scoped.POST("/batchDelete", cont.BatchDelete)
 	}
 }
 

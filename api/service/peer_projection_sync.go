@@ -252,7 +252,7 @@ func syncPeerProjectionAt(db *gorm.DB, source RegistrationSource, snapshot int64
 	if err != nil {
 		return PeerSyncReport{}, fmt.Errorf("apply peer projection sync: %w", err)
 	}
-	if err := insertUnseenPeerRegistrations(db, prepared, seen, &report); err != nil {
+	if err := insertUnseenPeerRegistrations(db, source, prepared, seen, &report); err != nil {
 		return PeerSyncReport{}, fmt.Errorf("apply peer projection sync: %w", err)
 	}
 	if err := markAbsentPeerRegistrations(db, absent, &report); err != nil {
@@ -579,12 +579,148 @@ func recordPresenceSnapshot(db *gorm.DB, snapshot int64) error {
 	return db.Create(&model.PresenceSnapshot{Id: model.PresenceSnapshotID, SyncedAt: snapshot}).Error
 }
 
+// peerInsertionCandidate pairs an unseen registration with the consumed
+// deployment reservation whose id and canonical UUID match it.
+type peerInsertionCandidate struct {
+	registration preparedPeerRegistration
+	deployment   model.DeviceDeployment
+}
+
+// peerInsertionOrganizations resolves the organization for unseen registration
+// rows from consumed deployment reservations. Only a consumed reservation with
+// exact id + canonical lower uuid_hex and an enabled positive organization is a
+// candidate. The public key is then confirmed with a bounded peer-get point
+// read before any insert transaction; an unavailable, unmatched or empty-pk
+// answer leaves the row unassigned so it can be claimed later. No network call
+// happens inside a database transaction.
+func peerInsertionOrganizations(db *gorm.DB, source RegistrationSource, batch []preparedPeerRegistration) (map[string]uint, error) {
+	organizations := make(map[string]uint, len(batch))
+	if len(batch) == 0 {
+		return organizations, nil
+	}
+	ids := make([]string, 0, len(batch))
+	seenIDs := make(map[string]struct{}, len(batch))
+	for _, registration := range batch {
+		if _, ok := seenIDs[registration.Id]; ok {
+			continue
+		}
+		seenIDs[registration.Id] = struct{}{}
+		ids = append(ids, registration.Id)
+	}
+	var deployments []model.DeviceDeployment
+	if err := db.Select("id", "uuid_hex", "pk_hex", "organization_id", "consumed_at").
+		Where("id IN ?", ids).Find(&deployments).Error; err != nil {
+		return nil, err
+	}
+	byID := make(map[string]model.DeviceDeployment, len(deployments))
+	for _, deployment := range deployments {
+		byID[deployment.Id] = deployment
+	}
+	orgSet := map[uint]struct{}{}
+	candidates := make([]peerInsertionCandidate, 0, len(batch))
+	for _, registration := range batch {
+		deployment, ok := byID[registration.Id]
+		if !ok || deployment.Id != registration.Id || deployment.UuidHex != registration.UuidHex ||
+			deployment.ConsumedAt <= 0 || deployment.OrganizationId == 0 ||
+			!isCanonicalPeerUuidHex(deployment.UuidHex) || !isCanonicalPeerPkHex(deployment.PkHex) {
+			continue
+		}
+		orgSet[deployment.OrganizationId] = struct{}{}
+		candidates = append(candidates, peerInsertionCandidate{registration: registration, deployment: deployment})
+	}
+	if len(candidates) == 0 {
+		return organizations, nil
+	}
+	orgIDs := make([]uint, 0, len(orgSet))
+	for orgID := range orgSet {
+		orgIDs = append(orgIDs, orgID)
+	}
+	var orgs []model.Organization
+	if err := db.Select("id", "status").Where("id IN ?", orgIDs).Find(&orgs).Error; err != nil {
+		return nil, err
+	}
+	enabled := make(map[uint]bool, len(orgs))
+	for _, org := range orgs {
+		if org.Status == model.OrganizationStatusEnabled {
+			enabled[org.Id] = true
+		}
+	}
+	eligible := make([]peerInsertionCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		if enabled[candidate.deployment.OrganizationId] {
+			eligible = append(eligible, candidate)
+		}
+	}
+	if len(eligible) == 0 {
+		return organizations, nil
+	}
+	lookup, ok := source.(PeerClaimLookup)
+	if !ok {
+		return organizations, nil
+	}
+	confirmed := confirmPeerInsertionPublicKeys(lookup, eligible)
+	for index, candidate := range eligible {
+		if confirmed[index] {
+			organizations[candidate.registration.Guid] = candidate.deployment.OrganizationId
+		}
+	}
+	return organizations, nil
+}
+
+// confirmPeerInsertionPublicKeys verifies each candidate's deployment public key
+// with a bounded worker pool of peer-get lookups. Any lookup failure, malformed
+// answer, inconsistent identity or mismatched/empty public key leaves the row
+// unconfirmed (organization 0).
+func confirmPeerInsertionPublicKeys(lookup PeerClaimLookup, candidates []peerInsertionCandidate) []bool {
+	confirmed := make([]bool, len(candidates))
+	if len(candidates) == 0 {
+		return confirmed
+	}
+	workers := peerSyncConfirmWorkers
+	if workers > len(candidates) {
+		workers = len(candidates)
+	}
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				candidate := candidates[index]
+				registration, err := lookup.GetRegistrationById(candidate.registration.Id)
+				if err != nil || registration == nil {
+					continue
+				}
+				normalized, err := normalizePeerUuid(registration.Uuid)
+				if err != nil || normalized != candidate.registration.UuidHex {
+					continue
+				}
+				if registration.Id != candidate.registration.Id ||
+					registration.Guid != candidate.registration.Guid ||
+					!isCanonicalPeerPkHex(registration.Pk) ||
+					registration.Pk != candidate.deployment.PkHex {
+					continue
+				}
+				confirmed[index] = true
+			}
+		}()
+	}
+	for index := range candidates {
+		jobs <- index
+	}
+	close(jobs)
+	wg.Wait()
+	return confirmed
+}
+
 // insertUnseenPeerRegistrations creates the projection row for every
 // registration the table pass did not see. It runs after the pass because only
 // a complete pass proves a GUID has no row. The missing list is bounded by the
 // registered peers and is normally empty, so a steady-state tick opens no
-// insert transaction.
-func insertUnseenPeerRegistrations(db *gorm.DB, prepared []preparedPeerRegistration, seen map[string]struct{}, report *PeerSyncReport) error {
+// insert transaction. Reservation attribution is resolved before the short
+// insert transaction; the network confirmation never runs inside it.
+func insertUnseenPeerRegistrations(db *gorm.DB, source RegistrationSource, prepared []preparedPeerRegistration, seen map[string]struct{}, report *PeerSyncReport) error {
 	var missing []preparedPeerRegistration
 	for _, registration := range prepared {
 		if _, ok := seen[registration.Guid]; !ok {
@@ -597,8 +733,12 @@ func insertUnseenPeerRegistrations(db *gorm.DB, prepared []preparedPeerRegistrat
 			end = len(missing)
 		}
 		batch := missing[start:end]
-		err := db.Transaction(func(tx *gorm.DB) error {
-			return insertPeerRegistrationBatch(tx, batch, report)
+		organizations, err := peerInsertionOrganizations(db, source, batch)
+		if err != nil {
+			return err
+		}
+		err = db.Transaction(func(tx *gorm.DB) error {
+			return insertPeerRegistrationBatch(tx, batch, organizations, report)
 		})
 		if err != nil {
 			return err
@@ -608,11 +748,12 @@ func insertUnseenPeerRegistrations(db *gorm.DB, prepared []preparedPeerRegistrat
 }
 
 // newPeerRegistrationRow builds the projection row for one unseen registration.
-func newPeerRegistrationRow(registration preparedPeerRegistration) model.Peer {
+func newPeerRegistrationRow(registration preparedPeerRegistration, organizationID uint) model.Peer {
 	guid := registration.Guid
 	status := registration.Status
 	return model.Peer{
 		Id:              registration.Id,
+		OrganizationId:  organizationID,
 		Uuid:            registration.UuidStored,
 		Guid:            &guid,
 		MatchState:      model.PeerMatchStateMatched,
@@ -627,14 +768,23 @@ func newPeerRegistrationRow(registration preparedPeerRegistration) model.Peer {
 // insertPeerRegistrationBatch creates one bounded chunk with one INSERT. A
 // unique conflict rolls back to its savepoint (PostgreSQL aborts the transaction
 // on a failed statement) and falls back to the per-row path, which retries as
-// updates.
-func insertPeerRegistrationBatch(tx *gorm.DB, batch []preparedPeerRegistration, report *PeerSyncReport) error {
+// updates. Attributed rows take organization SHARE locks in ascending id order
+// before the insert; rows whose organization became disabled are inserted
+// unassigned.
+func insertPeerRegistrationBatch(tx *gorm.DB, batch []preparedPeerRegistration, organizations map[string]uint, report *PeerSyncReport) error {
 	if len(batch) == 0 {
 		return nil
 	}
 	rows := make([]model.Peer, 0, len(batch))
 	for _, registration := range batch {
-		rows = append(rows, newPeerRegistrationRow(registration))
+		rows = append(rows, newPeerRegistrationRow(registration, organizations[registration.Guid]))
+	}
+	rowPointers := make([]*model.Peer, len(rows))
+	for i := range rows {
+		rowPointers[i] = &rows[i]
+	}
+	if err := lockPeerAttributionOrganizationsTx(tx, rowPointers); err != nil {
+		return err
 	}
 	createErr := tx.Transaction(func(savepoint *gorm.DB) error {
 		return savepoint.Create(&rows).Error
@@ -644,7 +794,7 @@ func insertPeerRegistrationBatch(tx *gorm.DB, batch []preparedPeerRegistration, 
 		return nil
 	}
 	for _, registration := range batch {
-		if err := insertPeerRegistration(tx, registration, report); err != nil {
+		if err := insertPeerRegistration(tx, registration, organizations[registration.Guid], report); err != nil {
 			return err
 		}
 	}
@@ -653,8 +803,11 @@ func insertPeerRegistrationBatch(tx *gorm.DB, batch []preparedPeerRegistration, 
 
 // insertPeerRegistration retries one conflicting row insert as an update
 // through the same savepoint path as the batch.
-func insertPeerRegistration(tx *gorm.DB, registration preparedPeerRegistration, report *PeerSyncReport) error {
-	created := newPeerRegistrationRow(registration)
+func insertPeerRegistration(tx *gorm.DB, registration preparedPeerRegistration, organizationID uint, report *PeerSyncReport) error {
+	created := newPeerRegistrationRow(registration, organizationID)
+	if err := lockPeerAttributionOrganizationsTx(tx, []*model.Peer{&created}); err != nil {
+		return err
+	}
 	createErr := tx.Transaction(func(savepoint *gorm.DB) error {
 		return savepoint.Create(&created).Error
 	})

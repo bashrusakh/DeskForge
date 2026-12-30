@@ -205,7 +205,11 @@ func applyPeerImportRow(result PeerImportResult, row PeerImportRowInput, registr
 		if normalizeErr != nil || normalized == "" {
 			return peerImportError(result, PeerImportReasonRegistrationInvalid)
 		}
-		created, createErr := createPeerProjectionRow(DB, registration, normalized)
+		organizationID, orgErr := consumedPeerDeploymentOrganization(DB, registration.Id, normalized, registration.Pk)
+		if orgErr != nil {
+			return peerImportError(result, PeerImportReasonMutationFailed)
+		}
+		created, createErr := createPeerProjectionRow(DB, registration, normalized, organizationID)
 		if createErr != nil {
 			return peerImportError(result, PeerImportReasonMutationFailed)
 		}
