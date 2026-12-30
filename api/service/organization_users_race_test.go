@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -424,6 +425,46 @@ func TestOrgUserConcurrencyAcrossEngines(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestOrgUserTargetPromotionRaceAcrossEngines(t *testing.T) {
+	forEachExternalOrgUsersEngine(t, "SQLite serializes writers; row-lock deadlock race requires MySQL/PostgreSQL", func(t *testing.T, name string, db *gorm.DB) {
+		sqlDB, err := db.DB()
+		testNoErr(t, err, "promotion race db handle")
+		sqlDB.SetMaxOpenConns(2)
+		env := newOrgUsersServiceEnv(t, db)
+		env.cfg.App.OrganizationsEnabled = true
+		org := env.createOrg("Promotion Race "+name, 0)
+		target := env.createUser("promotion-race-target-"+name, model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		actor := env.createUser("promotion-race-actor-"+name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+		testRequire(t, target.Id < actor.Id, "fixture ids target=%d must be below actor=%d", target.Id, actor.Id)
+		precheckPause := pauseOrgUserTargetPrecheck(t, db, target.Id)
+		adminRowsPause := pauseAbQuery(t, db, "test:promotion_race_admin_rows_pause", func(tx *gorm.DB) uint {
+			if lockTestTable(tx) == "users" && lockTestLocksUpdate(tx) && len(tx.Statement.Vars) == 3 && fmt.Sprint(tx.Statement.Vars[0]) == fmt.Sprint(org.Id) {
+				return org.Id
+			}
+			return 0
+		})
+		t.Cleanup(func() { precheckPause.release(); adminRowsPause.release() })
+		deleteDone := make(chan error, 1)
+		go func() {
+			deleteDone <- DeleteOrgUserAudited(db, actor.Id, env.scope(org.Id), OrgUserDeleteInput{Id: target.Id})
+		}()
+		waitAbPause(t, precheckPause, deleteDone, "organization target precheck")
+		empty := ""
+		testNoErr(t, AllService.UserService.UpdateAdmin(&model.User{IdModel: target.IdModel, Role: model.RoleAdmin}, &empty, &empty, &empty), "promote target")
+		precheckPause.release()
+		waitAbPause(t, adminRowsPause, deleteDone, "organization admin rows lock")
+		holderDone := make(chan error, 1)
+		go func() {
+			holderDone <- AllService.UserService.UpdateAdmin(&model.User{IdModel: target.IdModel, Role: model.RoleAdmin}, &empty, &empty, &empty)
+		}()
+		assertRaceDidNotComplete(t, holderDone, "parallel lockAccountMutation")
+		adminRowsPause.release()
+		mutationErr := waitRaceDone(t, deleteDone, "organization mutation")
+		testRequire(t, errors.Is(mutationErr, gorm.ErrRecordNotFound), "promotion race mutation error = %v, want gorm.ErrRecordNotFound", mutationErr)
+		testNoErr(t, waitRaceDone(t, holderDone, "parallel lockAccountMutation"), "parallel lockAccountMutation")
+	})
 }
 
 func TestOrgUserProvisioningConcurrencyAcrossEngines(t *testing.T) {

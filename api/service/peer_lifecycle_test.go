@@ -67,6 +67,20 @@ func usePeerLifecycle(t *testing.T, commands PeerLifecycleCommands) {
 	AllService.PeerService.Lifecycle = commands
 }
 
+// beforePeerStatusTx runs fn once immediately before the first status transaction starts.
+func beforePeerStatusTx(t *testing.T, fn func()) {
+	t.Helper()
+	previous, ran := serverAuditTransaction, false
+	serverAuditTransaction = func(inner func(tx *gorm.DB) error) serverAuditTxResult {
+		if !ran {
+			ran = true
+			fn()
+		}
+		return previous(inner)
+	}
+	t.Cleanup(func() { serverAuditTransaction = previous })
+}
+
 func TestSetHbbsStatusConfirmedUpdatesProjectionAndAudit(t *testing.T) {
 	db := newPeerSessionTestDB(t)
 	guid := projectionGuid(0x31)
@@ -127,37 +141,17 @@ func TestSetHbbsStatusConfirmedUpdatesProjectionAndAudit(t *testing.T) {
 	}
 }
 
-type deleteOnReadBackLifecycle struct {
-	*fakePeerLifecycle
-	onRead func()
-}
-
-func (f *deleteOnReadBackLifecycle) PeerGetByGuid(guid string) (*PeerRegistration, error) {
-	if f.onRead != nil {
-		f.onRead()
-		f.onRead = nil
-	}
-	return f.fakePeerLifecycle.PeerGetByGuid(guid)
-}
-
-// Zero affected rows with the row gone must remain a not-found failure.
+// A row that vanished after preflight is a not-found failure without a command.
 func TestSetHbbsStatusVanishedRowIsNotFound(t *testing.T) {
 	db := newPeerSessionTestDB(t)
 	guid := projectionGuid(0x38)
 	peer := &model.Peer{Id: "123456789", Uuid: projectionBase64Uuid(38), Guid: &guid, MatchState: model.PeerMatchStateMatched}
 	mustCreatePeer(t, db, peer)
-	usePeerLifecycle(t, &deleteOnReadBackLifecycle{
-		fakePeerLifecycle: &fakePeerLifecycle{
-			statusResult: PeerMutationApplied,
-			getResults: map[string]*PeerRegistration{
-				guid: {Guid: guid, Id: peer.Id, Uuid: projectionHexUuid(38), Status: 1},
-			},
-		},
-		onRead: func() {
-			if err := db.Where("row_id = ?", peer.RowId).Delete(&model.Peer{}).Error; err != nil {
-				t.Errorf("delete peer: %v", err)
-			}
-		},
+	usePeerLifecycle(t, &fakePeerLifecycle{statusResult: PeerMutationApplied, getResults: map[string]*PeerRegistration{
+		guid: {Guid: guid, Id: peer.Id, Uuid: projectionHexUuid(38), Status: 1},
+	}})
+	beforePeerStatusTx(t, func() {
+		testNoErr(t, db.Where("row_id = ?", peer.RowId).Delete(&model.Peer{}).Error, "delete peer before locked status transaction")
 	})
 	if err := AllService.PeerService.SetHbbsStatus(peer.RowId, 1, testOperator()); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("error = %v, want gorm.ErrRecordNotFound", err)
@@ -396,6 +390,7 @@ func TestBatchDeleteDevicesReportsPerRowOutcomes(t *testing.T) {
 		results[1] != model.ServerAuditResultUnknown || results[2] != model.ServerAuditResultFailure {
 		t.Fatalf("audit results = %v, want success, unknown, failure", results)
 	}
+	testRequire(t, strings.Contains(rows[2].Context, "row_id=9999") && strings.Contains(rows[2].Context, "reason="+ServerAuditReasonNotFound), "not-found audit context = %q, want row_id and not_found reason", rows[2].Context)
 }
 
 func TestUpdateAdminKeepsRegistrationIdentity(t *testing.T) {

@@ -149,6 +149,9 @@ func (s *AddressBookService) AddAddressBook(u *model.AddressBook) error {
 			if err := lockAddressBookOwner(tx, stored.UserId); err != nil {
 				return err
 			}
+			if err := lockAddressBookEntryCollections(tx, stored); err != nil {
+				return err
+			}
 			if err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "user_id"}, {Name: "collection_id"}, {Name: "id"}},
 				DoUpdates: updates,
@@ -375,6 +378,9 @@ func (s *AddressBookService) Create(u *model.AddressBook) error {
 			if err := lockAddressBookOwner(tx, stored.UserId); err != nil {
 				return err
 			}
+			if err := lockAddressBookEntryCollections(tx, stored); err != nil {
+				return err
+			}
 			if err := tx.Create(stored).Error; err != nil {
 				if isDuplicateKeyError(err) {
 					return addressBookConflict(ErrAddressBookEntryExists, err)
@@ -404,20 +410,27 @@ func (s *AddressBookService) CreateBatch(entries []*model.AddressBook) error {
 		if DB == nil {
 			return errors.New("create address book entry: database is nil")
 		}
-		return DB.Transaction(func(tx *gorm.DB) error {
-			ownerIDs := make([]uint, 0, len(entries))
-			seen := make(map[uint]struct{}, len(entries))
-			for _, u := range entries {
-				if u.UserId == 0 {
-					continue
-				}
-				if _, ok := seen[u.UserId]; ok {
-					continue
-				}
-				seen[u.UserId] = struct{}{}
-				ownerIDs = append(ownerIDs, u.UserId)
+		ownerIDs := make([]uint, 0, len(entries))
+		seen := make(map[uint]struct{}, len(entries))
+		for _, u := range entries {
+			if u.UserId == 0 {
+				continue
 			}
-			if err := lockAddressBookOwners(tx, ownerIDs); err != nil {
+			if _, ok := seen[u.UserId]; ok {
+				continue
+			}
+			seen[u.UserId] = struct{}{}
+			ownerIDs = append(ownerIDs, u.UserId)
+		}
+		ownerOrganizations, err := addressBookOwnerOrganizations(DB, ownerIDs)
+		if err != nil {
+			return err
+		}
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if err := lockAddressBookOwners(tx, ownerIDs, ownerOrganizations); err != nil {
+				return err
+			}
+			if err := lockAddressBookEntryCollections(tx, entries...); err != nil {
 				return err
 			}
 			for _, u := range entries {
@@ -1487,18 +1500,11 @@ func (s *AddressBookService) deleteCollection(id, owner uint) error {
 	})
 }
 
-// lockAddressBookOwners locks the owners' existing organization rows in
-// ascending id order first, then distinct owner rows in the shared canonical
-// user order, matching organization mutations' organization-row -> account-row
-// lock order. Missing organization rows and org-zero/legacy owners are skipped.
-func lockAddressBookOwners(tx *gorm.DB, ownerIDs []uint) error {
-	if tx == nil {
-		return errors.New("lock address book owners: database is nil")
-	}
-	if len(ownerIDs) == 0 {
-		return nil
-	}
-	roles := make(map[uint]model.User, len(ownerIDs))
+// addressBookOwnerOrganizations loads the organization ids used to lock owner
+// organizations before the transaction reads mutable role fields. The read
+// runs outside the transaction so it does not establish an earlier snapshot.
+func addressBookOwnerOrganizations(db *gorm.DB, ownerIDs []uint) (map[uint]uint, error) {
+	organizations := make(map[uint]uint, len(ownerIDs))
 	const ownerQueryBatchSize = 500
 	for start := 0; start < len(ownerIDs); start += ownerQueryBatchSize {
 		end := start + ownerQueryBatchSize
@@ -1506,25 +1512,41 @@ func lockAddressBookOwners(tx *gorm.DB, ownerIDs []uint) error {
 			end = len(ownerIDs)
 		}
 		var owners []model.User
-		if err := tx.Select("id", "role", "org_role", "organization_id").
+		if err := db.Select("id", "organization_id").
 			Where("id IN ?", ownerIDs[start:end]).Find(&owners).Error; err != nil {
-			return err
+			return nil, err
 		}
 		for _, owner := range owners {
-			roles[owner.Id] = owner
+			organizations[owner.Id] = owner.OrganizationId
 		}
 	}
-	organizationIDs := make([]uint, 0, len(roles))
-	seenOrganizations := make(map[uint]struct{}, len(roles))
-	for _, owner := range roles {
-		if owner.OrganizationId == 0 {
+	return organizations, nil
+}
+
+// lockAddressBookOwners locks the owners' organization rows in ascending id
+// order, then all current global administrator rows ascending by id, and only
+// then reads mutable role fields and locks distinct owners in canonical user
+// order. Role mutations lock the same global administrator set before changing
+// a role, so concurrent promotions cannot invert the owner lock order.
+func lockAddressBookOwners(tx *gorm.DB, ownerIDs []uint, ownerOrganizations map[uint]uint) error {
+	if tx == nil {
+		return errors.New("lock address book owners: database is nil")
+	}
+	if len(ownerIDs) == 0 {
+		return nil
+	}
+	organizationIDs := make([]uint, 0, len(ownerIDs))
+	seenOrganizations := make(map[uint]struct{}, len(ownerIDs))
+	for _, ownerID := range ownerIDs {
+		organizationID := ownerOrganizations[ownerID]
+		if organizationID == 0 {
 			continue
 		}
-		if _, ok := seenOrganizations[owner.OrganizationId]; ok {
+		if _, ok := seenOrganizations[organizationID]; ok {
 			continue
 		}
-		seenOrganizations[owner.OrganizationId] = struct{}{}
-		organizationIDs = append(organizationIDs, owner.OrganizationId)
+		seenOrganizations[organizationID] = struct{}{}
+		organizationIDs = append(organizationIDs, organizationID)
 	}
 	sort.Slice(organizationIDs, func(i, j int) bool { return organizationIDs[i] < organizationIDs[j] })
 	for _, organizationID := range organizationIDs {
@@ -1537,6 +1559,28 @@ func lockAddressBookOwners(tx *gorm.DB, ownerIDs []uint) error {
 		}
 		if err != nil {
 			return err
+		}
+	}
+	var globalAdmins []model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+		Where("role = ?", model.RoleAdmin).Order("id ASC").
+		Find(&globalAdmins).Error; err != nil {
+		return err
+	}
+	roles := make(map[uint]model.User, len(ownerIDs))
+	const ownerQueryBatchSize = 500
+	for start := 0; start < len(ownerIDs); start += ownerQueryBatchSize {
+		end := start + ownerQueryBatchSize
+		if end > len(ownerIDs) {
+			end = len(ownerIDs)
+		}
+		var owners []model.User
+		if err := tx.Select("id", "role", "org_role").
+			Where("id IN ?", ownerIDs[start:end]).Find(&owners).Error; err != nil {
+			return err
+		}
+		for _, owner := range owners {
+			roles[owner.Id] = owner
 		}
 	}
 	ordered := append([]uint(nil), ownerIDs...)
@@ -1552,6 +1596,55 @@ func lockAddressBookOwners(tx *gorm.DB, ownerIDs []uint) error {
 	for _, ownerID := range ordered {
 		if err := lockAddressBookOwner(tx, ownerID); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// lockAddressBookEntryCollections locks every referenced non-zero collection
+// in ascending primary-key order after the owner locks and verifies that each
+// collection still exists and belongs to the entry's final owner. DeleteCollection
+// takes the same collection lock before deleting children, so a write cannot
+// leave a dangling collection_id after the controller precheck.
+func lockAddressBookEntryCollections(tx *gorm.DB, entries ...*model.AddressBook) error {
+	if tx == nil {
+		return errors.New("lock address book collections: database is nil")
+	}
+	collectionIDs := make([]uint, 0, len(entries))
+	seen := make(map[uint]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry == nil || entry.CollectionId == 0 {
+			continue
+		}
+		if _, ok := seen[entry.CollectionId]; ok {
+			continue
+		}
+		seen[entry.CollectionId] = struct{}{}
+		collectionIDs = append(collectionIDs, entry.CollectionId)
+	}
+	sort.Slice(collectionIDs, func(i, j int) bool { return collectionIDs[i] < collectionIDs[j] })
+	owners := make(map[uint]uint, len(collectionIDs))
+	for _, collectionID := range collectionIDs {
+		var collection model.AddressBookCollection
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "user_id").
+			Where("id = ?", collectionID).
+			First(&collection).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrAddressBookCollectionOwnerInvalid
+		}
+		if err != nil {
+			return err
+		}
+		owners[collectionID] = collection.UserId
+	}
+	for _, entry := range entries {
+		if entry == nil || entry.CollectionId == 0 {
+			continue
+		}
+		owner, ok := owners[entry.CollectionId]
+		if !ok || owner != entry.UserId {
+			return ErrAddressBookCollectionOwnerInvalid
 		}
 	}
 	return nil

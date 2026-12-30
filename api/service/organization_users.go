@@ -188,6 +188,8 @@ func withOrgUserTargetMutation(db *gorm.DB, actorID uint, scope Scope, targetID 
 	})
 }
 
+// lockOrgAndActorForMutation locks the organization row, then all current global
+// administrators in ascending id order, then the actor unless already locked.
 func lockOrgAndActorForMutation(tx *gorm.DB, actorID, orgID uint) (*model.Organization, *model.User, error) {
 	var org model.Organization
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&org, orgID).Error; err != nil {
@@ -199,21 +201,36 @@ func lockOrgAndActorForMutation(tx *gorm.DB, actorID, orgID uint) (*model.Organi
 	if org.Status != model.OrganizationStatusEnabled {
 		return nil, nil, ErrOrganizationDisabled
 	}
-	var actor model.User
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&actor, actorID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil, ErrOrgContextDenied
-		}
+	var globalAdmins []model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("role = ?", model.RoleAdmin).Order("id ASC").Find(&globalAdmins).Error; err != nil {
 		return nil, nil, err
+	}
+	var actor *model.User
+	for i := range globalAdmins {
+		if globalAdmins[i].Id == actorID {
+			actor = &globalAdmins[i]
+			break
+		}
+	}
+	if actor == nil {
+		var current model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, actorID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, nil, ErrOrgContextDenied
+			}
+			return nil, nil, err
+		}
+		actor = &current
 	}
 	if actor.Status != model.COMMON_STATUS_ENABLE {
 		return nil, nil, ErrOrgContextDenied
 	}
 	if actor.Role == model.RoleAdmin {
-		return &org, &actor, nil
+		return &org, actor, nil
 	}
 	if actor.Role == model.RoleSelfService && actor.OrgRole == model.OrgRoleAdmin && actor.OrganizationId == org.Id {
-		return &org, &actor, nil
+		return &org, actor, nil
 	}
 	return nil, nil, ErrOrgContextDenied
 }
@@ -232,21 +249,37 @@ func precheckOrgUserTarget(db *gorm.DB, orgID, id uint) error {
 	return nil
 }
 
-// lockOrgUserTarget locks one member of orgID by primary key before any peer
-// rows are read or written, then re-verifies membership. Shared lock order:
-// primary-key account row first, then peer rows, matching account deletion.
-func lockOrgUserTarget(tx *gorm.DB, orgID, id uint) (*model.User, error) {
+// lockOrgUserTargetQuery scopes the locking read to a current non-global
+// organization member so a row promoted or moved out of eligibility between
+// the precheck and the lock is not matched.
+func lockOrgUserTargetQuery(tx *gorm.DB, orgID, id uint) (*model.User, error) {
 	var target model.User
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&target, id).Error; err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ?", id).
+		Where(orgMemberFilter, orgMemberArgs(orgID)...).
+		First(&target).Error; err != nil {
 		return nil, err
-	}
-	if !orgMemberInOrg(&target, orgID) {
-		return nil, gorm.ErrRecordNotFound
 	}
 	return &target, nil
 }
 
-func lockPrecheckedOrgUserTarget(tx *gorm.DB, orgID, id uint, precheckErr error) (*model.User, error) {
+// lockOrgUserTarget locks one eligible member of orgID before any peer rows
+// are read or written. Shared lock order: primary-key account row first, then
+// peer rows, matching account deletion.
+func lockOrgUserTarget(tx *gorm.DB, orgID, id uint) (*model.User, error) {
+	target, err := lockOrgUserTargetQuery(tx, orgID, id)
+	if err != nil {
+		return nil, err
+	}
+	if !orgMemberInOrg(target, orgID) {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return target, nil
+}
+
+// lockOrgUserTargetWithPrecheck returns precheckErr or locks the current eligible
+// member row; global administrators are already held, so promotion is serialized.
+func lockOrgUserTargetWithPrecheck(tx *gorm.DB, orgID, id uint, precheckErr error) (*model.User, error) {
 	if precheckErr != nil {
 		return nil, precheckErr
 	}
@@ -548,7 +581,7 @@ func UpdateOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserU
 				return err
 			}
 		}
-		target, err := lockPrecheckedOrgUserTarget(tx, org.Id, input.Id, targetPrecheckErr)
+		target, err := lockOrgUserTargetWithPrecheck(tx, org.Id, input.Id, targetPrecheckErr)
 		if err != nil {
 			return err
 		}
@@ -658,7 +691,7 @@ func UpdateOrgUserStatusAudited(db *gorm.DB, actorID uint, scope Scope, input Or
 		if err != nil {
 			return err
 		}
-		target, err := lockPrecheckedOrgUserTarget(tx, org.Id, input.Id, targetPrecheckErr)
+		target, err := lockOrgUserTargetWithPrecheck(tx, org.Id, input.Id, targetPrecheckErr)
 		if err != nil {
 			return err
 		}
@@ -732,7 +765,7 @@ func DeleteOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserD
 		if err != nil {
 			return err
 		}
-		target, err := lockPrecheckedOrgUserTarget(tx, org.Id, input.Id, targetPrecheckErr)
+		target, err := lockOrgUserTargetWithPrecheck(tx, org.Id, input.Id, targetPrecheckErr)
 		if err != nil {
 			return err
 		}
@@ -860,7 +893,7 @@ func ResetOrgUserPasswordAudited(db *gorm.DB, actorID uint, scope Scope, input O
 	}
 	var revoked int64
 	err = withOrgUserTargetMutation(db, actorID, scope, input.Id, func(tx *gorm.DB, org *model.Organization, actor *model.User, targetPrecheckErr error) error {
-		target, err := lockPrecheckedOrgUserTarget(tx, org.Id, input.Id, targetPrecheckErr)
+		target, err := lockOrgUserTargetWithPrecheck(tx, org.Id, input.Id, targetPrecheckErr)
 		if err != nil {
 			return err
 		}

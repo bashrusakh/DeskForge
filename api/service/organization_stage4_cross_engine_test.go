@@ -785,40 +785,20 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 					OpenId: "stage4-oauth-ldap-collation", Username: "oauth-collation",
 					Email: "Alice.Case@Example.com", Name: "OAuth Collation", VerifiedEmail: true,
 				}, "github")
-				if spec.name == "mysql" {
-					if !errors.Is(err, ErrLdapLocalAccountConflict) || linked != nil {
-						t.Fatalf("MySQL collation LDAP conflict err=%v user=%+v, want ErrLdapLocalAccountConflict", err, linked)
-					}
-					afterUsers, afterThirds := oauthLDAPCounts(t, env)
-					if afterUsers != beforeUsers || afterThirds != beforeThirds ||
-						orgUsersCountRows(t, db, &model.UserThird{}, "open_id = ?", "stage4-oauth-ldap-collation") != 0 {
-						t.Fatalf("MySQL collation LDAP conflict counts users=%d->%d thirds=%d->%d",
-							beforeUsers, afterUsers, beforeThirds, afterThirds)
-					}
-					var stored model.User
-					if err := db.First(&stored, local.Id).Error; err != nil ||
-						stored.Username != "ALICE" || stored.Email != "local.owner@example.com" ||
-						stored.Password != "local-password-hash" {
-						t.Fatalf("MySQL collation LDAP conflict changed local account: %+v err=%v", stored, err)
-					}
-					return
+				if !errors.Is(err, ErrLdapLocalAccountConflict) || linked != nil {
+					t.Fatalf("%s collation LDAP conflict err=%v user=%+v, want ErrLdapLocalAccountConflict", spec.name, err, linked)
 				}
-				if err != nil || linked == nil || linked.Id == local.Id || linked.Username != "alice" ||
-					linked.Email != "alice.case@example.com" || linked.Nickname != "Alice Collation" ||
-					linked.OrganizationId != defaultOrg.Id {
-					t.Fatalf("exact-collation LDAP provisioning err=%v user=%+v local=%d", err, linked, local.Id)
-				}
-				requireOauthUserThird(t, env, "stage4-oauth-ldap-collation", linked.Id)
 				afterUsers, afterThirds := oauthLDAPCounts(t, env)
-				if afterUsers != beforeUsers+1 || afterThirds != beforeThirds+1 {
-					t.Fatalf("exact-collation LDAP provisioning counts users=%d->%d thirds=%d->%d",
-						beforeUsers, afterUsers, beforeThirds, afterThirds)
+				if afterUsers != beforeUsers || afterThirds != beforeThirds ||
+					orgUsersCountRows(t, db, &model.UserThird{}, "open_id = ?", "stage4-oauth-ldap-collation") != 0 {
+					t.Fatalf("%s collation LDAP conflict counts users=%d->%d thirds=%d->%d",
+						spec.name, beforeUsers, afterUsers, beforeThirds, afterThirds)
 				}
-				var storedLocal model.User
-				if err := db.First(&storedLocal, local.Id).Error; err != nil ||
-					storedLocal.Username != "ALICE" || storedLocal.Email != "local.owner@example.com" ||
-					storedLocal.Password != "local-password-hash" {
-					t.Fatalf("exact-collation LDAP provisioning changed local account: %+v err=%v", storedLocal, err)
+				var stored model.User
+				if err := db.First(&stored, local.Id).Error; err != nil ||
+					stored.Username != "ALICE" || stored.Email != "local.owner@example.com" ||
+					stored.Password != "local-password-hash" {
+					t.Fatalf("%s collation LDAP conflict changed local account: %+v err=%v", spec.name, stored, err)
 				}
 			})
 
@@ -837,6 +817,7 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 				if err := db.Model(local).Update("email", "alice.link@example.com").Error; err != nil {
 					t.Fatalf("seed link-collation local account: %v", err)
 				}
+				local.Email = "alice.link@example.com"
 				directoryUser, err := AllService.LdapService.GetUserInfoByEmailLdap("alice.link@example.com")
 				if err != nil {
 					t.Fatalf("load LDAP directory user: %v", err)
@@ -855,27 +836,16 @@ func TestStage4CrossEnginePortability(t *testing.T) {
 						Email: "alice.link@example.com", VerifiedEmail: true},
 					"github", "github", "alice.link@example.com", directoryUser, target,
 				)
-				if spec.name == "mysql" {
-					if linked != nil || !errors.Is(err, ErrLdapLocalAccountConflict) {
-						t.Fatalf("MySQL collation LDAP link conflict err=%v user=%+v, want ErrLdapLocalAccountConflict", err, linked)
-					}
-					afterUsers, afterThirds := oauthLDAPCounts(t, env)
-					if afterUsers != beforeUsers || afterThirds != beforeThirds ||
-						orgUsersCountRows(t, db, &model.UserThird{}, "open_id = ?", "stage4-oauth-ldap-link-collation") != 0 {
-						t.Fatalf("MySQL collation LDAP link conflict counts users=%d->%d thirds=%d->%d",
-							beforeUsers, afterUsers, beforeThirds, afterThirds)
-					}
-					return
+				if linked != nil || !errors.Is(err, ErrLdapLocalAccountConflict) {
+					t.Fatalf("collation LDAP link conflict err=%v user=%+v, want ErrLdapLocalAccountConflict", err, linked)
 				}
-				if err != nil || linked == nil || linked.Id != local.Id {
-					t.Fatalf("exact-collation LDAP link err=%v user=%+v want %d", err, linked, local.Id)
-				}
-				requireOauthUserThird(t, env, "stage4-oauth-ldap-link-collation", local.Id)
 				afterUsers, afterThirds := oauthLDAPCounts(t, env)
-				if afterUsers != beforeUsers || afterThirds != beforeThirds+1 {
-					t.Fatalf("exact-collation LDAP link counts users=%d->%d thirds=%d->%d",
+				if afterUsers != beforeUsers || afterThirds != beforeThirds ||
+					orgUsersCountRows(t, db, &model.UserThird{}, "open_id = ?", "stage4-oauth-ldap-link-collation") != 0 {
+					t.Fatalf("collation LDAP link conflict counts users=%d->%d thirds=%d->%d",
 						beforeUsers, afterUsers, beforeThirds, afterThirds)
 				}
+				requireOAuthLDAPUserUnchanged(t, env, local)
 			})
 
 			t.Run("audit_scoping", func(t *testing.T) {

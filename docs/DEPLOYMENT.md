@@ -294,8 +294,11 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   enabled/re-enabled). Disabling revokes non-global member sessions/tokens and
   the organization's device API tokens and deletes unconsumed deployments in
   the same audited transaction, serializing with concurrent login, deploy and
-  CLI requests; re-enabling uses update with status `1` and restores neither
-  revoked tokens nor deleted deployments. Disabled organizations reject new
+  CLI requests; its member-token cleanup locks global administrators, then
+  organization administrators, then all organization-associated rows in
+  ascending id order so role changes leave no scan gap; re-enabling uses
+  update with status `1` and restores neither revoked tokens nor deleted
+  deployments. Disabled organizations reject new
   sign-in and existing access until re-enabled, and organization-owned share
   capabilities fail closed; global staff are never treated as organization
   members and are not revoked. Every mutation writes a bounded server-observed
@@ -326,11 +329,20 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   The authoritative scope, attribution, availability, collection/ACL, login-log,
   client-audit and share-capability contract is
   [data-plane isolation and attribution](../api/README.md#data-plane-isolation-and-attribution).
-  Address-book update collection-owner validation, collection ownership
+  Address-book creation and update collection-owner validation (creation locks
+  referenced collections in ascending primary-key order after owner locks and
+  rolls back a rejected batch), collection ownership
   immutability/owner-scoped child deletes, the personal-tag collection-ownership
   rule and caller-owned collection preloads for personal tag and address-book
   lists apply regardless of the flag (valid flag-off single-tenant flows are
-  unchanged); see [native address books](../api/README.md#native-address-books).
+  unchanged). Admin/my address-book create handlers return bounded `Item not
+  found` for a missing or removed non-zero owner, `Params error` for invalid
+  data or invalid collection ownership, and `Item exists` for duplicates;
+  flag-on batch creates roll back atomically, my flag-off `batchCreateFromPeers`
+  stops at the first mapped failure, admin flag-off batch handlers keep per-row
+  failed counts, and genuine database failures retain the flag-on `503` and
+  flag-off legacy mappings; see
+  [native address books](../api/README.md#native-address-books).
   Personal My Devices session revoke routes
   (`/api/admin/my/peer/delete` and `/batchDelete`) address only caller-owned
   peer rows regardless of the flag; foreign and missing rows share the bounded
@@ -486,29 +498,42 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   new-account OAuth LDAP provisioning rejects it with `OAuth account link
   rejected`, and LDAP login uses the raw directory username. The case-only rule
   is shared with OAuth candidate resolution, directory profile refresh and LDAP
-  login, whose lookups match canonical and raw directory usernames with
-  database collation for case-only canonicalization so legacy raw-cased local
-  accounts are reused and refreshed rather than duplicated; for case-only
-  lookup, matching two different accounts or a local-password account fails
-  closed. Raw-only names use exact byte, case and accent equality in lookup and
-  the locked account recheck (MySQL binary, PostgreSQL `COLLATE "C"`, SQLite
-  binary), so an accent- or case-insensitive collation cannot reuse another
-  account (for example `é va` vs `e va`). For username-based LDAP login/sync, an
-  exact raw-named local account is reused and refreshed even when a separate
-  stripped-canonical account exists (normal local-password conflict still
-  applies); only when no exact raw account exists does the stripped-canonical
+  login: lookups use indexable `username = ?`/`IN ?` candidate queries followed
+  by exact Go matching on the stored username; case-folding names always run a
+  bounded keyset fallback scan (`id > ? ORDER BY id ASC LIMIT 128`,
+  deduplicated, stopping early on a second exact match) on every dialect and
+  collation, including MySQL `_ci` collations (which do not equate every case
+  pair Go folds, such as `ß` and `ẞ` in `utf8mb4_general_ci`), and raw-only
+  exact lookups stay candidate-query-only. Canonical case-only names match
+  Unicode-lower exact without accent or space folding (reusing and refreshing a
+  legacy raw-cased local account instead of duplicating it; matching two
+  different accounts or a local-password account fails closed); raw-only names
+  require exact byte equality (for example `é va` vs `e va`), flag-off legacy
+  formatted/raw reuse uses exact Go matching for the formatted and raw names,
+  and the locked account recheck locks only the target primary key before
+  applying the matcher. Case-folding lookup cost is an O(N) batched scan of
+  `users` on every dialect and collation, including MySQL `_ci` (no schema or
+  functional index guarantees every accepted case variant). This model works
+  with MySQL legacy latin1 storage. For username-based LDAP login/sync, an exact
+  raw-named local account is reused
+  and refreshed even when a separate stripped-canonical account exists (normal
+  local-password conflict still applies); only when no exact raw account exists
+  does the stripped-canonical
   conflict fail closed (`LDAP username conflicts with an existing local
-  account`), using Unicode-aware comparison in Go across engines. The
-  stripped-conflict check is serialized and rechecked in the locked creation
-  path so concurrent canonical and raw first logins cannot create a raw account
-  that later fails closed; both distinct accounts may coexist safely through
-  exact raw reuse. Verified-email OAuth linking does not apply the
-  stripped-canonical conflict to a candidate matched only by the verified OAuth
-  email: an existing eligible local candidate matched by the verified email is
-  resolved and linked even when the directory has a colliding stripped-canonical
-  username, without LDAP profile refresh or canonical username matching. For a
-  raw-only directory name, LDAP username lookup matches only the exact raw-named
-  account, so a separate stripped-canonical account enters resolution only when
+  account`), using a Unicode-aware keyset-batched scan in Go with early exit
+  across engines. Account creation uses a process-local mutex for
+  exact-candidate lookup and insert serialization and rechecks the stripped
+  conflict in the transaction/quota section immediately before insert (shared
+  by strict LDAP login and flag-off OAuth+LDAP legacy mapping; not a
+  cross-process database creation lock); both distinct accounts may coexist
+  safely through exact raw reuse. Verified-email OAuth linking does not
+  apply the stripped-canonical conflict to a candidate matched only by the
+  verified OAuth email: an existing eligible local candidate matched by the
+  verified email is resolved and linked even when the directory has a colliding
+  stripped-canonical username, without LDAP profile refresh or canonical
+  username matching. For a raw-only directory name, LDAP username lookup
+  matches only the exact raw-named account, so a separate stripped-canonical
+  account enters resolution only when
   it also matches the verified email; if the verified email or LDAP username
   lookup matches more than one local candidate, resolution remains ambiguous
   and is rejected with `OAuth account link rejected`. Only the
@@ -521,13 +546,22 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   New-account OAuth provisioning creates the user and its
   `UserThird` row in one transaction; linking an existing account is separate,
   accepted only for a single valid default-organization self-service
-  candidate, and written after validation and any non-creating LDAP profile
-  refresh (which runs in its own committed transaction and is not atomic with
-  the link; the link transaction rechecks a locked LDAP-mapped candidate's
-  stripped-canonical username conflict and local-password conflict. A
-  stripped-canonical conflict returns bounded `OAuth account link rejected`
-  with no `UserThird` write; candidates matched only by the verified email
-  remain unaffected). With the
+  candidate, and resolved read-only before the link transaction. The link
+  transaction's primary-key candidate locks enforce removal and eligibility of
+  the locked candidates but do not gap-lock new matching rows: a concurrently
+  committed new matching candidate inserted after the transaction snapshot (for
+  example a MySQL `REPEATABLE READ` account in another organization with the
+  same verified email, or the narrower PostgreSQL `READ COMMITTED` window) is
+  not seen, so single-candidate rejection is not a general serialization
+  guarantee against new matching inserts. LDAP-mapped candidate
+  classification uses the exact Go identity matcher across engines;
+  the link transaction revalidates exact identity, stripped-canonical username
+  conflict and local-password conflict under lock, and when LDAP profile sync
+  applies it refreshes the directory profile and inserts `UserThird` atomically
+  in that same transaction, so any rejection leaves the profile unchanged with
+  no `UserThird` write. A stripped-canonical conflict returns bounded
+  `OAuth account link rejected`; candidates matched only by the verified email
+  are not LDAP-mapped and remain unaffected. With the
   flag on, `POST /api/admin/user/updateCurrent` cannot change the account email:
   only a non-empty trimmed email that differs from the trimmed stored email is
   rejected with a bounded `email change requires administrator` failure without
@@ -555,21 +589,28 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   (last-writer-wins for concurrent profile edits), propagates update errors,
   preserves role/status/organization membership and tokens, and cannot lift a
   local block or bypass seats. LDAP case-only canonical-username lookup and
-  profile refresh apply in both flag modes: case-only canonical names use
-  database-collation lookup matching canonical and raw directory usernames,
-  while for username-based LDAP login/sync a directory username needing non-case
-  formatting matches only exact raw equality and reuses an existing exact
-  raw-named account even when a stripped-canonical account exists; it fails
-  closed when only a stripped-canonical local account exists. Flag-off
-  OAuth+LDAP email-based account lookup and linking preserves the legacy
+  profile refresh apply in both flag modes: case-only canonical names query
+  candidates indexably for canonical and raw directory usernames, plus the
+  fallback scan described above, with exact Go matching
+  (Unicode-lower exact, no accent or space folding), while for username-based
+  LDAP login/sync a directory username needing non-case formatting matches
+  only exact raw equality and reuses an existing exact raw-named account even
+  when a stripped-canonical account exists; it fails closed when only a
+  stripped-canonical local account exists. Flag-off OAuth+LDAP email-based
+  existing-account lookup, linking and profile refresh keep the legacy
   formatted canonical lookup and target names (including non-case formatting
-  such as space removal), so a matched directory user such as `Alice LDAP` or
-  `al ice` finds, reuses and refreshes the existing legacy canonical local
-  account (or provisions that canonical username, falling back to raw when
-  invalid); when the existing local account is exactly the raw directory-named
-  account for a raw-only name, flag-off email sync preserves that raw username
-  instead of renaming it to the stripped legacy canonical target (legacy
-  canonical reuse/refresh and legacy provisioning unchanged). Flag-on
+  such as space removal), using the formatted/raw candidate query plus the
+  fallback scan and exact Go matching for the formatted and raw names, so a
+  matched directory user such as `Alice LDAP` or `al ice` finds, reuses and
+  refreshes the existing legacy canonical local account; new-account creation
+  uses the legacy formatted target (falling back to raw when invalid) and
+  shares the process-local create mutex and the quota-section stripped-canonical
+  conflict recheck with strict LDAP creation, so a stripped-canonical conflict
+  fails closed instead of provisioning that username. When the existing
+  local account is exactly the raw directory-named account for a raw-only
+  name, flag-off email sync preserves that raw username instead of renaming it
+  to the stripped legacy canonical target (legacy canonical reuse/refresh and
+  legacy provisioning unchanged). Flag-on
   verified-email OAuth linking remains unchanged as described above and new
   flag-on OAuth LDAP provisioning still rejects non-case-formatted directory
   usernames with `OAuth account link rejected`. Flag-off legacy simple/case

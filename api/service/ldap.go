@@ -235,33 +235,6 @@ func canonicalLdapUsername(raw string) (string, bool) {
 	return username, true
 }
 
-// ldapUsernameLookupNames returns the directory usernames used to match local
-// accounts. Only case-only canonicalization is a safe equivalence; when
-// formatting would remove or rewrite non-case characters (for example spaces),
-// only the raw directory username is used. Retaining the raw value finds legacy
-// raw-cased accounts for reuse instead of duplication; callers seeing more than
-// one match must fail closed.
-func ldapUsernameLookupNames(raw string) []string {
-	if raw == "" {
-		return nil
-	}
-	names := make([]string, 0, 2)
-	if canonical, ok := canonicalLdapUsername(raw); ok {
-		names = append(names, canonical)
-	}
-	if len(names) == 0 || names[0] != raw {
-		names = append(names, raw)
-	}
-	return names
-}
-
-func ldapUsernameTarget(raw string) string {
-	if canonical, ok := canonicalLdapUsername(raw); ok {
-		return canonical
-	}
-	return raw
-}
-
 // legacyLdapUsernameCanonical formats raw with the legacy pre-organization
 // rules (including non-case formatting); invalid names are not canonical.
 func legacyLdapUsernameCanonical(raw string) (string, bool) {
@@ -275,84 +248,245 @@ func legacyLdapUsernameCanonical(raw string) (string, bool) {
 	return username, true
 }
 
-// legacyLdapUsernameLookupNames returns the legacy formatted and raw lookup names.
-func legacyLdapUsernameLookupNames(raw string) []string {
+// ldapUsernameIdentity is the single deterministic identity model for a
+// directory username across lookup, creation, sync and OAuth linking. Indexable
+// username candidates are narrowed in SQL and, for case-folding identities,
+// completed by a bounded keyset scan on every dialect and collation; every
+// match decision is made in Go against the actual stored username so database
+// collation and legacy storage encoding cannot fold accents, spaces or
+// non-case variants.
+type ldapUsernameIdentity struct {
+	raw             string
+	canonical       string
+	canonicalValid  bool
+	legacyFormatted string
+	legacyValid     bool
+}
+
+func newLdapUsernameIdentity(raw string) ldapUsernameIdentity {
+	id := ldapUsernameIdentity{raw: raw}
 	if raw == "" {
+		return id
+	}
+	id.canonical, id.canonicalValid = canonicalLdapUsername(raw)
+	id.legacyFormatted, id.legacyValid = legacyLdapUsernameCanonical(raw)
+	return id
+}
+
+// strictNames returns the indexable candidate names for strict mapping.
+// Canonical case-only names include the canonical and raw forms so legacy
+// raw-cased accounts are retrieved; raw-only names only retrieve the raw name.
+func (id ldapUsernameIdentity) strictNames() []string {
+	if id.raw == "" {
 		return nil
 	}
-	names := make([]string, 0, 2)
-	if canonical, ok := legacyLdapUsernameCanonical(raw); ok {
-		names = append(names, canonical)
+	if !id.canonicalValid {
+		return []string{id.raw}
 	}
-	if len(names) == 0 || names[0] != raw {
-		names = append(names, raw)
+	if id.canonical == id.raw {
+		return []string{id.canonical}
 	}
-	return names
+	return []string{id.canonical, id.raw}
 }
 
-func legacyLdapUsernameTarget(raw string) string {
-	if canonical, ok := legacyLdapUsernameCanonical(raw); ok {
-		return canonical
+func (id ldapUsernameIdentity) legacyNames() []string {
+	if id.raw == "" {
+		return nil
 	}
-	return raw
+	if !id.legacyValid {
+		return []string{id.raw}
+	}
+	if id.legacyFormatted == id.raw {
+		return []string{id.legacyFormatted}
+	}
+	return []string{id.legacyFormatted, id.raw}
 }
 
-// ldapUserCreateMu serializes strict LDAP account creation within this
-// process so the stripped-canonical conflict recheck and insert cannot
-// interleave with a concurrent canonical LDAP creation.
+func (id ldapUsernameIdentity) strictTarget() string {
+	if id.canonicalValid {
+		return id.canonical
+	}
+	return id.raw
+}
+
+func (id ldapUsernameIdentity) legacyTarget() string {
+	if id.legacyValid {
+		return id.legacyFormatted
+	}
+	return id.raw
+}
+
+// matchesStrict implements exact identity semantics: canonical case-only names
+// match Unicode-lower exact without accent or space folding, while raw-only
+// names require the exact stored byte string.
+func (id ldapUsernameIdentity) matchesStrict(stored string) bool {
+	if id.raw == "" {
+		return false
+	}
+	if id.canonicalValid {
+		return strings.ToLower(stored) == id.canonical
+	}
+	return stored == id.raw
+}
+
+// matchesLegacy preserves flag-off formatted/raw reuse with Unicode-lower
+// exact matching for the formatted canonical name and byte equality for the
+// raw name, without allowing accent-folded takeover.
+func (id ldapUsernameIdentity) matchesLegacy(stored string) bool {
+	if id.raw == "" {
+		return false
+	}
+	if id.legacyValid && strings.ToLower(stored) == id.legacyFormatted {
+		return true
+	}
+	return stored == id.raw
+}
+
+// ldapUsernameLookupNames returns the directory usernames used to retrieve
+// strict candidate accounts. Retaining the raw value finds legacy raw-cased
+// accounts for reuse; callers seeing more than one exact match must fail closed.
+func ldapUsernameLookupNames(raw string) []string {
+	return newLdapUsernameIdentity(raw).strictNames()
+}
+
+func ldapUsernameTarget(raw string) string {
+	return newLdapUsernameIdentity(raw).strictTarget()
+}
+
+// ldapUserCreateMu serializes all LDAP account creation paths within this
+// process so the exact-candidate recheck, stripped-canonical conflict recheck
+// and insert cannot interleave across strict logins and flag-off OAuth mapping.
 var ldapUserCreateMu sync.Mutex
 
-func ldapUsernameLookupQueryForNames(tx *gorm.DB, names []string) (*gorm.DB, bool) {
-	if len(names) == 0 {
-		return tx, false
-	}
-	return tx.Where("username IN ?", names), true
+const ldapUsernameScanBatch = 128
+
+type ldapUsernameScanRow struct {
+	Id       uint
+	Username string
 }
 
-// ldapUsernameExactPredicate returns a dialect-aware equality predicate that
-// compares the stored username byte-for-byte, case-sensitively and
-// accent-sensitively, avoiding MySQL's accent-insensitive default collation.
-func ldapUsernameExactPredicate(dialect string) string {
-	switch dialect {
-	case "mysql":
-		return "CAST(username AS BINARY) = ?"
-	case "postgres":
-		return `username COLLATE "C" = ?`
+// ldapUsernameCandidateQuery builds an indexable username predicate. The
+// database collation may return a superset of exact candidates; callers filter
+// matches in Go with the identity matcher.
+func ldapUsernameCandidateQuery(tx *gorm.DB, names []string) (*gorm.DB, bool) {
+	switch len(names) {
+	case 0:
+		return tx, false
+	case 1:
+		return tx.Where("username = ?", names[0]), true
 	default:
-		return "username = ?"
+		return tx.Where("username IN ?", names), true
 	}
 }
 
-func ldapUsernameExactQuery(tx *gorm.DB, raw string) (*gorm.DB, bool) {
-	if raw == "" {
-		return tx, false
-	}
-	return tx.Where(ldapUsernameExactPredicate(tx.Dialector.Name()), raw), true
-}
-
-// ldapUsernameLookupQuery restricts tx to local accounts matching the directory
-// username under strict LDAP mapping rules. Case-only canonical names use the
-// database collation via IN to preserve legacy case-variant matching; raw-only
-// names require non-case formatting and use exact equality so collation folding
-// cannot match a different account. It returns false when no lookup is needed.
+// ldapUsernameLookupQuery returns the indexable strict candidate query for raw.
 func ldapUsernameLookupQuery(tx *gorm.DB, raw string) (*gorm.DB, bool) {
 	if raw == "" {
 		return tx, false
 	}
-	if _, canonical := canonicalLdapUsername(raw); !canonical {
-		return ldapUsernameExactQuery(tx, raw)
+	return ldapUsernameCandidateQuery(tx, ldapUsernameLookupNames(raw))
+}
+
+// ldapUsernameCaseScanNeeded reports whether an indexable candidate query can
+// miss a stored username accepted by the exact Go matcher. Raw-only identities
+// compare exact stored bytes, which equality cannot miss. Case-folding
+// identities need the fallback scan on every dialect and collation: MySQL
+// case-insensitive collations do not equate every case pair Go folds, such as
+// ß and ẞ in utf8mb4_general_ci and utf8mb4_unicode_ci.
+func ldapUsernameCaseScanNeeded(id ldapUsernameIdentity, legacy bool) bool {
+	if legacy {
+		return id.legacyValid
 	}
-	return ldapUsernameLookupQueryForNames(tx, ldapUsernameLookupNames(raw))
+	return id.canonicalValid
+}
+
+func findLdapUsernameCandidates(tx *gorm.DB, id ldapUsernameIdentity, legacy bool) ([]model.User, error) {
+	match := id.matchesStrict
+	var query *gorm.DB
+	var ok bool
+	if legacy {
+		match = id.matchesLegacy
+		query, ok = ldapUsernameCandidateQuery(tx.Model(&model.User{}), id.legacyNames())
+	} else {
+		query, ok = ldapUsernameLookupQuery(tx.Model(&model.User{}), id.raw)
+	}
+	if !ok {
+		return nil, nil
+	}
+	var rows []model.User
+	if err := query.Order("id asc").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	matched := make([]model.User, 0, len(rows))
+	matchedIDs := make(map[uint]struct{}, len(rows))
+	for i := range rows {
+		if match(rows[i].Username) {
+			matched = append(matched, rows[i])
+			matchedIDs[rows[i].Id] = struct{}{}
+		}
+	}
+	if len(matched) > 1 {
+		return matched, nil
+	}
+	if !ldapUsernameCaseScanNeeded(id, legacy) {
+		return matched, nil
+	}
+	// The indexed query cannot prove every accepted case variant is present.
+	// Keyset-batch the primary key and stop as soon as a second exact match
+	// proves ambiguity, so callers fail closed without holding all usernames.
+	var lastID uint
+	for {
+		var scanRows []ldapUsernameScanRow
+		if err := tx.Model(&model.User{}).
+			Select("id", "username").
+			Where("id > ?", lastID).
+			Order("id asc").
+			Limit(ldapUsernameScanBatch).
+			Find(&scanRows).Error; err != nil {
+			return nil, err
+		}
+		if len(scanRows) == 0 {
+			return matched, nil
+		}
+		for i := range scanRows {
+			if _, seen := matchedIDs[scanRows[i].Id]; seen {
+				continue
+			}
+			if !match(scanRows[i].Username) {
+				continue
+			}
+			var candidate model.User
+			err := tx.First(&candidate, scanRows[i].Id).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !match(candidate.Username) {
+				continue
+			}
+			matchedIDs[candidate.Id] = struct{}{}
+			matched = append(matched, candidate)
+			if len(matched) > 1 {
+				return matched, nil
+			}
+		}
+		lastID = scanRows[len(scanRows)-1].Id
+		if len(scanRows) < ldapUsernameScanBatch {
+			return matched, nil
+		}
+	}
 }
 
 // ldapUsernameStrippedConflict reports whether raw would be changed by
 // non-case username formatting (for example space removal) and a local account
 // matches the stripped canonical form. Such an account cannot be proven to
-// belong to this directory identity for username-based LDAP login/sync, so
-// those callers fail closed instead of reusing, refreshing or duplicating it.
-// Comparison runs in Go with Unicode lowercasing so SQLite, MySQL and
-// PostgreSQL agree and accent-insensitive collations cannot create false
-// matches.
+// belong to this directory identity for username-based LDAP creation, so those
+// callers fail closed instead of duplicating it. The scan is keyset-batched by
+// id: each query holds only one batch of rows in memory, and the scan exits
+// early on conflict, but callers may still hold locks while it traverses every
+// batch.
 func ldapUsernameStrippedConflict(db *gorm.DB, raw string) (bool, error) {
 	if db == nil || raw == "" {
 		return false, nil
@@ -361,54 +495,40 @@ func ldapUsernameStrippedConflict(db *gorm.DB, raw string) (bool, error) {
 	if stripped == "" || stripped == strings.ToLower(raw) {
 		return false, nil
 	}
-	var usernames []string
-	if err := db.Model(&model.User{}).Pluck("username", &usernames).Error; err != nil {
-		return false, err
-	}
-	for _, username := range usernames {
-		if strings.ToLower(username) == stripped {
-			return true, nil
+	var lastID uint
+	for {
+		var rows []model.User
+		if err := db.Model(&model.User{}).
+			Select("id", "username").
+			Where("id > ?", lastID).
+			Order("id asc").
+			Limit(ldapUsernameScanBatch).
+			Find(&rows).Error; err != nil {
+			return false, err
+		}
+		if len(rows) == 0 {
+			return false, nil
+		}
+		for i := range rows {
+			if strings.ToLower(rows[i].Username) == stripped {
+				return true, nil
+			}
+		}
+		lastID = rows[len(rows)-1].Id
+		if len(rows) < ldapUsernameScanBatch {
+			return false, nil
 		}
 	}
-	return false, nil
 }
 
-// ldapUsernameMatchesLockedAccount re-evaluates the identified locked account
-// against the same directory username predicate so OAuth link checks decide
-// identity with the database collation rather than Go string equality.
-func ldapUsernameMatchesLockedAccount(tx *gorm.DB, userID uint, raw string) (bool, error) {
-	if userID == 0 {
-		return false, nil
-	}
-	query, ok := ldapUsernameLookupQuery(
-		tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&model.User{}), raw)
-	if !ok {
-		return false, nil
-	}
-	var matched []model.User
-	if err := query.Select("id").Where("id = ?", userID).Limit(1).Find(&matched).Error; err != nil {
-		return false, err
-	}
-	return len(matched) == 1, nil
-}
-
-// syncLdapProfileUser validates one existing LDAP-mapped account and, when
-// updateProfile is true, refreshes directory-owned profile fields in its own
-// committed transaction. It never creates an account: a vanished or
-// re-identified candidate fails, a local-password account is rejected, and
-// canonical/raw username collisions fail closed. An exact raw-named account
-// stays reusable when a separate stripped-canonical account exists.
-func syncLdapProfileUser(userID uint, lu *LdapUser, updateProfile bool) (*model.User, error) {
-	if userID == 0 || lu == nil {
-		return nil, errors.New("LDAP profile sync: invalid target")
-	}
-	targetUsername := ldapUsernameTarget(lu.Username)
-	_, canonical := canonicalLdapUsername(lu.Username)
-	rawOnly := !canonical
-	var synced *model.User
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		if !rawOnly {
-			conflict, err := ldapUsernameStrippedConflict(tx, lu.Username)
+// validateLdapAccountIdentity verifies a known account against the strict
+// identity without writing. When requireStrippedClear is true, any
+// stripped-canonical conflict fails even for an exact raw match (OAuth link);
+// login and sync only reject that conflict when no exact match exists.
+func validateLdapAccountIdentity(tx *gorm.DB, current *model.User, id ldapUsernameIdentity, requireStrippedClear bool) error {
+	if current == nil || !id.matchesStrict(current.Username) {
+		if !id.canonicalValid {
+			conflict, err := ldapUsernameStrippedConflict(tx, id.raw)
 			if err != nil {
 				return err
 			}
@@ -416,57 +536,88 @@ func syncLdapProfileUser(userID uint, lu *LdapUser, updateProfile bool) (*model.
 				return ErrLdapUsernameConflict
 			}
 		}
-		query, ok := ldapUsernameLookupQuery(tx.Model(&model.User{}), lu.Username)
-		if !ok {
-			return errLdapIdentityChanged
+		return errLdapIdentityChanged
+	}
+	rows, err := findLdapUsernameCandidates(tx, id, false)
+	if err != nil {
+		return err
+	}
+	if len(rows) > 1 {
+		return ErrLdapAmbiguousAccount
+	}
+	if requireStrippedClear {
+		conflict, err := ldapUsernameStrippedConflict(tx, id.raw)
+		if err != nil {
+			return err
 		}
-		// Lock only the known target row by primary key. The username predicate
-		// is non-sargable for raw-only MySQL names, so it must not run under FOR UPDATE.
+		if conflict {
+			return ErrLdapUsernameConflict
+		}
+	}
+	if current.Password != "" {
+		return ErrLdapLocalAccountConflict
+	}
+	return nil
+}
+
+func applyLdapProfileRefresh(tx *gorm.DB, current *model.User, id ldapUsernameIdentity, lu *LdapUser) error {
+	targetUsername := id.strictTarget()
+	if err := tx.Model(current).Select("username", "email", "nickname").
+		Updates(map[string]any{
+			"username": targetUsername,
+			"email":    lu.Email,
+			"nickname": lu.Name(),
+		}).Error; err != nil {
+		return mapOrgUserDuplicateError(err)
+	}
+	current.Username = targetUsername
+	current.Email = lu.Email
+	current.Nickname = lu.Name()
+	return nil
+}
+
+// ldapUsernameMatchesLockedAccount locks the known account by primary key only
+// and applies the same exact identity matcher, avoiding any non-sargable
+// username predicate under FOR UPDATE.
+func ldapUsernameMatchesLockedAccount(tx *gorm.DB, userID uint, raw string) (bool, error) {
+	if userID == 0 || raw == "" {
+		return false, nil
+	}
+	var target model.User
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&target, userID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return newLdapUsernameIdentity(raw).matchesStrict(target.Username), nil
+}
+
+// syncLdapProfileUser validates one existing LDAP-mapped account and, when
+// updateProfile is true, refreshes directory-owned profile fields in its own
+// committed transaction. It locks only the known target by primary key and
+// applies exact Go matching; an exact raw-named account stays reusable when a
+// separate stripped-canonical account exists, while a local-password or
+// re-identified account fails closed.
+func syncLdapProfileUser(userID uint, lu *LdapUser, updateProfile bool) (*model.User, error) {
+	if userID == 0 || lu == nil {
+		return nil, errors.New("LDAP profile sync: invalid target")
+	}
+	id := newLdapUsernameIdentity(lu.Username)
+	var synced *model.User
+	err := DB.Transaction(func(tx *gorm.DB) error {
 		var current model.User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, userID).Error; err != nil {
 			return err
 		}
-		var rows []model.User
-		if err := query.Order("id asc").Find(&rows).Error; err != nil {
+		if err := validateLdapAccountIdentity(tx, &current, id, false); err != nil {
 			return err
 		}
-		matched := false
-		for i := range rows {
-			if rows[i].Id == current.Id {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			if rawOnly {
-				conflict, err := ldapUsernameStrippedConflict(tx, lu.Username)
-				if err != nil {
-					return err
-				}
-				if conflict {
-					return ErrLdapUsernameConflict
-				}
-			}
-			return errLdapIdentityChanged
-		}
-		if len(rows) > 1 {
-			return ErrLdapAmbiguousAccount
-		}
-		if current.Password != "" {
-			return ErrLdapLocalAccountConflict
-		}
 		if updateProfile {
-			if err := tx.Model(&current).Select("username", "email", "nickname").
-				Updates(map[string]any{
-					"username": targetUsername,
-					"email":    lu.Email,
-					"nickname": lu.Name(),
-				}).Error; err != nil {
-				return mapOrgUserDuplicateError(err)
+			if err := applyLdapProfileRefresh(tx, &current, id, lu); err != nil {
+				return err
 			}
-			current.Username = targetUsername
-			current.Email = lu.Email
-			current.Nickname = lu.Name()
 		}
 		synced = &current
 		return nil
@@ -478,141 +629,70 @@ func syncLdapProfileUser(userID uint, lu *LdapUser, updateProfile bool) (*model.
 }
 
 // mapToLocalUser checks whether the user exists locally; if not, creates one.
-// Username matching uses case-only canonicalization and fails closed on a
-// stripped-canonical collision for username-based LDAP login/sync.
+// Username matching uses the shared exact LDAP identity model and fails closed
+// on a stripped-canonical collision when creating an account.
 func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.User, error) {
 	return ls.mapToLocalUserWithUsernameRules(cfg, lu, false)
 }
 
-// mapToLocalUserByEmail preserves the legacy formatted canonical lookup/target
-// names for flag-off OAuth email-based LDAP mapping without the
-// stripped-canonical conflict rejection applied to username-based login/sync.
+// mapToLocalUserByEmail preserves the legacy formatted canonical lookup and
+// target names for flag-off OAuth email-based LDAP mapping while sharing the
+// exact creation serialization and stripped-canonical conflict recheck.
 func (ls *LdapService) mapToLocalUserByEmail(cfg *config.Ldap, lu *LdapUser) (*model.User, error) {
 	return ls.mapToLocalUserWithUsernameRules(cfg, lu, true)
 }
 
 func (ls *LdapService) mapToLocalUserWithUsernameRules(cfg *config.Ldap, lu *LdapUser, legacyEmail bool) (*model.User, error) {
-	userService := &UserService{}
-	targetUsername := ldapUsernameTarget
-	if legacyEmail {
-		targetUsername = legacyLdapUsernameTarget
+	if lu == nil {
+		return nil, errors.New("LDAP user mapping: invalid directory user")
 	}
-	_, canonical := canonicalLdapUsername(lu.Username)
-	rawOnly := !canonical
-	var matches []model.User
+	userService := &UserService{}
+	id := newLdapUsernameIdentity(lu.Username)
+	targetUsername := id.strictTarget()
 	if legacyEmail {
-		if query, ok := ldapUsernameLookupQueryForNames(DB.Model(&model.User{}), legacyLdapUsernameLookupNames(lu.Username)); ok {
-			if err := query.Order("id asc").Find(&matches).Error; err != nil {
-				return nil, err
-			}
+		targetUsername = id.legacyTarget()
+	}
+	rawOnly := !id.canonicalValid
+	matches, err := findLdapUsernameCandidates(DB, id, legacyEmail)
+	if err != nil {
+		return nil, err
+	}
+	var isAdmin bool
+	isAdminReady := false
+	if len(matches) == 0 {
+		// Every LDAP creation path shares this critical section and rechecks
+		// the exact candidates plus stripped-canonical conflict before insert.
+		isAdmin = ls.isUserAdmin(cfg, lu)
+		isAdminReady = true
+		var created *model.User
+		ldapUserCreateMu.Lock()
+		matches, err = findLdapUsernameCandidates(DB, id, legacyEmail)
+		if err == nil && len(matches) == 0 {
+			created, err = ls.createLdapLocalUser(cfg, lu, id, targetUsername, isAdmin)
 		}
-	} else {
-		if query, ok := ldapUsernameLookupQuery(DB.Model(&model.User{}), lu.Username); ok {
-			if err := query.Order("id asc").Find(&matches).Error; err != nil {
-				return nil, err
-			}
+		ldapUserCreateMu.Unlock()
+		if err != nil {
+			return nil, err
 		}
-		if rawOnly && len(matches) == 0 {
-			conflict, err := ldapUsernameStrippedConflict(DB, lu.Username)
-			if err != nil {
-				return nil, err
-			}
-			if conflict {
-				return nil, ErrLdapUsernameConflict
-			}
+		if created != nil {
+			return created, nil
+		}
+		if len(matches) == 0 {
+			return nil, ErrLdapCreateUserFailed
 		}
 	}
 	if len(matches) > 1 {
 		return nil, ErrLdapAmbiguousAccount
 	}
-	localUser := &model.User{}
-	if len(matches) == 1 {
-		localUser = &matches[0]
-	}
+	localUser := &matches[0]
 	// A directory identity must not silently take over a locally managed
 	// password account, including the recovery administrator. This also
 	// protects the LDAP mapping path used during first OAuth association.
-	if localUser.Id != 0 && localUser.Password != "" {
+	if localUser.Password != "" {
 		return nil, ErrLdapLocalAccountConflict
 	}
-	isAdmin := ls.isUserAdmin(cfg, lu)
-	// If the user doesn't exist in local DB, create a new one
-	if localUser.Id == 0 {
-		newUser := lu.ToUser(nil)
-		newUser.Username = targetUsername(lu.Username)
-		strictCreate := !legacyEmail
-		if strictCreate {
-			ldapUserCreateMu.Lock()
-			defer ldapUserCreateMu.Unlock()
-		}
-		if organizationsFeatureEnabled() {
-			input := DefaultOrgUserProvisionInput{
-				Username: newUser.Username,
-				Email:    newUser.Email,
-				Nickname: newUser.Nickname,
-				Status:   newUser.Status,
-			}
-			if strictCreate {
-				input.BeforeCreate = func(tx *gorm.DB) error {
-					conflict, err := ldapUsernameStrippedConflict(tx, lu.Username)
-					if err != nil {
-						return err
-					}
-					if conflict {
-						return ErrLdapUsernameConflict
-					}
-					return nil
-				}
-			}
-			created, err := ProvisionDefaultOrgUser(DB, input)
-			if IsEntitlementError(err) {
-				return nil, err
-			}
-			if errors.Is(err, ErrLdapUsernameConflict) {
-				return nil, ErrLdapUsernameConflict
-			}
-			if err != nil {
-				return nil, errors.Join(ErrLdapCreateUserFailed, err)
-			}
-			return created, nil
-		}
-		// Typically, you don‌t store LDAP user passwords locally.
-		// If needed, you can set a random password here.
-		newUser.Role = model.RoleSelfService
-		if isAdmin {
-			newUser.Role = model.RoleAdmin
-		}
-		groupID, err := legacyDefaultGroupID(DB)
-		if err != nil {
-			return nil, errors.Join(ErrLdapCreateUserFailed, err)
-		}
-		newUser.GroupId = groupID
-		// A first-time LDAP sign-in provisions an account: it is a new
-		// operation subject to the users quota. Existing LDAP users are
-		// never blocked. The check and the insert share the quota lock so
-		// two concurrent first logins cannot both pass it.
-		err = license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
-			if strictCreate {
-				conflict, err := ldapUsernameStrippedConflict(DB, lu.Username)
-				if err != nil {
-					return err
-				}
-				if conflict {
-					return ErrLdapUsernameConflict
-				}
-			}
-			return DB.Create(newUser).Error
-		})
-		if IsEntitlementError(err) {
-			return nil, err
-		}
-		if errors.Is(err, ErrLdapUsernameConflict) {
-			return nil, ErrLdapUsernameConflict
-		}
-		if err != nil {
-			return nil, errors.Join(ErrLdapCreateUserFailed, err)
-		}
-		return userService.InfoByUsername(newUser.Username), nil
+	if !isAdminReady {
+		isAdmin = ls.isUserAdmin(cfg, lu)
 	}
 
 	// If the user already exists and sync is enabled, update local info
@@ -647,7 +727,7 @@ func (ls *LdapService) mapToLocalUserWithUsernameRules(cfg *config.Ldap, lu *Lda
 				// would then block strict username-based LDAP login.
 				localUser.Username = originalUsername
 			} else {
-				localUser.Username = targetUsername(lu.Username)
+				localUser.Username = targetUsername
 			}
 			// Directory membership owns the admin role, but it never overwrites
 			// a locally assigned operator/auditor role: leaving the admin group
@@ -669,6 +749,77 @@ func (ls *LdapService) mapToLocalUserWithUsernameRules(cfg *config.Ldap, lu *Lda
 	}
 
 	return localUser, nil
+}
+
+// createLdapLocalUser inserts the local account for a directory identity while
+// the caller holds ldapUserCreateMu. The stripped-canonical conflict is
+// rechecked in the same transaction/quota section immediately before insert.
+func (ls *LdapService) createLdapLocalUser(cfg *config.Ldap, lu *LdapUser, id ldapUsernameIdentity, targetUsername string, isAdmin bool) (*model.User, error) {
+	userService := &UserService{}
+	newUser := lu.ToUser(nil)
+	newUser.Username = targetUsername
+	if organizationsFeatureEnabled() {
+		input := DefaultOrgUserProvisionInput{
+			Username: newUser.Username,
+			Email:    newUser.Email,
+			Nickname: newUser.Nickname,
+			Status:   newUser.Status,
+			BeforeCreate: func(tx *gorm.DB) error {
+				conflict, err := ldapUsernameStrippedConflict(tx, id.raw)
+				if err != nil {
+					return err
+				}
+				if conflict {
+					return ErrLdapUsernameConflict
+				}
+				return nil
+			},
+		}
+		created, err := ProvisionDefaultOrgUser(DB, input)
+		if IsEntitlementError(err) {
+			return nil, err
+		}
+		if errors.Is(err, ErrLdapUsernameConflict) {
+			return nil, ErrLdapUsernameConflict
+		}
+		if err != nil {
+			return nil, errors.Join(ErrLdapCreateUserFailed, err)
+		}
+		return created, nil
+	}
+	newUser.Role = model.RoleSelfService
+	if isAdmin {
+		newUser.Role = model.RoleAdmin
+	}
+	groupID, err := legacyDefaultGroupID(DB)
+	if err != nil {
+		return nil, errors.Join(ErrLdapCreateUserFailed, err)
+	}
+	newUser.GroupId = groupID
+	// A first-time LDAP sign-in provisions an account: it is a new
+	// operation subject to the users quota. Existing LDAP users are never
+	// blocked. The check and the insert share the quota lock so two
+	// concurrent first logins cannot both pass it.
+	err = license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
+		conflict, err := ldapUsernameStrippedConflict(DB, id.raw)
+		if err != nil {
+			return err
+		}
+		if conflict {
+			return ErrLdapUsernameConflict
+		}
+		return DB.Create(newUser).Error
+	})
+	if IsEntitlementError(err) {
+		return nil, err
+	}
+	if errors.Is(err, ErrLdapUsernameConflict) {
+		return nil, ErrLdapUsernameConflict
+	}
+	if err != nil {
+		return nil, errors.Join(ErrLdapCreateUserFailed, err)
+	}
+	return userService.InfoByUsername(newUser.Username), nil
 }
 
 // IsUsernameExists checks if a username exists in LDAP (can be useful for local registration checks).

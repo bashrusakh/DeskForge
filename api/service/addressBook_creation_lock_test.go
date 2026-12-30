@@ -2,7 +2,9 @@ package service
 
 import (
 	"errors"
-	"sort"
+	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -25,164 +27,73 @@ type abCreationWriteOrder struct {
 }
 
 func watchAddressBookCreationWrites(t *testing.T, db *gorm.DB, ownerIDs []uint, organizationIDs ...uint) *abCreationWriteOrder {
-	t.Helper()
 	state := &abCreationWriteOrder{}
-	const (
-		queryCallback  = "test:ab_creation_lock_order_query"
-		createCallback = "test:ab_creation_lock_order_create"
-	)
-	if err := db.Callback().Query().After("gorm:query").Register(queryCallback, func(tx *gorm.DB) {
+	round4QueryAfter(t, db, "test:ab_creation_lock_order_query", func(tx *gorm.DB) {
 		if !state.recording || !lockTestLocksUpdate(tx) {
+			return
+		}
+		if lockTestTable(tx) == "users" && len(tx.Statement.Vars) == 1 &&
+			fmt.Sprint(tx.Statement.Vars[0]) == string(model.RoleAdmin) &&
+			strings.Contains(normalizeTestSQL(tx.Statement.SQL.String()), "where role = ?") {
 			return
 		}
 		switch lockTestTable(tx) {
 		case "organizations":
 			state.seq++
-			lockedID := uint(0)
-			for _, id := range organizationIDs {
-				if abLockTestArgMatchesUint(tx, id) {
-					lockedID = id
-					break
-				}
-			}
-			state.organizationLocks = append(state.organizationLocks, abCreationLockSeen{seq: state.seq, id: lockedID})
+			state.organizationLocks = append(state.organizationLocks, abCreationLockSeen{seq: state.seq, id: lockTestMatchingID(tx, organizationIDs)})
 		case "users":
 			state.seq++
-			lockedID := uint(0)
-			for _, id := range ownerIDs {
-				if abLockTestArgMatchesUint(tx, id) {
-					lockedID = id
-					break
+			state.userLocks = append(state.userLocks, abCreationLockSeen{seq: state.seq, id: lockTestMatchingID(tx, ownerIDs)})
+		}
+	})
+	testNoErr(t, db.Callback().Create().Before("gorm:create").Register("test:ab_creation_lock_order_create", func(tx *gorm.DB) {
+		if state.recording {
+			switch lockTestTable(tx) {
+			case "address_books", "address_book_collections", "address_book_collection_rules":
+				state.seq++
+				if state.firstInsertSeq == 0 {
+					state.firstInsertSeq = state.seq
 				}
 			}
-			state.userLocks = append(state.userLocks, abCreationLockSeen{seq: state.seq, id: lockedID})
 		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Callback().Create().Before("gorm:create").Register(createCallback, func(tx *gorm.DB) {
-		if !state.recording {
-			return
-		}
-		switch lockTestTable(tx) {
-		case "address_books", "address_book_collections", "address_book_collection_rules":
-			state.seq++
-			if state.firstInsertSeq == 0 {
-				state.firstInsertSeq = state.seq
-			}
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = db.Callback().Query().Remove(queryCallback)
-		_ = db.Callback().Create().Remove(createCallback)
-	})
+	}), "register ab creation lock order create")
+	t.Cleanup(func() { _ = db.Callback().Create().Remove("test:ab_creation_lock_order_create") })
 	return state
 }
 
-func (s *abCreationWriteOrder) reset() {
-	s.recording = true
-	s.seq = 0
-	s.userLocks = nil
-	s.organizationLocks = nil
-	s.firstInsertSeq = 0
-}
+func (s *abCreationWriteOrder) reset() { *s = abCreationWriteOrder{recording: true} }
 
-func (s *abCreationWriteOrder) requireOrganizationLocksBeforeOwnerLocks(t *testing.T, label string, wantOrgs []uint) {
+func (s *abCreationWriteOrder) require(t *testing.T, label string, wantOrgs, wantOwners []uint) {
 	t.Helper()
-	if len(s.organizationLocks) != len(wantOrgs) {
-		t.Fatalf("%s: locking organizations queries = %+v, want %v", label, s.organizationLocks, wantOrgs)
-	}
-	for i, want := range wantOrgs {
-		if s.organizationLocks[i].id != want {
-			t.Fatalf("%s: locking organizations query %d id=%d, want %d", label, i, s.organizationLocks[i].id, want)
+	if wantOrgs != nil {
+		testRequire(t, len(s.organizationLocks) == len(wantOrgs), "%s: locking organizations queries = %+v, want ids %v", label, s.organizationLocks, wantOrgs)
+		for i, id := range wantOrgs {
+			testRequire(t, s.organizationLocks[i].id == id, "%s: locking organizations query %d id=%d, want %d", label, i, s.organizationLocks[i].id, id)
+		}
+		if len(s.organizationLocks) > 0 {
+			last := s.organizationLocks[len(s.organizationLocks)-1].seq
+			testRequire(t, len(s.userLocks) > 0 && last < s.userLocks[0].seq && s.firstInsertSeq != 0 && last < s.firstInsertSeq, "%s: organization locks %+v not before owner locks %+v / insert %d", label, s.organizationLocks, s.userLocks, s.firstInsertSeq)
 		}
 	}
-	if len(s.organizationLocks) == 0 {
-		return
+	testRequire(t, len(s.userLocks) == len(wantOwners), "%s: locking users queries = %+v, want ids %v", label, s.userLocks, wantOwners)
+	for i, id := range wantOwners {
+		testRequire(t, s.userLocks[i].id == id, "%s: locking users query %d id=%d, want %d", label, i, s.userLocks[i].id, id)
 	}
-	lastOrg := s.organizationLocks[len(s.organizationLocks)-1].seq
-	if len(s.userLocks) == 0 || lastOrg >= s.userLocks[0].seq {
-		t.Fatalf("%s: organization locks %+v not before first owner lock %+v", label, s.organizationLocks, s.userLocks)
-	}
-	if s.firstInsertSeq == 0 || lastOrg >= s.firstInsertSeq {
-		t.Fatalf("%s: organization locks %+v not before first insert seq %d", label, s.organizationLocks, s.firstInsertSeq)
-	}
-}
-
-func (s *abCreationWriteOrder) requireOwnerLocksBeforeInsert(t *testing.T, label string, wantOwners []uint) {
-	t.Helper()
-	if len(s.userLocks) != len(wantOwners) {
-		t.Fatalf("%s: locking users queries = %+v, want owners %v", label, s.userLocks, wantOwners)
-	}
-	for i, want := range wantOwners {
-		if s.userLocks[i].id != want {
-			t.Fatalf("%s: locking users query %d id=%d, want %d", label, i, s.userLocks[i].id, want)
-		}
-	}
-	if s.firstInsertSeq == 0 {
-		t.Fatalf("%s: no address-book insert observed", label)
-	}
-	if s.userLocks[len(s.userLocks)-1].seq >= s.firstInsertSeq {
-		t.Fatalf("%s: user locks %+v not before first insert seq %d", label, s.userLocks, s.firstInsertSeq)
-	}
+	testRequire(t, s.firstInsertSeq != 0 && s.userLocks[len(s.userLocks)-1].seq < s.firstInsertSeq, "%s: user locks %+v not before first insert seq %d", label, s.userLocks, s.firstInsertSeq)
 }
 
 func TestAddressBookCreationLocksOwnerBeforeInsert(t *testing.T) {
 	rule := func(owner, target *model.User, collection *model.AddressBookCollection) *model.AddressBookCollectionRule {
-		return &model.AddressBookCollectionRule{
-			UserId: owner.Id, CollectionId: collection.Id, Rule: model.ShareAddressBookRuleRuleRead,
-			Type: model.ShareAddressBookRuleTypePersonal, ToId: target.Id,
-		}
+		return &model.AddressBookCollectionRule{UserId: owner.Id, CollectionId: collection.Id, Rule: model.ShareAddressBookRuleRuleRead, Type: model.ShareAddressBookRuleTypePersonal, ToId: target.Id}
 	}
-	cases := []struct {
-		name       string
-		enabled    bool
-		multiOwner bool
-		run        func(owner, target *model.User, collection *model.AddressBookCollection) error
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		op      string
 	}{
-		{
-			name: "Create", enabled: true,
-			run: func(owner, _ *model.User, _ *model.AddressBookCollection) error {
-				return AllService.AddressBookService.Create(&model.AddressBook{Id: "lock-create", UserId: owner.Id})
-			},
-		},
-		{
-			name: "CreateBatch", enabled: true, multiOwner: true,
-			run: func(owner, target *model.User, _ *model.AddressBookCollection) error {
-				return AllService.AddressBookService.CreateBatch([]*model.AddressBook{
-					{Id: "lock-batch-target", UserId: target.Id},
-					{Id: "lock-batch-owner", UserId: owner.Id},
-				})
-			},
-		},
-		{
-			name: "AddAddressBook", enabled: true,
-			run: func(owner, _ *model.User, _ *model.AddressBookCollection) error {
-				return AllService.AddressBookService.AddAddressBook(&model.AddressBook{Id: "lock-add", UserId: owner.Id})
-			},
-		},
-		{
-			name: "CreateCollection", enabled: true,
-			run: func(owner, _ *model.User, _ *model.AddressBookCollection) error {
-				return AllService.AddressBookService.CreateCollection(&model.AddressBookCollection{UserId: owner.Id, Name: "lock-collection"})
-			},
-		},
-		{
-			name: "CreateRule flag on", enabled: true,
-			run: func(owner, target *model.User, collection *model.AddressBookCollection) error {
-				return AllService.AddressBookService.CreateRule(rule(owner, target, collection))
-			},
-		},
-		{
-			name: "CreateRule flag off", enabled: false,
-			run: func(owner, target *model.User, collection *model.AddressBookCollection) error {
-				return AllService.AddressBookService.CreateRule(rule(owner, target, collection))
-			},
-		},
-	}
-	for _, tc := range cases {
+		{"Create", true, "create"}, {"CreateBatch", true, "batch"}, {"AddAddressBook", true, "add"},
+		{"CreateCollection", true, "collection"}, {"CreateRule flag on", true, "rule"}, {"CreateRule flag off", false, "rule"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newOrgScopeFixture(t, tc.enabled)
 			owner := f.createUser("creation-lock-owner", model.RoleSelfService, f.orgA.Id, model.OrgRoleMember, f.groupA.Id)
@@ -190,288 +101,275 @@ func TestAddressBookCreationLocksOwnerBeforeInsert(t *testing.T) {
 			collection := f.createCollection(owner.Id, "creation-lock-collection")
 			order := watchAddressBookCreationWrites(t, f.db, []uint{owner.Id, target.Id})
 			order.reset()
-			err := tc.run(owner, target, collection)
+			var err error
+			switch tc.op {
+			case "create":
+				err = AllService.AddressBookService.Create(&model.AddressBook{Id: "lock-create", UserId: owner.Id})
+			case "batch":
+				err = AllService.AddressBookService.CreateBatch([]*model.AddressBook{{Id: "lock-batch-target", UserId: target.Id}, {Id: "lock-batch-owner", UserId: owner.Id}})
+			case "add":
+				err = AllService.AddressBookService.AddAddressBook(&model.AddressBook{Id: "lock-add", UserId: owner.Id})
+			case "collection":
+				err = AllService.AddressBookService.CreateCollection(&model.AddressBookCollection{UserId: owner.Id, Name: "lock-collection"})
+			case "rule":
+				err = AllService.AddressBookService.CreateRule(rule(owner, target, collection))
+			}
 			order.recording = false
-			if err != nil {
-				t.Fatalf("%s: %v", tc.name, err)
-			}
+			testNoErr(t, err, tc.name)
 			wantOwners := []uint{owner.Id}
-			if tc.multiOwner {
+			if tc.op == "batch" {
 				wantOwners = append(wantOwners, target.Id)
-				sort.Slice(wantOwners, func(i, j int) bool { return wantOwners[i] < wantOwners[j] })
+				slices.Sort(wantOwners)
 			}
-			order.requireOwnerLocksBeforeInsert(t, tc.name, wantOwners)
+			order.require(t, tc.name, nil, wantOwners)
 		})
 	}
 }
 
-func TestAddressBookCreateBatchLocksAdministrativeOwnersFirst(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		orgAdmin bool
+func TestAddressBookCreateBatchLocksOwnersAndOrganizationsInOrder(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(f *orgScopeFixture) (entries []*model.AddressBook, wantOrgs, wantOwners []uint)
 	}{
-		{"global admin before non-admin", false},
-		{"organization admin before member", true},
-	} {
+		{"global admin before non-admin", func(f *orgScopeFixture) ([]*model.AddressBook, []uint, []uint) {
+			member := f.createUser("creation-lock-order-member", model.RoleSelfService, f.orgA.Id, model.OrgRoleMember, f.groupA.Id)
+			elevated := f.createUser("creation-lock-order-elevated", model.RoleAdmin, 0, "", 0)
+			return []*model.AddressBook{{Id: "canonical-member", UserId: member.Id}, {Id: "canonical-elevated", UserId: elevated.Id}}, []uint{f.orgA.Id}, []uint{elevated.Id, member.Id}
+		}},
+		{"organization admin before member", func(f *orgScopeFixture) ([]*model.AddressBook, []uint, []uint) {
+			member := f.createUser("creation-lock-order-member", model.RoleSelfService, f.orgA.Id, model.OrgRoleMember, f.groupA.Id)
+			elevated := f.createUser("creation-lock-order-elevated", model.RoleSelfService, f.orgA.Id, model.OrgRoleAdmin, f.groupA.Id)
+			return []*model.AddressBook{{Id: "canonical-member", UserId: member.Id}, {Id: "canonical-elevated", UserId: elevated.Id}}, []uint{f.orgA.Id}, []uint{elevated.Id, member.Id}
+		}},
+		{"owner organizations before owners", func(f *orgScopeFixture) ([]*model.AddressBook, []uint, []uint) {
+			memberB := f.createUser("ab-org-lock-member-b", model.RoleSelfService, f.orgB.Id, model.OrgRoleMember, f.groupB.Id)
+			adminA := f.createUser("ab-org-lock-admin-a", model.RoleSelfService, f.orgA.Id, model.OrgRoleAdmin, f.groupA.Id)
+			return []*model.AddressBook{{Id: "org-lock-member", UserId: memberB.Id}, {Id: "org-lock-admin", UserId: adminA.Id}}, []uint{f.orgA.Id, f.orgB.Id}, []uint{adminA.Id, memberB.Id}
+		}},
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newOrgScopeFixture(t, true)
-			member := f.createUser("creation-lock-order-member", model.RoleSelfService, f.orgA.Id, model.OrgRoleMember, f.groupA.Id)
-			var elevated *model.User
-			if tc.orgAdmin {
-				elevated = f.createUser("creation-lock-order-elevated", model.RoleSelfService, f.orgA.Id, model.OrgRoleAdmin, f.groupA.Id)
-			} else {
-				elevated = f.createUser("creation-lock-order-elevated", model.RoleAdmin, 0, "", 0)
-			}
-			order := watchAddressBookCreationWrites(t, f.db, []uint{member.Id, elevated.Id})
+			entries, wantOrgs, wantOwners := tc.setup(f)
+			order := watchAddressBookCreationWrites(t, f.db, wantOwners, wantOrgs...)
 			order.reset()
-			err := AllService.AddressBookService.CreateBatch([]*model.AddressBook{
-				{Id: "canonical-member", UserId: member.Id},
-				{Id: "canonical-elevated", UserId: elevated.Id},
-			})
+			err := AllService.AddressBookService.CreateBatch(entries)
 			order.recording = false
-			if err != nil {
-				t.Fatalf("%s: %v", tc.name, err)
-			}
-			order.requireOwnerLocksBeforeInsert(t, tc.name, []uint{elevated.Id, member.Id})
+			testNoErr(t, err, tc.name)
+			order.require(t, tc.name, wantOrgs, wantOwners)
 		})
 	}
-}
-
-func TestAddressBookCreateBatchLocksOwnerOrganizationsBeforeOwners(t *testing.T) {
-	f := newOrgScopeFixture(t, true)
-	memberB := f.createUser("ab-org-lock-member-b", model.RoleSelfService, f.orgB.Id, model.OrgRoleMember, f.groupB.Id)
-	adminA := f.createUser("ab-org-lock-admin-a", model.RoleSelfService, f.orgA.Id, model.OrgRoleAdmin, f.groupA.Id)
-	order := watchAddressBookCreationWrites(t, f.db, []uint{memberB.Id, adminA.Id}, f.orgB.Id, f.orgA.Id)
-	order.reset()
-	err := AllService.AddressBookService.CreateBatch([]*model.AddressBook{
-		{Id: "org-lock-member", UserId: memberB.Id},
-		{Id: "org-lock-admin", UserId: adminA.Id},
-	})
-	order.recording = false
-	if err != nil {
-		t.Fatalf("CreateBatch: %v", err)
-	}
-	order.requireOrganizationLocksBeforeOwnerLocks(t, "CreateBatch", []uint{f.orgA.Id, f.orgB.Id})
-	order.requireOwnerLocksBeforeInsert(t, "CreateBatch", []uint{adminA.Id, memberB.Id})
 }
 
 func TestAddressBookCreateBatchSkipsMissingOwnerOrganizationRow(t *testing.T) {
 	f := newOrgScopeFixture(t, true)
 	stale := f.createUser("ab-missing-org-stale", model.RoleSelfService, 999999, model.OrgRoleMember, f.groupA.Id)
-	if err := AllService.AddressBookService.CreateBatch([]*model.AddressBook{
-		{Id: "missing-org-stale", UserId: stale.Id},
-	}); err != nil {
-		t.Fatalf("CreateBatch with missing owner organization: %v", err)
-	}
+	testNoErr(t, AllService.AddressBookService.CreateBatch([]*model.AddressBook{{Id: "missing-org-stale", UserId: stale.Id}}), "CreateBatch with missing owner organization")
 }
 
-type addressBookOwnerLockPause struct {
-	entered       chan struct{}
-	releaseCh     chan struct{}
-	releaseOnce   sync.Once
-	pauseOnce     sync.Once
-	firstLockedID uint
-}
-
-func pauseAddressBookOwnerLock(t *testing.T, db *gorm.DB, callbackName string, ownerIDs []uint) *addressBookOwnerLockPause {
-	t.Helper()
-	pause := &addressBookOwnerLockPause{entered: make(chan struct{}), releaseCh: make(chan struct{})}
-	if err := db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
-		if lockTestTable(tx) != "users" || !lockTestLocksUpdate(tx) {
-			return
-		}
-		matched := uint(0)
-		for _, id := range ownerIDs {
-			if abLockTestArgMatchesUint(tx, id) {
-				matched = id
-				break
-			}
-		}
-		if matched == 0 {
-			return
-		}
-		pause.pauseOnce.Do(func() {
-			pause.firstLockedID = matched
-			close(pause.entered)
-			<-pause.releaseCh
-		})
-	}); err != nil {
-		t.Fatalf("register owner-lock pause callback: %v", err)
-	}
-	t.Cleanup(func() {
-		pause.release()
-		_ = db.Callback().Query().Remove(callbackName)
-	})
-	return pause
-}
-
-func (p *addressBookOwnerLockPause) release() {
-	p.releaseOnce.Do(func() { close(p.releaseCh) })
+func runCreateBatchMutationRace(t *testing.T, db *gorm.DB, name string, lockIDs []uint, entries []*model.AddressBook, label string, mutate func() error) uint {
+	pause := pauseAbQuery(t, db, name, abLockMatcher("users", lockIDs))
+	batchDone := make(chan error, 1)
+	go func() { batchDone <- AllService.AddressBookService.CreateBatch(entries) }()
+	waitRaceClosed(t, pause.entered, label+" CreateBatch first owner lock")
+	mutationDone := make(chan error, 1)
+	go func() { mutationDone <- mutate() }()
+	assertRaceDidNotComplete(t, mutationDone, label+" mutation during CreateBatch")
+	pause.release()
+	batchErr := waitRaceDone(t, batchDone, label+" CreateBatch")
+	mutationErr := waitRaceDone(t, mutationDone, label+" mutation")
+	testRequire(t, batchErr == nil && mutationErr == nil, "CreateBatch err=%v mutation err=%v, want both nil", batchErr, mutationErr)
+	return pause.firstLockedID
 }
 
 func TestAddressBookCreateBatchAccountMutationRaceAcrossEngines(t *testing.T) {
-	for _, spec := range orgUsersCrossEngines() {
-		spec := spec
-		t.Run(spec.name, func(t *testing.T) {
-			db, ok := openOrgUsersEngine(t, spec)
-			if !ok {
-				t.Skip("external test database not configured")
-			}
-			env := newOrgUsersServiceEnv(t, db)
-			env.cfg.App.OrganizationsEnabled = false
-			member := env.createUser("ab-batch-race-member-"+spec.name, model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
-			admin := env.createUser("ab-batch-race-admin-"+spec.name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
-			if admin.Id <= member.Id {
-				t.Fatalf("fixture ids: admin=%d must be above member=%d", admin.Id, member.Id)
-			}
-
-			pause := pauseAddressBookOwnerLock(t, db, "test:ab_batch_race_first_user_lock", []uint{member.Id, admin.Id})
-			batchDone := make(chan error, 1)
-			go func() {
-				batchDone <- AllService.AddressBookService.CreateBatch([]*model.AddressBook{
-					{Id: "batch-race-member", UserId: member.Id},
-					{Id: "batch-race-admin", UserId: admin.Id},
-				})
-			}()
-			waitRaceClosed(t, pause.entered, "CreateBatch first owner lock")
-
-			mutationDone := make(chan error, 1)
-			go func() {
-				mutationDone <- AllService.UserService.UpdateStatus(member.Id, model.COMMON_STATUS_DISABLED)
-			}()
-			assertRaceDidNotComplete(t, mutationDone, "UpdateStatus during CreateBatch")
-			pause.release()
-			batchErr := waitRaceDone(t, batchDone, "CreateBatch")
-			mutationErr := waitRaceDone(t, mutationDone, "UpdateStatus")
-			if pause.firstLockedID != admin.Id || batchErr != nil || mutationErr != nil {
-				t.Fatalf("CreateBatch first lock=%d (want admin %d), batchErr=%v, mutationErr=%v",
-					pause.firstLockedID, admin.Id, batchErr, mutationErr)
-			}
-			var stored model.User
-			if err := db.First(&stored, member.Id).Error; err != nil || stored.Status != model.COMMON_STATUS_DISABLED {
-				t.Fatalf("member after race = %+v err=%v, want disabled", stored, err)
-			}
-			var books int64
-			if err := db.Model(&model.AddressBook{}).
-				Where("user_id IN ?", []uint{admin.Id, member.Id}).Count(&books).Error; err != nil || books != 2 {
-				t.Fatalf("address books after race = %d err=%v, want 2", books, err)
-			}
-		})
-	}
+	forEachOrgUsersEngine(t, func(t *testing.T, name string, db *gorm.DB) {
+		env := newOrgUsersServiceEnv(t, db)
+		env.cfg.App.OrganizationsEnabled = false
+		member := env.createUser("ab-batch-race-member-"+name, model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+		admin := env.createUser("ab-batch-race-admin-"+name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+		testRequire(t, admin.Id > member.Id, "fixture ids: admin=%d must be above member=%d", admin.Id, member.Id)
+		firstLocked := runCreateBatchMutationRace(t, db, "test:ab_batch_race_first_user_lock", []uint{member.Id, admin.Id}, []*model.AddressBook{{Id: "batch-race-member", UserId: member.Id}, {Id: "batch-race-admin", UserId: admin.Id}}, "UpdateStatus", func() error { return AllService.UserService.UpdateStatus(member.Id, model.COMMON_STATUS_DISABLED) })
+		testRequire(t, firstLocked == admin.Id, "CreateBatch first lock=%d, want admin %d", firstLocked, admin.Id)
+		var stored model.User
+		testRequire(t, db.First(&stored, member.Id).Error == nil && stored.Status == model.COMMON_STATUS_DISABLED, "member after race = %+v, want disabled", stored)
+		var books int64
+		testRequire(t, db.Model(&model.AddressBook{}).Where("user_id IN ?", []uint{admin.Id, member.Id}).Count(&books).Error == nil && books == 2, "address books after race = %d, want 2", books)
+	})
 }
 
 func TestAddressBookCreateBatchOrgMutationActorRaceAcrossEngines(t *testing.T) {
-	for _, spec := range orgUsersCrossEngines() {
-		spec := spec
-		t.Run(spec.name, func(t *testing.T) {
-			db, ok := openOrgUsersEngine(t, spec)
-			if !ok {
-				t.Skip("external test database not configured")
-			}
-			env := newOrgUsersServiceEnv(t, db)
-			env.cfg.App.OrganizationsEnabled = true
-			org := env.createOrg("AB Batch Org Race "+spec.name, 0)
-			adminLow := env.createUser("ab-batch-org-admin-low-"+spec.name, model.RoleSelfService, org.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
-			adminHigh := env.createUser("ab-batch-org-admin-high-"+spec.name, model.RoleSelfService, org.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
-			member := env.createUser("ab-batch-org-member-"+spec.name, model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
-			if adminLow.Id >= adminHigh.Id {
-				t.Fatalf("fixture ids: adminLow=%d must be below adminHigh=%d", adminLow.Id, adminHigh.Id)
-			}
-			pause := pauseAddressBookOwnerLock(t, db, "test:ab_batch_org_race_first_owner_lock",
-				[]uint{adminLow.Id, adminHigh.Id, member.Id})
-			batchDone := make(chan error, 1)
-			go func() {
-				batchDone <- AllService.AddressBookService.CreateBatch([]*model.AddressBook{
-					{Id: "batch-org-admin-low", UserId: adminLow.Id},
-					{Id: "batch-org-admin-high", UserId: adminHigh.Id},
-					{Id: "batch-org-member", UserId: member.Id},
-				})
-			}()
-			waitRaceClosed(t, pause.entered, "CreateBatch first owner lock")
-
-			deleteDone := make(chan error, 1)
-			go func() {
-				deleteDone <- DeleteOrgUserAudited(db, adminHigh.Id, env.scope(org.Id), OrgUserDeleteInput{Id: member.Id})
-			}()
-			assertRaceDidNotComplete(t, deleteDone, "DeleteOrgUserAudited during CreateBatch")
-			pause.release()
-			batchErr := waitRaceDone(t, batchDone, "CreateBatch")
-			deleteErr := waitRaceDone(t, deleteDone, "DeleteOrgUserAudited")
-			if batchErr != nil || deleteErr != nil {
-				t.Fatalf("batchErr=%v deleteErr=%v, want both nil", batchErr, deleteErr)
-			}
-			if pause.firstLockedID != adminLow.Id {
-				t.Fatalf("CreateBatch first owner lock=%d, want org admin %d", pause.firstLockedID, adminLow.Id)
-			}
-			var stored model.User
-			if err := db.First(&stored, member.Id).Error; err != nil || stored.Status != model.COMMON_STATUS_DISABLED {
-				t.Fatalf("member after race = %+v err=%v, want disabled", stored, err)
-			}
+	forEachOrgUsersEngine(t, func(t *testing.T, name string, db *gorm.DB) {
+		env := newOrgUsersServiceEnv(t, db)
+		env.cfg.App.OrganizationsEnabled = true
+		org := env.createOrg("AB Batch Org Race "+name, 0)
+		adminLow := env.createUser("ab-batch-org-admin-low-"+name, model.RoleSelfService, org.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
+		adminHigh := env.createUser("ab-batch-org-admin-high-"+name, model.RoleSelfService, org.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
+		member := env.createUser("ab-batch-org-member-"+name, model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		testRequire(t, adminLow.Id < adminHigh.Id, "fixture ids: adminLow=%d must be below adminHigh=%d", adminLow.Id, adminHigh.Id)
+		firstLocked := runCreateBatchMutationRace(t, db, "test:ab_batch_org_race_first_owner_lock", []uint{adminLow.Id, adminHigh.Id, member.Id}, []*model.AddressBook{{Id: "batch-org-admin-low", UserId: adminLow.Id}, {Id: "batch-org-admin-high", UserId: adminHigh.Id}, {Id: "batch-org-member", UserId: member.Id}}, "DeleteOrgUserAudited", func() error {
+			return DeleteOrgUserAudited(db, adminHigh.Id, env.scope(org.Id), OrgUserDeleteInput{Id: member.Id})
 		})
-	}
+		testRequire(t, firstLocked == adminLow.Id, "CreateBatch first owner lock=%d, want org admin %d", firstLocked, adminLow.Id)
+		var stored model.User
+		testRequire(t, db.First(&stored, member.Id).Error == nil && stored.Status == model.COMMON_STATUS_DISABLED, "member after race = %+v, want disabled", stored)
+	})
+}
+
+func TestAddressBookCreateBatchPromotionRaceAcrossEngines(t *testing.T) {
+	forEachExternalOrgUsersEngine(t, "SQLite serializes writers; promotion race requires MySQL/PostgreSQL", func(t *testing.T, name string, db *gorm.DB) {
+		env := newOrgUsersServiceEnv(t, db)
+		env.cfg.App.OrganizationsEnabled = true
+		org := env.createOrg("Batch Promotion "+name, 0)
+		ownerA := env.createUser("batch-promotion-a-"+name, model.RoleOperator, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		ownerB := env.createUser("batch-promotion-b-"+name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+		testRequire(t, ownerA.Id < ownerB.Id, "fixture ids ownerA=%d must be below ownerB=%d", ownerA.Id, ownerB.Id)
+		entries := []*model.AddressBook{{Id: "batch-promotion-a-peer-" + name, UserId: ownerA.Id}, {Id: "batch-promotion-b-peer-" + name, UserId: ownerB.Id}}
+		pause := pauseAbQuery(t, db, "test:ab_batch_promotion_org_"+name, abLockMatcher("organizations", []uint{org.Id}))
+		t.Cleanup(pause.release)
+		batchDone := make(chan error, 1)
+		go func() { batchDone <- AllService.AddressBookService.CreateBatch(entries) }()
+		waitAbPause(t, pause, batchDone, "batch owner organization lock")
+		empty := ""
+		testNoErr(t, AllService.UserService.UpdateAdmin(&model.User{IdModel: ownerA.IdModel, Role: model.RoleAdmin}, &empty, &empty, &empty), "promotion while batch paused at organization lock")
+		var order []string
+		round4QueryAfter(t, db, "test:ab_batch_promotion_order_"+name, func(tx *gorm.DB) {
+			if lockTestTable(tx) != "users" {
+				return
+			}
+			if !lockTestLocksUpdate(tx) {
+				if strings.Contains(normalizeTestSQL(tx.Statement.SQL.String()), "org_role") {
+					order = append(order, "role")
+				}
+				return
+			}
+			if len(tx.Statement.Vars) == 1 && fmt.Sprint(tx.Statement.Vars[0]) == string(model.RoleAdmin) && strings.Contains(normalizeTestSQL(tx.Statement.SQL.String()), "where role = ?") {
+				order = append(order, "admin")
+				return
+			}
+			order = append(order, fmt.Sprint(lockTestMatchingID(tx, []uint{ownerA.Id, ownerB.Id})))
+		})
+		pause.release()
+		testNoErr(t, waitRaceDone(t, batchDone, "CreateBatch"), "CreateBatch after owner promotion")
+		want := []string{"admin", "role", fmt.Sprint(ownerA.Id), fmt.Sprint(ownerB.Id)}
+		testRequire(t, slices.Equal(order, want), "batch lock order = %v, want %v", order, want)
+	})
+}
+
+func TestAddressBookWritesValidateLockedCollections(t *testing.T) {
+	f := newOrgScopeFixture(t, true)
+	ownerA := f.createUser("ab-col-owner-a", model.RoleSelfService, f.orgA.Id, model.OrgRoleMember, f.groupA.Id)
+	ownerB := f.createUser("ab-col-owner-b", model.RoleSelfService, f.orgB.Id, model.OrgRoleMember, f.groupB.Id)
+	colA := f.createCollection(ownerA.Id, "owner-a-collection")
+	colB := f.createCollection(ownerB.Id, "owner-b-collection")
+	svc := AllService.AddressBookService
+	err := svc.Create(&model.AddressBook{Id: "create-foreign", UserId: ownerA.Id, CollectionId: colB.Id})
+	testRequire(t, errors.Is(err, ErrAddressBookCollectionOwnerInvalid), "create foreign error = %v, want ErrAddressBookCollectionOwnerInvalid", err)
+	missing := colA.Id + 100000
+	err = svc.AddAddressBook(&model.AddressBook{Id: "add-missing", UserId: ownerA.Id, CollectionId: missing})
+	testRequire(t, errors.Is(err, ErrAddressBookCollectionOwnerInvalid), "add missing error = %v, want ErrAddressBookCollectionOwnerInvalid", err)
+	err = svc.CreateBatch([]*model.AddressBook{
+		{Id: "batch-own", UserId: ownerA.Id, CollectionId: colA.Id},
+		{Id: "batch-foreign", UserId: ownerA.Id, CollectionId: colB.Id},
+	})
+	testRequire(t, errors.Is(err, ErrAddressBookCollectionOwnerInvalid), "batch rollback error = %v, want ErrAddressBookCollectionOwnerInvalid", err)
+	var rows int64
+	err = f.db.Model(&model.AddressBook{}).Count(&rows).Error
+	testRequire(t, err == nil && rows == 0, "rejected collection writes persisted rows = %d err=%v, want 0", rows, err)
+}
+
+func TestAddressBookCollectionDeleteWriteRaceAcrossEngines(t *testing.T) {
+	forEachOrgUsersEngine(t, func(t *testing.T, name string, db *gorm.DB) {
+		env := newOrgUsersServiceEnv(t, db)
+		testNoErr(t, db.AutoMigrate(&model.Tag{}), "migrate tags")
+		for _, operation := range []string{"create", "add", "batch"} {
+			t.Run(operation, func(t *testing.T) {
+				owner := env.createUser("ab-col-race-"+operation+"-"+name, model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+				collection := &model.AddressBookCollection{UserId: owner.Id, Name: "race-" + operation + "-" + name}
+				testNoErr(t, db.Create(collection).Error, "create collection")
+				entered, releaseCh := make(chan struct{}), make(chan struct{})
+				var releaseOnce sync.Once
+				release := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+				defer release()
+				callbackName := "test:ab_collection_delete_pause_" + operation + "_" + name
+				testNoErr(t, db.Callback().Delete().Before("gorm:delete").Register(callbackName, func(tx *gorm.DB) {
+					if lockTestTable(tx) == "address_book_collections" {
+						close(entered)
+						<-releaseCh
+					}
+				}), "register delete pause")
+				t.Cleanup(func() { _ = db.Callback().Delete().Remove(callbackName) })
+				deleteDone := make(chan error, 1)
+				go func() {
+					deleteDone <- AllService.AddressBookService.DeleteCollection(&model.AddressBookCollection{
+						IdModel: model.IdModel{Id: collection.Id}, UserId: owner.Id,
+					})
+				}()
+				waitRaceClosed(t, entered, "DeleteCollection final collection delete")
+				entry := &model.AddressBook{Id: "race-entry-" + operation + "-" + name, UserId: owner.Id, CollectionId: collection.Id}
+				writeDone := make(chan error, 1)
+				go func() {
+					switch operation {
+					case "create":
+						writeDone <- AllService.AddressBookService.Create(entry)
+					case "add":
+						writeDone <- AllService.AddressBookService.AddAddressBook(entry)
+					default:
+						writeDone <- AllService.AddressBookService.CreateBatch([]*model.AddressBook{entry})
+					}
+				}()
+				release()
+				deleteErr := waitRaceDone(t, deleteDone, "DeleteCollection")
+				writeErr := waitRaceDone(t, writeDone, operation+" write")
+				testRequire(t, deleteErr == nil && errors.Is(writeErr, ErrAddressBookCollectionOwnerInvalid), "%s collection delete race delete=%v write=%v", operation, deleteErr, writeErr)
+				var rows int64
+				err := db.Model(&model.AddressBook{}).Where("user_id = ? AND collection_id = ?", owner.Id, collection.Id).Count(&rows).Error
+				testRequire(t, err == nil && rows == 0, "%s orphan rows = %d err=%v, want 0", operation, rows, err)
+			})
+		}
+	})
 }
 
 func TestAddressBookCreateRacesAccountDeleteAcrossEngines(t *testing.T) {
-	for _, spec := range orgUsersCrossEngines() {
-		spec := spec
-		t.Run(spec.name, func(t *testing.T) {
-			db, ok := openOrgUsersEngine(t, spec)
-			if !ok {
-				t.Skip("external test database not configured")
-			}
-			env := newOrgUsersServiceEnv(t, db)
-			run := func(t *testing.T, label string, targetID uint, collection *model.AddressBookCollection, deleteFn, createFn func() error) {
-				t.Helper()
-				pause := pauseAddressBookCollectionLock(t, db, collection.Id)
-				defer pause.release()
-				deleteDone := make(chan error, 1)
-				go func() { deleteDone <- deleteFn() }()
-				waitAddressBookCollectionLockPause(t, pause, deleteDone, label)
-				createDone := make(chan error, 1)
-				go func() { createDone <- createFn() }()
-				assertRaceDidNotComplete(t, createDone, label+" create")
-				pause.release()
-				if err := waitRaceDone(t, deleteDone, label); err != nil {
-					t.Fatalf("%s: %v", label, err)
-				}
-				if err := waitRaceDone(t, createDone, label+" create"); !errors.Is(err, gorm.ErrRecordNotFound) {
-					t.Fatalf("%s create error = %v, want gorm.ErrRecordNotFound", label, err)
-				}
-				requireAddressBookAccountDeleted(t, db, targetID, collection.Id)
-			}
-
-			t.Run("UserService.Delete vs CreateCollection", func(t *testing.T) {
-				env.cfg.App.OrganizationsEnabled = false
-				actor := env.createUser("ab-create-race-user-actor-"+spec.name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
-				target := env.createUser("ab-create-race-user-target-"+spec.name, model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
-				collection, _ := seedAddressBookDeleteTarget(t, db, target.Id, "ab-create-race-user-peer-"+spec.name)
-				run(t, "UserService.Delete", target.Id, collection,
-					func() error { return AllService.UserService.Delete(target, actor) },
-					func() error {
-						return AllService.AddressBookService.CreateCollection(&model.AddressBookCollection{
-							UserId: target.Id, Name: "raced-collection",
-						})
-					})
-			})
-
-			t.Run("DeleteOrgUserAudited vs Create", func(t *testing.T) {
-				env.cfg.App.OrganizationsEnabled = true
-				org := env.createOrg("AB Create Race Org "+spec.name, 0)
-				actor := env.createUser("ab-create-race-org-actor-"+spec.name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
-				target := env.createUser("ab-create-race-org-target-"+spec.name, model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
-				collection, _ := seedAddressBookDeleteTarget(t, db, target.Id, "ab-create-race-org-peer-"+spec.name)
-				run(t, "DeleteOrgUserAudited", target.Id, collection,
-					func() error {
-						return DeleteOrgUserAudited(db, actor.Id, env.scope(org.Id), OrgUserDeleteInput{
-							Id: target.Id, Permanent: true,
-						})
-					},
-					func() error {
-						return AllService.AddressBookService.Create(&model.AddressBook{
-							Id: "raced-child", UserId: target.Id, CollectionId: collection.Id,
-						})
-					})
+	forEachOrgUsersEngine(t, func(t *testing.T, name string, db *gorm.DB) {
+		env := newOrgUsersServiceEnv(t, db)
+		run := func(t *testing.T, label string, targetID uint, collection *model.AddressBookCollection, deleteFn, createFn func() error) {
+			t.Helper()
+			pause := pauseAddressBookCollectionLock(t, db, collection.Id)
+			deleteDone := make(chan error, 1)
+			go func() { deleteDone <- deleteFn() }()
+			waitAbPause(t, pause, deleteDone, label+" collection lock")
+			createDone := make(chan error, 1)
+			go func() { createDone <- createFn() }()
+			assertRaceDidNotComplete(t, createDone, label+" create")
+			pause.release()
+			testNoErr(t, waitRaceDone(t, deleteDone, label), label)
+			err := waitRaceDone(t, createDone, label+" create")
+			testRequire(t, errors.Is(err, gorm.ErrRecordNotFound), "%s create error = %v, want gorm.ErrRecordNotFound", label, err)
+			requireAddressBookAccountDeleted(t, db, targetID, collection.Id)
+		}
+		t.Run("UserService.Delete vs CreateCollection", func(t *testing.T) {
+			env.cfg.App.OrganizationsEnabled = false
+			actor := env.createUser("ab-create-race-user-actor-"+name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+			target := env.createUser("ab-create-race-user-target-"+name, model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+			collection, _ := seedAddressBookDeleteTarget(t, db, target.Id, "ab-create-race-user-peer-"+name)
+			run(t, "UserService.Delete", target.Id, collection, func() error { return AllService.UserService.Delete(target, actor) }, func() error {
+				return AllService.AddressBookService.CreateCollection(&model.AddressBookCollection{UserId: target.Id, Name: "raced-collection"})
 			})
 		})
-	}
+		t.Run("DeleteOrgUserAudited vs Create", func(t *testing.T) {
+			env.cfg.App.OrganizationsEnabled = true
+			org := env.createOrg("AB Create Race Org "+name, 0)
+			actor := env.createUser("ab-create-race-org-actor-"+name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+			target := env.createUser("ab-create-race-org-target-"+name, model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+			collection, _ := seedAddressBookDeleteTarget(t, db, target.Id, "ab-create-race-org-peer-"+name)
+			run(t, "DeleteOrgUserAudited", target.Id, collection,
+				func() error {
+					return DeleteOrgUserAudited(db, actor.Id, env.scope(org.Id), OrgUserDeleteInput{Id: target.Id, Permanent: true})
+				},
+				func() error {
+					return AllService.AddressBookService.Create(&model.AddressBook{Id: "raced-child", UserId: target.Id, CollectionId: collection.Id})
+				})
+		})
+	})
 }

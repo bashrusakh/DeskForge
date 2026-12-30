@@ -59,7 +59,7 @@ func openAddressBookTestDB(t *testing.T, engine string, open func(string) gorm.D
 			t.Fatalf("drop address book tables on %s: %v", engine, err)
 		}
 	}
-	if err := db.AutoMigrate(&model.User{}, &model.AddressBook{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.AddressBook{}, &model.AddressBookCollection{}); err != nil {
 		t.Fatalf("migrate address book on %s: %v", engine, err)
 	}
 	for _, id := range []uint{7, 8} {
@@ -68,6 +68,9 @@ func openAddressBookTestDB(t *testing.T, engine string, open func(string) gorm.D
 		}).Error; err != nil {
 			t.Fatalf("seed address-book owner %d on %s: %v", id, engine, err)
 		}
+	}
+	for id, owner := range map[uint]uint{3: 7, 4: 7, 5: 8} {
+		testNoErr(t, db.Create(&model.AddressBookCollection{IdModel: model.IdModel{Id: id}, UserId: owner, Name: fmt.Sprintf("collection-%d", id)}).Error, "seed address-book collection on "+engine)
 	}
 	previousDB := DB
 	DB = db
@@ -126,7 +129,7 @@ func TestAddressBookAddPeerKeepsOneRowPerIdentity(t *testing.T) {
 
 			// The identity is per user and per collection, not per peer id.
 			add(&model.AddressBook{Id: "peer-1", UserId: 7, CollectionId: 4})
-			add(&model.AddressBook{Id: "peer-1", UserId: 8, CollectionId: 3})
+			add(&model.AddressBook{Id: "peer-1", UserId: 8, CollectionId: 5})
 			var count int64
 			if err := db.Model(&model.AddressBook{}).Count(&count).Error; err != nil {
 				t.Fatalf("count address book: %v", err)

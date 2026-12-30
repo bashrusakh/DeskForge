@@ -251,28 +251,14 @@ func TestSetHbbsStatusUsesLockedCurrentOrganization(t *testing.T) {
 		p.AssignmentState = model.PeerAssignmentStateVerified
 	})
 	guid := *peer.Guid
-	reassigned := false
-	commands := &hookPeerLifecycle{
-		fakePeerLifecycle: &fakePeerLifecycle{
-			statusResult: PeerMutationApplied,
-			getResults: map[string]*PeerRegistration{
-				guid: {Guid: guid, Id: peer.Id, Uuid: projectionHexUuid(0x31), Status: 1},
-			},
-		},
-		onStatus: func() {
-			if reassigned {
-				return
-			}
-			reassigned = true
-			if err := f.db.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).UpdateColumns(map[string]any{
-				"user_id": ownerB.Id, "group_id": f.dgB.Id,
-				"assignment_state": model.PeerAssignmentStateVerified,
-			}).Error; err != nil {
-				t.Errorf("concurrent reassignment: %v", err)
-			}
-		},
-	}
-	usePeerLifecycle(t, commands)
+	usePeerLifecycle(t, &fakePeerLifecycle{statusResult: PeerMutationApplied, getResults: map[string]*PeerRegistration{
+		guid: {Guid: guid, Id: peer.Id, Uuid: projectionHexUuid(0x31), Status: 1},
+	}})
+	beforePeerStatusTx(t, func() {
+		testNoErr(t, f.db.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).UpdateColumns(map[string]any{
+			"user_id": ownerB.Id, "group_id": f.dgB.Id, "assignment_state": model.PeerAssignmentStateVerified,
+		}).Error, "reassign peer before locked status transaction")
+	})
 	if err := AllService.PeerService.SetHbbsStatus(peer.RowId, 1, f.admin); err != nil {
 		t.Fatalf("set status: %v", err)
 	}

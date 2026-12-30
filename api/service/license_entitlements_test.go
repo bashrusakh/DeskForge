@@ -31,9 +31,7 @@ func newQuotaTestEnv(t *testing.T) *quotaTestEnv {
 func (e *quotaTestEnv) addressBookOwner(t *testing.T) *model.User {
 	t.Helper()
 	owner := &model.User{Username: "address-book-owner"}
-	if err := e.db.Create(owner).Error; err != nil {
-		t.Fatal(err)
-	}
+	testNoErr(t, e.db.Create(owner).Error, "create address-book owner")
 	return owner
 }
 

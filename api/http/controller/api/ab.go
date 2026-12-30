@@ -86,6 +86,18 @@ func abTagMutationFailed(c *gin.Context, err error) {
 	abStoreFailed(c, "OperationFailed", err)
 }
 
+func abAddressBookCreateFailed(c *gin.Context, err error) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Error(c, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	if errors.Is(err, service.ErrAddressBookCollectionOwnerInvalid) || errors.Is(err, gorm.ErrInvalidData) {
+		response.Error(c, response.TranslateMsg(c, "OperationFailed"))
+		return
+	}
+	abStoreFailed(c, "OperationFailed", err)
+}
+
 // PTags
 // @Tags [Personal]
 // @Summary
@@ -966,7 +978,7 @@ func (a *Ab) PeerAdd(c *gin.Context) {
 
 	err = service.AllService.AddressBookService.AddAddressBook(ab)
 	if err != nil {
-		abStoreFailed(c, "OperationFailed", err)
+		abAddressBookCreateFailed(c, err)
 		return
 	}
 	c.String(http.StatusOK, "")

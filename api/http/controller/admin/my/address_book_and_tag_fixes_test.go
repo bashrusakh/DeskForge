@@ -13,6 +13,35 @@ import (
 	"rustdesk-server/api/model"
 )
 
+func TestMyAddressBookCreateMapsCollectionOwnerRejection(t *testing.T) {
+	f := newMyAddressBookFixture(t, true)
+	collection := &model.AddressBookCollection{UserId: f.caller.Id, Name: "my-race"}
+	if err := f.db.Create(collection).Error; err != nil {
+		t.Fatal(err)
+	}
+	armed := true
+	const callbackName = "test:my_ab_collection_removed_after_precheck"
+	if err := f.db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if !armed || myABTable(tx) != "address_book_collections" || len(tx.Statement.Vars) == 0 || fmt.Sprint(tx.Statement.Vars[0]) != fmt.Sprint(collection.Id) {
+			return
+		}
+		armed = false
+		if _, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context, "DELETE FROM address_book_collections WHERE id = ?", collection.Id); err != nil {
+			_ = tx.AddError(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res := callMyListHandler(t, f.caller, (&AddressBook{}).Create, fmt.Sprintf(`{"id":"my-race-create","collection_id":%d}`, collection.Id))
+	if armed || res.Status != http.StatusOK || res.Code != 101 || res.Message != "Params error" {
+		t.Fatalf("my collection owner rejection = %+v (armed=%v), want Params error", res, armed)
+	}
+	var rows int64
+	if err := f.db.Model(&model.AddressBook{}).Count(&rows).Error; err != nil || rows != 0 {
+		t.Fatalf("my collection owner rejection rows = %d err=%v, want 0", rows, err)
+	}
+}
+
 func TestMyAddressBookUpdateMapsDuplicateIdentityToItemExists(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		flagName := "flag_off"

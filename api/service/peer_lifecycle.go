@@ -128,6 +128,14 @@ func (ps *PeerService) lifecycleCommands() PeerLifecycleCommands {
 	return &ServerCmdService{}
 }
 
+// peerDeleteEntryWithRowId stamps the typed row identity on admin peer_delete entries.
+func peerDeleteEntryWithRowId(entry ServerAuditEntry, rowId uint) ServerAuditEntry {
+	if entry.Action == model.ServerAuditActionPeerDelete && rowId != 0 {
+		entry.Context.Count("row_id", int64(rowId))
+	}
+	return entry
+}
+
 // peerAuditUnknown records a best-effort unknown result for an operation whose
 // outcome the server could not confirm. It never claims success. When the
 // peer's organization attribution cannot be resolved, no unattributable entry
@@ -141,6 +149,7 @@ func peerAuditUnknown(operator *model.User, action string, peer *model.Peer, rea
 	if !attributed {
 		return
 	}
+	entry = peerDeleteEntryWithRowId(entry, rowId)
 	entry.Result = model.ServerAuditResultUnknown
 	entry.Context.Reason(reason)
 	recordServerAuditBestEffort(entry)
@@ -150,6 +159,7 @@ func peerAuditUnknown(operator *model.User, action string, peer *model.Peer, rea
 // current row attribution when available and a bounded fallback otherwise.
 func peerLifecycleAuditUnknown(operator *model.User, action string, peer *model.Peer, rowId uint, reason string, preflight ServerAuditEntry, preflightAttribution peerAttributionSnapshot) {
 	entry := peerLifecycleBestEffortEntry(operator, action, peer, rowId, preflight, preflightAttribution)
+	entry = peerDeleteEntryWithRowId(entry, rowId)
 	entry.Result = model.ServerAuditResultUnknown
 	entry.Context.Reason(reason)
 	recordServerAuditBestEffort(entry)
@@ -167,14 +177,15 @@ const peerLifecycleAttributionSavepoint = "peer_lifecycle_attribution"
 // stale organization.
 func peerLifecycleSuccessEntry(db *gorm.DB, operator *model.User, action string, peer *model.Peer, preflight ServerAuditEntry, preflightAttribution peerAttributionSnapshot) (ServerAuditEntry, error) {
 	if !organizationsFeatureEnabled() {
-		return peerAuditEntryWithDB(db, operator, action, peer)
+		entry, err := peerAuditEntryWithDB(db, operator, action, peer)
+		return peerDeleteEntryWithRowId(entry, peer.RowId), err
 	}
 	if err := db.SavePoint(peerLifecycleAttributionSavepoint).Error; err != nil {
 		return ServerAuditEntry{}, err
 	}
 	entry, err := peerAuditEntryWithDB(db, operator, action, peer)
 	if err == nil {
-		return entry, nil
+		return peerDeleteEntryWithRowId(entry, peer.RowId), nil
 	}
 	if rollbackErr := db.RollbackTo(peerLifecycleAttributionSavepoint).Error; rollbackErr != nil {
 		return ServerAuditEntry{}, rollbackErr
@@ -186,7 +197,7 @@ func peerLifecycleSuccessEntry(db *gorm.DB, operator *model.User, action string,
 	if preflightAttribution.matches(peer) {
 		entry.OrganizationId = preflight.OrganizationId
 	}
-	return entry, nil
+	return peerDeleteEntryWithRowId(entry, peer.RowId), nil
 }
 
 // peerLifecycleBestEffortEntry builds a failure or unknown entry for a row
@@ -274,7 +285,10 @@ func deletedPeerProjectionUpdates(flagOn bool) map[string]any {
 // projection without a success audit so the projection never stays stale.
 // Ambiguous commit or rollback outcomes are neither retried nor reconciled.
 func runConfirmedPeerLifecycleTx(apply func(tx *gorm.DB) error, rollbackVerified func() bool, reconcile func() error) (serverAuditTxResult, bool) {
-	outcome := serverAuditTransaction(apply)
+	return retryConfirmedPeerLifecycleTx(serverAuditTransaction(apply), apply, rollbackVerified, reconcile)
+}
+
+func retryConfirmedPeerLifecycleTx(outcome serverAuditTxResult, apply func(tx *gorm.DB) error, rollbackVerified func() bool, reconcile func() error) (serverAuditTxResult, bool) {
 	if outcome.txErr == nil || outcome.commitUnconfirmed() || !rollbackVerified() {
 		return outcome, false
 	}
@@ -301,20 +315,41 @@ func lockedPeerRow(tx *gorm.DB, rowId uint) (*model.Peer, error) {
 	return &peer, nil
 }
 
+func applyConfirmedPeerStatus(tx *gorm.DB, current *model.Peer, registration *PeerRegistration, at int64, baseline *model.Peer, operator *model.User, preflight ServerAuditEntry, preflightAttribution peerAttributionSnapshot) error {
+	keptNewer := peerStatusProjectionWouldOverwriteNewer(current, baseline, at)
+	if !keptNewer {
+		if err := updatePeerProjectionRow(tx, current.RowId, map[string]any{
+			"hbbs_status": registration.Status, "hbbs_status_at": at,
+		}); err != nil {
+			return err
+		}
+	}
+	entry, err := peerLifecycleSuccessEntry(tx, operator, model.ServerAuditActionPeerStatus, current, preflight, preflightAttribution)
+	if err != nil {
+		return err
+	}
+	entry.Context.Count("status", int64(registration.Status))
+	if keptNewer {
+		entry.Context.State("projection", "kept_newer")
+	}
+	return recordServerAudit(tx, entry)
+}
+
 // SetHbbsStatus enables (status 0) or disables (status 1) one matched device
 // registration.
 //
 // Audit attribution is preflighted before the command: when flag-on
 // attribution cannot be resolved the request fails before any HBBS call or
-// projection change. A confirmed command updates the projection
-// (hbbs_status/hbbs_status_at) and writes a success audit entry in one
-// transaction, using locked current-row attribution. The in-transaction
-// attribution lookup runs under a savepoint so a failed lookup can roll back
-// (recovering a PostgreSQL aborted transaction) and continue with the preflight
-// organization only while the locked attribution inputs still match the
-// preflight snapshot; a changed attribution falls back to server-level
+// projection change. The peer row is locked in one transaction across command,
+// read-back and projection/audit decision so concurrent status commands
+// serialize in external command order. A confirmed command updates the
+// projection (hbbs_status/hbbs_status_at) and writes a success audit entry in
+// that transaction with locked current-row attribution. The attribution lookup
+// runs under a savepoint so a failed lookup can roll back (recovering a
+// PostgreSQL aborted transaction) and use the preflight organization only while
+// the locked attribution inputs still match; changed attribution falls back to
 // organization 0. A status projection write (apply and reconcile) never
-// replaces a newer confirmed status committed after preflight: the newer
+// replaces a newer confirmed status committed after the command: the newer
 // status/instant stays and the applied command is still audited as success with
 // context projection=kept_newer. A verified rollback is retried once; if the
 // audited transaction still fails, the projection is reconciled to the
@@ -340,26 +375,56 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 	preflightAttribution := peerAttributionOf(&peer)
 	guid := *peer.Guid
 	commands := ps.lifecycleCommands()
-	result, err := commands.PeerStatus(guid, status == 1)
-	if err != nil {
-		peerLifecycleAuditUnknown(operator, model.ServerAuditActionPeerStatus, &peer, peer.RowId, ServerAuditReasonCommandUnconfirmed, preflight, preflightAttribution)
-		return err
+	var (
+		current       model.Peer
+		preCommand    model.Peer
+		registration  *PeerRegistration
+		at            int64
+		confirmed     bool
+		commandErr    error
+		commandReason string
+	)
+	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
+		locked, err := lockedPeerRow(tx, peer.RowId)
+		if err != nil {
+			return err
+		}
+		current = *locked
+		preCommand = *locked
+		result, err := commands.PeerStatus(guid, status == 1)
+		if err != nil {
+			commandErr = err
+			commandReason = ServerAuditReasonCommandUnconfirmed
+			return err
+		}
+		if result != PeerMutationApplied {
+			commandErr = fmt.Errorf("%w: hbbs answered %s", ErrPeerLifecycleUnconfirmed, result)
+			commandReason = ServerAuditReasonCommandUnconfirmed
+			return commandErr
+		}
+		registration, err = commands.PeerGetByGuid(guid)
+		if err != nil {
+			commandErr = err
+			commandReason = ServerAuditReasonCommandUnconfirmed
+			return err
+		}
+		if registration == nil || registration.Guid != guid || registration.Status != status {
+			registration = nil
+			commandErr = fmt.Errorf("%w: read back does not show status %d", ErrPeerLifecycleUnconfirmed, status)
+			commandReason = ServerAuditReasonReadBackMismatch
+			return commandErr
+		}
+		at = time.Now().Unix()
+		confirmed = true
+		return applyConfirmedPeerStatus(tx, locked, registration, at, &preCommand, operator, preflight, preflightAttribution)
+	})
+	if commandErr != nil {
+		peerLifecycleAuditUnknown(operator, model.ServerAuditActionPeerStatus, &peer, peer.RowId, commandReason, preflight, preflightAttribution)
+		return commandErr
 	}
-	if result != PeerMutationApplied {
-		peerLifecycleAuditUnknown(operator, model.ServerAuditActionPeerStatus, &peer, peer.RowId, ServerAuditReasonCommandUnconfirmed, preflight, preflightAttribution)
-		return fmt.Errorf("%w: hbbs answered %s", ErrPeerLifecycleUnconfirmed, result)
+	if !confirmed {
+		return outcome.txErr
 	}
-	registration, err := commands.PeerGetByGuid(guid)
-	if err != nil {
-		peerLifecycleAuditUnknown(operator, model.ServerAuditActionPeerStatus, &peer, peer.RowId, ServerAuditReasonCommandUnconfirmed, preflight, preflightAttribution)
-		return err
-	}
-	if registration == nil || registration.Guid != guid || registration.Status != status {
-		peerLifecycleAuditUnknown(operator, model.ServerAuditActionPeerStatus, &peer, peer.RowId, ServerAuditReasonReadBackMismatch, preflight, preflightAttribution)
-		return fmt.Errorf("%w: read back does not show status %d", ErrPeerLifecycleUnconfirmed, status)
-	}
-	at := time.Now().Unix()
-	var current model.Peer
 	apply := func(tx *gorm.DB) error {
 		current = model.Peer{}
 		locked, err := lockedPeerRow(tx, peer.RowId)
@@ -367,23 +432,7 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 			return err
 		}
 		current = *locked
-		keptNewer := peerStatusProjectionWouldOverwriteNewer(&current, &peer, at)
-		if !keptNewer {
-			if err := updatePeerProjectionRow(tx, current.RowId, map[string]any{
-				"hbbs_status": registration.Status, "hbbs_status_at": at,
-			}); err != nil {
-				return err
-			}
-		}
-		entry, err := peerLifecycleSuccessEntry(tx, operator, model.ServerAuditActionPeerStatus, &current, preflight, preflightAttribution)
-		if err != nil {
-			return err
-		}
-		entry.Context.Count("status", int64(registration.Status))
-		if keptNewer {
-			entry.Context.State("projection", "kept_newer")
-		}
-		return recordServerAudit(tx, entry)
+		return applyConfirmedPeerStatus(tx, locked, registration, at, &preCommand, operator, preflight, preflightAttribution)
 	}
 	// A transaction error alone does not prove the rollback: verify whether the
 	// projection still carries its previous status and confirmation instant.
@@ -407,7 +456,7 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 			if err != nil {
 				return err
 			}
-			if peerStatusProjectionWouldOverwriteNewer(locked, &peer, at) {
+			if peerStatusProjectionWouldOverwriteNewer(locked, &preCommand, at) {
 				return nil
 			}
 			return updatePeerProjectionRow(tx, locked.RowId, map[string]any{
@@ -415,7 +464,7 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 			})
 		})
 	}
-	outcome, rollbackVerified := runConfirmedPeerLifecycleTx(apply, verifyRollback, reconcile)
+	outcome, rollbackVerified := retryConfirmedPeerLifecycleTx(outcome, apply, verifyRollback, reconcile)
 	if outcome.txErr == nil {
 		return nil
 	}
@@ -490,11 +539,47 @@ func deleteUnconfirmed(outcome *PeerDeleteOutcome, peer *model.Peer, operator *m
 	return *outcome
 }
 
-// peerDeleteAuditRecoveryNeeded reports whether a reconciled tombstone's latest
-// relevant peer_delete audit row is non-success. Rows are ordered by insertion
-// id (created_at has second precision); failure entries with reason=not_found
-// are ignored. A sync-driven tombstone with no rows keeps the unaudited
-// already_gone retry.
+func serverAuditContextHasField(context, field string) bool {
+	for _, token := range strings.Fields(context) {
+		if token == field {
+			return true
+		}
+	}
+	return false
+}
+
+func peerAuditContextRowId(context string) (string, bool) {
+	for _, field := range strings.Fields(context) {
+		if strings.HasPrefix(field, "row_id=") {
+			return strings.TrimPrefix(field, "row_id="), true
+		}
+	}
+	return "", false
+}
+
+func peerDeleteAuditRowMatches(peer *model.Peer, canonicalGuid *string, row model.ServerAudit) bool {
+	if marker, ok := peerAuditContextRowId(row.Context); ok {
+		return peer.RowId != 0 && marker == strconv.FormatUint(uint64(peer.RowId), 10)
+	}
+	return canonicalGuid != nil && row.ObjectGuid != nil && *row.ObjectGuid == *canonicalGuid
+}
+
+func peerDeleteAuditRowIgnored(row model.ServerAudit) bool {
+	if row.Result == model.ServerAuditResultFailure &&
+		serverAuditContextHasField(row.Context, "reason="+ServerAuditReasonNotFound) {
+		return true
+	}
+	return row.Result == model.ServerAuditResultUnknown &&
+		(serverAuditContextHasField(row.Context, "reason="+ServerAuditReasonCommitUnconfirmed) ||
+			serverAuditContextHasField(row.Context, "reason="+ServerAuditReasonRollbackUnconfirmed))
+}
+
+// peerDeleteAuditRecoveryNeeded reports whether a reconciled tombstone has a
+// non-success peer_delete row proving its success audit missing. Rows match by
+// typed row_id context; legacy rows match only by canonical GUID. Rows order by
+// insertion id; failure reason=not_found and ambiguous transaction outcomes
+// (unknown commit_unconfirmed/rollback_unconfirmed) are ignored. Tombstones
+// with no relevant rows keep the unaudited already_gone retry.
 func peerDeleteAuditRecoveryNeeded(db *gorm.DB, peer *model.Peer) (bool, error) {
 	if db == nil || peer == nil {
 		return false, nil
@@ -503,35 +588,24 @@ func peerDeleteAuditRecoveryNeeded(db *gorm.DB, peer *model.Peer) (bool, error) 
 	if peer.RowId != 0 {
 		rowIdText = strconv.FormatUint(uint64(peer.RowId), 10)
 	}
-	query := db.Model(&model.ServerAudit{}).Where("action = ?", model.ServerAuditActionPeerDelete)
 	canonical := canonicalServerAuditGuid(peer.Guid)
-	if canonical != nil {
-		if rowIdText == "" {
-			query = query.Where("object_guid = ?", *canonical)
-		} else {
-			// Requested-row fallback entries carry no GUID and the row number.
-			query = query.Where("(object_guid = ? OR (object_guid IS NULL AND object_id = ?))", *canonical, rowIdText)
-		}
-	} else {
-		ids := make([]string, 0, 2)
-		if peer.Id != "" {
-			ids = append(ids, peer.Id)
-		}
-		if rowIdText != "" && rowIdText != peer.Id {
-			ids = append(ids, rowIdText)
-		}
-		if len(ids) == 0 {
-			return false, nil
-		}
-		query = query.Where("object_guid IS NULL AND object_id IN ?", ids)
+	query := db.Model(&model.ServerAudit{}).Where("action = ?", model.ServerAuditActionPeerDelete)
+	switch {
+	case canonical != nil && rowIdText != "":
+		query = query.Where("(object_guid = ? OR context LIKE ?)", *canonical, "%row_id="+rowIdText+"%")
+	case canonical != nil:
+		query = query.Where("object_guid = ?", *canonical)
+	case rowIdText != "":
+		query = query.Where("context LIKE ?", "%row_id="+rowIdText+"%")
+	default:
+		return false, nil
 	}
 	var rows []model.ServerAudit
-	if err := query.Select("id", "result", "context").Order("id DESC").Find(&rows).Error; err != nil {
+	if err := query.Select("id", "object_guid", "result", "context").Order("id DESC").Find(&rows).Error; err != nil {
 		return false, err
 	}
 	for _, row := range rows {
-		if row.Result == model.ServerAuditResultFailure &&
-			strings.Contains(row.Context, "reason="+ServerAuditReasonNotFound) {
+		if !peerDeleteAuditRowMatches(peer, canonical, row) || peerDeleteAuditRowIgnored(row) {
 			continue
 		}
 		return row.Result != model.ServerAuditResultSuccess, nil
@@ -616,7 +690,8 @@ func (ps *PeerService) deleteDevice(rowId uint, operator *model.User) PeerDelete
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		outcome.Result = PeerDeleteResultNotFound
 		outcome.Reason = ServerAuditReasonNotFound
-		recordServerAuditBestEffort(peerAuditFailure(operator, model.ServerAuditActionPeerDelete, rowId, ServerAuditReasonNotFound))
+		entry := peerAuditFailure(operator, model.ServerAuditActionPeerDelete, rowId, ServerAuditReasonNotFound)
+		recordServerAuditBestEffort(peerDeleteEntryWithRowId(entry, rowId))
 		return outcome
 	}
 	if err != nil {
@@ -770,8 +845,9 @@ func reconcileDeletedPeer(outcome *PeerDeleteOutcome, peer *model.Peer, operator
 		outcome.Reason = ServerAuditReasonRollbackUnconfirmed
 	}
 	entry := peerLifecycleBestEffortEntry(operator, model.ServerAuditActionPeerDelete, snapshot, peer.RowId, preflight, preflightAttribution)
-	recordServerAuditBestEffort(serverAuditFailedEntry(
+	entry = serverAuditFailedEntry(
 		entry, txOutcome, serverAuditFailureReason(txOutcome.closureErr), rollbackVerified,
-	))
+	)
+	recordServerAuditBestEffort(peerDeleteEntryWithRowId(entry, peer.RowId))
 	return *outcome
 }

@@ -51,6 +51,38 @@ func respondMyAddressBookMutationError(c *gin.Context, err error, ownerID, rowID
 	response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 }
 
+// myAddressBookCreateErrorID maps bounded address-book create failures to a
+// localized message id, or "" for other errors.
+func myAddressBookCreateErrorID(err error) string {
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return "ItemNotFound"
+	case errors.Is(err, gorm.ErrInvalidData), errors.Is(err, service.ErrAddressBookCollectionOwnerInvalid):
+		return "ParamsError"
+	case errors.Is(err, service.ErrAddressBookEntryExists):
+		return "ItemExists"
+	default:
+		return ""
+	}
+}
+
+// respondMyAddressBookCreateError maps bounded address-book create failures
+// while preserving flag-on availability and flag-off legacy error behavior.
+func respondMyAddressBookCreateError(c *gin.Context, err error) {
+	if response.FailEntitlement(c, err) {
+		return
+	}
+	if id := myAddressBookCreateErrorID(err); id != "" {
+		response.Fail(c, 101, response.TranslateMsg(c, id))
+		return
+	}
+	if service.OrganizationsFeatureEnabled() {
+		respondMyDatabaseUnavailable(c)
+		return
+	}
+	response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+}
+
 // List
 // @Tags
 // @Summary
@@ -185,18 +217,7 @@ func (ct *AddressBook) Create(c *gin.Context) {
 
 	err := service.AllService.AddressBookService.Create(t)
 	if err != nil {
-		if response.FailEntitlement(c, err) {
-			return
-		}
-		if errors.Is(err, service.ErrAddressBookEntryExists) {
-			response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
-			return
-		}
-		if service.OrganizationsFeatureEnabled() {
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
-			return
-		}
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+		respondMyAddressBookCreateError(c, err)
 		return
 	}
 	response.Success(c, nil)
@@ -443,14 +464,7 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 	}
 	if flagOn {
 		if err := service.AllService.AddressBookService.CreateBatch(candidates); err != nil {
-			if response.FailEntitlement(c, err) {
-				return
-			}
-			if errors.Is(err, service.ErrAddressBookEntryExists) {
-				response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
-				return
-			}
-			response.FailStatus(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "AuthDatabaseUnavailable")
+			respondMyAddressBookCreateError(c, err)
 			return
 		}
 	} else {
@@ -459,8 +473,8 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 				if response.FailEntitlement(c, err) {
 					return
 				}
-				if errors.Is(err, service.ErrAddressBookEntryExists) {
-					response.Fail(c, 101, response.TranslateMsg(c, "ItemExists"))
+				if id := myAddressBookCreateErrorID(err); id != "" {
+					response.Fail(c, 101, response.TranslateMsg(c, id))
 					return
 				}
 				response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))

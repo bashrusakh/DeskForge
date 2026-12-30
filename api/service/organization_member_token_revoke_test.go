@@ -179,6 +179,33 @@ func TestDisableOrganizationMemberTokenRevocation(t *testing.T) {
 		}
 	})
 
+	t.Run("member role transition between scans still revokes tokens", func(t *testing.T) {
+		forEachOrgUsersEngine(t, func(t *testing.T, name string, db *gorm.DB) {
+			env := newOrgUsersServiceEnv(t, db)
+			org := env.createOrg("Role Transition "+name, 0)
+			admin := env.createUser("role-transition-admin-"+name, model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+			member := env.createUser("role-transition-member-"+name, model.RoleOperator, org.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
+			env.addToken(member, "role-transition-token-"+name)
+			armed := true
+			round4QueryAfter(t, db, "test:role_transition_between_member_scans", func(tx *gorm.DB) {
+				if !armed || lockTestTable(tx) != "users" || !lockTestLocksUpdate(tx) {
+					return
+				}
+				if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); !inTx {
+					return
+				}
+				armed = false
+				if err := tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE users SET role = ? WHERE id = ?", string(model.RoleSelfService), member.Id).Error; err != nil {
+					_ = tx.AddError(err)
+				}
+			})
+			updated, revoked, err := DisableOrganizationAudited(db, admin, org.Id)
+			testRequire(t, err == nil && updated != nil && updated.Status == model.OrganizationStatusDisabled && revoked == 1, "disable during role transition org=%+v revoked=%d armed=%v err=%v", updated, revoked, armed, err)
+			var remaining int64
+			testRequire(t, db.Model(&model.UserToken{}).Where("user_id = ?", member.Id).Count(&remaining).Error == nil && remaining == 0, "member tokens after disable = %d, want 0", remaining)
+		})
+	})
+
 	t.Run("injected member token delete failure rolls back disable", func(t *testing.T) {
 		db := openOrganizationMemberTokenTestDB(t)
 		env := newOrgUsersServiceEnv(t, db)

@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -290,25 +291,57 @@ const organizationMemberTokenDeleteBatchSize = 500
 // device token rows -> member user rows, matching CLI token -> user locking.
 // Token deletions are issued in bounded id batches of the locked members.
 func revokeOrganizationMemberTokens(tx *gorm.DB, orgID uint) (int64, error) {
-	var members []model.User
+	// Global role mutations lock every global administrator row in ascending
+	// id order before changing a target. Hold that same set first so role
+	// transitions cannot move an organization row between the class scans.
+	var globalAdmins []model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+		Where("role = ?", model.RoleAdmin).
+		Order("id ASC").Find(&globalAdmins).Error; err != nil {
+		return 0, err
+	}
+	// Canonical user-row order: organization administrators, then every other
+	// organization-associated row ascending by id. The final organization-wide
+	// locking read covers rows whose role changed classes during the scans, so
+	// no gap exists between two disjoint predicate scans.
+	var orgAdmins []model.User
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
 		Where("organization_id = ? AND role = ? AND org_role = ?",
 			orgID, model.RoleSelfService, model.OrgRoleAdmin).
-		Order("id ASC").Find(&members).Error; err != nil {
+		Order("id ASC").Find(&orgAdmins).Error; err != nil {
 		return 0, err
 	}
-	var otherMembers []model.User
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
-		Where("organization_id = ? AND role NOT IN (?, ?, ?) AND NOT (role = ? AND org_role = ?)",
-			orgID, model.RoleAdmin, model.RoleOperator, model.RoleAuditor,
-			model.RoleSelfService, model.OrgRoleAdmin).
-		Order("id ASC").Find(&otherMembers).Error; err != nil {
+	var orgRows []model.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id", "role", "org_role", "organization_id").
+		Where("organization_id = ?", orgID).
+		Order("id ASC").Find(&orgRows).Error; err != nil {
 		return 0, err
 	}
-	members = append(members, otherMembers...)
+	seen := make(map[uint]struct{}, len(orgRows))
+	members := make([]model.User, 0, len(orgRows))
+	for i := range orgRows {
+		row := orgRows[i]
+		if _, ok := seen[row.Id]; ok {
+			continue
+		}
+		if !orgMemberInOrg(&row, orgID) {
+			continue
+		}
+		seen[row.Id] = struct{}{}
+		members = append(members, row)
+	}
 	if len(members) == 0 {
 		return 0, nil
 	}
+	sort.Slice(members, func(i, j int) bool {
+		left := userRowLockPriority(members[i].Role, members[i].OrgRole)
+		right := userRowLockPriority(members[j].Role, members[j].OrgRole)
+		if left != right {
+			return left < right
+		}
+		return members[i].Id < members[j].Id
+	})
 	memberIDs := make([]uint, len(members))
 	for i := range members {
 		memberIDs[i] = members[i].Id

@@ -127,7 +127,7 @@ func TestOauthEmailLinkValidTargetStillLinks(t *testing.T) {
 	}
 }
 
-func TestOauthLDAPProfileRefreshCommitsBeforeLinkInsert(t *testing.T) {
+func TestOauthLDAPLinkRollsBackProfileRefreshOnLinkInsertFailure(t *testing.T) {
 	srv := newFakeLDAPServer(t, false, fakeLDAPUser{
 		dn: "uid=alice-ldap,dc=example,dc=com", uid: "alice-ldap", mail: "alice@example.com",
 		givenName: "Alice", sn: "Updated",
@@ -152,15 +152,7 @@ func TestOauthLDAPProfileRefreshCommitsBeforeLinkInsert(t *testing.T) {
 		VerifiedEmail: true,
 	}, "github")
 	requireBoundedOauthFailure(t, err, linked, logBuf, secret)
-	var stored model.User
-	if err := env.db.First(&stored, existing.Id).Error; err != nil {
-		t.Fatal(err)
-	}
-	if stored.Username != "alice-ldap" || stored.Email != "alice@example.com" || stored.Nickname != "Alice Updated" ||
-		stored.Role != model.RoleSelfService || stored.OrganizationId != defaultOrg.Id ||
-		stored.OrgRole != model.OrgRoleMember || stored.Status != model.COMMON_STATUS_ENABLE {
-		t.Fatalf("committed LDAP profile refresh lost after failed link: %+v", stored)
-	}
+	requireOAuthLDAPUserUnchanged(t, env, existing)
 	if countAllOrgUsers(t, env.db) != beforeUsers {
 		t.Fatal("failed OAuth LDAP link changed user count")
 	}

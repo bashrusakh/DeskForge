@@ -28,9 +28,7 @@ func TestUniquenessConstraintsRejectDuplicateWrites(t *testing.T) {
 	t.Setenv(utils.SecretEncryptionKeyEnv, "installation-key")
 	db := newSecretPersistenceDB(t, &model.AddressBookCollectionRule{}, &model.UserToken{}, &model.ShareRecord{}, &model.User{})
 	for _, id := range []uint{1, 9} {
-		if err := db.Create(&model.User{IdModel: model.IdModel{Id: id}, Username: fmt.Sprintf("rule-owner-%d", id)}).Error; err != nil {
-			t.Fatal(err)
-		}
+		testNoErr(t, db.Create(&model.User{IdModel: model.IdModel{Id: id}, Username: fmt.Sprintf("rule-owner-%d", id)}).Error, "create rule owner")
 	}
 	rules := &AddressBookService{}
 	rule := &model.AddressBookCollectionRule{

@@ -178,6 +178,7 @@ func TestOauthEmailLinkRejectsPasswordAssignedAfterResolve(t *testing.T) {
 	if err != nil || target == nil || target.Id != candidate.Id {
 		t.Fatalf("resolve LDAP candidate err=%v target=%+v want %d", err, target, candidate.Id)
 	}
+	requireOAuthLDAPUserUnchanged(t, env, candidate)
 	if err := env.db.Model(&model.User{}).Where("id = ?", candidate.Id).
 		Update("password", "local-password-hash").Error; err != nil {
 		t.Fatal(err)
@@ -190,6 +191,7 @@ func TestOauthEmailLinkRejectsPasswordAssignedAfterResolve(t *testing.T) {
 	if linked != nil || !errors.Is(err, ErrLdapLocalAccountConflict) {
 		t.Fatalf("link after password assignment err=%v user=%+v, want ErrLdapLocalAccountConflict", err, linked)
 	}
+	requireOAuthLDAPUserUnchanged(t, env, candidate)
 	afterUsers, afterThirds := oauthLDAPCounts(t, env)
 	if afterUsers != beforeUsers || afterThirds != beforeThirds ||
 		orgUsersCountRows(t, env.db, &model.UserThird{}, "open_id = ?", "open-ldap-pw-race") != 0 {

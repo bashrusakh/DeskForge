@@ -14,6 +14,27 @@ import (
 	"rustdesk-server/api/service"
 )
 
+func TestAdminAddressBookCreateMapsCollectionOwnerRejection(t *testing.T) {
+	f := newAdminAddressBookFixture(t, true)
+	armed := true
+	const callbackName = "test:admin_ab_collection_removed_after_precheck"
+	adminNoErr(t, f.db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if !armed || adminABTable(tx) != "address_book_collections" || len(tx.Statement.Vars) == 0 || fmt.Sprint(tx.Statement.Vars[0]) != fmt.Sprint(f.collection.Id) {
+			return
+		}
+		armed = false
+		if _, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context, "DELETE FROM address_book_collections WHERE id = ?", f.collection.Id); err != nil {
+			_ = tx.AddError(err)
+		}
+	}), "register collection removal")
+	res := callAdminAB(t, (&AddressBook{}).Create, "/admin/address_book/create",
+		fmt.Sprintf(`{"id":"admin-race-create","user_id":%d,"collection_id":%d}`, f.owner.Id, f.collection.Id))
+	adminRequire(t, !armed && res.Status == http.StatusOK && res.Code == 101 && res.Message == "Params error", "collection owner rejection = %+v (armed=%v), want Params error", res, armed)
+	var rows int64
+	adminNoErr(t, f.db.Model(&model.AddressBook{}).Count(&rows).Error, "count address books")
+	adminRequire(t, rows == 0, "collection owner rejection persisted %d rows, want 0", rows)
+}
+
 func TestAdminAddressBookUpdatePreservesOwnerAndUsesEffectiveOwner(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		flagName := "flag_off"

@@ -195,3 +195,58 @@ func TestAbHandlersMapDatabaseFailureToAvailability(t *testing.T) {
 		t.Fatalf("privilege-rule failure status=%d body=%s, want 503 availability", status, body)
 	}
 }
+
+func TestPeerAddMapsCollectionOwnerRaceToBoundedFailure(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		name := "flag_off"
+		if enabled {
+			name = "flag_on"
+		}
+		t.Run(name, func(t *testing.T) {
+			db, user, principal, _, _, _ := newAbScopeFailureFixture(t)
+			if !enabled {
+				cfg := &config.Config{App: config.App{OrganizationsEnabled: false}}
+				service.Config = cfg
+				global.Config = *cfg
+			}
+			collection := &model.AddressBookCollection{UserId: user.Id, Name: "peer-add-race"}
+			if err := db.Create(collection).Error; err != nil {
+				t.Fatal(err)
+			}
+			armed := true
+			const callbackName = "test:ab_peer_add_collection_removed_after_precheck"
+			if err := db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+				if !armed || tx.Statement.Schema == nil || tx.Statement.Schema.Table != "address_book_collections" ||
+					len(tx.Statement.Vars) == 0 || fmt.Sprint(tx.Statement.Vars[0]) != fmt.Sprint(collection.Id) {
+					return
+				}
+				armed = false
+				if _, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context,
+					"DELETE FROM address_book_collections WHERE id = ?", collection.Id); err != nil {
+					_ = tx.AddError(err)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Callback().Query().Remove(callbackName) })
+
+			guid := fmt.Sprintf("%d-%d-%d", user.GroupId, user.Id, collection.Id)
+			status, body := callAbScopeHandler(t, (&Ab{}).PeerAdd, http.MethodPost,
+				"/api/ab/peer/add/"+guid, guid,
+				`{"id":"peer-add-race","platform":"Linux","username":"user","hostname":"host"}`, user, principal)
+			if armed {
+				t.Fatal("collection removal callback did not run")
+			}
+			if status != http.StatusBadRequest || body != `{"error":"Operation failed"}` {
+				t.Fatalf("collection race status=%d body=%q, want bounded Operation failed", status, body)
+			}
+			if strings.Contains(body, "invalid address book collection owner") || strings.Contains(body, "AuthDatabaseUnavailable") {
+				t.Fatalf("collection race leaked raw error: %q", body)
+			}
+			var rows int64
+			if err := db.Model(&model.AddressBook{}).Count(&rows).Error; err != nil || rows != 0 {
+				t.Fatalf("collection race rows = %d err=%v, want 0", rows, err)
+			}
+		})
+	}
+}
