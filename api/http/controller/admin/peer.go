@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
+	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
@@ -464,6 +465,16 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 // @Router /admin/peer/simpleData [post]
 // @Security token
 func (ct *Peer) SimpleData(c *gin.Context) {
+	scope := service.GlobalScope()
+	var principal *service.Principal
+	if service.OrganizationsFeatureEnabled() {
+		resolved, ok := middleware.RequirePrincipal(c, false)
+		if !ok {
+			return
+		}
+		principal = resolved
+		scope = principal.Scope
+	}
 	f := &admin.SimpleDataQuery{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -485,12 +496,20 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 	ids := f.Ids
 	userService := service.AllService.UserService
 	caller := userService.CurUser(c)
-	if !userService.HasRole(caller, model.RoleAdmin, model.RoleOperator) {
+	operatorEquivalent := userService.HasRole(caller, model.RoleAdmin, model.RoleOperator)
+	if principal != nil && principal.IsOrgAdmin() {
+		operatorEquivalent = true
+	}
+	if !operatorEquivalent {
 		var userId uint
 		if caller != nil {
 			userId = caller.Id
 		}
-		ids, err = service.AllService.AddressBookService.AllowedPeerIdsForUser(userId, f.Ids)
+		if service.OrganizationsFeatureEnabled() {
+			ids, err = service.AllService.AddressBookService.AllowedPeerIdsForUserInScope(scope, userId, f.Ids)
+		} else {
+			ids, err = service.AllService.AddressBookService.AllowedPeerIdsForUser(userId, f.Ids)
+		}
 		if err != nil {
 			response.FailStatus(c, 500, 500, "failed to load device")
 			return
@@ -502,7 +521,7 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 			return
 		}
 	}
-	res, err := simpleDataPresence(ids, snapshot)
+	res, err := simpleDataPresence(scope, ids, snapshot)
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load device")
 		return
@@ -513,15 +532,15 @@ func (ct *Peer) SimpleData(c *gin.Context) {
 // simpleDataPresence selects the presence inputs of ids, classifies each row's
 // presence and clears the internal columns again, so only id, version and
 // presence are populated.
-func simpleDataPresence(ids []string, snapshot int64) (*model.PeerList, error) {
-	res, err := service.AllService.PeerService.ListChecked(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
+func simpleDataPresence(scope service.Scope, ids []string, snapshot int64) (*model.PeerList, error) {
+	res, err := service.AllService.PeerService.ListInScope(scope, 1, admin.MaxBatchIDs, func(tx *gorm.DB) {
 		tx.Select("id,version,match_state,hbbs_online")
 		tx.Where("id in (?)", ids)
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := service.AllService.PeerService.ApplyUniqueMatchedPresence(res.Peers, snapshot, model.PeerPresenceNow()); err != nil {
+	if err := service.AllService.PeerService.ApplyUniqueMatchedPresenceInScope(scope, res.Peers, snapshot, model.PeerPresenceNow()); err != nil {
 		return nil, err
 	}
 	// match_state and hbbs_online are presence inputs, not response data.

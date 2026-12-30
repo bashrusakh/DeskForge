@@ -1,8 +1,10 @@
 package api
 
 import (
-	"github.com/gin-gonic/gin"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	apiReq "rustdesk-server/api/http/request/api"
 	"rustdesk-server/api/http/response"
 	apiResp "rustdesk-server/api/http/response/api"
@@ -34,15 +36,29 @@ func (g *Group) Users(c *gin.Context) {
 		response.Error(c, err.Error())
 		return
 	}
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 	gr := service.AllService.GroupService.InfoById(u.GroupId)
+	futureShare := gr.Type == model.GroupTypeShare
+	if service.OrganizationsFeatureEnabled() && !scope.Global {
+		futureShare = futureShare && gr.Id > 0 && gr.OrganizationId == scope.OrgId
+	}
 	userList := &model.UserList{}
-	if !service.AllService.UserService.IsAdmin(u) && gr.Type != model.GroupTypeShare {
+	if !service.AllService.UserService.IsAdmin(u) && !futureShare {
 
 		userList.Users = append(userList.Users, u)
 		userList.Total = 1
 	} else {
-		listed, err := service.AllService.UserService.ListByGroupIdChecked(u.GroupId, q.Page, q.PageSize)
+		var listed *model.UserList
+		var err error
+		if service.OrganizationsFeatureEnabled() {
+			listed, err = service.AllService.UserService.ListByGroupIdInScope(scope, u.GroupId, q.Page, q.PageSize)
+		} else {
+			listed, err = service.AllService.UserService.ListByGroupIdChecked(u.GroupId, q.Page, q.PageSize)
+		}
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load users"})
 			return
@@ -77,6 +93,10 @@ func (g *Group) Users(c *gin.Context) {
 // @Router /peers [get]
 // @Security BearerAuth
 func (g *Group) Peers(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 	q := &apiReq.PeerListQuery{}
 	err := c.ShouldBindQuery(&q)
@@ -85,12 +105,21 @@ func (g *Group) Peers(c *gin.Context) {
 		return
 	}
 	gr := service.AllService.GroupService.InfoById(u.GroupId)
+	futureShare := gr.Type == model.GroupTypeShare
+	if service.OrganizationsFeatureEnabled() && !scope.Global {
+		futureShare = futureShare && gr.Id > 0 && gr.OrganizationId == scope.OrgId
+	}
 	users := make([]*model.User, 0, 1)
-	if !service.AllService.UserService.IsAdmin(u) && gr.Type != model.GroupTypeShare {
+	if !service.AllService.UserService.IsAdmin(u) && !futureShare {
 
 		users = append(users, u)
 	} else {
-		listed, err := service.AllService.UserService.ListIdAndNameByGroupIdChecked(u.GroupId)
+		var listed []*model.User
+		if service.OrganizationsFeatureEnabled() {
+			listed, err = service.AllService.UserService.ListIdAndNameByGroupIdInScope(scope, u.GroupId)
+		} else {
+			listed, err = service.AllService.UserService.ListIdAndNameByGroupIdChecked(u.GroupId)
+		}
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load users"})
 			return
@@ -105,7 +134,13 @@ func (g *Group) Peers(c *gin.Context) {
 		userIds = append(userIds, user.Id)
 	}
 	dGroupNameById := make(map[uint]string)
-	allGroup, err := service.AllService.GroupService.DeviceGroupListChecked(1, 999, nil)
+	var whereGroups func(tx *gorm.DB)
+	if service.OrganizationsFeatureEnabled() && !scope.Global {
+		whereGroups = func(tx *gorm.DB) {
+			tx.Where("organization_id = ?", scope.OrgId)
+		}
+	}
+	allGroup, err := service.AllService.GroupService.DeviceGroupListChecked(1, 999, whereGroups)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load device groups"})
 		return
@@ -113,7 +148,12 @@ func (g *Group) Peers(c *gin.Context) {
 	for _, group := range allGroup.DeviceGroups {
 		dGroupNameById[group.Id] = group.Name
 	}
-	peerList, err := service.AllService.PeerService.ListByUserIdsChecked(userIds, q.Page, q.PageSize)
+	var peerList *model.PeerList
+	if service.OrganizationsFeatureEnabled() {
+		peerList, err = service.AllService.PeerService.ListByUserIdsInScope(scope, userIds, q.Page, q.PageSize)
+	} else {
+		peerList, err = service.AllService.PeerService.ListByUserIdsChecked(userIds, q.Page, q.PageSize)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load peers"})
 		return
@@ -154,12 +194,23 @@ func (g *Group) Peers(c *gin.Context) {
 // @Router /device-group/accessible [get]
 // @Security BearerAuth
 func (g *Group) Device(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
-	if !service.AllService.UserService.IsAdmin(u) {
+	if !service.AllService.UserService.IsAdmin(u) ||
+		(service.OrganizationsFeatureEnabled() && !scope.Global) {
 		response.Error(c, "Permission denied")
 		return
 	}
-	allGroup, err := service.AllService.GroupService.DeviceGroupListChecked(1, 999, nil)
+	var whereGroups func(tx *gorm.DB)
+	if service.OrganizationsFeatureEnabled() && !scope.Global {
+		whereGroups = func(tx *gorm.DB) {
+			tx.Where("organization_id = ?", scope.OrgId)
+		}
+	}
+	allGroup, err := service.AllService.GroupService.DeviceGroupListChecked(1, 999, whereGroups)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load device groups"})
 		return

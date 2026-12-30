@@ -1,6 +1,8 @@
 package my
 
 import (
+	"errors"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -29,6 +31,10 @@ type AddressBookCollectionRule struct {
 // @Router /admin/my/address_book_collection_rule/list [get]
 // @Security token
 func (abcr *AddressBookCollectionRule) List(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.AddressBookCollectionRuleQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -37,7 +43,7 @@ func (abcr *AddressBookCollectionRule) List(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	query.UserId = int(u.Id)
 
-	res, err := service.AllService.AddressBookService.ListRulesChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AddressBookService.ListRulesInScope(scope, query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", query.UserId)
 		if query.CollectionId > 0 {
 			tx.Where("collection_id = ?", query.CollectionId)
@@ -62,6 +68,10 @@ func (abcr *AddressBookCollectionRule) List(c *gin.Context) {
 // @Router /admin/my/address_book_collection_rule/create [post]
 // @Security token
 func (abcr *AddressBookCollectionRule) Create(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AddressBookCollectionRule{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -80,12 +90,24 @@ func (abcr *AddressBookCollectionRule) Create(c *gin.Context) {
 	t := f
 	u := service.AllService.UserService.CurUser(c)
 	t.UserId = u.Id
+	if service.OrganizationsFeatureEnabled() {
+		t.Id = 0
+	}
 	msg, res := abcr.CheckForm(u, t)
 	if !res {
 		response.Fail(c, 101, response.TranslateMsg(c, msg))
 		return
 	}
-	err := service.AllService.AddressBookService.CreateRule(t)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.CreateRuleInScope(scope, t)
+		if errors.Is(err, service.ErrRuleOrganizationInvalid) || errors.Is(err, service.ErrRuleGranteeGlobalStaff) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+	} else {
+		err = service.AllService.AddressBookService.CreateRule(t)
+	}
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -150,6 +172,10 @@ func (abcr *AddressBookCollectionRule) CheckForm(u *model.User, t *model.Address
 // @Router /admin/my/address_book_collection_rule/update [post]
 // @Security token
 func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AddressBookCollectionRule{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -172,16 +198,32 @@ func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
 		return
 	}
 	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		if service.OrganizationsFeatureEnabled() {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		} else {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		}
 		return
 	}
 	t := f
+	if service.OrganizationsFeatureEnabled() {
+		t.UserId = u.Id
+	}
 	msg, res := abcr.CheckForm(u, t)
 	if !res {
 		response.Fail(c, 101, response.TranslateMsg(c, msg))
 		return
 	}
-	err := service.AllService.AddressBookService.UpdateRule(t)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.UpdateRuleInScope(scope, t)
+		if errors.Is(err, service.ErrRuleOrganizationInvalid) || errors.Is(err, service.ErrRuleGranteeGlobalStaff) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+	} else {
+		err = service.AllService.AddressBookService.UpdateRule(t)
+	}
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -201,6 +243,10 @@ func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
 // @Router /admin/my/address_book_collection_rule/delete [post]
 // @Security token
 func (abcr *AddressBookCollectionRule) Delete(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AddressBookCollectionRule{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -219,13 +265,26 @@ func (abcr *AddressBookCollectionRule) Delete(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		if service.OrganizationsFeatureEnabled() {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		} else {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		}
 		return
 	}
 
-	err := service.AllService.AddressBookService.DeleteRule(ex)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.DeleteRuleInScope(scope, ex)
+	} else {
+		err = service.AllService.AddressBookService.DeleteRule(ex)
+	}
 	if err == nil {
 		response.Success(c, nil)
+		return
+	}
+	if service.OrganizationsFeatureEnabled() && errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
 	response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())

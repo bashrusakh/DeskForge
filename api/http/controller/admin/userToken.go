@@ -29,6 +29,9 @@ type UserToken struct {
 // @Router /admin/user_token/list [get]
 // @Security token
 func (ct *UserToken) List(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	query := &admin.LoginTokenQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -64,6 +67,9 @@ func (ct *UserToken) List(c *gin.Context) {
 // @Router /admin/user_token/delete [post]
 // @Security token
 func (ct *UserToken) Delete(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	f := &model.UserToken{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -105,6 +111,10 @@ func (ct *UserToken) Delete(c *gin.Context) {
 // @Router /admin/user_token/batchDelete [post]
 // @Security token
 func (ct *UserToken) BatchDelete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.UserTokenBatchDeleteForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -125,13 +135,18 @@ func (ct *UserToken) BatchDelete(c *gin.Context) {
 	// owner check in (ct *UserToken).Delete so the endpoint stays safe
 	// to relax to BackendUserAuth in the future.
 	var err error
-	if u != nil && !service.AllService.UserService.IsAdmin(u) {
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.UserService.BatchDeleteUserTokenInScope(scope, ids)
+	} else if u != nil && !service.AllService.UserService.IsAdmin(u) {
 		err = service.AllService.UserService.BatchDeleteUserTokenByUser(ids, u.Id)
 	} else {
 		err = service.AllService.UserService.BatchDeleteUserToken(ids)
 	}
 	if err == nil {
 		response.Success(c, nil)
+		return
+	}
+	if service.OrganizationsFeatureEnabled() && failAdminValidation(c, err) {
 		return
 	}
 	response.Fail(c, 101, err.Error())

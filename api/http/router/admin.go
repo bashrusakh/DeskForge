@@ -22,7 +22,7 @@ func Init(g *gin.Engine) {
 
 	// NoCache ПЕРЕД auth — иначе BackendUserAuth/role guard могут прервать цепочку
 	// через c.Abort() и заголовки не дойдут до клиента.
-	adg.Use(middleware.NoCache(), middleware.BackendUserAuth())
+	adg.Use(middleware.NoCache(), middleware.BackendUserAuth(), middleware.PrincipalScope())
 	adg.Use(middleware.RateLimit(utils.RateClassUser))
 	adg.Use(middleware.OrgShadow())
 	FileBind(adg)
@@ -588,8 +588,18 @@ func privilegedGuard() []gin.HandlerFunc {
 
 // roleGuard enforces the role set and then the privileged-admin request class.
 func roleGuard(roles ...model.Role) []gin.HandlerFunc {
+	return guardWith(middleware.RequireRoles(roles...))
+}
+
+// dualRoleGuard composes the dual-role guard with the same admin rate class so
+// P5/P6 routes keep flag-off role-guard behavior and rate limiter composition.
+func dualRoleGuard(roles ...model.Role) []gin.HandlerFunc {
+	return guardWith(middleware.RequireRolesOrOrgAdmin(roles...))
+}
+
+func guardWith(guard gin.HandlerFunc) []gin.HandlerFunc {
 	return []gin.HandlerFunc{
-		middleware.RequireRoles(roles...),
+		guard,
 		middleware.RateLimit(utils.RateClassAdmin),
 	}
 }

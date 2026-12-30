@@ -6,6 +6,7 @@ import (
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
+	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 )
 
@@ -27,6 +28,10 @@ type ShareRecord struct {
 // @Router /admin/my/share_record/list [get]
 // @Security token
 func (sr *ShareRecord) List(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.SortedPageQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -38,7 +43,7 @@ func (sr *ShareRecord) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res, err := service.AllService.ShareRecordService.ListSafeChecked(query.Page, query.PageSize, order, func(tx *gorm.DB) {
+	res, err := service.AllService.ShareRecordService.ListSafeInScope(scope, query.Page, query.PageSize, order, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", u.Id)
 	})
 	if err != nil {
@@ -60,6 +65,10 @@ func (sr *ShareRecord) List(c *gin.Context) {
 // @Router /admin/my/share_record/delete [post]
 // @Security token
 func (sr *ShareRecord) Delete(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.ShareRecordForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -72,7 +81,12 @@ func (sr *ShareRecord) Delete(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
-	i := service.AllService.ShareRecordService.InfoById(f.Id)
+	var i *model.ShareRecord
+	if service.OrganizationsFeatureEnabled() {
+		i = service.AllService.ShareRecordService.InfoByIdInScope(scope, f.Id)
+	} else {
+		i = service.AllService.ShareRecordService.InfoById(f.Id)
+	}
 	if i.UserId != u.Id {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
@@ -81,7 +95,12 @@ func (sr *ShareRecord) Delete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	err := service.AllService.ShareRecordService.Delete(i)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.ShareRecordService.DeleteInScope(scope, i)
+	} else {
+		err = service.AllService.ShareRecordService.Delete(i)
+	}
 	if err == nil {
 		response.Success(c, nil)
 		return
@@ -101,6 +120,10 @@ func (sr *ShareRecord) Delete(c *gin.Context) {
 // @Router /admin/my/share_record/batchDelete [post]
 // @Security token
 func (sr *ShareRecord) BatchDelete(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.PeerShareRecordBatchDeleteForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -117,10 +140,19 @@ func (sr *ShareRecord) BatchDelete(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	var l int64
 	l = int64(len(f.Ids))
-	res, err := service.AllService.ShareRecordService.ListChecked(1, uint(l), func(tx *gorm.DB) {
-		tx.Where("user_id = ?", u.Id)
-		tx.Where("id in ?", f.Ids)
-	})
+	var res *model.ShareRecordList
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		res, err = service.AllService.ShareRecordService.ListInScope(scope, 1, uint(l), func(tx *gorm.DB) {
+			tx.Where("user_id = ?", u.Id)
+			tx.Where("id in ?", f.Ids)
+		})
+	} else {
+		res, err = service.AllService.ShareRecordService.ListChecked(1, uint(l), func(tx *gorm.DB) {
+			tx.Where("user_id = ?", u.Id)
+			tx.Where("id in ?", f.Ids)
+		})
+	}
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load history")
 		return
@@ -129,7 +161,11 @@ func (sr *ShareRecord) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	err = service.AllService.ShareRecordService.BatchDelete(f.Ids)
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.ShareRecordService.BatchDeleteOwnedInScope(scope, u.Id, f.Ids)
+	} else {
+		err = service.AllService.ShareRecordService.BatchDelete(f.Ids)
+	}
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return

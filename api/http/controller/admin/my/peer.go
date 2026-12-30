@@ -1,6 +1,8 @@
 package my
 
 import (
+	"errors"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -33,6 +35,10 @@ type Peer struct {
 // @Router /admin/my/peer/list [get]
 // @Security token
 func (ct *Peer) List(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.PeerQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -54,7 +60,7 @@ func (ct *Peer) List(c *gin.Context) {
 		return
 	}
 	now := model.PeerPresenceNow()
-	res, err := service.AllService.PeerService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.PeerService.ListInScope(scope, query.Page, query.PageSize, func(tx *gorm.DB) {
 		// This legacy personal list is a catalog surface: quarantined, unverified or
 		// unreconciled rows with a retained user_id are not devices.
 		tx.Scopes(model.PeerCatalogScope())
@@ -110,6 +116,10 @@ func (ct *Peer) List(c *gin.Context) {
 // @Router /admin/my/peer/delete [post]
 // @Security token
 func (ct *Peer) Delete(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.PeerForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -124,8 +134,18 @@ func (ct *Peer) Delete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))
 		return
 	}
-	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessions(f.RowId, u)
+	var revoked int64
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		revoked, err = service.AllService.PeerService.RevokeUserDeviceSessionsOwnedInScope(scope, f.RowId, u)
+	} else {
+		revoked, err = service.AllService.PeerService.RevokeUserDeviceSessions(f.RowId, u)
+	}
 	if err != nil {
+		if service.OrganizationsFeatureEnabled() && errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -146,6 +166,10 @@ func (ct *Peer) Delete(c *gin.Context) {
 // @Router /admin/my/peer/batchDelete [post]
 // @Security token
 func (ct *Peer) BatchDelete(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.PeerBatchDeleteForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -164,8 +188,18 @@ func (ct *Peer) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "Unauthorized"))
 		return
 	}
-	revoked, err := service.AllService.PeerService.RevokeUserDeviceSessionsBatch(f.RowIds, u)
+	var revoked int64
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		revoked, err = service.AllService.PeerService.RevokeUserDeviceSessionsBatchOwnedInScope(scope, f.RowIds, u)
+	} else {
+		revoked, err = service.AllService.PeerService.RevokeUserDeviceSessionsBatch(f.RowIds, u)
+	}
 	if err != nil {
+		if service.OrganizationsFeatureEnabled() && errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}

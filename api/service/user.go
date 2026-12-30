@@ -207,10 +207,42 @@ func (us *UserService) ListByIdsChecked(ids []uint) ([]*model.User, error) {
 	return res, nil
 }
 
+// ListByIdsInScope loads organization-member accounts inside scope; global
+// staff keep the unrestricted legacy lookup.
+func (us *UserService) ListByIdsInScope(scope Scope, ids []uint) ([]*model.User, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if scope.Global {
+		return us.ListByIdsChecked(ids)
+	}
+	var res []*model.User
+	if err := DB.Where("id in ? AND organization_id = ? AND role = ?",
+		ids, scope.OrgId, model.RoleSelfService).Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
 // ListByGroupIdChecked pages a group's users and reports database failures.
 func (us *UserService) ListByGroupIdChecked(groupId, page, pageSize uint) (*model.UserList, error) {
 	return us.ListChecked(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("group_id = ?", groupId)
+	})
+}
+
+// ListByGroupIdInScope pages a group's users restricted to members of the
+// actor's organization; global staff retain the legacy group listing.
+func (us *UserService) ListByGroupIdInScope(scope Scope, groupId, page, pageSize uint) (*model.UserList, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if scope.Global {
+		return us.ListByGroupIdChecked(groupId, page, pageSize)
+	}
+	return us.ListChecked(page, pageSize, func(tx *gorm.DB) {
+		tx.Where("group_id = ? AND organization_id = ? AND role = ?",
+			groupId, scope.OrgId, model.RoleSelfService)
 	})
 }
 
@@ -219,6 +251,25 @@ func (us *UserService) ListByGroupIdChecked(groupId, page, pageSize uint) (*mode
 func (us *UserService) ListIdAndNameByGroupIdChecked(groupId uint) ([]*model.User, error) {
 	var res []*model.User
 	if err := DB.Model(&model.User{}).Where("group_id = ?", groupId).
+		Select("id, username").Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// ListIdAndNameByGroupIdInScope restricts group member identities to the
+// actor's organization; global staff retain the legacy listing.
+func (us *UserService) ListIdAndNameByGroupIdInScope(scope Scope, groupId uint) ([]*model.User, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if scope.Global {
+		return us.ListIdAndNameByGroupIdChecked(groupId)
+	}
+	var res []*model.User
+	if err := DB.Model(&model.User{}).
+		Where("group_id = ? AND organization_id = ? AND role = ?",
+			groupId, scope.OrgId, model.RoleSelfService).
 		Select("id, username").Find(&res).Error; err != nil {
 		return nil, err
 	}
@@ -971,6 +1022,74 @@ func (us *UserService) GroupUsersChecked() ([]*model.Group, []*model.User, error
 }
 
 func (us *UserService) GroupUsersForShareChecked(currentUser *model.User) ([]*model.Group, []*model.User, error) {
+	if organizationsFeatureEnabled() {
+		scope, err := derivedScopeForActor(currentUser)
+		if err != nil {
+			return nil, nil, err
+		}
+		return us.groupUsersForShareInScope(scope, currentUser)
+	}
+	return us.groupUsersForShareLegacy(currentUser)
+}
+
+// GroupUsersForShareInScope returns the share-picker group/user directory
+// restricted to the actor's organization; no foreign-org group or user leaks.
+func (us *UserService) GroupUsersForShareInScope(scope Scope, currentUser *model.User) ([]*model.Group, []*model.User, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, nil, err
+	}
+	return us.groupUsersForShareInScope(scope, currentUser)
+}
+
+func (us *UserService) groupUsersForShareInScope(scope Scope, currentUser *model.User) ([]*model.Group, []*model.User, error) {
+	if scope.Global {
+		return us.groupUsersForShareLegacy(currentUser)
+	}
+	if currentUser == nil || currentUser.Id == 0 {
+		return nil, nil, errors.New("missing current user")
+	}
+	if currentUser.OrganizationId != scope.OrgId || isGlobalStaffRole(effectiveUserRole(currentUser)) {
+		return nil, nil, ErrOrgContextDenied
+	}
+	if us.IsAdmin(currentUser) || currentUser.OrgRole == model.OrgRoleAdmin {
+		groups, err := AllService.GroupService.ListChecked(1, 999, func(tx *gorm.DB) {
+			tx.Where("organization_id = ?", scope.OrgId)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		users, err := us.ListChecked(1, 9999, func(tx *gorm.DB) {
+			tx.Where("organization_id = ? AND role = ?", scope.OrgId, model.RoleSelfService)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return groups.Groups, users.Users, nil
+	}
+	var group model.Group
+	err := DB.Where("id = ? AND organization_id = ?", currentUser.GroupId, scope.OrgId).
+		First(&group).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, err
+	}
+	groups := make([]*model.Group, 0, 1)
+	if group.Id > 0 {
+		groups = append(groups, &group)
+	}
+	if group.Id > 0 && group.Type == model.GroupTypeShare {
+		users, err := us.ListChecked(1, 9999, func(tx *gorm.DB) {
+			tx.Where("group_id = ? AND organization_id = ? AND role = ?",
+				currentUser.GroupId, scope.OrgId, model.RoleSelfService)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return groups, users.Users, nil
+	}
+	return groups, []*model.User{currentUser}, nil
+}
+
+func (us *UserService) groupUsersForShareLegacy(currentUser *model.User) ([]*model.Group, []*model.User, error) {
 	if currentUser == nil || currentUser.Id == 0 {
 		return nil, nil, errors.New("missing current user")
 	}
@@ -1472,6 +1591,52 @@ func (us *UserService) BatchDeleteUserToken(ids []uint) error {
 
 func (us *UserService) BatchDeleteUserTokenByUser(ids []uint, userId uint) error {
 	return DB.Where("id in ? AND user_id = ?", ids, userId).Delete(&model.UserToken{}).Error
+}
+
+// UserTokensByIDsInScope validates that every distinct requested token id
+// exists inside scope; any missing or foreign id rejects the whole batch with
+// gorm.ErrRecordNotFound before a deletion runs.
+func (us *UserService) UserTokensByIDsInScope(scope Scope, ids []uint) ([]model.UserToken, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	unique := make([]uint, 0, len(ids))
+	seen := make(map[uint]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return []model.UserToken{}, nil
+	}
+	tx, err := personalScopeQuery(DB.Model(&model.UserToken{}), scope, "user_id")
+	if err != nil {
+		return nil, err
+	}
+	var rows []model.UserToken
+	if err := tx.Where("id IN (?)", unique).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) != len(unique) {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return rows, nil
+}
+
+// BatchDeleteUserTokenInScope validates every distinct id inside scope before
+// deleting the batch; a flag-on mixed or missing batch changes nothing.
+func (us *UserService) BatchDeleteUserTokenInScope(scope Scope, ids []uint) error {
+	if _, err := us.UserTokensByIDsInScope(scope, ids); err != nil {
+		return err
+	}
+	tx, err := personalScopeQuery(DB.Model(&model.UserToken{}), scope, "user_id")
+	if err != nil {
+		return err
+	}
+	return tx.Where("id IN (?)", ids).Delete(&model.UserToken{}).Error
 }
 
 func (us *UserService) VerifyJWT(token string) (uint, error) {
