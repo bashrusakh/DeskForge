@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"gorm.io/gorm"
@@ -19,9 +20,12 @@ type fakePeerClaimLookup struct {
 	registrations map[string]PeerRegistration
 	err           error
 	calls         int
+	mu            sync.Mutex
 }
 
 func (f *fakePeerClaimLookup) GetRegistrationById(id string) (*PeerRegistration, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls++
 	if f.err != nil {
 		return nil, f.err
