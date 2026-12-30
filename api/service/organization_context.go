@@ -98,6 +98,36 @@ func loadEnabledOrganization(db *gorm.DB, id uint) (*model.Organization, error) 
 	return &org, nil
 }
 
+// ResolveTenantCreateOrganization resolves the target organization of a
+// tenant-owned object created without an owner (device group, device API
+// token). An organization principal always creates inside its own persisted
+// organization and any query value is ignored. Global staff must select an
+// existing enabled organization through the validated org_id query parameter;
+// missing, malformed, unknown or disabled selections are rejected.
+func ResolveTenantCreateOrganization(db *gorm.DB, scope Scope, rawOrgID string, provided bool) (uint, error) {
+	if err := scope.Validate(); err != nil {
+		return 0, err
+	}
+	if !scope.Global {
+		return scope.OrgId, nil
+	}
+	if !provided || strings.TrimSpace(rawOrgID) == "" {
+		return 0, ErrOrgSelectionRequired
+	}
+	orgID, err := parseSelectedOrgID(rawOrgID)
+	if err != nil {
+		return 0, err
+	}
+	org, err := loadEnabledOrganization(db, orgID)
+	if err != nil {
+		if errors.Is(err, ErrOrgContextDenied) {
+			return 0, ErrOrgSelectionInvalid
+		}
+		return 0, err
+	}
+	return org.Id, nil
+}
+
 // ResolveOrgContext resolves the organization context for an authenticated
 // actor. The user row is reloaded from the database so role, status,
 // organization membership and organization status changes apply on the next

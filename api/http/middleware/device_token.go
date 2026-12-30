@@ -64,6 +64,14 @@ func DeviceTokenAuth(requiredScope string) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		if service.OrganizationsFeatureEnabled() {
+			tokenScope, err := service.DeviceTokenScope(token)
+			if err != nil {
+				deviceTokenUnauthorized(c)
+				return
+			}
+			c.Set(service.DeviceTokenScopeContextKey, tokenScope)
+		}
 		c.Set(service.DeviceTokenContextKey, token)
 		c.Next()
 	}

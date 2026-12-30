@@ -176,9 +176,15 @@ audit and server audit lists (organization > 0 rows only); log deletion and ACL
 administration remain global-staff administrator actions. With organizations
 enabled, an `org_admin` may also manage peers of its own enabled organization
 (`GET /api/admin/peer/list`, `GET /api/admin/peer/detail/{id}` and
-`POST /api/admin/peer/update|assign|status|delete|batchDelete`); `peer/create`
-and `peer/import` remain global-staff-only, and flag-off keeps the original
-operator guard behavior.
+`POST /api/admin/peer/update|assign|status|delete|batchDelete`), device groups
+(`/api/admin/device_group/*`) and device API tokens
+(`/api/admin/device_token/*`); injected `org_id` query values are ignored for
+it. `peer/create` and `peer/import` remain global-staff-only. Global
+administrators and operators keep the legacy `GlobalScope` for device groups
+and device tokens and must supply the validated `org_id` query parameter when
+creating either object (missing, malformed, unknown or disabled selections
+return the bounded `101` Params error). `org_member` is denied on these admin
+routes, and flag-off keeps the original operator guard behavior.
 
 Upgrading from the single `is_admin` flag (schema 309) keeps former admins as
 `admin` and makes every other account `self-service`; the legacy column is
@@ -316,10 +322,10 @@ one of `public`, `personal`, `global-admin`, `org`, `device-token` or
 default class. Stage 5 organization UI is not part of this surface. Stage 4
 data-plane isolation is delivered in bounded packages; ACL evaluation and
 administration, log visibility and audit attribution, peer organization
-lifecycle and peer admin org_admin scoping, and Stage 3 device attribution on
-`peers.organization_id` are organization-isolated while the flag is on, while
-legacy device-group/device-token admin surfaces stay on their existing guards
-until their stage 4 package lands. Known residual gaps include OAuth
+lifecycle and peer admin org_admin scoping, device groups, device API tokens,
+the device deploy/deploy-policy/CLI APIs, and Stage 3 device attribution on
+`peers.organization_id` are organization-isolated while the flag is on. Known
+residual gaps include OAuth
 existing-account email matching that can link a provider identity to an existing
 account in another organization, remaining `DefaultGroupIdFor`/group assignment
 paths, and the multi-organization public-registration policy boundary; stage 3
@@ -889,11 +895,13 @@ tokens, keys, passwords, client IPs or raw request payloads.
 
 Each row records `organization_id` of the audited object when the action has one
 (`organization_*`, `organization_user_*`, access-group/device-group delete and
-access rule/grant mutations, `my_session_revoke` peer organization, legacy
-`user_delete` target organization), and 0 for global/legacy rows and actions
-without an organization (`access_policy_update`, `backup_export`, server
-commands); failure/unknown best-effort entries use the same known organization
-context (0 when unknown).
+access rule/grant mutations, `device_token_create`/`device_token_revoke`,
+`device_deploy`/`device_deploy_consume`/`device_cli` token or deployment
+organization, `my_session_revoke` peer organization, legacy `user_delete`
+target organization), and 0 for global/legacy rows and actions without an
+organization (`access_policy_update`, `backup_export`, server commands);
+failure/unknown best-effort entries use the same known organization context
+(0 when unknown).
 
 Recorded actions:
 
@@ -943,24 +951,39 @@ where the database itself enforces that, not by policy of this API.
 
 Device management endpoints use a device API token: a credential separate from
 a user session (`api-token`/JWT). Administration is under
-`/api/admin/device_token` and is available to administrators and operators:
+`/api/admin/device_token` and is available to administrators and operators;
+with organizations enabled, an `org_admin` may list, create and revoke tokens
+of its own enabled organization only and any `org_id` query value is ignored.
+Global staff keep the legacy unfiltered list/revoke and must supply the
+validated `org_id` query parameter on create (the selected organization must
+exist and be enabled; missing, malformed, unknown or disabled values return the
+bounded `101` Params error). The response JSON is unchanged and does not expose
+`organization_id`.
 
 | Method and path | Behavior |
 | --- | --- |
-| `GET /list` | page of token metadata (`name`, canonical `scopes`, creator, expiry, revocation and last use); never the secret or hash |
-| `POST /create` | `{name, scopes, expires_at?}`; returns the row plus the plaintext `secret` exactly once |
-| `POST /revoke` | `{id}`; marks the token revoked (an already revoked token is an idempotent success) and removes its unconsumed deployment rows in the same transaction |
+| `GET /list` | page of token metadata (`name`, canonical `scopes`, creator, expiry, revocation and last use); never the secret or hash; flag-on `org_admin` sees only its own organization's rows |
+| `POST /create` | `{name, scopes, expires_at?}`; returns the row plus the plaintext `secret` exactly once; flag-on creates in the caller's organization (or global staff validated `org_id`), never organization 0, and rejects an enforced expired license with bounded `402 license_expired` without writing a row or audit |
+| `POST /revoke` | `{id}`; marks the token revoked (an already revoked token is an idempotent success) and removes its unconsumed deployment rows in the same transaction; flag-on revokes only a token of the caller's scope and a foreign, absent or organization-0 token is the same not-found response with no change |
 
 A secret is `dfd_` followed by 32 random bytes in unpadded base64url. Only its
 SHA-256 hex hash is stored: the plaintext is returned once and is never
 persisted, logged or listed. Scopes are canonical comma-separated sorted
 values: `devices:read` and `devices:write`. The device-token middleware accepts
 exactly `Authorization: Bearer <secret>`; it never accepts a user session
-token, and the user-session middlewares never accept a device token. Unknown,
-revoked or expired tokens are rejected, and a token without the required scope
-is denied. `last_used_at` is refreshed at most once per five minutes. Create
-and revoke write `device_token_create` / `device_token_revoke` server-observed
-audit entries; the secret and hash are never part of an audit row.
+token, and the user-session middlewares never accept a device token. A token
+without the required scope is denied. With organizations enabled, the token
+principal's scope is its own organization (`Scope.OrgId = token.organization_id`):
+authentication requires a positive `organization_id` and an existing enabled
+organization, and otherwise fails with the same `401`/`403` shape without
+details as an unknown, revoked or expired token; organization-0 tokens are
+never created and are denied fail-closed. Flag-off keeps the legacy org-0
+behavior. `last_used_at` is refreshed at most once per five minutes (rejected
+credentials never update it). Create and revoke write
+`device_token_create` / `device_token_revoke` server-observed audit entries
+attributed to the token's organization (`0` flag-off or unknown); failure and
+unknown best-effort entries use the same known organization context, and the
+secret and hash are never part of an audit row.
 
 ### Device deployment
 
@@ -990,12 +1013,35 @@ registration; it only records the pending identity. One row per peer id is
 kept: the same tuple is idempotent, a different unconsumed tuple is
 `ID_TAKEN`, and a consumed or expired row is replaced with a fresh 24-hour
 expiry. A consumed record followed by a failed HBBS registration is gone, so
-the client re-runs deploy before retrying. Each answer writes a
-`device_deploy` server-observed audit entry with the token id and the result
-code; a successful deploy-policy consumption writes a
-`device_deploy_consume` entry in the same transaction, naming the peer id and
-the announcing token id. The UUID, public key and token secret are never part
-of an audit row.
+the client re-runs deploy before retrying.
+
+With organizations enabled the token's organization O is the deployment
+organization. A matching existing HBBS registration answers `OK` only while
+the peer projection is absent, unassigned (organization 0) or owned by O, and
+answers `ID_TAKEN` when the projection belongs to another organization; this
+check never binds or changes the peer organization. A missing registration
+with `require_deployment` off stays `NOT_ENABLED` without a write. Otherwise a
+short transaction takes organization SHARE, re-reads the presenting token
+SHARE (unrevoked, unexpired, same organization O, enabled organization) and
+then loads the deployment row: a row owned by another organization or
+organization 0 is `ID_TAKEN`; a live own-organization row answers `OK` for the
+same tuple and `ID_TAKEN` for a different tuple; a consumed or expired row is
+replaced preserving O; a new row is created with organization O. A token
+revoked, expired, foreign or belonging to a disabled organization in flight
+fails closed with `SERVER_ERROR` and no deployment write. The loopback
+deploy-policy check requires an enabled deployment organization > 0 and the
+announcing token active in the same organization, and consumes only one
+matching unconsumed unexpired row through a guarded update; invalid,
+organization-0, disabled-organization, foreign-token or mismatched states deny
+and database failures return `ERROR` so HBBS fails closed. Each answer writes
+a `device_deploy` server-observed audit entry attributed to the token's
+organization (`0` flag-off or unknown) with the token id and the result code; a
+successful deploy-policy consumption writes a `device_deploy_consume` entry
+in the same transaction and organization, naming the peer id and the
+announcing token id. The UUID, public key and token secret are never part of
+an audit row. Legacy organization-0 deployments are denied fail-closed while
+the flag is on (a conflicting legacy row whose id matches a peer of another
+organization stays organization 0 until revoked or recreated).
 
 Known limits of the P1 deployment check:
 
@@ -1021,6 +1067,30 @@ Known limits of the P1 deployment check:
   time (audit retention defaults to 90 days; expired deployments are always
   purged). Revocation is the containment for a leaked token; it also removes
   the token's unconsumed deployments.
+
+### Device CLI
+
+`POST /api/devices/cli` (device token with `devices:write`) resolves the
+claimed id/uuid against HBBS without creating a projection row and applies the
+supported assignment fields in one transaction. With organizations enabled the
+transaction takes organization SHARE, re-checks the presenting token SHARE
+(active, same enabled organization O), resolves `user_name` by
+`username_key = CanonicalIdentityKey(name)` among self-service accounts of O
+with an organization role (`org_admin`/`org_member`; missing or ambiguous
+aborts the whole request) and `device_group_name` by exact name among device
+groups of O (missing or ambiguous aborts), then locks the peer row. An
+organization-0 peer is claimed into O only when its existing owner and device
+group are absent or belong to O; a foreign-organization peer or ownership
+conflict rejects the request. Only `user_id`, `group_id`, `assignment_state`,
+`alias`, `note` and `username` are writable; `organization_id`, identity,
+GUID and match state are preserved/fenced. Errors, ambiguity, quota rejection
+and an enforced expired license roll back every field, and an in-flight
+revoked/expired token or disabled organization rejects the whole request with
+no write. One `device_cli` audit entry is written in the assignment
+transaction with the token's organization, token id, result class, applied
+field names and sanitized unsupported names only; failure and unknown
+best-effort entries use the same known organization. Flag-off keeps the legacy
+organization-0 behavior.
 
 ## Device presence and catalog
 

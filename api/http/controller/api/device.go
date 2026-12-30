@@ -44,7 +44,7 @@ func (d *Device) Cli(c *gin.Context) {
 		c.String(http.StatusOK, "error: invalid request\n")
 		return
 	}
-	result := service.AllService.PeerService.AssignDeviceCli(service.DeviceCliAssignment{
+	result := service.AllService.PeerService.AssignDeviceCliForToken(service.DeviceCliAssignment{
 		Id:              f.Id,
 		Uuid:            f.Uuid,
 		UserName:        f.UserName,
@@ -54,7 +54,7 @@ func (d *Device) Cli(c *gin.Context) {
 		DeviceUsername:  f.DeviceUsername,
 		StrategyName:    f.StrategyName,
 		Unsupported:     f.Unsupported,
-	}, token.Id)
+	}, token)
 	c.String(http.StatusOK, result.Text())
 }
 

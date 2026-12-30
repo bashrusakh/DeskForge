@@ -107,60 +107,109 @@ func requireDeploymentEnabled(db *gorm.DB) (bool, error) {
 // is recorded as a device_deploy server audit entry carrying the token id and
 // the result code, never the UUID, public key or secret.
 func (ds *DeviceDeploymentService) Deploy(id, uuid, pk string, token *model.DeviceApiToken, lookup PeerClaimLookup) DeviceDeployResult {
+	flagOn := organizationsFeatureEnabled()
 	tokenId := uint(0)
+	tokenOrg := uint(0)
 	if token != nil {
 		tokenId = token.Id
+		if flagOn {
+			tokenOrg = token.OrganizationId
+		}
+	}
+	audit := func(objectId string, result DeviceDeployResult) {
+		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenOrg, tokenId, objectId, result))
 	}
 	normalizedUuid, pkHex, err := NormalizeDeviceDeployTuple(id, uuid, pk)
 	if err != nil {
-		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, "", DeviceDeployResultInvalidInput))
+		audit("", DeviceDeployResultInvalidInput)
 		return DeviceDeployResultInvalidInput
 	}
+	if flagOn && (token == nil || tokenOrg == 0) {
+		audit(id, DeviceDeployResultServerError)
+		return DeviceDeployResultServerError
+	}
 	if lookup == nil || DB == nil {
-		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultServerError))
+		audit(id, DeviceDeployResultServerError)
 		return DeviceDeployResultServerError
 	}
 	registration, lookupErr := lookup.GetRegistrationById(id)
 	switch {
 	case lookupErr == nil:
 		if registration == nil {
-			recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultServerError))
+			audit(id, DeviceDeployResultServerError)
 			return DeviceDeployResultServerError
 		}
 		registrationUuid, normalizeErr := normalizePeerUuid(registration.Uuid)
 		if normalizeErr != nil || registrationUuid != normalizedUuid ||
 			!strings.EqualFold(registration.Pk, pkHex) {
-			recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultIDTaken))
+			audit(id, DeviceDeployResultIDTaken)
 			return DeviceDeployResultIDTaken
 		}
-		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultOK))
+		if flagOn {
+			allowed, err := deployRegistrationAllowedInOrganization(DB, registration.Guid, tokenOrg)
+			if err != nil {
+				audit(id, DeviceDeployResultServerError)
+				return DeviceDeployResultServerError
+			}
+			if !allowed {
+				audit(id, DeviceDeployResultIDTaken)
+				return DeviceDeployResultIDTaken
+			}
+		}
+		audit(id, DeviceDeployResultOK)
 		return DeviceDeployResultOK
 	case errors.Is(lookupErr, ErrPeerNotFound):
 		// Not registered yet: the deployment row is what HBBS will check at
 		// registration time.
 	default:
-		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultServerError))
+		audit(id, DeviceDeployResultServerError)
 		return DeviceDeployResultServerError
 	}
 
 	require, err := requireDeploymentEnabled(DB)
 	if err != nil {
-		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultServerError))
+		audit(id, DeviceDeployResultServerError)
 		return DeviceDeployResultServerError
 	}
 	if !require {
-		recordServerAuditBestEffort(deviceDeployAuditEntry(tokenId, id, DeviceDeployResultNotEnabled))
+		audit(id, DeviceDeployResultNotEnabled)
 		return DeviceDeployResultNotEnabled
 	}
+	if flagOn {
+		return upsertDeviceDeploymentForOrg(id, normalizedUuid, pkHex, tokenId, tokenOrg, true)
+	}
 	return upsertDeviceDeployment(id, normalizedUuid, pkHex, tokenId)
+}
+
+// deployRegistrationAllowedInOrganization reports whether a matching existing
+// HBBS registration may answer OK for a token of orgID. A projection row owned
+// by another organization (positive organization id) rejects the answer;
+// absent and unassigned rows are allowed and are never bound by this read.
+func deployRegistrationAllowedInOrganization(db *gorm.DB, guid string, orgID uint) (bool, error) {
+	var organizations []uint
+	if err := db.Model(&model.Peer{}).
+		Where("guid = ?", guid).
+		Pluck("organization_id", &organizations).Error; err != nil {
+		return false, err
+	}
+	for _, ownerOrg := range organizations {
+		if ownerOrg > 0 && ownerOrg != orgID {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // loadDeviceDeployment returns the one deployment row for the peer id, or nil
 // when it does not exist yet. The peer id is the unique external identity; the
 // surrogate RowId is never used for lookup.
-func loadDeviceDeployment(tx *gorm.DB, id string) (*model.DeviceDeployment, error) {
+func loadDeviceDeployment(tx *gorm.DB, id string, lock bool) (*model.DeviceDeployment, error) {
 	var row model.DeviceDeployment
-	err := tx.Where("id = ?", id).First(&row).Error
+	query := tx
+	if lock {
+		query = query.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+	}
+	err := query.Where("id = ?", id).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -183,30 +232,36 @@ func loadDeviceDeployment(tx *gorm.DB, id string) (*model.DeviceDeployment, erro
 // When the re-read still shows the pre-update snapshot (MySQL REPEATABLE
 // READ), the whole transaction is retried once. A replacement failure is
 // returned as an error, never as an answer.
-func decideDeviceDeployment(tx *gorm.DB, row *model.DeviceDeployment, id, uuidHex, pkHex string, tokenId uint, now, expiresAt int64) (DeviceDeployResult, error) {
+func decideDeviceDeployment(tx *gorm.DB, row *model.DeviceDeployment, id, uuidHex, pkHex string, tokenId uint, now, expiresAt int64, orgID uint, flagOn bool) (DeviceDeployResult, error) {
 	for attempt := 0; ; attempt++ {
+		if flagOn && (orgID == 0 || row.OrganizationId != orgID) {
+			return DeviceDeployResultIDTaken, nil
+		}
 		if row.ConsumedAt == 0 && row.ExpiresAt > now {
 			if row.UuidHex == uuidHex && row.PkHex == pkHex {
 				return DeviceDeployResultOK, nil
 			}
 			return DeviceDeployResultIDTaken, nil
 		}
-		res := tx.Model(&model.DeviceDeployment{}).
-			Where("row_id = ? AND consumed_at = ? AND expires_at = ?", row.RowId, row.ConsumedAt, row.ExpiresAt).
-			Updates(map[string]any{
-				"uuid_hex":    uuidHex,
-				"pk_hex":      pkHex,
-				"token_id":    tokenId,
-				"expires_at":  expiresAt,
-				"consumed_at": 0,
-			})
+		replaceQuery := tx.Model(&model.DeviceDeployment{}).
+			Where("row_id = ? AND consumed_at = ? AND expires_at = ?", row.RowId, row.ConsumedAt, row.ExpiresAt)
+		if flagOn {
+			replaceQuery = replaceQuery.Where("organization_id = ?", orgID)
+		}
+		res := replaceQuery.Updates(map[string]any{
+			"uuid_hex":    uuidHex,
+			"pk_hex":      pkHex,
+			"token_id":    tokenId,
+			"expires_at":  expiresAt,
+			"consumed_at": 0,
+		})
 		if res.Error != nil {
 			return DeviceDeployResultServerError, res.Error
 		}
 		if res.RowsAffected == 1 {
 			return DeviceDeployResultOK, nil
 		}
-		next, err := loadDeviceDeployment(tx, id)
+		next, err := loadDeviceDeployment(tx, id, flagOn)
 		if err != nil {
 			return DeviceDeployResultServerError, err
 		}
@@ -239,15 +294,21 @@ var errDeviceDeployRace = errors.New("device deployment: concurrent update")
 // answer OK for a revoked token. The check is repeated by every attempt
 // because each attempt is a new transaction. tokenId 0 means no token row was
 // presented (internal callers), so there is no credential to check.
-func requireDeployTokenActive(tx *gorm.DB, tokenId uint, now int64) error {
+func requireDeployTokenActive(tx *gorm.DB, tokenId uint, now int64, flagOn bool, orgID uint) error {
 	if tokenId == 0 {
+		if flagOn {
+			return ErrDeviceTokenInvalid
+		}
 		return nil
 	}
 	var token model.DeviceApiToken
 	// Find, not First: a token revoked and removed before this attempt is an
 	// expected answer, not a query error to log.
-	if err := tx.Select("id", "revoked_at", "expires_at").
-		Where("id = ?", tokenId).Limit(1).Find(&token).Error; err != nil {
+	query := tx.Select("id", "organization_id", "revoked_at", "expires_at")
+	if flagOn {
+		query = query.Clauses(clause.Locking{Strength: clause.LockingStrengthShare})
+	}
+	if err := query.Where("id = ?", tokenId).Limit(1).Find(&token).Error; err != nil {
 		return err
 	}
 	switch {
@@ -257,6 +318,18 @@ func requireDeployTokenActive(tx *gorm.DB, tokenId uint, now int64) error {
 		return ErrDeviceTokenRevoked
 	case token.ExpiresAt > 0 && token.ExpiresAt <= now:
 		return ErrDeviceTokenExpired
+	}
+	if flagOn {
+		if orgID == 0 || token.OrganizationId != orgID {
+			return ErrDeviceTokenInvalid
+		}
+		enabled, err := deviceTokenOrganizationEnabled(tx, orgID)
+		if err != nil {
+			return err
+		}
+		if !enabled {
+			return ErrOrganizationDisabled
+		}
 	}
 	return nil
 }
@@ -279,8 +352,12 @@ func requireDeployTokenActive(tx *gorm.DB, tokenId uint, now int64) error {
 // meant to absorb). When the winner is still invisible to the snapshot, the
 // whole transaction is retried once.
 func upsertDeviceDeployment(id, uuidHex, pkHex string, tokenId uint) DeviceDeployResult {
+	return upsertDeviceDeploymentForOrg(id, uuidHex, pkHex, tokenId, 0, organizationsFeatureEnabled())
+}
+
+func upsertDeviceDeploymentForOrg(id, uuidHex, pkHex string, tokenId, orgID uint, flagOn bool) DeviceDeployResult {
 	for attempt := 0; ; attempt++ {
-		result, outcome := auditedDeviceDeploymentUpsert(id, uuidHex, pkHex, tokenId)
+		result, outcome := auditedDeviceDeploymentUpsert(id, uuidHex, pkHex, tokenId, orgID, flagOn)
 		switch {
 		case errors.Is(outcome.closureErr, errDeviceDeployRace) && attempt == 0:
 			continue
@@ -288,7 +365,7 @@ func upsertDeviceDeployment(id, uuidHex, pkHex string, tokenId uint) DeviceDeplo
 			return result
 		}
 		recordServerAuditBestEffort(serverAuditFailedEntry(
-			deviceDeployAuditEntry(tokenId, id, DeviceDeployResultServerError),
+			deviceDeployAuditEntry(orgID, tokenId, id, DeviceDeployResultServerError),
 			outcome, serverAuditFailureReason(outcome.closureErr), false,
 		))
 		return DeviceDeployResultServerError
@@ -297,25 +374,34 @@ func upsertDeviceDeployment(id, uuidHex, pkHex string, tokenId uint) DeviceDeplo
 
 // auditedDeviceDeploymentUpsert is one attempt of upsertDeviceDeployment; the
 // returned answer is meaningful only when the outcome carries no error.
-func auditedDeviceDeploymentUpsert(id, uuidHex, pkHex string, tokenId uint) (DeviceDeployResult, serverAuditTxResult) {
+func auditedDeviceDeploymentUpsert(id, uuidHex, pkHex string, tokenId, orgID uint, flagOn bool) (DeviceDeployResult, serverAuditTxResult) {
 	result := DeviceDeployResultServerError
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		now := deviceDeployNow().Unix()
-		if err := requireDeployTokenActive(tx, tokenId, now); err != nil {
+		if flagOn {
+			if _, err := LockOrganizationForShare(tx, orgID); err != nil {
+				return err
+			}
+		}
+		if err := requireDeployTokenActive(tx, tokenId, now, flagOn, orgID); err != nil {
 			return err
 		}
 		expiresAt := now + int64(DeviceDeployTTL/time.Second)
-		row, err := loadDeviceDeployment(tx, id)
+		row, err := loadDeviceDeployment(tx, id, flagOn)
 		if err != nil {
 			return err
 		}
 		if row == nil {
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.DeviceDeployment{
+			deployment := &model.DeviceDeployment{
 				Id: id, UuidHex: uuidHex, PkHex: pkHex, TokenId: tokenId, ExpiresAt: expiresAt,
-			}).Error; err != nil {
+			}
+			if flagOn {
+				deployment.OrganizationId = orgID
+			}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(deployment).Error; err != nil {
 				return err
 			}
-			row, err = loadDeviceDeployment(tx, id)
+			row, err = loadDeviceDeployment(tx, id, flagOn)
 			if err != nil {
 				return err
 			}
@@ -323,22 +409,24 @@ func auditedDeviceDeploymentUpsert(id, uuidHex, pkHex string, tokenId uint) (Dev
 				return errDeviceDeployRace
 			}
 		}
-		result, err = decideDeviceDeployment(tx, row, id, uuidHex, pkHex, tokenId, now, expiresAt)
+		result, err = decideDeviceDeployment(tx, row, id, uuidHex, pkHex, tokenId, now, expiresAt, orgID, flagOn)
 		if err != nil {
 			return err
 		}
-		return recordServerAudit(tx, deviceDeployAuditEntry(tokenId, id, result))
+		return recordServerAudit(tx, deviceDeployAuditEntry(orgID, tokenId, id, result))
 	})
 	return result, outcome
 }
 
 // deviceDeployAuditEntry builds the bounded audit entry of one deploy answer:
-// the token id and the result code, never the UUID, public key or secret.
-func deviceDeployAuditEntry(tokenId uint, id string, result DeviceDeployResult) ServerAuditEntry {
+// the organization of the deploying token, the token id and the result code,
+// never the UUID, public key or secret.
+func deviceDeployAuditEntry(orgID, tokenId uint, id string, result DeviceDeployResult) ServerAuditEntry {
 	entry := ServerAuditEntry{
-		Action:   model.ServerAuditActionDeviceDeploy,
-		ObjectId: id,
-		Result:   model.ServerAuditResultFailure,
+		OrganizationId: orgID,
+		Action:         model.ServerAuditActionDeviceDeploy,
+		ObjectId:       id,
+		Result:         model.ServerAuditResultFailure,
 	}
 	if result == DeviceDeployResultOK {
 		entry.Result = model.ServerAuditResultSuccess
@@ -389,6 +477,9 @@ func DeployPolicyDecision(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex s
 	if !require {
 		return true, nil
 	}
+	if organizationsFeatureEnabled() {
+		return deployPolicyDecisionWithOrganizations(ctx, db, id, uuidHex, pkHex)
+	}
 	allow := false
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := deviceDeployNow().Unix()
@@ -412,6 +503,82 @@ func DeployPolicyDecision(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex s
 			Action:   model.ServerAuditActionDeviceDeployConsume,
 			ObjectId: id,
 			Result:   model.ServerAuditResultSuccess,
+		}
+		entry.Context.Count("token_id", int64(row.TokenId))
+		if err := recordServerAudit(tx, entry); err != nil {
+			return err
+		}
+		allow = true
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("deploy policy: consume deployment: %w", err)
+	}
+	return allow, nil
+}
+
+// deployPolicyDecisionWithOrganizations is the flag-on required-deployment
+// decision. The deployment row's organization and token are determined first,
+// then the short transaction acquires org SHARE -> token SHARE -> deployment
+// guarded UPDATE. The organization must be enabled and the announcing token
+// must be active and belong to the same organization; only one guarded update
+// that changed exactly one row allows and writes the consume audit in the same
+// transaction. Invalid, revoked, expired, organization-0 or mismatching states
+// deny without a write; database failures are errors so HBBS fails closed.
+func deployPolicyDecisionWithOrganizations(ctx context.Context, db *gorm.DB, id, uuidHex, pkHex string) (bool, error) {
+	var probe model.DeviceDeployment
+	if err := db.WithContext(ctx).Select("row_id", "id", "organization_id", "token_id").
+		Where("id = ?", id).Limit(1).Find(&probe).Error; err != nil {
+		return false, fmt.Errorf("deploy policy: load deployment: %w", err)
+	}
+	if probe.RowId == 0 || probe.OrganizationId == 0 {
+		return false, nil
+	}
+	orgID := probe.OrganizationId
+	allow := false
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := LockOrganizationForShare(tx, orgID); err != nil {
+			if errors.Is(err, ErrOrganizationDisabled) || errors.Is(err, ErrOrgContextDenied) || errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		var token model.DeviceApiToken
+		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).
+			Select("id", "organization_id", "revoked_at", "expires_at").
+			Where("id = ?", probe.TokenId).Limit(1).Find(&token).Error; err != nil {
+			return err
+		}
+		now := deviceDeployNow().Unix()
+		switch {
+		case token.Id == 0,
+			token.RevokedAt != 0,
+			token.ExpiresAt > 0 && token.ExpiresAt <= now,
+			token.OrganizationId == 0 || token.OrganizationId != orgID:
+			return nil
+		}
+		res := tx.Model(&model.DeviceDeployment{}).
+			Where(
+				"id = ? AND consumed_at = 0 AND expires_at > ? AND uuid_hex = ? AND pk_hex = ? "+
+					"AND organization_id > 0 AND organization_id = ? AND token_id = ?",
+				id, now, uuidHex, pkHex, orgID, probe.TokenId,
+			).
+			Updates(map[string]any{"consumed_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return nil
+		}
+		var row model.DeviceDeployment
+		if err := tx.Where("id = ?", id).First(&row).Error; err != nil {
+			return err
+		}
+		entry := ServerAuditEntry{
+			OrganizationId: orgID,
+			Action:         model.ServerAuditActionDeviceDeployConsume,
+			ObjectId:       id,
+			Result:         model.ServerAuditResultSuccess,
 		}
 		entry.Context.Count("token_id", int64(row.TokenId))
 		if err := recordServerAudit(tx, entry); err != nil {

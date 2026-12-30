@@ -169,53 +169,7 @@ func (us *GroupService) DeviceGroupDelete(u *model.DeviceGroup, operator *model.
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid device group")
 	}
-	orgID := u.OrganizationId
-	var clearedPeers, removedGrants int64
-	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		var target model.DeviceGroup
-		if err := tx.Select("id", "organization_id").Where("id = ?", u.Id).First(&target).Error; err == nil {
-			orgID = target.OrganizationId
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		res := tx.Model(&model.Peer{}).Where("group_id = ?", u.Id).Update("group_id", 0)
-		if res.Error != nil {
-			return res.Error
-		}
-		clearedPeers = res.RowsAffected
-		res = tx.Where("device_group_id = ?", u.Id).Delete(&model.DeviceGroupGrant{})
-		if res.Error != nil {
-			return res.Error
-		}
-		removedGrants = res.RowsAffected
-		if err := tx.Delete(u).Error; err != nil {
-			return err
-		}
-		var context ServerAuditContext
-		context.Count("cleared_peers", clearedPeers)
-		context.Count("removed_grants", removedGrants)
-		return recordServerAudit(tx, ServerAuditEntry{
-			OrganizationId: orgID,
-			Operator:       operator,
-			Action:         model.ServerAuditActionDeviceGroupDelete,
-			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
-			Result:         model.ServerAuditResultSuccess,
-			Context:        context,
-		})
-	})
-	if outcome.txErr == nil {
-		return nil
-	}
-	recordServerAuditBestEffort(serverAuditFailedEntry(
-		ServerAuditEntry{
-			OrganizationId: orgID,
-			Operator:       operator,
-			Action:         model.ServerAuditActionDeviceGroupDelete,
-			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
-		},
-		outcome, serverAuditFailureReason(outcome.closureErr), rowRollbackVerified(&model.DeviceGroup{}, u.Id),
-	))
-	return outcome.txErr
+	return us.deviceGroupDelete(GlobalScope(), u.Id, u.OrganizationId, operator, organizationsFeatureEnabled())
 }
 
 // rowRollbackVerified reports whether the deleted row is still present after a

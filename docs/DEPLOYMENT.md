@@ -283,7 +283,13 @@ writes NULL identity keys, `email_link_eligible = false` and peer
 `organization_id = 0`; after re-upgrade `EnsureIdentityKeys` repairs username
 keys, historical eligibility is unchanged and old-binary rows remain
 ineligible, and a peer left at `organization_id = 0` is **not** re-derived
-from its owner or device group (it stays 0 until claimed or assigned).
+from its owner or device group (it stays 0 until claimed or assigned). Device
+API tokens and deployments require a positive enabled organization while the
+flag is on: organization-0 tokens are rejected at authentication and any
+residual organization-0 deployment is denied fail-closed. Legacy
+organization-0 device tokens and deployments are attributed to the default
+organization on migration/startup (with the conflicting-deployment exception
+above).
 
 When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
 
@@ -383,8 +389,25 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   while preserving its stored role, status and organization membership, so it
   cannot lift a local block or bypass organization seat limits. Flag-off
   registration, LDAP and OAuth keep legacy single-tenant behavior.
-- **Residual stage 4 scope:** data-plane isolation for the remaining
-  device-token/deployment surfaces and default-group assignment paths, OAuth
+- **Device API and device administration:** device groups
+  (`/api/admin/device_group/*`) and device tokens (`/api/admin/device_token/*`)
+  admit an `org_admin` for its own enabled organization (injected `org_id`
+  values are ignored) or global staff with the legacy global scope; global
+  staff creation requires a validated enabled `org_id` query and the JSON
+  responses are unchanged. Flag-on creation rejects an enforced expired license
+  with bounded `402 license_expired` and writes nothing; device groups created
+  by flag-on always carry organization > 0, and deleting a device group clears
+  matching peers of the scoped organization (all matching peers for global
+  staff, preserving peer organization), removes its grants and audits
+  `device_group_delete` to the group's organization. Device deploy, loopback
+  deploy-policy and CLI require a positive enabled organization and the active
+  token of the same organization; they serialize with organization disable and
+  token revocation through organization SHARE / token locks, reject foreign or
+  organization-0 state fail-closed, claim an organization-0 peer into the token
+  organization only when its existing owner/group are absent or belong to that
+  organization, and attribute their server audits to the token/deployment
+  organization.
+- **Residual stage 4 scope:** default-group assignment paths, OAuth
   existing-account/email matching across organizations (intentionally unchanged
   in stage 3), the multi-organization public-registration policy boundary, and
   stage 5 organization UI remain separate. No batch user mutation or user detail endpoint is added in stage 3;

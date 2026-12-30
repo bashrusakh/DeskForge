@@ -240,6 +240,19 @@ func TestP2ExpiredLicenseMutationGateAcrossEngines(t *testing.T) {
 			lookup := &fakePeerClaimLookup{registrations: map[string]PeerRegistration{}}
 			AllService.PeerService.ClaimLookup = lookup
 			cliPeer := seedDeviceCliPeer(t, db, lookup, 0xE1)
+			cliUsernameKey := CanonicalIdentityKey(target.Username)
+			if err := db.Model(&model.User{}).Where("id = ?", target.Id).
+				Update("username_key", *cliUsernameKey).Error; err != nil {
+				t.Fatal(err)
+			}
+			cliToken := &model.DeviceApiToken{
+				OrganizationId: org.Id, Name: "p2-exp-cli-token",
+				TokenHash: mfaDigest("p2-exp-cli-token"), Scopes: model.DeviceTokenScopeDevicesWrite,
+				ExpiresAt: 4102444800,
+			}
+			if err := db.Create(cliToken).Error; err != nil {
+				t.Fatal(err)
+			}
 
 			usersBefore := p2CountUsers(t, db)
 			tokensBefore := orgUsersCountRows(t, db, &model.UserToken{}, "")
@@ -320,14 +333,15 @@ func TestP2ExpiredLicenseMutationGateAcrossEngines(t *testing.T) {
 			beforeCLI := loadPeer(t, db, cliPeer.RowId)
 			result := AllService.PeerService.AssignDeviceCli(DeviceCliAssignment{
 				Id: cliPeer.Id, Uuid: cliPeer.Uuid, UserName: cliString(target.Username),
-			}, 42)
+			}, cliToken.Id)
 			assertDeviceCliLines(t, result, []string{"device: license expired", "user_name: aborted"})
 			afterCLI := loadPeer(t, db, cliPeer.RowId)
 			if afterCLI.UserId != beforeCLI.UserId || afterCLI.AssignmentState != beforeCLI.AssignmentState ||
+				afterCLI.OrganizationId != beforeCLI.OrganizationId ||
 				afterCLI.Alias != beforeCLI.Alias || afterCLI.Note != beforeCLI.Note || afterCLI.Username != beforeCLI.Username {
 				t.Fatalf("expired-license CLI changed peer: %+v", afterCLI)
 			}
-			cliAudits := env.auditRows(0, model.ServerAuditActionDeviceCli)
+			cliAudits := env.auditRows(org.Id, model.ServerAuditActionDeviceCli)
 			if len(cliAudits) != 1 || cliAudits[0].Result != model.ServerAuditResultFailure ||
 				!strings.Contains(cliAudits[0].Context, "cause=license_expired") {
 				t.Fatalf("CLI expired audit = %+v", cliAudits)

@@ -66,8 +66,14 @@ func RequestPrincipal(c *gin.Context) (*service.Principal, error) {
 }
 
 // RequestScope returns the persisted principal's service scope for the current
-// request.
+// request. While organizations are enabled an authenticated device API token
+// is a separate principal whose scope is its own organization.
 func RequestScope(c *gin.Context) (service.Scope, error) {
+	if service.OrganizationsFeatureEnabled() && service.AllService != nil {
+		if token := service.AllService.DeviceTokenService.CurDeviceToken(c); token != nil {
+			return service.DeviceTokenScope(token)
+		}
+	}
 	principal, err := RequestPrincipal(c)
 	if err != nil {
 		return service.Scope{}, err

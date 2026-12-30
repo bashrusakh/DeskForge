@@ -7,6 +7,7 @@ import (
 	"rustdesk-server/api/http/controller/admin/my"
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/model"
+	"rustdesk-server/api/service"
 	"rustdesk-server/api/utils"
 )
 
@@ -174,14 +175,34 @@ func GroupBind(rg *gin.RouterGroup) {
 }
 
 func DeviceGroupBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/device_group").Use(operatorGuard()...).Use(featureGuard(model.LicenseFeatureDeviceGroups))
+	cont := &admin.DeviceGroup{}
+	guards := dualRoleGuard(model.RoleAdmin, model.RoleOperator)
+	aR := rg.Group("/device_group").Use(guards...).Use(featureGuard(model.LicenseFeatureDeviceGroups))
 	{
-		cont := &admin.DeviceGroup{}
 		aR.GET("/list", cont.List)
 		aR.GET("/detail/:id", cont.Detail)
-		aR.POST("/create", cont.Create)
 		aR.POST("/update", cont.Update)
 		aR.POST("/delete", cont.Delete)
+	}
+	// Flag-on creation checks the expired-license gate before the commercial
+	// feature guard so an enforced expired license is reported as
+	// license_expired; flag-off keeps the exact original middleware chain.
+	create := rg.Group("/device_group").Use(guards...)
+	create.Use(orgExpiredLicenseGate())
+	create.Use(featureGuard(model.LicenseFeatureDeviceGroups))
+	create.POST("/create", cont.Create)
+}
+
+// orgExpiredLicenseGate applies the organization mutation expired-license gate
+// only while organizations are enabled.
+func orgExpiredLicenseGate() gin.HandlerFunc {
+	gate := middleware.RequireOrgMutationEntitlement()
+	return func(c *gin.Context) {
+		if !service.OrganizationsFeatureEnabled() {
+			c.Next()
+			return
+		}
+		gate(c)
 	}
 }
 
@@ -349,7 +370,7 @@ func UserTokenBind(rg *gin.RouterGroup) {
 // separate credential of the device management endpoints, so managing them is
 // available to administrators and operators, separately from user sessions.
 func DeviceTokenBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/device_token").Use(operatorGuard()...)
+	aR := rg.Group("/device_token").Use(dualRoleGuard(model.RoleAdmin, model.RoleOperator)...)
 	cont := &admin.DeviceToken{}
 	aR.GET("/list", cont.List)
 	aR.POST("/create", cont.Create)

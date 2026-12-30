@@ -23,9 +23,17 @@ var (
 	// ErrDeviceCliGroupAmbiguous rejects a device_group_name carried by more
 	// than one group: assigning either would be a silent guess.
 	ErrDeviceCliGroupAmbiguous = errors.New("device cli: device group name is ambiguous")
+	// ErrDeviceCliUserAmbiguous rejects a user_name carried by more than one
+	// scoped account.
+	ErrDeviceCliUserAmbiguous = errors.New("device cli: user name is ambiguous")
 	// ErrDeviceCliNotMatched rejects a claim whose projection row is no
 	// longer a matched HBBS registration.
 	ErrDeviceCliNotMatched = errors.New("device cli: device registration is not matched")
+)
+
+var (
+	errDeviceCliTokenInactive    = errors.New("device cli: device token is inactive")
+	errDeviceCliPeerOrganization = errors.New("device cli: peer organization mismatch")
 )
 
 // Device CLI field bounds, in bytes. Name fields match the conventional
@@ -71,6 +79,8 @@ const (
 	deviceCliCauseRowMissing           = "row_missing"
 	deviceCliCauseQuota                = "quota"
 	deviceCliCauseLicenseExpired       = "license_expired"
+	deviceCliCauseTokenInactive        = "token_inactive"
+	deviceCliCauseOrganization         = "organization_mismatch"
 	deviceCliCauseUnknown              = "unknown"
 )
 
@@ -307,13 +317,58 @@ func (a DeviceCliAssignment) responseLines(errorLines []string, fieldLines map[s
 //     nothing; a rolled-back request is recorded by a post-rollback best-effort
 //     entry.
 func (ps *PeerService) AssignDeviceCli(a DeviceCliAssignment, tokenId uint) DeviceCliResult {
+	flagOn := organizationsFeatureEnabled()
+	orgID := uint(0)
+	if flagOn {
+		orgID = deviceCliTokenOrganization(DB, tokenId)
+	}
+	return ps.assignDeviceCli(a, tokenId, orgID, flagOn)
+}
+
+// AssignDeviceCliForToken applies one stock-client CLI assignment for the
+// authenticated device token principal. While organizations are enabled the
+// token's organization scopes the lookup and the peer claim; the persisted
+// token row is re-checked under lock inside the assignment transaction.
+func (ps *PeerService) AssignDeviceCliForToken(a DeviceCliAssignment, token *model.DeviceApiToken) DeviceCliResult {
+	flagOn := organizationsFeatureEnabled()
+	tokenId := uint(0)
+	orgID := uint(0)
+	if token != nil {
+		tokenId = token.Id
+		if flagOn {
+			orgID = token.OrganizationId
+		}
+	}
+	return ps.assignDeviceCli(a, tokenId, orgID, flagOn)
+}
+
+func deviceCliTokenOrganization(db *gorm.DB, tokenId uint) uint {
+	if db == nil || tokenId == 0 {
+		return 0
+	}
+	var token model.DeviceApiToken
+	if err := db.Select("id", "organization_id").Where("id = ?", tokenId).
+		Limit(1).Find(&token).Error; err != nil {
+		return 0
+	}
+	if token.Id == 0 {
+		return 0
+	}
+	return token.OrganizationId
+}
+
+func (ps *PeerService) assignDeviceCli(a DeviceCliAssignment, tokenId, orgID uint, flagOn bool) DeviceCliResult {
+	if flagOn && orgID == 0 {
+		recordDeviceCliRejectedAudit(tokenId, a, deviceCliCauseTokenInactive, 0)
+		return DeviceCliResult{Lines: a.responseLines([]string{"device: assignment failed"}, nil, true)}
+	}
 	if errorLines, fieldLines := a.validationLines(); len(errorLines) > 0 || len(fieldLines) > 0 {
-		recordDeviceCliRejectedAudit(tokenId, a, deviceCliCauseInvalid)
+		recordDeviceCliRejectedAudit(tokenId, a, deviceCliCauseInvalid, orgID)
 		return DeviceCliResult{Lines: a.responseLines(errorLines, fieldLines, true)}
 	}
 	claim, err := ps.FindClaim(a.Id, a.Uuid)
 	if err != nil {
-		recordDeviceCliRejectedAudit(tokenId, a, deviceCliRejectionCause(err))
+		recordDeviceCliRejectedAudit(tokenId, a, deviceCliRejectionCause(err), orgID)
 		errorLine := "device: assignment failed"
 		switch {
 		case errors.Is(err, ErrPeerClaimRegistrationNotFound):
@@ -331,7 +386,7 @@ func (ps *PeerService) AssignDeviceCli(a DeviceCliAssignment, tokenId uint) Devi
 		}
 		return DeviceCliResult{Lines: a.responseLines([]string{errorLine}, nil, true)}
 	}
-	return assignResolvedDeviceCli(a, tokenId, claim)
+	return assignResolvedDeviceCli(a, tokenId, orgID, flagOn, claim)
 }
 
 // deviceCliRejectionCause classifies a request rejected before any write for
@@ -373,13 +428,15 @@ func appendDeviceCliUnsupportedAudit(ctx *ServerAuditContext, a DeviceCliAssignm
 }
 
 // recordDeviceCliRejectedAudit records a request rejected before any peer write
-// (invalid body, failed claim) with the requested id, a bounded cause class and
-// no peer GUID.
-func recordDeviceCliRejectedAudit(tokenId uint, a DeviceCliAssignment, cause string) {
+// (invalid body, failed claim, inactive token or organization rejection) with
+// the known organization (0 when unknown), the requested id, a bounded cause
+// class and no peer GUID.
+func recordDeviceCliRejectedAudit(tokenId uint, a DeviceCliAssignment, cause string, orgID uint) {
 	entry := ServerAuditEntry{
-		Action:   model.ServerAuditActionDeviceCli,
-		ObjectId: a.Id,
-		Result:   model.ServerAuditResultFailure,
+		OrganizationId: orgID,
+		Action:         model.ServerAuditActionDeviceCli,
+		ObjectId:       a.Id,
+		Result:         model.ServerAuditResultFailure,
 	}
 	entry.Context.Count("token_id", int64(tokenId))
 	entry.Context.State("cli_result", deviceCliResultRejected)
@@ -389,12 +446,13 @@ func recordDeviceCliRejectedAudit(tokenId uint, a DeviceCliAssignment, cause str
 }
 
 // deviceCliAuditEntry builds the bounded audit entry of one CLI assignment: the
-// token id, the result class, applied field names and unsupported parameter
-// names only, never a value.
-func deviceCliAuditEntry(a DeviceCliAssignment, tokenId uint, peer *model.Peer, result string, applied []string) ServerAuditEntry {
+// organization of the token, the token id, the result class, applied field
+// names and unsupported parameter names only, never a value.
+func deviceCliAuditEntry(orgID uint, a DeviceCliAssignment, tokenId uint, peer *model.Peer, result string, applied []string) ServerAuditEntry {
 	entry := ServerAuditEntry{
-		Action: model.ServerAuditActionDeviceCli,
-		Result: model.ServerAuditResultSuccess,
+		OrganizationId: orgID,
+		Action:         model.ServerAuditActionDeviceCli,
+		Result:         model.ServerAuditResultSuccess,
 	}
 	if peer != nil {
 		entry.ObjectGuid = peer.Guid
@@ -409,20 +467,46 @@ func deviceCliAuditEntry(a DeviceCliAssignment, tokenId uint, peer *model.Peer, 
 	return entry
 }
 
+// deviceGroupForCLI resolves the exact device group name inside orgID. The
+// query uses the (organization_id, name) index; byte-exact comparison keeps
+// cross-engine results independent of database collation.
+func deviceGroupForCLI(tx *gorm.DB, orgID uint, name string) (*model.DeviceGroup, error) {
+	var groups []model.DeviceGroup
+	if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).
+		Where("organization_id = ? AND name = ?", orgID, name).
+		Order("id asc").Find(&groups).Error; err != nil {
+		return nil, err
+	}
+	matches := make([]model.DeviceGroup, 0, 1)
+	for i := range groups {
+		if groups[i].Name == name {
+			matches = append(matches, groups[i])
+		}
+	}
+	if len(matches) == 0 {
+		return nil, ErrDeviceCliGroupNotFound
+	}
+	if len(matches) > 1 {
+		return nil, ErrDeviceCliGroupAmbiguous
+	}
+	return &matches[0], nil
+}
+
 // assignResolvedDeviceCli applies one resolved claim in a single audited
 // transaction and renders the answer.
-func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerClaim) DeviceCliResult {
+func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId, orgID uint, flagOn bool, claim *PeerClaim) DeviceCliResult {
 	entPre, entErr := effectiveEntitlementsForTx(DB)
 	if entErr != nil {
-		recordDeviceCliRejectedAudit(tokenId, a, deviceCliCauseStore)
+		recordDeviceCliRejectedAudit(tokenId, a, deviceCliCauseStore, orgID)
 		return DeviceCliResult{Lines: a.responseLines([]string{"device: assignment failed"}, nil, true)}
 	}
 	needsGlobalGuard := entPre.Enforced
 	var before model.Peer
+	var beforeOrg uint
 	fieldLines := make(map[string]string, len(a.supportedFields()))
 	var applied []string
 	resultClass := deviceCliResultNoop
-	// writeAttempted separates a transaction that failed before the update
+	// writeAttempted separates a transaction that failed before any write
 	// (nothing to roll back) from one that may have written the row.
 	writeAttempted := false
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
@@ -433,6 +517,61 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 			}
 			globalGuardHeld = true
 		}
+		if flagOn {
+			if _, err := LockOrganizationForShare(tx, orgID); err != nil {
+				if errors.Is(err, ErrOrganizationDisabled) || errors.Is(err, ErrOrgContextDenied) || errors.Is(err, gorm.ErrRecordNotFound) {
+					return errDeviceCliTokenInactive
+				}
+				return err
+			}
+			var token model.DeviceApiToken
+			if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).
+				Select("id", "organization_id", "revoked_at", "expires_at").
+				Where("id = ?", tokenId).Limit(1).Find(&token).Error; err != nil {
+				return err
+			}
+			now := deviceTokenNow().Unix()
+			switch {
+			case token.Id == 0,
+				token.RevokedAt != 0,
+				token.ExpiresAt > 0 && token.ExpiresAt <= now,
+				token.OrganizationId == 0 || token.OrganizationId != orgID:
+				return errDeviceCliTokenInactive
+			}
+		}
+		var scopedUserID, scopedGroupID uint
+		if flagOn {
+			if a.UserName != nil && *a.UserName != "" {
+				key := CanonicalIdentityKey(*a.UserName)
+				if key == nil {
+					return ErrDeviceCliUserNotFound
+				}
+				var users []model.User
+				if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).
+					Select("id", "role", "org_role", "organization_id").
+					Where("username_key = ? AND organization_id = ? AND role = ? AND org_role IN ?",
+						*key, orgID, model.RoleSelfService,
+						[]string{model.OrgRoleAdmin, model.OrgRoleMember}).
+					Order("id asc").Limit(2).Find(&users).Error; err != nil {
+					return err
+				}
+				switch len(users) {
+				case 0:
+					return ErrDeviceCliUserNotFound
+				case 1:
+					scopedUserID = users[0].Id
+				default:
+					return ErrDeviceCliUserAmbiguous
+				}
+			}
+			if a.DeviceGroupName != nil && *a.DeviceGroupName != "" {
+				group, err := deviceGroupForCLI(tx, orgID, *a.DeviceGroupName)
+				if err != nil {
+					return err
+				}
+				scopedGroupID = group.Id
+			}
+		}
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("row_id = ?", claim.Peer.RowId).First(&before).Error; err != nil {
 			return err
@@ -441,40 +580,63 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 			before.MatchState != model.PeerMatchStateMatched {
 			return ErrDeviceCliNotMatched
 		}
-		target := before
-		if a.UserName != nil {
-			if *a.UserName == "" {
-				target.UserId = 0
-				target.AssignmentState = model.PeerAssignmentStateNone
-			} else {
-				var user model.User
-				err := tx.Where("username = ?", *a.UserName).First(&user).Error
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return ErrDeviceCliUserNotFound
-				}
-				if err != nil {
-					return err
-				}
-				target.UserId = user.Id
-				target.AssignmentState = model.PeerAssignmentStateVerified
-			}
+		beforeOrg = before.OrganizationId
+		if flagOn && before.OrganizationId != 0 && before.OrganizationId != orgID {
+			return errDeviceCliPeerOrganization
 		}
-		if a.DeviceGroupName != nil {
-			if *a.DeviceGroupName == "" {
-				target.GroupId = 0
-			} else {
-				var groups []model.DeviceGroup
-				if err := tx.Where("name = ?", *a.DeviceGroupName).
-					Order("id asc").Limit(2).Find(&groups).Error; err != nil {
-					return err
+		target := before
+		if flagOn {
+			if a.UserName != nil {
+				if *a.UserName == "" {
+					target.UserId = 0
+					target.AssignmentState = model.PeerAssignmentStateNone
+				} else {
+					target.UserId = scopedUserID
+					target.AssignmentState = model.PeerAssignmentStateVerified
 				}
-				if len(groups) == 0 {
-					return ErrDeviceCliGroupNotFound
+			}
+			if a.DeviceGroupName != nil {
+				if *a.DeviceGroupName == "" {
+					target.GroupId = 0
+				} else {
+					target.GroupId = scopedGroupID
 				}
-				if len(groups) > 1 {
-					return ErrDeviceCliGroupAmbiguous
+			}
+		} else {
+			if a.UserName != nil {
+				if *a.UserName == "" {
+					target.UserId = 0
+					target.AssignmentState = model.PeerAssignmentStateNone
+				} else {
+					var user model.User
+					err := tx.Where("username = ?", *a.UserName).First(&user).Error
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrDeviceCliUserNotFound
+					}
+					if err != nil {
+						return err
+					}
+					target.UserId = user.Id
+					target.AssignmentState = model.PeerAssignmentStateVerified
 				}
-				target.GroupId = groups[0].Id
+			}
+			if a.DeviceGroupName != nil {
+				if *a.DeviceGroupName == "" {
+					target.GroupId = 0
+				} else {
+					var groups []model.DeviceGroup
+					if err := tx.Where("name = ?", *a.DeviceGroupName).
+						Order("id asc").Limit(2).Find(&groups).Error; err != nil {
+						return err
+					}
+					if len(groups) == 0 {
+						return ErrDeviceCliGroupNotFound
+					}
+					if len(groups) > 1 {
+						return ErrDeviceCliGroupAmbiguous
+					}
+					target.GroupId = groups[0].Id
+				}
 			}
 		}
 		ent, err := evaluateMutationEntitlementsTx(tx, true, globalGuardHeld)
@@ -541,21 +703,33 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 		changed := target.UserId != before.UserId || target.GroupId != before.GroupId ||
 			target.AssignmentState != before.AssignmentState || target.Alias != before.Alias ||
 			target.Note != before.Note || target.Username != before.Username
+		if flagOn && before.OrganizationId == 0 && changed {
+			writeAttempted = true
+			if err := applyPeerOrganizationClaimTx(tx, &before, orgID); err != nil {
+				if errors.Is(err, ErrPeerOrganizationMismatch) {
+					return errDeviceCliPeerOrganization
+				}
+				return err
+			}
+		}
 		switch {
 		case changed:
 			resultClass = deviceCliResultApplied
 			writeAttempted = true
-			res := tx.Model(&model.Peer{}).
+			updateQuery := tx.Model(&model.Peer{}).
 				Where("row_id = ? AND guid = ? AND match_state = ?",
-					before.RowId, claim.Registration.Guid, model.PeerMatchStateMatched).
-				UpdateColumns(map[string]any{
-					"user_id":          target.UserId,
-					"group_id":         target.GroupId,
-					"assignment_state": target.AssignmentState,
-					"alias":            target.Alias,
-					"note":             target.Note,
-					"username":         target.Username,
-				})
+					before.RowId, claim.Registration.Guid, model.PeerMatchStateMatched)
+			if flagOn {
+				updateQuery = updateQuery.Where("organization_id = ?", orgID)
+			}
+			res := updateQuery.UpdateColumns(map[string]any{
+				"user_id":          target.UserId,
+				"group_id":         target.GroupId,
+				"assignment_state": target.AssignmentState,
+				"alias":            target.Alias,
+				"note":             target.Note,
+				"username":         target.Username,
+			})
 			if res.Error != nil {
 				return res.Error
 			}
@@ -565,23 +739,33 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 		case len(a.unsupportedNames()) > 0:
 			resultClass = deviceCliResultNotSupported
 		}
-		entry := deviceCliAuditEntry(a, tokenId, &before, resultClass, applied)
+		entry := deviceCliAuditEntry(orgID, a, tokenId, &before, resultClass, applied)
 		if resultClass == deviceCliResultNotSupported {
 			entry.Result = model.ServerAuditResultFailure
 		}
 		return recordServerAudit(tx, entry)
 	})
-	if outcome.txErr != nil && outcome.closureErr != nil && IsEntitlementError(outcome.closureErr) {
-		// Quota/expiry rejection before any write: nothing to roll back, and no
-		// field status may be reported as applied.
-		cause := deviceCliCauseQuota
-		line := "device: quota exceeded"
-		if isLicenseExpiredEntitlement(outcome.closureErr) {
-			cause = deviceCliCauseLicenseExpired
-			line = "device: license expired"
+	if outcome.txErr != nil && outcome.closureErr != nil {
+		if errors.Is(outcome.closureErr, errDeviceCliTokenInactive) || errors.Is(outcome.closureErr, errDeviceCliPeerOrganization) {
+			cause := deviceCliCauseTokenInactive
+			if errors.Is(outcome.closureErr, errDeviceCliPeerOrganization) {
+				cause = deviceCliCauseOrganization
+			}
+			recordDeviceCliRejectedAudit(tokenId, a, cause, orgID)
+			return DeviceCliResult{Lines: a.responseLines([]string{"device: assignment failed"}, nil, true)}
 		}
-		recordDeviceCliRejectedAudit(tokenId, a, cause)
-		return DeviceCliResult{Lines: a.responseLines([]string{line}, nil, true)}
+		if IsEntitlementError(outcome.closureErr) {
+			// Quota/expiry rejection before any write: nothing to roll back, and no
+			// field status may be reported as applied.
+			cause := deviceCliCauseQuota
+			line := "device: quota exceeded"
+			if isLicenseExpiredEntitlement(outcome.closureErr) {
+				cause = deviceCliCauseLicenseExpired
+				line = "device: license expired"
+			}
+			recordDeviceCliRejectedAudit(tokenId, a, cause, orgID)
+			return DeviceCliResult{Lines: a.responseLines([]string{line}, nil, true)}
+		}
 	}
 	if outcome.txErr == nil {
 		return DeviceCliResult{Lines: a.responseLines(nil, fieldLines, false)}
@@ -595,14 +779,15 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 	if writeAttempted {
 		var after model.Peer
 		readErr := DB.Select(
-			"row_id", "user_id", "group_id", "assignment_state", "alias", "note", "username",
+			"row_id", "organization_id", "user_id", "group_id", "assignment_state", "alias", "note", "username",
 		).Where("row_id = ?", before.RowId).First(&after).Error
 		rollbackVerified = readErr == nil &&
+			after.OrganizationId == beforeOrg &&
 			after.UserId == before.UserId && after.GroupId == before.GroupId &&
 			after.AssignmentState == before.AssignmentState && after.Alias == before.Alias &&
 			after.Note == before.Note && after.Username == before.Username
 	}
-	entry := deviceCliAuditEntry(a, tokenId, &before, deviceCliResultFailed, nil)
+	entry := deviceCliAuditEntry(orgID, a, tokenId, &before, deviceCliResultFailed, nil)
 	if before.RowId == 0 {
 		entry.ObjectId = a.Id
 		entry.ObjectGuid = nil
@@ -627,6 +812,8 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId uint, claim *PeerCla
 		}
 	case errors.Is(outcome.closureErr, ErrDeviceCliUserNotFound):
 		fieldLines["user_name"] = "user_name: user not found"
+	case errors.Is(outcome.closureErr, ErrDeviceCliUserAmbiguous):
+		fieldLines["user_name"] = "user_name: user name is ambiguous"
 	case errors.Is(outcome.closureErr, ErrDeviceCliGroupNotFound):
 		fieldLines["device_group_name"] = "device_group_name: device group not found"
 	case errors.Is(outcome.closureErr, ErrDeviceCliGroupAmbiguous):
