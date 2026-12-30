@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 	"rustdesk-server/api/model"
 )
 
@@ -198,7 +197,29 @@ type OrganizationUpdateInput struct {
 	Status    *int
 }
 
-func organizationAuditContextForUpdate(current *model.Organization, input OrganizationUpdateInput, nextStatus int, revoked int64) ServerAuditContext {
+type organizationRevocationCounts struct {
+	sessions      int64
+	mfaChallenges int64
+	deviceTokens  int64
+	deployments   int64
+}
+
+func appendOrganizationRevocationAudit(ctx *ServerAuditContext, counts organizationRevocationCounts) {
+	if counts.sessions > 0 {
+		ctx.Count("revoked_sessions", counts.sessions)
+	}
+	if counts.mfaChallenges > 0 {
+		ctx.Count("revoked_mfa_challenges", counts.mfaChallenges)
+	}
+	if counts.deviceTokens > 0 {
+		ctx.Count("revoked_device_tokens", counts.deviceTokens)
+	}
+	if counts.deployments > 0 {
+		ctx.Count("deleted_deployments", counts.deployments)
+	}
+}
+
+func organizationAuditContextForUpdate(current *model.Organization, input OrganizationUpdateInput, nextStatus int, revoked organizationRevocationCounts) ServerAuditContext {
 	var ctx ServerAuditContext
 	if input.Name != nil {
 		ctx.Count("name_changed", 1)
@@ -213,23 +234,75 @@ func organizationAuditContextForUpdate(current *model.Organization, input Organi
 	} else {
 		ctx.State("status", newStatus)
 	}
-	if revoked > 0 {
-		ctx.Count("revoked_sessions", revoked)
-	}
+	appendOrganizationRevocationAudit(&ctx, revoked)
 	return ctx
 }
 
-func revokeOrganizationMemberTokens(tx *gorm.DB, orgID uint) (int64, error) {
-	memberIDs := tx.Model(&model.User{}).Select("id").
-		Where("organization_id = ? AND role NOT IN (?, ?, ?)",
-			orgID, model.RoleAdmin, model.RoleOperator, model.RoleAuditor)
-	res := tx.Where("user_id IN (?)", memberIDs).Delete(&model.UserToken{})
-	return res.RowsAffected, res.Error
+// revokeOrganizationResourcesTx revokes every active org-scoped credential and
+// pending deployment in the same transaction as an organization disable. User
+// sessions and MFA challenges cover organization members (global staff rows are
+// excluded, matching the existing disable contract); device API tokens are
+// revoked (revoked_at only, never restored) and unconsumed deployments are
+// removed while consumed deployments remain as history.
+func revokeOrganizationResourcesTx(tx *gorm.DB, orgID uint) (organizationRevocationCounts, error) {
+	var counts organizationRevocationCounts
+	memberIDs := func() *gorm.DB {
+		return tx.Model(&model.User{}).Select("id").
+			Where("organization_id = ? AND role NOT IN (?, ?, ?)",
+				orgID, model.RoleAdmin, model.RoleOperator, model.RoleAuditor)
+	}
+	res := tx.Where("user_id IN (?)", memberIDs()).Delete(&model.UserToken{})
+	if res.Error != nil {
+		return counts, res.Error
+	}
+	counts.sessions = res.RowsAffected
+	res = tx.Where("user_id IN (?)", memberIDs()).Delete(&model.MFAChallenge{})
+	if res.Error != nil {
+		return counts, res.Error
+	}
+	counts.mfaChallenges = res.RowsAffected
+	res = tx.Model(&model.DeviceApiToken{}).
+		Where("organization_id = ? AND revoked_at = 0", orgID).
+		Update("revoked_at", deviceTokenNow().Unix())
+	if res.Error != nil {
+		return counts, res.Error
+	}
+	counts.deviceTokens = res.RowsAffected
+	tokenIDs := tx.Model(&model.DeviceApiToken{}).Select("id").Where("organization_id = ?", orgID)
+	res = tx.Where("consumed_at = 0 AND (organization_id = ? OR token_id IN (?))", orgID, tokenIDs).
+		Delete(&model.DeviceDeployment{})
+	if res.Error != nil {
+		return counts, res.Error
+	}
+	counts.deployments = res.RowsAffected
+	return counts, nil
+}
+
+// organizationUpdateTransaction is the shared guarded path for organization
+// update and disable: one organization UPDATE lock, the mutation, and the
+// server-observed audit in the same transaction.
+func organizationUpdateTransaction(db *gorm.DB, id uint, fn func(*gorm.DB, *model.Organization) error) (*model.Organization, error) {
+	var updated model.Organization
+	err := db.Transaction(func(tx *gorm.DB) error {
+		current, err := LockOrganizationForUpdate(tx, id)
+		if err != nil {
+			return err
+		}
+		if err := fn(tx, current); err != nil {
+			return err
+		}
+		return tx.First(&updated, id).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
 }
 
 // UpdateOrganizationAudited updates allowed fields in one transaction with a
-// server-observed audit entry. Disabling revokes every org member token in the
-// same transaction; re-enabling leaves tokens revoked and permits new logins.
+// server-observed audit entry. Disabling revokes organization credentials and
+// pending deployments in the same transaction; re-enabling leaves revoked
+// tokens/sessions deleted and permits new logins.
 func UpdateOrganizationAudited(db *gorm.DB, operator *model.User, input OrganizationUpdateInput) (*model.Organization, error) {
 	if db == nil {
 		return nil, errors.New("update organization: database is nil")
@@ -256,12 +329,7 @@ func UpdateOrganizationAudited(db *gorm.DB, operator *model.User, input Organiza
 	if input.Status != nil && *input.Status != model.OrganizationStatusEnabled && *input.Status != model.OrganizationStatusDisabled {
 		return nil, ErrOrganizationStatusInvalid
 	}
-	var updated model.Organization
-	err := db.Transaction(func(tx *gorm.DB) error {
-		var current model.Organization
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, input.Id).Error; err != nil {
-			return err
-		}
+	return organizationUpdateTransaction(db, input.Id, func(tx *gorm.DB, current *model.Organization) error {
 		updates := map[string]any{}
 		nextStatus := current.Status
 		if input.Name != nil {
@@ -274,39 +342,33 @@ func UpdateOrganizationAudited(db *gorm.DB, operator *model.User, input Organiza
 			nextStatus = *input.Status
 			updates["status"] = nextStatus
 		}
-		var revoked int64
+		var revoked organizationRevocationCounts
 		if nextStatus == model.OrganizationStatusDisabled {
-			count, err := revokeOrganizationMemberTokens(tx, current.Id)
+			counts, err := revokeOrganizationResourcesTx(tx, current.Id)
 			if err != nil {
 				return err
 			}
-			revoked = count
+			revoked = counts
 		}
 		if err := tx.Model(&model.Organization{}).Where("id = ?", current.Id).Updates(updates).Error; err != nil {
 			return err
 		}
-		auditContext := organizationAuditContextForUpdate(&current, input, nextStatus, revoked)
-		if err := recordServerAudit(tx, ServerAuditEntry{
+		auditContext := organizationAuditContextForUpdate(current, input, nextStatus, revoked)
+		return recordServerAudit(tx, ServerAuditEntry{
 			OrganizationId: current.Id,
 			Operator:       operator,
 			Action:         model.ServerAuditActionOrganizationUpdate,
 			ObjectId:       strconv.FormatUint(uint64(current.Id), 10),
 			Result:         model.ServerAuditResultSuccess,
 			Context:        auditContext,
-		}); err != nil {
-			return err
-		}
-		return tx.First(&updated, current.Id).Error
+		})
 	})
-	if err != nil {
-		return nil, err
-	}
-	return &updated, nil
 }
 
 // DisableOrganizationAudited disables an organization and revokes its member
-// sessions/tokens in one audited transaction. Re-enabling is an explicit
-// global-admin update with status 1.
+// sessions/tokens, MFA challenges, device API tokens and unconsumed deployments
+// in one audited transaction. Re-enabling is an explicit global-admin update
+// with status 1 and never restores revoked credentials.
 func DisableOrganizationAudited(db *gorm.DB, operator *model.User, id uint) (*model.Organization, int64, error) {
 	if db == nil {
 		return nil, 0, errors.New("disable organization: database is nil")
@@ -314,23 +376,17 @@ func DisableOrganizationAudited(db *gorm.DB, operator *model.User, id uint) (*mo
 	if id == 0 {
 		return nil, 0, ErrOrganizationIDInvalid
 	}
-	var updated model.Organization
-	var revoked int64
-	err := db.Transaction(func(tx *gorm.DB) error {
-		var current model.Organization
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
-			return err
-		}
-		nextStatus := model.OrganizationStatusDisabled
-		if err := tx.Model(&model.Organization{}).Where("id = ?", current.Id).
-			Updates(map[string]any{"status": nextStatus}).Error; err != nil {
-			return err
-		}
-		count, err := revokeOrganizationMemberTokens(tx, current.Id)
+	var revoked organizationRevocationCounts
+	updated, err := organizationUpdateTransaction(db, id, func(tx *gorm.DB, current *model.Organization) error {
+		counts, err := revokeOrganizationResourcesTx(tx, current.Id)
 		if err != nil {
 			return err
 		}
-		revoked = count
+		revoked = counts
+		if err := tx.Model(&model.Organization{}).Where("id = ?", current.Id).
+			Updates(map[string]any{"status": model.OrganizationStatusDisabled}).Error; err != nil {
+			return err
+		}
 		var ctx ServerAuditContext
 		oldStatus := organizationStatusName(current.Status)
 		if oldStatus != "disabled" {
@@ -338,23 +394,29 @@ func DisableOrganizationAudited(db *gorm.DB, operator *model.User, id uint) (*mo
 		} else {
 			ctx.State("status", "disabled")
 		}
-		ctx.Count("revoked_sessions", revoked)
-		if err := recordServerAudit(tx, ServerAuditEntry{
+		ctx.Count("revoked_sessions", revoked.sessions)
+		if revoked.mfaChallenges > 0 {
+			ctx.Count("revoked_mfa_challenges", revoked.mfaChallenges)
+		}
+		if revoked.deviceTokens > 0 {
+			ctx.Count("revoked_device_tokens", revoked.deviceTokens)
+		}
+		if revoked.deployments > 0 {
+			ctx.Count("deleted_deployments", revoked.deployments)
+		}
+		return recordServerAudit(tx, ServerAuditEntry{
 			OrganizationId: current.Id,
 			Operator:       operator,
 			Action:         model.ServerAuditActionOrganizationDisable,
 			ObjectId:       strconv.FormatUint(uint64(current.Id), 10),
 			Result:         model.ServerAuditResultSuccess,
 			Context:        ctx,
-		}); err != nil {
-			return err
-		}
-		return tx.First(&updated, current.Id).Error
+		})
 	})
 	if err != nil {
 		return nil, 0, err
 	}
-	return &updated, revoked, nil
+	return updated, revoked.sessions, nil
 }
 
 // CreateOrganizationAudited creates an organization with its groups and one

@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 
+	"gorm.io/gorm"
+
 	"rustdesk-server/api/model"
 )
 
@@ -101,12 +103,24 @@ func (s *LicenseService) CheckQuota(name string) error {
 }
 
 // CheckQuotaAdditional verifies that additional more units of a quota fit.
-// It is used by batch creates to reject the whole batch instead of silently
-// truncating it.
+// It reads the cached entitlements and counts through the process-wide pool;
+// mutating paths use CheckQuotaAdditionalTx inside their guarded transaction.
 func (s *LicenseService) CheckQuotaAdditional(name string, additional uint64) error {
-	if s == nil {
+	if s == nil || additional == 0 || name == model.LicenseQuotaRelayChannels {
 		return nil
 	}
+	return checkQuotaAdditionalForDB(s.Entitlements(), DB, name, additional)
+}
+
+// CheckQuotaAdditionalTx verifies that additional units of a quota fit using
+// the supplied effective entitlements and counting through db. A nil db
+// reports zero usage. Callers inside a transaction pass their tx so the check
+// never reads the process-wide pool.
+func (s *LicenseService) CheckQuotaAdditionalTx(db *gorm.DB, ent Entitlements, name string, additional uint64) error {
+	return checkQuotaAdditionalForDB(ent, db, name, additional)
+}
+
+func checkQuotaAdditionalForDB(ent Entitlements, db *gorm.DB, name string, additional uint64) error {
 	if additional == 0 {
 		return nil
 	}
@@ -116,7 +130,6 @@ func (s *LicenseService) CheckQuotaAdditional(name string, additional uint64) er
 		// to check against a stored usage here.
 		return nil
 	}
-	ent := s.Entitlements()
 	if !ent.Enforced {
 		return nil
 	}
@@ -125,7 +138,7 @@ func (s *LicenseService) CheckQuotaAdditional(name string, additional uint64) er
 		warnLicenseQuotaUnset(name)
 		return nil
 	}
-	used, err := s.QuotaUsage(name)
+	used, err := quotaUsageForDB(db, name)
 	if err != nil {
 		return err
 	}
@@ -135,56 +148,33 @@ func (s *LicenseService) CheckQuotaAdditional(name string, additional uint64) er
 	return nil
 }
 
-// quotaMu serializes count-check-create so two concurrent creates cannot both
-// pass a check that only one of them fits. It is process-local: a deployment
-// with several API processes relies on the database itself for the final
-// state, so the race can only overshoot by one operation per process.
-var quotaMu sync.Mutex
-
-// WithQuotas runs create while holding the quota lock after verifying every
-// named quota has room for one more unit. A nil service runs create directly.
-func (s *LicenseService) WithQuotas(names []string, create func() error) error {
-	units := make(map[string]uint64, len(names))
+// checkQuotaUnitsTx checks every named quota with its additional unit count
+// through db. The names are sorted so a rejection is deterministic.
+func checkQuotaUnitsTx(ent Entitlements, db *gorm.DB, units map[string]uint64) error {
+	if len(units) == 0 || !ent.Enforced {
+		return nil
+	}
+	names := make([]string, 0, len(units))
+	for name := range units {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	for _, name := range names {
-		units[name] = 1
-	}
-	return s.WithQuotasAdditional(units, create)
-}
-
-// WithQuotasAdditional is the batch form of WithQuotas: it verifies that every
-// named quota has room for the given additional units before running create,
-// all under the same quota lock. The whole batch is checked before anything is
-// written, so an over-quota batch is rejected instead of truncated. A nil
-// service runs create directly.
-func (s *LicenseService) WithQuotasAdditional(units map[string]uint64, create func() error) error {
-	if len(units) == 0 {
-		return create()
-	}
-	return s.WithQuotaLock(func(check func(name string, additional uint64) error) error {
-		for name, additional := range units {
-			if err := check(name, additional); err != nil {
-				return err
-			}
+		if err := checkQuotaAdditionalForDB(ent, db, name, units[name]); err != nil {
+			return err
 		}
-		return create()
-	})
+	}
+	return nil
 }
 
-// WithQuotaLock runs section while holding the quota lock. check verifies that
-// additional units of a quota fit without re-acquiring the lock; section must do
-// its counting and its write through check and one transaction, so no other
-// create can interleave between them. Use it when the units are known only after
-// a read that must itself be part of the serialized section. A nil service or
-// an unenforced profile skips the lock and provides a check that always passes.
-func (s *LicenseService) WithQuotaLock(section func(check func(name string, additional uint64) error) error) error {
-	if s == nil || !s.Entitlements().Enforced {
-		return section(func(string, uint64) error { return nil })
+// checkQuotaNamesTx charges one unit for every named quota through db.
+func checkQuotaNamesTx(ent Entitlements, db *gorm.DB, names []string) error {
+	for _, name := range names {
+		if err := checkQuotaAdditionalForDB(ent, db, name, 1); err != nil {
+			return err
+		}
 	}
-	quotaMu.Lock()
-	defer quotaMu.Unlock()
-	return section(func(name string, additional uint64) error {
-		return s.CheckQuotaAdditional(name, additional)
-	})
+	return nil
 }
 
 // PeerQuotaNames maps a new peer row to the quotas it consumes under the
@@ -230,6 +220,17 @@ func IsEntitlementError(err error) bool {
 	}
 	var bounded *orgEntitlementError
 	return errors.As(err, &bounded)
+}
+
+// isLicenseExpiredEntitlement reports whether err is the bounded expired
+// license rejection.
+func isLicenseExpiredEntitlement(err error) bool {
+	var orgRejection *orgEntitlementError
+	if errors.As(err, &orgRejection) {
+		return orgRejection.EntitlementCode() == EntitlementCodeLicenseExpired
+	}
+	var rejection *EntitlementError
+	return errors.As(err, &rejection) && rejection.EntitlementCode() == EntitlementCodeLicenseExpired
 }
 
 // Bounds of the relay admission context. They are shared with the HBBS/HBBR

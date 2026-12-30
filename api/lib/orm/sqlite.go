@@ -18,8 +18,8 @@ const DefaultSqlitePath = "./data/rustdeskapi.db"
 // sqliteDSN derives the live DSN from DefaultSqlitePath so the database and
 // backup export always target the same file.
 // _txlock=immediate: begin every transaction with BEGIN IMMEDIATE so writers
-// serialize at BEGIN — serializes account availability and role changes (see lockAccountMutation),
-// since SQLite ignores the FOR UPDATE row hint.
+// serialize at BEGIN — serializes guarded account, organization and quota
+// changes, since SQLite ignores the FOR UPDATE row hint.
 // _busy_timeout=5000: wait up to 5s for the write lock instead of erroring SQLITE_BUSY.
 // _journal_mode=WAL + _synchronous=FULL: concurrent readers; explicit FULL
 // durability at a per-commit fsync cost. mattn/go-sqlite3 defaults every

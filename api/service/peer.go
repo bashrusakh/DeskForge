@@ -262,10 +262,17 @@ func (ps *PeerService) DeletedPeerIds(ids []string) (map[string]bool, error) {
 }
 
 // Create inserts a peer row, enforcing the quotas the row consumes (see
-// PeerQuotaNames). An unmanaged row consumes none.
+// PeerQuotaNames). An unmanaged row consumes none and takes no quota guard.
 func (ps *PeerService) Create(u *model.Peer) error {
-	return license().WithQuotas(PeerQuotaNames(u.UserId, u.GroupId), func() error {
+	names := PeerQuotaNames(u.UserId, u.GroupId)
+	if len(names) == 0 {
 		return DB.Create(u).Error
+	}
+	return withGlobalQuotaMutation(DB, func(tx *gorm.DB, ent Entitlements) error {
+		if err := checkQuotaNamesTx(ent, tx, names); err != nil {
+			return err
+		}
+		return tx.Create(u).Error
 	})
 }
 

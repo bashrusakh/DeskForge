@@ -33,7 +33,11 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.MutationGuard{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("name = ?", model.MutationGuardGlobal).
+		FirstOrCreate(&model.MutationGuard{Name: model.MutationGuardGlobal}).Error; err != nil {
 		t.Fatal(err)
 	}
 	previousDB, previousServices, previousConfig := service.DB, service.AllService, service.Config

@@ -42,6 +42,7 @@ func orgUsersTestModels() []any {
 		&model.ServerAudit{}, &model.Peer{}, &model.MFAChallenge{}, &model.UserThird{},
 		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{},
 		&model.DeviceGroupGrant{}, &model.License{}, &model.LicenseActivation{}, &model.Oauth{},
+		&model.MutationGuard{}, &model.DeviceApiToken{}, &model.DeviceDeployment{},
 	}
 }
 
@@ -52,7 +53,8 @@ func dropOrgUsersTestTables(t *testing.T, db *gorm.DB) {
 		&model.AddressBookCollection{}, &model.AddressBook{}, &model.UserThird{},
 		&model.MFAChallenge{}, &model.UserToken{}, &model.Peer{}, &model.ServerAudit{},
 		&model.User{}, &model.Group{}, &model.Organization{}, &model.License{},
-		&model.LicenseActivation{}, &model.Oauth{},
+		&model.LicenseActivation{}, &model.Oauth{}, &model.MutationGuard{},
+		&model.DeviceApiToken{}, &model.DeviceDeployment{},
 	} {
 		if db.Migrator().HasTable(value) {
 			if err := db.Migrator().DropTable(value); err != nil {
@@ -104,6 +106,10 @@ func newOrgUsersServiceEnv(t *testing.T, db *gorm.DB) *orgUsersServiceEnv {
 	Logger = slog.New(slog.DiscardHandler)
 	global.Logger = slog.New(slog.DiscardHandler)
 	Lock = lock.NewLocal()
+	if err := db.Where("name = ?", model.MutationGuardGlobal).
+		FirstOrCreate(&model.MutationGuard{Name: model.MutationGuardGlobal}).Error; err != nil {
+		t.Fatalf("seed global mutation guard: %v", err)
+	}
 	env := &orgUsersServiceEnv{t: t, db: db, cfg: cfg, now: time.Now().UTC()}
 	env.svc = &LicenseService{Now: func() time.Time { return env.now }}
 	AllService = &Service{

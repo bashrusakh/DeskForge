@@ -131,25 +131,14 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 		}
 		candidates = append(candidates, t)
 	}
-	// Reject the whole batch before writing when it would exceed the quota:
-	// a partial batch would be silent truncation.
-	if err := service.AllService.LicenseService.CheckQuotaAdditional(model.LicenseQuotaAddressBookEntries, uint64(len(candidates))); err != nil {
+	// The batch is quota-checked and inserted in one guarded transaction, so
+	// an over-quota batch is rejected without partial rows.
+	created, batchFailed, err := service.AllService.AddressBookService.CreateBatch(candidates)
+	if err != nil {
 		response.FailEntitlementOrInternal(c, err)
 		return
 	}
-	created := 0
-	for _, t := range candidates {
-		if err := service.AllService.AddressBookService.Create(t); err != nil {
-			if response.FailEntitlement(c, err) {
-				return
-			}
-			failed++
-		} else {
-			created++
-		}
-	}
-
-	response.Success(c, gin.H{"created": created, "skipped": skipped, "failed": failed})
+	response.Success(c, gin.H{"created": created, "skipped": skipped, "failed": failed + batchFailed})
 }
 
 // List
@@ -408,20 +397,10 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		}
 		candidates = append(candidates, ab)
 	}
-	if err := service.AllService.LicenseService.CheckQuotaAdditional(model.LicenseQuotaAddressBookEntries, uint64(len(candidates))); err != nil {
+	created, batchFailed, err := service.AllService.AddressBookService.CreateBatch(candidates)
+	if err != nil {
 		response.FailEntitlementOrInternal(c, err)
 		return
 	}
-	created, failed := 0, 0
-	for _, ab := range candidates {
-		if err := service.AllService.AddressBookService.Create(ab); err != nil {
-			if response.FailEntitlement(c, err) {
-				return
-			}
-			failed++
-		} else {
-			created++
-		}
-	}
-	response.Success(c, gin.H{"created": created, "skipped": skipped, "failed": failed})
+	response.Success(c, gin.H{"created": created, "skipped": skipped, "failed": batchFailed})
 }

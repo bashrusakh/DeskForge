@@ -253,10 +253,13 @@ func (ls *LdapService) mapToLocalUser(cfg *config.Ldap, lu *LdapUser) (*model.Us
 		newUser.GroupId = 1
 		// A first-time LDAP sign-in provisions an account: it is a new
 		// operation subject to the users quota. Existing LDAP users are
-		// never blocked. The check and the insert share the quota lock so
-		// two concurrent first logins cannot both pass it.
-		err := license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
-			return DB.Create(newUser).Error
+		// never blocked. The quota check and insert share one guarded
+		// transaction so two concurrent first logins cannot both pass it.
+		err := withGlobalQuotaMutation(DB, func(tx *gorm.DB, ent Entitlements) error {
+			if err := checkQuotaUnitsTx(ent, tx, map[string]uint64{model.LicenseQuotaUsers: 1}); err != nil {
+				return err
+			}
+			return tx.Create(newUser).Error
 		})
 		if IsEntitlementError(err) {
 			return nil, err

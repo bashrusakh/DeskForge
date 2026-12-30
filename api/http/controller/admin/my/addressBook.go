@@ -290,18 +290,9 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		}
 		candidates = append(candidates, ab)
 	}
-	if err := service.AllService.LicenseService.CheckQuotaAdditional(model.LicenseQuotaAddressBookEntries, uint64(len(candidates))); err != nil {
+	if _, _, err := service.AllService.AddressBookService.CreateBatch(candidates); err != nil {
 		response.FailEntitlementOrInternal(c, err)
 		return
-	}
-	for _, ab := range candidates {
-		if err := service.AllService.AddressBookService.Create(ab); err != nil {
-			if response.FailEntitlement(c, err) {
-				return
-			}
-			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
-			return
-		}
 	}
 	response.Success(c, nil)
 }

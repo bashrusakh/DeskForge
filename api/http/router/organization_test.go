@@ -62,9 +62,13 @@ func newOrgHarness(t *testing.T, enabled bool) *orgHarness {
 		&model.Peer{}, &model.PresenceSnapshot{}, &model.AddressBook{},
 		&model.AddressBookCollection{}, &model.AddressBookCollectionRule{},
 		&model.Tag{}, &model.ShareRecord{}, &model.License{}, &model.LicenseActivation{},
-		&model.MFAChallenge{},
+		&model.MFAChallenge{}, &model.MutationGuard{}, &model.DeviceApiToken{}, &model.DeviceDeployment{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
+	}
+	if err := db.Where("name = ?", model.MutationGuardGlobal).
+		FirstOrCreate(&model.MutationGuard{Name: model.MutationGuardGlobal}).Error; err != nil {
+		t.Fatalf("seed global mutation guard: %v", err)
 	}
 	oldDB, oldServices, oldServiceConfig, oldServiceLogger, oldServiceJwt := service.DB, service.AllService, service.Config, service.Logger, service.Jwt
 	oldGlobalDB, oldGlobalConfig, oldGlobalLogger, oldGlobalJwt := global.DB, global.Config, global.Logger, global.Jwt

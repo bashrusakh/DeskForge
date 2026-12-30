@@ -335,7 +335,11 @@ func TestDeleteUserRemovesPendingMFA(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	defer sqlDB.Close()
 	if err := db.AutoMigrate(&model.User{}, &model.MFAChallenge{}, &model.UserThird{},
-		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}, &model.DeviceGroupGrant{}); err != nil {
+		&model.AddressBook{}, &model.AddressBookCollection{}, &model.AddressBookCollectionRule{}, &model.Peer{}, &model.ServerAudit{}, &model.DeviceGroupGrant{}, &model.MutationGuard{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("name = ?", model.MutationGuardGlobal).
+		FirstOrCreate(&model.MutationGuard{Name: model.MutationGuardGlobal}).Error; err != nil {
 		t.Fatal(err)
 	}
 	oldDB, oldServices := DB, AllService

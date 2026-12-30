@@ -515,14 +515,9 @@ func (ct *User) Register(c *gin.Context) {
 		regStatus = model.COMMON_STATUS_ENABLE
 	}
 
-	// Register returns only the account, so report an entitlement rejection
-	// here with its distinct envelope instead of a generic failure. A quota
-	// check that failed for a database reason is a 500, never an empty 200.
-	if err := service.AllService.LicenseService.CheckQuota(model.LicenseQuotaUsers); err != nil {
-		response.FailEntitlementOrInternal(c, err)
-		return
-	}
-
+	// RegisterChecked creates through the guarded transactional quota/expiry
+	// path; entitlement rejections keep their distinct envelope instead of
+	// collapsing into a generic failure.
 	u, err := service.AllService.UserService.RegisterChecked(f.Username, f.Email, f.Password, regStatus)
 	if err != nil {
 		if response.FailEntitlement(c, err) {

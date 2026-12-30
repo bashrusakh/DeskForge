@@ -65,10 +65,11 @@ func (s *AddressBookService) AddAddressBook(u *model.AddressBook) error {
 		updates = append(updates, addressBookExcluded("hash"))
 	}
 	// An update of an existing identity adds no row, so only a first insert
-	// consumes the entry quota; the count and the write share the quota lock.
-	return license().WithQuotaLock(func(check func(name string, additional uint64) error) error {
+	// consumes the entry quota; the count, check and write share one guarded
+	// transaction.
+	return withGlobalQuotaMutation(DB, func(tx *gorm.DB, ent Entitlements) error {
 		var existing int64
-		if err := DB.Model(&model.AddressBook{}).
+		if err := tx.Model(&model.AddressBook{}).
 			Where("user_id = ? AND collection_id = ? AND id = ?", stored.UserId, stored.CollectionId, stored.Id).
 			Count(&existing).Error; err != nil {
 			return errors.New("failed to save address book entry")
@@ -77,10 +78,10 @@ func (s *AddressBookService) AddAddressBook(u *model.AddressBook) error {
 		if existing == 0 {
 			additional = 1
 		}
-		if err := check(model.LicenseQuotaAddressBookEntries, additional); err != nil {
+		if err := checkQuotaAdditionalForDB(ent, tx, model.LicenseQuotaAddressBookEntries, additional); err != nil {
 			return err
 		}
-		if err := DB.Clauses(clause.OnConflict{
+		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}, {Name: "collection_id"}, {Name: "id"}},
 			DoUpdates: updates,
 		}).Create(stored).Error; err != nil {
@@ -89,7 +90,7 @@ func (s *AddressBookService) AddAddressBook(u *model.AddressBook) error {
 		// Read back the persisted row: on a conflict the insert-attempt values
 		// (a zero id on MySQL, the attempt timestamp) are not the stored ones.
 		var persisted model.AddressBook
-		if err := DB.Select("row_id", "created_at", "updated_at").
+		if err := tx.Select("row_id", "created_at", "updated_at").
 			Where("user_id = ? AND collection_id = ? AND id = ?", stored.UserId, stored.CollectionId, stored.Id).
 			First(&persisted).Error; err != nil {
 			return errors.New("failed to save address book entry")
@@ -242,18 +243,65 @@ func (s *AddressBookService) FromPeer(peer *model.Peer) (a *model.AddressBook) {
 
 // Create inserts one address-book entry under the address_book_entries quota.
 func (s *AddressBookService) Create(u *model.AddressBook) error {
-	return license().WithQuotas([]string{model.LicenseQuotaAddressBookEntries}, func() error {
-		stored, err := encryptedAddressBook(u)
-		if err != nil {
+	stored, err := encryptedAddressBook(u)
+	if err != nil {
+		return err
+	}
+	return withGlobalQuotaMutation(DB, func(tx *gorm.DB, ent Entitlements) error {
+		if err := checkQuotaAdditionalForDB(ent, tx, model.LicenseQuotaAddressBookEntries, 1); err != nil {
 			return err
 		}
-		if err := DB.Create(stored).Error; err != nil {
+		if err := tx.Create(stored).Error; err != nil {
 			return errors.New("failed to create address book entry")
 		}
 		u.RowId = stored.RowId
 		u.TimeModel = stored.TimeModel
 		return nil
 	})
+}
+
+type preparedAddressBook struct {
+	original *model.AddressBook
+	stored   *model.AddressBook
+}
+
+// CreateBatch inserts a batch of new address-book entries in one guarded
+// transaction. The whole batch is quota-checked before the first insert, so an
+// over-quota batch is rejected without partial rows. Entries whose credentials
+// cannot be encrypted are counted as failed and skipped; a database error rolls
+// the whole transaction back.
+func (s *AddressBookService) CreateBatch(entries []*model.AddressBook) (created, failed int, err error) {
+	prepared := make([]preparedAddressBook, 0, len(entries))
+	for _, entry := range entries {
+		stored, encryptErr := encryptedAddressBook(entry)
+		if encryptErr != nil {
+			failed++
+			continue
+		}
+		prepared = append(prepared, preparedAddressBook{original: entry, stored: stored})
+	}
+	if len(prepared) == 0 {
+		return 0, failed, nil
+	}
+	err = withGlobalQuotaMutation(DB, func(tx *gorm.DB, ent Entitlements) error {
+		if err := checkQuotaAdditionalForDB(ent, tx, model.LicenseQuotaAddressBookEntries, uint64(len(prepared))); err != nil {
+			return err
+		}
+		for i := range prepared {
+			if err := tx.Create(prepared[i].stored).Error; err != nil {
+				return errors.New("failed to create address book entry")
+			}
+		}
+		for i := range prepared {
+			prepared[i].original.RowId = prepared[i].stored.RowId
+			prepared[i].original.TimeModel = prepared[i].stored.TimeModel
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, failed, err
+	}
+	return len(prepared), failed, nil
 }
 
 // encryptedAddressBook copies the write input; only ciphertext reaches GORM.

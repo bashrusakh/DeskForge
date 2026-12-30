@@ -174,8 +174,12 @@ func TestMyAddressBookBatchCreateFromPeersRequiresVerifiedOwnedCatalogPeers(t *t
 // nothing.
 func TestMyAddressBookBatchCreateFromPeersPreservesQuotaRejection(t *testing.T) {
 	db, caller := newMyBatchCreatePeersTest(t)
-	if err := db.AutoMigrate(&model.License{}, &model.LicenseActivation{}); err != nil {
+	if err := db.AutoMigrate(&model.License{}, &model.LicenseActivation{}, &model.MutationGuard{}); err != nil {
 		t.Fatalf("migrate license: %v", err)
+	}
+	if err := db.Where("name = ?", model.MutationGuardGlobal).
+		FirstOrCreate(&model.MutationGuard{Name: model.MutationGuardGlobal}).Error; err != nil {
+		t.Fatalf("seed global mutation guard: %v", err)
 	}
 	previousConfig, previousLogger := service.Config, service.Logger
 	t.Cleanup(func() { service.Config, service.Logger = previousConfig, previousLogger })
