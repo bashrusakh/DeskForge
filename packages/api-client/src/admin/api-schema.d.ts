@@ -2528,6 +2528,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/org/audit_conn/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization connection audit
+         * @description Read-only paginated connection audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded. Requires the audit feature unless the activation profile is off.
+         */
+        get: operations["AdminOrgAuditConnList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/audit_file/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization file audit
+         * @description Read-only paginated file audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded. Requires the audit feature unless the activation profile is off.
+         */
+        get: operations["AdminOrgAuditFileList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/org/current": {
         parameters: {
             query?: never;
@@ -2708,6 +2748,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/org/login_log/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization login history
+         * @description Read-only paginated login history of the selected organization only. Foreign-organization and organization-0 rows are excluded; soft-deleted rows stay hidden.
+         */
+        get: operations["AdminOrgLoginLogList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/org/peer/assign": {
         parameters: {
             query?: never;
@@ -2802,6 +2862,26 @@ export interface paths {
          * @description Applies the HBBS status command and read-back for one matched device of the selected organization and stores the confirmed projection with its success audit entry.
          */
         post: operations["AdminOrgPeerStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/server_audit/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization server audit
+         * @description Read-only paginated server-observed audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded; there is no delete or export surface under the organization portal.
+         */
+        get: operations["AdminOrgServerAuditList"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10814,6 +10894,150 @@ export interface operations {
             };
         };
     };
+    AdminOrgAuditConnList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number for audit connection records */
+                page?: number;
+                /** @description Number of audit connection records per page */
+                page_size?: number;
+                /** @description Peer ID substring filter for audit connections */
+                peer_id?: string;
+                /** @description Source peer ID substring filter for audit connections */
+                from_peer?: string;
+                /** @description Exact registration GUID filter for audit connections */
+                guid?: string;
+                /** @description Exact reporter source filter (client) for audit connections */
+                source?: string;
+                /** @description Inclusive creation time (RFC3339) */
+                created_from?: string;
+                /** @description Exclusive creation time (RFC3339) */
+                created_to?: string;
+                /** @description Sort field: created_at, close_time */
+                sort_by?: string;
+                /** @description Sort direction: asc, desc (default with no sort field) */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.AuditConnHistoryList"];
+                    };
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgAuditFileList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number for audit file records */
+                page?: number;
+                /** @description Number of audit file records per page */
+                page_size?: number;
+                /** @description Peer ID substring filter for audit file records */
+                peer_id?: string;
+                /** @description Source peer ID substring filter for audit file records */
+                from_peer?: string;
+                /** @description Exact registration GUID filter for audit file records */
+                guid?: string;
+                /** @description Exact reporter source filter (client) for audit file records */
+                source?: string;
+                /** @description Inclusive creation time (RFC3339) */
+                created_from?: string;
+                /** @description Exclusive creation time (RFC3339) */
+                created_to?: string;
+                /** @description Sort field: created_at */
+                sort_by?: string;
+                /** @description Sort direction: asc, desc (default with no sort field) */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.AuditFileList"];
+                    };
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminOrgCurrent: {
         parameters: {
             query?: {
@@ -11305,6 +11529,63 @@ export interface operations {
             };
         };
     };
+    AdminOrgLoginLogList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number for the login-log list */
+                page?: number;
+                /** @description Number of login-log records per page */
+                page_size?: number;
+                /** @description Organization user id filter */
+                user_id?: number;
+                /** @description Inclusive creation time (RFC3339) */
+                created_from?: string;
+                /** @description Exclusive creation time (RFC3339) */
+                created_to?: string;
+                /** @description Sort field: created_at */
+                sort_by?: string;
+                /** @description Sort direction: asc, desc (default with no sort field) */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.LoginLogList"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminOrgPeerAssign: {
         parameters: {
             query?: {
@@ -11580,6 +11861,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgServerAuditList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number */
+                page?: number;
+                /** @description Rows per page */
+                page_size?: number;
+                /** @description Exact operator account id; 0 selects system actions */
+                operator_user_id?: number;
+                /** @description Exact action, for example peer_delete */
+                action?: string;
+                /** @description Exact object registration GUID */
+                object_guid?: string;
+                /** @description Object id substring */
+                object_id?: string;
+                /** @description Exact result: success, failure, unknown, partial */
+                result?: string;
+                /** @description Inclusive creation time (RFC3339) */
+                created_from?: string;
+                /** @description Exclusive creation time (RFC3339) */
+                created_to?: string;
+                /** @description created_at sort direction: asc, desc (default desc) */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.ServerAuditList"];
+                    };
                 };
             };
             /** @description Forbidden */

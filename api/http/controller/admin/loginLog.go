@@ -48,6 +48,12 @@ func (ct *LoginLog) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+	loginLogListInScope(c, scope)
+}
+
+// loginLogListInScope renders the login history visible in scope with the
+// shared range, user and soft-delete filters.
+func loginLogListInScope(c *gin.Context, scope service.Scope) {
 	query := &admin.LoginLogQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())

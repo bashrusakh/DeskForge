@@ -577,7 +577,10 @@ func OrganizationBind(rg *gin.RouterGroup) {
 // the global /admin/group/* routes and exposes no mutation paths. Peer routes
 // are ungated and scoped like the existing peer services; device-group routes
 // use the device_groups feature, and device-group creation checks the
-// enforced-expiry gate before the feature guard.
+// enforced-expiry gate before the feature guard. The four organization audit
+// reads are GET-only and scope-filtered; connection and file audit carry the
+// audit feature gate while login history and server audit stay ungated like
+// their legacy reads.
 func OrgPortalBind(rg *gin.RouterGroup) {
 	cont := &admin.OrgPortal{}
 	org := rg.Group("/org")
@@ -592,6 +595,12 @@ func OrgPortalBind(rg *gin.RouterGroup) {
 	org.POST("/peer/status", cont.PeerStatus)
 	org.POST("/peer/assign", cont.PeerAssign)
 	org.POST("/peer/delete", cont.PeerDelete)
+	org.GET("/login_log/list", cont.LoginLogList)
+	org.GET("/server_audit/list", cont.ServerAuditList)
+	auditConn := org.Group("/audit_conn").Use(featureGuard(model.LicenseFeatureAudit))
+	auditConn.GET("/list", cont.AuditConnList)
+	auditFile := org.Group("/audit_file").Use(featureGuard(model.LicenseFeatureAudit))
+	auditFile.GET("/list", cont.AuditFileList)
 	groups := org.Group("/group").Use(featureGuard(model.LicenseFeatureDeviceGroups))
 	groups.GET("/list", cont.GroupList)
 	deviceGroups := org.Group("/device_group").Use(featureGuard(model.LicenseFeatureDeviceGroups))

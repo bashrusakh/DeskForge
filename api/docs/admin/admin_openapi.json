@@ -12775,6 +12775,328 @@
         ]
       }
     },
+    "/admin/org/audit_conn/list": {
+      "get": {
+        "description": "Read-only paginated connection audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded. Requires the audit feature unless the activation profile is off.",
+        "operationId": "AdminOrgAuditConnList",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number for audit connection records",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of audit connection records per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Peer ID substring filter for audit connections",
+            "in": "query",
+            "name": "peer_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Source peer ID substring filter for audit connections",
+            "in": "query",
+            "name": "from_peer",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact registration GUID filter for audit connections",
+            "in": "query",
+            "name": "guid",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact reporter source filter (client) for audit connections",
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort field: created_at, close_time",
+            "in": "query",
+            "name": "sort_by",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort direction: asc, desc (default with no sort field)",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.AuditConnHistoryList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List organization connection audit",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/audit_file/list": {
+      "get": {
+        "description": "Read-only paginated file audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded. Requires the audit feature unless the activation profile is off.",
+        "operationId": "AdminOrgAuditFileList",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number for audit file records",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of audit file records per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Peer ID substring filter for audit file records",
+            "in": "query",
+            "name": "peer_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Source peer ID substring filter for audit file records",
+            "in": "query",
+            "name": "from_peer",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact registration GUID filter for audit file records",
+            "in": "query",
+            "name": "guid",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact reporter source filter (client) for audit file records",
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort field: created_at",
+            "in": "query",
+            "name": "sort_by",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort direction: asc, desc (default with no sort field)",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.AuditFileList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List organization file audit",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
     "/admin/org/current": {
       "get": {
         "description": "Read-only metadata of the selected organization. Organization admins always address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.",
@@ -13565,6 +13887,133 @@
         ]
       }
     },
+    "/admin/org/login_log/list": {
+      "get": {
+        "description": "Read-only paginated login history of the selected organization only. Foreign-organization and organization-0 rows are excluded; soft-deleted rows stay hidden.",
+        "operationId": "AdminOrgLoginLogList",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number for the login-log list",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of login-log records per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Organization user id filter",
+            "in": "query",
+            "name": "user_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Inclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort field: created_at",
+            "in": "query",
+            "name": "sort_by",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort direction: asc, desc (default with no sort field)",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.LoginLogList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List organization login history",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
     "/admin/org/peer/assign": {
       "post": {
         "description": "Sets or clears the administrative owner and device group of one matched device of the selected organization. The target user must be an enabled self-service member and the device group must belong to the same organization.",
@@ -14098,6 +14547,157 @@
           }
         ],
         "summary": "Enable or disable an organization device",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/server_audit/list": {
+      "get": {
+        "description": "Read-only paginated server-observed audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded; there is no delete or export surface under the organization portal.",
+        "operationId": "AdminOrgServerAuditList",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exact operator account id; 0 selects system actions",
+            "in": "query",
+            "name": "operator_user_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exact action, for example peer_delete",
+            "in": "query",
+            "name": "action",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact object registration GUID",
+            "in": "query",
+            "name": "object_guid",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Object id substring",
+            "in": "query",
+            "name": "object_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact result: success, failure, unknown, partial",
+            "in": "query",
+            "name": "result",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at sort direction: asc, desc (default desc)",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.ServerAuditList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List organization server audit",
         "tags": [
           "ORG_PORTAL"
         ]

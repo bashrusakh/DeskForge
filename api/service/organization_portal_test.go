@@ -1,9 +1,12 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -399,6 +402,249 @@ func TestOrgLicenseStatusProjectsGrantedAndDeniedFeatures(t *testing.T) {
 	}
 	if !slices.Equal(status.DeniedFeatures, wantDenied) {
 		t.Fatalf("denied features = %v, want %v", status.DeniedFeatures, wantDenied)
+	}
+}
+
+func assertNoOrgLicenseForbiddenFields(t *testing.T, status *OrgLicenseStatus) {
+	t.Helper()
+	raw, err := json.Marshal(status)
+	if err != nil {
+		t.Fatalf("marshal org license: %v", err)
+	}
+	for _, key := range []string{
+		`"artifact_hash"`, `"license_id"`, `"scope_type"`, `"scope_identifier"`,
+		`"public_keys_configured"`, `"source"`, `"policy_version"`, `"revoked_at"`,
+		`"imported_at"`, `"last_seen_at"`, `"relay_caps"`,
+	} {
+		if strings.Contains(string(raw), key) {
+			t.Fatalf("org license leaked forbidden field %s: %s", key, raw)
+		}
+	}
+}
+
+func TestOrgLicenseStatusFeatureMatrixStatesAndUsageIsolation(t *testing.T) {
+	env := newOrgUsersMemoryEnv(t)
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	env.now = base
+	orgA := env.createOrg("Alpha", 5)
+	orgB := env.createOrg("Beta", 2)
+	env.createUser("a-admin", model.RoleSelfService, orgA.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
+	aMember := env.createUser("a-member", model.RoleSelfService, orgA.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+	aDisabled := env.createUser("a-disabled", model.RoleSelfService, orgA.Id, model.OrgRoleMember, model.COMMON_STATUS_DISABLED)
+	env.createUser("staff-in-a", model.RoleAdmin, orgA.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+	env.createUser("b-admin", model.RoleSelfService, orgB.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
+	bMember := env.createUser("b-member", model.RoleSelfService, orgB.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+	globalAdmin := env.createUser("global-admin", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+	env.createUser("zero-member", model.RoleSelfService, 0, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+
+	env.addOrgGroup(orgA.Id, "A Extra")
+	if err := env.db.Create(&model.Group{Name: "Zero", OrganizationId: 0}).Error; err != nil {
+		t.Fatal(err)
+	}
+	dgA := &model.DeviceGroup{Name: "A Devices", OrganizationId: orgA.Id}
+	dgB := &model.DeviceGroup{Name: "B Devices", OrganizationId: orgB.Id}
+	dgZero := &model.DeviceGroup{Name: "Zero Devices", OrganizationId: 0}
+	for _, dg := range []*model.DeviceGroup{dgA, dgB, dgZero} {
+		if err := env.db.Create(dg).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	peers := []*model.Peer{
+		{Id: "a-owned", Uuid: "a-owned", OrganizationId: orgA.Id, UserId: aMember.Id, MatchState: model.PeerMatchStateMatched, AssignmentState: model.PeerAssignmentStateVerified},
+		{Id: "a-group", Uuid: "a-group", OrganizationId: orgA.Id, GroupId: dgA.Id, MatchState: model.PeerMatchStateMatched},
+		{Id: "a-gone", Uuid: "a-gone", OrganizationId: orgA.Id, UserId: aMember.Id, MatchState: model.PeerMatchStateRegistrationGone, AssignmentState: model.PeerAssignmentStateVerified},
+		{Id: "a-quarantine", Uuid: "a-quarantine", OrganizationId: orgA.Id, GroupId: dgA.Id, MatchState: model.PeerMatchStateQuarantined},
+		{Id: "b-owned", Uuid: "b-owned", OrganizationId: orgB.Id, UserId: bMember.Id, MatchState: model.PeerMatchStateMatched, AssignmentState: model.PeerAssignmentStateVerified},
+		{Id: "zero-peer", Uuid: "zero-peer", UserId: globalAdmin.Id, MatchState: model.PeerMatchStateMatched, AssignmentState: model.PeerAssignmentStateVerified},
+	}
+	for _, peer := range peers {
+		if err := env.db.Create(peer).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, book := range []struct {
+		id, password, hash string
+		userID             uint
+	}{
+		{"ab-a1", "x", "y", aMember.Id},
+		{"ab-a2", "x", "y", aMember.Id},
+		{"ab-a3", "x", "y", aDisabled.Id},
+		{"ab-b1", "x", "y", bMember.Id},
+	} {
+		if err := env.db.Create(&model.AddressBook{
+			Id: book.id, UserId: book.userID, Password: book.password, Hash: book.hash,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	scopeA := env.scope(orgA.Id)
+	scopeB := env.scope(orgB.Id)
+	allFeatures := model.LicenseFeatureIDs()
+	noLicense, err := OrgLicenseStatusForScope(env.db, scopeA)
+	if err != nil {
+		t.Fatalf("no-license status: %v", err)
+	}
+	assertNoOrgLicenseForbiddenFields(t, noLicense)
+	if noLicense.Profile != model.LicenseProfileOff || noLicense.Enforced {
+		t.Fatalf("default profile status = %+v, want unenforced off", noLicense)
+	}
+
+	expires := base.Add(24 * time.Hour)
+	for _, feature := range allFeatures {
+		env.configureLicense([]string{feature}, nil, base.Add(-time.Hour), expires)
+		status, err := OrgLicenseStatusForScope(env.db, scopeA)
+		if err != nil {
+			t.Fatalf("feature %s status: %v", feature, err)
+		}
+		wantDenied := make([]string, 0, len(allFeatures)-1)
+		for _, other := range allFeatures {
+			if other != feature {
+				wantDenied = append(wantDenied, other)
+			}
+		}
+		if !slices.Equal(status.Features, []string{feature}) || !slices.Equal(status.DeniedFeatures, wantDenied) {
+			t.Fatalf("feature %s projection features=%v denied=%v, want [%s]/%v",
+				feature, status.Features, status.DeniedFeatures, feature, wantDenied)
+		}
+		if !status.Enforced || !status.Pro || status.Profile != model.LicenseProfileSelfHosted ||
+			status.State != model.LicenseStateValid {
+			t.Fatalf("feature %s license state = %+v", feature, status)
+		}
+		assertNoOrgLicenseForbiddenFields(t, status)
+	}
+
+	env.configureLicense(allFeatures, nil, base.Add(-time.Hour), expires)
+	allGranted, err := OrgLicenseStatusForScope(env.db, scopeA)
+	if err != nil || !slices.Equal(allGranted.Features, allFeatures) || len(allGranted.DeniedFeatures) != 0 {
+		t.Fatalf("all-granted projection = %+v err=%v", allGranted, err)
+	}
+	omitted := allFeatures[0]
+	grantedWithout := append([]string{}, allFeatures[1:]...)
+	env.configureLicense(grantedWithout, nil, base.Add(-time.Hour), expires)
+	allButOne, err := OrgLicenseStatusForScope(env.db, scopeA)
+	if err != nil || !slices.Equal(allButOne.Features, grantedWithout) || !slices.Equal(allButOne.DeniedFeatures, []string{omitted}) {
+		t.Fatalf("all-but-one projection = %+v err=%v, want denied [%s]", allButOne, err, omitted)
+	}
+
+	quotas := map[string]uint64{
+		model.LicenseQuotaUsers:              10,
+		model.LicenseQuotaManagedDevices:     2,
+		model.LicenseQuotaAssignments:        5,
+		model.LicenseQuotaAddressBookEntries: 2,
+		model.LicenseQuotaRelayChannels:      2,
+	}
+	env.configureLicense(allFeatures, quotas, base.Add(-48*time.Hour), expires)
+	env.now = expires.Add(LicenseGracePeriod + time.Hour)
+	expired, err := OrgLicenseStatusForScope(env.db, scopeA)
+	if err != nil {
+		t.Fatalf("expired status: %v", err)
+	}
+	if !expired.Enforced || expired.Profile != model.LicenseProfileSelfHosted ||
+		expired.State != model.LicenseStateExpired || expired.StateReason != "license_expired" ||
+		expired.Pro || expired.Features == nil || len(expired.Features) != 0 ||
+		!slices.Equal(expired.DeniedFeatures, allFeatures) ||
+		expired.ExpiresAt != expires.Unix() || expired.Now != env.now.Unix() ||
+		expired.GraceUntil != expires.Add(LicenseGracePeriod).Unix() {
+		t.Fatalf("expired projection = %+v", expired)
+	}
+	if expired.SeatLimit != 5 || expired.SeatsUsed != 2 ||
+		expired.Usage[model.LicenseQuotaUsers] != 3 ||
+		expired.Usage[model.LicenseQuotaManagedDevices] != 3 ||
+		expired.Usage[model.LicenseQuotaAssignments] != 1 ||
+		expired.Usage[model.LicenseQuotaAddressBookEntries] != 3 {
+		t.Fatalf("expired org A seats/usage = seat %d/%d usage %v", expired.SeatsUsed, expired.SeatLimit, expired.Usage)
+	}
+	if _, ok := expired.Usage[model.LicenseQuotaRelayChannels]; ok {
+		t.Fatalf("relay_channels must not report row usage: %v", expired.Usage)
+	}
+	assertNoOrgLicenseForbiddenFields(t, expired)
+
+	env.now = expires.Add(time.Hour)
+	grace, err := OrgLicenseStatusForScope(env.db, scopeA)
+	if err != nil {
+		t.Fatalf("grace status: %v", err)
+	}
+	if !grace.Enforced || grace.State != model.LicenseStateGrace || grace.StateReason != "grace_period" ||
+		!grace.Pro || !slices.Equal(grace.Features, allFeatures) || len(grace.DeniedFeatures) != 0 {
+		t.Fatalf("grace projection = %+v", grace)
+	}
+
+	env.now = expires.Add(LicenseGracePeriod + time.Hour)
+	if err := env.svc.SetProfile(model.LicenseProfileOff, true); err != nil {
+		t.Fatal(err)
+	}
+	profileOff, err := OrgLicenseStatusForScope(env.db, scopeA)
+	if err != nil {
+		t.Fatalf("profile off status: %v", err)
+	}
+	if profileOff.Enforced || profileOff.Profile != model.LicenseProfileOff ||
+		profileOff.State != model.LicenseStateExpired || profileOff.Pro ||
+		!slices.Equal(profileOff.Features, allFeatures) || len(profileOff.DeniedFeatures) != 0 {
+		t.Fatalf("profile off projection = %+v", profileOff)
+	}
+	assertNoOrgLicenseForbiddenFields(t, profileOff)
+
+	if err := env.svc.SetProfile(model.LicenseProfileSelfHosted, true); err != nil {
+		t.Fatal(err)
+	}
+	validNow := env.now.Add(2 * time.Hour)
+	env.now = validNow
+	env.configureLicense(allFeatures, quotas, validNow.Add(-time.Hour), validNow.Add(24*time.Hour))
+	statusA, err := OrgLicenseStatusForScope(env.db, scopeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusB, err := OrgLicenseStatusForScope(env.db, scopeB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statusA.State != model.LicenseStateValid || statusB.State != model.LicenseStateValid {
+		t.Fatalf("valid license states = A=%s B=%s", statusA.State, statusB.State)
+	}
+	if statusA.SeatLimit != 5 || statusA.SeatsUsed != 2 || statusB.SeatLimit != 2 || statusB.SeatsUsed != 2 {
+		t.Fatalf("seats A=%d/%d B=%d/%d", statusA.SeatsUsed, statusA.SeatLimit, statusB.SeatsUsed, statusB.SeatLimit)
+	}
+	if statusA.Usage[model.LicenseQuotaUsers] != 3 || statusA.Usage[model.LicenseQuotaManagedDevices] != 3 ||
+		statusA.Usage[model.LicenseQuotaAssignments] != 1 || statusA.Usage[model.LicenseQuotaAddressBookEntries] != 3 {
+		t.Fatalf("org A usage = %v", statusA.Usage)
+	}
+	if statusA.Quotas[model.LicenseQuotaUsers] != 10 || statusA.Quotas[model.LicenseQuotaRelayChannels] != 2 {
+		t.Fatalf("org A quotas = %v", statusA.Quotas)
+	}
+	if !slices.Equal(statusA.OverQuota, []string{model.LicenseQuotaAddressBookEntries, model.LicenseQuotaManagedDevices}) {
+		t.Fatalf("org A over_quota = %v, want address_book_entries+managed_devices", statusA.OverQuota)
+	}
+	if statusB.Usage[model.LicenseQuotaUsers] != 2 || statusB.Usage[model.LicenseQuotaManagedDevices] != 1 ||
+		statusB.Usage[model.LicenseQuotaAssignments] != 1 || statusB.Usage[model.LicenseQuotaAddressBookEntries] != 1 {
+		t.Fatalf("org B usage = %v", statusB.Usage)
+	}
+	if _, ok := statusB.Usage[model.LicenseQuotaRelayChannels]; ok {
+		t.Fatalf("org B relay_channels usage = %v", statusB.Usage)
+	}
+
+	dashboardA, err := OrgDashboardForScope(env.db, scopeA)
+	if err != nil {
+		t.Fatalf("dashboard A: %v", err)
+	}
+	if *dashboardA != (OrgDashboardStats{
+		OrganizationId: orgA.Id, TotalUsers: 3, EnabledUsers: 2, DisabledUsers: 1,
+		TotalGroups: 3, TotalDeviceGroups: 1, TotalDevices: 2,
+	}) {
+		t.Fatalf("dashboard A = %+v", dashboardA)
+	}
+	dashboardB, err := OrgDashboardForScope(env.db, scopeB)
+	if err != nil {
+		t.Fatalf("dashboard B: %v", err)
+	}
+	if *dashboardB != (OrgDashboardStats{
+		OrganizationId: orgB.Id, TotalUsers: 2, EnabledUsers: 2, DisabledUsers: 0,
+		TotalGroups: 2, TotalDeviceGroups: 1, TotalDevices: 1,
+	}) {
+		t.Fatalf("dashboard B = %+v", dashboardB)
+	}
+	if _, err := OrgDashboardForScope(env.db, GlobalScope()); !errors.Is(err, ErrOrgScopeRequired) {
+		t.Fatalf("dashboard global scope error = %v, want ErrOrgScopeRequired", err)
 	}
 }
 

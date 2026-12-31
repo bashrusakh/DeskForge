@@ -74,7 +74,7 @@ generated from the annotations in the controllers; regenerate them with
 | `/admin/` | Admin UI (SPA) |
 | `/api/admin/*` | Admin UI REST API; public login/config/capability routes, personal/self-service routes, privileged console routes, and flag-gated organization routes |
 | `/api/admin/organization/*` | Stage-2 global organization administration (global administrator only, requires `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`) |
-| `/api/admin/org/*` | Organization portal: organization administrator own organization or global administrator selected `org_id` (reads and user management, flag-gated) |
+| `/api/admin/org/*` | Organization portal (25 flag-gated routes): organization administrator own organization or global administrator selected `org_id`; reads, user management, devices/device groups and read-only audit history |
 | `/api/*` | PC client API (login, address book, peers) |
 | `/swagger/*`, `/admin/swagger/*` | Client and admin Swagger docs when the effective `app.show-swagger` setting is 1 (on by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
@@ -172,29 +172,37 @@ some API-only surfaces have no page (server audit, for example), and the account
 directory read backs shared components rather than a page of its own. With
 organizations enabled, a persisted `org_admin` of its own enabled organization
 also gets read-only access to that organization's login history, connection/file
-audit and server audit lists (organization > 0 rows only); log deletion and ACL
-administration remain global-staff administrator actions. With organizations
-enabled, an `org_admin` may also manage peers of its own enabled organization
-(`GET /api/admin/peer/list`, `GET /api/admin/peer/detail/{id}` and
+audit and server audit lists (organization > 0 rows only) through
+the organization portal `/api/admin/org/*` routes below, plus the legacy
+own-organization reads and peer/device-group/device-token mutations described
+here; log deletion and ACL administration remain global-staff administrator
+actions. The portal also exposes own-organization user detail, a read-only user
+group directory, peer list/detail/status/assign/delete and device-group
+list/detail/create/update/delete; injected `org_id` query values are ignored for
+`org_admin`. The legacy peer routes (`GET /api/admin/peer/list`,
+`GET /api/admin/peer/detail/{id}`,
 `POST /api/admin/peer/update|assign|status|delete|batchDelete`), device groups
 (`/api/admin/device_group/*`) and device API tokens
-(`/api/admin/device_token/*`); injected `org_id` query values are ignored for
-it. `peer/create` and `peer/import` remain global-staff-only. User groups
-(`/api/admin/group/*`) remain on the existing administrator-only global-staff
-guard: `org_admin` and `org_member` are denied, and the `org_admin` route
-whitelist stays limited to peers, device groups and device API tokens. Global
-staff must supply the validated `org_id` query parameter when creating a user
-group, device group or device API token (missing, malformed, unknown or
-disabled selections return the bounded `101` Params error). With organizations
-enabled, a created user group stores that validated `organization_id`
-transactionally and no organization-0 user group is created; user-group update
-writes only the form's `name` and `type` fields, never `organization_id`, and
-update/delete of a missing or out-of-scope target returns the not-found
-envelope without mutating the target. Global administrators and operators keep
-the legacy `GlobalScope` for device groups and device tokens, and global
-administrators keep it for user groups. `org_member` is denied on these admin
-routes, and flag-off keeps the original guard and organization-0 user-group
-behavior.
+(`/api/admin/device_token/*`) keep their stage-4 dual-role behavior for
+`org_admin`; `peer/create` and `peer/import` remain global-staff-only. User
+groups (`/api/admin/group/*`) remain on the existing administrator-only
+global-staff guard: `org_admin` and `org_member` are denied, and no mutation
+routes are exposed under `/api/admin/org/group/*`; the portal's
+`GET /api/admin/org/group/list` is a read-only own-organization directory only.
+Admin address books/collections/rules, tags, share records, user tokens, access
+policy, global user administration, license mutations, backup and device-token
+UI surface are not opened in the organization portal. Global staff must supply
+the validated `org_id` query parameter when creating a user group, device group
+or device API token (missing, malformed, unknown or disabled selections return
+the bounded `101` Params error). With organizations enabled, a created user
+group stores that validated `organization_id` transactionally and no
+organization-0 user group is created; user-group update writes only the form's
+`name` and `type` fields, never `organization_id`, and update/delete of a
+missing or out-of-scope target returns the not-found envelope without mutating
+the target. Global administrators and operators keep the legacy `GlobalScope`
+for device groups and device tokens, and global administrators keep it for user
+groups. `org_member` is denied on these admin routes, and flag-off keeps the
+original guard and organization-0 user-group behavior.
 
 Upgrading from the single `is_admin` flag (schema 309) keeps former admins as
 `admin` and makes every other account `self-service`; the legacy column is
@@ -202,27 +210,25 @@ dropped, so role is the only stored source. The native client's `is_admin`
 field remains in the current-user payload as a read-only compatibility
 projection of `role = 'admin'`; it is never written back.
 
-## Organization portal (stage 3)
+## Organization portal
 
-The organization portal was introduced with schema 313 (the stage-1
-`organizations` root table, `users.organization_id` and `users.org_role`);
-schema 314 adds the organization data-plane columns, indexes, canonical
-identity keys and startup attribution described under
-[Secrets and schema](#secrets-and-schema). Stage 3 adds no UI. It is controlled
-by `app.organizations-enabled`
-(`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED`, default `false`). With the flag off,
-none of the organization routes below are registered, existing routes and
-single-tenant behavior are unchanged, and authenticated requests, including
-device-token routes observed by route class, record only throttled, bounded
-shadow counters: route class, bounded scope kind (`global`, `org`, `none` for
-non-user device-token credentials, or `invalid`), rows that would be filtered,
-routes without scope and unexpected divergences. `rows_would_filter` remains `0`
-because legacy data-plane reads are not scope-converted until stage 4. Shadow
-logs use fixed route templates and never contain usernames, organization names,
-email, tokens, IPs, request bodies, query strings or raw URLs; the default
-single-tenant baseline has zero unexpected divergences.
+The organization portal lives on the schema-313 `organizations` root table,
+`users.organization_id` and `users.org_role`; schema 314 adds the organization
+data-plane columns, indexes, canonical identity keys and startup attribution
+described under [Secrets and schema](#secrets-and-schema). It is controlled by
+`app.organizations-enabled` (`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED`, default
+`false`). With the flag off, none of the organization routes below are
+registered, existing routes and single-tenant behavior are unchanged, and
+authenticated requests, including device-token routes observed by route class,
+record only throttled, bounded shadow counters: route class, bounded scope kind
+(`global`, `org`, `none` for non-user device-token credentials, or `invalid`),
+rows that would be filtered, routes without scope and unexpected divergences.
+Shadow logs use fixed route templates and never contain usernames, organization
+names, email, tokens, IPs, request bodies, query strings or raw URLs; the
+default single-tenant baseline has zero unexpected divergences.
 
-With the flag on, every route remains additive and existing routes keep their
+With the flag on, the 25 `/api/admin/org/*` routes and the 5 global
+`/api/admin/organization/*` routes are additive and existing routes keep their
 guards:
 
 | Route | Access and behavior |
@@ -235,7 +241,23 @@ guards:
 | `GET /api/admin/org/current` | Read-only selected/own organization metadata |
 | `GET /api/admin/org/license` | Read-only license projection: state, expiry, complete known granted and denied license features, quotas and only this organization's usage/seats; device quotas count peers owned by the organization (`peers.organization_id`) with the same managed/assignment predicates as global usage; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
 | `GET /api/admin/org/users` | Read-only paginated organization members; excludes global staff accounts and organization 0; not gated by the `multi_user` feature |
+| `GET /api/admin/org/users/detail/{id}` | Read-only one organization member; global staff, organization 0, foreign-organization, missing and invalid ids return the indistinguishable not-found result |
+| `GET /api/admin/org/group/list` | Read-only directory of user groups belonging to the selected organization only; excludes foreign-organization and organization-0 groups; requires the `device_groups` feature like `/api/admin/group/*`; no user-group mutations are exposed under `/api/admin/org/group/*` |
 | `GET /api/admin/org/dashboard` | Organization-only counters: users/statuses, groups, device groups and catalog devices owned by the organization (`peers.organization_id`) |
+| `GET /api/admin/org/peer/list` | Read-only paginated organization devices with the shared presence overlay, snapshot time and presence window |
+| `GET /api/admin/org/peer/detail/{id}` | Read-only one organization device row with presence; foreign, organization-0, missing and invalid ids use the same not-found result |
+| `POST /api/admin/org/peer/status` | Enable/disable one matched organization device through HBBS with read-back and `peer_status` audit; foreign and missing rows are rejected before HBBS |
+| `POST /api/admin/org/peer/assign` | Assign/clear owner and/or device group on one organization device; target user must be an enabled self-service member and device group must belong to the same organization; `peer_assign` audit |
+| `POST /api/admin/org/peer/delete` | Delete one organization device registration through HBBS and reconcile the projection row as history; failure audit is organization 0, success `peer_delete` audit belongs to the peer organization |
+| `GET /api/admin/org/device_group/list` | Read-only paginated organization device groups; requires `device_groups` |
+| `GET /api/admin/org/device_group/detail/{id}` | Read-only one organization device group; foreign/missing ids return the not-found result; requires `device_groups` |
+| `POST /api/admin/org/device_group/create` | Creates a device group in the organization selected by scope (injected org fields ignored); rejects enforced expired licenses before the `device_groups` feature check |
+| `POST /api/admin/org/device_group/update` | Renames one organization device group; organization ownership is fenced; requires `device_groups` |
+| `POST /api/admin/org/device_group/delete` | Deletes one organization device group, clears scoped peers' `group_id`, removes its grants and audits `device_group_delete`; requires `device_groups` |
+| `GET /api/admin/org/login_log/list` | Read-only paginated organization login history (`organization_id > 0` only, soft-deleted rows hidden); not feature-gated |
+| `GET /api/admin/org/audit_conn/list` | Read-only paginated organization connection audit history (`organization_id > 0` only) with `created_at_unix`; requires `audit` |
+| `GET /api/admin/org/audit_file/list` | Read-only paginated organization file audit history (`organization_id > 0` only); requires `audit` |
+| `GET /api/admin/org/server_audit/list` | Read-only paginated organization server-observed audit history (`organization_id > 0` only); not feature-gated; no delete or export under `/org/` |
 | `POST /api/admin/org/users/create` | `org_admin` own organization or global administrator validated `org_id`; creates a self-service member with org role `org_admin`/`org_member`, an organization-owned group or the organization default group, optional bcrypt password, optional status `1`/`2`; requires `multi_user` unless the activation profile is `off`, rejects enforced expired licenses, enforces seat and global user quotas, audited |
 | `POST /api/admin/org/users/update` | Optional `username`, `email`, `nickname`, `remark`, `group_id` and `org_role` pointers; status, global role and `organization_id` are not writable; self organization-role changes and last-active-`org_admin` demotion are refused; organization-role changes revoke target tokens in the same transaction; audited |
 | `POST /api/admin/org/users/status` | Sets status `1` enabled or `2` disabled/blocked; self status changes and disabling the last active `org_admin` are refused; disabling revokes all target sessions/tokens in the same transaction; audited |
@@ -274,6 +296,37 @@ legacy demotion behavior. The shared
 service scope requires a non-zero `OrgId` (or explicit global scope) and rejects
 zero/invalid scope instead of matching all rows; direct object reads and batch
 helpers return not-found for foreign ids and reject a mixed batch as a whole.
+
+Organization portal feature policy mirrors the existing route table:
+`GET /api/admin/org/group/list` and `/api/admin/org/device_group/*` require
+`device_groups`; `/api/admin/org/users/*` mutations require `multi_user` (with
+the enforced-expiry check before the feature check); `/api/admin/org/audit_conn/list`
+and `/api/admin/org/audit_file/list` require `audit`; `GET /api/admin/org/current`,
+`/license`, `/dashboard`, `/users`, `/users/detail/{id}`, `/peer/*`,
+`/login_log/list` and `/server_audit/list` remain ungated. With the activation
+profile `off` every feature gate is a no-op. Audit reads are GET-only and
+organization-scoped: foreign-organization and organization-0 rows are excluded,
+and there are no delete, batchDelete or detail routes under `/api/admin/org/`
+for audit tables; existing `/api/admin/{login_log,audit_conn,audit_file,server_audit}/delete|batchDelete`
+routes remain global-administrator-only (`org_admin` receives `403`). Admin
+address books/collections/rules, tags, share records, user-token administration,
+access control, global user administration, license mutations, backup and
+device-token UI are not opened by the organization portal; the legacy
+device-token routes keep their existing dual-role behavior. No new batch
+mutation endpoint is added; the existing mixed-organization batch behavior on
+legacy peer/log routes is preserved.
+
+The login and current-user payloads add optional `organizations_enabled`,
+`organization_id` and `org_role` fields populated only while the flag is on;
+flag-off JSON stays byte-identical. With the flag on, `route_names` adds the
+organization portal routes (`OrgHome`, `OrgUsers`, `OrgUserAdd`, `OrgUserEdit`,
+`OrgLicense`, `OrgAudit`, `OrgDevices`, `OrgDeviceGroups`) to a persisted
+`org_admin`'s self-service projection, keeps `org_member` on the personal
+surface, keeps global `admin` at `["*"]`, and leaves operator/auditor unchanged.
+The console landing/deep-link contract uses this projection: a flag-on
+`org_admin` lands on `OrgHome`, `org_member` on the personal surface and global
+roles on the dashboard; unauthenticated redirects preserve the full intended
+path including query, and `org_admin` URLs never carry `org_id`.
 
 For those organization routes and provisioning paths, seats count only enabled
 self-service members with `org_role` `org_admin` or `org_member`; disabled
@@ -327,23 +380,24 @@ seat limits.
 With the flag off, registration, LDAP and OAuth provisioning keep their legacy
 single-tenant behavior.
 
-No batch mutation endpoint or organization user detail endpoint is added. The
-existing `AllByIDsInScope` mixed-organization batch helper test remains the
-batch coverage, and IDOR tests cover every new organization user endpoint. The
-exhaustive route matrix classifies every registered route template into exactly
-one of `public`, `personal`, `global-admin`, `org`, `device-token` or
-`capability`; an unlisted route fails the router test rather than falling into a
-default class. Stage 5 organization UI is not part of this surface. Stage 4
-data-plane isolation is delivered in bounded packages; ACL evaluation and
-administration, log visibility and audit attribution, peer organization
-lifecycle and peer admin org_admin scoping, device groups, device API tokens,
-the device deploy/deploy-policy/CLI APIs, and Stage 3 device attribution on
-`peers.organization_id` are organization-isolated while the flag is on. Known
-residual gaps include OAuth
-existing-account email matching that can link a provider identity to an existing
-account in another organization, remaining `DefaultGroupIdFor`/group assignment
-paths, and the multi-organization public-registration policy boundary; stage 3
-intentionally does not change those existing OAuth email-match semantics.
+Stage 5 adds the additive organization portal reads, including
+`GET /api/admin/org/users/detail/{id}`, the read-only own-organization group
+directory, devices/device groups and read-only audit history; no batch user
+mutation endpoint is added. The existing `AllByIDsInScope` mixed-organization
+batch helper tests and IDOR tests cover foreign/absent targets and the preserved
+legacy route batch behavior. The exhaustive route matrix classifies every
+registered route template into exactly one of `public`, `personal`,
+`global-admin`, `org`, `device-token` or `capability`; an unlisted route fails
+the router test rather than falling into a default class. Stage 4 data-plane
+isolation (ACL evaluation and administration, log visibility and audit
+attribution, peer organization lifecycle and peer admin org_admin scoping,
+device groups, device API tokens, the device deploy/deploy-policy/CLI APIs, and
+device attribution on `peers.organization_id`) remains organization-isolated
+while the flag is on. Known residual gaps include OAuth existing-account email
+matching that can link a provider identity to an existing account in another
+organization, remaining `DefaultGroupIdFor`/group assignment paths, and the
+multi-organization public-registration policy boundary; the existing OAuth
+email-match semantics are intentionally unchanged.
 
 ## Peer organization and lifecycle (stage 4)
 

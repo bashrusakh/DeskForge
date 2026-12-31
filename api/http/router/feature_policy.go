@@ -21,7 +21,8 @@ type FeatureGate struct {
 //
 //	| Feature               | Existing route groups                                            |
 //	| sso                   | /api/admin/oauth/* (provider management only)                    |
-//	| audit                 | /api/admin/audit_conn/*, /api/admin/audit_file/*                  |
+//	| audit                 | /api/admin/audit_conn/*, /api/admin/audit_file/*,                 |
+//	|                       | /api/admin/org/audit_conn/*, /api/admin/org/audit_file/*          |
 //	| web_client            | /webclient/*, /webclient-config/index.js, /ws/id, /ws/relay,      |
 //	|                       | /api/shared-peer, /api/server-config,                            |
 //	|                       | /api/admin/address_book/shareByWebClient                         |
@@ -63,9 +64,19 @@ type FeatureGate struct {
 // limited, with server-audit reads for administrator/auditor (deletes
 // administrator-only), metrics for administrator, operator and auditor, and
 // device tokens for administrator/operator.
+//
+// Inside the organization portal the same split applies: /api/admin/org/
+// {current,license,dashboard,users,users/detail/*,peer/*,login_log/list,
+// server_audit/list} stay ungated, while /api/admin/org/group/list and
+// /api/admin/org/device_group/* use device_groups, /api/admin/org/users/*
+// mutations use multi_user, and /api/admin/org/audit_conn/list and
+// /api/admin/org/audit_file/list use audit.
 var FeatureGatePolicy = []FeatureGate{
 	{Feature: model.LicenseFeatureSSO, RouteGroups: []string{"/api/admin/oauth/* (provider management only)"}},
-	{Feature: model.LicenseFeatureAudit, RouteGroups: []string{"/api/admin/audit_conn/*", "/api/admin/audit_file/*"}},
+	{Feature: model.LicenseFeatureAudit, RouteGroups: []string{
+		"/api/admin/audit_conn/*", "/api/admin/audit_file/*",
+		"/api/admin/org/audit_conn/*", "/api/admin/org/audit_file/*",
+	}},
 	{Feature: model.LicenseFeatureWebClient, RouteGroups: []string{
 		"/webclient/*", "/webclient-config/index.js", "/ws/id", "/ws/relay",
 		"/api/shared-peer", "/api/server-config",
