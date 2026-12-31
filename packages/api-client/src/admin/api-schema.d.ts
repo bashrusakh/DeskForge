@@ -3786,6 +3786,9 @@ export interface components {
             has_local_password?: boolean;
             id?: number;
             nickname?: string;
+            org_role?: string;
+            organization_id?: number;
+            organizations_enabled?: boolean;
             role?: components["schemas"]["model.Role"];
             route_names?: string[];
             token?: string;
@@ -3800,6 +3803,9 @@ export interface components {
             id?: number;
             mfa_required?: boolean;
             nickname?: string;
+            org_role?: string;
+            organization_id?: number;
+            organizations_enabled?: boolean;
             role?: components["schemas"]["model.Role"];
             route_names?: string[];
             token?: string;
@@ -3833,6 +3839,9 @@ export interface components {
             has_local_password?: boolean;
             id?: number;
             nickname?: string;
+            org_role?: string;
+            organization_id?: number;
+            organizations_enabled?: boolean;
             recovery_codes?: string[];
             role?: components["schemas"]["model.Role"];
             route_names?: string[];

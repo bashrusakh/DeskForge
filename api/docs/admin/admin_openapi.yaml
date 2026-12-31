@@ -336,6 +336,12 @@ components:
           type: integer
         nickname:
           type: string
+        org_role:
+          type: string
+        organization_id:
+          type: integer
+        organizations_enabled:
+          type: boolean
         role:
           $ref: '#/components/schemas/model.Role'
         route_names:
@@ -365,6 +371,12 @@ components:
           type: boolean
         nickname:
           type: string
+        org_role:
+          type: string
+        organization_id:
+          type: integer
+        organizations_enabled:
+          type: boolean
         role:
           $ref: '#/components/schemas/model.Role'
         route_names:
@@ -429,6 +441,12 @@ components:
           type: integer
         nickname:
           type: string
+        org_role:
+          type: string
+        organization_id:
+          type: integer
+        organizations_enabled:
+          type: boolean
         recovery_codes:
           items:
             type: string

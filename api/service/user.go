@@ -1022,9 +1022,15 @@ func (us *UserService) HasRole(u *model.User, roles ...model.Role) bool {
 	return false
 }
 
-// RouteNames
+// RouteNames returns the admin-console route projection for u, including the
+// organization portal routes for an organization administrator when the
+// organization feature is enabled.
 func (us *UserService) RouteNames(u *model.User) []string {
-	return model.RouteNamesForRole(us.Role(u))
+	orgRole := ""
+	if u != nil {
+		orgRole = u.OrgRole
+	}
+	return model.RouteNamesForPrincipal(us.Role(u), orgRole, organizationsFeatureEnabled())
 }
 
 // GroupUsersChecked preserves the existing picker scope and reports database
