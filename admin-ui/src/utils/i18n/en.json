@@ -4605,5 +4605,158 @@
   },
   "OrgContextErrorHelp": {
     "One": "The organization context could not be loaded. Retry or sign out."
+  },
+  "OrgHomeAddMember": {
+    "One": "Add member"
+  },
+  "OrgHomeOverviewTitle": {
+    "One": "Overview"
+  },
+  "OrgHomeOverviewHelp": {
+    "One": "Members, groups and devices in this organization."
+  },
+  "OrgStatTotalUsers": {
+    "One": "Total users"
+  },
+  "OrgStatEnabledUsers": {
+    "One": "Enabled users"
+  },
+  "OrgStatDisabledUsers": {
+    "One": "Disabled users"
+  },
+  "OrgStatGroups": {
+    "One": "User groups"
+  },
+  "OrgStatDeviceGroups": {
+    "One": "Device groups"
+  },
+  "OrgStatDevices": {
+    "One": "Devices"
+  },
+  "OrgHomeLicenseTitle": {
+    "One": "Seats and license"
+  },
+  "OrgHomeLicenseHelp": {
+    "One": "Seat usage and the current license summary."
+  },
+  "OrgSeatUsage": {
+    "One": "{used} / {limit}"
+  },
+  "OrgSeatLabel": {
+    "One": "Seats"
+  },
+  "OrgSeatsHelp": {
+    "One": "Seats count enabled organization members. A limit of 0 means unlimited."
+  },
+  "OrgUnlimited": {
+    "One": "Unlimited"
+  },
+  "OrgQuotaOver": {
+    "One": "Over limit"
+  },
+  "OrgQuotaWithin": {
+    "One": "Within limit"
+  },
+  "OrgSeatLimitExceeded": {
+    "One": "Seats in use exceed the organization seat limit."
+  },
+  "OrgHomeLicenseExpiredAlert": {
+    "One": "The license has expired. Organization changes may be blocked until the license is renewed or extended."
+  },
+  "OrgHomeLicenseGraceAlert": {
+    "One": "The license is in its grace period. {count} day(s) left before changes are blocked."
+  },
+  "OrgHomeOpenLicense": {
+    "One": "Open license details"
+  },
+  "OrgHomeLinksTitle": {
+    "One": "Organization links"
+  },
+  "OrgHomeLinkUsers": {
+    "One": "Manage users"
+  },
+  "OrgHomeLinkDevices": {
+    "One": "Manage devices"
+  },
+  "OrgHomeLinkAudit": {
+    "One": "View audit history"
+  },
+  "OrgHomeLoading": {
+    "One": "Loading organization overview…"
+  },
+  "OrgHomeCurrentLoadFailed": {
+    "One": "Organization details could not be refreshed."
+  },
+  "OrgHomeDashboardFailed": {
+    "One": "Organization totals could not be loaded."
+  },
+  "OrgHomeLicenseFailed": {
+    "One": "The license summary could not be loaded."
+  },
+  "OrgRefreshFailedPrevious": {
+    "One": "Refresh failed. Showing the last loaded data, not current data."
+  },
+  "OrgRefreshing": {
+    "One": "Refreshing…"
+  },
+  "OrgLicenseReadOnlyNotice": {
+    "One": "This organization license view is read-only. License activation and changes are managed by a server administrator."
+  },
+  "OrgLicenseLoading": {
+    "One": "Loading organization license…"
+  },
+  "OrgLicenseLoadFailed": {
+    "One": "The organization license could not be loaded."
+  },
+  "OrgLicenseEnforcedLabel": {
+    "One": "Enforcement"
+  },
+  "OrgLicenseEnforced": {
+    "One": "Enforced"
+  },
+  "OrgLicenseNotEnforced": {
+    "One": "Not enforced"
+  },
+  "OrgLicenseFeaturesTitle": {
+    "One": "License features"
+  },
+  "OrgLicenseLimitsTitle": {
+    "One": "Limits and usage"
+  },
+  "OrgLicenseLimitsHelp": {
+    "One": "Seat usage and organization usage against license quotas."
+  },
+  "OrgLicenseQuotaColumn": {
+    "One": "Quota"
+  },
+  "OrgLicenseLimitColumn": {
+    "One": "Limit"
+  },
+  "OrgLicenseUsedColumn": {
+    "One": "Used"
+  },
+  "OrgLicenseRemainingColumn": {
+    "One": "Remaining"
+  },
+  "OrgLicenseStatusColumn": {
+    "One": "Status"
+  },
+  "OrgRequestFailed": {
+    "One": "The request failed. Try again."
+  },
+  "OrgErrorLicenseExpired": {
+    "One": "The license has expired. This action is blocked until the license is renewed."
+  },
+  "OrgErrorFeatureNotIncluded": {
+    "One": "This feature is not included in the current license."
+  },
+  "OrgErrorSeatLimit": {
+    "One": "The organization seat limit has been reached."
+  },
+  "OrgErrorUsersQuota": {
+    "One": "The server user quota has been reached."
+  },
+  "OrgErrorQuotaExceeded": {
+    "One": "A license quota has been reached."
   }
 }

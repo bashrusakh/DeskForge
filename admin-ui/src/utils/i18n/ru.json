@@ -4631,5 +4631,161 @@
   },
   "OrgContextErrorHelp": {
     "One": "Не удалось загрузить контекст организации. Повторите попытку или выйдите из системы."
+  },
+  "OrgHomeAddMember": {
+    "One": "Добавить участника"
+  },
+  "OrgHomeOverviewTitle": {
+    "One": "Обзор"
+  },
+  "OrgHomeOverviewHelp": {
+    "One": "Участники, группы и устройства этой организации."
+  },
+  "OrgStatTotalUsers": {
+    "One": "Всего пользователей"
+  },
+  "OrgStatEnabledUsers": {
+    "One": "Активные пользователи"
+  },
+  "OrgStatDisabledUsers": {
+    "One": "Отключённые пользователи"
+  },
+  "OrgStatGroups": {
+    "One": "Группы пользователей"
+  },
+  "OrgStatDeviceGroups": {
+    "One": "Группы устройств"
+  },
+  "OrgStatDevices": {
+    "One": "Устройства"
+  },
+  "OrgHomeLicenseTitle": {
+    "One": "Места и лицензия"
+  },
+  "OrgHomeLicenseHelp": {
+    "One": "Использование мест и сводка текущей лицензии."
+  },
+  "OrgSeatUsage": {
+    "One": "{used} / {limit}"
+  },
+  "OrgSeatLabel": {
+    "One": "Места"
+  },
+  "OrgSeatsHelp": {
+    "One": "Места учитывают активных участников организации. Лимит 0 означает отсутствие ограничения."
+  },
+  "OrgUnlimited": {
+    "One": "Без ограничения"
+  },
+  "OrgQuotaOver": {
+    "One": "Сверх лимита"
+  },
+  "OrgQuotaWithin": {
+    "One": "В пределах лимита"
+  },
+  "OrgSeatLimitExceeded": {
+    "One": "Используемые места превышают лимит мест организации."
+  },
+  "OrgHomeLicenseExpiredAlert": {
+    "One": "Срок лицензии истёк. Изменения организации могут быть заблокированы до продления лицензии."
+  },
+  "OrgHomeLicenseGraceAlert": {
+    "One": "Льготный период лицензии. Остался {count} день до блокировки изменений.",
+    "Few": "Льготный период лицензии. Осталось {count} дня до блокировки изменений.",
+    "Many": "Льготный период лицензии. Осталось {count} дней до блокировки изменений.",
+    "Other": "Льготный период лицензии. Осталось {count} дня до блокировки изменений."
+  },
+  "OrgHomeOpenLicense": {
+    "One": "Открыть сведения о лицензии"
+  },
+  "OrgHomeLinksTitle": {
+    "One": "Ссылки организации"
+  },
+  "OrgHomeLinkUsers": {
+    "One": "Управление пользователями"
+  },
+  "OrgHomeLinkDevices": {
+    "One": "Управление устройствами"
+  },
+  "OrgHomeLinkAudit": {
+    "One": "Журнал аудита"
+  },
+  "OrgHomeLoading": {
+    "One": "Загрузка обзора организации…"
+  },
+  "OrgHomeCurrentLoadFailed": {
+    "One": "Не удалось обновить сведения об организации."
+  },
+  "OrgHomeDashboardFailed": {
+    "One": "Не удалось загрузить итоги организации."
+  },
+  "OrgHomeLicenseFailed": {
+    "One": "Не удалось загрузить сводку лицензии."
+  },
+  "OrgRefreshFailedPrevious": {
+    "One": "Не удалось обновить. Показаны последние загруженные данные, а не текущие."
+  },
+  "OrgRefreshing": {
+    "One": "Обновление…"
+  },
+  "OrgLicenseReadOnlyNotice": {
+    "One": "Сведения о лицензии организации доступны только для чтения. Активацией и изменением лицензии управляет администратор сервера."
+  },
+  "OrgLicenseLoading": {
+    "One": "Загрузка лицензии организации…"
+  },
+  "OrgLicenseLoadFailed": {
+    "One": "Не удалось загрузить лицензию организации."
+  },
+  "OrgLicenseEnforcedLabel": {
+    "One": "Применение"
+  },
+  "OrgLicenseEnforced": {
+    "One": "Применяется"
+  },
+  "OrgLicenseNotEnforced": {
+    "One": "Не применяется"
+  },
+  "OrgLicenseFeaturesTitle": {
+    "One": "Функции лицензии"
+  },
+  "OrgLicenseLimitsTitle": {
+    "One": "Лимиты и использование"
+  },
+  "OrgLicenseLimitsHelp": {
+    "One": "Использование мест и организации в рамках квот лицензии."
+  },
+  "OrgLicenseQuotaColumn": {
+    "One": "Квота"
+  },
+  "OrgLicenseLimitColumn": {
+    "One": "Лимит"
+  },
+  "OrgLicenseUsedColumn": {
+    "One": "Использовано"
+  },
+  "OrgLicenseRemainingColumn": {
+    "One": "Осталось"
+  },
+  "OrgLicenseStatusColumn": {
+    "One": "Статус"
+  },
+  "OrgRequestFailed": {
+    "One": "Не удалось выполнить запрос. Повторите попытку."
+  },
+  "OrgErrorLicenseExpired": {
+    "One": "Срок лицензии истёк. Действие заблокировано до продления лицензии."
+  },
+  "OrgErrorFeatureNotIncluded": {
+    "One": "Эта функция не включена в текущую лицензию."
+  },
+  "OrgErrorSeatLimit": {
+    "One": "Достигнут лимит мест организации."
+  },
+  "OrgErrorUsersQuota": {
+    "One": "Достигнута квота пользователей сервера."
+  },
+  "OrgErrorQuotaExceeded": {
+    "One": "Достигнута квота лицензии."
   }
 }

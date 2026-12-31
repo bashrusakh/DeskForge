@@ -4591,5 +4591,158 @@
   },
   "OrgContextErrorHelp": {
     "One": "无法加载组织上下文。请重试或退出登录。"
+  },
+  "OrgHomeAddMember": {
+    "One": "添加成员"
+  },
+  "OrgHomeOverviewTitle": {
+    "One": "概览"
+  },
+  "OrgHomeOverviewHelp": {
+    "One": "此组织的成员、组和设备。"
+  },
+  "OrgStatTotalUsers": {
+    "One": "用户总数"
+  },
+  "OrgStatEnabledUsers": {
+    "One": "已启用用户"
+  },
+  "OrgStatDisabledUsers": {
+    "One": "已禁用用户"
+  },
+  "OrgStatGroups": {
+    "One": "用户组"
+  },
+  "OrgStatDeviceGroups": {
+    "One": "设备组"
+  },
+  "OrgStatDevices": {
+    "One": "设备"
+  },
+  "OrgHomeLicenseTitle": {
+    "One": "席位与许可证"
+  },
+  "OrgHomeLicenseHelp": {
+    "One": "席位使用情况和当前许可证摘要。"
+  },
+  "OrgSeatUsage": {
+    "One": "{used} / {limit}"
+  },
+  "OrgSeatLabel": {
+    "One": "席位"
+  },
+  "OrgSeatsHelp": {
+    "One": "席位统计已启用的组织成员。限额为 0 表示不限制。"
+  },
+  "OrgUnlimited": {
+    "One": "无限制"
+  },
+  "OrgQuotaOver": {
+    "One": "超出限制"
+  },
+  "OrgQuotaWithin": {
+    "One": "未超限"
+  },
+  "OrgSeatLimitExceeded": {
+    "One": "已用席位超过组织席位限制。"
+  },
+  "OrgHomeLicenseExpiredAlert": {
+    "One": "许可证已过期。在许可证续期之前，组织更改可能会被阻止。"
+  },
+  "OrgHomeLicenseGraceAlert": {
+    "One": "许可证处于宽限期。距离更改被阻止还剩 {count} 天。"
+  },
+  "OrgHomeOpenLicense": {
+    "One": "查看许可证详情"
+  },
+  "OrgHomeLinksTitle": {
+    "One": "组织链接"
+  },
+  "OrgHomeLinkUsers": {
+    "One": "管理用户"
+  },
+  "OrgHomeLinkDevices": {
+    "One": "管理设备"
+  },
+  "OrgHomeLinkAudit": {
+    "One": "查看审计记录"
+  },
+  "OrgHomeLoading": {
+    "One": "正在加载组织概览…"
+  },
+  "OrgHomeCurrentLoadFailed": {
+    "One": "无法刷新组织详情。"
+  },
+  "OrgHomeDashboardFailed": {
+    "One": "无法加载组织统计。"
+  },
+  "OrgHomeLicenseFailed": {
+    "One": "无法加载许可证摘要。"
+  },
+  "OrgRefreshFailedPrevious": {
+    "One": "刷新失败。显示的是上次加载的数据，而非当前数据。"
+  },
+  "OrgRefreshing": {
+    "One": "正在刷新…"
+  },
+  "OrgLicenseReadOnlyNotice": {
+    "One": "此组织许可证视图为只读。许可证激活和更改由服务器管理员管理。"
+  },
+  "OrgLicenseLoading": {
+    "One": "正在加载组织许可证…"
+  },
+  "OrgLicenseLoadFailed": {
+    "One": "无法加载组织许可证。"
+  },
+  "OrgLicenseEnforcedLabel": {
+    "One": "执行状态"
+  },
+  "OrgLicenseEnforced": {
+    "One": "已执行"
+  },
+  "OrgLicenseNotEnforced": {
+    "One": "未执行"
+  },
+  "OrgLicenseFeaturesTitle": {
+    "One": "许可证功能"
+  },
+  "OrgLicenseLimitsTitle": {
+    "One": "限制与使用情况"
+  },
+  "OrgLicenseLimitsHelp": {
+    "One": "席位使用情况以及组织在许可证配额内的使用情况。"
+  },
+  "OrgLicenseQuotaColumn": {
+    "One": "配额"
+  },
+  "OrgLicenseLimitColumn": {
+    "One": "上限"
+  },
+  "OrgLicenseUsedColumn": {
+    "One": "已使用"
+  },
+  "OrgLicenseRemainingColumn": {
+    "One": "剩余"
+  },
+  "OrgLicenseStatusColumn": {
+    "One": "状态"
+  },
+  "OrgRequestFailed": {
+    "One": "请求失败，请重试。"
+  },
+  "OrgErrorLicenseExpired": {
+    "One": "许可证已过期。在许可证续期之前，此操作已被阻止。"
+  },
+  "OrgErrorFeatureNotIncluded": {
+    "One": "当前许可证不包含此功能。"
+  },
+  "OrgErrorSeatLimit": {
+    "One": "已达到组织席位限制。"
+  },
+  "OrgErrorUsersQuota": {
+    "One": "已达到服务器用户配额。"
+  },
+  "OrgErrorQuotaExceeded": {
+    "One": "已达到许可证配额。"
   }
 }
