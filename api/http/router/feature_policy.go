@@ -32,7 +32,7 @@ type FeatureGate struct {
 //	|                       | /api/admin/my/address_book_collection/*,                         |
 //	|                       | /api/admin/my/address_book_collection_rule/*                     |
 //	| device_groups         | /api/admin/group/*, /api/admin/device_group/*,                    |
-//	|                       | /api/admin/org/group/*                                            |
+//	|                       | /api/admin/org/group/*, /api/admin/org/device_group/*             |
 //	| api_tokens            | /api/admin/user_token/*                                          |
 //	| multi_user            | /api/admin/user/* (directory and account administration),        |
 //	|                       | /api/admin/org/users/* mutations (read /api/admin/org/users is not gated) |
@@ -80,6 +80,7 @@ var FeatureGatePolicy = []FeatureGate{
 	}},
 	{Feature: model.LicenseFeatureDeviceGroups, RouteGroups: []string{
 		"/api/admin/group/*", "/api/admin/device_group/*", "/api/admin/org/group/*",
+		"/api/admin/org/device_group/*",
 	}},
 	{Feature: model.LicenseFeatureAPITokens, RouteGroups: []string{"/api/admin/user_token/*"}},
 	{Feature: model.LicenseFeatureMultiUser, RouteGroups: []string{

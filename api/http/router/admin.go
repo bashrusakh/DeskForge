@@ -574,7 +574,10 @@ func OrganizationBind(rg *gin.RouterGroup) {
 // routes reject an enforced expired license before requiring the multi_user
 // feature; the read directory and user detail stay available without either.
 // The read-only group directory carries the same device_groups feature gate as
-// the global /admin/group/* routes and exposes no mutation paths.
+// the global /admin/group/* routes and exposes no mutation paths. Peer routes
+// are ungated and scoped like the existing peer services; device-group routes
+// use the device_groups feature, and device-group creation checks the
+// enforced-expiry gate before the feature guard.
 func OrgPortalBind(rg *gin.RouterGroup) {
 	cont := &admin.OrgPortal{}
 	org := rg.Group("/org")
@@ -584,8 +587,22 @@ func OrgPortalBind(rg *gin.RouterGroup) {
 	org.GET("/users", cont.Users)
 	org.GET("/users/detail/:id", cont.UserDetail)
 	org.GET("/dashboard", cont.Dashboard)
+	org.GET("/peer/list", cont.PeerList)
+	org.GET("/peer/detail/:id", cont.PeerDetail)
+	org.POST("/peer/status", cont.PeerStatus)
+	org.POST("/peer/assign", cont.PeerAssign)
+	org.POST("/peer/delete", cont.PeerDelete)
 	groups := org.Group("/group").Use(featureGuard(model.LicenseFeatureDeviceGroups))
 	groups.GET("/list", cont.GroupList)
+	deviceGroups := org.Group("/device_group").Use(featureGuard(model.LicenseFeatureDeviceGroups))
+	deviceGroups.GET("/list", cont.DeviceGroupList)
+	deviceGroups.GET("/detail/:id", cont.DeviceGroupDetail)
+	deviceGroups.POST("/update", cont.DeviceGroupUpdate)
+	deviceGroups.POST("/delete", cont.DeviceGroupDelete)
+	deviceGroupCreate := org.Group("/device_group")
+	deviceGroupCreate.Use(orgExpiredLicenseGate())
+	deviceGroupCreate.Use(featureGuard(model.LicenseFeatureDeviceGroups))
+	deviceGroupCreate.POST("/create", cont.DeviceGroupCreate)
 	mutations := org.Group("/users").
 		Use(middleware.RequireOrgMutationEntitlement()).
 		Use(featureGuard(model.LicenseFeatureMultiUser))
