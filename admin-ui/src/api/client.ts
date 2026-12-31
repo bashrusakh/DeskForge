@@ -1292,3 +1292,44 @@ export const orgDeviceGroupDelete = async (body: OrgDeviceGroupDeleteBody, optio
     signal,
   }), { ...orgRequestOptions, ...options })
 }
+
+// --- organization portal (U5 read-only audit) -------------------------------
+// Read-only wrappers reuse the same scoped query policy: only a global
+// administrator sends ?org_id=N, org_admin omits it, and failures stay local.
+
+type OrgLoginLogListQuery = NonNullable<operations['AdminOrgLoginLogList']['parameters']['query']>
+type OrgAuditConnListQuery = NonNullable<operations['AdminOrgAuditConnList']['parameters']['query']>
+type OrgAuditFileListQuery = NonNullable<operations['AdminOrgAuditFileList']['parameters']['query']>
+type OrgServerAuditListQuery = NonNullable<operations['AdminOrgServerAuditList']['parameters']['query']>
+
+export const orgLoginLogList = async (query: OrgLoginLogListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/login_log/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgAuditConnList = async (query: OrgAuditConnListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/audit_conn/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgAuditFileList = async (query: OrgAuditFileListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/audit_file/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgServerAuditList = async (query: OrgServerAuditListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/server_audit/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}

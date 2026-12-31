@@ -4984,5 +4984,170 @@
   },
   "OrgDeviceGroupDeleteHelp": {
     "One": "使用此组的组织设备将变为未分组，该组将被永久删除；设备和历史记录不会被删除。"
+  },
+  "OrgAuditTabsLabel": {
+    "One": "组织审计分区"
+  },
+  "OrgAuditReadOnlyNotice": {
+    "One": "审计历史为只读，无法在此编辑或删除记录。"
+  },
+  "OrgAuditTabLogin": {
+    "One": "登录历史"
+  },
+  "OrgAuditTabConnections": {
+    "One": "连接"
+  },
+  "OrgAuditTabFiles": {
+    "One": "文件"
+  },
+  "OrgAuditTabServer": {
+    "One": "服务器审计"
+  },
+  "OrgAuditLoading": {
+    "One": "正在加载审计历史…"
+  },
+  "OrgAuditLoadFailed": {
+    "One": "无法加载审计历史。"
+  },
+  "OrgAuditEmptyTitle": {
+    "One": "没有审计记录"
+  },
+  "OrgAuditEmptyHelp": {
+    "One": "没有符合所选筛选条件的记录。"
+  },
+  "OrgAuditUserDirectoryUnavailable": {
+    "One": "无法加载组织用户列表。"
+  },
+  "OrgAuditUserDirectoryFallback": {
+    "One": "列表仍可使用。请在回退字段中按用户 ID 筛选，或留空。"
+  },
+  "OrgAuditUserIdFallback": {
+    "One": "用户 ID 回退"
+  },
+  "OrgAuditUserIdFallbackPlaceholder": {
+    "One": "#ID"
+  },
+  "OrgAuditColumnTime": {
+    "One": "时间"
+  },
+  "OrgAuditColumnAction": {
+    "One": "操作"
+  },
+  "OrgAuditColumnOperator": {
+    "One": "操作者"
+  },
+  "OrgAuditColumnObject": {
+    "One": "对象"
+  },
+  "OrgAuditColumnResult": {
+    "One": "结果"
+  },
+  "OrgAuditColumnContext": {
+    "One": "上下文"
+  },
+  "OrgAuditFilterObjectId": {
+    "One": "对象 ID"
+  },
+  "OrgAuditFilterObjectGuid": {
+    "One": "对象 GUID"
+  },
+  "OrgAuditOperatorSystem": {
+    "One": "系统"
+  },
+  "OrgAuditResultSuccess": {
+    "One": "成功"
+  },
+  "OrgAuditResultFailure": {
+    "One": "失败"
+  },
+  "OrgAuditResultUnknown": {
+    "One": "未知"
+  },
+  "OrgAuditResultPartial": {
+    "One": "部分成功"
+  },
+  "OrgAuditActionPeerDelete": {
+    "One": "设备已删除"
+  },
+  "OrgAuditActionPeerStatus": {
+    "One": "设备状态已更改"
+  },
+  "OrgAuditActionPeerAssign": {
+    "One": "设备分配已更改"
+  },
+  "OrgAuditActionPeerMetadataUpdate": {
+    "One": "设备信息已更新"
+  },
+  "OrgAuditActionMySessionRevoke": {
+    "One": "会话已撤销"
+  },
+  "OrgAuditActionUserDelete": {
+    "One": "用户已删除"
+  },
+  "OrgAuditActionAccessPolicyUpdate": {
+    "One": "访问策略已更新"
+  },
+  "OrgAuditActionAccessGroupDelete": {
+    "One": "访问组已删除"
+  },
+  "OrgAuditActionDeviceGroupDelete": {
+    "One": "设备组已删除"
+  },
+  "OrgAuditActionUserGroupRuleCreate": {
+    "One": "访问规则已创建"
+  },
+  "OrgAuditActionUserGroupRuleDelete": {
+    "One": "访问规则已删除"
+  },
+  "OrgAuditActionDeviceGroupGrantCreate": {
+    "One": "设备组授权已创建"
+  },
+  "OrgAuditActionDeviceGroupGrantDelete": {
+    "One": "设备组授权已删除"
+  },
+  "OrgAuditActionDeviceTokenCreate": {
+    "One": "设备令牌已创建"
+  },
+  "OrgAuditActionDeviceTokenRevoke": {
+    "One": "设备令牌已撤销"
+  },
+  "OrgAuditActionDeviceDeploy": {
+    "One": "已请求设备部署"
+  },
+  "OrgAuditActionDeviceDeployConsume": {
+    "One": "设备部署已使用"
+  },
+  "OrgAuditActionDeviceCli": {
+    "One": "设备 CLI 分配"
+  },
+  "OrgAuditActionBackupExport": {
+    "One": "备份已导出"
+  },
+  "OrgAuditActionOrganizationCreate": {
+    "One": "组织已创建"
+  },
+  "OrgAuditActionOrganizationUpdate": {
+    "One": "组织已更新"
+  },
+  "OrgAuditActionOrganizationDisable": {
+    "One": "组织已禁用"
+  },
+  "OrgAuditActionOrganizationSelect": {
+    "One": "已选择组织"
+  },
+  "OrgAuditActionOrganizationUserCreate": {
+    "One": "已添加组织用户"
+  },
+  "OrgAuditActionOrganizationUserUpdate": {
+    "One": "组织用户已更新"
+  },
+  "OrgAuditActionOrganizationUserStatus": {
+    "One": "组织用户状态已更改"
+  },
+  "OrgAuditActionOrganizationUserDelete": {
+    "One": "组织用户已删除"
+  },
+  "OrgAuditActionOrganizationUserPasswordReset": {
+    "One": "组织用户密码已重置"
   }
 }

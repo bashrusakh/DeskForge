@@ -40,6 +40,7 @@ afterAll(() => {
 const client = await import('../src/api/client.ts')
 const { OrgAdminRequiredError, OrgSelectionRequiredError } = await import('../src/utils/orgContext.ts')
 const { loadOrgUserDirectoryRows } = await import('../src/utils/orgDirectory.ts')
+const { orgErrorKey } = await import('../src/views/org/orgErrors.ts')
 
 const reset = () => {
   requests.length = 0
@@ -336,6 +337,105 @@ test('org device wrappers keep 403/402/409 failures local without reload or toas
         assert.deepEqual(reloads, [], name)
       }
     }
+  } finally {
+    delete globalThis.window
+  }
+})
+
+const auditFrom = '2026-01-01T00:00:00.000Z'
+const auditTo = '2026-01-02T00:00:00.000Z'
+const orgAuditCalls = [
+  ['orgLoginLogList', () => client.orgLoginLogList({
+    page: 2, page_size: 20, user_id: 7, created_from: auditFrom, created_to: auditTo,
+    sort_by: 'created_at', sort_order: 'desc',
+  }), 'GET', '/api/admin/org/login_log/list', {
+    page: '2', page_size: '20', user_id: '7', created_from: auditFrom, created_to: auditTo,
+    sort_by: 'created_at', sort_order: 'desc',
+  }],
+  ['orgAuditConnList', () => client.orgAuditConnList({
+    page: 3, page_size: 50, peer_id: '123', from_peer: '456', guid: 'abc', source: 'client',
+    created_from: auditFrom, created_to: auditTo, sort_by: 'close_time', sort_order: 'asc',
+  }), 'GET', '/api/admin/org/audit_conn/list', {
+    page: '3', page_size: '50', peer_id: '123', from_peer: '456', guid: 'abc', source: 'client',
+    created_from: auditFrom, created_to: auditTo, sort_by: 'close_time', sort_order: 'asc',
+  }],
+  ['orgAuditFileList', () => client.orgAuditFileList({
+    page: 4, page_size: 100, peer_id: '123', from_peer: '456', guid: 'abc', source: 'client',
+    created_from: auditFrom, created_to: auditTo, sort_by: 'created_at', sort_order: 'desc',
+  }), 'GET', '/api/admin/org/audit_file/list', {
+    page: '4', page_size: '100', peer_id: '123', from_peer: '456', guid: 'abc', source: 'client',
+    created_from: auditFrom, created_to: auditTo, sort_by: 'created_at', sort_order: 'desc',
+  }],
+  ['orgServerAuditList', () => client.orgServerAuditList({
+    page: 5, page_size: 10, operator_user_id: 0, action: 'peer_delete', object_guid: 'abc',
+    object_id: '123', result: 'success', created_from: auditFrom, created_to: auditTo, sort_order: 'asc',
+  }), 'GET', '/api/admin/org/server_audit/list', {
+    page: '5', page_size: '10', operator_user_id: '0', action: 'peer_delete', object_guid: 'abc',
+    object_id: '123', result: 'success', created_from: auditFrom, created_to: auditTo, sort_order: 'asc',
+  }],
+]
+
+test('org audit wrappers send exact read-only paths, query and org scope for both roles', async () => {
+  for (const [isGlobalAdmin, selectedOrgId] of [[true, 2], [false, 2]]) {
+    for (const [name, call, method, path, params] of orgAuditCalls) {
+      reset()
+      orgScope.isGlobalAdmin = isGlobalAdmin
+      orgScope.selectedOrgId = selectedOrgId
+      await call()
+      const request = requests.at(-1)
+      const url = new URL(request.url)
+      assert.equal(request.method, method, name)
+      assert.equal(url.pathname, path, name)
+      for (const [key, value] of Object.entries(params)) {
+        assert.equal(url.searchParams.get(key), value, `${name} ${key}`)
+      }
+      const expectedKeys = Object.keys(params).concat(isGlobalAdmin ? ['org_id'] : []).sort()
+      assert.deepEqual([...url.searchParams.keys()].sort(), expectedKeys, name)
+      if (isGlobalAdmin) assert.equal(url.searchParams.get('org_id'), '2', name)
+      else assert.equal(url.searchParams.has('org_id'), false, `${name} must omit org_id for org_admin`)
+      assert.equal(await request.text(), '', `${name} has no request body`)
+    }
+  }
+})
+
+test('org audit wrappers require a selected org for global admin before sending', async () => {
+  for (const [name, call] of orgAuditCalls) {
+    reset()
+    orgScope.isGlobalAdmin = true
+    orgScope.selectedOrgId = null
+    await assert.rejects(call(), error => error instanceof OrgSelectionRequiredError, name)
+    assert.equal(requests.length, 0, name)
+  }
+})
+
+test('org audit wrappers keep 403/402 failures local and map 402 audit errors to localized keys', async () => {
+  const reloads = []
+  globalThis.window = { location: { reload: () => { reloads.push('reload') } } }
+  try {
+    for (const [code, message] of [[403, 'NoAccess'], [402, 'feature not included in the current license']]) {
+      for (const [name, call] of orgAuditCalls) {
+        reset()
+        orgScope.isGlobalAdmin = true
+        orgScope.selectedOrgId = 2
+        responseBody = { code, message, data: {} }
+        await assert.rejects(call(), undefined, name)
+        assert.deepEqual(toasts, [], name)
+        assert.deepEqual(redirects, [], name)
+        assert.deepEqual(reloads, [], name)
+      }
+    }
+    reset()
+    orgScope.isGlobalAdmin = true
+    orgScope.selectedOrgId = 2
+    responseBody = { code: 402, message: 'feature not included in the current license', data: {} }
+    const featureError = await client.orgAuditConnList({ page: 1 }).catch(error => error)
+    assert.equal(orgErrorKey(featureError, null), 'OrgErrorFeatureNotIncluded')
+    reset()
+    orgScope.isGlobalAdmin = true
+    orgScope.selectedOrgId = 2
+    responseBody = { code: 402, message: 'license expired', data: {} }
+    const expiredError = await client.orgAuditFileList({ page: 1 }).catch(error => error)
+    assert.equal(orgErrorKey(expiredError, null), 'OrgErrorLicenseExpired')
   } finally {
     delete globalThis.window
   }

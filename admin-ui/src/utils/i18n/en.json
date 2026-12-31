@@ -4998,5 +4998,170 @@
   },
   "OrgDeviceGroupDeleteHelp": {
     "One": "Devices in this organization that use this group become ungrouped and the group is removed permanently. Devices and their history are not deleted."
+  },
+  "OrgAuditTabsLabel": {
+    "One": "Organization audit sections"
+  },
+  "OrgAuditReadOnlyNotice": {
+    "One": "Audit history is read-only. Records cannot be edited or deleted here."
+  },
+  "OrgAuditTabLogin": {
+    "One": "Login history"
+  },
+  "OrgAuditTabConnections": {
+    "One": "Connections"
+  },
+  "OrgAuditTabFiles": {
+    "One": "Files"
+  },
+  "OrgAuditTabServer": {
+    "One": "Server audit"
+  },
+  "OrgAuditLoading": {
+    "One": "Loading audit history…"
+  },
+  "OrgAuditLoadFailed": {
+    "One": "Audit history could not be loaded."
+  },
+  "OrgAuditEmptyTitle": {
+    "One": "No audit records"
+  },
+  "OrgAuditEmptyHelp": {
+    "One": "No records match the selected filters."
+  },
+  "OrgAuditUserDirectoryUnavailable": {
+    "One": "The organization user list could not be loaded."
+  },
+  "OrgAuditUserDirectoryFallback": {
+    "One": "The list still works. Filter by user ID using the fallback field, or leave it empty."
+  },
+  "OrgAuditUserIdFallback": {
+    "One": "User ID fallback"
+  },
+  "OrgAuditUserIdFallbackPlaceholder": {
+    "One": "#ID"
+  },
+  "OrgAuditColumnTime": {
+    "One": "Time"
+  },
+  "OrgAuditColumnAction": {
+    "One": "Action"
+  },
+  "OrgAuditColumnOperator": {
+    "One": "Operator"
+  },
+  "OrgAuditColumnObject": {
+    "One": "Object"
+  },
+  "OrgAuditColumnResult": {
+    "One": "Result"
+  },
+  "OrgAuditColumnContext": {
+    "One": "Context"
+  },
+  "OrgAuditFilterObjectId": {
+    "One": "Object ID"
+  },
+  "OrgAuditFilterObjectGuid": {
+    "One": "Object GUID"
+  },
+  "OrgAuditOperatorSystem": {
+    "One": "System"
+  },
+  "OrgAuditResultSuccess": {
+    "One": "Success"
+  },
+  "OrgAuditResultFailure": {
+    "One": "Failure"
+  },
+  "OrgAuditResultUnknown": {
+    "One": "Unknown"
+  },
+  "OrgAuditResultPartial": {
+    "One": "Partial"
+  },
+  "OrgAuditActionPeerDelete": {
+    "One": "Device deleted"
+  },
+  "OrgAuditActionPeerStatus": {
+    "One": "Device status changed"
+  },
+  "OrgAuditActionPeerAssign": {
+    "One": "Device assignment changed"
+  },
+  "OrgAuditActionPeerMetadataUpdate": {
+    "One": "Device details updated"
+  },
+  "OrgAuditActionMySessionRevoke": {
+    "One": "Session revoked"
+  },
+  "OrgAuditActionUserDelete": {
+    "One": "User deleted"
+  },
+  "OrgAuditActionAccessPolicyUpdate": {
+    "One": "Access policy updated"
+  },
+  "OrgAuditActionAccessGroupDelete": {
+    "One": "Access group deleted"
+  },
+  "OrgAuditActionDeviceGroupDelete": {
+    "One": "Device group deleted"
+  },
+  "OrgAuditActionUserGroupRuleCreate": {
+    "One": "Access rule created"
+  },
+  "OrgAuditActionUserGroupRuleDelete": {
+    "One": "Access rule deleted"
+  },
+  "OrgAuditActionDeviceGroupGrantCreate": {
+    "One": "Device group grant created"
+  },
+  "OrgAuditActionDeviceGroupGrantDelete": {
+    "One": "Device group grant deleted"
+  },
+  "OrgAuditActionDeviceTokenCreate": {
+    "One": "Device token created"
+  },
+  "OrgAuditActionDeviceTokenRevoke": {
+    "One": "Device token revoked"
+  },
+  "OrgAuditActionDeviceDeploy": {
+    "One": "Device deployment requested"
+  },
+  "OrgAuditActionDeviceDeployConsume": {
+    "One": "Device deployment consumed"
+  },
+  "OrgAuditActionDeviceCli": {
+    "One": "Device CLI assignment"
+  },
+  "OrgAuditActionBackupExport": {
+    "One": "Backup exported"
+  },
+  "OrgAuditActionOrganizationCreate": {
+    "One": "Organization created"
+  },
+  "OrgAuditActionOrganizationUpdate": {
+    "One": "Organization updated"
+  },
+  "OrgAuditActionOrganizationDisable": {
+    "One": "Organization disabled"
+  },
+  "OrgAuditActionOrganizationSelect": {
+    "One": "Organization selected"
+  },
+  "OrgAuditActionOrganizationUserCreate": {
+    "One": "Organization user added"
+  },
+  "OrgAuditActionOrganizationUserUpdate": {
+    "One": "Organization user updated"
+  },
+  "OrgAuditActionOrganizationUserStatus": {
+    "One": "Organization user status changed"
+  },
+  "OrgAuditActionOrganizationUserDelete": {
+    "One": "Organization user deleted"
+  },
+  "OrgAuditActionOrganizationUserPasswordReset": {
+    "One": "Organization user password reset"
   }
 }

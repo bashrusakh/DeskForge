@@ -5027,5 +5027,170 @@
   },
   "OrgDeviceGroupDeleteHelp": {
     "One": "Устройства этой организации, использующие эту группу, останутся без группы, а сама группа будет удалена. Устройства и их история не удаляются."
+  },
+  "OrgAuditTabsLabel": {
+    "One": "Разделы аудита организации"
+  },
+  "OrgAuditReadOnlyNotice": {
+    "One": "История аудита доступна только для чтения. Записи нельзя изменить или удалить."
+  },
+  "OrgAuditTabLogin": {
+    "One": "История входов"
+  },
+  "OrgAuditTabConnections": {
+    "One": "Подключения"
+  },
+  "OrgAuditTabFiles": {
+    "One": "Файлы"
+  },
+  "OrgAuditTabServer": {
+    "One": "Аудит сервера"
+  },
+  "OrgAuditLoading": {
+    "One": "Загрузка истории аудита…"
+  },
+  "OrgAuditLoadFailed": {
+    "One": "Не удалось загрузить историю аудита."
+  },
+  "OrgAuditEmptyTitle": {
+    "One": "Записей аудита нет"
+  },
+  "OrgAuditEmptyHelp": {
+    "One": "Нет записей, соответствующих выбранным фильтрам."
+  },
+  "OrgAuditUserDirectoryUnavailable": {
+    "One": "Не удалось загрузить список пользователей организации."
+  },
+  "OrgAuditUserDirectoryFallback": {
+    "One": "Список продолжает работать. Укажите ID пользователя в резервном поле или оставьте его пустым."
+  },
+  "OrgAuditUserIdFallback": {
+    "One": "Резервный ID пользователя"
+  },
+  "OrgAuditUserIdFallbackPlaceholder": {
+    "One": "#ID"
+  },
+  "OrgAuditColumnTime": {
+    "One": "Время"
+  },
+  "OrgAuditColumnAction": {
+    "One": "Действие"
+  },
+  "OrgAuditColumnOperator": {
+    "One": "Оператор"
+  },
+  "OrgAuditColumnObject": {
+    "One": "Объект"
+  },
+  "OrgAuditColumnResult": {
+    "One": "Результат"
+  },
+  "OrgAuditColumnContext": {
+    "One": "Контекст"
+  },
+  "OrgAuditFilterObjectId": {
+    "One": "ID объекта"
+  },
+  "OrgAuditFilterObjectGuid": {
+    "One": "GUID объекта"
+  },
+  "OrgAuditOperatorSystem": {
+    "One": "Система"
+  },
+  "OrgAuditResultSuccess": {
+    "One": "Успешно"
+  },
+  "OrgAuditResultFailure": {
+    "One": "Ошибка"
+  },
+  "OrgAuditResultUnknown": {
+    "One": "Неизвестно"
+  },
+  "OrgAuditResultPartial": {
+    "One": "Частично"
+  },
+  "OrgAuditActionPeerDelete": {
+    "One": "Устройство удалено"
+  },
+  "OrgAuditActionPeerStatus": {
+    "One": "Статус устройства изменён"
+  },
+  "OrgAuditActionPeerAssign": {
+    "One": "Назначение устройства изменено"
+  },
+  "OrgAuditActionPeerMetadataUpdate": {
+    "One": "Данные устройства обновлены"
+  },
+  "OrgAuditActionMySessionRevoke": {
+    "One": "Сеанс отозван"
+  },
+  "OrgAuditActionUserDelete": {
+    "One": "Пользователь удалён"
+  },
+  "OrgAuditActionAccessPolicyUpdate": {
+    "One": "Политика доступа обновлена"
+  },
+  "OrgAuditActionAccessGroupDelete": {
+    "One": "Группа доступа удалена"
+  },
+  "OrgAuditActionDeviceGroupDelete": {
+    "One": "Группа устройств удалена"
+  },
+  "OrgAuditActionUserGroupRuleCreate": {
+    "One": "Правило доступа создано"
+  },
+  "OrgAuditActionUserGroupRuleDelete": {
+    "One": "Правило доступа удалено"
+  },
+  "OrgAuditActionDeviceGroupGrantCreate": {
+    "One": "Разрешение группы устройств создано"
+  },
+  "OrgAuditActionDeviceGroupGrantDelete": {
+    "One": "Разрешение группы устройств удалено"
+  },
+  "OrgAuditActionDeviceTokenCreate": {
+    "One": "Токен устройства создан"
+  },
+  "OrgAuditActionDeviceTokenRevoke": {
+    "One": "Токен устройства отозван"
+  },
+  "OrgAuditActionDeviceDeploy": {
+    "One": "Запрошено развёртывание устройства"
+  },
+  "OrgAuditActionDeviceDeployConsume": {
+    "One": "Развёртывание устройства использовано"
+  },
+  "OrgAuditActionDeviceCli": {
+    "One": "Назначение через CLI устройства"
+  },
+  "OrgAuditActionBackupExport": {
+    "One": "Резервная копия экспортирована"
+  },
+  "OrgAuditActionOrganizationCreate": {
+    "One": "Организация создана"
+  },
+  "OrgAuditActionOrganizationUpdate": {
+    "One": "Организация обновлена"
+  },
+  "OrgAuditActionOrganizationDisable": {
+    "One": "Организация отключена"
+  },
+  "OrgAuditActionOrganizationSelect": {
+    "One": "Организация выбрана"
+  },
+  "OrgAuditActionOrganizationUserCreate": {
+    "One": "Пользователь организации добавлен"
+  },
+  "OrgAuditActionOrganizationUserUpdate": {
+    "One": "Пользователь организации обновлён"
+  },
+  "OrgAuditActionOrganizationUserStatus": {
+    "One": "Статус пользователя организации изменён"
+  },
+  "OrgAuditActionOrganizationUserDelete": {
+    "One": "Пользователь организации удалён"
+  },
+  "OrgAuditActionOrganizationUserPasswordReset": {
+    "One": "Пароль пользователя организации сброшен"
   }
 }
