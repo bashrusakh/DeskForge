@@ -130,6 +130,14 @@ export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres p
 export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_organization?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
 go test -p 1 -count=1 -v ./cmd -run '^TestOrganization(Migration(FreshInstall|Upgrade312To313|FailureRollsBackDataAndMarker)|IdentityV314(Upgrade|RetryAndMarkerGate|StartupFlagOn|StaleKeysAndDowngrade))$'
 
+# Identity-key and historical-email backfill fixtures drop and recreate the
+# users table, so they get their own disposable database and run sequentially.
+docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_backfill'
+docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_backfill; GRANT ALL PRIVILEGES ON deskforge_backfill.* TO 'fixture'@'%';"
+export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_backfill sslmode=disable TimeZone=UTC"
+export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_backfill?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
+go test -p 1 -count=1 -v ./service -run '^Test(EnsureIdentityKeysCrossPageSwapAcrossEngines|EnsureIdentityKeysCrossPageCollisionsAcrossEngines|EnsureIdentityKeysEmailEligibilityAcrossEngines|BackfillHistoricalEmailLinkEligibleAcrossEngines)$'
+
 # P2 mutation-guard/quota race fixtures drop and recreate every table they use,
 # so they get their own disposable database and run sequentially.
 docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_guards'

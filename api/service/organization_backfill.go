@@ -320,34 +320,75 @@ func backfillDeviceTokenAndDeploymentOrganizations(db *gorm.DB, defaultOrgID uin
 	return tokens, res.RowsAffected, 0, nil
 }
 
+const historicalEmailPageSize = 500
+
 func backfillHistoricalEmailLinkEligible(db *gorm.DB) error {
+	return backfillHistoricalEmailLinkEligibleWithPageSize(db, historicalEmailPageSize)
+}
+
+// backfillHistoricalEmailLinkEligibleWithPageSize runs inside the caller's
+// marker-gated migration transaction without opening or committing its own. It
+// streams users by keyset pages so memory stays bounded by the page size.
+func backfillHistoricalEmailLinkEligibleWithPageSize(db *gorm.DB, pageSize int) error {
 	if !organizationColumnReady(db, &model.User{}, "email_link_eligible") ||
 		!organizationColumnReady(db, &model.User{}, "email_key") {
 		return nil
 	}
-	var users []model.User
-	if err := db.Model(&model.User{}).
-		Select("id", "email", "email_link_eligible", "email_key").
-		Order("id asc").Find(&users).Error; err != nil {
-		return fmt.Errorf("load historical emails: %w", err)
+	if pageSize <= 0 {
+		pageSize = historicalEmailPageSize
 	}
-	for i := range users {
-		user := &users[i]
-		eligible := strings.TrimSpace(user.Email) != ""
-		if eligible {
-			if !user.EmailLinkEligible {
-				if err := db.Model(&model.User{}).Where("id = ?", user.Id).
-					UpdateColumn("email_link_eligible", true).Error; err != nil {
-					return fmt.Errorf("mark historical email eligible: %w", err)
-				}
-			}
-			continue
+	var lastID uint
+	for {
+		var page []model.User
+		if err := db.Model(&model.User{}).
+			Select("id", "email", "email_link_eligible", "email_key").
+			Where("id > ?", lastID).
+			Order("id asc").
+			Limit(pageSize).
+			Find(&page).Error; err != nil {
+			return fmt.Errorf("load historical emails: %w", err)
 		}
-		if user.EmailLinkEligible || user.EmailKey != nil {
-			if err := db.Model(&model.User{}).Where("id = ?", user.Id).
-				UpdateColumns(map[string]any{"email_link_eligible": false, "email_key": nil}).Error; err != nil {
-				return fmt.Errorf("clear non-eligible historical email: %w", err)
+		if len(page) == 0 {
+			return nil
+		}
+		eligibleIDs := make([]uint, 0, len(page))
+		clearIDs := make([]uint, 0, len(page))
+		for i := range page {
+			user := &page[i]
+			if strings.TrimSpace(user.Email) != "" {
+				if !user.EmailLinkEligible {
+					eligibleIDs = append(eligibleIDs, user.Id)
+				}
+				continue
 			}
+			if user.EmailLinkEligible || user.EmailKey != nil {
+				clearIDs = append(clearIDs, user.Id)
+			}
+		}
+		if err := updateHistoricalEmailEligibility(db, eligibleIDs, clearIDs); err != nil {
+			return err
+		}
+		if len(page) < pageSize {
+			return nil
+		}
+		lastID = page[len(page)-1].Id
+	}
+}
+
+func updateHistoricalEmailEligibility(db *gorm.DB, eligibleIDs, clearIDs []uint) error {
+	const batchSize = 500
+	for start := 0; start < len(eligibleIDs); start += batchSize {
+		end := min(start+batchSize, len(eligibleIDs))
+		if err := db.Model(&model.User{}).Where("id IN ?", eligibleIDs[start:end]).
+			UpdateColumn("email_link_eligible", true).Error; err != nil {
+			return fmt.Errorf("mark historical email eligible: %w", err)
+		}
+	}
+	for start := 0; start < len(clearIDs); start += batchSize {
+		end := min(start+batchSize, len(clearIDs))
+		if err := db.Model(&model.User{}).Where("id IN ?", clearIDs[start:end]).
+			UpdateColumns(map[string]any{"email_link_eligible": false, "email_key": nil}).Error; err != nil {
+			return fmt.Errorf("clear non-eligible historical email: %w", err)
 		}
 	}
 	return nil
