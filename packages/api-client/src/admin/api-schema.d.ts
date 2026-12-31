@@ -2568,6 +2568,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/org/group/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization user groups
+         * @description Read-only directory of user groups belonging to the selected organization only. Foreign-organization and organization-0 groups are excluded; no user-group mutations are exposed.
+         */
+        get: operations["AdminOrgGroupList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/org/license": {
         parameters: {
             query?: never;
@@ -2662,6 +2682,26 @@ export interface paths {
          * @description Disables the account and revokes its sessions/tokens by default. permanent=true deletes the account and owned rows transactionally, refuses while verified device assignments exist, and clears non-verified peer owners while preserving assignment_state.
          */
         post: operations["AdminOrgUsersDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/users/detail/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Organization user detail
+         * @description Read-only detail of one member of the selected organization. Global staff accounts, organization 0 accounts, foreign-organization accounts and missing or invalid ids all return the indistinguishable not-found result.
+         */
+        get: operations["AdminOrgUsersDetail"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10639,6 +10679,68 @@ export interface operations {
             };
         };
     };
+    AdminOrgGroupList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number for the group list */
+                page?: number;
+                /** @description Number of groups per page */
+                page_size?: number;
+                /** @description Group name filter */
+                name?: string;
+                /** @description Sort field: name */
+                sort_by?: string;
+                /** @description Sort direction: asc (default), desc */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.GroupList"];
+                    };
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminOrgLicense: {
         parameters: {
             query?: {
@@ -10940,6 +11042,52 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgUsersDetail: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Organization user id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.User"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

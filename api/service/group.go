@@ -48,6 +48,37 @@ func (us *GroupService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)
 	return res, nil
 }
 
+// ListInScope pages user groups belonging to scope's enabled organization.
+// Global and invalid scopes are rejected before any query runs; organization 0
+// and foreign-organization groups never enter the result.
+func (us *GroupService) ListInScope(scope Scope, page, pageSize uint, where func(tx *gorm.DB)) (*model.GroupList, error) {
+	if err := scope.RequireOrg(); err != nil {
+		return nil, err
+	}
+	if DB == nil {
+		return nil, errors.New("group list: database is nil")
+	}
+	if _, err := loadEnabledOrganization(DB, scope.OrgId); err != nil {
+		return nil, err
+	}
+	res := &model.GroupList{Groups: []*model.Group{}}
+	res.SetRequest(page, pageSize)
+	tx, err := ScopeQuery(DB.Model(&model.Group{}), scope)
+	if err != nil {
+		return nil, err
+	}
+	if where != nil {
+		where(tx)
+	}
+	if err := tx.Count(&res.Total).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Scopes(Paginate(page, pageSize)).Find(&res.Groups).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
 // Create creates a legacy organization-0 user group while organizations are
 // disabled. With organizations enabled a group must be created through
 // CreateInScope with a selected organization.

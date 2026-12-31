@@ -34,7 +34,8 @@ func failOrganizationOperation(c *gin.Context, err error) {
 		errors.Is(err, service.ErrOrgSelectionRequired),
 		errors.Is(err, service.ErrOrgSelectionInvalid),
 		errors.Is(err, service.ErrOrganizationDisabled),
-		errors.Is(err, service.ErrOrgScopeRequired):
+		errors.Is(err, service.ErrOrgScopeRequired),
+		errors.Is(err, service.ErrScopeInvalid):
 		response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
 	default:
 		if global.Logger != nil {
@@ -329,6 +330,36 @@ func (ct *OrgPortal) Users(c *gin.Context) {
 		return
 	}
 	response.Success(c, res)
+}
+
+// UserDetail
+// @Tags ORG_PORTAL
+// @Summary Organization user detail
+// @Description Read-only detail of one member of the selected organization. Global staff accounts, organization 0 accounts, foreign-organization accounts and missing or invalid ids all return the indistinguishable not-found result.
+// @Produce json
+// @Param org_id query int false "Organization id selected by a global administrator"
+// @Param id path int true "Organization user id"
+// @Success 200 {object} response.Response{data=model.User}
+// @Failure 403 {object} response.Response
+// @Failure 500 {object} response.Response
+// @Router /admin/org/users/detail/{id} [get]
+// @Security token
+func (ct *OrgPortal) UserDetail(c *gin.Context) {
+	ctx, ok := orgPortalRequestContext(c)
+	if !ok {
+		return
+	}
+	id, ok := parseOrganizationPathID(c.Param("id"))
+	if !ok {
+		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		return
+	}
+	user, err := service.OrgUserByIdInScope(service.DB, ctx.Scope, id)
+	if err != nil {
+		failOrgUserOperation(c, err)
+		return
+	}
+	response.Success(c, user)
 }
 
 // Dashboard

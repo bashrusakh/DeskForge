@@ -8015,6 +8015,76 @@ paths:
       summary: Organization dashboard counts
       tags:
         - ORG_PORTAL
+  /admin/org/group/list:
+    get:
+      description: Read-only directory of user groups belonging to the selected organization only. Foreign-organization and organization-0 groups are excluded; no user-group mutations are exposed.
+      operationId: AdminOrgGroupList
+      parameters:
+        - description: Organization id selected by a global administrator
+          in: query
+          name: org_id
+          schema:
+            type: integer
+        - description: Page number for the group list
+          in: query
+          name: page
+          schema:
+            type: integer
+        - description: Number of groups per page
+          in: query
+          name: page_size
+          schema:
+            type: integer
+        - description: Group name filter
+          in: query
+          name: name
+          schema:
+            type: string
+        - description: 'Sort field: name'
+          in: query
+          name: sort_by
+          schema:
+            type: string
+        - description: 'Sort direction: asc (default), desc'
+          in: query
+          name: sort_order
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.GroupList'
+                    type: object
+          description: OK
+        "402":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Payment Required
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: List organization user groups
+      tags:
+        - ORG_PORTAL
   /admin/org/license:
     get:
       description: Read-only license state, expiry, granted and denied license features, quotas and only this organization's usage. Excludes artifact, hash, license id, scope, public key material and other organizations' usage.
@@ -8306,6 +8376,51 @@ paths:
       security:
         - token: []
       summary: Delete or disable an organization user
+      tags:
+        - ORG_PORTAL
+  /admin/org/users/detail/{id}:
+    get:
+      description: Read-only detail of one member of the selected organization. Global staff accounts, organization 0 accounts, foreign-organization accounts and missing or invalid ids all return the indistinguishable not-found result.
+      operationId: AdminOrgUsersDetail
+      parameters:
+        - description: Organization id selected by a global administrator
+          in: query
+          name: org_id
+          schema:
+            type: integer
+        - description: Organization user id
+          in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/response.Response'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/model.User'
+                    type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/response.Response'
+          description: Internal Server Error
+      security:
+        - token: []
+      summary: Organization user detail
       tags:
         - ORG_PORTAL
   /admin/org/users/status:

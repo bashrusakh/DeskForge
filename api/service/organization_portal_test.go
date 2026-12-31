@@ -139,6 +139,205 @@ func TestOrganizationDisabledCheckIsFlagGated(t *testing.T) {
 	}
 }
 
+func openOrgPortalDirectoryTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.Organization{}, &model.Group{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func TestOrgUserByIdInScope(t *testing.T) {
+	db := openOrgPortalDirectoryTestDB(t)
+	orgA, err := CreateOrganization(db, &model.Organization{Name: "Alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orgB, err := CreateOrganization(db, &model.Organization{Name: "Beta"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled, err := CreateOrganization(db, &model.Organization{Name: "Gamma"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Organization{}).Where("id = ?", disabled.Id).
+		Update("status", model.OrganizationStatusDisabled).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownAdmin := &model.User{Username: "a-admin", Role: model.RoleSelfService, OrganizationId: orgA.Id, OrgRole: model.OrgRoleAdmin, Status: model.COMMON_STATUS_ENABLE}
+	ownDisabled := &model.User{Username: "a-disabled", Role: model.RoleSelfService, OrganizationId: orgA.Id, OrgRole: model.OrgRoleMember, Status: model.COMMON_STATUS_DISABLED}
+	foreign := &model.User{Username: "b-member", Role: model.RoleSelfService, OrganizationId: orgB.Id, OrgRole: model.OrgRoleMember, Status: model.COMMON_STATUS_ENABLE}
+	staffInOrg := &model.User{Username: "staff-in-a", Role: model.RoleAdmin, OrganizationId: orgA.Id, OrgRole: model.OrgRoleAdmin, Status: model.COMMON_STATUS_ENABLE}
+	globalStaff := &model.User{Username: "global-staff", Role: model.RoleAuditor, Status: model.COMMON_STATUS_ENABLE}
+	orgZero := &model.User{Username: "org-zero", Role: model.RoleSelfService, OrganizationId: 0, OrgRole: model.OrgRoleMember, Status: model.COMMON_STATUS_ENABLE}
+	disabledAdmin := &model.User{Username: "disabled-admin", Role: model.RoleSelfService, OrganizationId: disabled.Id, OrgRole: model.OrgRoleAdmin, Status: model.COMMON_STATUS_ENABLE}
+	for _, u := range []*model.User{ownAdmin, ownDisabled, foreign, staffInOrg, globalStaff, orgZero, disabledAdmin} {
+		if err := db.Create(u).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	scopeA, err := OrgScope(orgA.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, own := range []*model.User{ownAdmin, ownDisabled} {
+		got, err := OrgUserByIdInScope(db, scopeA, own.Id)
+		if err != nil || got == nil || got.Id != own.Id || got.Username != own.Username {
+			t.Fatalf("own member %d = %+v, %v", own.Id, got, err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		id   uint
+	}{
+		{"foreign", foreign.Id},
+		{"global staff in organization", staffInOrg.Id},
+		{"global staff org 0", globalStaff.Id},
+		{"organization 0", orgZero.Id},
+		{"missing", 999999},
+		{"zero id", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := OrgUserByIdInScope(db, scopeA, tc.id)
+			if !errors.Is(err, gorm.ErrRecordNotFound) || got != nil {
+				t.Fatalf("OrgUserByIdInScope(%d) = %+v, %v; want nil, record not found", tc.id, got, err)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name  string
+		scope Scope
+		id    uint
+		want  error
+	}{
+		{"global scope", GlobalScope(), ownAdmin.Id, ErrOrgScopeRequired},
+		{"zero scope", Scope{}, ownAdmin.Id, ErrOrgScopeRequired},
+		{"mixed scope", Scope{Global: true, OrgId: orgA.Id}, ownAdmin.Id, ErrScopeInvalid},
+		{"disabled organization", Scope{OrgId: disabled.Id}, disabledAdmin.Id, ErrOrgContextDenied},
+		{"unknown organization", Scope{OrgId: 999999}, ownAdmin.Id, ErrOrgContextDenied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := OrgUserByIdInScope(db, tc.scope, tc.id)
+			if !errors.Is(err, tc.want) || got != nil {
+				t.Fatalf("OrgUserByIdInScope(%+v, %d) = %+v, %v; want nil, %v", tc.scope, tc.id, got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestGroupServiceListInScope(t *testing.T) {
+	db := openOrgPortalDirectoryTestDB(t)
+	orgA := &model.Organization{Name: "Alpha"}
+	orgB := &model.Organization{Name: "Beta"}
+	disabled := &model.Organization{Name: "Gamma"}
+	for _, org := range []*model.Organization{orgA, orgB, disabled} {
+		if err := db.Create(org).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Model(&model.Organization{}).Where("id = ?", disabled.Id).
+		Update("status", model.OrganizationStatusDisabled).Error; err != nil {
+		t.Fatal(err)
+	}
+	groups := []*model.Group{
+		{Name: "Charlie", OrganizationId: orgA.Id},
+		{Name: "Alpha", OrganizationId: orgA.Id},
+		{Name: "Bravo", OrganizationId: orgA.Id},
+		{Name: "Alpine", OrganizationId: orgA.Id},
+		{Name: "Foreign Alpha", OrganizationId: orgB.Id},
+		{Name: "Foreign Bravo", OrganizationId: orgB.Id},
+		{Name: "Global Alpha", OrganizationId: 0},
+		{Name: "Global Bravo", OrganizationId: 0},
+	}
+	for _, group := range groups {
+		if err := db.Create(group).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	previousDB := DB
+	DB = db
+	t.Cleanup(func() { DB = previousDB })
+	scopeA, err := OrgScope(orgA.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		scope Scope
+		want  error
+	}{
+		{"global scope", GlobalScope(), ErrOrgScopeRequired},
+		{"zero scope", Scope{}, ErrOrgScopeRequired},
+		{"mixed scope", Scope{Global: true, OrgId: orgA.Id}, ErrScopeInvalid},
+		{"disabled organization", Scope{OrgId: disabled.Id}, ErrOrgContextDenied},
+		{"unknown organization", Scope{OrgId: 999999}, ErrOrgContextDenied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := (&GroupService{}).ListInScope(tc.scope, 1, 10, nil)
+			if !errors.Is(err, tc.want) || res != nil {
+				t.Fatalf("ListInScope(%+v) = %+v, %v; want nil, %v", tc.scope, res, err, tc.want)
+			}
+		})
+	}
+
+	unfiltered, err := (&GroupService{}).ListInScope(scopeA, 1, 10, nil)
+	if err != nil || unfiltered == nil || unfiltered.Total != 4 || len(unfiltered.Groups) != 4 {
+		t.Fatalf("unfiltered own-org list = %+v, %v", unfiltered, err)
+	}
+	for _, group := range unfiltered.Groups {
+		if group.OrganizationId != orgA.Id {
+			t.Fatalf("ListInScope leaked group %+v", group)
+		}
+	}
+
+	ordered := func(tx *gorm.DB) {
+		tx.Where("name like ?", "%Al%")
+		tx.Order("name asc")
+	}
+	filtered, err := (&GroupService{}).ListInScope(scopeA, 1, 10, ordered)
+	if err != nil || filtered == nil || filtered.Total != 2 || len(filtered.Groups) != 2 {
+		t.Fatalf("filtered own-org list = %+v, %v", filtered, err)
+	}
+	if filtered.Groups[0].Name != "Alpha" || filtered.Groups[1].Name != "Alpine" {
+		t.Fatalf("filtered names = %q, %q; want Alpha, Alpine", filtered.Groups[0].Name, filtered.Groups[1].Name)
+	}
+	for _, group := range filtered.Groups {
+		if group.OrganizationId != orgA.Id {
+			t.Fatalf("filtered list leaked group %+v", group)
+		}
+	}
+
+	page1, err := (&GroupService{}).ListInScope(scopeA, 1, 2, func(tx *gorm.DB) { tx.Order("name asc") })
+	if err != nil || page1 == nil || page1.Total != 4 || page1.Page != 1 || page1.PageSize != 2 || len(page1.Groups) != 2 {
+		t.Fatalf("page 1 = %+v, %v", page1, err)
+	}
+	if page1.Groups[0].Name != "Alpha" || page1.Groups[1].Name != "Alpine" {
+		t.Fatalf("page 1 names = %q, %q; want Alpha, Alpine", page1.Groups[0].Name, page1.Groups[1].Name)
+	}
+	page2, err := (&GroupService{}).ListInScope(scopeA, 2, 2, func(tx *gorm.DB) { tx.Order("name asc") })
+	if err != nil || page2 == nil || page2.Total != 4 || page2.Page != 2 || len(page2.Groups) != 2 {
+		t.Fatalf("page 2 = %+v, %v", page2, err)
+	}
+	if page2.Groups[0].Name != "Bravo" || page2.Groups[1].Name != "Charlie" {
+		t.Fatalf("page 2 names = %q, %q; want Bravo, Charlie", page2.Groups[0].Name, page2.Groups[1].Name)
+	}
+}
+
 func TestOrgLicenseStatusProjectsGrantedAndDeniedFeatures(t *testing.T) {
 	env := newLicenseTestEnv(t)
 	if err := env.db.AutoMigrate(

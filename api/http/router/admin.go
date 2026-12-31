@@ -572,7 +572,9 @@ func OrganizationBind(rg *gin.RouterGroup) {
 // persisted organization context (or a global administrator's validated
 // org_id query selection) and denies every other role. The five user mutation
 // routes reject an enforced expired license before requiring the multi_user
-// feature; the read directory stays available without either.
+// feature; the read directory and user detail stay available without either.
+// The read-only group directory carries the same device_groups feature gate as
+// the global /admin/group/* routes and exposes no mutation paths.
 func OrgPortalBind(rg *gin.RouterGroup) {
 	cont := &admin.OrgPortal{}
 	org := rg.Group("/org")
@@ -580,7 +582,10 @@ func OrgPortalBind(rg *gin.RouterGroup) {
 	org.GET("/current", cont.Current)
 	org.GET("/license", cont.License)
 	org.GET("/users", cont.Users)
+	org.GET("/users/detail/:id", cont.UserDetail)
 	org.GET("/dashboard", cont.Dashboard)
+	groups := org.Group("/group").Use(featureGuard(model.LicenseFeatureDeviceGroups))
+	groups.GET("/list", cont.GroupList)
 	mutations := org.Group("/users").
 		Use(middleware.RequireOrgMutationEntitlement()).
 		Use(featureGuard(model.LicenseFeatureMultiUser))

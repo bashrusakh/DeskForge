@@ -186,6 +186,31 @@ func ListOrgUsersChecked(db *gorm.DB, scope Scope, page, pageSize uint, where fu
 	return res, nil
 }
 
+// OrgUserByIdInScope loads one organization member inside scope. The scope
+// must be a concrete enabled organization; global staff accounts, organization
+// 0 accounts and foreign-organization accounts are indistinguishable from a
+// missing row.
+func OrgUserByIdInScope(db *gorm.DB, scope Scope, id uint) (*model.User, error) {
+	if err := scope.RequireOrg(); err != nil {
+		return nil, err
+	}
+	if db == nil {
+		return nil, errors.New("org user detail: database is nil")
+	}
+	if _, err := loadEnabledOrganization(db, scope.OrgId); err != nil {
+		return nil, err
+	}
+	if id == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var user model.User
+	if err := orgMemberQuery(db.Model(&model.User{}), scope.OrgId).
+		Where("id = ?", id).First(&user).Error; err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
 // OrgLicenseStatus is the organization-scoped license projection. It carries
 // no artifact, hash, license id, scope, public key configuration or global
 // usage: only the installation state, expiry, complete known granted and

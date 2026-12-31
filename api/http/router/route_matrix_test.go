@@ -72,12 +72,17 @@ func TestRouteMatrixClassifiesEveryRegisteredRoute(t *testing.T) {
 					t.Errorf("route class %s has no registered routes", class)
 				}
 			}
+			if classes[routeclass.ClassOrg] != 11 {
+				t.Errorf("org route count = %d, want 11", classes[routeclass.ClassOrg])
+			}
 			for route, want := range map[string]routeclass.Class{
 				"GET /ws/id":                             routeclass.ClassPublic,
 				"GET /ws/relay":                          routeclass.ClassPublic,
 				"GET /api/admin/org/current":             routeclass.ClassOrg,
 				"GET /api/admin/org/license":             routeclass.ClassOrg,
 				"GET /api/admin/org/users":               routeclass.ClassOrg,
+				"GET /api/admin/org/users/detail/:id":    routeclass.ClassOrg,
+				"GET /api/admin/org/group/list":          routeclass.ClassOrg,
 				"GET /api/admin/org/dashboard":           routeclass.ClassOrg,
 				"POST /api/admin/org/users/create":       routeclass.ClassOrg,
 				"POST /api/admin/org/users/update":       routeclass.ClassOrg,
@@ -129,7 +134,8 @@ func TestRouteMatrixFlagOffOmitsStage2Routes(t *testing.T) {
 	}
 	for _, absent := range []string{
 		"GET /api/admin/org/current", "GET /api/admin/org/license",
-		"GET /api/admin/org/users", "GET /api/admin/org/dashboard",
+		"GET /api/admin/org/users", "GET /api/admin/org/users/detail/:id",
+		"GET /api/admin/org/group/list", "GET /api/admin/org/dashboard",
 		"POST /api/admin/org/users/create", "POST /api/admin/org/users/update",
 		"POST /api/admin/org/users/status", "POST /api/admin/org/users/delete",
 		"POST /api/admin/org/users/changePwd",
