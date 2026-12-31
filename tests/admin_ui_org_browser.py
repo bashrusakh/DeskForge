@@ -209,6 +209,10 @@ def click_row_action(page, row, label):
         if " ".join(button.inner_text().split()) == label:
             button.click()
             return
+    # Element Plus keeps a teleported row-actions menu visible while its leave
+    # transition runs. Wait for any earlier menu to finish so the next action's
+    # locator cannot latch onto a stale item with the same label as it hides.
+    expect(page.locator(".row-actions-menu:visible")).to_have_count(0)
     trigger = row.locator(".row-actions__trigger")
     expect(trigger).to_be_visible()
     exact_label = re.compile(r"^\s*" + re.escape(label) + r"\s*$")
@@ -1143,6 +1147,29 @@ def verify_org_users_flows(browser):
         state.assert_query_policy()
         require(not errors, f"OrgUsers pageerror: {errors}")
     print("PASS OrgUsers: list/group fallback, filter, create default+passwordless, edit omit unchanged, delete modes, localized errors, guard, focus", flush=True)
+
+
+def verify_row_action_menu_leave_transition(browser):
+    state = OrgMockAPI("org_admin")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org/users?page=1&page_size=20&sort_by=username&sort_order=desc")
+        users = page.locator(".org-users")
+        expect(table_rows(users)).to_have_count(5)
+        # Slow only the leave transition so the earlier teleported menu is
+        # still visible when the next row's menu opens.
+        page.add_style_tag(
+            content=".row-actions-menu.el-zoom-in-top-leave-active { transition-duration: 1s !important; }")
+        previous_trigger = row_with(users, "org.admin").locator(".row-actions__trigger")
+        previous_trigger.click()
+        expect(page.locator(".row-actions-menu:visible")).to_be_visible()
+        previous_trigger.click()
+        click_row_action(page, row_with(users, "carol"), t("en", "ResetPassword"))
+        dialog = dialog_locator(page, t("en", "ResetPassword"))
+        expect(dialog).to_contain_text(t("en", "OrgUserResetPasswordTarget", {"id": 104, "username": "carol"}))
+        dialog.locator(".el-dialog__headerbtn").click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        require(not errors, f"row-action transition pageerror: {errors}")
+    print("PASS row-action menu transition: leaving menu does not capture the next action", flush=True)
 
 
 def verify_org_users_directory_fallback(browser):
@@ -2422,6 +2449,7 @@ def main():
         verify_auth_landing(browser)
         verify_tags_and_logout(browser)
         verify_org_users_flows(browser)
+        verify_row_action_menu_leave_transition(browser)
         verify_org_users_directory_fallback(browser)
         verify_org_license_states(browser)
         verify_org_audit(browser)

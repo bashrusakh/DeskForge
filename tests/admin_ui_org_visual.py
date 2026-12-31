@@ -714,6 +714,10 @@ def click_row_action(page, row, label):
         if " ".join(button.inner_text().split()) == label:
             button.click()
             return
+    # Element Plus keeps a teleported row-actions menu visible while its leave
+    # transition runs. Wait for any earlier menu to finish so the next action's
+    # locator cannot latch onto a stale item with the same label as it hides.
+    expect(page.locator(".row-actions-menu:visible")).to_have_count(0)
     trigger = row.locator(".row-actions__trigger")
     expect(trigger).to_be_visible()
     exact_label = re.compile(r"^\s*" + re.escape(label) + r"\s*$")
