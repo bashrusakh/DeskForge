@@ -2,7 +2,8 @@ import { watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { useOrgStore } from '@/store/org'
-import { isAdminApiError, orgCurrent, organizationList } from '@/api/client'
+import { orgCurrent, organizationList } from '@/api/client'
+import { getToken } from '@/utils/auth'
 import { isOrgRoute, matchesOrgId, parseOrgId, stripOrgQuery } from '@/utils/orgContext'
 import type { Organization } from '@/types/api'
 
@@ -37,7 +38,7 @@ export async function loadOrganizations (force = false): Promise<boolean> {
           ? data.total
           : all.length
         total = reported
-        if (!rows.length || rows.length < ORGANIZATION_PAGE_SIZE || all.length >= total) break
+        if (!rows.length || all.length >= total) break
         page += 1
       }
       const current = useOrgStore()
@@ -66,10 +67,11 @@ export async function loadOrganizations (force = false): Promise<boolean> {
   }
 }
 
-const isForbiddenError = (error: unknown): boolean =>
-  isAdminApiError(error) && (
-    error.response?.status === 403 || error.code === 403 || error.code === '403'
-  )
+const isForbiddenError = (error: unknown): boolean => {
+  if (typeof error !== 'object' || error === null) return false
+  const record = error as { response?: { status?: unknown }, code?: unknown }
+  return record.response?.status === 403 || record.code === 403 || record.code === '403'
+}
 
 export function useOrgContextSync () {
   const route = useRoute()
@@ -148,6 +150,7 @@ export function useOrgContextSync () {
   }
 
   const sync = async (force = false): Promise<void> => {
+    if (!getToken()) return
     const onOrgRoute = isOrgRoute(route)
     if (!onOrgRoute) {
       if (userStore.organizations_enabled === true) {

@@ -41,7 +41,7 @@
           <cell-text :text="formatTime(row.updated_at)" />
         </template>
         <template #rowActions="{ row }">
-          <row-actions :actions="rowActions(row)" />
+          <row-actions :actions="deviceGroupRowActions(row)" />
         </template>
         <template #empty>
           <empty-state
@@ -103,9 +103,9 @@
       </div>
       <el-form v-else class="org-device-groups__form" label-position="top" @submit.prevent="submit">
         <el-form-item
+            class="is-required"
             :label="T('Name')"
             prop="name"
-            required
             :error="nameErrorText || undefined"
         >
           <el-input
@@ -454,7 +454,7 @@
     if (!visible) deleteDialog.errorKey = ''
   })
 
-  const rowActions = (row: OrgDeviceGroup) => {
+  const deviceGroupRowActions = (row: OrgDeviceGroup) => {
     const id = parseOrgDeviceGroupId(row.id)
     return [
       { id: 'edit', label: T('Edit'), run: () => openEdit(row), disabled: id === null },

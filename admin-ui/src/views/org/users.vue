@@ -87,7 +87,7 @@
           <cell-text :text="row.remark || '—'" />
         </template>
         <template #rowActions="{ row }">
-          <row-actions :actions="rowActions(row)" />
+          <row-actions :actions="userRowActions(row)" />
         </template>
       </data-table>
 
@@ -530,7 +530,7 @@
     }
   }
 
-  const rowActions = (row: OrgUserRow) => {
+  const userRowActions = (row: OrgUserRow) => {
     const manageable = canManage(row)
     const id = parseOrgUserId(row.id)
     return [

@@ -139,7 +139,7 @@
           <cell-text :text="formatTime(row.created_at)" />
         </template>
         <template #rowActions="{ row }">
-          <row-actions :actions="rowActions(row)" />
+          <row-actions :actions="deviceRowActions(row)" />
         </template>
       </data-table>
 
@@ -855,7 +855,7 @@
     }
   }
 
-  const rowActions = (row: OrgDeviceRow) => {
+  const deviceRowActions = (row: OrgDeviceRow) => {
     const state = orgDeviceActionState(row)
     const id = parseOrgDeviceRowId(row.row_id)
     const busy = id !== null && pendingStatus.has(id)

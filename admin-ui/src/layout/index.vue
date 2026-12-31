@@ -11,6 +11,9 @@
         <el-header class="app-header">
           <g-header></g-header>
         </el-header>
+        <div v-show="tagStore.tags.length" class="header-tags">
+          <Tags />
+        </div>
 
         <el-main class="app-main" :class="{ 'app-main--dashboard': route.name === 'DashboardHome', 'app-main--no-scroll': route.name === 'CustomClientBuilds' }">
           <admin-mfa-warning />
@@ -37,6 +40,7 @@
   import { useRoute, useRouter } from 'vue-router'
   import GAside from '@/layout/components/aside.vue'
   import GHeader from '@/layout/components/header.vue'
+  import Tags from '@/layout/components/tags/index.vue'
   import AdminMfaWarning from '@/components/AdminMfaWarning.vue'
   import OrgContextState from '@/views/org/components/OrgContextState.vue'
   import { useOrgContextSync } from '@/views/org/composables/useOrgContextSync'
@@ -115,6 +119,17 @@
   min-width: 0;
 }
 
+.header-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--spacing-page);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg);
+}
+
 .app-main {
   padding: var(--spacing-page);
   background: transparent;
@@ -142,6 +157,10 @@
 
   .app-main {
     padding: 16px;
+  }
+
+  .header-tags {
+    padding: var(--space-2) 16px;
   }
 }
 
